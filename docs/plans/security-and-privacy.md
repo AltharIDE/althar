@@ -216,7 +216,7 @@ Per agent, from `packages/provider-adapters/src/registry.ts:403-473` and
   from rules or repo docs are checked against a safe-ref regex
   (`Projects.ts:201-211`, `conventions.ts:295-302`).
 - Task worktrees share the main repository's `.git/config` and the person's
-  global config (`git.ts:60`). Only `core.hooksPath` is pinned; see finding 6.
+  global config (`git.ts:60`). Only `core.hooksPath` is pinned; see finding 7.
 - ADR-030 local merge: the lead resolves conflicts and Althar pushes the
   merge, through the same `git.ts` paths.
 
@@ -265,7 +265,7 @@ harness.fail's taxonomy. **Deterministic** = enforced in Althar's code;
   sandbox (1); the default rules mode allows what leaves the sandbox (2);
   name-only bridge rule (3); relay drops review env (8); title
   short-circuit in `decideReader` (9); `grant-dropped` takes any path (12);
-  `git config` in the shared `.git/config` (6); stale doc saying readers run
+  `git config` in the shared `.git/config` (7); stale doc saying readers run
   in plan mode (`docs/architecture/03-agent-runtime-and-auth.md:761-764`;
   code uses `default`/`build`).
 
@@ -278,7 +278,7 @@ harness.fail's taxonomy. **Deterministic** = enforced in Althar's code;
   Everything else in briefs is raw.
 - **Uncontrolled**: what a steered coordinator or lead can then do: store a
   run command (1), start writing leads (`start_task`, auto-starting plans),
-  post to a PR as the person (7), keep a note that re-enters every future
+  post to a PR as the person (5), keep a note that re-enters every future
   coordinator brief (persistence), fetch out from an online reader.
 
 ### 3. Tool poisoning: the tool channel is hostile
@@ -304,7 +304,7 @@ harness.fail's taxonomy. **Deterministic** = enforced in Althar's code;
   each agent, as designed.
 - **Uncontrolled**: lead sessions load the repo's `.claude/settings.json`
   (whose allow rules approve before Althar sees a request, and whose hooks
-  run), `.codex` and `.opencode` (5). The person's own settings, hooks,
+  run), `.codex` and `.opencode` (6). The person's own settings, hooks,
   skills and plugins are shared into every Claude lead. There is no check for
   hidden Unicode in instruction files.
 
@@ -316,7 +316,7 @@ harness.fail's taxonomy. **Deterministic** = enforced in Althar's code;
   install scripts, or the kept setup command, in the login shell, outside
   any sandbox, before the lead starts (ADR-023;
   `docs/architecture/07-persistence-security-and-cloud.md:241-247` says so).
-  Lead sessions apply the repository's agent config on start (5). A branch
+  Lead sessions apply the repository's agent config on start (6). A branch
   a teammate pushed is trusted as much as `main`.
 
 ### 6. Supply-chain compromise
@@ -404,10 +404,21 @@ the check that proves or disproves it in the deep dive.
    *Check*: GNOME and KDE, from a lead. *Direction*: refuse the Secret
    Service tools in the rules, keep agent children off the bus (3), and
    correct the docs so they don't promise a prompt.
+5. **Leads post to the code host as the person, unapproved [V].**
+   `reply_on_pull_request` posts at once, under the person's connected
+   account (`Changes.ts:1782-1806,3309`): their authority used without them,
+   by any lead a PR comment or issue has steered. With any read of a secret
+   (2, 4), it is also an exfiltration channel that needs no network
+   permission. PR descriptions quote evidence output verbatim
+   (`pullRequestWords.ts:107-186`). *Check*: list every Althar tool that
+   writes to a host or tracker as the person (replies, issue moves, drafts)
+   and which of them wait for the person. *Direction*: replies become drafts
+   the person sends, as pushes are; scan evidence for secrets before it goes
+   up.
 
 ### P1
 
-5. **Leads load the repository's and the person's agent config [V].**
+6. **Leads load the repository's and the person's agent config [V].**
    Claude leads keep the default setting sources (`registry.ts:403-421`,
    `:530`): a repo's `.claude/settings.json` allow rules approve before
    Althar sees the request, and its hooks run, as in Mini Shai-Hulud. The
@@ -419,7 +430,7 @@ the check that proves or disproves it in the deep dive.
    `strictMcpConfig`. *Direction*: a per-project trust decision, as
    Workspace Trust, before a repository's agent config applies; Althar's
    skillset (below) instead of the person's whole `~/.claude`.
-6. **Shared `.git/config` can run code in Althar's own git [I].** Only
+7. **Shared `.git/config` can run code in Althar's own git [I].** Only
    `core.hooksPath` is pinned (`git.ts:78,107`). `core.fsmonitor`,
    `core.sshCommand`, `diff.external`, filter drivers or `url.*.insteadOf`
    written by an agent's unsandboxed command (2; Claude's sandbox protects
@@ -430,12 +441,6 @@ the check that proves or disproves it in the deep dive.
    *Direction*: pin `core.fsmonitor=false` and the others with `-c`, or run
    Althar's git with `GIT_CONFIG_NOSYSTEM` and a vetted config; refuse
    `git config` writes to the shared config.
-7. **Leads post to the code host as the person, unapproved [V].**
-   `reply_on_pull_request` posts at once (`Changes.ts:1782-1806,3309`). With
-   any read of a secret, that is an exfiltration channel that needs no
-   network permission. PR descriptions also quote evidence output verbatim
-   (`pullRequestWords.ts:107-186`). *Direction*: replies become drafts the
-   person sends, as pushes are; scan evidence for secrets before it goes up.
 8. **Flatpak relay drops the review hardening [V/I].** `FROM_THE_EXECUTOR`
    (`apps/desktop/src/runtime/onDevice.ts:36-50`) lacks
    `OPENCODE_DISABLE_PROJECT_CONFIG` and `GIT_CONFIG_NOSYSTEM`,
@@ -516,12 +521,21 @@ disallows hold against approvals and bypass modes; agents must never write
 the file. [harness.fail](https://harness.fail/) scores harnesses against 17
 requirements derived from it (A1–D4), and its author wrote both.
 
-- **Can we.** Yes, and Althar is placed better than most: every action that
-  reaches Althar goes through `decide()`/`decideReader`, which is
+- **Can we.** Yes, and Althar is placed better than most: an agent's
+  permission requests go through `decide()`/`decideReader`, which is
   deterministic code. An agentaccess.txt check fits there as a deny that
   comes before allow rules and mode `allow` (C1), on canonicalized paths
   (D2), covering reads, writes and the paths a shell command names (B2, B3).
-  The gap is what *doesn't* reach Althar: commands an agent's own sandbox
+  That is one of two places, not one. Calls to Althar's own tools never
+  reach `rules.ts`: the ToolServer checks only the caller's role
+  (`ToolServer.ts:87-113`) and calls the tool. Several of them read, write
+  or run on paths: `finish_step` reads evidence files and pictures from the
+  worktree (`evidence.ts:84-108`, `handed.ts:134-143`); `set_run_command`
+  and `run_project` run commands in worktrees and copies; `start_task` and
+  `draft_task` make worktrees and run setup; reviews make read copies. Each
+  needs the same policy check in the tool, or one shared check every
+  path-touching tool calls; the deep dive lists them all.
+  The other gap is what reaches neither: commands an agent's own sandbox
   runs without asking (Claude's `autoAllowBashIfSandboxed`, Codex's
   read-only on-request, Claude's Read/Grep). For those, Althar would have to
   compile the policy into each agent's own config (Claude
@@ -535,7 +549,7 @@ requirements derived from it (A1–D4), and its author wrote both.
 - **Should we.** Yes, as a deny layer, and early: it costs little in
   `rules.ts`; it answers finding 11 (readers reading anything) with a policy
   the person writes; and it scores Althar on harness.fail's matrix. It is not
-  a fix for P0 1–4, which are boundaries Althar already claims. Two cautions:
+  a fix for P0 1–5, which are boundaries Althar already claims. Two cautions:
   it is a draft that may change grammar, and it is advisory for
   non-conforming tools, so Althar must not present it as a sandbox.
 - **For the deep dive**: score Althar against the 17 requirements as it
@@ -554,17 +568,31 @@ requirements derived from it (A1–D4), and its author wrote both.
 - Delivering skills: per agent, through its own native mechanism (Claude's
   `skills` folder in the account home, Codex's and OpenCode's equivalents),
   from Althar's store, rather than sharing the person's whole `~/.claude`
-  (finding 5). A GitHub install pins a commit SHA and shows changed scripts
+  (finding 6). A GitHub install pins a commit SHA and shows changed scripts
   on update.
 - **Never pushed unless asked.** OpenSpec files and skill files must stay
   out of commits unless the person says so, with a per-project setting.
-  The safe mechanism is to keep them outside the worktree (a managed overlay,
-  as `06` already says: "excludes managed skill overlays from repository
-  changes"), or in `.git/info/exclude`, never `.gitignore` (which is itself a
-  committed change). Althar's own `add -A` (`git.ts:135-151`) is where a check
-  belongs: refuse to commit paths under the overlay unless the project allows
-  it. Note that an agent's own `git add` bypasses Althar's commit, so the
-  exclude has to be in git, not only in Althar.
+  Three layers, of which only the last enforces it:
+  - *Keep them out of the tree*: a managed overlay outside the worktree, as
+    `06` already says ("excludes managed skill overlays from repository
+    changes"). This removes most of the risk.
+  - *Accidental-staging hygiene*: `.git/info/exclude`, never `.gitignore`
+    (which is itself a committed change). This only stops ordinary staging:
+    an agent's `git add -f` stages an excluded file, and so does `git add`
+    of a file already tracked.
+  - *The enforced check, at push*: every branch goes up through Althar's
+    push: `gh`/`glab` are read-only for agents, and leads get no ssh agent
+    and no credential helper. That is not airtight: an unencrypted key in
+    `~/.ssh` would still let a lead's own `git push` over ssh through **[I]**,
+    so the deep dive checks it, and `git push` by an agent becomes an
+    always-ask kind. Before pushing, Althar diffs what it would send against
+    the remote base and refuses (or asks) when the commits add or change
+    paths in the project's never-push list, whoever made the commits:
+    Althar's own `add -A` (`git.ts:135-151`) or an agent's own `git add -f`
+    and `git commit`. A matching check in Althar's commit gives an earlier
+    warning. Pushes without a connection (ADR-016) run `git push` too
+    (`Changes.ts:1764-1771`), so they need the same check. *Check* in the
+    deep dive: no path pushes a branch without passing it.
 - OpenSpec is research of its own (how it maps onto Althar's plans and
   tasks); its security side is the same as skills: files that steer agents.
 
@@ -619,19 +647,20 @@ is a task, run with the audit model once chosen, ending in confirmed
 findings with a reproduction, a fix direction, and an ADR where a decision
 changes.
 
-1. **Agent-to-host escapes** (P0 1, 2, 3, 8, 9): reproduce each end to end
-   on Linux (Flatpak and AppImage) and macOS; a table of commands through
-   `decide()`/`decideReader` per mode and role, kept as a test.
-2. **Credentials on the machine** (P0 4, P1 10, P2 19): Secret Service from
+1. **Agent-to-host escapes** (P0 1, 2, 3; P1 8, 9): reproduce each end to
+   end on Linux (Flatpak and AppImage) and macOS; a table of commands
+   through `decide()`/`decideReader` per mode and role, kept as a test.
+2. **Injection to action** (P0 5; P1 11, 13, 14; class 2): seed an issue
+   and a PR comment, and see what a coordinator and a lead do with them;
+   list every Althar tool by what it can change and whose authority it
+   uses, and decide which need the person.
+3. **Credentials on the machine** (P0 4, P1 10, P2 19): Secret Service from
    an agent on GNOME and KDE; `/proc/*/environ` during a push; what each
    account home holds and who reads it.
-3. **Repository config and git** (P1 5, 6): fixture repositories with
+4. **Repository config and git** (P1 6, 7): fixture repositories with
    hostile `.claude/settings.json`, `.codex`, `.opencode`, `.git/config`
    and install scripts, run through a task, a review of a team PR and a
    review of an outside PR. These become a standing hostile-repo suite.
-4. **Injection to action** (P1 7, 11, 13, 14; class 2): seed an issue and a
-   PR comment, and see what a coordinator and a lead do with them; list
-   every tool by what it can change, and decide which need the person.
 5. **The renderer and local servers** (P1 12, P2 20): IPC sender checks,
    CSP under `file://`, ToolServer token reachability from a sandboxed child.
 6. **Supply chain and releases** (P2 15, 16): Linux signing, Actions
@@ -639,6 +668,7 @@ changes.
 7. **Privacy** (P2 17, 18): the flow table above made true and complete,
    agent telemetry, dev-61 before it merges, at-rest permissions.
 8. **harness.fail scorecard and agentaccess.txt design**: score Althar on
-   the 17 requirements after 1–3; an ADR for the deny layer and how it
-   compiles into each agent; then the skills store and the "never pushed
-   unless asked" overlay, which share its delivery path.
+   the 17 requirements after 1–4; an ADR for the deny layer, at both
+   `rules.ts` and Althar's path-touching tools, and how it compiles into
+   each agent; then the skills store and the "never pushed unless asked"
+   overlay and push check, which share its delivery path.
