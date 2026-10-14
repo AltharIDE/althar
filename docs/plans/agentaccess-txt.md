@@ -45,8 +45,11 @@ Althar lands. Never claim "conforming" on behalf of the agents Althar wraps.**
   - A per-agent "who may work here" is a requirement no harness on the
     matrix meets (A4 is ○ in every row).
   - It also gives the project rules something they lack: paths, which are
-    the open item in `docs/open-questions.md:423-428` and ADR-036's
-    "revisit when the project's rules hold paths".
+    the open item in `docs/open-questions.md:423-428`. A proposed ADR-036
+    says the same: "Revisit when: the project's rules hold paths". It isn't
+    on `main`; it is on the unmerged branch
+    `upstream/claude/compassionate-euler-2eoqdp`, as
+    `docs/decisions/036-rules-start-from-the-agents-settings.md`.
 - **Why not adopt it whole now?**
   - It is two months old and has one author. No vendor has adopted it: the
     registry has 8 *proposed* identifiers and none confirmed.
@@ -329,10 +332,22 @@ In order of strength. Each is deterministic tool code, as §9 asks.
    - Before any session starts in a folder, Althar evaluates the policy for
      the agent it is about to start. "Starting a session in a folder" is
      exactly the §4 "opening a folder" trigger.
-   - If the tree's root is disallowed for that agent, the agent doesn't
-     start there. Althar says why in its own interface, not in a model's
-     context (§9), and offers an agent the file does allow. The coordinator
-     already picks models (ADR-015).
+   - The gate follows §7's traversal rule, not just the root's own verdict.
+     A root can be disallowed yet traversable: the spec's worked example
+     has `Disallow: /` with `Allow: /docs/`. Three cases:
+     - **Root allowed:** the agent starts. Any disallowed subtrees are left
+       to layers 4 to 6.
+     - **Root not traversable** (nothing under it allowed for that agent):
+       the agent doesn't start there. Althar says why in its own interface,
+       not in a model's context (§9), and offers an agent the file does
+       allow. The coordinator already picks models (ADR-015).
+     - **Root disallowed but traversable:** a wrapped agent lists and reads
+       the root with its own tools, so Althar can't hold it to the allowed
+       subtrees. It starts only in a folder Althar materialised with only
+       the allowed paths (layer 6), where the project has opted into that.
+       Otherwise it doesn't start, and Althar says why. That is stricter
+       than the spec, which is allowed: §7 composes the policy restrictively
+       with the tool's own model. It doesn't misread the policy.
    - This alone gives A4 (per-agent), which no harness on the matrix has.
      It also gives B4 (pre-flight) for whole trees, and covers ambient
      activation for every agent Althar runs, whether that agent supports the
@@ -349,6 +364,15 @@ In order of strength. Each is deterministic tool code, as §9 asks.
      doesn't ask. Althar catches it at `finish_step` and at the push,
      because it reads the tree there.
    - This turns §9's "SHOULD receive … review scrutiny" into a gate.
+   - **Every path a push transmits is checked, not just the policy file.**
+     §7 counts "transmitting" as a covered operation. A lead can change a
+     disallowed path through a tool that never asks, and Althar would then
+     publish it. So before `pushTo`, and before a merge Althar makes, every
+     path the commits change is checked against the policy from the base
+     commit. If any is disallowed for the lead's agent, the push is held
+     for the person's named, per-push override, as for the file itself.
+     The check runs on what is in the commits, so it holds whatever tool
+     made the change.
 4. **Paths in the permission rules.** Partial: it sees only what reaches
    Althar.
    - A Disallow is an "immutable restriction" in ADR-018's precedence. It
@@ -373,10 +397,11 @@ In order of strength. Each is deterministic tool code, as §9 asks.
    - **Codex:** `workspace-write` confines writes, but nothing is known to
      deny reads by path. Probe it. Until then, under Codex only the gate,
      materialisation and the permission rules apply.
-   - **OpenCode:** its permission config has `read`, `edit` and
-     `external_directory` path rules (ADR-036 lists them as skipped
-     "rules on paths"). It has no sandbox (03), so shell commands are not
-     covered.
+   - **OpenCode:** its permission config is said to take path rules
+     (`read`, `edit`, `external_directory`). That comes from the unmerged
+     ADR-036 above, which skips those rules when importing, not from a
+     check of OpenCode itself. Probe it, as for Codex. Either way it has no
+     sandbox (03), so shell commands are not covered.
 6. **Materialisation.** Strong for content, with one leak.
    - Where a subtree is disallowed but the tree isn't, Althar can leave it
      out of the folders it makes. Options are git sparse-checkout (non-cone
@@ -422,6 +447,10 @@ right". Althar's ToolServer is exactly that.
 - **Self-protection.** Althar's own code never writes an `agentaccess.txt`,
   and Althar never ships one an agent wrote without the person's named
   override.
+- **Transmitting.** Before Althar pushes or merges, every path the commits
+  change is checked against the policy. A disallowed path is held for the
+  person's named override (layer 3). Pushing is Althar's own operation, so
+  it counts as §7's "transmitting".
 - **Restrictive composition.** No project rule, remembered allow (ADR-018),
   "allow everything" mode or coordinator judgment (ADR-019) lifts a
   Disallow.
@@ -505,9 +534,18 @@ right". Althar's ToolServer is exactly that.
 
 - A per-project, per-path, per-agent statement that lives with the code.
   Althar has nothing like it, and no harness does per-agent (A4).
-- A repository owner can say "not Codex here" or "no agent in `legal/`",
-  and Althar honours it for every agent it runs, from day one, whether or
-  not the agents ever implement it.
+- A repository owner can say "not Codex here", and Althar honours it for
+  every agent it runs, from day one, whether or not the agents ever
+  implement it. The decision is made when the session starts, which is
+  Althar's own code (layer 1).
+- A path rule such as "no agent in `legal/`" holds less far. For a wrapped
+  agent, Althar enforces it only on:
+  - what reaches its permission layer (layer 4);
+  - pushes (layer 3);
+  - an agent that honours the rule pushed down to it (layer 5);
+  - a folder made without `legal/` (layer 6).
+  Without layer 5 or 6, the agent's own reads and sandboxed shell commands
+  can still reach `legal/`. Althar still refuses to push a change to it.
 - It fills the open question on reads of secret places
   (`docs/open-questions.md:423-428`) with a mechanism the person or team
   controls.
@@ -602,10 +640,12 @@ of Althar is in.
    - Gate briefs, the coordinator's tools, `finish_step` and review
      snapshots.
    - Once-per-session notice.
-4. **Self-protection.**
+4. **Self-protection and the push check.**
    - `rules.ts` refuses edits to `agentaccess.txt`.
-   - `finish_step` and Althar's push hold a change to one for the person's
-     named, per-push override.
+   - `finish_step`, Althar's push (`pushTo`) and its merges check every
+     changed path against the base commit's policy. A change to an
+     `agentaccess.txt`, or to any path disallowed for the lead's agent, is
+     held for the person's named, per-push override.
 5. **Paths in the permission rules.**
    - A Disallow sits at "what no project can change" in ADR-018's
      precedence, before the judge (ADR-019).
