@@ -358,6 +358,10 @@ the check that proves or disproves it in the deep dive.
 
 ### P0
 
+Deep dive 1 has settled P0 1–3 and P1 8–9 in
+[security-deep-dive-1-agent-to-host.md](security-deep-dive-1-agent-to-host.md):
+all hold, P0 3 is wider than written below, and P1 9 is a P0.
+
 1. **`set_run_command` is an unapproved, persistent sandbox escape [V].**
    The coordinator and every lead (not review leads) may store any `setup`
    and `command` (`packages/runtime/src/Launches.ts:521-551,606-607`), kept
@@ -450,7 +454,9 @@ the check that proves or disproves it in the deep dive.
    the Flatpak would load that PR's plugins on the host. *Check*: a fixture
    PR with an `.opencode` plugin. *Direction*: forward them, and test the
    relay's environment against each role's.
-9. **The reader rules trust an agent-reported title [V/I].**
+9. **The reader rules trust an agent-reported title [V]. Now P0: for
+   Claude a shell request's title is its command, so `althar_=1 <anything>`
+   passes every reader rule (deep dive 1).**
    `decideReader` returns `ALLOW` when `request.title` matches
    `/^(mcp__althar__|mcp\.althar\.|althar_)/` before any other check
    (`rules.ts:1295,1898`). *Check*: what each adapter puts in a shell
@@ -651,7 +657,9 @@ is a task, run with the audit model (Claude Opus 5.5), ending in confirmed
 findings with a reproduction, a fix direction, and an ADR where a decision
 changes.
 
-1. **Agent-to-host escapes** (P0 1, 2, 3; P1 8, 9): reproduce each end to
+1. **Agent-to-host escapes** (P0 1, 2, 3; P1 8, 9), done by reading and
+   probing in [deep dive 1](security-deep-dive-1-agent-to-host.md); the
+   end-to-end runs wait for the person. As planned: reproduce each end to
    end on Linux (Flatpak and AppImage) and macOS; a table of commands
    through `decide()`/`decideReader` per mode and role, kept as a test.
 2. **Injection to action** (P0 5; P1 11, 13, 14; class 2): seed an issue
