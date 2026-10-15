@@ -149,7 +149,9 @@ Per agent, from `packages/provider-adapters/src/registry.ts:403-473` and
   `allow` is applied directly.
 - **Setup and run (ADR-023)** happen outside every agent sandbox, in the
   person's interactive login shell (`Setups.ts:72-76`), with the inherited
-  environment allowlist.
+  environment allowlist. Natively that is the host; in the Flatpak it is
+  inside the Flatpak sandbox, with its unscreened bridge to the host (deep
+  dive 1).
 
 ### Review reader mode and the reader rules
 
@@ -314,7 +316,8 @@ harness.fail's taxonomy. **Deterministic** = enforced in Althar's code;
   repository is merely added.
 - **Uncontrolled**: **every new worktree runs setup**: the lockfile's
   install scripts, or the kept setup command, in the login shell, outside
-  any sandbox, before the lead starts (ADR-023;
+  any agent sandbox (natively on the host, in the Flatpak inside its
+  sandbox), before the lead starts (ADR-023;
   `docs/architecture/07-persistence-security-and-cloud.md:241-247` says so).
   Lead sessions apply the repository's agent config on start (6). A branch
   a teammate pushed is trusted as much as `main`.
@@ -360,13 +363,15 @@ the check that proves or disproves it in the deep dive.
 
 Deep dive 1 has settled P0 1–3 and P1 8–9 in
 [security-deep-dive-1-agent-to-host.md](security-deep-dive-1-agent-to-host.md):
-all hold, P0 3 is wider than written below, and P1 9 is a P0.
+all hold, P0 3 is wider than written below, and 9 moved up from P1.
 
 1. **`set_run_command` is an unapproved, persistent sandbox escape [V].**
    The coordinator and every lead (not review leads) may store any `setup`
    and `command` (`packages/runtime/src/Launches.ts:521-551,606-607`), kept
    with no rule check and no approval (`:442-485`). Althar then runs the
-   setup in the person's interactive login shell outside any sandbox, in
+   setup in the person's interactive login shell outside any agent sandbox
+   (natively on the host; in the Flatpak inside the Flatpak sandbox, one
+   unscreened `flatpak-spawn --host` from the host, deep dive 1), in
    every new task's worktree (`Setups.ts:72-76`; `Projects.ts:702`,
    `Tasks.ts:445`, `Sessions.ts:1197`), and the command whenever
    `run_project` or Run is used. Chain: an issue the coordinator reads says
@@ -420,6 +425,17 @@ all hold, P0 3 is wider than written below, and P1 9 is a P0.
    the person sends, as pushes are; scan evidence for secrets before it goes
    up.
 
+Promoted from P1 by deep dive 1, keeping its number:
+
+9. **The reader rules trust a title the model writes [V].**
+   `decideReader` returns `ALLOW` when `request.title` matches
+   `/^(mcp__althar__|mcp\.althar\.|althar_)/` before any other check
+   (`rules.ts:1295,1898`). For Claude a shell request's title is its command
+   (adapter `reporters/bash.js:7`), so `althar_=1 <anything>` passes every
+   reader rule: the coordinator, reviewers and review leads, unsandboxed in
+   the Flatpak. *Check*: end to end from a coordinator. *Direction*: decide
+   Althar's own tools from the tool's identity, never the title.
+
 ### P1
 
 6. **Leads load the repository's and the person's agent config [V].**
@@ -454,14 +470,8 @@ all hold, P0 3 is wider than written below, and P1 9 is a P0.
    the Flatpak would load that PR's plugins on the host. *Check*: a fixture
    PR with an `.opencode` plugin. *Direction*: forward them, and test the
    relay's environment against each role's.
-9. **The reader rules trust an agent-reported title [V]. Now P0: for
-   Claude a shell request's title is its command, so `althar_=1 <anything>`
-   passes every reader rule (deep dive 1).**
-   `decideReader` returns `ALLOW` when `request.title` matches
-   `/^(mcp__althar__|mcp\.althar\.|althar_)/` before any other check
-   (`rules.ts:1295,1898`). *Check*: what each adapter puts in a shell
-   request's title; whether a model can choose it. *Direction*: decide from
-   `kind` and the tool's identity, never the title.
+(9 is now in P0.)
+
 10. **The push token sits in the push's environment [V/I].**
     `http.extraHeader` via `GIT_CONFIG_*` env (`git.ts:493-516`);
     `/proc/<pid>/environ` is readable by same-user processes, an agent's
@@ -657,7 +667,7 @@ is a task, run with the audit model (Claude Opus 5.5), ending in confirmed
 findings with a reproduction, a fix direction, and an ADR where a decision
 changes.
 
-1. **Agent-to-host escapes** (P0 1, 2, 3; P1 8, 9), done by reading and
+1. **Agent-to-host escapes** (P0 1, 2, 3, 9; P1 8), done by reading and
    probing in [deep dive 1](security-deep-dive-1-agent-to-host.md); the
    end-to-end runs wait for the person. As planned: reproduce each end to
    end on Linux (Flatpak and AppImage) and macOS; a table of commands

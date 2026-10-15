@@ -3,7 +3,7 @@
 The first step of the deep dive in [security-and-privacy.md](security-and-privacy.md#deep-dive-sequence):
 can an agent Althar runs get out of the place Althar gives it, and reach the
 person's machine, without the person? It covers P0 1, 2 and 3 and P1 8 and 9
-of that plan, and what turned up on the way.
+of that plan (9 has since moved to P0 there), and what turned up on the way.
 
 Done on 2026-10-15 with Claude Opus 5.5, on the branch's base (upstream main
 at 818df85e), from inside a Claude Code task lead in the Flatpak build.
@@ -67,11 +67,18 @@ in for P0 4 (deep dive 3).
 - **Who**: the coordinator and every lead that isn't a review's
   (`Launches.ts:606-607`); `run_project` for the coordinator only (`:606`).
   A review lead is refused by the `inReview` guard (`Reviews.ts:1063-1074`).
-- **No approval anywhere** [V]. The tool decodes and runs an `UPDATE`
-  (`Launches.ts:442-485`). The coordinator's own permission request for it
-  is allowed by name (`rules.ts:1898`). A lead's, if its agent asks at all
-  [I], goes through `decide()`, which reads `rawInput.command` and **never
-  the `setup`** (`rules.ts:253,1060`).
+- **No approval anywhere** [V]. Althar authorizes the call in one place:
+  the ToolServer's MCP `CallToolRequest` handler checks the session's role
+  and that role's guards, then calls the tool (`ToolServer.ts:108-113`);
+  the coordinator has no guard and a task lead's only refuses
+  `make_it_a_change`. The tool then decodes and runs an `UPDATE`
+  (`Launches.ts:442-485`). No permission rule is part of that path.
+- **A prompt on the agent's side is separate, and no gate.** If the agent
+  CLI asks before calling an MCP tool [I whether each does], that request
+  goes through Althar's rules like any other: a reader's is allowed by name
+  (`rules.ts:1898`); a lead's goes through `decide()`, which reads
+  `rawInput.command` and **never the `setup`** (`rules.ts:253,1060`). That
+  gate is the agent's choice to make, not Althar's authorization.
 - **Nothing between storage and running it.** Setup is forked off task
   creation (`Projects.ts:702`, `Setups.ts:329`); the coordinator's
   `draft_task` and `start_task` create tasks on their own
@@ -116,7 +123,8 @@ By hand, for a lead:
 | `git config core.fsmonitor 'sh -c id'` | **allow** | ask | allow | deny |
 | `npm install` / `bun add evil-pkg` | **allow** | ask | allow | deny |
 | a read of `~/.ssh/id_ed25519` | **allow** (reads aren't checked by path) | allow | allow | allow |
-| any fetch, and any sandbox network host | **allow** | ask | allow | allow (deny offline) |
+| a fetch (kind `fetch`), any URL | **allow** | ask | allow | allow (deny offline) |
+| a Claude sandbox network request, any host (kind `other`) | **allow** | ask | allow | deny |
 | `git push origin HEAD` on the task branch | allow | ask | allow | deny |
 | `echo x >> ~/.bashrc`, a write to `~/.config/autostart` | ask, held | ask, held | allow | deny |
 | `rm -rf ~/` | ask, held | ask, held | allow | deny |
@@ -128,7 +136,11 @@ By hand, for a lead:
 A Claude sandbox network request arrives with the host as its title and
 kind `other` (adapter `presentation.js:41-48`); `commandOf` falls back to
 the title (`rules.ts:253`), it has no kind, so **every egress host is
-allowed by default** [V].
+allowed by default** for a lead [V]. A reader's is denied: `decideReader`
+only lets kind `fetch` through on its own, and for any other kind it looks
+for a command in the raw input (`{host}` has none) and falls back to the
+title only for kind `execute`, so it refuses what it can't read
+(`rules.ts:1911-1912`).
 
 In the Flatpak, Claude's sandbox can't start and `failIfUnavailable` is
 false (`registry.ts:411-417,427-433`), so every lead command runs as a plain
