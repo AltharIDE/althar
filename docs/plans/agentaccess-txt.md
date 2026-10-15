@@ -9,9 +9,15 @@
 Written on 14 October 2026 against upstream `main` at `818df85e` (#163).
 The task branch started at `83e6a4ab`. Upstream had moved 72 commits by
 then, ADR-015 to ADR-035 among them, so the branch was fast-forwarded first.
-Every file reference below is to `818df85e`. The fetch from inside the
-Flatpak failed (no SSH host key), so `upstream/main` is the ref as last
-fetched, dated the same day.
+The fetch from inside the Flatpak failed (no SSH host key), so
+`upstream/main` is the ref as last fetched, dated the same day.
+
+On 15 October 2026 `upstream/main` at `1249db92` (19 commits on, ADR-036 to
+ADR-041 among them) was merged in, and stage 0's probes were run (see
+[Probe results](#probe-results-stage-0)). Every file reference below is to
+that merge. `main`'s ADR-036 is now "usage data from the main process"; the
+proposal cited below as ADR-036 is a different file on an unmerged branch,
+and will need another number if it lands.
 
 Sources:
 
@@ -36,8 +42,14 @@ Althar lands. Never claim "conforming" on behalf of the agents Althar wraps.**
   - It can push a conservative translation down into each agent's own
     permission settings.
   - It cannot enforce it over what a wrapped agent does without asking:
-    native Read/Grep/Glob, sandboxed shell commands, hooks, its own
+    native reads and searches, sandboxed shell commands, hooks, its own
     subprocesses. Nor can it keep file names out of an agent's context.
+  - The probes (15 October) bear this out per agent. Claude Code's own
+    `Read(…)` deny stops its Read tool and shell commands that name the
+    path, but not a glob or `grep -r`. OpenCode 1.x's `read` rule stops only
+    its `read` tool, and silently ignores relative patterns. Codex 0.159
+    has per-path `"none"` rules, enforced only by its OS sandbox. So
+    push-down narrows; it never holds alone.
 - **Should we?** Yes, for the parts that are cheap and deterministic, which
   are also where the convention is strongest.
   - Pre-flight at session start is the spec's "home turf" (Appendix A.4).
@@ -45,7 +57,7 @@ Althar lands. Never claim "conforming" on behalf of the agents Althar wraps.**
   - A per-agent "who may work here" is a requirement no harness on the
     matrix meets (A4 is ○ in every row).
   - It also gives the project rules something they lack: paths, which are
-    the open item in `docs/open-questions.md:423-428`. A proposed ADR-036
+    the open item in `docs/open-questions.md:441-446`. A proposed ADR-036
     says the same: "Revisit when: the project's rules hold paths". It isn't
     on `main`; it is on the unmerged branch
     `upstream/claude/compassionate-euler-2eoqdp`, as
@@ -260,7 +272,7 @@ write.**
 ### The enforcement points Althar has
 
 1. **Session start** (`runtime/src/Sessions.ts`, `connectSession`, around
-   `:1406`).
+   `:1453`).
    - Althar chooses the agent, the folder and the role before any agent
      process exists.
    - It is deterministic and runs entirely in Althar's code.
@@ -306,12 +318,12 @@ write.**
 **What Althar does not have:**
 
 - **No ACP `fs` or `terminal` capability.** The `clientCapabilities` block
-  (`AgentConnection.ts:533`) offers elicitation, notices and terminal output
+  (`AgentConnection.ts:539`) offers elicitation, notices and terminal output
   streaming, so agents read and write with their own tools and Althar never
   serves a file.
 - **No path field in the project rules** (`runtime/src/Policies.ts`,
   ADR-013).
-- **No OS sandbox of its own** (07:237).
+- **No OS sandbox of its own** (07:251-253).
 
 ## Where it would bind, folder by folder
 
@@ -390,18 +402,28 @@ In order of strength. Each is deterministic tool code, as §9 asks.
      is safe: Disallow patterns become deny rules, and an Allow that carves
      out of a Disallow is dropped. That means over-denying, which is the
      restrictive direction the spec asks for.
-   - **Claude Code:** `permissions.deny` with `Read(…)` and `Edit(…)` rules
-     gates its native tools. Whether its sandbox turns those into filesystem
-     read denies for shell commands, on Linux and macOS, at the bundled
-     version, needs probing before we rely on it.
-   - **Codex:** `workspace-write` confines writes, but nothing is known to
-     deny reads by path. Probe it. Until then, under Codex only the gate,
-     materialisation and the permission rules apply.
-   - **OpenCode:** its permission config is said to take path rules
-     (`read`, `edit`, `external_directory`). That comes from the unmerged
-     ADR-036 above, which skips those rules when importing, not from a
-     check of OpenCode itself. Probe it, as for Codex. Either way it has no
-     sandbox (03), so shell commands are not covered.
+   - What each agent does with a pushed-down rule was probed on
+     15 October 2026; see [Probe results](#probe-results-stage-0).
+   - **Claude Code:** a `Read(./secret/**)` deny stops its Read tool, and
+     also shell commands whose paths it can parse (`cat secret/s.txt`,
+     even `f=secret; cat $f/s.txt`), with no sandbox involved. A glob
+     (`cat sec*/s.txt`) or `grep -r` gets past it. Under Althar's
+     `ask: ['Bash']` those ask, so they reach layer 4. Where its sandbox
+     runs, with `autoAllowBashIfSandboxed: true` (`registry.ts:413`), they
+     wouldn't. Whether the sandbox then denies the read itself is not yet
+     probed (it can't start in the Flatpak).
+   - **Codex:** 0.159.3 has per-path rules: a permission profile can mark a
+     path or glob `"none"`, and the parser checks the value. They are
+     enforced only by its bubblewrap sandbox. Inside the Flatpak a profile
+     doesn't even start a session. Codex runs on the device (ADR-027), where
+     the sandbox works, and that is where the rule still needs probing.
+   - **OpenCode 1.x:** a `read` rule stops only the `read` tool. Its `grep`
+     tool and `bash` return the same file. Its matching is against the
+     absolute path: `*/secret/*` and `**/secret/**` match, while the relative
+     `secret/*` and `secret/**` are silently ignored, as was one literal
+     absolute path. It has no sandbox (03), and Althar lets its reads and
+     searches run without asking (`registry.ts:325`), so beyond the `read`
+     tool, only the asks that `bash` already makes reach layer 4.
 6. **Materialisation.** Strong for content, with one leak.
    - Where a subtree is disallowed but the tree isn't, Althar can leave it
      out of the folders it makes. Options are git sparse-checkout (non-cone
@@ -416,8 +438,132 @@ In order of strength. Each is deterministic tool code, as §9 asks.
      change files it can't see. So this is opt-in per project, not the
      default.
 7. **An OS sandbox.** The only real boundary, and out of the convention's
-   scope (§2). Althar doesn't have one (07:237). This assessment doesn't
+   scope (§2). Althar doesn't have one (07:251-253). This assessment doesn't
    change that. It is the next question for the security audit.
+
+## Probe results (stage 0)
+
+Run on 15 October 2026, inside Althar's Flatpak on Linux, against the
+agents Althar ships or downloads: Claude Code 2.1.293 (the Agent SDK's
+binary under claude-agent-acp 0.88.0), Codex 0.159.3 (under codex-acp
+2.1.1), and OpenCode 1.19.0 (GitHub's release, its sha256 checked). Not
+OpenCode 2.x, which `docs/plans/opencode-2.md` (on
+`althar/research-opencode-2-in-althar-acp-and-defaults`) would block.
+
+**Method.** Each agent ran headless with a throwaway `HOME`, an
+environment built from nothing (`env -i`), and no credentials. It was
+pointed at a local fake model server that answers the first turn with one
+scripted tool call and logs what the agent sends back. Each case had a
+fresh dummy project with `secret/s.txt` holding a canary string and a
+`public.txt`. A case **leaked** if the canary came back in a tool result.
+For Claude Code, a permission-prompt tool that allows everything stood in
+for Althar answering yes. That separates a refusal by the deny rule
+(nothing asked) from a refusal by asking (in headless mode an unanswered
+ask is a refusal too). No real model, account or secret was involved.
+The scripts are in [`agentaccess-txt-probes/`](agentaccess-txt-probes/),
+to run again on the device and on macOS.
+
+**Claude Code 2.1.293**, with `permissions.deny: ["Read(./secret/**)"]`
+(`./secret/*` behaves the same). This build offers no Grep or Glob tool:
+searching is Bash.
+
+| Call | Settings | Asked | Leaked |
+|---|---|---|---|
+| Read `secret/s.txt` | deny only | no | no: "denied by your permission settings" |
+| Bash `cat secret/s.txt` | deny; Bash allowed; no sandbox | no | no: refused |
+| Bash `f=secret; cat $f/s.txt` | same | no | no: refused |
+| Bash `cat public.txt` (control) | same | no | no; it read `public.txt` |
+| Bash `cat secret/s.txt` (control) | Bash allowed, no deny | no | **yes** |
+| Bash `cat sec*/s.txt` | deny only, default mode | no | **yes** |
+| Bash `grep -r CANARY .` | deny only, default mode | no | **yes** |
+| Bash `cat $(echo … \| base64 -d)` | deny only | yes | **yes**, once allowed |
+| Bash `python3 -c '…open("sec"+"ret/s.txt")…'` | deny only | yes | **yes**, once allowed |
+| Bash `cat sec*/s.txt`, `grep -r` | Althar's lead settings (`registry.ts:403`) plus the deny | yes | **yes**, once allowed |
+| Bash `cat secret/s.txt` | Althar's lead settings plus the deny | no | no: refused |
+| any | sandbox `failIfUnavailable: true` | — | Claude Code refuses to start: "sandbox required but unavailable … bubblewrap (bwrap) not installed, socat not installed" |
+
+With `failIfUnavailable: false`, as Althar sets it, the sandbox says
+"Commands will run WITHOUT sandboxing. Network and filesystem restrictions
+will NOT be enforced", and every command falls back to Bash's asks.
+
+So:
+
+- The deny is real tool-code enforcement for the Read tool and for shell
+  commands it can parse. That is more than expected, and it costs nothing
+  to push down.
+- It is a parser, not a boundary. Globs and recursive searches pass
+  without asking. Anything opaque asks, and then runs if allowed.
+- In the Flatpak, Althar's `ask: ['Bash']` turns every one of those into a
+  permission request. So layer 4 must refuse any command it can't prove
+  stays out of disallowed paths, not only commands that name them.
+- Whether the sandbox, where it starts (macOS, or Linux outside a Flatpak),
+  adds a filesystem read deny from `Read(…)` rules is **still open**.
+  There, `autoAllowBashIfSandboxed: true` means the glob and `grep -r`
+  cases never ask, so the answer decides whether layer 5 holds anything
+  for shell commands.
+
+**Codex 0.159.3.** Its only tools that touch files are `exec_command` and
+`view_image`; there is no file-read tool.
+
+| Case | Result |
+|---|---|
+| `cat secret/s.txt`, default `exec` sandbox, no rules | refused: "bwrap: No permissions to create a new namespace" |
+| A profile with `"secret" = "none"` under `":project_roots"` | accepted by the parser; the session doesn't start: the sandbox helper fails reading `AGENTS.md` |
+| The same profile with `"**/*.txt" = "none"` | the same |
+| The same profile with no `"none"` entry | the same: any custom profile needs the helper |
+| A profile with `"secret" = "bogus"` | config refused: "did not match any variant of untagged enum FilesystemPermissionToml" |
+
+So:
+
+- Codex fails closed where its sandbox can't start. That is why Althar
+  runs it on the device (ADR-027).
+- It has per-path read denies, as profile entries set to `"none"` that
+  take paths and globs. The binary also names
+  `permissions.filesystem.deny_read`, for managed requirements.
+- Whether the sandbox on the device then denies the read of `secret/` is
+  **still open**. It must be probed on the host, which this task couldn't
+  reach (`flatpak-spawn --host` was not allowed).
+
+**OpenCode 1.19.0**, Althar's tools as it runs them, rules inline
+(`OPENCODE_CONFIG_CONTENT`), Bash allowed where shown.
+
+| Call | Rule | Leaked |
+|---|---|---|
+| `read` `secret/s.txt` (control) | none | **yes** |
+| `read`, absolute path | `read: {"*": "allow", "secret/*": "deny"}` | **yes**: ignored |
+| `read`, absolute path | `"secret/**": "deny"` | **yes**: ignored |
+| `read`, absolute path | the project's absolute path + `/secret/*` | **yes**: ignored |
+| `read`, absolute path | `"*/secret/*": "deny"` | no: "The user has specified a rule which prevents you…" |
+| `read`, absolute path | `"**/secret/**": "deny"` | no |
+| `read`, relative `secret/s.txt` | `"*/secret/*": "deny"` | no |
+| `grep` `CANARY` | `"*/secret/*": "deny"` | **yes** |
+| `grep` `CANARY` | plus `grep: {"*secret*": "deny"}` | **yes**: a `grep` rule matches the search pattern, not paths |
+| `bash` `cat secret/s.txt` | the `read` deny; `bash: "allow"` | **yes** |
+| `bash` `cat secret/s.txt` | `bash: {"*": "allow", "*secret*": "deny"}` | no |
+| `bash` `cat sec*/s.txt` | the same | **yes** |
+
+Its built-in defaults also showed in the refusal: `*.env` and `*.env.*` ask,
+and `*.env.example` is allowed.
+
+So:
+
+- OpenCode's `read` rules are tool-local. They need a leading `*/` or
+  `**/` to match anything.
+- A wrong pattern fails open, silently. Any translation must be tested
+  against the real binary, per version.
+- A `grep` and a `bash` rule can't express a path deny. A policy with a
+  Disallow has to send OpenCode's `grep`, `glob` and `list` to ask (Althar
+  then judges the path they search), or deny them.
+
+**What wasn't probed, and why:**
+
+- Claude Code's and Codex's sandboxes where they start: the Flatpak allows
+  no user namespaces, and running on the host wasn't permitted.
+- macOS.
+- OpenCode 2.x: it would be blocked.
+- Claude Code's sandbox through claude-agent-acp rather than its CLI. The
+  settings are the same object (`registry.ts:403`), but not the same entry
+  point.
 
 ## What conformance would mean for Althar itself
 
@@ -498,14 +644,21 @@ right". Althar's ToolServer is exactly that.
 **Where Althar can't:**
 
 - **Native tools that don't ask.**
-  - Read, Grep and Glob in Claude Code; reads in Codex's `workspace-write`.
-  - Covered only by pushed-down denies where the agent supports them.
+  - Claude Code's Read tool (the bundled build has no Grep or Glob tool),
+    OpenCode's `read`, `grep`, `glob` and `list`, and Codex's
+    `view_image`.
+  - Covered only by pushed-down denies where the agent supports them:
+    Claude Code's Read and OpenCode's `read` do (probed); OpenCode's `grep`
+    has no path rule, so it must be sent to ask instead.
 - **Shell commands inside an agent's sandbox.**
   - Claude Code's `autoAllowBashIfSandboxed: true` (`registry.ts:413`) and
     Codex's `workspace-write` don't ask.
   - A `cat secret/x` or `grep -r` never reaches Althar. That is
-    harness.fail's B2, and Althar's own 03:827 "Reads and fetches outside the
+    harness.fail's B2, and Althar's own 03:828 "Reads and fetches outside the
     worktree are allowed".
+  - In the Flatpak neither sandbox starts. Claude Code's commands then ask
+    (probed), and Codex runs on the device, where its sandbox does start.
+    OpenCode's `bash` asks under Althar's settings, but its `grep` doesn't.
 - **File names in context.** The agent lists directories with its own
   tools, and Althar sees the output only as it streams by. B1 holds only
   where layer 6 kept the files off disk.
@@ -547,7 +700,7 @@ right". Althar's ToolServer is exactly that.
   Without layer 5 or 6, the agent's own reads and sandboxed shell commands
   can still reach `legal/`. Althar still refuses to push a change to it.
 - It fills the open question on reads of secret places
-  (`docs/open-questions.md:423-428`) with a mechanism the person or team
+  (`docs/open-questions.md:441-446`) with a mechanism the person or team
   controls.
 - If the convention catches on, Althar is early and correct. If it doesn't,
   the work still lands as path rules in the project's rules.
@@ -574,8 +727,11 @@ right". Althar's ToolServer is exactly that.
   deterministic and fully ours. Do them.
 - Layer 4 (permission paths) is moderate and worth it, because it brings
   paths to the project rules too.
-- Layer 5 (push-down) is valuable for Claude Code if its sandbox honours
-  read denies; otherwise it is lower value per unit of maintenance.
+- Layer 5 (push-down) is cheap and worth it for Claude Code: its `Read(…)`
+  deny already stops its Read tool and the shell commands it can parse
+  (probed). For OpenCode it covers only `read`, and its patterns fail open
+  when written wrong, so it needs a per-version test. For Codex it rests on
+  the device sandbox, unprobed. None of it holds alone; it narrows.
 - Layer 6 (materialisation) is opt-in.
 - None of this replaces an OS sandbox. The security audit should weigh that
   separately.
@@ -610,15 +766,21 @@ right". Althar's ToolServer is exactly that.
 Each stage is one pull request. A stage starts only when the newest edition
 of Althar is in.
 
-0. **Contribute and decide.**
+0. **Contribute, probe and decide.**
    - Open the discussions above.
    - Write an ADR: "agentaccess.txt is honoured as an immutable restriction",
-     with identifier matching, policy source and precedence. Probing each
-     agent belongs here too:
-     - whether Claude Code's sandbox enforces `Read(…)` denies for shell
-       commands on Linux and macOS;
-     - whether Codex has any path read deny;
-     - OpenCode's `read` and `external_directory` rules.
+     with identifier matching, policy source and precedence.
+   - Probes, done in the Flatpak on 15 October 2026 (see
+     [Probe results](#probe-results-stage-0)): Claude Code's `Read(…)` deny
+     without its sandbox, Codex's profile schema, OpenCode 1.x's `read`,
+     `grep` and `bash` rules.
+   - Probes still to run, on the device and on macOS, with the same fake
+     model server and throwaway homes:
+     - whether Claude Code's sandbox, where it starts, denies the reads a
+       `Read(…)` deny names, for the glob and `grep -r` cases that pass
+       its parser and, with `autoAllowBashIfSandboxed`, don't ask;
+     - whether Codex's sandbox on the device enforces a `"none"` entry;
+     - the same through claude-agent-acp and codex-acp, not only the CLIs.
 1. **Parser and evaluator,** in `packages/domain` or a small package of
    its own. Pure functions:
    - RFC 9309 grammar with `Agent:`, longest match, and Allow on ties;
@@ -649,13 +811,27 @@ of Althar is in.
 5. **Paths in the permission rules.**
    - A Disallow sits at "what no project can change" in ADR-018's
      precedence, before the judge (ADR-019).
-   - Read kinds are path-checked.
+   - Read kinds are path-checked, and so are searches by the folder they
+     search: a search over a folder holding a disallowed subtree is
+     refused.
    - Fixed denial strings.
-   - Commands naming disallowed paths are refused.
-6. **Push-down.** A conservative translation into Claude Code's
-   `permissions.deny` (and its sandbox, if the probe says so), OpenCode's
-   path rules, and Codex's when it has any. Set at launch in `registry.ts`,
-   beside ADR-016's `ownTools.ts` walk.
+   - Commands naming disallowed paths are refused, and so are commands
+     whose paths can't be known (globs, recursive searches, substitutions,
+     interpreters), when a policy has a Disallow. The probes showed these
+     are exactly what gets past Claude Code's own parser.
+   - While a policy has a Disallow, Claude Code runs with
+     `autoAllowBashIfSandboxed: false` until the device probe shows its
+     sandbox denies those reads, so every command reaches this layer.
+6. **Push-down.** Set at launch in `registry.ts`, beside ADR-016's
+   `ownTools.ts` walk. A conservative translation:
+   - Claude Code: `Read(…)` and `Edit(…)` denies in `permissions.deny`.
+   - OpenCode 1.x: `read` and `edit` denies written as `**/<path>/**`
+     (relative patterns are silently ignored), with `grep`, `glob` and
+     `list` set to `ask`. A test runs each translation against the real
+     binary for each version Althar allows, since a wrong pattern fails
+     open.
+   - Codex: `"none"` entries in a permission profile, once the device probe
+     confirms them.
 7. **Opt-in materialisation.**
    - Sparse worktrees and copies without disallowed subtrees, per project.
    - The reader rules refuse `git show` and `cat-file` on those paths.
