@@ -598,9 +598,13 @@ requirements derived from it (A1–D4), and its author wrote both.
 
 ### Which model audits
 
-Wait, as the person said, for their subscription choice. For the deep dive:
-the auditing sessions should run as Althar tasks with offline reader
-settings where possible, so the audit doesn't become a finding.
+Decided (2026-10-15): the person subscribed to Claude, so the deep dive runs
+on Claude Code with Opus 5.5 (`claude-opus-5-5`), the most capable model on
+that subscription, at high effort for the reproduction steps. A second,
+different model reviewing each step's findings stays worth having, but is
+not required to start. The auditing sessions run as Althar tasks with
+offline reader settings where possible, so the audit doesn't become a
+finding.
 
 ## Open questions
 
@@ -643,7 +647,7 @@ settings where possible, so the audit doesn't become a finding.
 ## Deep-dive sequence
 
 Implementation waits for the newest Althar; checks can start now. Each step
-is a task, run with the audit model once chosen, ending in confirmed
+is a task, run with the audit model (Claude Opus 5.5), ending in confirmed
 findings with a reproduction, a fix direction, and an ADR where a decision
 changes.
 
