@@ -393,9 +393,13 @@ In order of strength. Each is deterministic tool code, as §9 asks.
      harness.fail's C1 and D1.
    - Read kinds get a path check too: `pathsOf` already extracts paths, and
      `LOOKS` must stop being an unconditional allow when a policy exists.
-   - A shell command's paths can't be known (03, "Sandboxes are the
-     boundary for commands"), so a command that names a disallowed path is
-     refused. Commands are otherwise left to layer 5.
+   - A shell command's paths can't be known in general (03, "Sandboxes
+     are the boundary for commands"). So while a policy has a Disallow, a
+     command that names a disallowed path is refused, and so is one whose
+     paths can't be worked out: a glob, a recursive search, a substitution,
+     an interpreter. The probes showed these are exactly what gets past
+     Claude Code's own parser, so they can't be left to layer 5. Only
+     commands whose paths are all known and allowed go through.
 5. **Pushed-down denies in each agent's own settings.** Partial and lossy.
    - The robots grammar has longest-match-wins and Allow-wins ties. The
      agents' rules are deny-wins globs. Only a **conservative** translation
@@ -484,7 +488,10 @@ searching is Bash.
 
 With `failIfUnavailable: false`, as Althar sets it, the sandbox says
 "Commands will run WITHOUT sandboxing. Network and filesystem restrictions
-will NOT be enforced", and every command falls back to Bash's asks.
+will NOT be enforced". Commands then go through Bash's own permission
+check with no sandbox behind it. That check still applies the deny rules
+first: a command naming a denied path is refused without asking. Anything
+the deny rules don't catch then falls to Althar's `ask: ['Bash']`.
 
 So:
 

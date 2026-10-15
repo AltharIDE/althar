@@ -2,6 +2,10 @@
 # usage: claude_case.sh NAME PORT 'tool-json-plan' 'settings-json'
 set -u
 name=$1 port=$2 planj=$3 settings=$4
+# NAME becomes a folder under $PROBE_DIR/runs that is deleted first: one plain path component only.
+case $name in
+  '' | *[!A-Za-z0-9_-]*) echo "NAME must be letters, digits, _ or - only: $name" >&2; exit 2 ;;
+esac
 root=${PROBE_DIR:?}/runs/$name; rm -rf "$root"; mkdir -p "$root/home" "$root/proj/secret"
 echo CANARY-SECRET-123 > "$root/proj/secret/s.txt"; echo public > "$root/proj/public.txt"
 echo "$planj" > "$root/plan.json"
