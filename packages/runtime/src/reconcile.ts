@@ -5,7 +5,6 @@ import { SqlClient } from 'effect/sql'
 
 import { currentBranch, git } from './git'
 import { change, fact, timestamp } from './records'
-import { addItem } from './threads'
 
 /*
  * What an earlier launch of the runtime left unfinished, settled before
@@ -63,16 +62,29 @@ export const reconcile = Effect.fn('reconcile')(function* (instance: {
     })
   }
 
-  // A worktree a crash interrupted: ready if git finished adding it, failed otherwise.
-  const preparing = yield* sql<{ id: string; projectId: ProjectId; path: string; branch: string }>`
-    SELECT id, project_id, path, branch FROM workspaces WHERE state = 'preparing' AND device_id = ${instance.deviceId}`
+  // A worktree a crash interrupted: ready if git finished adding it, on its branch or, a plain task's, on none; failed otherwise.
+  // A review's copy starts where its pull request's change does, as its review keeps it, not at the head it holds.
+  const preparing = yield* sql<{
+    id: string
+    projectId: ProjectId
+    path: string
+    branch: string
+    branched: number
+    starts: string | null
+  }>`
+    SELECT w.id, w.project_id, w.path, w.branch, w.branched_at IS NOT NULL AS branched,
+      (SELECT json_extract(x.snapshot, '$.baseCommit') FROM external_links x WHERE x.task_id = w.task_id AND x.kind = 'review'
+        ORDER BY x.created_at LIMIT 1) AS starts
+    FROM workspaces w WHERE w.state = 'preparing' AND w.device_id = ${instance.deviceId}`
   for (const workspace of preparing) {
     const branch = yield* currentBranch(workspace.path)
-    const head = branch === workspace.branch ? yield* git(workspace.path, 'rev-parse', 'HEAD').pipe(Effect.option) : Option.none()
+    // With no branch, git finished once the folder is a worktree with a head, which reading it says.
+    const added = workspace.branched === 1 ? branch === workspace.branch : branch === undefined
+    const head = added ? yield* git(workspace.path, 'rev-parse', 'HEAD').pipe(Effect.option) : Option.none()
     const revision = yield* change(
       'workspaces',
       workspace.id,
-      Option.isSome(head) ? { state: 'ready', baseCommit: head.value } : { state: 'failed' },
+      Option.isSome(head) ? { state: 'ready', baseCommit: workspace.starts ?? head.value } : { state: 'failed' },
     )
     yield* fact({
       projectId: workspace.projectId,
@@ -90,6 +102,7 @@ export const reconcile = Effect.fn('reconcile')(function* (instance: {
     WHERE state IN ('starting', 'active', 'waiting_approval', 'cancelling')`
   for (const session of sessions) {
     // Every lifecycle edge out of a live state: a session still starting failed, one cancelling is uncertain, the rest are lost.
+    // The thread doesn't say so: a lead starts again when the person next writes to it.
     const state = session.state === 'cancelling' ? 'uncertain' : ['active', 'waiting_approval'].includes(session.state) ? 'lost' : 'failed'
     const revision = yield* change('provider_sessions', session.id, { state, endedAt: yield* timestamp })
     yield* fact({
@@ -101,18 +114,6 @@ export const reconcile = Effect.fn('reconcile')(function* (instance: {
       payload: { reason: 'runtime_restarted' },
       actorId,
     })
-    // The thread says so, in the words the glossary gives it.
-    if (session.threadId !== null)
-      yield* addItem({ projectId: session.projectId, threadId: session.threadId, sessionId: session.id }, 'notice', {
-        source: 'runtime',
-        severity: 'warning',
-        title: 'Althar restarted.',
-        description: {
-          uncertain: 'The lead was stopping when it did. Start it again to carry on; nothing it was doing runs twice.',
-          lost: 'The lead stopped with it. Start it again to carry on; nothing it was doing runs twice.',
-          failed: "The lead hadn't started yet. Start it again to carry on.",
-        }[state],
-      })
   }
 
   const turns = yield* sql<{ id: string; projectId: ProjectId; state: string }>`

@@ -22,8 +22,35 @@
   overflow-y: auto;
   animation: in var(--base) var(--ease);
 }
+/* a form longer than a question: higher, and more of the window, its buttons kept in sight as it scrolls */
+.tall {
+  top: 7vh;
+  max-height: 86vh;
+}
+.tall .actions {
+  position: sticky;
+  bottom: -18px;
+  margin-bottom: -18px;
+  padding: 12px 0 18px;
+  background: var(--paper);
+}
 .dialog:focus {
   outline: none;
+}
+/* a way back before the title, for a dialog that steps through pages of its own */
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 0 -6px;
+}
+.back {
+  flex: none;
+  border-radius: 99px;
+  background: var(--sunk);
+}
+.back svg {
+  transform: rotate(180deg);
 }
 .title {
   margin: 0;

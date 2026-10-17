@@ -33,24 +33,18 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  overflow: hidden;
-  padding: 16px 0 0 16px;
+  overflow: clip;
+  padding: 0 0 0 16px;
+}
+/* The lanes meet the header's line; what stands above them (or instead) keeps its own room. */
+.board > .failure {
+  padding: 16px 16px 0 0;
 }
 /* Beside the conversation, the lanes narrow before the board scrolls. */
 .both .board {
   --lane-min: 186px;
 }
 
-/* The code host isn't connected: a quiet line over the composer, with the way to connect it. */
-.host {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 8px;
-  margin: 0;
-  color: var(--t-3);
-  font-size: 12px;
-}
 
 .face {
   flex: 1;
@@ -68,7 +62,7 @@
   flex: 1;
   min-height: 0;
   padding-top: 40px;
-  overflow: hidden;
+  overflow: clip;
 }
 
 .composer {
@@ -80,6 +74,13 @@
   margin: 0;
   color: var(--danger);
   font-size: 13px;
+}
+
+/* Another agent picked, waiting for what the person says next. */
+.handover {
+  margin: 0;
+  color: var(--t-2);
+  font-size: 12.5px;
 }
 
 .quiet {

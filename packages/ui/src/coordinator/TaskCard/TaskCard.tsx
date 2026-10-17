@@ -1,7 +1,7 @@
 import { useId, type ReactNode, type Ref } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { Model, type ModelInfo } from '../../foundations/Model/Model'
+import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { cx } from '../../lib/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
@@ -36,6 +36,7 @@ export const taskCardText: TaskCardText = {
     [TaskStatus.Yours]: 'Waiting on you',
     [TaskStatus.Done]: 'Done',
     [TaskStatus.Paused]: 'Paused',
+    [TaskStatus.Queued]: 'Waiting',
     [TaskStatus.Stopped]: 'Stopped by you',
   },
   task: (task, started) => `Task ${task} · ${started}`,
@@ -60,6 +61,8 @@ export interface TaskCardProps {
   /** When it started: 2m ago. */
   started: string
   lead: ModelInfo
+  /** How hard its lead thinks, in the picker's words (High); left out where it isn't known. */
+  effort?: string
   /** A question, not a change: its lead is who answered it. */
   question?: boolean
   branch?: string
@@ -87,6 +90,7 @@ export function TaskCard({
   now,
   started,
   lead,
+  effort,
   question,
   branch,
   from,
@@ -126,6 +130,7 @@ export function TaskCard({
       <div className={s.foot}>
         <span className={s.lead}>
           {question ? t.answeredBy : t.lead} <Model model={lead} short className={s.leadModel} />
+          {effort !== undefined && <span className={s.effort}>{effort}</span>}
         </span>
         {branch && (
           <>
@@ -158,9 +163,8 @@ export function TaskCard({
           </>
         )}
         {onOpen && (
-          <Button variant={yours ? 'signal' : 'default'} className={s.open} onClick={() => onOpen(task)}>
+          <Button variant={yours ? 'signal' : 'default'} trailingIcon="arrow" className={s.open} onClick={() => onOpen(task)}>
             {yours ? t.answer : t.open}
-            <Icon name="arrow" size={11} />
           </Button>
         )}
       </div>

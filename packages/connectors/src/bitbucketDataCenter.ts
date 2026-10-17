@@ -1,22 +1,41 @@
 import { Effect, Schema } from 'effect'
 
+import { type Access, type AccessReason, line } from './access'
 import { type AdapterOptions, authorizationOf } from './credential'
 import { ConnectorFailed } from './errors'
 import { type Http, makeHttp } from './http'
 import type {
   Account,
   Activity,
+  ChangeList,
+  ChangeQuery,
   ChangeRequest,
   Check,
   CheckState,
   CodeHost,
   Comment,
+  ListedChange,
   MergeMethod,
   Person,
   Repository,
   Review,
   Verdict,
 } from './model'
+import { lacking, noReviews } from './model'
+import {
+  answered,
+  failedOf,
+  probe,
+  type Reached,
+  reachLine,
+  readAs,
+  refusalOf,
+  seenOf,
+  serverLine,
+  stopped,
+  UNREADABLE,
+  UNSAID,
+} from './probe'
 
 /*
  * Bitbucket Data Center, on a company's own server: a code host of pull
@@ -83,11 +102,30 @@ const PullAnswer = Schema.Struct({
   fromRef: RefAnswer,
   toRef: RefAnswer,
   author: Schema.optional(Schema.NullOr(Schema.Struct({ user: UserAnswer }))),
-  reviewers: Schema.optional(Schema.Array(Schema.Struct({ user: UserAnswer }))),
+  // Each reviewer, and how they left it: APPROVED, NEEDS_WORK, or UNAPPROVED.
+  reviewers: Schema.optional(Schema.Array(Schema.Struct({ user: UserAnswer, status: Schema.optional(Schema.String) }))),
   links: Schema.optional(Schema.Struct({ self: Schema.optional(Schema.Array(Schema.Struct({ href: Schema.String }))) })),
+  // Whether it would merge cleanly, as Data Center last worked it out: `current` false is from before a branch moved.
+  properties: Schema.optional(
+    Schema.Struct({
+      mergeResult: Schema.optional(Schema.Struct({ outcome: Schema.String, current: Schema.optional(Schema.Boolean) })),
+    }),
+  ),
   updatedDate: Schema.Number,
 })
 type PullAnswer = typeof PullAnswer.Type
+
+/** Whether a pull request's merge result says it conflicts with its target: nothing where it is out of date or unknown. */
+const conflictsOf = (result: { readonly outcome: string; readonly current?: boolean | undefined } | undefined) =>
+  result === undefined || result.current === false || (result.outcome !== 'CONFLICTED' && result.outcome !== 'CLEAN')
+    ? {}
+    : { conflicts: result.outcome === 'CONFLICTED' }
+
+/** Data Center's state for each a list can ask for: a declined pull request is closed. */
+const LISTED_STATES = { open: 'OPEN', closed: 'DECLINED', merged: 'MERGED', all: 'ALL' } as const
+
+/** How many pull requests a page of Data Center's list holds, at most. */
+const LISTED_PAGE = 100
 
 const Mergeability = Schema.Struct({
   canMerge: Schema.Boolean,
@@ -159,6 +197,8 @@ const Page = <A>(item: Schema.Codec<A, unknown>) =>
     isLastPage: Schema.optional(Schema.Boolean),
     nextPageStart: Schema.optional(Schema.NullOr(Schema.Number)),
   })
+
+const ListedPage = Page(PullAnswer)
 
 /** How many pages of a hundred activities, or build statuses, are read. */
 const PAGES = 10
@@ -306,7 +346,80 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
     deletions: null,
     changedFiles: null,
     updatedAt: iso(answer.updatedDate),
+    ...conflictsOf(answer.properties?.mergeResult),
   })
+
+  /** A pull request as a list gives it: where its reviewers left it, and no word of its checks, which a list doesn't say. */
+  const listedOf = (repository: Repository, answer: PullAnswer): ListedChange => {
+    const said = answer.reviewers ?? []
+    const fork = within(repository, answer.fromRef) ? null : answer.fromRef.repository.project.key
+    return {
+      ...changeOf(repository, answer),
+      // Never read from a list: what it says is read with the pull request.
+      body: '',
+      forkOwner: fork,
+      reviewDecision: said.some((one) => one.status === 'NEEDS_WORK')
+        ? 'changes_requested'
+        : said.some((one) => one.status === 'APPROVED')
+          ? 'approved'
+          : null,
+      checks: null,
+    }
+  }
+
+  /**
+   * A repository's pull requests, newest change first: by author, and asking
+   * the account to review, as Data Center filters by role; by words, as its
+   * filter text finds them, kept to those with them in the title; and drafts,
+   * which only some versions filter. Narrowed here, it reads page after page,
+   * within a bound, until it has more than asked or the list ends: a first
+   * page with none to keep doesn't hide those on the next.
+   */
+  const listChanges = (repository: Repository, query: ChangeQuery) =>
+    Effect.gen(function* () {
+      const limit = Math.min(Math.max(query.limit, 1), LISTED_PAGE)
+      const author = query.author?.trim().replace(/^@/, '')
+      const words = query.text?.trim().toLowerCase() ?? ''
+      // Narrowed here as well as there: a page as full as it can be, so as many as asked are left.
+      const narrowed = words !== '' || query.draft !== undefined
+      const params = new URLSearchParams({
+        state: LISTED_STATES[query.state],
+        order: 'NEWEST',
+        limit: String(narrowed ? LISTED_PAGE : limit),
+      })
+      if (author !== undefined && author !== '') {
+        params.set('role.1', 'AUTHOR')
+        params.set('username.1', author)
+      }
+      if (query.reviewRequested === true) {
+        params.set('role.2', 'REVIEWER')
+        params.set('username.2', (yield* whoami).name)
+      }
+      if (words !== '') params.set('filterText', words)
+      const kept: Array<PullAnswer> = []
+      let start: number | null | undefined = 0
+      let ended = false
+      for (let read = 0; read < (narrowed ? PAGES : 1) && start != null && kept.length <= limit; read += 1) {
+        const page: typeof ListedPage.Type = yield* http.cached(
+          ListedPage,
+          `${base(repository)}/pull-requests?${params.toString()}&start=${start}`,
+        )
+        kept.push(
+          ...page.values.filter(
+            (answer) =>
+              (words === '' || answer.title.toLowerCase().includes(words)) &&
+              (query.draft === undefined || (answer.draft === true) === query.draft),
+          ),
+        )
+        ended = page.isLastPage !== false
+        start = ended ? null : page.nextPageStart
+      }
+      const found = kept.toSorted((a, b) => b.updatedDate - a.updatedDate)
+      return {
+        changes: found.slice(0, limit).map((answer) => listedOf(repository, answer)),
+        more: found.length > limit || !ended,
+      } satisfies ChangeList
+    }).pipe(Effect.mapError(lacking('Repository read')))
 
   /** Whether this repository is the one a ref is in. */
   const within = (repository: Repository, ref: typeof RefAnswer.Type) =>
@@ -366,7 +479,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
   return {
     product,
     words: { noun: 'pull request', short: 'PR', prefix: '#' },
-    capabilities: { drafts: true, checkLogs: false, threads: true },
+    capabilities: { drafts: true, checkLogs: false, threads: true, reviews: false },
     account,
     repository: (path) =>
       Effect.gen(function* () {
@@ -419,6 +532,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
             ),
           )
       }),
+    listChanges,
     change: (repository, number) => Effect.map(http.cached(PullAnswer, pull(repository, number)), (answer) => changeOf(repository, answer)),
     markReady: (repository, change) =>
       Effect.gen(function* () {
@@ -485,6 +599,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
       ),
     // A build's log is the build server's, which Althar isn't signed in to.
     checkLog: () => Effect.succeed(null),
+    rerun: () => Effect.succeed(false),
     activity: (repository, number, cursor) =>
       Effect.gen(function* () {
         const activities = yield* all(ActivityAnswer, `${pull(repository, number)}/activities`)
@@ -549,6 +664,9 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
         // Althar's own reply: whether it counts as a member's doesn't matter, it is known by its receipt.
         (comment) => commentOf(repository, number, comment, { id: reply.threadId ?? String(comment.id), path: null, line: null }, true),
       ),
+    // Reviews of a change Althar didn't open are GitHub's alone, for now.
+    changeToReview: () => Effect.fail(noReviews(product, { noun: 'pull request', short: 'PR', prefix: '#' })),
+    postReview: () => Effect.fail(noReviews(product, { noun: 'pull request', short: 'PR', prefix: '#' })),
     pushTarget: (repository) =>
       Effect.map(options.credential, (credential) => ({
         url: `${web}/scm/${(repository.path[0] ?? '').toLowerCase()}/${repository.path[1] ?? ''}.git`,
@@ -557,3 +675,79 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
       })),
   }
 }
+
+/*
+ * What a Bitbucket Data Center connection can do. Its server answers
+ * first, and says who the token signs in as in a header. What an HTTP access
+ * token itself may do can't be read: only an account that can't write to a
+ * repository, which no token of it then can, is certain.
+ */
+
+export const accessBitbucketDataCenter: Access = (input) =>
+  Effect.gen(function* () {
+    const api = input.apiUrl.replace(/\/+$/, '')
+    const ask = (url: string) => probe(input, url)
+
+    const properties = yield* ask(`${api}/application-properties`)
+    const server = serverLine('server', input.webUrl, properties)
+    if (properties.status === 0) return stopped([server])
+    const name = properties.headers.get('x-ausername')
+    // The properties answer anyone: no one named in the header is a token the server didn't take.
+    if (!answered(properties) || name === null)
+      return stopped([server, line('account', 'no', { reason: answered(properties) ? { kind: 'refused' } : refusalOf(properties) })])
+    const users = yield* ask(`${api}/users?filter=${encodeURIComponent(name)}&limit=100`)
+    const user = (answered(users) ? readAs(Page(UserAnswer), users) : undefined)?.values.find(
+      (found) => found.name.toLowerCase() === name.toLowerCase(),
+    )
+    const account =
+      user === undefined
+        ? { id: properties.headers.get('x-auserid') ?? name, login: name, name: null }
+        : { id: String(user.id), login: user.name, name: user.displayName ?? null }
+
+    const reached = yield* Effect.forEach(
+      input.repositories,
+      (path) =>
+        Effect.gen(function* () {
+          // A remote's path may say more than `PROJECT/repo`: the last two are the repository.
+          const [project = '', slug = ''] = path.slice(-2)
+          const answer = yield* ask(`${api}/projects/${encodeURIComponent(project)}/repos/${encodeURIComponent(slug)}`)
+          if (!answered(answer))
+            return {
+              path,
+              // Data Center's 401 is also its word for a repository the account may not see.
+              missed:
+                answer.status === 404 || answer.status === 401 || answer.status === 403
+                  ? { kind: 'unseen', names: [path.join('/')], url: null }
+                  : failedOf(answer),
+            } satisfies Reached<boolean | null>
+          const found = readAs(RepositoryAnswer, answer)
+          if (found === undefined) return { path, missed: UNREADABLE } satisfies Reached<boolean | null>
+          // Whether the account may write there, as the adapter asks: the repositories it may write to, by this one's name.
+          const writable = yield* ask(
+            `${api}/repos?projectkey=${encodeURIComponent(found.project.key)}&name=${encodeURIComponent(found.name)}&permission=REPO_WRITE&limit=100`,
+          )
+          const listed = answered(writable) ? readAs(Page(Schema.Struct({ id: Schema.Number })), writable) : undefined
+          return { path, seen: listed === undefined ? null : listed.values.some((one) => one.id === found.id) } satisfies Reached<
+            boolean | null
+          >
+        }),
+      { concurrency: 4 },
+    )
+    const writes = seenOf(reached)
+    const role: AccessReason = { kind: 'role', role: null }
+    // The account can't write to one: neither can its token. Where it can, the token's own permission isn't said.
+    const cannot = writes.includes(false)
+
+    return {
+      account,
+      lines: [
+        server,
+        line('account', 'ok', { fact: account.login }),
+        ...(reached.length > 0 ? [reachLine(reached, null)] : []),
+        cannot ? line('push', 'no', { reason: role }) : line('push', 'unknown', { reason: UNSAID }),
+        cannot ? line('changes', 'no', { reason: role }) : line('changes', 'unknown', { reason: UNSAID }),
+      ],
+      expiresAt: null,
+      scopes: null,
+    }
+  })

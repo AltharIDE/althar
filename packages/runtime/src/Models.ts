@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,10 +8,10 @@ import { type AgentDefinition, type AgentSession, type ConfigOption, connect } f
 import { Context, type Crypto, Duration, Effect, Exit, Layer } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
-import { type AgentEntry, Agents } from './Config'
+import { type AgentEntry, Agents, RuntimeConfig } from './Config'
 import { UnknownAgent } from './errors'
 import { Instance } from './Instance'
-import { defaultEffortsOf, setDefaultEffort } from './preferences'
+import { blockedModelsOf, defaultEffortsOf, setDefaultEffort, setModelBlocked } from './preferences'
 import { change, timestamp } from './records'
 import { SignIns } from './SignIns'
 
@@ -39,11 +39,15 @@ export interface AgentModels {
   readonly effort: string | null
   /** The person's default effort for each model they set one for. */
   readonly defaults: ReadonlyArray<{ readonly model: string; readonly effort: string }>
+  /** The models the person switched off, by id (ADR-015). */
+  readonly blocked: ReadonlyArray<string>
   /** Being asked now, for an agent not seen before. */
   readonly probing: boolean
+  /** It takes images in a message, as it said when last asked or started; null until it has said. */
+  readonly images: boolean | null
 }
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance | Agents | SignIns
+type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance | Agents | SignIns | RuntimeConfig
 
 export interface OfferedModel {
   readonly id: string
@@ -56,7 +60,7 @@ export interface OfferedModel {
 }
 
 /** What an agent's settings say it offers, and what it is on. */
-type Offered = Omit<AgentModels, 'probing' | 'defaults'>
+type Offered = Omit<AgentModels, 'probing' | 'defaults' | 'blocked'>
 
 /** How long starting an agent to ask it its settings may take. */
 const PROBE_TIMEOUT = Duration.seconds(30)
@@ -89,7 +93,7 @@ const effortsOn = (definition: AgentDefinition, options: ReadonlyArray<ConfigOpt
 }
 
 /** An agent's models, from its session's settings: the efforts of the one it is on, and what it is on. */
-export const modelsOf = (definition: AgentDefinition, options: ReadonlyArray<ConfigOption>): Offered => {
+export const modelsOf = (definition: AgentDefinition, options: ReadonlyArray<ConfigOption>, images: boolean | null = null): Offered => {
   const on = current(modelOption(definition, options))
   const { efforts } = effortsOn(definition, options)
   return {
@@ -104,6 +108,7 @@ export const modelsOf = (definition: AgentDefinition, options: ReadonlyArray<Con
     })),
     model: on,
     effort: current(effortOption(definition, options)),
+    images,
   }
 }
 
@@ -114,10 +119,10 @@ export const modelsOf = (definition: AgentDefinition, options: ReadonlyArray<Con
  * A model it can't be put on, or isn't put on in time, keeps what is known
  * of it.
  */
-const walk = (definition: AgentDefinition, session: AgentSession) =>
+const walk = (definition: AgentDefinition, session: AgentSession, images: boolean) =>
   Effect.gen(function* () {
     const first = yield* session.options
-    const offered = modelsOf(definition, first)
+    const offered = modelsOf(definition, first, images)
     // The model it is on has said already.
     const read = new Map(
       offered.models
@@ -150,6 +155,18 @@ const settingsIn = (config: string): ReadonlyArray<ConfigOption> => {
   }
 }
 
+/** Whether a session's agent said it takes images, as its settings kept what it said of itself; null for one from before that was kept. */
+const imagesIn = (config: string): boolean | null => {
+  try {
+    const parsed: unknown = JSON.parse(config)
+    const agent = typeof parsed === 'object' && parsed !== null && 'agent' in parsed ? parsed.agent : undefined
+    const images = typeof agent === 'object' && agent !== null && 'images' in agent ? agent.images : undefined
+    return typeof images === 'boolean' ? images : null
+  } catch {
+    return null
+  }
+}
+
 export class Models extends Context.Service<
   Models,
   {
@@ -161,11 +178,22 @@ export class Models extends Context.Service<
       readonly model: string
       readonly effort: string
     }): Effect.Effect<void, SqlError.SqlError | UnknownAgent>
+    /** Switches one of an agent's models off, or on again (ADR-015). */
+    setModelBlocked(input: {
+      readonly agentId: string
+      readonly model: string
+      readonly blocked: boolean
+    }): Effect.Effect<void, SqlError.SqlError | UnknownAgent>
+    /** Forgets what asking an agent found, as when it is newly installed: it is asked again, and an asking still under way counts for nothing. */
+    forget(agentId: string): Effect.Effect<void>
   }
 >()('@althar/runtime/Models') {
   static readonly layer: Layer.Layer<Models, never, Store> = Layer.effect(
     Models,
     Effect.gen(function* () {
+      const config = yield* RuntimeConfig
+      // Where the probe starts: an agent whose copy lives outside the sandbox (a Flatpak) needs a folder the device sees too.
+      const probeBase = config.probeRoot ?? tmpdir()
       const sql = yield* SqlClient.SqlClient
       const agents = yield* Agents
       const signIns = yield* SignIns
@@ -176,15 +204,20 @@ export class Models extends Context.Service<
       /* What asking each agent found this launch; an agent being asked has no entry yet. */
       const probed = new Map<string, Offered | null>()
       const probing = new Set<string>()
+      /* How often each agent's findings were forgotten: an asking begun before the last time counts for nothing. */
+      const forgotten = new Map<string, number>()
 
       /**
        * Starts the agent in an empty folder, read-only, to read its settings,
        * and stops it. Its process is recorded before it is spawned, as any
        * agent's is, so one a crash leaves behind is stopped at the next launch.
        */
-      const probe = (entry: AgentEntry) =>
+      const probe = (entry: AgentEntry, asOf = forgotten.get(entry.definition.id) ?? 0) =>
         Effect.acquireUseRelease(
-          Effect.sync(() => mkdtempSync(join(tmpdir(), 'althar-models-'))),
+          Effect.sync(() => {
+            mkdirSync(probeBase, { recursive: true })
+            return mkdtempSync(join(probeBase, 'althar-models-'))
+          }),
           (folder) =>
             Effect.gen(function* () {
               const { definition } = entry
@@ -205,7 +238,7 @@ export class Models extends Context.Service<
               const read = yield* Effect.exit(
                 Effect.scoped(
                   Effect.gen(function* () {
-                    const session = yield* Effect.gen(function* () {
+                    const { session, images } = yield* Effect.gen(function* () {
                       const connection = yield* connect({
                         transport,
                         // It is never prompted, so it has nothing to ask.
@@ -220,14 +253,15 @@ export class Models extends Context.Service<
                           environmentDigest: connection.process.environmentDigest,
                           state: 'running',
                         })
-                      return yield* connection.newSession({
+                      const session = yield* connection.newSession({
                         cwd: folder,
                         mode: definition.modes.reader,
                         modeOptionId: definition.options.mode,
                         ...(definition.sessionMeta === undefined ? {} : { meta: definition.sessionMeta('reader') }),
                       })
+                      return { session, images: connection.info.images }
                     }).pipe(Effect.timeout(PROBE_TIMEOUT))
-                    return yield* walk(definition, session)
+                    return yield* walk(definition, session, images)
                   }),
                 ),
               )
@@ -241,31 +275,33 @@ export class Models extends Context.Service<
           (folder) => Effect.sync(() => rmSync(folder, { recursive: true, force: true })),
         ).pipe(
           Effect.orElseSucceed(() => null),
-          Effect.tap((found) => Effect.sync(() => probed.set(entry.definition.id, found))),
-          Effect.ensuring(Effect.sync(() => probing.delete(entry.definition.id))),
+          Effect.tap((found) => Effect.sync(() => current(entry, asOf) && probed.set(entry.definition.id, found))),
+          Effect.ensuring(Effect.sync(() => current(entry, asOf) && probing.delete(entry.definition.id))),
         )
+      const current = (entry: AgentEntry, asOf: number) => (forgotten.get(entry.definition.id) ?? 0) === asOf
 
       const of = (entry: AgentEntry) =>
         Effect.gen(function* () {
           const { definition } = entry
           const defaults = yield* defaultEffortsOf(definition.id)
+          const blocked = yield* blockedModelsOf(definition.id)
           // Its settings as the session started; what it is on now, as the person last set it.
           const [latest] = yield* sql<{ config: string; model: string | null; effort: string | null }>`
             SELECT config, model, effort FROM provider_sessions WHERE agent_id = ${definition.id} AND config IS NOT NULL
             ORDER BY started_at DESC LIMIT 1`
           const settings = latest === undefined ? [] : settingsIn(latest.config)
-          const seen = modelsOf(definition, settings)
+          const seen = modelsOf(definition, settings, latest === undefined ? null : imagesIn(latest.config))
           const now = latest === undefined ? {} : { model: latest.model, effort: latest.effort }
           // What it said when asked this launch is newer than any session: a model it offers since then is there.
           const asked = probed.get(definition.id)
-          if (asked !== undefined) return { ...(asked ?? seen), ...now, defaults, probing: false }
+          if (asked !== undefined) return { ...(asked ?? seen), ...now, defaults, blocked, probing: false }
           // Not asked yet this launch: asked now, in the background, if it is signed in; its latest session says until then.
           if (!probing.has(definition.id) && (yield* signIns.of(definition.id)) !== 'signed_out') {
             probing.add(definition.id)
             yield* Effect.forkIn(probe(entry), scope)
-            return { ...seen, ...now, defaults, probing: true }
+            return { ...seen, ...now, defaults, blocked, probing: true }
           }
-          return { ...seen, ...now, defaults, probing: probing.has(definition.id) }
+          return { ...seen, ...now, defaults, blocked, probing: probing.has(definition.id) }
         })
 
       return Models.of({
@@ -275,6 +311,17 @@ export class Models extends Context.Service<
             const entry = yield* agents.get(input.agentId)
             yield* setDefaultEffort(entry.definition.id, input.model, input.effort)
           }).pipe(Effect.provide(context)),
+        setModelBlocked: (input) =>
+          Effect.gen(function* () {
+            const entry = yield* agents.get(input.agentId)
+            yield* setModelBlocked(entry.definition.id, input.model, input.blocked)
+          }).pipe(Effect.provide(context)),
+        forget: (agentId) =>
+          Effect.sync(() => {
+            forgotten.set(agentId, (forgotten.get(agentId) ?? 0) + 1)
+            probed.delete(agentId)
+            probing.delete(agentId)
+          }),
       })
     }),
   )

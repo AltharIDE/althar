@@ -2,7 +2,7 @@ import { RadioGroup } from 'radix-ui'
 import { useEffect, useRef } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
-import { Model, type ModelInfo } from '../../foundations/Model/Model'
+import { Model, type ModelInfo } from '../../primitives/Model/Model'
 import { cx } from '../../lib/cx'
 import { useControlled } from '../../lib/controlled'
 import { Button } from '../../primitives/Button/Button'
@@ -150,7 +150,7 @@ export function ModelPick({
       className={s.pop}
       trigger={
         <button type="button" className={cx(s.button, s[variant])} aria-label={t.current(owner, model.short, level)}>
-          <Model model={model} short />
+          <Model model={model} short className={s.name} />
           {level !== null && <span className={s.effort}>{level}</span>}
           <Icon name="chevronD" size={10} className={s.chev} />
         </button>

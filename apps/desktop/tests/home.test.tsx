@@ -2,23 +2,23 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '@althar/contracts'
 import type { HomeCall, HomeEvent, HomeTask, ProjectSummary } from '@althar/contracts'
 import { ProjectInk } from '@althar/ui'
 
 import { HomeView, lineOf, refOf } from '../src/renderer/features/home/HomeView'
+import { clock } from '../src/renderer/shared/time'
 import { useHome } from '../src/renderer/features/home/useHome'
-import { SettingsView } from '../src/renderer/features/settings/SettingsView'
-import { useAppIcon } from '../src/renderer/features/settings/useAppIcon'
-import { useEdgePlace } from '../src/renderer/features/settings/useEdgePlace'
-import { useConnections } from '../src/renderer/features/connections/useConnections'
 import { useStart } from '../src/renderer/features/start/useStart'
-import { card, change, changed, fakeClient, fakeHost, home, project } from './fixtures'
+import { NewTabContext } from '../src/renderer/features/tabs/TabsFrame'
+import { card, change, changed, fakeClient, home, project } from './fixtures'
 import { withServices } from './render'
 
 /*
  * The home: across projects, what waits on the person, answered where it is
  * or opened as its task; what is in progress; what the loop did since they
- * last left; the projects beside it; and the bar's way to settings.
+ * last left; and the projects beside it. Althar's settings are the window's,
+ * on every screen (settings.test.tsx, tabs.test.tsx).
  */
 
 const halyard: ProjectSummary = { ...project, id: 'p2', name: 'halyard', slug: 'halyard', ink: 'rose', lastWorkAt: null }
@@ -75,6 +75,9 @@ const result: StepResult = {
   change: null,
   verdict: null,
   findings: [],
+  built: null,
+  evidence: [],
+  unverified: null,
   agentId: null,
 }
 
@@ -136,6 +139,17 @@ const busy = () =>
       stuck,
       { ...permission, id: 'a3', title: 'Write outside the worktree', command: null, projectId: 'p1' },
       { ...stuck, id: 'a4', stuck: { ...stuck.stuck!, agentId: null }, taskTitle: 'Nobody on it' },
+      {
+        ...stuck,
+        id: 'a5',
+        stuck: {
+          ...stuck.stuck!,
+          why: 'usage_limit',
+          agentId: 'codex',
+          limit: { accountId: 'acc_codex', resetsAt: '2026-09-29T14:00:00.000Z', choices: [] },
+        },
+        taskTitle: 'Out of it',
+      },
       { ...permission, id: 'x3', title: 'Gone call', projectId: 'gone' },
     ],
     events: [
@@ -158,18 +172,8 @@ function Home({
   onProject = vi.fn(),
   onTalk = vi.fn(),
   onTask = vi.fn(),
-  onSettings = vi.fn(),
-}: Partial<Record<'onProject' | 'onTalk' | 'onTask' | 'onSettings', (id: string) => void>>) {
-  return (
-    <HomeView
-      model={useHome()}
-      start={useStart()}
-      onProject={onProject}
-      onTalk={onTalk}
-      onTask={onTask}
-      onSettings={() => onSettings('settings')}
-    />
-  )
+}: Partial<Record<'onProject' | 'onTalk' | 'onTask', (id: string) => void>>) {
+  return <HomeView model={useHome()} start={useStart()} onProject={onProject} onTalk={onTalk} onTask={onTask} />
 }
 
 describe('the home', () => {
@@ -177,115 +181,387 @@ describe('the home', () => {
     const onTask = vi.fn()
     const { client } = fakeClient({ getHome: vi.fn(async () => busy()) })
     withServices(<Home onTask={onTask} />, client)
-    const needs = await screen.findByRole('region', { name: /Needs you/ })
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
     expect(within(needs).getByText('npm publish')).toBeTruthy()
-    expect(within(needs).getByText('Claude Code stopped before the step was done.')).toBeTruthy()
+    expect(
+      within(needs).getByText(
+        'Claude Code closed before finishing the step. This is usually harmless: tell it to carry on, or hand the step to another agent.',
+      ),
+    ).toBeTruthy()
     // A change on its branch says its size; tasks are named by their titles alone, never their slugs.
     expect(within(needs).getByText('On its branch: 3 files, +40 −12')).toBeTruthy()
     expect(within(needs).getByText('On its branch')).toBeTruthy()
     expect(screen.queryByText(/althar\/branch|retry-the-call|name-it/)).toBeNull()
-    // A change with its checks, the worst first.
-    expect(within(needs).getByText('1 check failed')).toBeTruthy()
-    expect(within(needs).getByText('No checks')).toBeTruthy()
-    expect(within(needs).getByText('The agent stopped before the step was done.')).toBeTruthy()
+    // A change with what stands between it and merging, or how its checks went, then how big, in its one line.
+    expect(within(needs).getByText('api #12 · test failed · +12 −3')).toBeTruthy()
+    expect(within(needs).getByText('api #13 · No checks ran')).toBeTruthy()
+    expect(
+      within(needs).getByText(
+        'The agent closed before finishing the step. This is usually harmless: tell it to carry on, or hand the step to another agent.',
+      ),
+    ).toBeTruthy()
     expect(within(needs).getAllByText('Write outside the worktree')).toHaveLength(2)
     expect(screen.queryByText(/^Gone/)).toBeNull()
+    // A step a usage limit stopped is out of usage, here as in its task, with when the agent is back.
+    const out = within(needs).getByRole('article', { name: 'Out of it' })
+    expect(within(out).getByText('Out of usage')).toBeTruthy()
+    expect(within(out).getByText(`Codex reached its usage limit, until ${clock('2026-09-29T14:00:00.000Z')}.`)).toBeTruthy()
 
-    // Allowed where it is: the card folds to what was said.
+    // Allowed where it is: the line stays, quiet, with what was said where its buttons were, and has focus.
     await userEvent.click(within(needs).getAllByRole('button', { name: 'Allow once' })[0]!)
     expect(client.answer).toHaveBeenCalledWith({ attentionId: 'a1', decision: 'allow' })
-    expect(await within(needs).findByText('Allowed npm publish')).toBeTruthy()
-    expect(within(needs).getByText('in halyard')).toBeTruthy()
+    const settled = await within(needs).findByRole('article', { name: 'Run npm publish', description: 'Allowed Once · in halyard' })
+    await waitFor(() => expect(settled).toBe(document.activeElement))
+    expect(within(settled).queryByRole('button', { name: /Allow once|Deny/ })).toBeNull()
 
-    // Review opens the task itself, and the projects stay where they are.
-    await userEvent.click(within(needs).getAllByRole('button', { name: 'Review' })[0]!)
-    expect(onTask).toHaveBeenLastCalledWith('th5')
+    // Review opens a task with nothing to do from its line, and the projects stay where they are; the answered line kept its project's place.
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['halyard', 'meridian'])
+    await userEvent.click(
+      within(within(needs).getByRole('article', { name: 'Ended on its branch' })).getByRole('button', { name: 'Review' }),
+    )
+    expect(onTask).toHaveBeenLastCalledWith('th8')
     expect(screen.queryByRole('complementary', { name: 'Beside the home' })).toBeNull()
     expect(screen.getByRole('complementary', { name: 'Projects' })).toBeTruthy()
 
-    // A stuck step opens its task to be answered there; so does a card's title.
+    // A stuck step opens its task to be answered there; so does a line's title.
     await userEvent.click(within(needs).getAllByRole('button', { name: 'Open' })[0]!)
     expect(onTask).toHaveBeenLastCalledWith('th4')
     await userEvent.click(within(needs).getByRole('button', { name: 'Name it better' }))
     expect(onTask).toHaveBeenLastCalledWith('th5')
   })
 
-  it('denies where it is, and opens the first thing that waits from the bar', async () => {
-    const onTask = vi.fn()
-    const { client } = fakeClient({ getHome: vi.fn(async () => busy()) })
-    withServices(<Home onTask={onTask} />, client)
-    const needs = await screen.findByRole('region', { name: /Needs you/ })
-    await userEvent.click(within(needs).getAllByRole('button', { name: 'Deny' })[0]!)
-    expect(client.answer).toHaveBeenCalledWith({ attentionId: 'a1', decision: 'reject' })
-    expect(await within(needs).findByText('Didn’t allow npm publish')).toBeTruthy()
-    await userEvent.click(within(screen.getAllByRole('banner')[0]!).getByRole('button', { name: /need you/ }))
-    expect(onTask).toHaveBeenCalledWith('th4')
+  it('says why a push from a line failed, and offers to try again', async () => {
+    const push = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError({ reason: 'ConnectorFailed', message: 'GitHub says: the branch is protected' }))
+      .mockResolvedValue(undefined)
+    const { client } = fakeClient({
+      push,
+      getHome: vi.fn(async () =>
+        home({
+          looked: null,
+          tasks: [
+            task({
+              taskId: 'r22',
+              threadId: 'thr22',
+              title: 'Commits to push',
+              phase: 'ready',
+              change: change({ number: 22, draft: false, localHead: 'def456', unpushed: 3 }),
+            }),
+          ],
+          calls: [],
+          events: [],
+          projects: [project],
+        }),
+      ),
+    })
+    withServices(<Home onTask={vi.fn()} />, client)
+    const line = within(await screen.findByRole('article', { name: 'Commits to push' }))
+    await userEvent.click(line.getByRole('button', { name: 'Push 3 commits to #22' }))
+    expect((await line.findByRole('alert')).textContent).toContain('Push failed: GitHub says: the branch is protected')
+    await userEvent.click(line.getByRole('button', { name: 'Try pushing 3 commits to #22 again' }))
+    await waitFor(() => expect(push).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(line.queryByRole('alert')).toBeNull())
   })
 
-  it('opens the first ready task from the bar when no call waits', async () => {
+  it('says what stands between a ready change and merging, and does the next thing from its line', async () => {
+    const passed = { outcome: 'passed' as const, passed: 5, failed: 0, running: 0, total: 5, failing: [], list: [] }
+    const ready = (n: number, title: string, overrides: Parameters<typeof change>[0]) =>
+      task({
+        taskId: `r${n}`,
+        threadId: `thr${n}`,
+        title,
+        phase: 'ready',
+        change: change({ number: n, draft: false, checks: passed, ...overrides }),
+      })
+    const { client } = fakeClient({
+      getHome: vi.fn(async () =>
+        home({
+          looked: null,
+          tasks: [
+            ready(21, 'Good to merge', {}),
+            ready(22, 'Commits to push', { localHead: 'def456', unpushed: 3 }),
+            ready(23, 'In conflict', { conflicts: true, target: 'main' }),
+            ready(24, 'A check failed', { checks: change().checks }),
+            ready(25, 'Checks still running', { checks: { ...passed, outcome: 'running', passed: 3, running: 2 } }),
+            ready(26, 'A check cancelled', {
+              checks: {
+                ...passed,
+                passed: 1,
+                total: 2,
+                list: [
+                  { name: 'lint', state: 'passed', summary: null },
+                  { name: 'e2e', state: 'cancelled', summary: null },
+                ],
+              },
+            }),
+          ],
+          calls: [],
+          events: [],
+          projects: [project],
+        }),
+      ),
+    })
     const onTask = vi.fn()
-    const one = busy()
-    const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...one, calls: [] })) })
     withServices(<Home onTask={onTask} />, client)
-    await screen.findByRole('heading', { name: 'Name it better', level: 3 })
-    await userEvent.click(within(screen.getAllByRole('banner')[0]!).getByRole('button', { name: /needs? you/ }))
-    expect(onTask).toHaveBeenCalledWith('th5')
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const line = (title: string) => within(within(needs).getByRole('article', { name: title }))
+    expect(line('Good to merge').getByText('api #21 · All 5 checks passed · +12 −3')).toBeTruthy()
+    expect(line('Commits to push').getByText('api #22 · 3 commits not on the PR · +12 −3')).toBeTruthy()
+    expect(line('In conflict').getByText('api #23 · Conflicts with main · +12 −3')).toBeTruthy()
+    expect(line('Checks still running').getByText('api #25 · Checks running, 3 of 5 passed · +12 −3')).toBeTruthy()
+
+    // The person's own to do, done at once, at the heads they saw.
+    await userEvent.click(line('Good to merge').getByRole('button', { name: 'Accept and merge #21' }))
+    expect(client.merge).toHaveBeenCalledWith('r21', 'abc123', 'https://github.com/meridian/api/pull/12')
+    await userEvent.click(line('Commits to push').getByRole('button', { name: 'Push 3 commits to #22' }))
+    expect(client.push).toHaveBeenCalledWith('r22', 'def456', 'https://github.com/meridian/api/pull/12')
+    // The lead's, a link into the task, where it is told: nothing is sent from here.
+    await userEvent.click(line('In conflict').getByRole('button', { name: 'Ask the lead to resolve it' }))
+    expect(onTask).toHaveBeenLastCalledWith('thr23')
+    await userEvent.click(line('A check failed').getByRole('button', { name: 'Ask the lead to fix it' }))
+    expect(onTask).toHaveBeenLastCalledWith('thr24')
+    expect(client.send).not.toHaveBeenCalled()
+    // While checks run there's nothing to do but wait: its button opens it.
+    await userEvent.click(line('Checks still running').getByRole('button', { name: 'Review' }))
+    expect(onTask).toHaveBeenLastCalledWith('thr25')
+    // A cancelled check is in the way, not a pass, and it is run again on the host: its button opens it.
+    expect(line('A check cancelled').getByText('api #26 · e2e cancelled · +12 −3')).toBeTruthy()
+    await userEvent.click(line('A check cancelled').getByRole('button', { name: 'Review' }))
+    expect(onTask).toHaveBeenLastCalledWith('thr26')
   })
 
-  it('counts as running only the tasks that are, and shows no agents in the bar', async () => {
+  it('denies where it is', async () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => busy()) })
     withServices(<Home />, client)
-    const bar = (await screen.findAllByRole('banner'))[0]!
-    // Two have an agent on them, or are held for a reset; the stopped one and the one waiting on a call are in progress, not running.
-    await within(bar).findByText('2 running')
-    expect(within(bar).queryByText(/Claude Code|Codex|OpenCode/)).toBeNull()
-    expect(within(bar).queryByRole('img')).toBeNull()
-    const progress = screen.getByRole('region', { name: /In progress/ })
-    expect(within(progress).getByText('Stopped work')).toBeTruthy()
-    expect(within(progress).getByText('Waits on a call')).toBeTruthy()
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    await userEvent.click(within(needs).getAllByRole('button', { name: 'Deny' })[0]!)
+    expect(client.answer).toHaveBeenCalledWith({ attentionId: 'a1', decision: 'reject' })
+    expect(await within(needs).findByRole('article', { name: 'Run npm publish', description: 'Denied Once · in halyard' })).toBeTruthy()
   })
 
-  it('shows what runs, what the loop did, and the projects, and opens each', async () => {
+  it('says a stuck pull request in its own words, not the agent’s', async () => {
+    const publish: HomeCall = {
+      ...stuck,
+      id: 'a9',
+      stuck: { step: 'publish', why: 'restarted', detail: null, agentId: null, round: 0, open: 0 },
+    }
+    const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), calls: [publish] })) })
+    withServices(<Home />, client)
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    expect(
+      within(needs).getByText(
+        'Althar restarted twice while opening the pull request, so it paused in case that caused it. If you restarted Althar yourself, try again.',
+      ),
+    ).toBeTruthy()
+  })
+
+  it('offers on a permission’s card what its task’s card offers: always allow, never allow, and deny with a note', async () => {
+    const offered: HomeCall = {
+      ...permission,
+      reason: "This project asks you before anything an agent does beyond the task's own files.",
+      command: 'npm test',
+      always: { command: 'npm test', prefix: 'npm test', kind: null, allow: ['exact', 'prefix'], deny: ['exact', 'prefix'] },
+    }
+    const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), calls: [offered] })) })
+    withServices(<Home />, client)
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    await userEvent.click(within(needs).getByRole('button', { name: 'More answers' }))
+    expect(screen.getByText('An always or a never is kept in halyard’s rules')).toBeTruthy()
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Always allow commands starting “npm test”' }))
+    expect(client.answer).toHaveBeenCalledWith({ attentionId: 'a1', decision: 'allow', always: 'prefix' })
+    expect(
+      await within(needs).findByRole('article', { name: 'Run npm publish', description: 'Allowed Always · kept in halyard’s rules' }),
+    ).toBeTruthy()
+  })
+
+  it('denies from a permission’s card with what to do instead', async () => {
+    const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), calls: [permission] })) })
+    withServices(<Home />, client)
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    await userEvent.click(within(needs).getByRole('button', { name: 'More answers' }))
+    // Kept for the person by the always-ask list, and offered no always by the runtime: the note alone.
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1)
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Deny, and say what to do instead' }))
+    await userEvent.type(within(needs).getByRole('textbox', { name: 'Say what to do instead' }), 'Publish from CI{Enter}')
+    expect(client.answer).toHaveBeenCalledWith({ attentionId: 'a1', decision: 'reject', reason: 'Publish from CI' })
+    expect(
+      await within(needs).findByRole('article', { name: 'Run npm publish', description: 'Denied Once · Publish from CI' }),
+    ).toBeTruthy()
+  })
+
+  it('brings back a permission whose answer didn’t go through, with what went wrong', async () => {
+    const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), calls: [permission] })) })
+    vi.mocked(client.answer).mockRejectedValueOnce(new ApiError({ reason: 'AttentionClosed', message: 'That call was already answered.' }))
+    withServices(<Home />, client)
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    await userEvent.click(within(needs).getByRole('button', { name: 'Allow once' }))
+    expect(await screen.findByText('That call was already answered.')).toBeTruthy()
+    expect(await within(needs).findByRole('button', { name: 'Allow once' })).toBeTruthy()
+    expect(within(needs).queryByText('Allowed')).toBeNull()
+  })
+
+  it('says in a project’s row only what is off in its work, and nothing of the agents', async () => {
+    const { client } = fakeClient({ getHome: vi.fn(async () => busy()) })
+    withServices(<Home />, client)
+    const projects = await screen.findByRole('complementary', { name: 'Projects' })
+    // The work in progress is in its project's row, which says only what is off: the stopped one and the one waiting.
+    expect(within(projects).getByText('1 stopped · 1 waiting')).toBeTruthy()
+    // Which agents are signed in is for settings, not the home.
+    expect(within(projects).queryByText(/Claude Code|Codex|OpenCode/)).toBeNull()
+  })
+
+  it('keeps an answered line where it was once the runtime no longer lists its call, and says only what still waits', async () => {
+    const later: HomeCall = {
+      ...permission,
+      id: 'a8',
+      threadId: 'th8',
+      title: 'Run cargo build',
+      command: 'cargo build',
+      createdAt: '2026-10-07T09:20:00.000Z',
+      projectId: 'p1',
+    }
+    let calls: ReadonlyArray<HomeCall> = [permission, later]
+    const { client, emit } = fakeClient({ getHome: vi.fn(async () => ({ ...busy(), tasks: [], calls })) })
+    withServices(<Home />, client)
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    expect(screen.getByText('in halyard and meridian')).toBeTruthy()
+    await userEvent.click(
+      within(within(needs).getByRole('article', { name: 'Run npm publish' })).getByRole('button', { name: 'Allow once' }),
+    )
+    // The runtime has closed it: read again, the line stays first, where it was, and only meridian still waits.
+    calls = [later]
+    act(() => emit(changed('attention_request', 'a1', 'th3', 'p2')))
+    await waitFor(() => expect(screen.getByText('in meridian')).toBeTruthy())
+    expect(
+      within(needs)
+        .getAllByRole('article')
+        .map((line) => line.getAttribute('aria-describedby') === null),
+    ).toEqual([false, true])
+    expect(within(needs).getByRole('article', { name: 'Run npm publish', description: 'Allowed Once · in halyard' })).toBeTruthy()
+  })
+
+  it('leaves out a plain task that finished: it waits on its board, and asks nothing of the person here', async () => {
+    const one = busy()
+    const finished = task({ taskId: 't20', threadId: 'th20', title: 'Which partners call v1?', slug: 'v1', phase: 'ready', kind: 'plain' })
+    const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...one, tasks: [...one.tasks, finished] })) })
+    withServices(<Home />, client)
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    expect(within(needs).getByRole('article', { name: 'Name it better' })).toBeTruthy()
+    expect(screen.queryByText('Which partners call v1?')).toBeNull()
+  })
+
+  it('lists a drafted review by its pull request, whose it is and what it found, to review', async () => {
+    const one = busy()
+    const drafted = task({
+      taskId: 't21',
+      threadId: 'th21',
+      title: 'Review #1199',
+      slug: 'review-1199',
+      phase: 'ready',
+      kind: 'review',
+      branch: null,
+      reviewing: {
+        product: 'github',
+        repository: 'meridian/api',
+        number: 1199,
+        url: 'https://github.com/meridian/api/pull/1199',
+        title: 'Retry webhooks',
+        author: 'ninemate',
+        outside: true,
+        additions: 12,
+        deletions: 3,
+        findings: 3,
+        blocking: 1,
+        verdict: 'changes',
+        posted: null,
+      },
+    })
+    const { client } = fakeClient({ getHome: vi.fn(async () => ({ ...one, tasks: [...one.tasks, drafted] })) })
+    withServices(<Home />, client)
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const line = within(needs).getByRole('article', { name: 'Review #1199' })
+    expect(within(line).getByText('Review drafted')).toBeTruthy()
+    expect(within(line).getByText('api #1199 · by ninemate · 3 findings')).toBeTruthy()
+    expect(within(line).getByRole('button', { name: 'Review' })).toBeTruthy()
+  })
+
+  it('lists a task with a call on its line alone, not again in its project, until the call is answered', async () => {
+    const one = busy()
+    const { client } = fakeClient({
+      getHome: vi.fn(async () => ({ ...one, calls: [{ ...permission, id: 'a7', threadId: 'th7', taskTitle: 'Waits on a call' }] })),
+    })
+    withServices(<Home />, client)
+    const needs = await screen.findByRole('region', { name: /needs? you/ })
+    const projects = screen.getByRole('complementary', { name: 'Projects' })
+    expect(within(projects).getByText('1 stopped')).toBeTruthy()
+    await userEvent.click(within(needs).getByRole('button', { name: 'Allow once' }))
+    expect(await within(projects).findByText('1 stopped · 1 waiting')).toBeTruthy()
+  })
+
+  it('says under its project what tasks waiting for a free agent wait for, and doesn’t count them as moving', async () => {
+    const queued = { busy: 4, atOnce: 4 }
+    const { client } = fakeClient({
+      getHome: vi.fn(async () =>
+        home({
+          tasks: [
+            task({ taskId: 't1', threadId: 'th1', title: 'At work', phase: 'running', step: 'implement' }),
+            task({ taskId: 't2', threadId: 'th2', title: 'Next', phase: 'running', step: 'implement', projectId: 'p2', queued }),
+            task({ taskId: 't3', threadId: 'th3', title: 'After it', phase: 'running', step: 'implement', projectId: 'p2', queued }),
+          ],
+          projects: [project, halyard],
+        }),
+      ),
+    })
+    withServices(<Home />, client)
+    const projects = await screen.findByRole('complementary', { name: 'Projects' })
+    expect(within(projects).getByText('2 waiting: 4 of 4 agents busy')).toBeTruthy()
+    // Only the one at work moves.
+    expect(screen.getByText('1 task moving in 1 project.')).toBeTruthy()
+  })
+
+  it('gathers what needs you under its project, says what is off in each, and opens what the loop did', async () => {
     const onTask = vi.fn()
     const onProject = vi.fn()
     const { client } = fakeClient({ getHome: vi.fn(async () => busy()) })
     withServices(<Home onTask={onTask} onProject={onProject} />, client)
-    const runningNow = await screen.findByRole('region', { name: /In progress/ })
-    expect(within(runningNow).getByText(/Waits for Claude Code, back at/)).toBeTruthy()
-    expect(within(runningNow).getByText('No agent is working on it')).toBeTruthy()
-    expect(within(runningNow).getByText('Waits on you')).toBeTruthy()
-    await userEvent.click(within(runningNow).getByRole('button', { name: 'Retry the call' }))
-    expect(onTask).toHaveBeenLastCalledWith('th1')
-
-    const since = screen.getByRole('region', { name: /Since you looked, the last day/ })
-    expect(within(since).getByText('Moved to Codex.')).toBeTruthy()
-    expect(within(since).getByText('Answered 3 permission asks')).toBeTruthy()
-    // Each opens the task it happened to, still on the home or not.
-    await userEvent.click(within(since).getByRole('button', { name: 'Implement finished' }))
+    const projects = await screen.findByRole('complementary', { name: 'Projects' })
+    // Only what is off is said under the project's name.
+    expect(within(projects).getByText('1 held for a reset')).toBeTruthy()
+    // What needs you is gathered under the project it is in, in the order the first came, and opens its task.
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual(['halyard', 'meridian'])
+    const meridian = screen.getByRole('region', { name: 'meridian' })
+    await userEvent.click(within(meridian).getByRole('button', { name: 'Name it better' }))
     expect(onTask).toHaveBeenLastCalledWith('th5')
-    await userEvent.click(within(since).getByRole('button', { name: 'Review settled' }))
+    expect(within(meridian).queryByText('Ended on its branch')).toBeNull()
+
+    // What the loop did is one line, which opens.
+    await userEvent.click(screen.getByRole('button', { name: /things since you looked, the last day/ }))
+    expect(screen.getByText('Moved to Codex.')).toBeTruthy()
+    expect(screen.getByText('Answered 3 permission asks')).toBeTruthy()
+    // Each opens the task it happened to, still on the home or not.
+    await userEvent.click(screen.getByRole('button', { name: 'Implement finished' }))
+    expect(onTask).toHaveBeenLastCalledWith('th5')
+    await userEvent.click(screen.getByRole('button', { name: 'Review settled' }))
     expect(onTask).toHaveBeenLastCalledWith('thg')
 
-    const projects = await screen.findByRole('complementary', { name: 'Projects' })
     expect(within(projects).getByText('No tasks yet')).toBeTruthy()
-    await userEvent.click(within(projects).getByRole('button', { name: /halyard/ }))
+    await userEvent.click(within(projects).getByRole('button', { name: /^halyard/ }))
     expect(onProject).toHaveBeenCalledWith('p2')
   })
 
-  it('leaves ⌘ and a number to the window’s tabs, opens settings by ⌘, and reads again when work changes from where it first read', async () => {
+  it('leaves ⌘ and a number, and ⌘, to the window, and reads again when work changes from where it first read', async () => {
     const onProject = vi.fn()
-    const onSettings = vi.fn()
     const getHome = vi.fn(async () => home({ looked: '2026-10-07T08:00:00.000Z', projects: [project, halyard] }))
     const { client, emit } = fakeClient({ getHome })
-    const view = withServices(<Home onProject={onProject} onSettings={onSettings} />, client)
+    const view = withServices(<Home onProject={onProject} />, client)
     await within(await screen.findByRole('complementary', { name: 'Projects' })).findByRole('button', { name: /halyard/ })
     fireEvent.keyDown(window, { key: '2', metaKey: true })
     fireEvent.keyDown(window, { key: 'x', metaKey: true })
     expect(onProject).not.toHaveBeenCalled()
-    fireEvent.keyDown(window, { key: ',', metaKey: true })
-    expect(onSettings).toHaveBeenCalled()
-    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
-    expect(onSettings).toHaveBeenCalledTimes(2)
+    // Settings are the window's, on every screen: the home opens nothing of its own.
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', metaKey: true })
+    expect(screen.queryByRole('dialog')).toBeNull()
 
     emit(changed('task', 't1', 'th1', 'p2'))
     emit(changed('thread_item', 'i1'))
@@ -303,31 +579,40 @@ describe('the home', () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => home({ projects: [halyard] })) })
     withServices(<Home onTalk={onTalk} />, client)
     expect(await screen.findByRole('heading', { name: 'Nothing in halyard yet' })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: /In progress/ })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Talk to halyard’s coordinator' }))
     expect(onTalk).toHaveBeenCalledWith('p2')
     expect(within(screen.getByRole('complementary', { name: 'Projects' })).getByText('No tasks yet')).toBeTruthy()
   })
 
-  it('is all quiet once its projects have had work', async () => {
+  it('says nothing needs you once its projects have had work', async () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => home()) })
     withServices(<Home />, client)
-    expect(await screen.findByRole('heading', { name: 'All quiet' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: 'Nothing needs you' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /^Talk to/ })).toBeNull()
   })
 
-  it('says what went wrong opening a folder, and opens one dropped', async () => {
-    const { client } = fakeClient({ openProject: vi.fn(async () => Promise.reject(new Error('boom'))) })
-    const host = fakeHost()
-    const view = withServices(<Home />, client, host)
+  it('starts a new project in a tab of its own, with any folders dropped on it', async () => {
+    const start = vi.fn()
+    const tab = { start, made: vi.fn(), close: vi.fn() }
+    const view = withServices(
+      <NewTabContext.Provider value={tab}>
+        <Home />
+      </NewTabContext.Provider>,
+      fakeClient().client,
+    )
     await screen.findByRole('complementary', { name: 'Projects' })
-    await userEvent.click(screen.getByRole('button', { name: 'Open a folder' }))
-    expect(await screen.findByRole('alert')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'New project' }))
+    expect(start).toHaveBeenCalledWith()
     const root = view.container.firstElementChild as Element
+    const folder = new File([], 'northwind')
     fireEvent.dragOver(root)
-    fireEvent.drop(root, { dataTransfer: { files: [new File([], 'x')] } })
+    fireEvent.drop(root, { dataTransfer: { files: [folder] } })
     fireEvent.drop(root, { dataTransfer: { files: [] } })
-    await waitFor(() => expect(host.grantDropped).toHaveBeenCalledTimes(1))
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(start).toHaveBeenLastCalledWith([folder])
+    // ⌘N is the window's tabs', not the home's.
+    fireEvent.keyDown(window, { key: 'n', metaKey: true })
+    expect(start).toHaveBeenCalledTimes(2)
   })
 
   it('says what the loop did in a line each', () => {
@@ -376,141 +661,15 @@ describe('the home', () => {
     expect(lineOf(dealt, projects, now)).toMatchObject({ icon: 'clock', what: 'Went quiet.', detail: 'Name it better' })
     expect(lineOf({ ...dealt, projectId: 'gone' }, projects, now)).toBeUndefined()
     expect(lineOf({ kind: 'answered', id: 'a', at, count: 1 }, projects, now)).toMatchObject({ what: 'Answered 1 permission ask' })
+    expect(lineOf({ kind: 'answered', id: 'c', at, count: 1, by: 'coordinator' }, projects, now)).toMatchObject({
+      what: 'Coordinator answered 1 permission ask',
+    })
+    expect(lineOf({ kind: 'answered', id: 'c', at, count: 3, by: 'coordinator' }, projects, now)).toMatchObject({
+      what: 'Coordinator answered 3 permission asks',
+    })
   })
 
   it('draws each project in its ink', () => {
     expect(refOf(project)).toEqual({ seed: 'p1', ink: ProjectInk.Teal, name: 'meridian' })
-  })
-})
-
-function Settings({ onBack = () => {} }: { onBack?: () => void }) {
-  return <SettingsView model={useStart()} connections={useConnections()} appIcon={useAppIcon()} edge={useEdgePlace()} onBack={onBack} />
-}
-
-describe('settings', () => {
-  it('goes back home by its crumb or Escape', async () => {
-    const onBack = vi.fn()
-    const { client } = fakeClient()
-    withServices(<Settings onBack={onBack} />, client)
-    await screen.findByRole('heading', { name: 'Agents on this Mac' })
-    fireEvent.keyDown(window, { key: 'Escape' })
-    await userEvent.click(screen.getByRole('button', { name: /Home/ }))
-    expect(onBack).toHaveBeenCalledTimes(2)
-  })
-
-  it('shows the icon the app has, and gives it another', async () => {
-    const host = fakeHost({ appIcon: vi.fn(async () => 'paper') })
-    withServices(<Settings />, fakeClient().client, host)
-    const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
-    expect(
-      within(icons)
-        .getAllByRole('radio')
-        .map((radio) => radio.textContent),
-    ).toEqual(['Cobalt', 'Cobalt, dark', 'Paper', 'Ink', 'Solid', 'Solid, dark'])
-    expect(within(icons).getByRole('radio', { name: 'Paper' }).getAttribute('aria-checked')).toBe('true')
-    await userEvent.click(within(icons).getByRole('radio', { name: 'Ink' }))
-    expect(host.setAppIcon).toHaveBeenCalledWith('ink')
-    expect(within(icons).getByRole('radio', { name: 'Ink' }).getAttribute('aria-checked')).toBe('true')
-  })
-
-  it('starts on cobalt when the app has no icon it knows, and goes back when one can’t be kept', async () => {
-    const host = fakeHost({
-      appIcon: vi.fn(async () => 'neon'),
-      setAppIcon: vi.fn(async () => {
-        throw new Error('disk full')
-      }),
-    })
-    withServices(<Settings />, fakeClient().client, host)
-    const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
-    expect(within(icons).getByRole('radio', { name: 'Cobalt' }).getAttribute('aria-checked')).toBe('true')
-    await userEvent.click(within(icons).getByRole('radio', { name: 'Solid' }))
-    expect((await screen.findByRole('alert')).textContent).toBe('That icon couldn’t be kept. Try again.')
-    expect(within(icons).getByRole('radio', { name: 'Cobalt' }).getAttribute('aria-checked')).toBe('true')
-  })
-
-  it('offers where Althar shows in another app, on a Mac with a notch, and keeps a choice', async () => {
-    const host = fakeHost()
-    withServices(<Settings />, fakeClient().client, host)
-    const places = await screen.findByRole('radiogroup', { name: 'While you’re in another app' })
-    expect(
-      within(places)
-        .getAllByRole('radio')
-        .map((radio) => radio.getAttribute('aria-checked')),
-    ).toEqual(['true', 'false'])
-    await userEvent.click(within(places).getByRole('radio', { name: /In the menu bar/ }))
-    expect(host.setEdge).toHaveBeenCalledWith('menu')
-    expect(
-      within(places)
-        .getByRole('radio', { name: /In the menu bar/ })
-        .getAttribute('aria-checked'),
-    ).toBe('true')
-  })
-
-  it('says nothing of it without a notch, where it is the menu bar', async () => {
-    withServices(<Settings />, fakeClient().client, fakeHost({ edge: vi.fn(async () => ({ place: 'island', notch: false })) }))
-    await screen.findByRole('radiogroup', { name: 'App icon' })
-    expect(screen.queryByRole('radiogroup', { name: 'While you’re in another app' })).toBeNull()
-  })
-
-  it('goes back to where it was when a choice can’t be kept', async () => {
-    const host = fakeHost({
-      edge: vi.fn(async () => ({ place: 'menu', notch: true })),
-      setEdge: vi.fn(async () => {
-        throw new Error('disk full')
-      }),
-    })
-    withServices(<Settings />, fakeClient().client, host)
-    const places = await screen.findByRole('radiogroup', { name: 'While you’re in another app' })
-    await userEvent.click(within(places).getByRole('radio', { name: /Round the notch/ }))
-    expect((await screen.findByRole('alert')).textContent).toBe('That couldn’t be kept. Try again.')
-    expect(
-      within(places)
-        .getByRole('radio', { name: /In the menu bar/ })
-        .getAttribute('aria-checked'),
-    ).toBe('true')
-  })
-
-  it('offers no icon where there is no Dock to show one', async () => {
-    withServices(<Settings />, fakeClient().client, fakeHost({ appIcon: vi.fn(async () => null) }))
-    await screen.findByRole('heading', { name: 'Agents on this Mac' })
-    await waitFor(() => expect(screen.queryByRole('heading', { name: 'App icon' })).toBeNull())
-    expect(screen.queryByRole('radiogroup', { name: 'App icon' })).toBeNull()
-  })
-
-  it('lets only the latest choice go back, to the last icon kept', async () => {
-    const answers: Array<{ resolve: () => void; reject: (error: Error) => void }> = []
-    const host = fakeHost({
-      setAppIcon: vi.fn(() => new Promise<void>((resolve, reject) => void answers.push({ resolve, reject }))),
-    })
-    withServices(<Settings />, fakeClient().client, host)
-    const icons = await screen.findByRole('radiogroup', { name: 'App icon' })
-    const checked = () =>
-      within(icons)
-        .getAllByRole('radio')
-        .find((radio) => radio.getAttribute('aria-checked') === 'true')?.textContent
-
-    // Ink, then Paper before Ink is kept: Paper is kept, and Ink failing after says nothing.
-    await userEvent.click(within(icons).getByRole('radio', { name: 'Ink' }))
-    await userEvent.click(within(icons).getByRole('radio', { name: 'Paper' }))
-    await act(async () => answers[1]!.resolve())
-    await act(async () => answers[0]!.reject(new Error('late')))
-    expect(checked()).toBe('Paper')
-    expect(screen.queryByRole('alert')).toBeNull()
-
-    // Solid, which can't be kept: Paper, the last kept, comes back.
-    await userEvent.click(within(icons).getByRole('radio', { name: 'Solid' }))
-    await act(async () => answers[2]!.reject(new Error('no picture')))
-    expect(checked()).toBe('Paper')
-    expect((await screen.findByRole('alert')).textContent).toBe('That icon couldn’t be kept. Try again.')
-  })
-
-  it('starts on cobalt when the main process can’t say', async () => {
-    const host = fakeHost({ appIcon: vi.fn(async () => Promise.reject(new Error('gone'))) })
-    withServices(<Settings />, fakeClient().client, host)
-    expect(
-      within(await screen.findByRole('radiogroup', { name: 'App icon' }))
-        .getByRole('radio', { name: 'Cobalt' })
-        .getAttribute('aria-checked'),
-    ).toBe('true')
   })
 })

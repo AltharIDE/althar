@@ -1,14 +1,17 @@
 import { useState } from 'react'
 
-import type { AgentStatus, PlanStep, TaskEnd as End } from '@althar/contracts'
+import type { AgentStatus, ChangeSummary, PlanStep, TaskEnd as End } from '@althar/contracts'
 import { type IssueRefProps, type LaunchStep, TaskCard, TaskEnd, TaskLaunch, TaskStatus } from '@althar/ui'
 
-import { modelInfo, waitsWords } from '../../shared/agents'
+import { queuedWords, waitsWords } from '../../shared/agents'
+import { type NameModel, useEffortNames, useModelNames } from '../../shared/modelNames'
+import { Holders } from '../../shared/Holders'
 import { ModelChoice } from '../../shared/ModelChoice'
 import { productBrand } from '../../shared/products'
 import { stepIndex, stepNames, stepText } from '../../shared/steps'
 import { ago, clock } from '../../shared/time'
 import type { TaskCardContent } from '../../shared/thread'
+import s from './Card.module.css'
 
 /*
  * A task's card in the Talk room. Before it starts, its plan: who does each
@@ -28,6 +31,7 @@ export const text = {
     [TaskStatus.Yours]: 'Needs you',
     [TaskStatus.Done]: 'Ready',
     [TaskStatus.Paused]: 'Paused',
+    [TaskStatus.Queued]: 'Waiting',
     [TaskStatus.Stopped]: 'Stopped',
   } satisfies Record<TaskStatus, string>,
   now: stepText.now,
@@ -52,6 +56,8 @@ export interface CardActions {
   readonly onHold: (planId: string) => void
   readonly onChange: (planId: string, steps: ReadonlyArray<PlanStep>, end?: End | null) => void
   readonly onOpen: (threadId: string) => void
+  /** Stops a command a task's lead left running, from the task that waits for the place it keeps. */
+  readonly onStopBackground: (threadId: string, id: string) => void
 }
 
 type Plan = NonNullable<TaskCardContent['plan']>
@@ -64,18 +70,30 @@ const endOf = (end: TaskEnd): End => (end === TaskEnd.DraftPr ? 'draft' : end ==
 const fromOf = (card: TaskCardContent): IssueRefProps | undefined =>
   card.issue === null ? undefined : { mark: productBrand(card.issue.product), id: card.issue.key, linear: card.issue.product === 'linear' }
 
-/** The plan's steps as the kit shows them; the agent's id rides on the model's runtime. */
-const launchSteps = (plan: Plan, agentName: (id: string) => string): ReadonlyArray<LaunchStep> =>
+/** The plan's steps as the kit shows them, by model; the agent's id rides on the model's runtime. */
+const launchSteps = (plan: Plan, named: NameModel): ReadonlyArray<LaunchStep> =>
   plan.steps.map((step) => ({
     id: step.key,
     label: text.label[step.key],
-    agents: [modelInfo({ id: step.agentId, name: agentName(step.agentId) }, step.model)],
+    agents: [named(step.agentId, step.model)],
     ...(step.key === 'implement' && plan.reason !== null ? { why: plan.reason } : {}),
     optional: step.key === 'review',
     skipped: step.skipped,
   }))
 
-function PlanCard({ card, plan, actions }: { card: TaskCardContent; plan: Plan; actions: CardActions }) {
+function PlanCard({
+  card,
+  plan,
+  actions,
+  queued,
+}: {
+  card: TaskCardContent
+  plan: Plan
+  actions: CardActions
+  /** Started, waiting for a free agent: what for. */
+  queued?: string
+}) {
+  const named = useModelNames()
   // What the person changed shows at once; the runtime's copy replaces it when it comes back.
   const [shown, setShown] = useState<{ readonly from: Plan; readonly steps: ReadonlyArray<PlanStep>; readonly end: End | null }>({
     from: plan,
@@ -95,7 +113,7 @@ function PlanCard({ card, plan, actions }: { card: TaskCardContent; plan: Plan; 
       title={card.title}
       {...(from === undefined ? {} : { from })}
       project={actions.project}
-      steps={launchSteps({ ...plan, steps }, (id) => actions.agentName(id))}
+      steps={launchSteps({ ...plan, steps }, named)}
       onStepsChange={(next) =>
         change(steps.map((step) => ({ ...step, skipped: next.find((launch) => launch.id === step.key)?.skipped ?? step.skipped })))
       }
@@ -115,6 +133,7 @@ function PlanCard({ card, plan, actions }: { card: TaskCardContent; plan: Plan; 
         )
       }}
       wait={COUNTDOWN}
+      {...(queued === undefined ? {} : { queued })}
       {...(plan.startsAt === null ? {} : { startsAt: Date.parse(plan.startsAt) })}
       held={card.phase === 'held'}
       onHeldChange={(held) => {
@@ -129,35 +148,68 @@ function PlanCard({ card, plan, actions }: { card: TaskCardContent; plan: Plan; 
   )
 }
 
+/** Its pull requests in a few words: the latest, and those of its earlier rounds of work before it (ADR-034). */
+const pullRequestsOf = (latest: ChangeSummary, earlier: ReadonlyArray<ChangeSummary>) => {
+  const name = (change: ChangeSummary) => `${change.short} ${change.prefix}${change.number}`
+  return earlier.length === 0 ? name(latest) : `${name(latest)}, after ${earlier.map(name).join(' and ')}`
+}
+
+/** A task's card, with, while it waits for a free agent, who holds the places. */
 export function Card({ card, actions }: { card: TaskCardContent; actions: CardActions }) {
+  const holders = card.queued?.holders
+  if (holders === undefined || holders.length === 0) return <Shown card={card} actions={actions} />
+  return (
+    <div className={s.stack}>
+      <Shown card={card} actions={actions} />
+      <Holders holders={holders} onStop={actions.onStopBackground} />
+    </div>
+  )
+}
+
+function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions }) {
+  const named = useModelNames()
+  const effortOf = useEffortNames()
   if ((card.phase === 'planned' || card.phase === 'held') && card.plan !== null)
     return <PlanCard key={card.plan.id} card={card} plan={card.plan} actions={actions} />
-  const steps = stepNames(card.plan?.steps ?? [])
+  // Started, its first step waiting for a free agent, the plan can still be changed: it says what it waits for where the clock was.
+  if (card.planWaits === true && card.queued !== null && card.plan !== null)
+    return <PlanCard key={card.plan.id} card={card} plan={card.plan} actions={actions} queued={queuedWords(card.queued)} />
+  const steps = stepNames(card.plan?.steps ?? [], card.followUp === true)
   const at = stepIndex(steps, card.step)
-  const status = STATUS[card.phase]
-  // A step held for a usage limit says what it waits for, rather than what it does.
+  // Ready, but its lead couldn't resolve a conflict: it needs the person, and says why.
+  const handedBack = card.phase === 'ready' ? (card.handedBack ?? null) : null
+  // Waiting for a free agent, it says so, rather than that it runs.
+  const status = card.queued !== null ? TaskStatus.Queued : handedBack === null ? STATUS[card.phase] : TaskStatus.Yours
+  // A step held for a usage limit, or waiting for a free agent, says what it waits for, rather than what it does.
   const now =
-    status === TaskStatus.Done
-      ? card.summary?.split('\n')[0]
-      : card.waits !== null
-        ? waitsWords(actions.agentName(card.waits.agentId), clock(card.waits.until))
-        : card.step === null
-          ? undefined
-          : text.now[card.step]
+    handedBack !== null
+      ? handedBack
+      : status === TaskStatus.Done
+        ? card.summary?.split('\n')[0]
+        : card.queued !== null
+          ? queuedWords(card.queued)
+          : card.waits !== null
+            ? waitsWords(actions.agentName(card.waits.agentId), clock(card.waits.until))
+            : card.step === null
+              ? undefined
+              : text.now[card.step]
   const from = fromOf(card)
+  // How hard its lead thinks, whoever chose it: what its session is on, or the plan's until it has started.
+  const effort = effortOf(card.lead, card.leadModel, card.leadEffort)
   return (
     <TaskCard
       task={card.slug}
       title={card.title}
       status={status}
       steps={steps}
-      at={status === TaskStatus.Done ? steps.length - 1 : at}
+      at={status === TaskStatus.Done || handedBack !== null ? steps.length - 1 : at}
       {...(now === undefined ? {} : { now })}
       started={card.startedAt === null ? '' : ago(card.startedAt)}
-      lead={modelInfo({ id: card.lead ?? 'agent', name: actions.agentName(card.lead) }, null)}
+      lead={named(card.lead, card.leadModel)}
+      {...(effort === null ? {} : { effort })}
       {...(card.branch === null ? {} : { branch: card.branch })}
       {...(from === undefined ? {} : { from })}
-      {...(card.change === null ? {} : { pr: `${card.change.short} ${card.change.prefix}${card.change.number}` })}
+      {...(card.change === null ? {} : { pr: pullRequestsOf(card.change, card.earlier ?? []) })}
       onOpen={() => actions.onOpen(card.threadId)}
       text={{ status: text.status, task: text.task }}
     />

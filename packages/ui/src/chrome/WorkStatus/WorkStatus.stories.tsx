@@ -10,7 +10,8 @@ const needs: WorkNeed[] = [
   {
     id: 's1',
     kind: 'Implement stopped',
-    title: 'Claude Code stopped before the step was done.',
+    title:
+      'Claude Code closed before finishing the step. This is usually harmless: tell it to carry on, or hand the step to another agent.',
     meta: 'Migrate billing webhooks',
     at: '1h ago',
     onOpen: fn(),
@@ -68,6 +69,17 @@ export const ByKeyboard: Story = {
     await expect(rows.at(-1)).toHaveFocus()
     await userEvent.keyboard('{Enter}')
     await expect(needs.at(-1)?.onOpen).toHaveBeenCalled()
+  },
+}
+
+/** Where the count starts a line, as on a project's front page, what it counts lines up with its start. */
+export const AtTheStart: Story = {
+  args: { running: 0, needs, align: 'start' },
+  play: async ({ canvasElement }) => {
+    const count = within(canvasElement).getByRole('button', { name: '4 need you' })
+    await userEvent.hover(count)
+    const list = await screen.findByRole('list', { name: 'What needs you' })
+    await expect(list.parentElement).toHaveAttribute('data-align', 'start')
   },
 }
 

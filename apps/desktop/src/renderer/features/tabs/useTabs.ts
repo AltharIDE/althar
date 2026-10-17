@@ -2,11 +2,14 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 
-import type { ProjectTab } from '@althar/ui'
+import { type ProjectTab, Room } from '@althar/ui'
 
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/services'
-import { arrived, closed, tabsStoreOf } from './store'
+import { kitInk } from '../../shared/inks'
+import { draftActions, draftsOf, inkOf } from '../newProject/draft'
+import { FIRST_SECTION, type Section } from '../settings/sections'
+import { arrived, closed, settingsClosed, settingsOn, tabsStoreOf } from './store'
 import { afterClosing, firstOpen, type Place, tabOf, whereOf, yoursIn } from './tabs'
 
 /*
@@ -15,37 +18,66 @@ import { afterClosing, firstOpen, type Place, tabOf, whereOf, yoursIn } from './
  * project, from anywhere, gives it a tab. Every project's tab says whether
  * a task is under way there and what waits on the person, as the window's
  * projects are read: again whenever a project, a task, a run, a session or a
- * call changes.
+ * call changes. A project being made has a tab of its own, at the end, as a
+ * browser's new tab; made, it becomes the project's tab, which has the
+ * project's id already. Althar's settings have a tab too, beside the home's,
+ * from going into them until it is closed, which goes back to the section
+ * it was on.
  */
+
+export const text = {
+  /** A new project's tab, before it is named. */
+  newProject: 'New project',
+}
 
 export interface TabsModel {
   readonly tabs: ReadonlyArray<ProjectTab>
   /** The projects without a tab. */
   readonly others: ReadonlyArray<ProjectTab>
-  /** The project whose tab has the window; null for the home. */
+  /** The project whose tab has the window; null for the home, and for the settings. */
   readonly current: string | null
   /** What waits on the person across every project. */
   readonly yours: number
+  /** There is no project at all yet, as read: the first screen has the whole window. */
+  readonly none: boolean
+  /** Althar's settings: whether they have a tab, and whether it has the window. */
+  readonly settings: { readonly open: boolean; readonly current: boolean }
   readonly select: (id: string | null) => void
   readonly close: (id: string) => void
   readonly open: (id: string) => void
-  /** Asks for a folder to open as a new project, on the home. */
-  readonly openFolder: () => void
+  /** Starts a new project in a tab of its own, or goes to the one being made; folders dropped are added to it. */
+  readonly newProject: (files?: ReadonlyArray<File>) => void
+  /** The new project was made: its tab is the project's own, open on its conversation. */
+  readonly made: (projectId: string) => void
+  /** The new project's tab closes, and nothing is made. */
+  readonly closeNew: () => void
   /** A task was read: its project's tab has the window while it does. */
   readonly visit: (threadId: string, projectId: string) => void
+  /** Goes into the settings: at a section, or the one their tab was last on. */
+  readonly openSettings: (section?: Section | null) => void
+  /** The settings' tab closes; where it had the window, the tab after it has it. */
+  readonly closeSettings: () => void
 }
 
 export const useTabs = (): TabsModel => {
-  const { client } = useServices()
+  const services = useServices()
+  const { client } = services
   const navigate = useNavigate()
   const pathname = useRouterState({ select: (state) => state.location.pathname })
   const store = tabsStoreOf(client)
   const { kept, threads } = useSyncExternalStore(store.subscribe, store.get)
+  const drafts = draftsOf(client)
+  const draft = useSyncExternalStore(drafts.subscribe, drafts.get)
   // Unread, or not read this time, the tabs keep what they last showed.
   const projects = useQuery(reads(client).projects()).data?.projects ?? null
 
   const where = whereOf(pathname)
-  const known = where.kind === 'home' ? null : where.kind === 'project' ? where.projectId : threads[where.threadId]
+  const known =
+    where.kind === 'home' || where.kind === 'new' || where.kind === 'settings'
+      ? null
+      : where.kind === 'project'
+        ? where.projectId
+        : threads[where.threadId]
   // A task whose project isn't read yet keeps the tab that had the window.
   const [shown, setShown] = useState<string | null>(null)
   if (known !== undefined && known !== shown) setShown(known)
@@ -80,19 +112,25 @@ export const useTabs = (): TabsModel => {
     )
   }, [store, projectId, page, threadId, seeded])
 
+  // Going into the settings gives them a tab, and keeps the section they are on.
+  const section = where.kind === 'settings' ? where.section : undefined
+  useEffect(() => {
+    if (section !== undefined && seeded) store.change(settingsOn(section))
+  }, [store, section, seeded])
+
   const go = useCallback(
-    (id: string | null, places: Readonly<Record<string, Place>>) => {
-      if (id === null) return void navigate({ to: '/' })
+    (id: string | null, places: Readonly<Record<string, Place>>): Promise<void> => {
+      if (id === null) return navigate({ to: '/' })
       const at = places[id] ?? { kind: 'project' }
       switch (at.kind) {
         case 'project':
-          return void navigate({ to: '/projects/$projectId', params: { projectId: id } })
+          return navigate({ to: '/projects/$projectId', params: { projectId: id } })
         case 'rules':
-          return void navigate({ to: '/projects/$projectId/rules', params: { projectId: id } })
+          return navigate({ to: '/projects/$projectId/rules', params: { projectId: id } })
         case 'repositories':
-          return void navigate({ to: '/projects/$projectId/repositories', params: { projectId: id } })
+          return navigate({ to: '/projects/$projectId/repositories', params: { projectId: id } })
         case 'thread':
-          return void navigate({ to: '/threads/$threadId', params: { threadId: at.threadId } })
+          return navigate({ to: '/threads/$threadId', params: { threadId: at.threadId } })
       }
     },
     [navigate],
@@ -106,22 +144,73 @@ export const useTabs = (): TabsModel => {
     return project === undefined ? [] : [tabOf(project)]
   })
   const places = kept?.places ?? {}
+  // The project being made, at the end; once made, its own tab has its id, and stands in its place.
+  const making: ProjectTab | null =
+    draft === null || draft.made || open.includes(draft.id)
+      ? null
+      : {
+          id: draft.id,
+          name: draft.name.trim() === '' ? text.newProject : draft.name.trim(),
+          seed: draft.id,
+          ink: kitInk(inkOf(draft, projects ?? [])),
+          running: false,
+          yours: 0,
+        }
+  const onNew = where.kind === 'new'
+  const onSettings = where.kind === 'settings'
+
+  /** Ends the draft once the window has left its tab, so its page stays until the next one shows. */
+  const leaving = (id: string, going: Promise<void>) =>
+    void going.finally(() => {
+      if (drafts.get()?.id === id) drafts.end()
+    })
+
+  const closeNew = () => {
+    if (draft === null) return
+    if (!onNew) return drafts.end()
+    leaving(draft.id, go(afterClosing([...open, draft.id], draft.id), places))
+  }
 
   return {
-    tabs,
+    tabs: making === null ? tabs : [...tabs, making],
     others: (projects ?? []).filter((project) => !open.includes(project.id)).map(tabOf),
-    current,
+    current: onNew ? (draft?.id ?? null) : current,
     yours: (projects ?? []).reduce((sum, project) => sum + yoursIn(project), 0),
-    select: (id) => go(id, places),
+    none: projects !== null && projects.length === 0,
+    settings: { open: onSettings || kept?.settings !== undefined, current: onSettings },
+    select: (id) => {
+      if (id !== null && id === making?.id) return void navigate({ to: '/new' })
+      void go(id, places)
+    },
     close: (id) => {
+      if (id === making?.id) return closeNew()
       store.change(closed(id))
-      if (id === current) go(afterClosing(open, id), places)
+      if (id === current && !onNew && !onSettings) void go(afterClosing(open, id), places)
     },
     open: (id) => {
       store.change((was) => ({ ...was, open: was.open.includes(id) ? was.open : [...was.open, id] }))
-      go(id, places)
+      void go(id, places)
     },
-    openFolder: () => void navigate({ to: '/', search: { open: 'folder' } }),
+    newProject: (files) => {
+      drafts.start()
+      void navigate({ to: '/new' })
+      if (files !== undefined && files.length > 0) void draftActions(services).drop(files)
+    },
+    made: (projectId) => {
+      store.change(arrived(projectId, { kind: 'project' }))
+      drafts.change(projectId, (now) => ({ ...now, made: true }))
+      leaving(projectId, navigate({ to: '/projects/$projectId', params: { projectId }, search: { room: Room.Talk } }))
+    },
+    closeNew,
     visit: store.visit,
+    openSettings: (at) => {
+      const next = at ?? section ?? kept?.settings ?? FIRST_SECTION
+      void navigate({ to: '/settings/$section', params: { section: next } })
+    },
+    closeSettings: () => {
+      store.change(settingsClosed)
+      // The tab after the settings' has the window: the first project's, else the home's.
+      if (onSettings) void go(open[0] ?? null, places)
+    },
   }
 }

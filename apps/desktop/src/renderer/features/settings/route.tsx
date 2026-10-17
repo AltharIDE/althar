@@ -3,34 +3,32 @@ import { createRoute, useNavigate } from '@tanstack/react-router'
 import { readFirst, reads } from '../../data/reads'
 import { rootRoute } from '../../root'
 import { PagePending } from '../../shared/Pending'
-import { useConnections } from '../connections/useConnections'
 import { useStart } from '../start/useStart'
-import { SettingsView } from './SettingsView'
-import { useAppIcon } from './useAppIcon'
-import { useEdgePlace } from './useEdgePlace'
+import { FIRST_SECTION, isSection } from './sections'
+import { SettingsPage } from './SettingsPage'
 
 function Settings() {
+  const { section } = settingsRoute.useParams()
   const navigate = useNavigate()
-  // This is where agents are signed in, so each is asked again as it opens.
+  // The agents are signed in here, so each is asked again as the tab opens.
+  const start = useStart({ recheck: true })
   return (
-    <SettingsView
-      model={useStart({ recheck: true })}
-      connections={useConnections()}
-      appIcon={useAppIcon()}
-      edge={useEdgePlace()}
-      onBack={() => void navigate({ to: '/' })}
+    <SettingsPage
+      start={start}
+      section={isSection(section) ? section : FIRST_SECTION}
+      onSection={(next) => void navigate({ to: '/settings/$section', params: { section: next } })}
     />
   )
 }
 
-/** Settings: the agents on this Mac and their accounts, the connections, the app's icon, and where Althar shows at the edge of the screen. */
+/** Althar's settings, as a tab of the window beside the home's, on one section: /settings/this-mac. */
 export const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: '/settings',
+  path: '/settings/$section',
   component: Settings,
   pendingComponent: PagePending,
   loader: ({ context: { client, cache } }) => {
     const read = reads(client)
-    return readFirst(cache.fetchQuery(read.status()), cache.fetchQuery(read.connections()), cache.fetchQuery(read.projects()))
+    return readFirst(cache.fetchQuery(read.status()), cache.fetchQuery(read.settings()), cache.fetchQuery(read.connections()))
   },
 })

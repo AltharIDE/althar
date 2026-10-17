@@ -87,6 +87,20 @@ span.you {
   font-size: 12px;
   color: var(--t-3);
 }
+/* a quiet line naming the group under it, ruled to the lane's edge */
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+.divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--line-2);
+}
 .list {
   margin: -4px 0 0;
   padding: 0;
@@ -154,7 +168,11 @@ span.you {
 }
 
 .cardTitle {
-  display: block;
+  /* two lines at most: the whole of it on hover */
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-size: 13.5px;
   line-height: 1.36;
   font-weight: 550;

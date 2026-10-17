@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -54,12 +54,19 @@ const thread = Effect.gen(function* () {
 })
 
 /** A runtime with these agents: `process` runs as a real process, and `missing` can't be started. */
-const withAgents = (ids: ReadonlyArray<string>, define: (agentId: string) => AgentDefinition, fake: FakeAgentOptions = {}) =>
+const withAgents = (
+  ids: ReadonlyArray<string>,
+  define: (agentId: string) => AgentDefinition,
+  fake: FakeAgentOptions = {},
+  /** Anything else the runtime takes, such as where the models probe may start. */
+  extra: Partial<Runtime.RuntimeLayerOptions> = {},
+) =>
   Runtime.layer({
     database: ':memory:',
     worktreeRoot: mkdtempSync(join(tmpdir(), 'althar-worktrees-')),
     appVersion: '0.0.0-test',
     deviceName: 'Test Mac',
+    ...extra,
     agents: Layer.succeed(
       Agents,
       Agents.from(
@@ -104,13 +111,26 @@ describe('the models each agent offers', () => {
         model: 'small',
         effort: 'medium',
         defaults: [],
+        blocked: [],
         probing: false,
+        images: true,
       })
       // Asking left nothing behind: no session was recorded for it.
       const sql = yield* SqlClient.SqlClient
       assert.lengthOf(yield* sql`SELECT id FROM provider_sessions`, 0)
     }).pipe(Effect.provide(runtime())),
   )
+
+  it.live('starts the models probe in the folder it is told, for a copy that lives outside the sandbox', () => {
+    // A folder that isn't there yet, as a Flatpak gives it: the probe makes it, and starts the agent there.
+    const probeRoot = join(mkdtempSync(join(tmpdir(), 'althar-probe-')), 'probe')
+    return Effect.gen(function* () {
+      const models = yield* Models
+      const known = yield* until(models.catalog, (all) => all.every((agent) => !agent.probing))
+      assert.isTrue(existsSync(probeRoot))
+      assert.deepStrictEqual(known[0]?.models.map((model) => model.id).toSorted(), ['large', 'small'])
+    }).pipe(Effect.provide(withAgents(['process'], (agentId) => definition(agentId), {}, { probeRoot })))
+  })
 
   it.live('are read from an agent’s latest session until it is asked, with what it was set to', () =>
     Effect.gen(function* () {
@@ -125,13 +145,24 @@ describe('the models each agent offers', () => {
         model: 'large',
         effort: 'high',
         defaults: [],
+        blocked: [],
         probing: true,
+        images: true,
       })
       const [asked] = yield* until(
         Effect.map(models.catalog, (all) => all.filter((agent) => agent.agentId === 'codex')),
         (found) => found[0]?.probing === false,
       )
-      assert.deepStrictEqual(asked, { agentId: 'codex', ...OFFERED, model: 'large', effort: 'high', defaults: [], probing: false })
+      assert.deepStrictEqual(asked, {
+        agentId: 'codex',
+        ...OFFERED,
+        model: 'large',
+        effort: 'high',
+        defaults: [],
+        blocked: [],
+        probing: false,
+        images: true,
+      })
       // Changed while it runs, it says what it is on now.
       yield* sessions.setModel({ threadId, model: 'small' })
       yield* sessions.setEffort({ threadId, effort: 'low' })
@@ -159,7 +190,16 @@ describe('the models each agent offers', () => {
         Effect.map(models.catalog, (all) => all.filter((agent) => agent.agentId === 'codex')),
         (found) => found[0]?.probing === false,
       )
-      assert.deepStrictEqual(named, { agentId: 'codex', ...OFFERED, model: 'large', effort: 'high', defaults: [], probing: false })
+      assert.deepStrictEqual(named, {
+        agentId: 'codex',
+        ...OFFERED,
+        model: 'large',
+        effort: 'high',
+        defaults: [],
+        blocked: [],
+        probing: false,
+        images: true,
+      })
     }).pipe(Effect.provide(runtime())),
   )
 
@@ -346,6 +386,20 @@ describe('how hard an agent thinks', () => {
       const other = yield* thread
       yield* sessions.start({ threadId: other, agentId: 'claude-code', model: 'large' })
       assert.strictEqual(yield* effortOf(other), 'medium')
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('keeps the models the person switched off, and switches them on again', () =>
+    Effect.gen(function* () {
+      const models = yield* Models
+      const blockedOf = (agentId: string) => Effect.map(models.catalog, (all) => all.find((agent) => agent.agentId === agentId)?.blocked)
+      yield* models.setModelBlocked({ agentId: 'codex', model: 'small', blocked: true })
+      yield* models.setModelBlocked({ agentId: 'codex', model: 'small', blocked: true })
+      yield* models.setModelBlocked({ agentId: 'codex', model: 'large', blocked: true })
+      assert.deepStrictEqual(yield* blockedOf('codex'), ['large', 'small'])
+      assert.deepStrictEqual(yield* blockedOf('claude-code'), [])
+      yield* models.setModelBlocked({ agentId: 'codex', model: 'large', blocked: false })
+      assert.deepStrictEqual(yield* blockedOf('codex'), ['small'])
     }).pipe(Effect.provide(runtime())),
   )
 

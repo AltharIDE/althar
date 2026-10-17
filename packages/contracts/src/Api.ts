@@ -1,6 +1,8 @@
 import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 
+import { MESSAGE_IMAGES } from './pictures'
+
 /*
  * What a client can ask the runtime (docs/architecture/02): commands that
  * change state, queries that return what a screen shows, and one stream of
@@ -21,14 +23,26 @@ export class ApiError extends Schema.TaggedError<ApiError>()('ApiError', {
   reason: Schema.String,
   /** What went wrong, in words the window can show. */
   message: Schema.String,
+  /** Its own kind within the reason, where it has one: why a merge couldn't happen (`conflicts`). */
+  why: Schema.optional(Schema.String),
+  /** What it concerns, where the window can act on it: the files a merge conflicts in. */
+  detail: Schema.optional(Schema.String),
 }) {}
 
 /** A command's id, made by the client: `cmd_` and 32 hex digits. The same id twice is a retry. */
 export const CommandId = Schema.String.check(Schema.isPattern(/^cmd_[0-9a-f]{32}$/))
 export type CommandId = typeof CommandId.Type
 
+/** A new project's id, made by the window before the project is, so its mark is drawn from it while it is named: `proj_` and 32 hex digits. */
+export const NewProjectId = Schema.String.check(Schema.isPattern(/^proj_[0-9a-f]{32}$/))
+export type NewProjectId = typeof NewProjectId.Type
+
 /** A position in the store's change feed. Events after it are the ones a client hasn't seen. */
 export const Cursor = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+
+/** What a project does when an agent reaches its usage limit: moves the work on to the next free agent, waits for the reset, or asks the person. */
+export const UsageLimit = Schema.Literals(['move', 'wait', 'ask'])
+export type UsageLimit = typeof UsageLimit.Type
 
 export const SignIn = Schema.Literals(['signed_in', 'signed_out', 'unknown'])
 export type SignIn = typeof SignIn.Type
@@ -55,10 +69,38 @@ export const AgentStatus = Schema.Struct({
   signIn: SignIn,
   /** The agent's own command for signing in, when it isn't. */
   login: Schema.String,
+  /** Its own version, as its CLI says it; null where it doesn't. */
+  version: Schema.NullOr(Schema.String),
+  /** The ways Althar signs it in itself, without a terminal: in the browser, with a one-time code. */
+  ways: Schema.Array(Schema.Literals(['browser', 'device'])),
   /** Its accounts, in the person's order. */
   accounts: Schema.Array(AccountStatus),
+  /** Its command is on this device, the person's or the copy Althar downloaded; an agent that ships with Althar always is. */
+  installed: Schema.Boolean,
+  /** It runs from the copy Althar downloaded, as the person has none of their own. */
+  kept: Schema.Boolean,
+  /** Althar can download it for the person, about this big; null where it can't. `installing` while it does. */
+  download: Schema.NullOr(Schema.Struct({ size: Schema.String, installing: Schema.Boolean })),
 })
 export type AgentStatus = typeof AgentStatus.Type
+
+/** How signing an account in inside Althar stands (ADR-012): the agent's own login, run in the account's home. */
+export const AccountSignInState = Schema.Union([
+  Schema.Struct({ state: Schema.Literal('starting') }),
+  /** Waiting on the browser. `link` opens it elsewhere; `paste`: a code the page shows can be pasted; `refused`: the last one wasn't taken, in the agent's words. */
+  Schema.Struct({
+    state: Schema.Literal('browser'),
+    link: Schema.NullOr(Schema.String),
+    paste: Schema.Boolean,
+    refused: Schema.NullOr(Schema.String),
+  }),
+  /** A one-time code to type on `page`, good until `expiresAt`. */
+  Schema.Struct({ state: Schema.Literal('device'), code: Schema.String, page: Schema.String, expiresAt: Schema.String }),
+  /** Signed in, as `who` on `plan` where the agent says. */
+  Schema.Struct({ state: Schema.Literal('done'), who: Schema.NullOr(Schema.String), plan: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ state: Schema.Literal('failed'), message: Schema.String }),
+])
+export type AccountSignInState = typeof AccountSignInState.Type
 
 /** A folder an account switcher keeps one of the agent's accounts in, by a grant for it. */
 export const FoundAccount = Schema.Struct({
@@ -94,10 +136,45 @@ export const AgentModels = Schema.Struct({
   effort: Schema.NullOr(Schema.String),
   /** The person's default effort for each model they set one for: a session on it starts there. */
   defaults: Schema.Array(Schema.Struct({ model: Schema.String, effort: Schema.String })),
+  /** The models the person switched off, by id: no plan picks them, and no picker offers them. */
+  blocked: Schema.Array(Schema.String),
   /** Being asked now, for an agent not seen before: read again shortly. */
   probing: Schema.Boolean,
+  /** It takes images in a message, as it said when last asked or started (ACP's `promptCapabilities.image`); null until it has said. */
+  images: Schema.NullOr(Schema.Boolean),
 })
 export type AgentModels = typeof AgentModels.Type
+
+/** The most agents at work at once the person can set, as Althar is built for (docs/architecture/07). */
+export const MOST_AT_ONCE = 16
+
+/** How many agents may be at work at once on this machine: one to MOST_AT_ONCE. */
+export const AtOnceCount = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MOST_AT_ONCE }))
+
+/**
+ * How many tasks' agents may be at work at once on this machine (ADR-032):
+ * the person's number, else the default Althar worked out at this launch
+ * from the machine's cores and memory, which it says so Settings can say why.
+ */
+export const AgentsAtOnce = Schema.Struct({
+  /** As many as are at work at once now: the person's number, else the default. */
+  count: AtOnceCount,
+  /** The person's own number; null where they left the default. */
+  own: Schema.NullOr(AtOnceCount),
+  /** The default, and what it came from: the machine's cores, and its memory in whole GB. */
+  machine: Schema.Struct({ count: AtOnceCount, cores: Schema.Int, memory: Schema.Int }),
+})
+export type AgentsAtOnce = typeof AgentsAtOnce.Type
+
+/** The person's settings for the app as a whole. */
+export const AppSettings = Schema.Struct({
+  /** Althar as co-author of what it sends to a code host, on unless turned off; `line` is the trailer each commit gets. */
+  coAuthor: Schema.Struct({ on: Schema.Boolean, line: Schema.String }),
+  agentsAtOnce: AgentsAtOnce,
+  /** A review of the team's pull request posts itself once drafted, without asking; off unless the person turns it on. Outside ones always wait. */
+  postTeamReviews: Schema.Boolean,
+})
+export type AppSettings = typeof AppSettings.Type
 
 export const Status = Schema.Struct({
   apiVersion: Schema.Number,
@@ -106,7 +183,7 @@ export const Status = Schema.Struct({
 })
 export type Status = typeof Status.Type
 
-/** A project's ink: the colour its mark is drawn in, chosen when it was made and kept. */
+/** A project's ink: the colour its mark is drawn in, chosen when it was made and kept until the person picks another. */
 export const ProjectInk = Schema.Literals(['clay', 'ochre', 'olive', 'moss', 'teal', 'slate', 'rose', 'umber'])
 export type ProjectInk = typeof ProjectInk.Type
 
@@ -131,12 +208,14 @@ export const ProjectSummary = Schema.Struct({
   working: Schema.Number,
   /** Tasks ready for the person: their run passed, and nothing of theirs waits or starts. */
   ready: Schema.Number,
-  /** When an agent reaches its usage limit: its work moves on to the next free agent, or waits for the reset. */
-  usageLimit: Schema.Literals(['move', 'wait']),
+  /** When an agent reaches its usage limit: its work moves on to the next free agent, waits for the reset, or asks the person. */
+  usageLimit: UsageLimit,
   /** Whether work moves on to an agent's next account here when one runs out (ADR-012): off unless the person turned it on. */
   rotateAccounts: Schema.Boolean,
   /** The accounts each agent may use here, by agent; null for every one. */
   onlyAccounts: Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  /** The thread of its conversation with the coordinator: what opens a call of the coordinator's there. */
+  coordinatorThreadId: Schema.optional(Schema.NullOr(Schema.String)),
 })
 export type ProjectSummary = typeof ProjectSummary.Type
 
@@ -150,6 +229,31 @@ export type RepositoryRole = typeof RepositoryRole.Type
 export const ChangeTarget = Schema.Literals(['upstream', 'fork'])
 export type ChangeTarget = typeof ChangeTarget.Type
 
+/** A code host or tracker Althar connects to. Cloud and Data Center are separate products. */
+export const Product = Schema.Literals(['github', 'gitlab', 'bitbucket_cloud', 'bitbucket_dc', 'linear', 'jira_cloud', 'jira_dc', 'trello'])
+export type Product = typeof Product.Type
+
+/**
+ * Where a repository's work goes: the code host its remote is on, its path
+ * there, and who Althar reaches it as. A host Althar doesn't know is named
+ * by its address alone.
+ */
+export const RepositoryHost = Schema.Struct({
+  /** The code host, where Althar knows it; null for one it doesn't. */
+  product: Schema.NullOr(Product),
+  /** As the page says it: GitHub; or, for a host Althar doesn't know, its address, git.example.com. */
+  name: Schema.String,
+  /** A company's own server, by its address, where the host isn't the hosted service: gitlab.example.com. */
+  instance: Schema.NullOr(Schema.String),
+  /** Its path there: meridian/app. A fork's is the fork's. */
+  path: Schema.String,
+  /** Its page there; null on a host Althar doesn't know. */
+  url: Schema.NullOr(Schema.String),
+  /** Who Althar is signed in as there, and whether that sign-in still works; null where it isn't connected. */
+  account: Schema.NullOr(Schema.Struct({ login: Schema.String, state: Schema.Literals(['ready', 'reauth_required']) })),
+})
+export type RepositoryHost = typeof RepositoryHost.Type
+
 /** One of a project's repositories, as this Mac has it. */
 export const ProjectRepository = Schema.Struct({
   id: Schema.String,
@@ -158,9 +262,10 @@ export const ProjectRepository = Schema.Struct({
   path: Schema.NullOr(Schema.String),
   /** The folder inside it the project is about, such as one package of a monorepo; null for all of it. */
   folder: Schema.NullOr(Schema.String),
+  /** The branch checked out there. */
   branch: Schema.NullOr(Schema.String),
-  /** Its first remote, without any password in it. */
-  remote: Schema.NullOr(Schema.String),
+  /** Where its work goes, from its `origin` (else its first remote); null with no remote, or one that is a folder. */
+  host: Schema.NullOr(RepositoryHost),
   role: RepositoryRole,
   /** The fork its remotes make it (an `upstream` beside `origin`), by each one's path on its host, and where its pull requests open. */
   fork: Schema.NullOr(Schema.Struct({ fork: Schema.String, upstream: Schema.String, target: ChangeTarget })),
@@ -202,9 +307,28 @@ export type FolderReading = typeof FolderReading.Type
 export const RuleKind = Schema.Literals(['default-branch', 'force-push', 'many-branches', 'delete-branch', 'deploy', 'outside'])
 export type RuleKind = typeof RuleKind.Type
 
-/** A command the person named, by how it starts (`npm publish`, `terraform *`): asked about, or refused. */
-export const CommandRule = Schema.Struct({ pattern: Schema.String, decision: Schema.Literals(['ask', 'never']) })
+/**
+ * A command the person named: asked about, refused, or let through without
+ * asking (ADR-018). By how it starts (`npm publish`, `terraform *`), or, with
+ * `match: 'exact'`, as this whole line.
+ */
+export const CommandRule = Schema.Struct({
+  pattern: Schema.String,
+  decision: Schema.Literals(['ask', 'never', 'allow']),
+  match: Schema.optional(Schema.Literals(['prefix', 'exact'])),
+})
 export type CommandRule = typeof CommandRule.Type
+
+/** How far an "always" answer to a permission reaches (ADR-018): this exact command, commands that start the same way, or the kind it is. */
+export const AlwaysScope = Schema.Literals(['exact', 'prefix', 'kind'])
+export type AlwaysScope = typeof AlwaysScope.Type
+
+/** What let a request through without asking: a kind the project always allows, or one of its command rules. */
+export const AllowedBy = Schema.Union([
+  Schema.Struct({ kind: RuleKind }),
+  Schema.Struct({ pattern: Schema.String, match: Schema.Literals(['prefix', 'exact']) }),
+])
+export type AllowedBy = typeof AllowedBy.Type
 
 /** A name pattern a repository's docs spell out, and the doc, by its path in the repository. */
 export const FoundPattern = Schema.Struct({ pattern: Schema.String, from: Schema.String })
@@ -224,23 +348,50 @@ export type RepositoryConventions = typeof RepositoryConventions.Type
 /** A project's rules, as its rules screen shows them. */
 export const ProjectRulesView = Schema.Struct({
   projectId: Schema.String,
-  /** What happens to what no rule keeps: allowed (`rules`), asked about (`ask`); or everything allowed (`allow`), short of `never`. */
-  permissions: Schema.Literals(['rules', 'ask', 'allow']),
+  /** Which revision of the rules these are: a change that replaces a list names it, so one made meanwhile isn't lost. */
+  revision: Schema.Number,
+  /**
+   * What no rule keeps: allowed (`rules`), judged by the coordinator (`coordinator`), or asked about (`ask`).
+   * While everything is allowed, what comes back once it isn't.
+   */
+  permissions: Schema.Literals(['rules', 'coordinator', 'ask']),
+  /** Everything is allowed: nothing waits for the person, what always asks included; only `never` still holds. */
+  allowEverything: Schema.Boolean,
   alwaysAsk: Schema.Array(RuleKind),
   never: Schema.Array(RuleKind),
+  /** The kinds let through without asking, short of what always asks or is never allowed (ADR-018). */
+  alwaysAllow: Schema.Array(RuleKind),
   commands: Schema.Array(CommandRule),
   /** How a task ends when its plan doesn't say; null: a draft pull request where Althar is connected to the host, else its branch. */
   end: Schema.NullOr(Schema.Literals(['draft', 'ready', 'none'])),
-  usageLimit: Schema.Literals(['move', 'wait']),
+  /** Whether a task's lead resolves a conflict with its default branch on its own, without the person asking it. */
+  resolveConflicts: Schema.Boolean,
+  usageLimit: UsageLimit,
   rotateAccounts: Schema.Boolean,
   onlyAccounts: Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   /** The person's patterns for branches and titles (`names.ts`), over what each repository says; null without one. */
   branchPattern: Schema.NullOr(Schema.String),
   titlePattern: Schema.NullOr(Schema.String),
+  /** Whether a task's issue is moved to its tracker's In Progress as the task starts. */
+  moveIssues: Schema.Boolean,
   /** What each of the project's repositories says, in the project's order. */
   conventions: Schema.Array(RepositoryConventions),
 })
 export type ProjectRulesView = typeof ProjectRulesView.Type
+
+/**
+ * One of a project's notes (ADR-031): a decision the person made in
+ * conversation that the code doesn't show, which every coordinator session
+ * starts with. The coordinator keeps them; the person sees them in the
+ * project's settings, and drops what no longer holds.
+ */
+export const ProjectNote = Schema.Struct({
+  id: Schema.String,
+  body: Schema.String,
+  createdAt: Schema.String,
+  keptBy: Schema.Literals(['coordinator', 'person']),
+})
+export type ProjectNote = typeof ProjectNote.Type
 export type ProjectList = typeof ProjectList.Type
 
 export const TaskSummary = Schema.Struct({
@@ -263,10 +414,6 @@ export type TaskList = typeof TaskList.Type
 
 /* ---- Code hosts and trackers (docs/architecture/06) ---- */
 
-/** A code host or tracker Althar connects to. Cloud and Data Center are separate products. */
-export const Product = Schema.Literals(['github', 'gitlab', 'bitbucket_cloud', 'bitbucket_dc', 'linear', 'jira_cloud', 'jira_dc', 'trello'])
-export type Product = typeof Product.Type
-
 /** A person's sign-in to a code host or tracker, on this Mac. */
 export const ConnectionSummary = Schema.Struct({
   id: Schema.String,
@@ -282,9 +429,15 @@ export const ConnectionSummary = Schema.Struct({
 })
 export type ConnectionSummary = typeof ConnectionSummary.Type
 
+/** A service as a person connects it: a product's Cloud and Data Center editions are one service. */
+export const Service = Schema.Literals(['github', 'gitlab', 'bitbucket', 'linear', 'jira', 'trello'])
+export type Service = typeof Service.Type
+
 /** A product a person can connect, and how they sign in to it. */
 export const ProductOption = Schema.Struct({
   product: Product,
+  /** The service it is an edition of. */
+  service: Service,
   name: Schema.String,
   host: Schema.Boolean,
   tracker: Schema.Boolean,
@@ -296,8 +449,8 @@ export const ProductOption = Schema.Struct({
   browserSignIn: Schema.Boolean,
   /** What a pasted token goes with: the account's email, or the API key it was made for. */
   tokenNeeds: Schema.NullOr(Schema.Literals(['email', 'key'])),
-  /** Where the person makes a token, on the hosted service. */
-  tokenHelp: Schema.String,
+  /** What its tokens start with, to notice one on the clipboard; none where they have no mark of their own. */
+  tokenPrefixes: Schema.Array(Schema.String),
   /** Where a token is made for the API key the person typed, with `{key}` where it goes. */
   tokenHelpForKey: Schema.NullOr(Schema.String),
   /** What a typed API key is checked against before it is sent: the first pattern it matches says what is wrong with it. */
@@ -305,12 +458,123 @@ export const ProductOption = Schema.Struct({
 })
 export type ProductOption = typeof ProductOption.Type
 
+/** A project's repositories on an instance of a service, as their remotes name them. */
+export const ConnectPlace = Schema.Struct({
+  product: Product,
+  /** The instance: https://github.com, or a company's own server. */
+  webUrl: Schema.String,
+  project: Schema.String,
+  /** The remote that names it, as git calls it, where git was asked: origin. */
+  remote: Schema.NullOr(Schema.String),
+  /** The repositories' paths there: northwind/meridian-api. */
+  repositories: Schema.Array(Schema.String),
+})
+export type ConnectPlace = typeof ConnectPlace.Type
+
 export const ConnectionList = Schema.Struct({
   cursor: Cursor,
   connections: Schema.Array(ConnectionSummary),
   products: Schema.Array(ProductOption),
+  /** Where the projects' code is, on the hosted services and on servers already connected. */
+  places: Schema.Array(ConnectPlace),
 })
 export type ConnectionList = typeof ConnectionList.Type
+
+/** A command-line tool's sign-in on this device, which Althar can take a copy of: gh's or glab's. */
+export const CliSignIn = Schema.Struct({
+  product: Product,
+  webUrl: Schema.String,
+  tool: Schema.Literals(['gh', 'glab']),
+  /** Who it is signed in as there. */
+  account: Schema.String,
+  /** Its token's scopes, where the service says them. */
+  scopes: Schema.NullOr(Schema.Array(Schema.String)),
+})
+export type CliSignIn = typeof CliSignIn.Type
+
+/**
+ * What connecting a service starts from: where its code is in the person's
+ * projects (each server their remotes name asked what it is), the
+ * command-line sign-ins on this device, the email the projects commit with,
+ * and where a token is made on each instance, filled in for its places.
+ */
+export const ConnectGuide = Schema.Struct({
+  service: Service,
+  places: Schema.Array(ConnectPlace),
+  clis: Schema.Array(CliSignIn),
+  /** The email the projects' commits are made with, and the project whose git says it; null for git's own setting. */
+  email: Schema.NullOr(Schema.Struct({ address: Schema.String, project: Schema.NullOr(Schema.String) })),
+  tokenPages: Schema.Array(Schema.Struct({ product: Product, webUrl: Schema.String, url: Schema.String })),
+})
+export type ConnectGuide = typeof ConnectGuide.Type
+
+/** What answered at an address the person typed, and where a token is made there. */
+export const FoundServer = Schema.Struct({
+  product: Schema.NullOr(Product),
+  /** The address as a connection keeps it. */
+  webUrl: Schema.String,
+  /** Why nothing of the service's did: not an address, nothing answered, or something else did. */
+  reason: Schema.NullOr(Schema.Literals(['invalid', 'unreachable', 'other'])),
+  tokenPage: Schema.NullOr(Schema.String),
+})
+export type FoundServer = typeof FoundServer.Type
+
+/** What Althar needs of a connection, each a line of its check. */
+export const AccessNeed = Schema.Literals([
+  'server',
+  'site',
+  'key',
+  'account',
+  'reach',
+  'push',
+  'changes',
+  'checks',
+  'issues',
+  'read',
+  'comment',
+  'move',
+])
+export type AccessNeed = typeof AccessNeed.Type
+
+/** Why a line of a check isn't ok, with what it names and the page that puts it right, where there is one. */
+export const AccessReason = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('refused') }),
+  Schema.Struct({ kind: Schema.Literal('scope'), scope: Schema.String, url: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal('permission'), permission: Schema.String, url: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal('role'), role: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal('unseen'), names: Schema.Array(Schema.String), url: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal('not_installed'), owner: Schema.String, url: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ kind: Schema.Literal('restricted'), owner: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('sso'), owner: Schema.String, url: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('no_check_runs'), url: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('unreadable') }),
+  Schema.Struct({ kind: Schema.Literal('failed'), message: Schema.String }),
+])
+export type AccessReason = typeof AccessReason.Type
+
+export const AccessLine = Schema.Struct({
+  need: AccessNeed,
+  state: Schema.Literals(['ok', 'no', 'unknown']),
+  /** What was found, in the service's words: a login, an owner, a role, a host. */
+  fact: Schema.NullOr(Schema.String),
+  /** How many, where the fact is a count: boards, teams, projects. */
+  count: Schema.NullOr(Schema.Number),
+  reason: Schema.NullOr(AccessReason),
+})
+export type AccessLine = typeof AccessLine.Type
+
+/** What a connection can do, as its service says, asked when it is made and whenever the person asks again. */
+export const ConnectionCheck = Schema.Struct({
+  connectionId: Schema.String,
+  lines: Schema.Array(AccessLine),
+  /** When its token runs out, where the service says. */
+  expiresAt: Schema.NullOr(Schema.String),
+  /** An app's sign-in that renews itself. */
+  renews: Schema.Boolean,
+  /** Where the person's tokens for it are listed, to change one. */
+  settings: Schema.String,
+})
+export type ConnectionCheck = typeof ConnectionCheck.Type
 
 /** A sign-in under way: a code to type on the service's page, or a page to approve in the browser. */
 export const SignInStart = Schema.Union([
@@ -393,6 +657,14 @@ export const ChangeSummary = Schema.Struct({
   deletions: Schema.NullOr(Schema.Number),
   changedFiles: Schema.NullOr(Schema.Number),
   checks: Schema.NullOr(ChecksSummary),
+  /** The branch it merges into, as last seen: main. Absent where Althar saw it before it kept this. */
+  target: Schema.optional(Schema.String),
+  /**
+   * Whether its host says it conflicts with that branch, as last seen, so it
+   * can't merge until its branch is brought up to date. Null or absent where
+   * the host hasn't worked it out, or doesn't say.
+   */
+  conflicts: Schema.optional(Schema.NullOr(Schema.Boolean)),
   /** The commit at its head, as last seen: what accepting it merges, and nothing newer. */
   head: Schema.NullOr(Schema.String),
   /** Althar asks its host for news while the task is open. */
@@ -401,12 +673,29 @@ export const ChangeSummary = Schema.Struct({
   localHead: Schema.NullOr(Schema.String),
   /** Commits on the task's branch here that aren't on it yet: the person pushes them once they've looked. */
   unpushed: Schema.Number,
+  /**
+   * Where the task's branch here no longer simply adds to it, so a plain
+   * push would be refused; null while it does. `rewritten`: commits Althar
+   * pushed were rewritten here, `local` new ones in place of `onPullRequest`
+   * of its own. `moved`: it has commits pushed from elsewhere that the branch
+   * doesn't, `onPullRequest` of them where they are here to count.
+   */
+  diverged: Schema.NullOr(
+    Schema.Struct({
+      kind: Schema.Literals(['rewritten', 'moved']),
+      local: Schema.Number,
+      onPullRequest: Schema.NullOr(Schema.Number),
+    }),
+  ),
 })
 export type ChangeSummary = typeof ChangeSummary.Type
 
 /** What a task does when its steps are done: open a draft pull request, open one for review, or push its branch only. */
 export const TaskEnd = Schema.Literals(['draft', 'ready', 'none'])
 export type TaskEnd = typeof TaskEnd.Type
+
+/** The address as the message has it, which can differ from the one the tracker or host gives (`url`); none on a link unfurled before it was kept. */
+const Pasted = Schema.optional(Schema.String)
 
 /** A link the person pasted, unfurled: an issue, or a pull request. */
 export const Unfurl = Schema.Union([
@@ -416,6 +705,7 @@ export const Unfurl = Schema.Union([
     key: Schema.String,
     title: Schema.String,
     url: Schema.String,
+    pasted: Pasted,
     status: IssueStatus,
     priority: Schema.NullOr(Schema.Struct({ level: Schema.String, name: Schema.String })),
     container: Schema.NullOr(Schema.String),
@@ -426,6 +716,7 @@ export const Unfurl = Schema.Union([
     key: Schema.String,
     title: Schema.String,
     url: Schema.String,
+    pasted: Pasted,
     state: Schema.Literals(['draft', 'open', 'merged', 'closed']),
     repository: Schema.String,
   }),
@@ -445,25 +736,94 @@ const itemFields = {
   createdAt: Schema.String,
 }
 
+/**
+ * A picture an agent handed back, in a message or a tool's result, or one
+ * the person sent with a message: kept in the artifact store by its digest,
+ * by which the window asks for its bytes, or not kept, saying why.
+ */
+export const Picture = Schema.Struct({
+  /** Its SHA-256; null for one that wasn't kept. */
+  digest: Schema.NullOr(Schema.String),
+  mediaType: Schema.String,
+  bytes: Schema.Number,
+  width: Schema.NullOr(Schema.Number),
+  height: Schema.NullOr(Schema.Number),
+  /** What it is called, where the agent said. */
+  name: Schema.NullOr(Schema.String),
+  /** Why it wasn't kept: too large, a kind the window doesn't draw, or nowhere to keep it. */
+  unkept: Schema.NullOr(Schema.Literals(['too_large', 'unsupported', 'unkept'])),
+})
+export type Picture = typeof Picture.Type
+
+/**
+ * An image the person sends with a message: its bytes, in base64, as the
+ * window read them; or one Althar keeps already, by its digest, as when a
+ * message waiting its turn is taken back to change and sent again. Its name
+ * is its file's, where it had one. The runtime believes the bytes, not the
+ * name: only PNG, JPEG, GIF and WebP are sent, each of at most
+ * `MESSAGE_IMAGES.bytes`.
+ */
+export const SentImage = Schema.Union([
+  Schema.Struct({ data: Schema.String, name: Schema.NullOr(Schema.String) }),
+  Schema.Struct({ digest: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)), name: Schema.NullOr(Schema.String) }),
+])
+export type SentImage = typeof SentImage.Type
+
+/** The images sent with one message, in the order they show: at most `MESSAGE_IMAGES.count`. */
+export const SentImages = Schema.Array(SentImage).check(Schema.isMaxLength(MESSAGE_IMAGES.count))
+
 /** What the person said, and where it stands with the lead. */
 export const UserMessageItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('user_message'),
-  /** What they said, and the links in it Althar could unfurl. */
-  content: Schema.Struct({ text: Schema.String, links: Schema.Array(Unfurl) }),
+  /** What they said, the links in it Althar could unfurl, and the images they sent with it. */
+  content: Schema.Struct({ text: Schema.String, links: Schema.Array(Unfurl), pictures: Schema.Array(Picture) }),
   input: Schema.NullOr(
     Schema.Struct({ state: Schema.Literals(['queued', 'delivered', 'superseded', 'withdrawn']), interrupting: Schema.Boolean }),
   ),
 })
 
-/** What an agent said or thought, as far as the store has it. */
+/** A file an agent wrote whole, or pointed at: by its path as it named it, never its contents. */
+export const FileMention = Schema.Struct({
+  path: Schema.String,
+  how: Schema.Literals(['wrote', 'linked']),
+  mediaType: Schema.NullOr(Schema.String),
+  bytes: Schema.NullOr(Schema.Number),
+  title: Schema.NullOr(Schema.String),
+})
+export type FileMention = typeof FileMention.Type
+
+/** What a command printed, once it ended: whether it was kept (ReadOutput reads it), how much, and how many of its first lines weren't kept. */
+export const CommandOutput = Schema.Struct({
+  /** False when it printed nothing, or there was nowhere to keep it. */
+  kept: Schema.Boolean,
+  lines: Schema.Number,
+  bytes: Schema.Number,
+  dropped: Schema.Number,
+  /** What the tool said of how it ended, where it failed or was stopped: its error, apart from what it printed. */
+  error: Schema.NullOr(Schema.String),
+})
+export type CommandOutput = typeof CommandOutput.Type
+
+/** What a message or a tool call handed back beside its words. */
+const handedFields = {
+  pictures: Schema.Array(Picture),
+  files: Schema.Array(FileMention),
+}
+
+/** What an agent said or thought, as far as the store has it, and the pictures and files it handed back as it spoke. */
 export const AgentTextItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literals(['agent_message', 'agent_thought']),
-  content: Schema.Struct({ text: Schema.String }),
+  content: Schema.Struct({ text: Schema.String, ...handedFields }),
 })
 
-/** A tool call: what it is, how it stands, the command it runs and the files it touches, without its raw input and output. */
+/**
+ * A tool call: what it is, how it stands, the command it runs and the files
+ * it touches, without its raw input and output; and what it handed back:
+ * pictures, files it wrote whole or pointed at, and, for a command that
+ * ended, what it printed and its exit code.
+ */
 export const ToolCallItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('tool_call'),
@@ -474,9 +834,18 @@ export const ToolCallItem = Schema.Struct({
     /** ACP's status: pending, in_progress, completed or failed. */
     status: Schema.String,
     command: Schema.NullOr(Schema.String),
+    /** A command as it reads at a glance (see BackgroundCommand); absent where it is not shortened or there is no command. */
+    label: Schema.optional(Schema.String),
     locations: Schema.Array(ToolLocation),
     /** Refused when it asked: by the rules, the lead or the person. */
     declined: Schema.Boolean,
+    /** The agent asking the person something: its question stands in the thread in its place. */
+    asks: Schema.optional(Schema.Boolean),
+    /** Let through without asking by the project's allow rules, the first that did (ADR-018); absent otherwise. */
+    allowedBy: Schema.optional(AllowedBy),
+    ...handedFields,
+    output: Schema.NullOr(CommandOutput),
+    exit: Schema.NullOr(Schema.Number),
   }),
 })
 
@@ -487,7 +856,66 @@ export const PlanItem = Schema.Struct({
   content: Schema.Struct({ entries: Schema.Array(Schema.Struct({ content: Schema.String, status: Schema.String })) }),
 })
 
-/** Something the agent or Althar notes: a warning from the agent, or a change of scene, such as another agent taking over. */
+/** One option of something an agent asks, by the value it wants back. */
+export const QuestionChoice = Schema.Struct({
+  value: Schema.String,
+  label: Schema.String,
+  /** What the agent says it implies. */
+  note: Schema.optional(Schema.String),
+})
+export type QuestionChoice = typeof QuestionChoice.Type
+
+/** One thing an agent asks the person, as a field of its form. */
+export const QuestionField = Schema.Struct({
+  id: Schema.String,
+  question: Schema.String,
+  /** A short name the agent gave it: "Database". */
+  header: Schema.optional(Schema.String),
+  /** A choice of the agent's options, words, a number, or yes or no. */
+  type: Schema.Literals(['choice', 'text', 'number', 'boolean']),
+  options: Schema.Array(QuestionChoice),
+  /** Several options may be picked. */
+  multiple: Schema.Boolean,
+  /** Where the agent takes an answer in the person's own words beside a choice. */
+  wordsField: Schema.optional(Schema.String),
+  required: Schema.Boolean,
+})
+export type QuestionField = typeof QuestionField.Type
+
+/** What the person said to one field: the options picked, by value, and any words of their own. */
+export const FieldAnswer = Schema.Struct({
+  values: Schema.Array(Schema.String),
+  words: Schema.optional(Schema.String),
+})
+export type FieldAnswer = typeof FieldAnswer.Type
+
+/**
+ * A question an agent asked the person, where it was asked: open until they
+ * answer it in place; then what they said. Withdrawn when the agent took it
+ * back or its turn was stopped (`turn`), or its task was stopped (`task`).
+ */
+export const QuestionItem = Schema.Struct({
+  ...itemFields,
+  kind: Schema.Literal('question'),
+  content: Schema.Struct({
+    attentionId: Schema.String,
+    /** What the agent said with it. */
+    message: Schema.String,
+    /** The agent's own tool call the question stands for; the thread shows the question in its place. */
+    toolCallId: Schema.NullOr(Schema.String),
+    fields: Schema.Array(QuestionField),
+    state: Schema.Literals(['open', 'answered', 'withdrawn']),
+    answers: Schema.NullOr(Schema.Record(Schema.String, FieldAnswer)),
+    withdrawn: Schema.NullOr(Schema.Literals(['turn', 'task'])),
+  }),
+})
+
+/**
+ * Something the agent or Althar notes: a warning from the agent, or a change of scene, such as another agent taking over.
+ * What Althar notes has a role, where it isn't news: `aside` for its own housekeeping along the way (a branch made, a
+ * loop stopped), which a task's thread keeps with its lead's work; `relayed` for what the coordinator passed on to a
+ * task's lead, written when the lead received it, which starts a round of the thread as what the person says does.
+ */
 export const NoticeItem = Schema.Struct({
   ...itemFields,
   kind: Schema.Literal('notice'),
@@ -496,6 +924,7 @@ export const NoticeItem = Schema.Struct({
     severity: Schema.Literals(['info', 'warning', 'error']),
     title: Schema.String,
     description: Schema.NullOr(Schema.String),
+    role: Schema.optional(Schema.Literals(['aside', 'relayed'])),
   }),
 })
 
@@ -507,6 +936,26 @@ export const Finding = Schema.Struct({
   claim: Schema.String,
 })
 export type Finding = typeof Finding.Type
+
+/**
+ * Something the lead shows to say its change does what it should, with a
+ * caption saying what it shows: a screenshot or a recording, as a picture
+ * kept like one an agent hands back; a command or a test run, with its exit
+ * code and the end of what it printed; or a response, a log or a note, as
+ * text.
+ */
+export const Evidence = Schema.Struct({
+  kind: Schema.Literals(['screenshot', 'recording', 'command', 'test_run', 'response', 'log', 'note']),
+  caption: Schema.String,
+  picture: Schema.NullOr(Picture),
+  command: Schema.NullOr(Schema.String),
+  exit: Schema.NullOr(Schema.Number),
+  /** What it printed or said: its end, where it was long. */
+  text: Schema.NullOr(Schema.String),
+  /** Lines from the start of the text that weren't kept. */
+  dropped: Schema.Number,
+})
+export type Evidence = typeof Evidence.Type
 
 /**
  * What a step reported when it ended: the lead's summary of its work or of
@@ -525,6 +974,12 @@ export const StepResultItem = Schema.Struct({
     change: Schema.NullOr(ChangeSummary),
     verdict: Schema.NullOr(Schema.Literals(['pass', 'changes_requested'])),
     findings: Schema.Array(Finding),
+    /** For the lead's steps: what the task has built, as it stood then; the latest is the task's summary, which a step that changed the work says again. Null where it didn't say. */
+    built: Schema.NullOr(Schema.String),
+    /** For the lead's steps: what it showed of its change working. */
+    evidence: Schema.Array(Evidence),
+    /** For the lead's steps: what it couldn't show, as it said it; null where it didn't say, so an earlier step's list stands. */
+    unverified: Schema.NullOr(Schema.Array(Schema.String)),
     /** Who reported it, for a review. */
     agentId: Schema.NullOr(Schema.String),
   }),
@@ -570,9 +1025,127 @@ export const PlanStep = Schema.Struct({
 })
 export type PlanStep = typeof PlanStep.Type
 
+/**
+ * A command the agent left running in the background, such as a dev server
+ * (docs/decisions/021): what it runs, where it answers once its output says,
+ * and how it ended if it did by itself. It runs as long as its session does.
+ */
+export const BackgroundCommand = Schema.Struct({
+  id: Schema.String,
+  command: Schema.String,
+  /** The command as it reads at a glance, without a leading `cd`, variables, `timeout` or output plumbing; the command is the whole of it. */
+  label: Schema.optional(Schema.String),
+  /** Where it answers, as its output said, as a browser opens it: http://localhost:5173/. Null until it says, or where it never does. */
+  url: Schema.NullOr(Schema.String),
+  startedAt: Schema.String,
+  /** It ended by itself: when, and its exit code where its output says. Null while it runs. */
+  ended: Schema.NullOr(Schema.Struct({ at: Schema.String, code: Schema.NullOr(Schema.Number) })),
+})
+export type BackgroundCommand = typeof BackgroundCommand.Type
+
+/**
+ * A task's agent holding a place among the agents this machine runs at once
+ * (ADR-032): at work in its step or a turn, or, `kept`, only by what it left
+ * running that is at work, which `running` lists, to stop from here.
+ */
+export const Holder = Schema.Struct({
+  taskId: Schema.String,
+  title: Schema.String,
+  /** The thread its agent is on, where what it left running is stopped; null where it has no session yet. */
+  threadId: Schema.NullOr(Schema.String),
+  kept: Schema.Boolean,
+  running: Schema.Array(BackgroundCommand),
+})
+export type Holder = typeof Holder.Type
+
+/**
+ * Work waiting for a place among the agents this machine runs at once
+ * (ADR-032), as it says why: how many tasks' agents are busy, which hold the
+ * places, and how many the machine runs at once. It starts on its own, oldest
+ * first, when one is free.
+ */
+export const Queued = Schema.Struct({ busy: Schema.Int, atOnce: Schema.Int, holders: Schema.optional(Schema.Array(Holder)) })
+export type Queued = typeof Queued.Type
+
+/**
+ * Commits on a task's branch after its last pull request merged or closed,
+ * in none yet: what Open a new pull request opens one with (ADR-034).
+ */
+export const Unshipped = Schema.Struct({
+  commits: Schema.Int,
+  /** Lines they add and remove, all together. */
+  add: Schema.Int,
+  del: Schema.Int,
+})
+export type Unshipped = typeof Unshipped.Type
+
 /** Where a task stands, as the coordinator's thread shows it. */
 export const TaskPhase = Schema.Literals(['planned', 'held', 'running', 'waiting', 'ready', 'stopped', 'settled'])
 export type TaskPhase = typeof TaskPhase.Type
+
+/**
+ * What a task makes, read from what it has and never stored (DEV-96): a
+ * change has a pull request of its own, commits or changes on its branch, or
+ * a plan that ends in one; a review reads someone else's pull request and
+ * has no branch of its own; any other task is plain: a question, a
+ * prototype, a release from this Mac. A task only moves toward change.
+ */
+export const TaskKind = Schema.Literals(['change', 'review', 'plain'])
+export type TaskKind = typeof TaskKind.Type
+
+/**
+ * What a plain task handed back, for its card while it waits for the person:
+ * the pictures its lead showed when it last reported, and the files it wrote
+ * or pointed at in what it last said, with the lines each added where git
+ * can say.
+ */
+export const Handed = Schema.Struct({
+  pictures: Schema.Array(Picture),
+  files: Schema.Array(Schema.Struct({ path: Schema.String, add: Schema.NullOr(Schema.Number) })),
+})
+export type Handed = typeof Handed.Type
+
+/** What a review says of a pull request as a whole: approve it, ask for changes, or only comment. */
+export const ReviewVerdict = Schema.Literals(['approve', 'changes', 'comment'])
+export type ReviewVerdict = typeof ReviewVerdict.Type
+
+/**
+ * Someone else's pull request a task reviews, as its card and its view show
+ * it: what it is, whether it comes from outside, how big it is, what the
+ * lead's latest draft found (its comments, the blocking among them, and its
+ * verdict), and the review once posted.
+ */
+export const ReviewBrief = Schema.Struct({
+  /** Its code host. */
+  product: Product,
+  /** owner/name. */
+  repository: Schema.String,
+  number: Schema.Int,
+  url: Schema.String,
+  title: Schema.String,
+  author: Schema.String,
+  outside: Schema.Boolean,
+  additions: Schema.NullOr(Schema.Int),
+  deletions: Schema.NullOr(Schema.Int),
+  /** Comments in the latest draft, and those of them that block it; none before the lead drafts. */
+  findings: Schema.Int,
+  blocking: Schema.Int,
+  /** The latest draft's verdict, as chosen; null before one is drafted, or while none is chosen. */
+  verdict: Schema.NullOr(ReviewVerdict),
+  /** The review, once posted: its link and when. */
+  posted: Schema.NullOr(Schema.Struct({ url: Schema.String, at: Schema.String })),
+})
+export type ReviewBrief = typeof ReviewBrief.Type
+
+/**
+ * What the person can do to a task as a whole, where it stands now, as its
+ * menu offers it (docs/architecture/05, "Task and run lifecycle"): start its
+ * plan now, stop it, resume what stopping cut short, leave out the commits
+ * after its last pull request that are in none yet (ADR-034), abandon it, or
+ * reopen it once abandoned. A merged task has none, but leaving those out.
+ */
+export const TaskAction = Schema.Literals(['start', 'stop', 'resume', 'leaveOut', 'abandon', 'reopen'])
+export type TaskAction = typeof TaskAction.Type
 
 /**
  * A task as its card shows it, in the coordinator's thread and on the board:
@@ -585,6 +1158,12 @@ export const TaskCard = Schema.Struct({
   title: Schema.String,
   slug: Schema.String,
   phase: TaskPhase,
+  /** What it makes, read from what it has now: its card's word, and what the card shows. */
+  kind: TaskKind,
+  /** A plain task's pictures and files, while it has some; null or absent otherwise. */
+  handed: Schema.optional(Schema.NullOr(Handed)),
+  /** The pull request a review task reads, and how its review stands; null or absent for any other task. */
+  reviewing: Schema.optional(Schema.NullOr(ReviewBrief)),
   plan: Schema.NullOr(
     Schema.Struct({
       id: Schema.String,
@@ -599,18 +1178,40 @@ export const TaskCard = Schema.Struct({
   ),
   /** The issue it came from. */
   issue: Schema.NullOr(Schema.Struct({ product: Product, key: Schema.String, title: Schema.String, url: Schema.String })),
-  /** Its pull request, once opened. */
+  /** Its pull request, once opened: the open one, else its latest. */
   change: Schema.NullOr(ChangeSummary),
+  /** Its other pull requests, newest first: those of earlier rounds of its work, merged or closed (ADR-034). */
+  earlier: Schema.optional(Schema.Array(ChangeSummary)),
+  /** Commits after its last pull request merged or closed, in none yet; null or absent where there are none. */
+  unshipped: Schema.optional(Schema.NullOr(Unshipped)),
   /** The step it is on, by key, while it runs. */
   step: Schema.NullOr(Schema.String),
+  /** It runs a round of work after its plan, as the person asked its lead for more (ADR-034). */
+  followUp: Schema.optional(Schema.Boolean),
   /** The latest summary the lead reported. */
   summary: Schema.NullOr(Schema.String),
   /** The agent that leads it, or last did: the plan's lead until one starts. */
   lead: Schema.NullOr(Schema.String),
+  /** The model it leads on, by the agent's id for it: its latest session's, or the plan's; null for the agent's own. */
+  leadModel: Schema.NullOr(Schema.String),
+  /** How hard its lead thinks, by the agent's id for the level: its latest session's, or the plan's until that has said; null where neither says. */
+  leadEffort: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
   startedAt: Schema.NullOr(Schema.String),
   /** The step is held until an agent's usage limit resets: which agent, and when it is back. */
   waits: Schema.NullOr(Schema.Struct({ agentId: Schema.String, until: Schema.String })),
+  /**
+   * Ready, but its lead couldn't resolve the conflict its branch has with its
+   * default branch, or fix the checks that failed on the merge Althar pushed,
+   * so it's the person's: why, in a sentence. Without it, nothing is.
+   */
+  handedBack: Schema.optional(Schema.NullOr(Schema.String)),
+  /** It waits for a place among the agents this machine runs at once (ADR-032): how many are busy, and how many it runs at once. */
+  queued: Schema.NullOr(Queued),
+  /** Its plan's first step waits for a place, nothing of it started yet: the person can still change the plan. */
+  planWaits: Schema.optional(Schema.Boolean),
+  /** With `planWaits`: its place in the order what waits for a place starts, among everything that waits; 1 starts first. */
+  place: Schema.optional(Schema.Int),
 })
 export type TaskCard = typeof TaskCard.Type
 
@@ -625,6 +1226,211 @@ export const TaskItem = Schema.Struct({
   content: TaskCard,
 })
 
+/**
+ * A run of the project Althar started itself (docs/decisions/022), in the
+ * thread it was asked for in: where it runs, the command, where it answers
+ * once it says, and how it ended. Althar posts it and keeps it current; it
+ * stays as a record once the run is over.
+ */
+export const RunItem = Schema.Struct({
+  ...itemFields,
+  kind: Schema.Literal('run'),
+  content: Schema.Struct({
+    launchId: Schema.String,
+    /** What it runs: the task's, or null for a copy of the default branch. */
+    taskId: Schema.NullOr(Schema.String),
+    /** Which of the project's runnables it runs (ADR-044), for running it again; absent on a card from before there were several. */
+    runnableId: Schema.optional(Schema.NullOr(Schema.String)),
+    /** Where it runs, in words: the task's title, or the default branch. */
+    where: Schema.String,
+    command: Schema.String,
+    url: Schema.NullOr(Schema.String),
+    startedAt: Schema.String,
+    /** It ended: by itself, with its exit code where known and its last line; or stopped. Null while it runs. */
+    ended: Schema.NullOr(
+      Schema.Struct({ at: Schema.String, code: Schema.NullOr(Schema.Number), stopped: Schema.Boolean, last: Schema.NullOr(Schema.String) }),
+    ),
+  }),
+})
+
+/** One commit of a push the lead asked for: by its short id and its subject. */
+export const PushCommit = Schema.Struct({ sha: Schema.String, subject: Schema.String })
+export type PushCommit = typeof PushCommit.Type
+
+/**
+ * The lead asking the person to push its new commits to the task's pull
+ * request, in the task's thread: the commits that would go up, from the pull
+ * request's head to the branch's, and the head Push pushes, which is the
+ * person's to press. Althar keeps it current: pushed once they push that far;
+ * replaced when the lead asks again; closed when the pull request is no
+ * longer open. Where the branch changed since, so what was shown isn't on it
+ * any more, it shows what is on it now, and Push pushes that.
+ */
+export const PushRequestItem = Schema.Struct({
+  ...itemFields,
+  kind: Schema.Literal('push_request'),
+  content: Schema.Struct({
+    /** The pull request's address: what Push names to the runtime. */
+    url: Schema.String,
+    /** How the lead and the person name it: PR #106, or web#3 in a task of several repositories. */
+    where: Schema.String,
+    product: Product,
+    /** The commit Push pushes up to, and nothing newer: the branch's head when it was shown. */
+    head: Schema.String,
+    /** The commits that would go up, oldest first; the first few where there are many. */
+    commits: Schema.Array(PushCommit),
+    /** How many commits would go up in all. */
+    count: Schema.Number,
+    /** The branch changed since the lead asked: what this shows is what is on it now. */
+    moved: Schema.Boolean,
+    /**
+     * Why what is on the branch now can't go up, where it changed so: it no
+     * longer has what the pull request has (`rewritten`), so a push would need
+     * forcing; the pull request has commits the branch doesn't (`behind`); or
+     * Althar can't tell what the pull request has (`unknown`). Null otherwise.
+     */
+    blocked: Schema.NullOr(Schema.Literals(['rewritten', 'behind', 'unknown'])),
+    state: Schema.Literals(['open', 'pushed', 'replaced', 'closed']),
+    /** When it was pushed, replaced or closed; null while it's open. */
+    settledAt: Schema.NullOr(Schema.String),
+  }),
+})
+
+/** Where an issue the coordinator drafted stands: waiting on you, being filed, filed, not filed and why, perhaps filed (its answer was lost), or discarded. */
+export const IssueDraftState = Schema.Literals(['pending', 'filing', 'filed', 'failed', 'uncertain', 'discarded'])
+export type IssueDraftState = typeof IssueDraftState.Type
+
+/**
+ * An issue the coordinator drafted on a connected tracker, in its thread
+ * (docs/architecture/06, "Drafting issues"): where it goes, what it says,
+ * and where it stands. Nothing is filed until the person files it here; they
+ * can change it first, or discard it. Althar posts it and keeps it current.
+ */
+export const IssueDraftCard = Schema.Struct({
+  draftId: Schema.String,
+  product: Product,
+  /** The tracker, by its product's name, and its site or account where another connection of the product would leave it unclear: Jira (acme.atlassian.net). */
+  tracker: Schema.String,
+  /** Where it goes there, by the tracker's name for it: a team, a project, a list on a board, a repository. */
+  container: Schema.String,
+  title: Schema.String,
+  /** Markdown. */
+  body: Schema.String,
+  labels: Schema.Array(Schema.String),
+  state: IssueDraftState,
+  /** Why it wasn't filed, while it stands failed, or why it may have been, while uncertain: in the tracker's words, or Althar's. */
+  error: Schema.NullOr(Schema.String),
+  /** The issue, once filed: its key as the tracker shows it, and its link. */
+  issue: Schema.NullOr(Schema.Struct({ key: Schema.String, url: Schema.String })),
+})
+export type IssueDraftCard = typeof IssueDraftCard.Type
+
+export const IssueDraftItem = Schema.Struct({
+  ...itemFields,
+  kind: Schema.Literal('issue_draft'),
+  content: IssueDraftCard,
+})
+
+/** How much a comment in a review matters, as its lead says: blocking it, a major or minor point, or a nit. */
+export const ReviewSeverity = Schema.Literals(['blocking', 'major', 'minor', 'nit'])
+export type ReviewSeverity = typeof ReviewSeverity.Type
+
+/** Where a review the lead drafted stands: waiting on you, being posted, posted, not posted and why, perhaps posted (its answer was lost), or discarded. */
+export const ReviewDraftState = Schema.Literals(['pending', 'posting', 'posted', 'failed', 'uncertain', 'discarded'])
+export type ReviewDraftState = typeof ReviewDraftState.Type
+
+/** A comment in a review draft, on a line of the pull request as it now reads: kept, or dropped by the person. */
+export const ReviewComment = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  line: Schema.Int,
+  /** Markdown. */
+  body: Schema.String,
+  severity: ReviewSeverity,
+  kept: Schema.Boolean,
+})
+export type ReviewComment = typeof ReviewComment.Type
+
+/**
+ * A review the lead of a review task drafted of someone else's pull request,
+ * in the task's thread (docs/architecture/06, "Reviewing someone else's pull
+ * request"): the pull request, the lead's verdict and the one chosen, the
+ * summary, its comments on lines, and where it stands. Nothing reaches the
+ * code host until the person posts it here, or their setting posts their
+ * team's; they can change it first, or discard it. Althar posts it and keeps
+ * it current.
+ */
+export const ReviewDraftCard = Schema.Struct({
+  draftId: Schema.String,
+  product: Product,
+  /** The pull request's repository, as its host names it: owner/name. */
+  repository: Schema.String,
+  number: Schema.Int,
+  url: Schema.String,
+  title: Schema.String,
+  /** Who opened it, by their login. */
+  author: Schema.String,
+  /** It comes from outside the repository's people: from a fork, or by an author the host doesn't name one of them. */
+  outside: Schema.Boolean,
+  /** It comes from a fork: why it counts as outside, where it does. */
+  fork: Schema.Boolean,
+  /** The agent that drafted it, by name; null where Althar couldn't tell. */
+  drafter: Schema.NullOr(Schema.String),
+  /** Who it posts as on the host: the connection's account. */
+  account: Schema.NullOr(Schema.String),
+  /** The lead's verdict: only a suggestion. */
+  suggested: ReviewVerdict,
+  /** The verdict it posts with: the lead's to begin with, but none for an outside pull request the lead would approve. */
+  verdict: Schema.NullOr(ReviewVerdict),
+  /** Markdown. */
+  summary: Schema.String,
+  comments: Schema.Array(ReviewComment),
+  state: ReviewDraftState,
+  /** Why it wasn't posted, while it stands failed, or why it may have been, while uncertain: in the host's words, or Althar's. */
+  error: Schema.NullOr(Schema.String),
+  /** The review, once posted: its link and when. */
+  review: Schema.NullOr(Schema.Struct({ url: Schema.String, at: Schema.String })),
+})
+export type ReviewDraftCard = typeof ReviewDraftCard.Type
+
+export const ReviewDraftItem = Schema.Struct({
+  ...itemFields,
+  kind: Schema.Literal('review_draft'),
+  content: ReviewDraftCard,
+})
+
+/**
+ * Althar setting up a task's worktree before its lead starts (ADR-023), in
+ * the task's thread: the repository, what runs, and how it ended. Althar
+ * posts it and keeps it current; it stays as a record once the setup is over.
+ */
+export const SetupItem = Schema.Struct({
+  ...itemFields,
+  kind: Schema.Literal('setup'),
+  content: Schema.Struct({
+    /** The repository whose worktree it sets up, by name. */
+    repository: Schema.String,
+    command: Schema.String,
+    /** It is the setup kept for the repository, rather than the install Althar worked out from its lockfile. */
+    kept: Schema.Boolean,
+    startedAt: Schema.String,
+    /**
+     * How it ended: its exit code, 0 for done, null where it didn't end by
+     * itself; out of time; stopped because Althar quit; and the end of what
+     * it printed, where it failed. Null while it runs.
+     */
+    ended: Schema.NullOr(
+      Schema.Struct({
+        at: Schema.String,
+        code: Schema.NullOr(Schema.Number),
+        timedOut: Schema.Boolean,
+        stopped: Schema.Boolean,
+        last: Schema.NullOr(Schema.String),
+      }),
+    ),
+  }),
+})
+
 export const ThreadItem = Schema.Union([
   UserMessageItem,
   AgentTextItem,
@@ -634,6 +1440,12 @@ export const ThreadItem = Schema.Union([
   StepResultItem,
   TaskItem,
   ArrivalItem,
+  QuestionItem,
+  RunItem,
+  IssueDraftItem,
+  SetupItem,
+  PushRequestItem,
+  ReviewDraftItem,
 ])
 export type ThreadItem = typeof ThreadItem.Type
 
@@ -641,21 +1453,104 @@ export type ThreadItem = typeof ThreadItem.Type
 export const ContextUse = Schema.Struct({ used: Schema.Number, size: Schema.Number })
 export type ContextUse = typeof ContextUse.Type
 
+/**
+ * The project as Althar runs it itself, with no agent (docs/decisions/022):
+ * in a task's worktree, to see what it built, or, `taskId` null, in a copy of
+ * the default branch. It runs until the person stops it, or Althar quits.
+ */
+export const Launch = Schema.Struct({
+  ...BackgroundCommand.fields,
+  taskId: Schema.NullOr(Schema.String),
+  /** Which of the project's runnables it runs (ADR-044). */
+  runnableId: Schema.NullOr(Schema.String),
+  /** Where it runs, in words: the task's title, or the default branch. */
+  where: Schema.String,
+})
+export type Launch = typeof Launch.Type
+
+/**
+ * Something a project runs, with no agent (ADR-044): one of a list in the
+ * person's order, the first its default, each in one of its repositories.
+ * Its command is what it runs where it is shown: in a task's worktree on the
+ * task, in the default branch's copy on the project. One that is its
+ * repository's own way (`own`) runs what is kept for the repository with
+ * set_run_command, or worked out from it (ADR-023).
+ */
+export const Runnable = Schema.Struct({
+  id: Schema.String,
+  /** What it is, in a word or two, where someone named it: Storybook. */
+  name: Schema.NullOr(Schema.String),
+  /** What it runs: `bun --filter @althar/ui storybook`. */
+  command: Schema.String,
+  /** The repository it runs in, by name. */
+  repository: Schema.String,
+  /** It is its repository's own way to run, kept for it or worked out: no command of its own. */
+  own: Schema.Boolean,
+  /** Who said how it runs: worked out from the repository, or kept by the person, the coordinator or another agent. */
+  from: Schema.Literals(['repository', 'person', 'coordinator', 'agent']),
+})
+export type Runnable = typeof Runnable.Type
+
+/** A script in one of a project's package.json files, as Althar would run it from its repository's root. */
+export const RepositoryScript = Schema.Struct({
+  /** The repository it is in, by name. */
+  repository: Schema.String,
+  /** The package it is in: `althar` at the root, `@althar/ui` in a workspace. */
+  package: Schema.String,
+  name: Schema.String,
+  /** What the script itself says: `storybook dev --port 6006 --no-open`. */
+  body: Schema.String,
+  /** The command that runs it: `bun --filter @althar/ui storybook`. */
+  command: Schema.String,
+})
+export type RepositoryScript = typeof RepositoryScript.Type
+
 export const SessionSummary = Schema.Struct({
   id: Schema.String,
   agentId: Schema.String,
   agentName: Schema.String,
   state: Schema.String,
   model: Schema.NullOr(Schema.String),
+  /** The account it runs on, by its name; null where it isn't known. */
+  account: Schema.NullOr(Schema.String),
   /** How hard it thinks, where the agent offers a choice. */
   effort: Schema.NullOr(Schema.String),
   /** The models the agent offers for this session. */
   models: Schema.Array(Schema.String),
   turnRunning: Schema.Boolean,
+  /**
+   * Whether the runtime still holds a session on this thread: the one that
+   * takes a note, and that makes starting another refuse. A recorded session
+   * it no longer has — left by a crash, or by a start that never took — looks
+   * the same as a live one here, but can take neither a note nor a choice:
+   * sending one back to such a lead has to start it afresh. While the thread
+   * is held, a note waits its turn there, running or between turns.
+   */
+  held: Schema.Boolean,
   /** How full its context is, in tokens, as the agent last said while it runs; null until it says, or where it doesn't. */
   context: Schema.NullOr(ContextUse),
+  /** What it left running in the background, while it runs, in the order it started them. */
+  background: Schema.Array(BackgroundCommand),
 })
 export type SessionSummary = typeof SessionSummary.Type
+
+/**
+ * An account that could take over a step a usage limit stopped: the agent,
+ * the account, and the model it would run, by the agent's id for it (null
+ * for the agent's own). Each of the project's accounts but the one out,
+ * whether out of usage or signed in, as they stood: the window reads which
+ * are free now.
+ */
+export const LimitChoice = Schema.Struct({ agentId: Schema.String, accountId: Schema.String, model: Schema.NullOr(Schema.String) })
+export type LimitChoice = typeof LimitChoice.Type
+
+/** What a step a usage limit stopped asks with: whose account, when it resets (null where it didn't say), and who could take it over. */
+export const LimitCall = Schema.Struct({
+  accountId: Schema.NullOr(Schema.String),
+  resetsAt: Schema.NullOr(Schema.String),
+  choices: Schema.Array(LimitChoice),
+})
+export type LimitCall = typeof LimitCall.Type
 
 /**
  * A step of a task's plan that needs the person (docs/architecture/05): its
@@ -687,20 +1582,54 @@ export const StuckStep = Schema.Struct({
   open: Schema.Number,
   /** What Althar did before asking: told the agent to carry on, started it afresh, or told it to try another way. */
   tried: Schema.optional(Schema.Array(Schema.Literals(['carried_on', 'restarted', 'redirected']))),
+  /** For a usage limit: the account that reached it, and when it resets, where it said, and who could take the step over. */
+  limit: Schema.optional(LimitCall),
 })
 export type StuckStep = typeof StuckStep.Type
 
-/** A call waiting on the person: a permission the rules keep for them, or a step that needs them. */
+/** A call waiting on the person: a permission the rules keep for them, a step that needs them, or an agent's question. */
 export const AttentionRequest = Schema.Struct({
   id: Schema.String,
-  kind: Schema.Literals(['permission', 'stuck']),
+  kind: Schema.Literals(['permission', 'stuck', 'question']),
   /** What the agent wants to do, as it put it. */
   title: Schema.String,
   /** Why it waits for the person: the rule that keeps it for them. */
   reason: Schema.String,
   command: Schema.NullOr(Schema.String),
+  /** The command as it reads at a glance (see BackgroundCommand); absent where it is not shortened or there is no command. */
+  label: Schema.optional(Schema.String),
+  /** For a permission: a kind or a command the project always asks about keeps it, so no "always allow" can answer it. */
+  held: Schema.optional(Schema.Boolean),
   /** For a step that needs the person: which, and why. */
   stuck: Schema.NullOr(StuckStep),
+  /** For an agent's question: what it asks, field by field; it is answered in the thread, where it was asked. */
+  question: Schema.optional(
+    Schema.Struct({
+      message: Schema.String,
+      fields: Schema.Array(QuestionField),
+      /** Why it asks, in a line: what the agent said just before. */
+      why: Schema.optional(Schema.String),
+      /** Who asks: the agent and model of the session that asked. */
+      askedBy: Schema.optional(Schema.Struct({ agentId: Schema.String, model: Schema.NullOr(Schema.String) })),
+    }),
+  ),
+  /**
+   * For a permission: what an "always" answer would keep in the project's
+   * rules (ADR-018), and the scopes Allow always and Deny always each hold
+   * for; none offered for an answer whose rule wouldn't hold, as Allow
+   * always for what always asks. Absent where it can't be kept as a rule.
+   */
+  always: Schema.optional(
+    Schema.Struct({
+      /** This exact command; null where it runs none. */
+      command: Schema.NullOr(Schema.String),
+      /** How its command starts, as a rule keeps it: `git status`. */
+      prefix: Schema.NullOr(Schema.String),
+      kind: Schema.NullOr(RuleKind),
+      allow: Schema.Array(AlwaysScope),
+      deny: Schema.Array(AlwaysScope),
+    }),
+  ),
   createdAt: Schema.String,
 })
 export type AttentionRequest = typeof AttentionRequest.Type
@@ -756,18 +1685,53 @@ export const TaskRepositoryHere = Schema.Struct({
   name: Schema.String,
   branch: Schema.String,
   head: Schema.NullOr(Schema.String),
+  /**
+   * Where the task's own branch stands on the repository's remote, for
+   * pushing it without a connection: the remote it goes to, whether the
+   * remote has it, how many commits of it the remote doesn't have, and the
+   * host's page for a new pull request from it, where that can be told.
+   * None for a repository without a remote.
+   */
+  remote: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        name: Schema.String,
+        /** The task's branch, as it is named there. */
+        branch: Schema.String,
+        pushed: Schema.Boolean,
+        ahead: Schema.Number,
+        newPullRequest: Schema.NullOr(Schema.String),
+      }),
+    ),
+  ),
 })
 export type TaskRepositoryHere = typeof TaskRepositoryHere.Type
+
+/** A repository a task merged into its default branch here, and how that branch stands with its remote. */
+export const TaskRepositoryMerged = Schema.Struct({
+  repository: Schema.String,
+  name: Schema.String,
+  branch: Schema.String,
+  /** The branch it follows there: origin/main. */
+  remote: Schema.NullOr(Schema.String),
+  /** Commits on the branch here the remote doesn't have. */
+  ahead: Schema.Number,
+})
+export type TaskRepositoryMerged = typeof TaskRepositoryMerged.Type
 
 /** A task's thread: its task and project, the agent working on it, the calls waiting on the person, and a page of its items. */
 export const ThreadSnapshot = Schema.Struct({
   threadId: Schema.String,
   cursor: Cursor,
   project: Schema.Struct({ id: Schema.String, name: Schema.String }),
+  /** Where the project's repository is hosted, and whether Althar is connected there: what a pull request needs. */
+  host: Schema.NullOr(Schema.Struct({ product: Product, name: Schema.String, webUrl: Schema.String, connected: Schema.Boolean })),
   task: Schema.Struct({
     id: Schema.String,
     title: Schema.String,
     description: Schema.String,
+    /** What the person asked for, in their words, which its thread opens with; null for a task made before Althar kept it. */
+    request: Schema.NullOr(Schema.String),
     slug: Schema.String,
     state: Schema.String,
     branch: Schema.NullOr(Schema.String),
@@ -775,10 +1739,20 @@ export const ThreadSnapshot = Schema.Struct({
     baseRef: Schema.NullOr(Schema.String),
     /** Where it stands, as its card says: ready once its run passed review. */
     phase: Schema.NullOr(TaskPhase),
+    /** What it makes, read from what it has now, as its card says: where it opens, an outputs view for a change only. */
+    kind: Schema.optional(TaskKind),
+    /** Why its lead couldn't resolve a conflict, or fix the checks on the merge, which is the person's now, as its card says. */
+    handedBack: Schema.optional(Schema.NullOr(Schema.String)),
     /** Its step held until an agent's usage limit resets: which agent, and when it is back. */
     waits: Schema.NullOr(Schema.Struct({ agentId: Schema.String, until: Schema.String })),
+    /** It waits for a place among the agents this machine runs at once: how many are busy, and how many it runs at once. */
+    queued: Schema.NullOr(Queued),
     /** Its plan's steps, as its header's track shows them; empty without a plan. */
     steps: Schema.Array(PlanStep),
+    /** Who leads it, running or not: the last agent on its thread, on its model and account, else the one its plan names. */
+    lead: Schema.NullOr(
+      Schema.Struct({ agentId: Schema.String, model: Schema.NullOr(Schema.String), account: Schema.NullOr(Schema.String) }),
+    ),
     /** The step it is on, by key, while it runs, and since when. */
     step: Schema.NullOr(Schema.String),
     stepAt: Schema.NullOr(Schema.String),
@@ -787,13 +1761,43 @@ export const ThreadSnapshot = Schema.Struct({
     settledAt: Schema.NullOr(Schema.String),
     /** The issue it came from. */
     issue: Schema.NullOr(IssueSummary),
-    /** Its pull requests, as last seen. */
+    /** Its pull requests, as last seen, oldest first. */
     changes: Schema.Array(ChangeSummary),
+    /** Commits after its last pull request merged or closed, in none yet: what Open a new pull request opens one with. */
+    unshipped: Schema.optional(Schema.NullOr(Unshipped)),
+    /** The review of its run under way can still be skipped, as the person may (ADR-034). */
+    skipReview: Schema.optional(Schema.Boolean),
+    /** It runs a round of work after its plan. */
+    followUp: Schema.optional(Schema.Boolean),
     /** What it changed since it started, committed or not, file by file, and in how many commits; empty without a worktree here. */
     files: Schema.Array(ChangedFile),
     commits: Schema.Number,
     /** Its repositories with no pull request, not merged yet, which merge here. */
     here: Schema.Array(TaskRepositoryHere),
+    /** Those it merged here: into which branch, the remote that branch follows (none for a repository without one), and how many commits that remote doesn't have yet. */
+    merged: Schema.Array(TaskRepositoryMerged),
+    /** What the person can do to it as a whole now, in its menu's order. */
+    actions: Schema.Array(TaskAction),
+    /** Its plan still waiting to start, by id, for starting it now; null once started, or where it has none. */
+    planId: Schema.NullOr(Schema.String),
+    /** What it can run in its worktree, in the project's order, the first its default (ADR-044); empty where nothing says how. */
+    runnables: Schema.Array(Runnable),
+    /** What Althar runs of it, in its worktree. */
+    launches: Schema.Array(Launch),
+    /**
+     * Whether its lead resolves a conflict with its default branch on its
+     * own, unasked: as the task says, or, where it says nothing (null), as
+     * its project's rules do, which `project` is.
+     */
+    resolveConflicts: Schema.Struct({ task: Schema.NullOr(Schema.Boolean), project: Schema.Boolean }),
+    /**
+     * Whether everything its agents ask is allowed, short of what its project
+     * never allows: turned on for the task (`task`), or by its project's
+     * rules for every task (`project`).
+     */
+    allowEverything: Schema.Struct({ task: Schema.Boolean, project: Schema.Boolean }),
+    /** Someone else's pull request it reviews, where it is a review: its thread opens with it, and its view says what the lead can reach. */
+    review: Schema.optional(Schema.NullOr(ReviewBrief)),
   }),
   session: Schema.NullOr(SessionSummary),
   attention: Schema.Array(AttentionRequest),
@@ -801,6 +1805,8 @@ export const ThreadSnapshot = Schema.Struct({
   items: Schema.Array(ThreadItem),
   /** There are items before these. */
   earlier: Schema.Boolean,
+  /** The lead's step reports, on this page or not: the task's finished view, what it built and showed, is read from them. */
+  reports: Schema.Array(ThreadItem),
 })
 export type ThreadSnapshot = typeof ThreadSnapshot.Type
 
@@ -810,7 +1816,7 @@ export const BoardTask = Schema.Struct({
   state: Schema.String,
   createdAt: Schema.String,
   settledAt: Schema.NullOr(Schema.String),
-  /** What a ready task changed, when it has no pull request to say so: its files, and lines added and removed. */
+  /** What a ready task, or a change at work, changed when it has no pull request to say so: its files, and lines added and removed. */
   changed: Schema.NullOr(Schema.Struct({ files: Schema.Number, add: Schema.Number, del: Schema.Number })),
   /** A ready task's repositories with no pull request, not merged yet, which merge here. */
   here: Schema.Array(TaskRepositoryHere),
@@ -820,10 +1826,11 @@ export type BoardTask = typeof BoardTask.Type
 /** A call that waits on the person, with the task it holds. */
 export const BoardCall = Schema.Struct({
   ...AttentionRequest.fields,
-  taskId: Schema.String,
+  /** The task it waits in; null for a question the coordinator asks, which waits in its conversation. */
+  taskId: Schema.NullOr(Schema.String),
   threadId: Schema.String,
-  taskTitle: Schema.String,
-  taskSlug: Schema.String,
+  taskTitle: Schema.NullOr(Schema.String),
+  taskSlug: Schema.NullOr(Schema.String),
 })
 export type BoardCall = typeof BoardCall.Type
 
@@ -867,6 +1874,8 @@ export const HomeEvent = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal('answered'),
     id: Schema.String,
+    /** Omitted by older runtimes, whose answers all came from the rules. */
+    by: Schema.optional(Schema.Literals(['rules', 'coordinator'])),
     /** The first of them. */
     at: Schema.String,
     count: Schema.Number,
@@ -901,6 +1910,8 @@ export const BoardSnapshot = Schema.Struct({
   cursor: Cursor,
   tasks: Schema.Array(BoardTask),
   calls: Schema.Array(BoardCall),
+  /** How many tasks the project has settled (done or abandoned), in all: `tasks` holds only the most recent of them. */
+  settledTotal: Schema.Number,
 })
 export type BoardSnapshot = typeof BoardSnapshot.Type
 
@@ -928,6 +1939,10 @@ export const CoordinatorSnapshot = Schema.Struct({
   earlier: Schema.Boolean,
   /** Where the project's repository is hosted, when its remote says, and whether Althar is connected to it there. */
   host: Schema.NullOr(Schema.Struct({ product: Product, name: Schema.String, webUrl: Schema.String, connected: Schema.Boolean })),
+  /** What the project runs, in its order, the first its default (ADR-044), as run in the default branch's copy; empty where nothing says how. */
+  runnables: Schema.Array(Runnable),
+  /** What Althar runs of the project's default branch. */
+  launches: Schema.Array(Launch),
 })
 export type CoordinatorSnapshot = typeof CoordinatorSnapshot.Type
 
@@ -962,8 +1977,120 @@ export const WatchEvent = Schema.Union([
     text: Schema.String,
   }),
   Schema.Struct({ _tag: Schema.Literal('Context'), threadId: Schema.String, ...ContextUse.fields }),
+  /** What the session on a thread has left running, whole each time it changes. */
+  Schema.Struct({ _tag: Schema.Literal('Background'), threadId: Schema.String, background: Schema.Array(BackgroundCommand) }),
+  /** What Althar runs of a project itself, whole each time it changes. */
+  Schema.Struct({ _tag: Schema.Literal('Launches'), projectId: Schema.String, launches: Schema.Array(Launch) }),
+  /** A command's output as far as it has come, while it runs: its last lines, whole each time, and how many came before them. */
+  Schema.Struct({
+    _tag: Schema.Literal('Output'),
+    threadId: Schema.String,
+    itemId: Schema.String,
+    text: Schema.String,
+    dropped: Schema.Number,
+  }),
 ])
 export type WatchEvent = typeof WatchEvent.Type
+
+/** What a command printed, as kept: its end, and how many lines before it weren't kept. */
+export const OutputText = Schema.Struct({ text: Schema.String, dropped: Schema.Number })
+export type OutputText = typeof OutputText.Type
+
+/** A markdown document an agent wrote, read from where it is now: its path as asked, its text, and how big. */
+export const DocumentText = Schema.Struct({ path: Schema.String, body: Schema.String, bytes: Schema.Number, lines: Schema.Number })
+export type DocumentText = typeof DocumentText.Type
+
+/** A stretch of what a found task holds, in order: the words that matched what was asked for are `hit`. */
+export const FoundPart = Schema.Struct({ text: Schema.String, hit: Schema.Boolean })
+export type FoundPart = typeof FoundPart.Type
+
+/**
+ * A task found by what it was about (ADR-035): enough to show it in a list
+ * and open it. Where it stands is read as its card's phase is, from the
+ * store and the agents at work, never from git.
+ */
+export const FoundTask = Schema.Struct({
+  taskId: Schema.String,
+  /** Its own thread, which opens it. */
+  threadId: Schema.String,
+  projectId: Schema.String,
+  title: Schema.String,
+  slug: Schema.String,
+  phase: TaskPhase,
+  /** As the store keeps it: draft, open, done or abandoned. */
+  state: Schema.String,
+  /** Its latest pull request, as its host writes it (#143, !12); null where it has none. */
+  pullRequest: Schema.NullOr(Schema.String),
+  /** When what it is found by last changed. */
+  changedAt: Schema.String,
+  /** What matched besides its title, a few words either side, ellipses where it was cut; null where only its title did, or nothing was asked for. */
+  matched: Schema.NullOr(Schema.Array(FoundPart)),
+})
+export type FoundTask = typeof FoundTask.Type
+
+/** The most a search finds at once. */
+export const FOUND_MOST = 50
+
+/** What a search found, best first. */
+export const FoundTasks = Schema.Struct({ tasks: Schema.Array(FoundTask) })
+export type FoundTasks = typeof FoundTasks.Type
+
+/** A part of the whole, 0 to 1. */
+const Part = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 }))
+/** A number of bytes. */
+const Bytes = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0))
+
+/** How hard macOS works to find memory, in its own three levels: the honest sign memory is short, as a Mac keeps it full of cache on purpose. */
+export const MemoryPressure = Schema.Literals(['normal', 'warning', 'critical'])
+export type MemoryPressure = typeof MemoryPressure.Type
+
+/**
+ * Work Althar runs, and its part of this computer, with everything it
+ * started: a task's (its lead's agent, its steps' agents and its runs), a
+ * project's coordinator, or the project run on its default branch.
+ */
+export const LoadShare = Schema.Struct({
+  kind: Schema.Literals(['task', 'coordinator', 'run']),
+  projectId: Schema.String,
+  /** The project's name. */
+  project: Schema.String,
+  /** The task's id, its own thread, which opens it, and its title; null for a coordinator or the default branch. */
+  taskId: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  /** The agent leading it; null for a run of the default branch, which has none. */
+  agent: Schema.NullOr(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  /** Its part of all the CPU since the reading before. */
+  cpu: Part,
+  /** The memory its processes hold: what each has resident, added up. */
+  memory: Bytes,
+  processes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+})
+export type LoadShare = typeof LoadShare.Type
+
+/** A reading of how hard this computer works: the whole of it, and Althar's work's part. */
+export const LoadPoint = Schema.Struct({ cpu: Part, work: Part })
+export type LoadPoint = typeof LoadPoint.Type
+
+/**
+ * How hard this computer works, as the runtime read it a moment ago, for the
+ * window's bar: read only while a window asks, at most every few seconds,
+ * however many windows ask.
+ */
+export const Load = Schema.Struct({
+  /** All the CPU in use since the reading before, across every core. */
+  cpu: Part,
+  /** Memory in use and all of it. In use is as Activity Monitor counts it on a Mac: without what the system keeps as cache. */
+  memoryUsed: Bytes,
+  memoryTotal: Bytes,
+  /** Null where the system doesn't say: anywhere but a Mac. */
+  pressure: Schema.NullOr(MemoryPressure),
+  /** Althar's work, most CPU first; null where its processes can't be read, as on Windows. */
+  shares: Schema.NullOr(Schema.Array(LoadShare)),
+  /** The readings of the last two minutes, oldest first, the last of them this one's. A gap of more than a few readings starts them afresh. */
+  history: Schema.Array(LoadPoint),
+})
+export type Load = typeof Load.Type
 
 export const Disposition = Schema.Literals(['after_current', 'interrupt_and_continue'])
 
@@ -987,6 +2114,10 @@ export const Api = RpcGroup.make(
    * window never names a path. A folder holding several repositories opens
    * with `repositories`, the ones the person kept, each by the grant of the
    * folder it was found in and its root as read; without it, every one found.
+   * A project made on purpose comes with the id the window made for it
+   * (`projectId`, refused where it is taken), and is made even where its
+   * folder is another project's already; with `ink`, in the ink the person
+   * chose, otherwise the runtime's pick (`inkFor`).
    */
   command(
     'OpenProject',
@@ -994,11 +2125,15 @@ export const Api = RpcGroup.make(
       grant: Schema.String,
       name: Schema.optional(Schema.String),
       repositories: Schema.optional(Schema.Array(Schema.Struct({ grant: Schema.String, path: Schema.String }))),
+      projectId: Schema.optional(NewProjectId),
+      ink: Schema.optional(ProjectInk),
     },
     ProjectSummary,
   ),
   /** Renames a project. Its mark, and the folders its tasks' worktrees are in, stay as they are. */
   command('RenameProject', { projectId: Schema.String, name: Schema.String }, Schema.Void),
+  /** Draws a project's mark in another ink, wherever it shows. The drawing, which comes from its id, stays. */
+  command('SetProjectInk', { projectId: Schema.String, ink: ProjectInk }, Schema.Void),
   /**
    * Removes a project from Althar: its agents stop, its plans don't start and
    * its runs end. Its folders, its tasks' worktrees and their branches stay.
@@ -1022,6 +2157,23 @@ export const Api = RpcGroup.make(
     Schema.Void,
   ),
   call('ListTasks', { projectId: Schema.String }, TaskList),
+  /**
+   * Finds tasks by what they were about: their titles, what the person asked,
+   * what their leads reported and built, their pull requests' numbers and
+   * issues' keys, their branches, and the files their leads changed. In one
+   * project, or every one still in the window; each word typed finds the
+   * words it begins, and every word must be found. Best first, recent first
+   * among equals; with nothing typed, the most recently changed.
+   */
+  call(
+    'SearchTasks',
+    {
+      projectId: Schema.optional(Schema.String),
+      text: Schema.String.check(Schema.isMaxLength(500)),
+      limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: FOUND_MOST }))),
+    },
+    FoundTasks,
+  ),
   command(
     'CreateTask',
     {
@@ -1050,11 +2202,30 @@ export const Api = RpcGroup.make(
   call('GetFileDiff', { taskId: Schema.String, path: Schema.String }, FileDiff),
   /** A project's board: its tasks, by card, and the calls that wait on the person. */
   call('GetBoard', { projectId: Schema.String }, BoardSnapshot),
+  /** The next page of a project's settled tasks, as cards, older than the one settled at `before` (`taskId` breaking a tie), most recent first. */
+  call(
+    'GetOlderSettled',
+    { projectId: Schema.String, before: Schema.String, taskId: Schema.String },
+    Schema.Struct({ tasks: Schema.Array(BoardTask) }),
+  ),
   /** The home, across every project; what the loop did, from `since` where the window says, else from when the person last left the home. */
   call('GetHome', { since: Schema.optional(Schema.String) }, HomeSnapshot),
   /** The person left the home: what the loop does from now on is new to them. */
   command('LeftHome', {}, Schema.Void),
+  /**
+   * The person opened a task's screen. A plain task that finished, with
+   * nothing to accept and nothing waiting on them, is done once seen.
+   */
+  command('SeeTask', { taskId: Schema.String }, Schema.Void),
   call('GetThreadItem', { threadId: Schema.String, itemId: Schema.String }, ThreadItem),
+  /** What a command in a thread printed, as kept once it ended. */
+  call('ReadOutput', { threadId: Schema.String, itemId: Schema.String }, OutputText),
+  /**
+   * A markdown document an agent in a thread wrote, as it is now in the
+   * task's worktree: by the path the thread names it by. Only a markdown
+   * file inside one of the task's worktrees, and not too large to read.
+   */
+  call('ReadDocument', { threadId: Schema.String, path: Schema.String }, DocumentText),
   /** The project's coordinator thread, made the first time it is asked for. */
   call('GetCoordinator', { projectId: Schema.String, before: Schema.optional(Schema.Int), limit }, CoordinatorSnapshot),
   /** Starts a task you planned yourself: it shows in the coordinator's thread like one it planned, and starts at once. */
@@ -1084,14 +2255,54 @@ export const Api = RpcGroup.make(
     { planId: Schema.String, steps: Schema.Array(PlanStep), end: Schema.optional(Schema.NullOr(TaskEnd)) },
     Schema.Void,
   ),
+  /** Changes what an issue the coordinator drafted says, before it is filed. */
+  command(
+    'ChangeIssueDraft',
+    { draftId: Schema.String, title: Schema.String, body: Schema.String, labels: Schema.Array(Schema.String) },
+    Schema.Void,
+  ),
+  /** Files an issue the coordinator drafted, on its tracker; or one that wasn't filed, again. Its card says how it went. */
+  command('FileIssueDraft', { draftId: Schema.String }, Schema.Void),
+  /** Discards an issue the coordinator drafted: nothing is filed. */
+  command('DiscardIssueDraft', { draftId: Schema.String }, Schema.Void),
+  /**
+   * Changes a review the lead drafted, before it is posted: the verdict it
+   * posts with, its summary, and which of its comments are kept, or what
+   * each says. What isn't given stays as it is.
+   */
+  command(
+    'ChangeReviewDraft',
+    {
+      draftId: Schema.String,
+      verdict: Schema.optional(ReviewVerdict),
+      summary: Schema.optional(Schema.String),
+      comments: Schema.optional(
+        Schema.Array(Schema.Struct({ id: Schema.String, kept: Schema.optional(Schema.Boolean), body: Schema.optional(Schema.String) })),
+      ),
+    },
+    Schema.Void,
+  ),
+  /** Posts a review the lead drafted, with its verdict and the comments kept; or one that wasn't posted, again. Its card says how it went. */
+  command('PostReviewDraft', { draftId: Schema.String }, Schema.Void),
+  /** Discards a review the lead drafted: nothing is posted. */
+  command('DiscardReviewDraft', { draftId: Schema.String }, Schema.Void),
   command(
     'StartSession',
     { threadId: Schema.String, agentId: Schema.String, model: Schema.optional(Schema.String), effort: Schema.optional(Schema.String) },
     Schema.String,
   ),
+  /** Hands the thread to another agent; with what the person said, that is the new lead's first turn, after its brief. */
   command(
     'SwitchAgent',
-    { threadId: Schema.String, agentId: Schema.String, model: Schema.optional(Schema.String), effort: Schema.optional(Schema.String) },
+    {
+      threadId: Schema.String,
+      agentId: Schema.String,
+      model: Schema.optional(Schema.String),
+      effort: Schema.optional(Schema.String),
+      body: Schema.optional(Schema.String),
+      /** Images sent with what the person said. */
+      images: Schema.optional(SentImages),
+    },
     Schema.String,
   ),
   command('SetModel', { threadId: Schema.String, model: Schema.String }, Schema.Void),
@@ -1101,37 +2312,129 @@ export const Api = RpcGroup.make(
   call('GetModels', {}, Schema.Array(AgentModels)),
   /** The person's default effort for one of an agent's models, kept for the profile. */
   command('SetDefaultEffort', { agentId: Schema.String, model: Schema.String, effort: Schema.String }, Schema.Void),
+  /** Switches one of an agent's models off, or on again: one switched off is never planned, and no picker offers it. */
+  command('SetModelBlocked', { agentId: Schema.String, model: Schema.String, blocked: Schema.Boolean }, Schema.Void),
+  call('GetSettings', {}, AppSettings),
+  /** Turns Althar's co-authoring of commits and pull requests on or off; the agents' own credit lines go either way. */
+  command('SetCoAuthor', { on: Schema.Boolean }, Schema.Void),
+  /** Whether a review of the person's team's pull request posts itself once drafted; an outside one always waits. */
+  command('SetPostTeamReviews', { on: Schema.Boolean }, Schema.Void),
+  /**
+   * How many agents may be at work at once on this machine, from now on:
+   * the person's number, or, null, the default again. What waits starts if
+   * there is room now.
+   */
+  command('SetAgentsAtOnce', { count: Schema.NullOr(AtOnceCount) }, Schema.Void),
   command('Interrupt', { threadId: Schema.String }, Schema.Void),
+  /**
+   * Asks the thread's agent to compact its context, as a turn of its own after
+   * what was said before; it never waits for a place among the agents at work.
+   */
+  command('CompactContext', { threadId: Schema.String }, Schema.Void),
   command('StopSession', { threadId: Schema.String }, Schema.Void),
-  command('Send', { threadId: Schema.String, body: Schema.String, disposition: Disposition }, Schema.Void),
+  /** Stops a task: every agent on it stops, and the step it was on waits until the person resumes it. */
+  command('StopTask', { taskId: Schema.String }, Schema.Void),
+  /**
+   * Whether a task's lead resolves a conflict with its default branch on its
+   * own, otherwise than its project's rules say; null goes back to them.
+   * Turned on, what already conflicts is resolved now, not at the next
+   * conflict.
+   */
+  command('SetTaskResolveConflicts', { taskId: Schema.String, resolveConflicts: Schema.NullOr(Schema.Boolean) }, Schema.Void),
+  /** Allows everything its agents ask on one task, short of what its project never allows; turned on, what waits on the person is decided again. */
+  command('SetTaskAllowEverything', { taskId: Schema.String, allowEverything: Schema.Boolean }, Schema.Void),
+  /**
+   * Carries a stopped task on from the step it was on: with its last lead,
+   * or the agent and model given. What the person said before it waits in
+   * its thread and is the lead's first word.
+   */
+  command(
+    'ResumeTask',
+    {
+      taskId: Schema.String,
+      agentId: Schema.optional(Schema.String),
+      /** Its model and effort: the agent's own where null or left out. */
+      model: Schema.optional(Schema.NullOr(Schema.String)),
+      effort: Schema.optional(Schema.NullOr(Schema.String)),
+    },
+    Schema.Void,
+  ),
+  /**
+   * Leaves out the commits after a task's last pull request that are in none
+   * yet (ADR-034): it settles without them, done where every pull request of
+   * it merged; they stay on its branch, in its worktree. Nothing, where it
+   * has none, or its lead is at work.
+   */
+  command('LeaveOutCommits', { taskId: Schema.String }, Schema.Void),
+  /** Settles a task without its change: its agents stop and its plan doesn't start; its worktree and branch stay as they are. */
+  command('AbandonTask', { taskId: Schema.String }, Schema.Void),
+  /** Gives a task another title, in any state. Its slug, branch, worktree folder, and the title of a pull request or issue already opened, stay as they are. */
+  command('RenameTask', { taskId: Schema.String, title: Schema.String }, Schema.Void),
+  /** Opens an abandoned task again, on the same worktree and branch; nothing runs until the person says so. Never a merged one. */
+  command('ReopenTask', { taskId: Schema.String }, Schema.Void),
+  /** Says something to a thread's agent, with any images: empty words with images are a message too. */
+  command(
+    'Send',
+    { threadId: Schema.String, body: Schema.String, disposition: Disposition, images: Schema.optional(SentImages) },
+    Schema.Void,
+  ),
   /** Takes back a message still waiting its turn, by its item: to edit it, or to drop it. One the agent already has stays. */
   command('TakeBack', { itemId: Schema.String }, Schema.Void),
-  /** The person's answer to a step that needs them: tell its agent what to do, hand it to an agent, or abandon it (a review is gone on without). */
+  /**
+   * The person's answer to a step that needs them: tell its agent what to do,
+   * hand it to an agent (on an account and model, where they picked one), or
+   * abandon it (a review is gone on without). A step a usage limit stopped
+   * can also wait for the reset, where it is known.
+   */
   command(
     'AnswerStuck',
     {
       attentionId: Schema.String,
       answer: Schema.Union([
         Schema.Struct({ kind: Schema.Literal('tell'), note: Schema.String }),
-        Schema.Struct({ kind: Schema.Literal('retry'), agentId: Schema.String }),
+        Schema.Struct({
+          kind: Schema.Literal('retry'),
+          agentId: Schema.String,
+          accountId: Schema.optional(Schema.String),
+          model: Schema.optional(Schema.String),
+        }),
+        Schema.Struct({ kind: Schema.Literal('wait') }),
         Schema.Struct({ kind: Schema.Literal('abandon') }),
       ]),
     },
     Schema.Void,
   ),
+  /** The person's answer to an agent's question, field by field: the options picked, and any words of their own. */
+  command('AnswerQuestion', { attentionId: Schema.String, answers: Schema.Record(Schema.String, FieldAnswer) }, Schema.Void),
+  /** The person's answer to a permission; with `always`, it is also kept in the project's rules by that scope, one of those offered. */
   command(
     'Answer',
-    { attentionId: Schema.String, decision: Schema.Literals(['allow', 'reject']), reason: Schema.optional(Schema.String) },
+    {
+      attentionId: Schema.String,
+      decision: Schema.Literals(['allow', 'reject']),
+      reason: Schema.optional(Schema.String),
+      always: Schema.optional(AlwaysScope),
+    },
     Schema.Void,
   ),
   /** The connections on this Mac, and the code hosts and trackers a person can connect. */
   Rpc.make('ListConnections', { success: ConnectionList, error: ApiError }),
   /** Starts the service's own sign-in: a code to type on its page, or a page to approve in the browser. */
-  command('StartSignIn', { product: Product, webUrl: Schema.optional(Schema.String) }, SignInStart),
+  command(
+    'StartSignIn',
+    // With a connection, the sign-in is to sign that one in again, and is taken only for its account.
+    { product: Product, webUrl: Schema.optional(Schema.String), connectionId: Schema.optional(Schema.String) },
+    SignInStart,
+  ),
   /** How a sign-in stands. */
   call('GetSignIn', { flowId: Schema.String }, SignInState),
   command('CancelSignIn', { flowId: Schema.String }, Schema.Void),
-  /** Connects with a token the person pasted, and what goes with it, all of which goes to the keychain. */
+  /**
+   * Connects with a token the person pasted, and what goes with it, all of
+   * which goes to the keychain. With a connection, it signs that one in again
+   * with a new token, keeping its address, email and key, for the account it
+   * was.
+   */
   command(
     'ConnectToken',
     {
@@ -1140,9 +2443,18 @@ export const Api = RpcGroup.make(
       user: Schema.optional(Schema.String),
       key: Schema.optional(Schema.String),
       token: Schema.String,
+      connectionId: Schema.optional(Schema.String),
     },
     ConnectionSummary,
   ),
+  /** What connecting a service starts from: where its code is, gh's or glab's sign-in, the email to go with a token, and the token pages. */
+  call('GetConnectGuide', { service: Service }, ConnectGuide),
+  /** Which of a service's products answers at an address, asked without signing in. */
+  call('FindServer', { service: Service, webUrl: Schema.String }, FoundServer),
+  /** Connects with gh's or glab's sign-in on this device: Althar keeps its own copy of the token, which agents never see. */
+  command('ConnectCli', { product: Product, webUrl: Schema.String, connectionId: Schema.optional(Schema.String) }, ConnectionSummary),
+  /** Asks the service what a connection can do. */
+  call('CheckConnection', { connectionId: Schema.String }, ConnectionCheck),
   command('Disconnect', { connectionId: Schema.String }, Schema.Void),
   /** The person's open issues on the connected trackers, and in the project's repository. */
   call('ListIssues', { projectId: Schema.String }, IssueList),
@@ -1165,24 +2477,52 @@ export const Api = RpcGroup.make(
    * person signs in: the line it runs, and whether it could open it.
    */
   command('SignInAccount', { accountId: Schema.String }, Schema.Struct({ line: Schema.String, opened: Schema.Boolean })),
+  /** Signs an account in inside Althar, this way: its id, to ask how it stands. */
+  command(
+    'StartAccountSignIn',
+    { accountId: Schema.String, way: Schema.Literals(['browser', 'device']) },
+    Schema.Struct({ flowId: Schema.String, state: AccountSignInState }),
+  ),
+  call('GetAccountSignIn', { flowId: Schema.String }, AccountSignInState),
+  /** A code the browser's page showed, for the agent. */
+  command('PasteAccountSignInCode', { flowId: Schema.String, code: Schema.String }, Schema.Void),
+  command('CancelAccountSignIn', { flowId: Schema.String }, Schema.Void),
   /** A project's rules. */
   call('GetProjectRules', { projectId: Schema.String }, ProjectRulesView),
+  /** A project's notes, oldest first: the decisions the coordinator keeps for it. */
+  call('GetProjectNotes', { projectId: Schema.String }, Schema.Array(ProjectNote)),
+  /** Drops one of a project's notes: it no longer holds, and no coordinator session starts with it. */
+  command('DropProjectNote', { projectId: Schema.String, noteId: Schema.String }, Schema.Void),
+  /**
+   * The names a project's code uses that have parts (`RefundLedger`,
+   * `useEffect`, `charges-api.ts`), most used first, so dictation can write
+   * them as the project does (ADR-017).
+   */
+  call('GetVocabulary', { projectId: Schema.String }, Schema.Array(Schema.String)),
   /** Changes what is given of a project's rules, as a new revision recorded as the person's. */
   command(
     'SetProjectRules',
     {
       projectId: Schema.String,
-      permissions: Schema.optional(Schema.Literals(['rules', 'ask', 'allow'])),
+      permissions: Schema.optional(Schema.Literals(['rules', 'coordinator', 'ask'])),
+      /** Turned on, what waits on the person in the project's tasks is decided again, and goes ahead, short of `never`. */
+      allowEverything: Schema.optional(Schema.Boolean),
       alwaysAsk: Schema.optional(Schema.Array(RuleKind)),
       never: Schema.optional(Schema.Array(RuleKind)),
+      alwaysAllow: Schema.optional(Schema.Array(RuleKind)),
       commands: Schema.optional(Schema.Array(CommandRule)),
       end: Schema.optional(Schema.NullOr(Schema.Literals(['draft', 'ready', 'none']))),
-      usageLimit: Schema.optional(Schema.Literals(['move', 'wait'])),
+      /** Turned on, the project's tasks that already conflict are resolved now, not at their next conflict. */
+      resolveConflicts: Schema.optional(Schema.Boolean),
+      usageLimit: Schema.optional(UsageLimit),
       rotateAccounts: Schema.optional(Schema.Boolean),
       onlyAccounts: Schema.optional(Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String)))),
       /** Null goes back to what each repository says. */
       branchPattern: Schema.optional(Schema.NullOr(Schema.String)),
       titlePattern: Schema.optional(Schema.NullOr(Schema.String)),
+      moveIssues: Schema.optional(Schema.Boolean),
+      /** The revision the change was made against: refused (`RulesChanged`) where the rules have moved on since. */
+      expectedRevision: Schema.optional(Schema.Number),
     },
     ProjectRulesView,
   ),
@@ -1197,9 +2537,15 @@ export const Api = RpcGroup.make(
     Schema.Void,
   ),
   /** What the project does when an agent reaches its usage limit. */
-  command('SetUsageLimit', { projectId: Schema.String, policy: Schema.Literals(['move', 'wait']) }, Schema.Void),
-  /** Opens the pull request of a task whose work ended on its branch: a draft, as the person said. */
+  command('SetUsageLimit', { projectId: Schema.String, policy: UsageLimit }, Schema.Void),
+  /**
+   * Opens the pull request of a task whose work ended on its branch: a
+   * draft, as the person said. A task whose last pull request merged or
+   * closed opens its next, for the commits after it, on a new branch (ADR-034).
+   */
   command('OpenChange', { taskId: Schema.String }, Schema.Void),
+  /** Skips the review of the task's run under way: a review under way stops, and work whose lead is done is ready (ADR-034). */
+  command('SkipReview', { taskId: Schema.String }, Schema.Void),
   /**
    * Merges the task's pull request at the head the person saw, because they
    * said to; a draft is marked ready first. A pull request that moved on
@@ -1216,10 +2562,100 @@ export const Api = RpcGroup.make(
     { taskId: Schema.String, heads: Schema.Array(Schema.Struct({ repository: Schema.String, head: Schema.String })) },
     Schema.Void,
   ),
+  /** Pushes the default branches a task merged into here to the remotes they follow, with the person's own git sign-in. */
+  command('PushHere', { taskId: Schema.String }, Schema.Void),
+  /**
+   * Pushes a task's branch, in each repository without a pull request, to
+   * that repository's remote, up to the commit the person saw in each, with
+   * their own git sign-in: no connection needed, and nothing opened there.
+   */
+  command(
+    'PushBranch',
+    { taskId: Schema.String, heads: Schema.Array(Schema.Struct({ repository: Schema.String, head: Schema.String })) },
+    Schema.Void,
+  ),
+  /** The editors on this device a task's files open in, by the name people know them. */
+  call('ListEditors', {}, Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))),
+  /** How hard this computer works now, and Althar's work's part, for the window's bar while it shows it. */
+  call('GetLoad', {}, Load),
+  /** Downloads an agent's latest release for the person, checks it against the digest its release publishes, and keeps it for Althar to run; done once it is ready. */
+  command('InstallAgent', { agentId: Schema.String }, Schema.Void),
+  /** Opens a task's folder in an editor, at one of its files and a line where given; whether it could. The path is the task's, as its changes list it. */
+  command(
+    'OpenInEditor',
+    { taskId: Schema.String, editor: Schema.String, path: Schema.optional(Schema.String), line: Schema.optional(Schema.Number) },
+    Schema.Boolean,
+  ),
   /** Pushes the task's branch to its open pull request, up to the commit the person saw. */
   command('Push', { taskId: Schema.String, head: Schema.String, url: Schema.optional(Schema.String) }, Schema.Void),
+  /**
+   * Replaces the commits on the task's pull request with its branch here, up
+   * to the commit the person saw, once the branch was rewritten after it was
+   * pushed: a force push they confirmed, only while the pull request is still
+   * at `replaces`, the head they saw it at.
+   */
+  command(
+    'ReplacePullRequest',
+    { taskId: Schema.String, head: Schema.String, replaces: Schema.String, url: Schema.optional(Schema.String) },
+    Schema.Void,
+  ),
+  /**
+   * What to tell the lead so its branch takes the pull request's commits in
+   * by merging, and a plain push works again: the pull request's head is
+   * fetched to the task's worktree first.
+   */
+  command('MergeNote', { taskId: Schema.String, url: Schema.optional(Schema.String) }, Schema.Struct({ note: Schema.String })),
   /** Asks the task's pull request for news now. */
   command('RefreshTask', { taskId: Schema.String }, Schema.Void),
+  /** Stops listening to the task's pull request at this address: nothing said there after arrives, and the lead hears none of it. */
+  command('StopListening', { taskId: Schema.String, url: Schema.String }, Schema.Void),
+  /** Stops a command the session on a thread left running; it goes from the list. */
+  command('StopBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void),
+  /** Clears one that ended by itself from the list. */
+  command('ClearBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void),
+  /**
+   * Runs one of the project's runnables with no agent, its default without
+   * one: what the task built, in its worktree, or, with no task, a copy of the
+   * default branch. One already running there is the one returned.
+   */
+  command(
+    'RunProject',
+    {
+      projectId: Schema.String,
+      taskId: Schema.NullOr(Schema.String),
+      /** The thread it was asked for in, where its card goes; null for none. */
+      threadId: Schema.NullOr(Schema.String),
+      runnableId: Schema.optional(Schema.String),
+    },
+    Launch,
+  ),
+  /**
+   * Keeps something for the project to run (ADR-044): a new one, at the end
+   * of the list, or, by id, a change to one. A null command is the
+   * repository's own way to run. In a project of several repositories, say
+   * which; the first otherwise.
+   */
+  command(
+    'KeepRunnable',
+    {
+      projectId: Schema.String,
+      id: Schema.optional(Schema.String),
+      name: Schema.NullOr(Schema.String),
+      command: Schema.NullOr(Schema.String),
+      repository: Schema.optional(Schema.String),
+    },
+    Schema.Struct({ id: Schema.String }),
+  ),
+  /** Drops one of the project's runnables; one running goes on until stopped. */
+  command('DropRunnable', { projectId: Schema.String, id: Schema.String }, Schema.Void),
+  /** Puts the project's runnables in the person's order: the first is its default. */
+  command('OrderRunnables', { projectId: Schema.String, ids: Schema.Array(Schema.String) }, Schema.Void),
+  /** The scripts in the project's package.json files, to pick something to run from; its repositories as they are here. */
+  call('GetRepositoryScripts', { projectId: Schema.String }, Schema.Array(RepositoryScript)),
+  /** Stops a run of the project; it goes from the list. */
+  command('StopLaunch', { id: Schema.String }, Schema.Void),
+  /** Clears a run that ended by itself from the list. */
+  command('ClearLaunch', { id: Schema.String }, Schema.Void),
   /** What changes after `since`, or from now without it. */
   Rpc.make('Watch', { payload: { since: Schema.optional(Cursor) }, success: WatchEvent, error: ApiError, stream: true }),
 )

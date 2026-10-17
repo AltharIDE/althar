@@ -1,18 +1,22 @@
-import { Effect, Schema } from 'effect'
+import { Clock, Effect, Schema } from 'effect'
 
+import { type Access, type AccessLine, type AccessReason, line } from './access'
 import { type AdapterOptions, authorizationOf } from './credential'
 import { ConnectorFailed } from './errors'
-import { makeHttp } from './http'
+import { makeHttp, paged } from './http'
 import { tail } from './github'
 import type {
   Account,
   Activity,
+  ChangeList,
   ChangeRequest,
   Check,
   CheckState,
   CodeHost,
   Comment,
+  Container,
   Issue,
+  ListedChange,
   MergeMethod,
   Person,
   Repository,
@@ -20,6 +24,8 @@ import type {
   Tracker,
   Verdict,
 } from './model'
+import { lacking, leftAsItIs, noReviews } from './model'
+import { answered, failedOf, probe, type Reached, reachLine, readAs, refusalOf, seenOf, serverLine, stopped, UNREADABLE } from './probe'
 
 /*
  * GitLab, on gitlab.com or a company's own server: a code host of merge
@@ -78,6 +84,7 @@ const MergeAnswer = Schema.Struct({
   // A string, and "1000+" past a thousand files; said only when one merge request is read.
   changes_count: Schema.optional(Schema.NullOr(Schema.String)),
   detailed_merge_status: Schema.optional(Schema.String),
+  has_conflicts: Schema.optional(Schema.Boolean),
   head_pipeline: Schema.optional(Schema.NullOr(Pipeline)),
   updated_at: Schema.String,
 })
@@ -179,6 +186,9 @@ const filesOf = (count: string | null | undefined): number | null => {
   return Number.isNaN(files) ? null : files
 }
 
+/** The merge statuses GitLab gives while it is still working out whether a merge request can merge. */
+const CHECKING = new Set(['checking', 'unchecked', 'preparing', 'approvals_syncing'])
+
 const changeOf = (request: MergeAnswer): ChangeRequest => ({
   id: String(request.id),
   number: request.iid,
@@ -198,7 +208,34 @@ const changeOf = (request: MergeAnswer): ChangeRequest => ({
   deletions: null,
   changedFiles: filesOf(request.changes_count),
   updatedAt: request.updated_at,
+  // What its merge status says, once GitLab has worked it out; until then, `has_conflicts` may be from before the target moved.
+  ...(request.detailed_merge_status === 'conflict'
+    ? { conflicts: true }
+    : request.detailed_merge_status === undefined || CHECKING.has(request.detailed_merge_status)
+      ? {}
+      : { conflicts: request.has_conflicts === true }),
 })
+
+/** GitLab's state for each a list can ask for. */
+const LISTED_STATES = { open: 'opened', closed: 'closed', merged: 'merged', all: 'all' } as const
+
+/**
+ * A merge request as a list gives it. Its merge status says what still
+ * holds it up, and so whether a reviewer asked for changes, an approval it
+ * needs is missing, or its pipeline is still running; not an approval given,
+ * nor a pipeline that failed, which a list doesn't say.
+ */
+const listedOf = (request: MergeAnswer): ListedChange => {
+  const status = request.detailed_merge_status
+  return {
+    ...changeOf(request),
+    // Never read from a list: what it says is read with the merge request.
+    body: '',
+    forkOwner: null,
+    reviewDecision: status === 'requested_changes' ? 'changes_requested' : status === 'not_approved' ? 'review_required' : null,
+    checks: status === 'ci_still_running' ? 'running' : null,
+  }
+}
 
 /**
  * How the project merges, its own choice first: squashed where its squash
@@ -403,7 +440,7 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
   return {
     product,
     words: { noun: 'merge request', short: 'MR', prefix: '!' },
-    capabilities: { drafts: true, checkLogs: true, threads: true, links: false },
+    capabilities: { drafts: true, checkLogs: true, threads: true, reviews: false, links: false, starts: false },
     account,
     repository: (path) =>
       Effect.map(http.json(ProjectAnswer, 'GET', project(path)), (answer) => ({
@@ -445,6 +482,22 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
           ? changeOf(request)
           : { ...changeOf(request), additions: size.additions, deletions: size.deletions, changedFiles: size.files }
       }),
+    listChanges: (repository, query) =>
+      Effect.gen(function* () {
+        const limit = Math.min(Math.max(query.limit, 1), 99)
+        const params = new URLSearchParams({ state: LISTED_STATES[query.state], order_by: 'updated_at', sort: 'desc' })
+        // One more than asked: whether there are more, without counting them all.
+        params.set('per_page', String(limit + 1))
+        if (query.author !== undefined && query.author.trim() !== '') params.set('author_username', query.author.trim().replace(/^@/, ''))
+        if (query.text !== undefined && query.text.trim() !== '') {
+          params.set('search', query.text.trim())
+          params.set('in', 'title')
+        }
+        if (query.reviewRequested === true) params.set('reviewer_username', (yield* account).login)
+        if (query.draft !== undefined) params.set('wip', query.draft ? 'yes' : 'no')
+        const requests = yield* http.cached(Schema.Array(MergeAnswer), `${project(repository)}/merge_requests?${params.toString()}`)
+        return { changes: requests.slice(0, limit).map(listedOf), more: requests.length > limit } satisfies ChangeList
+      }).pipe(Effect.mapError(lacking('read_api'))),
     markReady: (repository, change) =>
       Effect.gen(function* () {
         // Its title as it is now, not as Althar last read it: a rename on GitLab since stays.
@@ -521,16 +574,22 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
           })),
         ]
       }),
-    checkLog: (repository, check) => {
+    checkLog: (repository, check, whole = false) => {
       const match = /^job:(\d+):(\d+)$/.exec(check.id)
       if (match === null) return Effect.succeed(null)
       return http.text(`${api}/projects/${match[1]}/jobs/${match[2]}/trace`).pipe(
-        Effect.map(tail),
+        Effect.map((log) => (whole ? log : tail(log))),
         Effect.catchIf(
           (error) => error.reason === 'not_found' || error.reason === 'forbidden',
           () => Effect.succeed(null),
         ),
       )
+    },
+    rerun: (_repository, check) => {
+      // A pipeline's job runs again as a new job, on the same commit.
+      const match = /^job:(\d+):(\d+)$/.exec(check.id)
+      if (match === null) return Effect.succeed(false)
+      return http.json(Schema.Unknown, 'POST', `${api}/projects/${match[1]}/jobs/${match[2]}/retry`).pipe(Effect.as(true))
     },
     activity: (repository, number, cursor) =>
       Effect.gen(function* () {
@@ -582,6 +641,9 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
         // Althar's own reply: whether it counts as a member's doesn't matter, it is known by its receipt.
         (note) => commentOf(repository, number, note, reply.threadId, true),
       ),
+    // Reviews of a change Althar didn't open are GitHub's alone, for now.
+    changeToReview: () => Effect.fail(noReviews(product, { noun: 'merge request', short: 'MR', prefix: '!' })),
+    postReview: () => Effect.fail(noReviews(product, { noun: 'merge request', short: 'MR', prefix: '!' })),
     pushTarget: (repository) =>
       Effect.map(options.credential, (credential) => ({
         url: `${web}/${repository.path.join('/')}.git`,
@@ -611,5 +673,158 @@ export const makeGitLab = (options: AdapterOptions): CodeHost & Tracker => {
       }),
     // GitLab's issues link only to issues: the merge request's "Closes #12" links the two.
     link: () => Effect.void,
+    // An issue is open or closed: a board's In progress is a label each project names as it likes, so a started one is left as it is.
+    start: (issue) => Effect.succeed(leftAsItIs(issue)),
+    // The projects the account is a member of, Guest or above (a Guest may open issues), not archived, with issues on; last active first.
+    containers: () =>
+      Effect.map(
+        // A page short of a hundred is the last.
+        paged(1, (page) =>
+          Effect.map(
+            http.json(
+              Schema.Array(Schema.Struct({ path_with_namespace: Schema.String, issues_enabled: Schema.optional(Schema.Boolean) })),
+              'GET',
+              `${api}/projects?membership=true&min_access_level=10&archived=false&with_issues_enabled=true&order_by=last_activity_at&per_page=100&simple=true&page=${page}`,
+            ),
+            (projects) => ({ items: projects, next: projects.length < 100 ? undefined : page + 1 }),
+          ),
+        ),
+        (projects) =>
+          projects
+            .filter((found) => found.issues_enabled !== false)
+            .map((found): Container => ({
+              id: found.path_with_namespace,
+              key: found.path_with_namespace,
+              name: found.path_with_namespace,
+            })),
+      ),
+    create: (container, issue) =>
+      /^[^/\s#]+(\/[^/\s#]+)+$/.test(container)
+        ? Effect.map(
+            // GitLab makes a project label for any it lacks, so every label is sent as it is.
+            http.json(IssueAnswer, 'POST', `${project(container.split('/'))}/issues`, {
+              title: issue.title,
+              description: issue.body,
+              ...(issue.labels.length === 0 ? {} : { labels: issue.labels.join(',') }),
+            }),
+            (filed) => issueOf(filed, container),
+          )
+        : Effect.fail(new ConnectorFailed({ product, reason: 'not_found', message: `Not a GitLab project: ${container}` })),
   }
 }
+
+/*
+ * What a GitLab connection can do. A personal access token says its own
+ * scopes and when it runs out; an OAuth token says them at the server's
+ * token info. The account's role in each project is the project's to say,
+ * and the least of them decides: a Developer pushes, opens and merges.
+ */
+
+const TokenSelf = Schema.Struct({ scopes: Schema.Array(Schema.String), expires_at: Schema.optional(Schema.NullOr(Schema.String)) })
+const TokenInfo = Schema.Struct({ scope: Schema.Array(Schema.String), expires_in: Schema.optional(Schema.NullOr(Schema.Number)) })
+
+/** GitLab's refusal of a token without the scope a call needs. */
+const ScopeRefused = Schema.Struct({ error: Schema.Literal('insufficient_scope') })
+
+/** GitLab's roles, by their access level. */
+const ROLES: ReadonlyMap<number, string> = new Map([
+  [0, 'No access'],
+  [5, 'Minimal Access'],
+  [10, 'Guest'],
+  [15, 'Planner'],
+  [20, 'Reporter'],
+  [30, 'Developer'],
+  [40, 'Maintainer'],
+  [50, 'Owner'],
+])
+
+/** A role's name, by its access level; a level GitLab adds later by its number. */
+export const roleOf = (level: number): string => ROLES.get(level) ?? `Level ${level}`
+
+/** A personal access token's last day, as the moment it runs out: its start, in UTC. */
+const dayOf = (day: string | null | undefined): string | null => {
+  if (day == null) return null
+  const at = Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(day) ? `${day}T00:00:00Z` : day)
+  return Number.isNaN(at) ? null : new Date(at).toISOString()
+}
+
+export const accessGitLab: Access = (input) =>
+  Effect.gen(function* () {
+    const api = input.apiUrl.replace(/\/+$/, '')
+    const web = input.webUrl.replace(/\/+$/, '')
+    const ask = (url: string) => probe(input, url)
+    const scope = (name: string): AccessReason => ({ kind: 'scope', scope: name, url: `${web}/-/user_settings/personal_access_tokens` })
+    const lines: Array<AccessLine> = []
+
+    const me = yield* ask(`${api}/user`)
+    // A company's own server: whether it answers at all comes first.
+    if (!input.hosted) {
+      lines.push(serverLine('server', web, me))
+      if (me.status === 0) return stopped(lines)
+    }
+    if (!answered(me))
+      return stopped([
+        ...lines,
+        line('account', 'no', { reason: me.status === 403 && readAs(ScopeRefused, me) !== undefined ? scope('read_user') : refusalOf(me) }),
+      ])
+    const user = readAs(User, me)
+    if (user === undefined) return stopped([...lines, line('account', 'no', { reason: UNREADABLE })])
+    lines.push(line('account', 'ok', { fact: user.username }))
+
+    // A personal access token says its own scopes; an OAuth token, or one an older server won't say, at the token info.
+    const own = yield* ask(`${api}/personal_access_tokens/self`)
+    const self = answered(own) ? readAs(TokenSelf, own) : undefined
+    const info = self === undefined ? yield* ask(`${web}/oauth/token/info`) : null
+    const told = info !== null && answered(info) ? readAs(TokenInfo, info) : undefined
+    const now = yield* Clock.currentTimeMillis
+    const token =
+      self !== undefined
+        ? { scopes: self.scopes, expiresAt: dayOf(self.expires_at) }
+        : told !== undefined
+          ? { scopes: told.scope, expiresAt: told.expires_in == null ? null : new Date(now + told.expires_in * 1000).toISOString() }
+          : { scopes: null, expiresAt: null }
+    const { scopes } = token
+    const lacks = (...any: ReadonlyArray<string>) => scopes !== null && !any.some((name) => scopes.includes(name))
+
+    const reached = yield* Effect.forEach(
+      input.repositories,
+      (path) =>
+        Effect.map(ask(`${api}/projects/${encodeURIComponent(path.join('/'))}`), (answer): Reached<number> => {
+          if (answered(answer)) {
+            const found = readAs(ProjectAnswer, answer)
+            return found === undefined
+              ? { path, missed: UNREADABLE }
+              : {
+                  path,
+                  seen: Math.max(found.permissions?.project_access?.access_level ?? 0, found.permissions?.group_access?.access_level ?? 0),
+                }
+          }
+          if (answer.status === 404) return { path, missed: { kind: 'unseen', names: [path.join('/')], url: null } }
+          if (answer.status === 403 && readAs(ScopeRefused, answer) !== undefined) return { path, missed: scope('read_api') }
+          return { path, missed: failedOf(answer) }
+        }),
+      { concurrency: 4 },
+    )
+    const levels = seenOf(reached)
+    // The least role among the projects it sees decides for them all.
+    const level = levels.length === 0 ? null : Math.min(...levels)
+    if (reached.length > 0) lines.push(reachLine(reached, level === null ? null : roleOf(level)))
+    const below: AccessReason | null = level !== null && level < DEVELOPER ? { kind: 'role', role: roleOf(level) } : null
+
+    // Without its scopes, what the token may do isn't known: only the account's role can say no.
+    // A missing scope is named as the one to make a token with: the least that does it.
+    const given = (need: AccessLine['need'], named: string, ...any: ReadonlyArray<string>) =>
+      scopes === null
+        ? line(need, 'unknown', { reason: { kind: 'unreadable' } })
+        : lacks(...any)
+          ? line(need, 'no', { reason: scope(named) })
+          : line(need, 'ok')
+    lines.push(
+      below !== null ? line('push', 'no', { reason: below }) : given('push', 'api', 'api', 'write_repository'),
+      below !== null ? line('changes', 'no', { reason: below }) : given('changes', 'api', 'api'),
+      given('checks', 'read_api', 'api', 'read_api'),
+      given('issues', 'api', 'api'),
+    )
+
+    return { account: { id: String(user.id), login: user.username, name: user.name ?? null }, lines, ...token }
+  })

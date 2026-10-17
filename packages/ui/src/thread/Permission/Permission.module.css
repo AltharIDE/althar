@@ -18,6 +18,17 @@
 .cmd code {
   font: inherit;
 }
+/* a long command scrolls in its block, whole, rather than lengthen the card */
+.cmdText {
+  flex: 1;
+  min-width: 0;
+  max-height: 11.5em;
+  overflow: auto;
+}
+.copy {
+  flex: none;
+  align-self: flex-start;
+}
 .prompt {
   flex: none;
   color: var(--t-3);
@@ -102,6 +113,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+.scopeOnly {
+  color: var(--t-1);
 }
 .note {
   flex-basis: 100%;
@@ -236,6 +250,9 @@
   gap: 1px 12px;
   padding: 6px 0;
 }
+.allowedList li.noStep {
+  grid-template-columns: minmax(0, 1fr);
+}
 .allowedList li + li {
   border-top: 1px solid var(--line);
 }
@@ -253,4 +270,18 @@
 }
 .allowedBy {
   color: var(--t-3);
+}
+
+/* a permission's answers in small, as on a call on the home */
+.answers {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.noting {
+  width: min(340px, 52vw);
+}
+.noting > form {
+  flex: 1;
+  min-width: 0;
 }

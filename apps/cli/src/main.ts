@@ -4,8 +4,8 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 
 import { agents, signInStatus } from '@althar/provider-adapters'
-import { databaseIn, type Instance, Live, Permissions, Projects, Runtime, Sessions } from '@althar/runtime'
-import { Cause, type Crypto, Effect, Exit, Option, Queue, Stream } from 'effect'
+import { backupsIn, databaseIn, type Instance, Live, Permissions, Projects, Runtime, Sessions } from '@althar/runtime'
+import { Cause, type Crypto, Effect, Exit, Option, Queue, References, Stream } from 'effect'
 
 import { type Action, HELP, parseLine } from './input'
 import { defaultProfile, defaultWorktrees, parseOptions, USAGE } from './options'
@@ -154,8 +154,12 @@ const program = Effect.gen(function* () {
 mkdirSync(options.profile, { recursive: true })
 const layer = Runtime.layer({
   database: databaseIn(options.profile),
+  // A copy of the store before an update migrates it, as the app keeps them, in the same profile.
+  backups: backupsIn(options.profile),
   worktreeRoot: options.worktrees,
   accountsRoot: join(options.profile, 'accounts'),
+  // What commands print and the pictures agents hand back, as the app keeps them, in the same profile.
+  artifactsRoot: join(options.profile, 'artifacts'),
   appVersion: '0.0.0',
   deviceName: hostname(),
 })
@@ -166,9 +170,13 @@ process.once('SIGINT', () => {
   stop.abort()
 })
 
-const exit = await Effect.runPromiseExit(Effect.andThen(signedIn(options.agent), Effect.scoped(program).pipe(Effect.provide(layer))), {
-  signal: stop.signal,
-})
+const exit = await Effect.runPromiseExit(
+  Effect.andThen(signedIn(options.agent), Effect.scoped(program).pipe(Effect.provide(layer))).pipe(
+    // The runtime notes each turn's start and end for the app's log; the terminal shows the thread, and only warnings beside it.
+    Effect.provideService(References.MinimumLogLevel, 'Warn'),
+  ),
+  { signal: stop.signal },
+)
 if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
   process.stderr.write(`${messageOf(exit.cause)}\n`)
   process.exit(1)
