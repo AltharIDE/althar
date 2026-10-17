@@ -269,6 +269,24 @@ export const MultiLine: Story = {
 export const Busy: Story = { render: () => <Example busy onStopAgent={() => {}} /> }
 /** The lead is working and you have written something: Enter queues it, and Send now interrupts the lead with it instead. */
 export const BusyWithDraft: Story = { render: () => <Example busy initial="Also check the webhook retry path." /> }
+/** The foot from 300 to 900px, in each state: the picker gives way first, then the recording gets compact; send stays on the row at the right. */
+export const NarrowFoot: Story = {
+  render: () => (
+    <div style={{ display: 'grid', gap: 24 }}>
+      {[300, 420, 560, 720, 900].map((w) => (
+        <div key={w} style={{ width: w }} data-testid={`foot-${w}`}>
+          <p style={{ margin: '0 0 6px', font: '11px var(--mono)' }}>{w}px: idle, typing, dictating, transcribing, lead working</p>
+          <Example takesImages />
+          <Example takesImages initial="Two things: keep the limiter" />
+          <Example takesImages recording />
+          <Example takesImages dictation={{ elapsed: null, busy: true, onStart: () => {}, onStop: () => {} }} />
+          <Example busy takesImages recording initial="Two things: keep the limiter" />
+        </div>
+      ))}
+    </div>
+  ),
+}
+
 /** Sending now: ⌘Enter or the button. The lead stops at a safe point and carries on with both. */
 export const SendingNow: Story = {
   args: { onSendNow: fn() },
@@ -427,6 +445,15 @@ export const DictationDownloadingHidden: Story = {
 export const DictationWriting: Story = {
   render: () => <Example dictation={{ elapsed: null, busy: true, onStart: () => {}, onStop: () => {} }} />,
 }
+/** Back to a composer whose dictation was written down while you were away: the words are there, with a quiet line saying so. */
+export const DictatedWhileAway: Story = {
+  render: () => (
+    <Example
+      initial="Keep the limiter where it is. Also check the webhook retry path."
+      dictation={{ elapsed: null, arrived: true, onStart: () => {}, onStop: () => {} }}
+    />
+  ),
+}
 /** What floats on the edge sits above the tray, not over it. */
 export const DictationTrayAndListening: Story = {
   render: () => (
@@ -516,6 +543,11 @@ export const ListeningAndRunning: Story = {
 }
 /** Nothing in the lower row but send: no picker, no meter, no dictation. */
 export const Minimal: Story = { render: () => <Example picker={undefined} meter={undefined} dictation={undefined} hint={undefined} /> }
+
+/** The context's detail open, as pointing at the ring opens it: the numbers, and Compact under them. */
+export const ContextDetail: Story = {
+  render: () => <Example meter={<ContextRing used={412} total={1000} model={model('claude-opus-5')} onCompact={() => {}} defaultOpen />} />,
+}
 
 /** Images to send with what you write, drawn small above the field, each with a way off. */
 export const WithImages: Story = {
