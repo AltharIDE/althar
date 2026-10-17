@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { useId, useLayoutEffect, useRef, type FormEvent, type UIEvent, type WheelEvent, type ReactNode, type RefObject } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { cx } from '../../lib/cx'
@@ -30,6 +30,8 @@ export interface Dictation {
   kbd?: string
   /** Writing down what was said, or getting the speech model ready: the microphone turns. */
   busy?: boolean
+  /** What was said was written down while you were away from this composer: a quiet line over the field says so. */
+  arrived?: boolean
   /** The speech model coming down, from 0 to 1: a ring fills round the microphone. */
   progress?: number
   /** The microphone's tray (`tray`) is open. */
@@ -85,7 +87,6 @@ export interface ComposerText {
   stop: string
   /** The host's shortcut for stopping, shown in the button's tooltip. */
   stopKey: string
-  queueNote: string
   /** Sends while the agent works, instead of queueing: it stops at a safe point and carries on with both. */
   sendNow: string
   /** What Send now does, in its tooltip. */
@@ -108,6 +109,8 @@ export interface ComposerText {
   inputsNote: string
   /** The field's placeholder while dictating. */
   listening: string
+  /** Over the field, when what was said was written down while you were away. */
+  dictatedAway: string
   queued: (n: number) => string
   /** Takes a queued message back into the field. */
   editQueued: string
@@ -128,7 +131,6 @@ export const composerText: ComposerText = {
   queue: 'Queue',
   stop: 'Interrupt the lead',
   stopKey: '⌘.',
-  queueNote: 'Enter queues it; the lead reads it next',
   sendNow: 'Send now',
   sendNowNote: 'Interrupt the lead with this; it carries on with both',
   sendNowKey: '⌘↵',
@@ -142,6 +144,7 @@ export const composerText: ComposerText = {
   systemDefault: 'System default',
   inputsNote: 'Other microphones show here once Althar may use the microphone.',
   listening: 'Listening…',
+  dictatedAway: 'What you said was written down while you were away.',
   queued: (n) => (n === 1 ? 'Queued; the lead reads it next' : `${n} queued; the lead reads them in order`),
   editQueued: 'Edit',
   unqueue: (text) => `Take “${text}” out of the queue`,
@@ -179,6 +182,8 @@ export interface ComposerProps {
   hint?: string
   /** What floats on the composer's top edge: what the agent listens to, what it left running. */
   above?: ReactNode
+  /** Dictation carried from another thread (a DictationPill): centred over the composer, above all that floats on its edge, so it covers none of it. */
+  carried?: ReactNode
   /** What is joined to the composer's top edge, in the flow: a DictationTray. The field stays usable under it. */
   tray?: ReactNode
   /** Images to send with what is written, in order: they go when it is sent, even with nothing written. */
@@ -226,6 +231,7 @@ export function Composer({
   onUnqueue,
   hint,
   above,
+  carried,
   tray,
   images = [],
   onAddImages,
@@ -248,6 +254,15 @@ export function Composer({
   /* While words arrive or are written down, the field is the dictation's: typing would land where they are about to. */
   const dictating = elapsed !== null || dictation?.busy === true
   const overlay = useRef<HTMLDivElement>(null)
+  /* Whether the arriving words are followed to the end: until the person scrolls up to read, then again once they are back at the end. */
+  const following = useRef(true)
+  const arriving = useRef<HTMLSpanElement>(null)
+  /* where the overlay rests to show the newest words: their last line at the bottom, which is the end of the text when they come at the end */
+  const newest = (el: HTMLElement) => {
+    const words = arriving.current
+    const max = el.scrollHeight - el.clientHeight
+    return words ? Math.max(0, Math.min(max, words.offsetTop + words.offsetHeight - el.clientHeight)) : max
+  }
   const at = Math.max(0, Math.min(value.length, dictation?.at ?? value.length))
   const before = value.slice(0, at)
   const after = value.slice(at)
@@ -256,12 +271,46 @@ export function Composer({
   /* the microphone takes focus back when its tray closes with focus inside it */
   const mic = useRefocus<HTMLButtonElement>(tray != null)
 
+  /* Back to a draft kept from before, the cursor goes after what is there, to carry on from it. */
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el) el.setSelectionRange(el.value.length, el.value.length)
+  }, [ref])
+
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`
-  }, [value, ref])
+    /* the words arriving draw over the field in its grid cell: measure again when they come and go, not only when the text changes */
+  }, [value, interim, ref])
+
+  useLayoutEffect(() => {
+    const el = overlay.current
+    if (!interim) {
+      following.current = true
+      return
+    }
+    if (el && following.current) el.scrollTop = newest(el)
+  }, [value, interim])
+
+  /* The overlay is what shows while words arrive, and the field under it holds less than it does, so it is the overlay that scrolls: by wheel over either, and by hand to the end. */
+  const readEarlier = (e: WheelEvent<HTMLDivElement>) => {
+    const el = overlay.current
+    if (el) el.scrollTop += e.deltaMode === 1 ? e.deltaY * 20 : e.deltaY
+  }
+  const followIfAtEnd = (e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    following.current = Math.abs(newest(el) - el.scrollTop) <= 4
+  }
+  /* what was read of it carries over to the field when the words are written down into it */
+  const lastScroll = useRef(0)
+  useLayoutEffect(() => {
+    if (interim) return
+    const el = ref.current
+    if (el && lastScroll.current > 0) el.scrollTop = lastScroll.current
+    lastScroll.current = 0
+  }, [interim, ref])
 
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
@@ -281,7 +330,6 @@ export function Composer({
   })()
 
   const note = (() => {
-    if (busy && drafted) return t.queueNote
     if (value.includes('\n')) return t.newlineNote
     return null
   })()
@@ -298,7 +346,12 @@ export function Composer({
   /* One shape whether or not a tray shows, so the field is never rebuilt under the cursor as one comes and goes. What floats sits above the tray, not over it. */
   return (
     <div className={s.stack} data-tray-host="" {...drop.handlers}>
-      {above && <div className={s.above}>{above}</div>}
+      {(above || carried) && (
+        <div className={s.floats}>
+          {carried && <div className={s.carried}>{carried}</div>}
+          {above && <div className={s.above}>{above}</div>}
+        </div>
+      )}
       {tray != null && <div className={s.tray}>{tray}</div>}
       <form className={cx(s.composer, elapsed !== null && s.recording, drop.over && s.over, className)} onSubmit={submit}>
         {drop.over && (
@@ -335,6 +388,7 @@ export function Composer({
           /* what the consumer says of images, announced as it changes; empty, it takes no room */
           <output className={s.imageNote}>{imageNote}</output>
         )}
+        {dictation?.arrived && <p className={s.imageNote}>{t.dictatedAway}</p>}
         {images.length > 0 && (
           <ul className={s.images} aria-label={t.images(images.length)}>
             {images.map((image) => (
@@ -361,13 +415,21 @@ export function Composer({
             ))}
           </ul>
         )}
-        <div className={s.field}>
+        <div className={s.field} onWheel={interim ? readEarlier : undefined}>
           {/* the words still arriving, faint where they will land; while they show, this draws what is written too, and the field's own text goes clear */}
           {interim && (
-            <div ref={overlay} className={s.interim} aria-hidden="true">
+            <div
+              ref={overlay}
+              className={s.interim}
+              aria-hidden="true"
+              onScroll={(e) => {
+                lastScroll.current = e.currentTarget.scrollTop
+                followIfAtEnd(e)
+              }}
+            >
               <span className={s.written}>{before}</span>
               {before && !/\s$/.test(before) ? ' ' : ''}
-              {interim}
+              <span ref={arriving}>{interim}</span>
               {after && !/^\s/.test(after) ? ' ' : ''}
               <span className={s.written}>{after}</span>
             </div>
@@ -378,9 +440,6 @@ export function Composer({
             value={value}
             className={cx(interim && s.under)}
             readOnly={dictating}
-            onScroll={(e) => {
-              if (overlay.current) overlay.current.scrollTop = e.currentTarget.scrollTop
-            }}
             placeholder={shownPlaceholder}
             aria-label={placeholder}
             aria-describedby={note ? hintId : undefined}
@@ -410,65 +469,66 @@ export function Composer({
           />
         </div>
         <div className={s.bar}>
-          {picker}
-          <span className={s.space} />
-          {note && (
-            <span id={hintId} className={s.note}>
-              {note}
-            </span>
-          )}
-          {canSendNow && (
-            <Tooltip label={t.sendNowNote}>
-              <ActionButton className={s.sendNow} onClick={sendNow} kbd={t.sendNowKey}>
-                {t.sendNow}
-              </ActionButton>
-            </Tooltip>
-          )}
-          {meter}
-          {onAddImages && (
-            <>
-              <IconButton icon="image" label={t.addImages} onClick={() => files.current?.click()} />
-              <input
-                ref={files}
-                type="file"
-                accept={imageTypes}
-                multiple
-                hidden
-                tabIndex={-1}
-                onChange={(e) => {
-                  const picked = [...(e.target.files ?? [])]
-                  // Picking the same file again is a change too.
-                  e.target.value = ''
-                  if (picked.length > 0) onAddImages(picked)
-                }}
-              />
-            </>
-          )}
-          {dictation &&
-            (elapsed !== null ? (
-              <button type="button" className={s.recButton} onClick={dictation.onStop} aria-label={t.stopDictating(elapsed)}>
-                <span className={s.wave} aria-hidden="true">
-                  {(dictation.levels ?? QUIET).map((l, i) => (
-                    <i key={i} style={cssVars({ '--l': Math.max(0, Math.min(1, l)) })} />
-                  ))}
-                </span>
-                {elapsed}
-                <Icon name="square" size={11} />
-              </button>
-            ) : (
-              <IconButton
-                ref={mic}
-                icon="mic"
-                label={micLabel(dictation, t)}
-                {...(dictation.kbd === undefined ? {} : { kbd: dictation.kbd })}
-                busy={dictation.busy}
-                progress={dictation.busy ? undefined : dictation.progress}
-                aria-expanded={dictation.expanded}
-                onClick={dictation.onStart}
-              />
-            ))}
-          {dictation?.onChooseInput && <InputMenu dictation={dictation} onChoose={dictation.onChooseInput} t={t} />}
-          {action}
+          <div className={s.left}>{picker}</div>
+          <div className={s.right}>
+            {note && (
+              <span id={hintId} className={s.note}>
+                {note}
+              </span>
+            )}
+            {canSendNow && (
+              <Tooltip label={t.sendNowNote}>
+                <ActionButton className={s.sendNow} onClick={sendNow} kbd={t.sendNowKey} aria-label={t.sendNow}>
+                  <span className={s.sendNowLabel}>{t.sendNow}</span>
+                </ActionButton>
+              </Tooltip>
+            )}
+            {meter}
+            {onAddImages && (
+              <>
+                <IconButton icon="image" label={t.addImages} onClick={() => files.current?.click()} />
+                <input
+                  ref={files}
+                  type="file"
+                  accept={imageTypes}
+                  multiple
+                  hidden
+                  tabIndex={-1}
+                  onChange={(e) => {
+                    const picked = [...(e.target.files ?? [])]
+                    // Picking the same file again is a change too.
+                    e.target.value = ''
+                    if (picked.length > 0) onAddImages(picked)
+                  }}
+                />
+              </>
+            )}
+            {dictation &&
+              (elapsed !== null ? (
+                <button type="button" className={s.recButton} onClick={dictation.onStop} aria-label={t.stopDictating(elapsed)}>
+                  <span className={s.wave} aria-hidden="true">
+                    {(dictation.levels ?? QUIET).map((l, i) => (
+                      <i key={i} style={cssVars({ '--l': Math.max(0, Math.min(1, l)) })} />
+                    ))}
+                  </span>
+                  {elapsed}
+                  <Icon name="square" size={11} />
+                </button>
+              ) : (
+                <IconButton
+                  ref={mic}
+                  icon="mic"
+                  label={micLabel(dictation, t)}
+                  {...(dictation.kbd === undefined ? {} : { kbd: dictation.kbd })}
+                  busy={dictation.busy}
+                  progress={dictation.busy ? undefined : dictation.progress}
+                  aria-expanded={dictation.expanded}
+                  onClick={dictation.onStart}
+                />
+              ))}
+            {dictation?.onChooseInput && <InputMenu dictation={dictation} onChoose={dictation.onChooseInput} t={t} />}
+            {action}
+          </div>
         </div>
       </form>
     </div>

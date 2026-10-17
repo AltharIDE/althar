@@ -8,9 +8,10 @@ import { TaskStatus } from '@althar/ui'
 import { text as stuckWords } from '../src/renderer/features/task/StuckCall'
 import { lookedOf, noOutputsOf, readsOf } from '../src/renderer/features/task/NoOutputsView'
 import { conflictsOf } from '../src/renderer/features/task/Outputs'
-import { elapsedOf, sinceOf, statusOf, TaskView } from '../src/renderer/features/task/TaskView'
+import { elapsedOf, openingFace, sinceOf, statusOf, TaskView } from '../src/renderer/features/task/TaskView'
 import { useTask } from '../src/renderer/features/task/useTask'
-import { agents, change, changed, fakeClient, items, models, snapshot, status, streamed, usual } from './fixtures'
+import { numberOf, reachOf, reviewedUnfurl } from '../src/renderer/features/task/ReviewCard'
+import { agents, change, changed, fakeClient, fakeHost, items, models, snapshot, status, streamed, usual } from './fixtures'
 import type { ChangedFile } from '@althar/contracts'
 import { clock } from '../src/renderer/shared/time'
 import { reads } from '../src/renderer/data/reads'
@@ -54,13 +55,47 @@ const taskMenu = async (task: Partial<ThreadSnapshot['task']>, session?: ThreadS
   const view = withServices(<Task />, client)
   await userEvent.click(await screen.findByRole('button', { name: 'More for this task' }))
   // An item's name is its label, without what it says it does.
-  const offered = (await screen.findAllByRole('menuitem')).map(
-    (item) => document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent,
-  )
+  // Renaming is in every task's menu, and has its own test.
+  const offered = (await screen.findAllByRole('menuitem'))
+    .map((item) => document.getElementById(item.getAttribute('aria-labelledby') ?? '')?.textContent)
+    .filter((name) => name !== 'Rename')
   return { client, view, offered }
 }
 
 describe('a task', () => {
+  it('is seen once as its screen opens, however often it reads its thread again', async () => {
+    const { client, emit } = fakeClient({ getThread: vi.fn(async () => thread()) })
+    withServices(<Task />, client)
+    expect(await screen.findByText('Carrying on.')).toBeTruthy()
+    await waitFor(() => expect(client.seeTask).toHaveBeenCalledWith(snapshot().task.id))
+    act(() => emit(changed('task', snapshot().task.id)))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(2))
+    expect(client.seeTask).toHaveBeenCalledTimes(1)
+  })
+
+  it('is seen again as it becomes ready in front of the person, however quickly it finished', async () => {
+    let now = thread()
+    const { client, emit } = fakeClient({ getThread: vi.fn(async () => now) })
+    withServices(<Task />, client)
+    expect(await screen.findByText('Carrying on.')).toBeTruthy()
+    await waitFor(() => expect(client.seeTask).toHaveBeenCalledTimes(1))
+    // Started and finished between two reads: never seen running here, it is ready now.
+    now = thread({ task: { ...thread().task, phase: 'ready' } })
+    act(() => emit(changed('task', snapshot().task.id)))
+    await waitFor(() => expect(client.seeTask).toHaveBeenCalledTimes(2))
+  })
+
+  it('opens whether or not seeing it goes through', async () => {
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread()),
+      seeTask: vi.fn(async () => Promise.reject(new ApiError({ reason: 'NotFound', message: 'No such task.' }))),
+    })
+    withServices(<Task />, client)
+    expect(await screen.findByText('Carrying on.')).toBeTruthy()
+    await waitFor(() => expect(client.seeTask).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText('No such task.')).toBeNull()
+  })
+
   it('catches up on what changed between its route reading it and its first listening', async () => {
     const meanwhile = items.says('Said meanwhile', 'claude-code', 'i-meanwhile')
     const getThread = vi
@@ -118,14 +153,14 @@ describe('a task', () => {
     expect(screen.queryByRole('button', { name: 'Open a pull request' })).toBeNull()
     expect(screen.getByText('Idle')).toBeTruthy()
     expect(screen.getByText('it')).toBeTruthy()
-    // The turn is over: what it did before its last message is folded.
+    // The round is over: its work is one line, under what it said; Althar's news between rounds stands alone.
     expect(screen.queryByText('src/checkout.ts')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /^Worked for 0s/ }))
+    expect(screen.getByText('Codex took over from Claude Code.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /^Worked 0s/ }))
     expect(screen.getByText('src/checkout.ts')).toBeTruthy()
     expect(screen.getByText('Write the test')).toBeTruthy()
     expect(screen.getByText('Context is filling up')).toBeTruthy()
-    expect(screen.getByText('Codex took over from Claude Code.')).toBeTruthy()
-    // Its turns are named by model, the agent said on hover.
+    // Its rounds are named by model, the agent said on hover.
     expect(screen.getAllByText('gpt-5.2-codex').length).toBeGreaterThan(0)
     await userEvent.click(screen.getByRole('button', { name: 'Thought' }))
     expect(screen.getByText('Where is the call?')).toBeTruthy()
@@ -157,6 +192,134 @@ describe('a task', () => {
     // Stopped, the task is still led by who led it last, not by nobody.
     expect(screen.queryByText('No lead yet')).toBeNull()
     expect(screen.getAllByText('gpt-5.2-codex').length).toBeGreaterThan(0)
+  })
+
+  it('reviews someone else’s pull request: opens with it, says what its lead can reach, and posts its draft only as the person says', async () => {
+    const base = snapshot()
+    const review = {
+      product: 'github' as const,
+      repository: 'meridian/api',
+      number: 1212,
+      url: 'https://github.com/meridian/api/pull/1212',
+      title: 'Honour Retry-After on refund webhooks',
+      author: 'ninemate',
+      outside: true,
+      additions: 58,
+      deletions: 20,
+      findings: 2,
+      blocking: 1,
+      verdict: null,
+      posted: null,
+    }
+    const { client } = fakeClient({
+      getThread: vi.fn(async () =>
+        thread({
+          items: [items.says('It needs a test.'), items.review()],
+          task: {
+            ...base.task,
+            title: 'Review #1212: Honour Retry-After on refund webhooks',
+            request: 'Review this one',
+            review,
+            phase: 'ready',
+          },
+        }),
+      ),
+    })
+    withServices(<Task />, client)
+    // Its thread opens with what the person asked, and the pull request under it.
+    await screen.findByText('Review this one')
+    // Drafted, its header says so: the review is the person's to post.
+    expect(screen.getByText('Review drafted')).toBeTruthy()
+    expect(screen.getAllByText('Honour Retry-After on refund webhooks').length).toBeGreaterThan(1)
+    // Under its header, what its lead can reach: from outside, no network.
+    const reach = screen.getByLabelText('What this review’s lead can reach')
+    expect(
+      within(reach)
+        .getAllByRole('button')
+        .map((one) => one.textContent),
+    ).toEqual(['Reads ninemate’s branch', 'runs nothing of it', 'no network', 'posts nothing until you do'])
+    await userEvent.click(within(reach).getByRole('button', { name: 'no network' }))
+    expect(await screen.findByText(/The pull request is from outside the team, so the agent has no network/)).toBeTruthy()
+    await userEvent.keyboard('{Escape}')
+
+    // Its draft: from outside, the lead would approve, and no verdict is chosen for the person.
+    const card = screen.getByRole('article', { name: /Review draft · GitHub · meridian\/api #1212/ })
+    expect(within(card).getByText('ninemate, from a fork · drafted by Claude Code')).toBeTruthy()
+    for (const radio of within(card).getAllByRole('radio')) expect(radio.getAttribute('aria-checked')).toBe('false')
+    await userEvent.click(within(card).getByRole('button', { name: 'Post review' }))
+    expect(client.postReviewDraft).not.toHaveBeenCalled()
+    await userEvent.click(within(card).getByRole('radio', { name: 'Request changes' }))
+    expect(client.changeReviewDraft).toHaveBeenCalledWith('rdr_1', { verdict: 'changes' })
+    await userEvent.click(within(card).getByRole('switch', { name: 'Keep the comment on src/retry.ts:57' }))
+    expect(client.changeReviewDraft).toHaveBeenCalledWith('rdr_1', { comments: [{ id: 'c2', kept: false }] })
+    await userEvent.click(within(card).getByRole('button', { name: 'Edit' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Summary' }), ' Soon.')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(client.changeReviewDraft).toHaveBeenLastCalledWith('rdr_1', {
+      summary: 'The fix is **right**, but it needs a test. Soon.',
+      comments: [
+        { id: 'c1', body: 'Nothing covers the cap.' },
+        { id: 'c2', body: 'Nit: seconds.' },
+      ],
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(client.discardReviewDraft).toHaveBeenCalledWith('rdr_1')
+  })
+
+  it('says a team’s review reads with the network, and posts once drafted where the person’s setting says so', () => {
+    const team = {
+      product: 'github' as const,
+      repository: 'meridian/api',
+      number: 7,
+      url: 'https://github.com/meridian/api/pull/7',
+      title: 'Tidy',
+      author: 'ana',
+      outside: false,
+      additions: null,
+      deletions: null,
+      findings: 0,
+      blocking: 0,
+      verdict: null,
+      posted: null,
+    }
+    expect(reachOf(team, false).map((one) => one.words)).toEqual(['Reads ana’s branch', 'runs nothing of it', 'posts nothing until you do'])
+    expect(reachOf(team, true).at(-1)).toMatchObject({
+      words: 'posts once drafted',
+      means: expect.stringMatching(/Turn it off in Settings\.$/),
+    })
+    // From outside, the setting changes nothing: it waits for the person.
+    expect(reachOf({ ...team, outside: true }, true).map((one) => one.words)).toContain('posts nothing until you do')
+    expect(numberOf('gitlab', 4)).toBe('!4')
+    expect(reviewedUnfurl(team)).toMatchObject({ kind: 'change', key: 'PR #7', state: 'open', repository: 'meridian/api' })
+  })
+
+  it('posts a review draft whose verdict stands chosen, and folds a posted one to its link', async () => {
+    const base = snapshot()
+    const { client } = fakeClient({
+      getThread: vi.fn(async () =>
+        thread({
+          items: [
+            items.review({ outside: false, fork: false, suggested: 'comment', verdict: 'comment', drafter: null, account: null }),
+            items.review({
+              draftId: 'rdr_2',
+              state: 'posted',
+              verdict: 'changes',
+              review: { url: 'https://github.com/meridian/api/pull/1212#pullrequestreview-9', at: '2026-09-29T11:00:00.000Z' },
+            }),
+          ],
+          task: { ...base.task, request: null },
+        }),
+      ),
+    })
+    withServices(<Task />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Post review' }))
+    expect(client.postReviewDraft).toHaveBeenCalledWith('rdr_1')
+    expect(screen.getByText('The lead suggests Comment')).toBeTruthy()
+    expect(screen.getByRole('link', { name: /Open on GitHub/ }).getAttribute('href')).toBe(
+      'https://github.com/meridian/api/pull/1212#pullrequestreview-9',
+    )
+    // Not a review task: no reach under its header.
+    expect(screen.queryByLabelText('What this review’s lead can reach')).toBeNull()
   })
 
   it('starts a stopped task on its last lead and model, and not on an agent signed out since', async () => {
@@ -578,6 +741,42 @@ describe('a task', () => {
     await waitFor(() => expect(client.send).toHaveBeenCalledWith(expect.objectContaining({ body: 'Name the retry' })))
   })
 
+  it('counts what is left to push as soon as a push ends, its button busy until the card read since is shown', async () => {
+    const base = thread()
+    const url = 'https://github.com/meridian/api/pull/12'
+    const ready = (unpushed: number): ThreadSnapshot => ({
+      ...base,
+      task: { ...base.task, phase: 'ready' as const, changes: [change({ draft: false, localHead: 'def456', unpushed })], commits: 10 },
+    })
+    // Each read of the card after the push, answered when the test says.
+    const rereads: Array<(snapshot: ThreadSnapshot) => void> = []
+    const getThread = vi.fn(async () => ready(10))
+    const { client, emit } = fakeClient({
+      getThread,
+      push: vi.fn(async () => {
+        getThread.mockImplementation(() => new Promise<ThreadSnapshot>((resolve) => rereads.push(resolve)))
+      }),
+    })
+    withServices(<Task />, client)
+    expect(await screen.findByText('10 commits aren’t on the pull request yet.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Push 10 commits' }))
+    await waitFor(() => expect(client.push).toHaveBeenCalledWith('t1', 'def456', url))
+    const busy = () => screen.getByRole('button', { name: 'Push 10 commits' }).getAttribute('aria-busy')
+    // The push's own read of the card, then another as the runtime's word of the push arrives, before the first answers.
+    await waitFor(() => expect(rereads).toHaveLength(1))
+    act(() => emit(changed('external_link', 'l1')))
+    await waitFor(() => expect(rereads).toHaveLength(2))
+    // The first answers, and the later read replaces it: Push stays under way, the ten never offered again as if nothing went.
+    act(() => rereads[0]?.(ready(0)))
+    await act(async () => {})
+    expect(busy()).toBe('true')
+    act(() => rereads[1]?.(ready(0)))
+    // Read again, nothing is left: no second press.
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Push \d+ commits?$/ })).toBeNull())
+    expect(screen.queryByText('10 commits aren’t on the pull request yet.')).toBeNull()
+    expect(client.push).toHaveBeenCalledTimes(1)
+  })
+
   it('talks to its lead: sends, queues while it works, sends now, and interrupts', async () => {
     const { client } = fakeClient({ getThread: vi.fn(async () => thread()) })
     const view = withServices(<Task />, client)
@@ -894,6 +1093,72 @@ describe('a task', () => {
     await waitFor(() => expect(client.resumeTask).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
+  it('offers how its conflicts go, as its project says or otherwise, and nothing beside the menu while it goes by the project', async () => {
+    const { client } = await taskMenu({ resolveConflicts: { task: null, project: true } })
+    expect(screen.getByRole('menuitemradio', { name: /Use the project setting/ }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByText('It’s on for this project.')).toBeTruthy()
+    expect(screen.queryByText('Auto-resolve conflicts: on')).toBeNull()
+    await userEvent.click(screen.getByRole('menuitemradio', { name: /Off for this task/ }))
+    await waitFor(() => expect(client.setTaskResolveConflicts).toHaveBeenCalledWith({ taskId: 't1', resolveConflicts: false }))
+  })
+
+  it('says beside its menu where its lead resolves conflicts otherwise than its project, and not where it is the same', async () => {
+    const shownFor = async (own: boolean, project: boolean) => {
+      const { client } = fakeClient({
+        getThread: vi.fn(async () => thread({ task: { ...thread().task, resolveConflicts: { task: own, project } } })),
+      })
+      const view = withServices(<Task />, client)
+      await screen.findByRole('button', { name: 'More for this task' })
+      const said = [screen.queryByText('Auto-resolve conflicts: on'), screen.queryByText('Auto-resolve conflicts: off')].map(
+        (one) => one !== null,
+      )
+      view.unmount()
+      return said
+    }
+    expect(await shownFor(true, false)).toEqual([true, false])
+    expect(await shownFor(false, true)).toEqual([false, true])
+    expect(await shownFor(true, true)).toEqual([false, false])
+  })
+
+  it('allows everything on it from its menu', async () => {
+    const { client } = await taskMenu({})
+    await userEvent.click(screen.getByRole('menuitemcheckbox', { name: /Allow everything on this task/ }))
+    await waitFor(() => expect(client.setTaskAllowEverything).toHaveBeenCalledWith({ taskId: 't1', allowEverything: true }))
+  })
+
+  it('says why a call the project always asks about has no always allow, and allows everything on the task from it', async () => {
+    const call = {
+      id: 'a1',
+      kind: 'permission' as const,
+      stuck: null,
+      title: 'Run make deploy',
+      reason: 'Deploying or publishing always asks.',
+      command: 'make deploy',
+      held: true,
+      createdAt: '2026-09-29T12:00:00.000Z',
+    }
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread({ attention: [call, { ...call, id: 'a2', held: false, command: 'git push' }] })),
+    })
+    withServices(<Task />, client)
+    await screen.findByText(/always asks you about this, so there’s no “always allow”/)
+    await userEvent.click(screen.getByRole('button', { name: 'Allow everything on this task' }))
+    await waitFor(() => expect(client.setTaskAllowEverything).toHaveBeenCalledWith({ taskId: 't1', allowEverything: true }))
+  })
+
+  it('offers its folder for a plain task with no branch, and none where it has no worktree', async () => {
+    const plain = await taskMenu({ phase: 'ready', branch: null, actions: ['abandon'] }, null)
+    expect(plain.offered).toEqual(['Open in Zed', 'Abandon'])
+    plain.view.unmount()
+    expect((await taskMenu({ phase: 'held', branch: null, worktree: null, actions: ['abandon'] }, null)).offered).toEqual(['Abandon'])
+  })
+
+  it('offers no say on its conflicts once it settles', async () => {
+    const { offered } = await taskMenu({ phase: 'settled', state: 'done', actions: [] }, null)
+    expect(offered).toEqual(['Open in Zed'])
+    expect(screen.queryByRole('menuitemradio')).toBeNull()
+  })
+
   it('offers starting its plan now while it waits to start', async () => {
     const { client, offered } = await taskMenu({ phase: 'held', actions: ['start', 'abandon'], planId: 'pln1' }, null)
     expect(offered).toEqual(['Open in Zed', 'Start now', 'Abandon'])
@@ -923,6 +1188,64 @@ describe('a task', () => {
     abandoned.view.unmount()
     // Merged, it is done for good.
     expect((await taskMenu({ phase: 'settled', state: 'done', actions: [] }, null)).offered).toEqual(['Open in Zed'])
+  })
+
+  it('offers abandoning a merged task with commits after its pull request, which keep it in Needs you: it stays merged', async () => {
+    const after = await taskMenu(
+      {
+        phase: 'ready',
+        state: 'done',
+        actions: ['leaveOut'],
+        changes: [change({ state: 'merged' })],
+        unshipped: { commits: 1, add: 300, del: 304 },
+      },
+      null,
+    )
+    expect(after.offered).toEqual(['Open in Zed', 'Abandon'])
+    expect(screen.getByRole('menuitem', { name: /Abandon/ }).textContent).toContain('Its pull request stays merged.')
+    await userEvent.click(screen.getByRole('menuitem', { name: /Abandon/ }))
+    // Asked first, it says what stays merged and what is left out, and offers no reopening.
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('stays merged.')
+    expect(dialog.textContent).toContain('The commit after it goes in no pull request.')
+    expect(dialog.textContent).not.toContain('reopen')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Abandon task' }))
+    await waitFor(() => expect(after.client.leaveOutCommits).toHaveBeenCalledWith('t1'))
+    expect(after.client.abandonTask).not.toHaveBeenCalled()
+  })
+
+  it('renames a task in its header: pressing the title edits it where it is, Enter keeps it and Escape puts it back', async () => {
+    const { client } = fakeClient({ getThread: vi.fn(async () => thread()) })
+    withServices(<Task />, client)
+    const title = thread().task.title
+    // Escape puts it back, and nothing is sent.
+    await userEvent.click(await screen.findByRole('button', { name: `Rename: ${title}` }))
+    const field = screen.getByRole('textbox', { name: 'Rename' })
+    expect((field as HTMLInputElement).value).toBe(title)
+    expect(field.getAttribute('maxlength')).toBe('60')
+    await userEvent.type(field, ' and more{Escape}')
+    expect(screen.queryByRole('textbox', { name: 'Rename' })).toBeNull()
+    expect(client.renameTask).not.toHaveBeenCalled()
+    // An emptied title isn't kept: Enter says so and stays, and leaving puts it back.
+    await userEvent.click(screen.getByRole('button', { name: `Rename: ${title}` }))
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Rename' }))
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getByRole('alert').textContent).toBe('Give the task a title.')
+    await userEvent.tab()
+    expect(screen.queryByRole('textbox', { name: 'Rename' })).toBeNull()
+    expect(client.renameTask).not.toHaveBeenCalled()
+    // Enter keeps what was typed, trimmed, once.
+    await userEvent.click(screen.getByRole('button', { name: `Rename: ${title}` }))
+    await userEvent.clear(screen.getByRole('textbox', { name: 'Rename' }))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Rename' }), '  Retry the checkout {Enter}')
+    await waitFor(() => expect(client.renameTask).toHaveBeenCalledTimes(1))
+    expect(client.renameTask).toHaveBeenCalledWith('t1', 'Retry the checkout')
+    expect(screen.queryByRole('textbox', { name: 'Rename' })).toBeNull()
+    // From the menu too.
+    await userEvent.click(await screen.findByRole('button', { name: 'More for this task' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: /Rename/ }))
+    const again = await screen.findByRole('textbox', { name: 'Rename' })
+    await waitFor(() => expect(document.activeElement).toBe(again))
   })
 
   it('asks before abandoning, saying what stays, and abandons on the person’s say-so', async () => {
@@ -1354,8 +1677,12 @@ describe('a task', () => {
     })
     const { client } = fakeClient({ getThread: vi.fn(async () => thread({ attention: [stuck()] })) })
     const view = withServices(<Task />, client)
-    expect(await screen.findByText('Claude Code ended its turn twice without saying the step is done.')).toBeTruthy()
-    expect(screen.getByText('Reminded it to report')).toBeTruthy()
+    expect(
+      await screen.findByText(
+        'Claude Code stopped twice without saying whether the step is done, even after Althar reminded it. Tell it what to do next, or hand the step to another agent.',
+      ),
+    ).toBeTruthy()
+    expect(screen.getByText('Reminded it to say when the step is done')).toBeTruthy()
     expect(screen.getByText('Needs you')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Tell the lead' }))
     await userEvent.type(screen.getByRole('textbox', { name: 'What should it do instead?' }), 'Report it now.')
@@ -1370,7 +1697,11 @@ describe('a task', () => {
       thread({ attention: [stuck({ step: 'review', why: 'failed_to_start', detail: 'It isn’t signed in.', agentId: 'codex' })] }),
     )
     const again = withServices(<Task />, client)
-    expect(await screen.findByText("Codex couldn't start. It isn’t signed in.")).toBeTruthy()
+    expect(
+      await screen.findByText(
+        "Codex couldn't start. It isn’t signed in. Check that it's installed and signed in, or review with another agent.",
+      ),
+    ).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Tell the lead' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Review again' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: /Claude Code/ }))
@@ -1384,20 +1715,80 @@ describe('a task', () => {
       thread({ attention: [stuck({ step: 'review', why: 'round_limit', open: 2 })] }),
     )
     withServices(<Task />, client)
-    expect(await screen.findByText(/Three rounds of review are done.*2 findings are still open\./)).toBeTruthy()
+    expect(await screen.findByText(/reviewed three times.*2 findings are still open\./)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Accept it as it is' }))
     await waitFor(() => expect(client.answerStuck).toHaveBeenCalledWith({ attentionId: 'st1', answer: { kind: 'abandon' } }))
+  })
+
+  it('reports a stuck step with its task, from Report this, where the app can report', async () => {
+    const stuckThread = thread({
+      attention: [
+        {
+          id: 'st1',
+          kind: 'stuck' as const,
+          title: '',
+          reason: '',
+          command: null,
+          createdAt: '2026-09-29T12:00:00.000Z',
+          stuck: { step: 'implement' as const, why: 'session_ended' as const, detail: null, agentId: 'claude-code', round: 0, open: 0 },
+        },
+      ],
+    })
+    const { client } = fakeClient({ getThread: vi.fn(async () => stuckThread) })
+    const reportProblem = vi.fn()
+    withServices(<Task />, client, fakeHost({ reportProblem }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Report this' }))
+    expect(reportProblem).toHaveBeenCalledWith({
+      kind: 'failed',
+      taskId: stuckThread.task.id,
+      projectId: stuckThread.project.id,
+      threadId: stuckThread.threadId,
+      what: 'the stuck Implement step',
+    })
+    // It answers nothing: the step still waits on the person.
+    expect(client.answerStuck).not.toHaveBeenCalled()
+  })
+
+  it('offers no Report this where the app can’t report', async () => {
+    const { client } = fakeClient({
+      getThread: vi.fn(async () =>
+        thread({
+          attention: [
+            {
+              id: 'st1',
+              kind: 'stuck' as const,
+              title: '',
+              reason: '',
+              command: null,
+              createdAt: '2026-09-29T12:00:00.000Z',
+              stuck: { step: 'implement' as const, why: 'session_ended' as const, detail: null, agentId: 'claude-code', round: 0, open: 0 },
+            },
+          ],
+        }),
+      ),
+    })
+    withServices(<Task />, client)
+    expect(await screen.findByText(/^Claude Code closed before finishing the step\./)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Report this' })).toBeNull()
   })
 
   it('says why each step needed the person', () => {
     const at = (why: StuckStep['why'], detail: string | null = null, open = 0) =>
       stuckWords.what({ step: 'implement', why, detail, agentId: null, round: 0, open }, 'Codex')
     expect([at('session_ended'), at('restarted'), at('failed_to_start'), at('round_limit', null, 1), at('usage_limit')]).toEqual([
-      'Codex stopped before the step was done.',
-      'Althar stopped again soon after it carried this step on after a restart, so it waits for you rather than start Codex once more.',
-      "Codex couldn't start.",
-      "Three rounds of review are done, and the lead's last changes haven't been reviewed. One finding is still open.",
+      'Codex closed before finishing the step. This is usually harmless: tell it to carry on, or hand the step to another agent.',
+      'Althar restarted twice while this step was running, so it paused the step in case the step caused it. If you restarted Althar yourself, start Codex again.',
+      "Codex couldn't start. Check that it's installed and signed in, or hand the step to another agent.",
+      "The work has been reviewed three times, and the lead's last changes haven't been reviewed yet. One finding is still open. Review it again, or accept it as it is.",
       "Codex reached its usage limit and didn't say when it resets.",
+    ])
+    // A review has no lead to tell: it advises the buttons it has.
+    const inReview = (why: StuckStep['why']) =>
+      stuckWords.what({ step: 'review', why, detail: null, agentId: null, round: 0, open: 0 }, 'Codex')
+    expect([inReview('session_ended'), inReview('restarted'), inReview('refused')]).toEqual([
+      'Codex closed before finishing the step. This is usually harmless: review again, or skip the review.',
+      'Althar restarted twice while this step was running, so it paused the step in case the step caused it. If you restarted Althar yourself, review again.',
+      'Codex refused to go on with this step. Review again with another agent, or skip the review.',
     ])
     const back = '2026-09-29T14:00:00.000Z'
     expect(
@@ -1415,10 +1806,10 @@ describe('a task', () => {
       ),
     ).toBe(`Codex reached its usage limit, until ${clock(back)}.`)
     expect([at('stalled'), at('looping', 'npm test'), at('over_budget', '6 hours'), at('refused')]).toEqual([
-      'Codex stopped showing any sign of work on this step.',
-      'Codex kept running `npm test` to the same end.',
-      "Codex has worked on this step for 6 hours since you last said anything, and isn't done.",
-      'Codex declined to go on with this step.',
+      'Codex has gone quiet: there has been no sign of work on this step for a while. Start it again, or hand the step to another agent.',
+      'Codex kept running `npm test` and got the same result each time. Tell it to try something else, or hand the step to another agent.',
+      "Codex has worked on this step for 6 hours since you last said anything, and isn't done. Let it carry on if it seems to be getting somewhere, or hand the step to another agent.",
+      'Codex refused to go on with this step. Tell it what to do differently, or hand the step to another agent.',
     ])
   })
 
@@ -1442,9 +1833,11 @@ describe('a task', () => {
     }
     const { client } = fakeClient({ getThread: vi.fn(async () => thread({ attention: [quiet] })) })
     withServices(<Task />, client)
-    await screen.findByText('Codex stopped showing any sign of work on this step.')
-    expect(screen.getByText('Stopped its turn and told it to carry on')).toBeTruthy()
-    expect(screen.getByText('Started Codex afresh')).toBeTruthy()
+    await screen.findByText(
+      'Codex has gone quiet: there has been no sign of work on this step for a while. Start it again, or hand the step to another agent.',
+    )
+    expect(screen.getByText('Told it to carry on')).toBeTruthy()
+    expect(screen.getByText('Started Codex again from the start')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Tell the lead' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Start Codex again' }))
     await waitFor(() =>
@@ -1464,7 +1857,7 @@ describe('a task', () => {
     }
     const { client } = fakeClient({ getThread: vi.fn(async () => thread({ attention: [restarted] })) })
     withServices(<Task />, client)
-    await screen.findByText(/Althar stopped again soon after it carried this step on after a restart/)
+    await screen.findByText(/Althar restarted twice while this step was running/)
     await userEvent.click(screen.getByRole('button', { name: 'Start Codex again' }))
     await waitFor(() =>
       expect(client.answerStuck).toHaveBeenCalledWith({ attentionId: 'st8', answer: { kind: 'retry', agentId: 'codex' } }),
@@ -1486,7 +1879,7 @@ describe('a task', () => {
     await screen.findByText("Codex reached its usage limit and didn't say when it resets.")
     expect(screen.queryByRole('button', { name: 'Tell the lead' })).toBeNull()
     // Handing it on is offered only to the agents that aren't out.
-    await userEvent.click(screen.getByRole('button', { name: 'Try another agent' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Hand to another agent' }))
     expect(screen.queryByRole('menuitem', { name: /Codex/ })).toBeNull()
     await userEvent.keyboard('{Escape}')
     await userEvent.click(screen.getByRole('button', { name: 'Try Codex again' }))
@@ -1642,6 +2035,26 @@ describe('a task', () => {
     expect(vi.mocked(client.send).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(client.startSession).mock.invocationCallOrder[0] ?? 0)
   })
 
+  it('uses the picked agent for a stale session summary and queues the note before starting it', async () => {
+    const base = thread()
+    const stale = thread({
+      session: base.session === null ? null : { ...base.session, held: false },
+      task: { ...base.task, phase: 'stopped', actions: ['abandon'], lead: { agentId: 'codex', model: 'gpt-5.2-codex', account: null } },
+    })
+    const { client } = fakeClient({ getThread: vi.fn(async () => stale) })
+    withServices(<Task />, client)
+    await waitFor(() => expect(client.status).toHaveBeenCalled())
+    expect(await screen.findByText('Stopped')).toBeTruthy()
+    const box = await screen.findByRole('textbox', { name: 'Tell Codex something' })
+    fireEvent.drop(box, { dataTransfer: { types: ['Files'], files: [new File([PNG], 'shot.png', { type: 'image/png' })] } })
+    expect(await screen.findByText('Codex doesn’t take images, so they can’t be sent to it.')).toBeTruthy()
+    expect(screen.queryByRole('img', { name: 'shot.png' })).toBeNull()
+    await userEvent.type(box, 'Carry on{Enter}')
+    await waitFor(() => expect(client.startSession).toHaveBeenCalledWith({ threadId: 'th1', agentId: 'codex', model: 'gpt-5.2-codex' }))
+    expect(client.send).toHaveBeenCalledWith({ threadId: 'th1', body: 'Carry on', disposition: 'after_current' })
+    expect(vi.mocked(client.send).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(client.startSession).mock.invocationCallOrder[0] ?? 0)
+  })
+
   it('shows text as it streams; reads a changed item alone, and the head alone for anything else', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
@@ -1691,7 +2104,8 @@ describe('a task', () => {
       getThread: vi.fn(async () => thread({ items: [items.tool({ title: 'python3', toolKind: 'execute', command: script })] })),
     })
     withServices(<Task />, client)
-    await userEvent.click(await screen.findByRole('button', { name: /^Worked for/ }))
+    // A round that said nothing is its line alone, with who worked.
+    await userEvent.click(await screen.findByRole('button', { name: /worked 0s/ }))
     await userEvent.click(await screen.findByText("python3 - <<'EOF' …"))
     expect(await screen.findByText("print('hi')")).toBeTruthy()
   })
@@ -1710,14 +2124,14 @@ describe('a task', () => {
       ),
     })
     withServices(<Task />, client)
-    await userEvent.click(await screen.findByRole('button', { name: /^Worked for/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /worked 0s/ }))
     await userEvent.click(await screen.findByText(pipeline))
     expect(await screen.findByRole('figure')).toBeTruthy()
     // A short one has nothing more to show, so its row doesn't open.
     expect(screen.getByText(short).closest('button')).toBeNull()
   })
 
-  it("folds the lead's work under what its step reported, and shows what the review found", async () => {
+  it("folds the lead's work under what its report says, and the reviewer says what it found in its own voice", async () => {
     const { client } = fakeClient({
       getThread: vi.fn(async () =>
         thread({
@@ -1744,13 +2158,15 @@ describe('a task', () => {
     withServices(<Task />, client)
     expect(await screen.findByText('Added the retry, and a test.')).toBeTruthy()
     expect(screen.queryByText('checkout.ts')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Worked/ })).toBeTruthy()
     expect(screen.getByText('Capped the retries at three.')).toBeTruthy()
-    expect(screen.getByText('One thing to fix.')).toBeTruthy()
-    expect(screen.getByText(/round 2/)).toBeTruthy()
-    await userEvent.click(screen.getAllByRole('button', { name: /findings|Details/i })[0]!)
-    expect(await screen.findByText('The retry never stops.')).toBeTruthy()
+    // The reviewer: its verdict in a sentence, each finding how much it matters, where, and what; then what it said.
+    expect(screen.getByText('Needs changes: 3 findings.')).toBeTruthy()
+    expect(screen.getByText('The retry never stops.')).toBeTruthy()
     expect(screen.getByText('src/checkout.ts:12')).toBeTruthy()
     expect(screen.getByText('README.md')).toBeTruthy()
+    expect(screen.getByText('One thing to fix.')).toBeTruthy()
+    expect(screen.getByText('Looks good to me.')).toBeTruthy()
   })
 
   it('shows earlier items when asked', async () => {
@@ -1816,6 +2232,14 @@ describe('a task', () => {
       status: TaskStatus.Paused,
       state: `Waits for Codex, back at ${clock(until)}`,
     })
+    // One waiting for a free agent says how many are busy, of how many this Mac runs at once; past that, both.
+    expect(statusOf({ ...base, task: { ...base.task, queued: { busy: 4, atOnce: 4 } } })).toEqual({
+      status: TaskStatus.Queued,
+      state: 'Waiting: 4 of 4 agents busy on this Mac',
+    })
+    expect(statusOf({ ...base, task: { ...base.task, queued: { busy: 6, atOnce: 2 } } }).state).toBe(
+      'Waiting: 6 agents busy on this Mac, which runs 2 at once',
+    )
     expect(statusOf(running())).toEqual({ status: TaskStatus.Running, state: 'Working' })
     expect(statusOf({ ...base, session: null })).toEqual({ status: TaskStatus.Stopped, state: 'Stopped' })
     // Ready, accepting it is the person's; settled, it is done.
@@ -1833,6 +2257,16 @@ describe('a task', () => {
         attention: [{ id: 'a', kind: 'permission', title: 't', reason: 'r', command: null, stuck: null, createdAt: '' }],
       }).state,
     ).toBe('Needs you')
+    // Resolving a conflict is work under way, though its lead's turn is over; once it hands the conflict back, it needs the person.
+    expect(statusOf({ ...base, task: { ...base.task, phase: 'running', step: 'conflict' } })).toEqual({
+      status: TaskStatus.Running,
+      state: 'Resolving a conflict',
+    })
+    expect(statusOf({ ...base, task: { ...base.task, phase: 'running', step: 'checks' } }).state).toBe('Fixing the checks')
+    expect(statusOf({ ...base, task: { ...base.task, phase: 'ready', handedBack: 'The lead couldn’t resolve the conflict.' } })).toEqual({
+      status: TaskStatus.Yours,
+      state: 'Needs you',
+    })
     // On a step, it says what it does there: while its lead works, and while another agent reviews.
     expect(statusOf({ ...running(), task: { ...base.task, step: 'implement' } }).state).toBe('Implementing')
     expect(statusOf({ ...base, task: { ...base.task, step: 'settle' } })).toEqual({
@@ -1960,5 +2394,82 @@ describe('a task’s outputs before it has made anything', () => {
     // Edited in place, it is written, not read.
     expect(readsOf("sed -i '' 's#http://localhost#http://127.0.0.1#' check.mjs")).toEqual([])
     expect(readsOf('git status --short; npm run build; grep -rn "x" src | head -40; cat src/*.ts; cat $f')).toEqual([])
+  })
+})
+
+describe('the face a task opens on', () => {
+  const file: ChangedFile = { path: 'src/a.ts', from: null, status: 'modified', add: 1, del: 0, binary: false, uncommitted: false }
+  const base = snapshot()
+  const of = (task: Partial<ThreadSnapshot['task']>, attention: ThreadSnapshot['attention'] = []) =>
+    openingFace({ ...base, attention, task: { ...base.task, ...task } })
+  const asks: ThreadSnapshot['attention'] = [
+    {
+      id: 'q1',
+      kind: 'question',
+      stuck: null,
+      title: 'Which?',
+      reason: '',
+      command: null,
+      question: { message: 'Which?', fields: [] },
+      createdAt: '2026-10-10T12:00:00.000Z',
+    },
+  ]
+
+  it('opens a change that is ready on its outputs', () => {
+    expect(of({ kind: 'change', phase: 'ready', files: [file], commits: 1 })).toBe('out')
+    expect(of({ phase: 'ready', files: [file] })).toBe('out')
+  })
+
+  it('opens a quick task with no branch on its conversation', () => {
+    expect(of({ kind: 'plain', phase: 'ready', branch: null, files: [file] })).toBe('talk')
+  })
+
+  it('opens a prototype, a quick task that wrote files, on its conversation', () => {
+    expect(of({ kind: 'plain', phase: 'ready', branch: 'althar/proto', commits: 2, files: [file] })).toBe('talk')
+  })
+
+  it('opens a review of someone else’s pull request on its conversation, where its draft is', () => {
+    expect(of({ kind: 'review', phase: 'ready' })).toBe('talk')
+  })
+
+  it('opens a task with a question waiting on its conversation, whatever its kind', () => {
+    expect(of({ kind: 'change', phase: 'ready', files: [file] }, asks)).toBe('talk')
+    expect(of({ kind: 'plain', phase: 'waiting' }, asks)).toBe('talk')
+  })
+
+  it('opens a quick task that became a change on its outputs from then on', () => {
+    expect(of({ kind: 'plain', phase: 'ready', files: [file], commits: 1 })).toBe('talk')
+    expect(of({ kind: 'change', phase: 'ready', files: [file], commits: 1 })).toBe('out')
+  })
+
+  it('shows the conversation, not the outputs, for a prototype that is ready', async () => {
+    const ready = snapshot({ task: { ...base.task, kind: 'plain', phase: 'ready', files: [file] } })
+    const { client } = fakeClient({ getThread: vi.fn(async () => ready) })
+    withServices(<Task />, client)
+    expect((await screen.findByRole('radio', { name: /Conversation/ })).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('keeps the view the person picked when they open the task again', async () => {
+    const ready = snapshot({ task: { ...base.task, kind: 'plain', phase: 'ready', files: [file] } })
+    const { client } = fakeClient({ getThread: vi.fn(async () => ready) })
+    const first = withServices(<Task />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: /Outputs/ }))
+    expect(screen.getByRole('radio', { name: /Outputs/ }).getAttribute('aria-checked')).toBe('true')
+    first.unmount()
+    withServices(<Task />, client)
+    expect((await screen.findByRole('radio', { name: /Outputs/ })).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('opens on the conversation when a call waits, though Outputs was picked before', async () => {
+    const ready = snapshot({ task: { ...base.task, kind: 'plain', phase: 'ready', files: [file] } })
+    const asking = snapshot({ task: { ...ready.task, phase: 'waiting' }, attention: asks })
+    let current = ready
+    const { client } = fakeClient({ getThread: vi.fn(async () => current) })
+    const first = withServices(<Task />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: /Outputs/ }))
+    first.unmount()
+    current = asking
+    withServices(<Task />, client)
+    expect((await screen.findByRole('radio', { name: /Conversation/ })).getAttribute('aria-checked')).toBe('true')
   })
 })

@@ -6,22 +6,25 @@ import { join } from 'node:path'
 import { locations as locationsOf } from './locations'
 
 import { type AppIcon, DEFAULT_APP_ICON, isAppIcon, readAppIcon, writeAppIcon } from './appIcon'
-import { type AppPreferences, DEFAULT_PREFERENCES, isPreferenceKey } from './appPreferences'
+import { type AppPreferences, DEFAULT_PREFERENCES, doNotTrack, isPreferenceKey } from './appPreferences'
 import { keepingAwake } from './awake'
 import { tokenIn } from './clipboard'
 import { startDictation } from './dictation'
 import { isEdgePlace } from './edge'
 import { type Edge, startEdge } from './edgeWindows'
+import { startLogs } from './logs'
 import { setAppMenu } from './menu'
 import { dockCount, soundOf, tells } from './notify'
 import { readAppPreferences, writeAppPreference } from './preferences'
 import { PICTURE_SCHEME } from './pictureAddress'
 import { type Resize, servePicture } from './pictures'
+import { factsAsker, startReports } from './report/reports'
 import { findRepositories, foundIds, forWindow, placesFor, stillFound } from './repositories'
 import { alertSounds, playSound } from './sounds'
 import { failureForWindow, type StoreFailure, storeFailureOf } from './storeFailure'
 import { checkNow, startUpdates } from './updater'
 import type { UpdateGlance, Updates } from './updates'
+import { installOf, usageData } from './usageData'
 // Where each editor is, from the runtime's list of them, so its icon can be drawn here.
 import { bundleOf } from '../runtime/editors'
 
@@ -34,6 +37,7 @@ import {
   Menu,
   MessageChannelMain,
   nativeImage,
+  net,
   Notification,
   powerMonitor,
   powerSaveBlocker,
@@ -67,6 +71,9 @@ import { keyringIsSafe, keyringUnavailable, passwordStore } from './keyring'
  * Dictation's microphone, model and speech process are in dictation.ts.
  * A packaged app updates itself (updater.ts): it never restarts into an
  * update while work runs, and only when the person asks, or as they quit.
+ * Anonymous usage data goes from here alone (usageData.ts): what the runtime
+ * says happened, Althar opening and an update installed, each only while
+ * the person's switch is on.
  */
 
 const here = import.meta.dirname
@@ -104,6 +111,9 @@ if (fakeMicrophone) {
  */
 const quiet = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIET === '1'
 if (quiet) Notification.isSupported = () => false
+/* The end-to-end tests' PostHog, on this computer (ALTHAR_FAKE_POSTHOG): usage data goes there, under a key of its own. Packaged builds leave this out. */
+const fakePostHog = __ALTHAR_TEST_HOOKS__ ? (process.env.ALTHAR_FAKE_POSTHOG ?? '') : ''
+const usageTarget = fakePostHog === '' ? __ALTHAR_USAGE__ : { key: 'phc_fake', host: fakePostHog }
 const restarts: Array<number> = []
 /* The store an update couldn't move, once the runtime says so: every window shows it, and no runtime starts again. */
 let storeFailure: StoreFailure | undefined
@@ -135,6 +145,17 @@ app.setPath(
 )
 
 /*
+ * The app's logs (logs.ts, DEV-61): where the system keeps an app's logs, or
+ * in a profile of its own where one was given, so a test's stay with it.
+ */
+const logs = startLogs({
+  dir: ownProfile !== undefined && ownProfile !== '' ? join(ownProfile, 'logs') : app.getPath('logs'),
+  passOn: !app.isPackaged,
+})
+/* What reports ask the runtime (report/reports.ts). */
+const facts = factsAsker()
+
+/*
  * Pictures agents hand back reach the window at an address of Althar's own,
  * answered from the artifact store (pictures.ts): a standard, secure scheme,
  * registered before the app is ready, as Electron asks.
@@ -157,6 +178,8 @@ interface RuntimeMessage {
   readonly requestId?: string
   readonly grant?: string
   readonly value?: unknown
+  /** A usage event, as the runtime says it; usageData.ts keeps only what it names. */
+  readonly usage?: unknown
   readonly event?: {
     readonly _tag?: string
     readonly kind?: unknown
@@ -195,6 +218,29 @@ const preferencesRead = readAppPreferences(locations().profile).then((kept) => {
   // A count the runtime gave before the file was read is shown again as the person has it.
   if (waiting > 0) app.setBadgeCount(dockCount(waiting, kept))
 })
+
+/*
+ * Anonymous usage data, once the preferences are read, so an event never
+ * goes before the person's switch is known (and the install is read after
+ * them, so its first write can't race a damaged file's), and once the app
+ * is ready, as its network needs: from a release build, while the switch is
+ * on and DO_NOT_TRACK isn't set. Its first events: Althar opened,
+ * and an update installed when it opens on another version than last time.
+ */
+const install = preferencesRead.then(() => installOf(locations().profile, app.getVersion()))
+const usage = Promise.all([install, app.whenReady()]).then(([install]) => {
+  const sender = usageData({
+    ...usageTarget,
+    installId: install.id,
+    app: { version: app.getVersion(), platform: process.platform, arch: process.arch },
+    allowed: () => preferences.usageData && !doNotTrack(process.env),
+    fetch: (url, options) => net.fetch(url, options),
+  })
+  sender.record({ name: 'app_opened' })
+  if (install.updatedFrom !== null) sender.record({ name: 'update_installed', properties: { from: install.updatedFrom } })
+  return sender
+})
+const recordUsage = (said: unknown) => void usage.then((sender) => sender.record(said))
 
 /* Althar's own windows, apart from the edge's pages. */
 const windows = new Set<BrowserWindow>()
@@ -283,14 +329,30 @@ const startRuntime = () => {
   const { profile, worktrees } = locations()
   const child = utilityProcess.fork(join(here, '../runtime/runtime.js'), [], {
     serviceName: 'Althar runtime',
-    stdio: 'inherit',
-    env: { ...process.env, ALTHAR_PROFILE: profile, ALTHAR_WORKTREES: worktrees, ALTHAR_APP_VERSION: app.getVersion() },
+    // What it writes goes to runtime.log, and in development on to the terminal too.
+    stdio: 'pipe',
+    env: {
+      ...process.env,
+      ALTHAR_PROFILE: profile,
+      ALTHAR_WORKTREES: worktrees,
+      ALTHAR_APP_VERSION: app.getVersion(),
+      ALTHAR_LOGS: logs.dir,
+      // The Node the agent adapters run on (ADR-033): the packaged app's own, as its binary doesn't run as Node; in dev, Electron's.
+      ...(app.isPackaged ? { ALTHAR_NODE: join(process.resourcesPath, 'node', 'bin', 'node') } : {}),
+    },
   })
+  logs.keepOutput(child)
+  child.once('spawn', () => logs.info('Runtime started', { pid: child.pid }))
   child.on('message', (message: RuntimeMessage) => {
     if (message.type === 'seal' || message.type === 'open') return seal(child, message)
+    if (message.type === 'facts') return facts.answer(message)
     if (message.type === 'nudge' && message.event !== undefined) return nudged(message.event)
+    if (message.type === 'usage') return recordUsage(message.usage)
     if (message.type === 'store-failed') {
       storeFailure = storeFailureOf(message)
+      // What stopped it goes in main's log too, so a report of it carries it.
+      if (storeFailure !== undefined)
+        logs.error('Update couldn’t move the store', { stopped: storeFailure.stopped, reason: storeFailure.reason })
       for (const window of BrowserWindow.getAllWindows()) connect(window)
       return
     }
@@ -300,8 +362,11 @@ const startRuntime = () => {
   })
   child.once('exit', (code) => {
     runtime = undefined
+    if (quitting) logs.info('Runtime exited', { code })
+    else logs.error('Runtime exited', { code })
     // Nothing runs without the runtime; a new one says again.
     awake.working(false)
+    facts.gone()
     updates?.working(false)
     for (const [requestId, settle] of granting) {
       settle(null)
@@ -317,6 +382,7 @@ const startRuntime = () => {
       for (const window of BrowserWindow.getAllWindows()) window.webContents.reload()
       return
     }
+    logs.error('Runtime keeps stopping; quitting', { restarts: restarts.length })
     dialog.showErrorBox('Althar stopped', `Althar's runtime keeps stopping (code ${code}). Open Althar again to carry on.`)
     app.quit()
   })
@@ -591,15 +657,30 @@ void app.whenReady().then(() => {
     updates = startUpdates((glance: UpdateGlance) => {
       for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send('althar:update', glance)
     })
-  // macOS keeps its system menu with the updater command; elsewhere the hidden app menu keeps zoom, full screen, quit and dev tools' accelerators.
+  // macOS keeps its system menu with the updater command, and Help → Report a Problem…, which opens the dialog in Althar's window, brought forward (report/reports.ts).
+  // Elsewhere the hidden app menu keeps zoom, full screen, quit and dev tools' accelerators; Report a problem is at the quick settings' foot and in Settings' About there.
   if (process.platform === 'darwin') {
     const checking = updates
-    setAppMenu({ name: app.name, ...(checking === undefined ? {} : { checkForUpdates: () => void checkNow(checking) }) })
+    setAppMenu({
+      name: app.name,
+      ...(checking === undefined ? {} : { checkForUpdates: () => void checkNow(checking) }),
+      report: () => bringForward().window.webContents.send('althar:report'),
+    })
   } else {
     const menu = appMenu(process.platform, !app.isPackaged)
     if (menu !== null) Menu.setApplicationMenu(Menu.buildFromTemplate(menu))
   }
   openWindow()
+  startReports({
+    profile: () => locations().profile,
+    // The install's one id, the one usage data keeps (usageData.ts), whether or not its switch is on.
+    installId: () => install.then((kept) => kept.id),
+    logs: logs.dir,
+    askRuntime: (threadId) => facts.ask(runtime, threadId),
+    mine: (contents) => [...windows].some((window) => !window.isDestroyed() && window.webContents === contents),
+    address: process.env.ALTHAR_REPORT_URL ?? __ALTHAR_REPORT_URL__,
+    email: process.env.ALTHAR_REPORT_EMAIL ?? __ALTHAR_REPORT_EMAIL__,
+  })
   edge = startEdge({
     profile: () => locations().profile,
     connect,
@@ -644,7 +725,8 @@ app.on('before-quit', (event) => {
   }, SHUTDOWN_GRACE)
   child.once('exit', () => {
     clearTimeout(timer)
-    app.exit(0)
+    // Usage data on its way gets a moment to go.
+    void usage.then((sender) => sender.stop()).finally(() => app.exit(0))
   })
   child.postMessage({ type: 'shutdown' })
 })

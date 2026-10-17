@@ -6,14 +6,21 @@ import { Context, type Crypto, Effect, Layer, Option, Schema, Semaphore } from '
 import { SqlClient } from 'effect/sql'
 
 import { touchCard } from './cards'
+import { Changes } from './Changes'
+import { TITLE_LENGTH } from './Coordinator'
 import { NotFound, TaskRefused } from './errors'
-import { branchExists, restoreWorktree } from './git'
+import { makeScratch } from './firstWrite'
+import { branchExists, restoreDetachedWorktree, restoreWorktree } from './git'
 import { Instance } from './Instance'
+import { quickIn } from './kinds'
 import { Plans } from './Plans'
+import { copyReviewed, reviewOf } from './reviewing'
 import { touchQuestion } from './Questions'
 import { change, fact, timestamp } from './records'
+import { indexTask } from './Search'
 import { type Lead, PlanParameters, Runs } from './Runs'
 import { Sessions } from './Sessions'
+import { Setups } from './Setups'
 
 /*
  * A task's course as the person steers it (docs/architecture/05, "Task and
@@ -29,13 +36,21 @@ import { Sessions } from './Sessions'
  * than ended, and its agents stop. Its worktree and branch stay where they
  * are, since Althar never removes the person's worktrees for them (01).
  * Reopening opens it on them again, putting back a worktree whose folder
- * went: a run that was cut short resumes like a stopped one, a run that
- * passed is ready again, and a plan that never started waits, held. A merged
- * task is done for good.
+ * went, which Althar sets up again (a plain task's that never had a branch
+ * with none still, where it started; a review's copy at the head its lead
+ * read, set up with nothing): a run that was cut short resumes like a
+ * stopped one, a run that passed is ready again, and a plan that never
+ * started waits, held. A merged task is done for good, but for commits
+ * after its pull requests that are in none yet (ADR-034): the person opens a
+ * new pull request for them, from the task, or abandons them, which leaves
+ * them out, and it settles without them, merged still. Their branch and
+ * worktree stay, as abandoning keeps them, and only what is committed after
+ * counts again. Its menu says Abandon for both: the person has one way to
+ * take a task off their plate, and Althar keeps a merged one merged.
  */
 
-/** What the person can do to a task as a whole, in its menu's order. */
-export type TaskAction = 'start' | 'stop' | 'resume' | 'abandon' | 'reopen'
+/** What the person can do to a task as a whole, in its menu's order. `leaveOut` is abandoning a merged task: its menu says Abandon. */
+export type TaskAction = 'start' | 'stop' | 'resume' | 'leaveOut' | 'abandon' | 'reopen'
 
 /** Where a task stands, as far as its course goes. */
 export interface Standing {
@@ -50,18 +65,35 @@ export interface Standing {
   readonly threads: ReadonlyArray<string>
   /** An agent is on one of them, or starting. */
   readonly working: boolean
+  /** One of them is mid-turn, or starting: not only there, between turns. */
+  readonly busy: boolean
+  /**
+   * Commits after its last pull request merged or closed, in none yet
+   * (ADR-034): read from git, by the caller that has them.
+   */
+  readonly unshipped?: boolean
+  /** Every pull request of it merged, each repository's latest: read from its links, by the caller that has them. */
+  readonly merged?: boolean
 }
 
 /**
- * What applies where a task stands. Merged, nothing. Abandoned, reopening.
+ * What applies where a task stands. Abandoned, reopening. Merged, nothing,
+ * but leaving out commits after its pull requests that are in none yet,
+ * which put it before the person again, once nothing is at work on it; an
+ * open task whose pull requests all merged leaves them out the same way.
  * Otherwise abandoning, always; starting its plan while it waits to start;
- * stopping while its run runs or an agent is on it; resuming while its run
- * is suspended.
+ * stopping while its run runs or an agent is on it; resuming while its run is
+ * suspended. Leaving out stands in for abandoning, never beside it: the
+ * menu says Abandon for either.
  */
-export const actionsOf = (standing: Pick<Standing, 'state' | 'planId' | 'runState' | 'working'>): ReadonlyArray<TaskAction> => {
+export const actionsOf = (
+  standing: Pick<Standing, 'state' | 'planId' | 'runState' | 'working' | 'busy' | 'unshipped' | 'merged'>,
+): ReadonlyArray<TaskAction> => {
+  // Not while a round of work, or an agent's turn, may still add to them.
+  const leaves = standing.unshipped === true && standing.runState !== 'running' && !standing.busy
   switch (standing.state) {
     case 'done':
-      return []
+      return leaves ? ['leaveOut'] : []
     case 'abandoned':
       return ['reopen']
     case 'draft':
@@ -70,7 +102,8 @@ export const actionsOf = (standing: Pick<Standing, 'state' | 'planId' | 'runStat
       if (standing.planId !== null) actions.push('start')
       if (standing.runState === 'running' || standing.working) actions.push('stop')
       if (standing.runState === 'suspended') actions.push('resume')
-      actions.push('abandon')
+      // Merged, with only commits after it to settle, it stays merged: abandoning would say its change never went in.
+      actions.push(leaves && standing.merged === true ? 'leaveOut' : 'abandon')
       return actions
     }
   }
@@ -85,8 +118,13 @@ export const standingOf = (taskId: string) =>
       SELECT k.project_id, k.state,
         (SELECT id FROM task_plans WHERE task_id = k.id AND state = 'proposed' ORDER BY proposed_at DESC LIMIT 1) AS plan_id,
         (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC LIMIT 1) AS run_state,
+        -- An agent on its way: starting, its lead about to be asked about a conflict once it has a place, or a turn of
+        -- its lead or reviewer waiting for one (Busy.ts).
         (SELECT count(*) FROM provider_sessions s JOIN threads h ON h.id = s.thread_id
-          WHERE h.task_id = k.id AND s.state = 'starting') AS starting
+          WHERE h.task_id = k.id AND s.state = 'starting')
+        + (SELECT count(*) FROM conflict_resolutions c WHERE c.task_id = k.id AND c.state = 'resolving' AND c.waiting IS NOT NULL)
+        + (SELECT count(*) FROM threads h WHERE h.task_id = k.id AND h.waits_for_place IS NOT NULL)
+          AS starting
       FROM tasks k WHERE k.id = ${taskId}`
     if (row === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
     const threads = (yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} ORDER BY created_at`).map(
@@ -102,6 +140,7 @@ export const standingOf = (taskId: string) =>
       runState: row.runState === null ? null : yield* Effect.orDie(Schema.decodeUnknownEffect(RunState)(row.runState)),
       threads,
       working: row.starting > 0 || live.some(Option.isSome),
+      busy: row.starting > 0 || live.some((session) => Option.exists(session, (one) => one.turnRunning)),
     } satisfies Standing
   })
 
@@ -109,7 +148,7 @@ export const standingOf = (taskId: string) =>
 const stoppedOutput = (output: string | null) =>
   JSON.stringify({ ...(JSON.parse(output ?? '{}') as Readonly<Record<string, unknown>>), stopped: true })
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Sessions | Runs | Plans
+type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Sessions | Runs | Plans | Setups | Changes
 
 export class Tasks extends Context.Service<
   Tasks,
@@ -118,10 +157,30 @@ export class Tasks extends Context.Service<
     stop(input: { readonly envelope: CommandEnvelope; readonly taskId: string }): Effect.Effect<void, unknown>
     /** Carries a stopped task on from the step it was on: with its last lead, or the one given. */
     resume(input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }): Effect.Effect<void, unknown>
+    /**
+     * Abandons a merged task's commits after its last pull requests that are
+     * in none yet, leaving them out: it settles without them, done, and they
+     * stay on its branch, in its worktree. Nothing, where it has none, its
+     * lead may still add to them, or an open task has a pull request that
+     * didn't merge.
+     */
+    leaveOut(input: { readonly envelope: CommandEnvelope; readonly taskId: string }): Effect.Effect<void, unknown>
     /** Settles the task without its change; its worktree and branch stay. Refused for a merged task. */
     abandon(input: { readonly envelope: CommandEnvelope; readonly taskId: string }): Effect.Effect<void, unknown>
     /** Opens an abandoned task again, on its worktree and branch. Refused for a merged task. */
     reopen(input: { readonly envelope: CommandEnvelope; readonly taskId: string }): Effect.Effect<void, unknown>
+    /**
+     * Gives the task another title, in any state, and records who did. Its slug, its branch, its worktree's
+     * folder and the title of a pull request or an issue already opened for it stay as they were made.
+     */
+    rename(input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly title: string }): Effect.Effect<void, unknown>
+    /**
+     * The person opened the task's screen: when, kept. One that finished as
+     * a plain task (`finished`, as its card reads), with no pull request,
+     * nothing waiting on the person and no plan to start, is done once seen:
+     * settled now. Writing to its lead later opens it again (ADR-034).
+     */
+    see(input: { readonly taskId: string; readonly finished: boolean }): Effect.Effect<void, unknown>
     /** Does something in the task's turn: never beside its stopping, resuming, abandoning or reopening. */
     inTurn<A, E, R>(taskId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
   }
@@ -134,6 +193,8 @@ export class Tasks extends Context.Service<
       const sessions = yield* Sessions
       const runs = yield* Runs
       const plans = yield* Plans
+      const setups = yield* Setups
+      const changes = yield* Changes
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       /*
        * A task's course changes one at a time, through stopping its agents
@@ -242,6 +303,8 @@ export class Tasks extends Context.Service<
           // Suspended first, so no step takes its agents stopping as one going.
           yield* sql.withTransaction(suspend(input.taskId, input.envelope, 'stopped'))
           yield* stopAgents(input.taskId)
+          // A turn of its agents that waited for a place waits no more: what it would have delivered stays in its thread.
+          yield* sql`UPDATE threads SET waits_for_place = NULL WHERE task_id = ${input.taskId} AND waits_for_place IS NOT NULL`
           yield* touchCard(input.taskId)
         })
 
@@ -249,6 +312,14 @@ export class Tasks extends Context.Service<
         Effect.gen(function* () {
           if (!actionsOf(yield* standingOf(input.taskId)).includes('resume')) return
           yield* runs.resume(input)
+        })
+
+      // Whether there is anything to leave out, and whether an open task's pull requests all merged, are git's and its host's to say:
+      // Changes reads them again where it marks them, so a press is one.
+      const leaveOut = (input: { readonly envelope: CommandEnvelope; readonly taskId: string }) =>
+        Effect.gen(function* () {
+          if (!actionsOf({ ...(yield* standingOf(input.taskId)), unshipped: true, merged: true }).includes('leaveOut')) return
+          yield* changes.leaveOut(input)
         })
 
       const abandon = (input: { readonly envelope: CommandEnvelope; readonly taskId: string }) =>
@@ -323,16 +394,55 @@ export class Tasks extends Context.Service<
           const [project] = yield* sql<{ id: string }>`
             SELECT id FROM projects WHERE id = ${standing.projectId} AND archived_at IS NULL`
           if (project === undefined) return yield* new NotFound({ kind: 'project', id: standing.projectId })
-          // Its worktrees, each put back on its branch where its folder went: git runs before anything is written.
-          const worktrees = yield* sql<{ path: string; branch: string; repository: string }>`
-            SELECT w.path, w.branch, l.path AS repository FROM workspaces w
+          // Its worktrees, each put back on its branch where its folder went: git runs before the task is written. A plain task's
+          // that never had one is put back with none, where it started, as it was made (DEV-96); a review's copy, at the head its
+          // lead read, never where the pull request's change starts, which it only compares with.
+          const worktrees = yield* sql<{
+            id: string
+            path: string
+            access: string
+            branch: string
+            branched: number
+            baseCommit: string | null
+            repository: string
+          }>`
+            SELECT w.id, w.path, w.access, w.branch, w.branched_at IS NOT NULL AS branched, w.base_commit, l.path AS repository FROM workspaces w
+            JOIN repository_bindings b ON b.id = w.binding_id
             JOIN repository_locations l ON l.binding_id = w.binding_id AND l.device_id = ${instance.deviceId}
-            WHERE w.task_id = ${input.taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready'`
+            WHERE w.task_id = ${input.taskId} AND w.device_id = ${instance.deviceId} AND w.state = 'ready'
+            ORDER BY b.created_at, b.rowid`
+          let restored = false
           for (const worktree of worktrees) {
             if (existsSync(worktree.path)) continue
-            if (!(yield* branchExists(worktree.repository, worktree.branch)))
-              return yield* new TaskRefused({ taskId: input.taskId, why: 'branch_gone' })
-            yield* restoreWorktree(worktree.repository, worktree.path, worktree.branch)
+            if (worktree.access === 'read') {
+              const review = yield* reviewOf(input.taskId)
+              if (review === null) return yield* new TaskRefused({ taskId: input.taskId, why: 'branch_gone' })
+              yield* copyReviewed(worktree.repository, worktree.path, review)
+            } else if (worktree.branched === 0 && worktree.baseCommit !== null) {
+              yield* restoreDetachedWorktree(worktree.repository, worktree.path, worktree.baseCommit)
+              yield* makeScratch(worktree.path)
+            } else {
+              if (!(yield* branchExists(worktree.repository, worktree.branch)))
+                return yield* new TaskRefused({ taskId: input.taskId, why: 'branch_gone' })
+              yield* restoreWorktree(worktree.repository, worktree.path, worktree.branch)
+            }
+            // Put back, it is a fresh one, with nothing installed: it is set up again. Said at once, so a later one that
+            // can't be put back doesn't leave this one taken for set up when the person tries again.
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                const revision = yield* change('workspaces', worktree.id, { setup: null })
+                yield* fact({
+                  projectId: standing.projectId,
+                  aggregateType: 'workspace',
+                  aggregateId: worktree.id,
+                  revision,
+                  type: 'workspace.restored',
+                  actorId: input.envelope.actorId,
+                  commandId: input.envelope.commandId,
+                })
+              }),
+            )
+            restored = true
           }
           const reopened = yield* sql.withTransaction(
             Effect.gen(function* () {
@@ -371,14 +481,95 @@ export class Tasks extends Context.Service<
               end: plan.end ?? null,
               actorId: input.envelope.actorId,
               held: true,
+              // A quick task's stays on this Mac, as it was started.
+              ...(plan.here === true ? { here: true } : {}),
             })
           }
+          if (restored) yield* setups.begin(input.taskId)
           yield* touchCard(input.taskId)
         })
 
+      /*
+       * Only the title changes: the slug, the branch and the worktree's folder
+       * were made from the first one and other things find them by it, and a
+       * pull request or issue opened already keeps the title it was opened with.
+       * The event says who renamed it, and what it was, so the person's rename
+       * and a later coordinator's or lead's are one command.
+       */
+      const rename = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly title: string }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const title = input.title.trim()
+          if (title === '') return yield* new TaskRefused({ taskId: input.taskId, why: 'no_title' })
+          if (title.length > TITLE_LENGTH) return yield* new TaskRefused({ taskId: input.taskId, why: 'title_too_long' })
+          const renamed = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const [task] = yield* sql<{
+                projectId: ProjectId
+                title: string
+              }>`SELECT project_id, title FROM tasks WHERE id = ${input.taskId}`
+              if (task === undefined) return yield* new NotFound({ kind: 'task', id: input.taskId })
+              if (task.title === title) return false
+              const revision = yield* change('tasks', input.taskId, { title })
+              yield* fact({
+                projectId: task.projectId,
+                aggregateType: 'task',
+                aggregateId: input.taskId,
+                revision,
+                type: 'task.renamed',
+                payload: { title, was: task.title },
+                actorId: input.envelope.actorId,
+                commandId: input.envelope.commandId,
+              })
+              yield* indexTask(input.taskId)
+              return true
+            }),
+          )
+          if (renamed) yield* touchCard(input.taskId)
+        })
+
+      const see = (input: { readonly taskId: string; readonly finished: boolean }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const at = yield* timestamp
+          yield* sql`UPDATE tasks SET seen_at = ${at} WHERE id = ${input.taskId}`
+          if (!input.finished) return
+          const settled = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              // Read again where it is written: a round opened, a call came or a pull request opened meanwhile, and it stays.
+              const [task] = yield* sql<{ projectId: ProjectId; state: string; run: string | null; open: number }>`
+                SELECT k.project_id, k.state,
+                  (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS run,
+                  (SELECT count(*) FROM attention_requests a WHERE a.task_id = k.id AND a.state = 'open')
+                  + (SELECT count(*) FROM task_plans p WHERE p.task_id = k.id AND p.state = 'proposed')
+                  + (SELECT count(*) FROM external_links l WHERE l.task_id = k.id AND l.kind IN ('change', 'review'))
+                  -- Made a change since the person's screen read it as plain, or never a quick task: not one to settle on sight.
+                  + (CASE WHEN ${sql.unsafe(quickIn('k'))} THEN 0 ELSE 1 END) AS open
+                FROM tasks k WHERE k.id = ${input.taskId}`
+              if (task === undefined || task.state !== 'open' || task.run !== 'succeeded' || task.open > 0) return false
+              const state = yield* transition(taskLifecycle, 'open', 'done')
+              const revision = yield* change('tasks', input.taskId, { state, settledAt: at })
+              yield* fact({
+                projectId: task.projectId,
+                aggregateType: 'task',
+                aggregateId: input.taskId,
+                revision,
+                type: 'task.done',
+                payload: { seen: true },
+                actorId: instance.personId,
+              })
+              return true
+            }),
+          )
+          if (settled) yield* touchCard(input.taskId)
+        })
+
       return Tasks.of({
+        see: (input) => oneAtATime(input.taskId, see(input)),
+        rename: (input) => provide(rename(input)),
         stop: (input) => oneAtATime(input.taskId, stop(input)),
         resume: (input) => oneAtATime(input.taskId, resume(input)),
+        leaveOut: (input) => oneAtATime(input.taskId, leaveOut(input)),
         abandon: (input) => oneAtATime(input.taskId, abandon(input)),
         reopen: (input) => oneAtATime(input.taskId, reopen(input)),
         inTurn,

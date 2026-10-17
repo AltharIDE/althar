@@ -33,6 +33,8 @@
   margin: 0;
   color: var(--danger);
   font-size: 13px;
+  /* Some say what git said, line by line. */
+  white-space: pre-line;
 }
 
 /* Another agent picked, waiting for what the person says next. */
@@ -40,6 +42,13 @@
   margin: 0;
   color: var(--t-2);
   font-size: 12.5px;
+}
+
+/* What a review's lead can reach, a sentence under the header. */
+.reach {
+  flex: none;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--line);
 }
 
 /* The issue a task came from, heading its thread. */

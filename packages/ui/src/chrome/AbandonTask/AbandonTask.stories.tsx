@@ -30,8 +30,32 @@ export const Still: Story = { args: { activity: TaskActivity.Still } }
 export const WithPullRequest: Story = {
   args: { activity: TaskActivity.Still, change: { name: 'Pull request #1206', host: 'GitHub' } },
 }
+/** Merged, with commits after its pull request: those are left out, and it stays merged. */
+export const Merged: Story = {
+  args: { activity: TaskActivity.Still, merged: { name: 'Pull request #142', commits: 1 } },
+  play: async () => {
+    const dialog = within(document.body).getByRole('dialog')
+    await expect(dialog).toHaveTextContent('Pull request #142 stays merged.')
+    await expect(dialog).toHaveTextContent('The commit after it goes in no pull request.')
+    await expect(dialog).not.toHaveTextContent('isn’t merged')
+  },
+}
 /** Before its worktree was made, it has none to leave. */
-export const NoWorktree: Story = { args: { activity: TaskActivity.Planned, worktree: null, branch: null } }
+export const NoWorktree: Story = {
+  args: { activity: TaskActivity.Planned, worktree: null, branch: null },
+  play: async () => {
+    await expect(within(document.body).getByRole('dialog')).toHaveTextContent('You can reopen it later.')
+  },
+}
+/** A plain task, whose lead changed nothing in the repository: its worktree stays, and it has no branch to. */
+export const Plain: Story = {
+  args: { activity: TaskActivity.Still, branch: null },
+  play: async () => {
+    const dialog = within(document.body).getByRole('dialog')
+    await expect(dialog).not.toHaveTextContent('branch')
+    await expect(dialog).toHaveTextContent('You can reopen it later, on the same worktree.')
+  },
+}
 /** A long path and branch wrap inside the dialog. */
 export const LongNames: Story = {
   args: {
