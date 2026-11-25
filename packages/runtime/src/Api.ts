@@ -2790,6 +2790,7 @@ export const handlers = apiLayer(
             return yield* open(editor, folder, isThere(file) ? file : null, isThere(file) ? (line ?? null) : null)
           }),
         ),
+      AnswerBotHold: ({ commandId, taskId, answer }) => once(commandId, api(pullRequests.answerBotHold(taskId, answer))),
       RefreshTask: ({ taskId }) => pullRequests.refresh(taskId),
       StopListening: ({ commandId, taskId, url }) => once(commandId, api(pullRequests.stopListening(taskId, url))),
       AttachPullRequest: ({ commandId, taskId, pullRequest, start }) =>

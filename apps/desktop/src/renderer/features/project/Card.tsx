@@ -465,7 +465,7 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
   // now, whatever its lead handed back or didn't.
   const word = card.phase === 'ready' ? readyWordOf(card) : null
   // Its lead couldn't resolve a conflict, or wasn't asked to, or brought its failing checks to the person: why, in its lead's line.
-  const why = card.phase === 'ready' ? (card.handedBack ?? card.checksBack ?? card.conflictUnsent ?? null) : null
+  const why = card.phase === 'ready' ? (card.handedBack ?? card.botsHeld ?? card.checksBack ?? card.conflictUnsent ?? null) : null
   // Something in its way is the person's, as the board has it in Needs you: a reason handed back, or its open pull request not
   // ready to accept, or ready once they push. Its checks still running, it is under way. Nothing asks a question, so its way in
   // opens it, rather than offering to answer one that was never asked.
@@ -560,7 +560,7 @@ function Shown({ card, actions }: { card: TaskCardContent; actions: CardActions 
 /** Where an aside stands, as its card says it: one its lead ended unasked failed; one the person stopped is stopped. */
 const asideStateOf = (card: TaskCardContent): AsideState => {
   if (card.phase === 'ready' || card.phase === 'settled')
-    return (card.handedBack ?? card.checksBack ?? null) === null ? AsideState.Ready : AsideState.Yours
+    return (card.handedBack ?? card.botsHeld ?? card.checksBack ?? null) === null ? AsideState.Ready : AsideState.Yours
   // Kept for later by the person: done, its result standing.
   if (card.phase === 'kept') return AsideState.Kept
   if (card.phase === 'waiting') return AsideState.Yours

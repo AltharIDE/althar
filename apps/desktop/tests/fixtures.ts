@@ -1375,6 +1375,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     changePlan: vi.fn(async () => {}),
     changeTeam: vi.fn(async () => {}),
     declineReview: vi.fn(async () => {}),
+    answerBotHold: vi.fn(async () => {}),
     changeIssueDraft: vi.fn(async () => {}),
     fileIssueDraft: vi.fn(async () => {}),
     discardIssueDraft: vi.fn(async () => {}),

@@ -50,6 +50,7 @@ import { Instance } from './Instance'
 import { IssueChanges } from './IssueChanges'
 import { makeKeyedLock } from './keyedLock'
 import { LeftBehind } from './LeftBehind'
+import { botRoundsOf, heldLine, heldNames } from './botRounds'
 import { Live, type LiveEvent } from './Live'
 import { conflictsOf } from './localMerge'
 import { Models } from './Models'
@@ -155,6 +156,16 @@ export class Changes extends Context.Service<
      * open.
      */
     fixing(taskId: string): Effect.Effect<Fixing | null, unknown>
+    /**
+     * What a trusted review bot found that waits for the person because the pull request's rounds ran out (code-hosts § Review
+     * and triage bots): the one line Needs you says, or null where nothing waits, or the task has no open pull request.
+     */
+    botHold(taskId: string): Effect.Effect<{ readonly line: string } | null, unknown>
+    /**
+     * The person's answer to what `botHold` says: `again` gives the lead one more round with what waited, `leave` lets it go.
+     * Recorded as it is answered, and a lead woken by it takes it as a turn of its own.
+     */
+    answerBotHold(taskId: string, answer: 'again' | 'leave'): Effect.Effect<void, unknown>
     /**
      * Settles a task with pull requests as done where every repository of it
      * is merged and no commit is left after its pull requests, as a merge
@@ -974,6 +985,7 @@ export class Changes extends Context.Service<
         },
       })
       const {
+        answerHeld,
         arrive,
         checksSent,
         fixesOf,
@@ -1711,6 +1723,26 @@ export class Changes extends Context.Service<
                     spent: all.some((one) => one.given),
                     failuresGo: all.some((one) => one.goes),
                   },
+            ),
+          ),
+        botHold: (taskId) =>
+          provide(
+            Effect.gen(function* () {
+              for (const link of yield* linksOf(taskId)) {
+                if (link.listening !== 1 || (yield* decodeSnapshot(link.snapshot)).state !== 'open') continue
+                const standing = yield* botRoundsOf(link.id)
+                if (standing.held.length > 0) return { line: heldLine(heldNames(standing.held), standing.taken) }
+              }
+              return null
+            }),
+          ),
+        answerBotHold: (taskId, answer) =>
+          provide(
+            locked(taskId)(
+              Effect.gen(function* () {
+                for (const link of yield* linksOf(taskId)) yield* answerHeld(link, answer)
+                wakeNow(taskId)
+              }),
             ),
           ),
         // Only a task with pull requests: one with none is settled by merging it here, as the person says.

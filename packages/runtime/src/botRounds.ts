@@ -1,0 +1,109 @@
+import { createHash } from 'node:crypto'
+
+import type { Comment, Review } from '@althar/connectors'
+import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+/*
+ * The rounds a trusted review bot takes (code-hosts § Review and triage bots). A bot that reviews again on every push
+ * could keep a lead fixing for ever, so what it says reaches the lead in rounds, from the budget a project's review
+ * has, and a finding the lead already took isn't sent again. All of it is kept as observations of the pull request's
+ * link, so it survives a restart:
+ *
+ * - `bot_round`: a batch of findings sent to the lead, one round however many bots were in it.
+ * - `bot_finding`: a finding sent (or left), by its key.
+ * - `bot_held`: a finding held back because the rounds ran out, with what it said, waiting for the person.
+ * - `bot_release`: the person's answer: `again` (one more round, the held findings sent) or `leave` (let go of them).
+ */
+
+/** What a bot said, as a hold keeps it to send later: what `botFindingLine` reads of a comment or a review. */
+export interface KeptSaid {
+  readonly kind: 'comment' | 'review'
+  readonly body: string
+  readonly path: string | null
+  readonly line: number | null
+  readonly threadId: string | null
+  readonly verdict: string | null
+  readonly at: string
+}
+
+export interface HeldFinding {
+  readonly key: string
+  readonly login: string
+  readonly name: string
+  readonly said: KeptSaid
+}
+
+const squeezed = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase()
+
+/**
+ * Which finding a bot's comment or review is: its account, the file and the words quoted, never the comment's id, as bots
+ * delete a comment and post it again. A review without a file is its verdict and its words.
+ */
+export const findingKey = (login: string, said: Comment | Review) =>
+  createHash('sha256')
+    .update(
+      [login.trim().toLowerCase(), 'verdict' in said ? `review:${said.verdict}` : (said.path ?? ''), squeezed(said.body)].join('\u0000'),
+    )
+    .digest('hex')
+    .slice(0, 32)
+
+export const keep = (said: Comment | Review): KeptSaid =>
+  'verdict' in said
+    ? { kind: 'review', body: said.body, path: null, line: null, threadId: null, verdict: said.verdict, at: said.at }
+    : { kind: 'comment', body: said.body, path: said.path, line: said.line, threadId: said.threadId, verdict: null, at: said.at }
+
+/** A kept finding as `botFindingLine` reads it. */
+export const kept = (said: KeptSaid): Comment | Review =>
+  (said.kind === 'review'
+    ? { verdict: said.verdict, body: said.body, at: said.at }
+    : { body: said.body, path: said.path, line: said.line, threadId: said.threadId, at: said.at }) as unknown as Comment | Review
+
+/** Where a link's bot rounds stand: how many were taken, how many more the person granted, and what waits on them. */
+export const botRoundsOf = (linkId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const rows = yield* sql<{ kind: string; payload: string }>`
+        SELECT kind, payload FROM observations
+        WHERE subject_type = 'external_link' AND subject_id = ${linkId} AND kind IN ('bot_round', 'bot_release', 'bot_held')
+        ORDER BY observed_at, rowid`
+    let taken = 0
+    let grants = 0
+    let held: Array<HeldFinding> = []
+    for (const row of rows) {
+      const payload = JSON.parse(row.payload) as Record<string, unknown>
+      if (row.kind === 'bot_round') taken += 1
+      else if (row.kind === 'bot_release') {
+        if (payload['how'] === 'again') grants += 1
+        held = []
+      } else
+        held.push({
+          key: String(payload['key']),
+          login: String(payload['login']),
+          name: String(payload['name']),
+          said: payload['said'] as KeptSaid,
+        })
+    }
+    return { taken, grants, held }
+  })
+
+/** Whether a finding was sent or left already, or waits held: the lead doesn't take it again. */
+export const findingKnown = (linkId: string, key: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [row] = yield* sql<{ n: number }>`
+        SELECT count(*) AS n FROM observations
+        WHERE subject_type = 'external_link' AND subject_id = ${linkId} AND kind IN ('bot_finding', 'bot_held')
+          AND json_extract(payload, '$.id') IN (${`finding:${key}`}, ${`held:${key}`})`
+    return (row?.n ?? 0) > 0
+  })
+
+const listed = (names: ReadonlyArray<string>) =>
+  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+
+/** The one line Needs you says for findings held for want of rounds. */
+export const heldLine = (names: ReadonlyArray<string>, rounds: number) =>
+  `${listed(names)} ${names.length === 1 ? 'has' : 'have'} found more after ${rounds} ${rounds === 1 ? 'round' : 'rounds'}. Let the lead take another, or leave them.`
+
+/** The bots with findings held, by name, once each, in the order they spoke. */
+export const heldNames = (held: ReadonlyArray<HeldFinding>) => [...new Set(held.map((one) => one.name))]

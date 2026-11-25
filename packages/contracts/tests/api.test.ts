@@ -668,6 +668,7 @@ describe('the API', () => {
               ChangePlan: () => Effect.void,
               ChangeTeam: () => Effect.void,
               DeclineReview: () => Effect.void,
+              AnswerBotHold: () => Effect.void,
               ChangeIssueDraft: () => Effect.void,
               FileIssueDraft: () => Effect.void,
               DiscardIssueDraft: () => Effect.void,

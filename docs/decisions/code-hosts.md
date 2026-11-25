@@ -714,6 +714,29 @@ aren't trusted as a member's are (DEV-205).
   they wake the lead, as a member's comment does. They aren't passed as a
   member's comment, which asks the lead to answer on the pull request:
   answering a bot would let it steer the lead.
+- **A trusted bot's findings take rounds, and the person decides past them**
+  (DEV-265). A bot that reviews again on every push could keep a lead fixing
+  for ever, so what trusted bots say reaches the lead in rounds, from the
+  budget the project's review has (Settings' review rounds, three unless
+  changed), counted on each pull request. A round is one batch sent to the
+  lead, however many bots were in it: the lead's push that answers it is the
+  round's. Out of rounds, a bot's new findings aren't sent. They are kept,
+  the thread says once that they wait, and Needs you says it in one line
+  ("CodeRabbit has found more after 3 rounds. Let the lead take another, or
+  leave them."). Only the person's answer gets past it: *Let the lead take
+  another* sends what waited, in one turn, and grants that one round, so the
+  next new finding is held again; *Leave them* lets them go. The runtime
+  records the hold and its release (`bot_held`, `bot_release`), and the
+  buttons answer at once. A message from the person to the lead, and any
+  member's comment, is never counted or held.
+- **A finding the lead already took isn't sent again.** A finding is the bot,
+  the file and the words it quoted (case and spacing aside, the line number
+  not counted, as lines shift), never the comment's id, as bots delete a
+  comment and post it again. One already sent to the lead, or left, or
+  waiting held, doesn't wake it; it arrives in the thread, folded.
+- **All the trusted bots' findings reach the lead in one turn.** What every
+  trusted bot said since the last look is one message, under each bot's name,
+  and one round, so two bots can't wake each other through the lead.
 - **A bot the project doesn't trust stays quiet.** Its words never reach
   the lead, either in what the lead is told or when it reads the pull
   request. That reading says only that a review bot was left out, by name,
@@ -723,8 +746,8 @@ aren't trusted as a member's are (DEV-205).
   reviews, which arrive as before.
 - **Off by default,** because a bot in the pipeline is the pipeline owner's
   choice, not the person's. The trade-off: a trusted bot costs the lead a
-  turn each time it speaks on an open pull request, and a busy bot can be
-  loud, so the person can turn it off again. Revisit when hosts sign bot
+  turn each time it speaks on an open pull request, up to the rounds above,
+  and a busy bot can be loud, so the person can turn it off again. Revisit when hosts sign bot
   output in a way Althar can check, or findings come in a structured form,
   such as a check run's annotations, that is worth reading as such.
 
@@ -793,6 +816,7 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 25 Nov 2026: a trusted review bot's findings take rounds from the project's review budget, and out of them wait for the person's answer in Needs you; a finding the lead already took isn't sent again, and every trusted bot's findings go to the lead in one turn (DEV-265, [review and triage bots](#review-and-triage-bots)).
 - 20 Nov 2026: tasks can attach to and publish to a contributor's fork on
   GitHub and GitLab when the author allows maintainer edits (DEV-170).
 - 12 Nov 2026: the lead and coordinator gain complete discussion pages,

@@ -3171,6 +3171,11 @@ export const TaskCard = Schema.Struct({
    */
   checksBack: Schema.optional(Schema.NullOr(Schema.String)),
   /**
+   * Ready, with findings of a review bot the project trusts held back because its pull request is out of rounds
+   * (code-hosts § Review and triage bots): the one line Needs you says. Answered with AnswerBotHold.
+   */
+  botsHeld: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
    * Its branch conflicts with its default branch, and Althar didn't ask its
    * lead to resolve it though the rules say it resolves conflicts: why, in a
    * sentence, beside Resolve now (ADR-030). Without it, nothing is unsaid.
@@ -4481,6 +4486,8 @@ export const ThreadSnapshot = Schema.Struct({
     handedBack: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why the checks failing on its pull request are the person's, as its card says (ADR-070). */
     checksBack: Schema.optional(Schema.NullOr(Schema.String)),
+    /** What a trusted review bot found after the pull request's rounds ran out, in a line, as its card says. */
+    botsHeld: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why its conflict with its default branch wasn't asked of its lead, as its card says, beside Resolve now. */
     conflictUnsent: Schema.optional(Schema.NullOr(Schema.String)),
     /** Why Althar couldn't look for a conflict with its default branch, as its card says, beside Look again. */
@@ -6529,6 +6536,11 @@ const WorkApi = RpcGroup.make(
   command('ShapeTask', { taskId: Schema.String, preset: Schema.String }, Schema.Void),
   /** Turns down the review a change was offered as its work turned real: it isn't offered again. */
   command('DeclineReview', { taskId: Schema.String }, Schema.Void),
+  /**
+   * The person's answer to what a trusted review bot found after its pull request's rounds ran out: `again` gives the lead one
+   * more round with those findings, `leave` lets them go. Nothing but this answer sends them.
+   */
+  command('AnswerBotHold', { taskId: Schema.String, answer: Schema.Literals(['again', 'leave']) }, Schema.Void),
   /**
    * One small change's own word on its review after the merge, over its project's rule (`afterMergeReview`), until it merges:
    * `review`, reviewed after it merges though the rule says none; `none`, not reviewed after it; null, as the rule says. Its

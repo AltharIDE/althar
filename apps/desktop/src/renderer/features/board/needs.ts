@@ -64,13 +64,15 @@ export const needsOf = (
       id: work.taskId,
       kind: readyWordOf(work),
       title: work.title,
-      ...(work.checksBack != null
-        ? { meta: work.checksBack }
-        : work.handedBack != null
-          ? { meta: work.handedBack }
-          : meta === undefined
-            ? {}
-            : { meta }),
+      ...(work.botsHeld != null
+        ? { meta: work.botsHeld }
+        : work.checksBack != null
+          ? { meta: work.checksBack }
+          : work.handedBack != null
+            ? { meta: work.handedBack }
+            : meta === undefined
+              ? {}
+              : { meta }),
       ...(work.threadId === here ? { here: true } : {}),
       onOpen: () => onTask(work.threadId),
     }
