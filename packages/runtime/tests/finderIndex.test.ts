@@ -15,12 +15,23 @@ const drain = Effect.gen(function* () {
   while (yield* updateFinder()) yield* Effect.yieldNow
 })
 
+// A project is named after its folder, and a test's folder has a random name. The index holds the project's name
+// as the title of its conversation, so a name by chance (one that starts with `cp`, say) would answer a search
+// meant for a task. A name of the test's own keeps what it finds to what it wrote.
+const openProject = Effect.gen(function* () {
+  const projects = yield* Projects
+  const sql = yield* SqlClient.SqlClient
+  const { projectId } = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+  yield* sql`UPDATE projects SET name = 'Meridian' WHERE id = ${projectId}`
+  return projectId
+})
+
 describe('the search index', () => {
   it.effect('finds bounded, project-scoped public text and follows edits, undo, and archive', () =>
     Effect.gen(function* () {
       const projects = yield* Projects
       const sql = yield* SqlClient.SqlClient
-      const projectId = (yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })).projectId
+      const projectId = yield* openProject
       const task = yield* projects.createTask({
         envelope: yield* Runtime.envelope('task.create', {}),
         projectId,
@@ -72,7 +83,7 @@ describe('the search index', () => {
   it.effect('finds related documents even when each matches only one question word', () =>
     Effect.gen(function* () {
       const projects = yield* Projects
-      const projectId = (yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })).projectId
+      const projectId = yield* openProject
       const { taskId: first } = yield* projects.createTask({
         envelope: yield* Runtime.envelope('task.create', {}),
         projectId,
@@ -96,7 +107,7 @@ describe('the search index', () => {
     Effect.gen(function* () {
       const projects = yield* Projects
       const sql = yield* SqlClient.SqlClient
-      const projectId = (yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })).projectId
+      const projectId = yield* openProject
       const { taskId } = yield* projects.createTask({
         envelope: yield* Runtime.envelope('task.create', {}),
         projectId,
