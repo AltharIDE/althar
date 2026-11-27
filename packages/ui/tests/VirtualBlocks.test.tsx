@@ -299,6 +299,41 @@ describe('a thread drawn only near the view', () => {
     }
   })
 
+  it('follows the bottom on as the thread gets shorter under it, and the browser pulls the view up with it', async () => {
+    const list = [...blocks(0, 299), { id: 'item-299', h: 300 }]
+    const { rerender } = render(<Column list={list} />)
+    await frame()
+    expect(scrolled).toBe(columnOf().height - VIEW)
+    // As a browser's does, the view can't stay past the thread's new end: reading it after the thread got shorter clamps it.
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this !== scroller) return 0
+      scrolled = Math.max(0, Math.min(scrolled, columnOf().height - VIEW))
+      return scrolled
+    })
+    // The last block is drawn again 250px shorter (a turn that takes in the message the person just sent), and the reply
+    // comes in the next commit, a task of its own, before the event of the view moving up has come: the view moved, but
+    // the person didn't.
+    const shorter = [...blocks(0, 299), { id: 'item-299', h: 50 }]
+    await act(async () => {
+      rerender(<Column list={shorter} />)
+    })
+    await act(async () => {
+      rerender(<Column list={[...shorter, { id: 'item-300', h: 100 }]} />)
+    })
+    await frame()
+    act(() => {
+      fireEvent.scroll(scroller!)
+    })
+    await frame()
+    expect(shows('item-300')).toBe(true)
+    expect(scrolled).toBe(columnOf().height - VIEW)
+    // And on, as the next one comes.
+    rerender(<Column list={[...shorter, { id: 'item-300', h: 100 }, { id: 'item-301', h: 100 }]} />)
+    await frame()
+    expect(shows('item-301')).toBe(true)
+    expect(scrolled).toBe(columnOf().height - VIEW)
+  })
+
   it('keeps the block in view where it was as earlier blocks come before it', async () => {
     const { rerender } = render(<Column list={blocks(100, 300)} />)
     await frame()
