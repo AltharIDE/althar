@@ -62,6 +62,7 @@ import {
   upFrontSaid,
 } from './sessionState'
 import { type RunSkills, refusalOf, runSkills } from './Skills'
+import { workerOpened } from './taskPlaces'
 import { blockGoalAfterDisconnect } from './threadGoals'
 import { addItem, betweenTurns, recorder } from './threads'
 import type { ToolServer } from './ToolServer'
@@ -710,6 +711,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               const tools = toolsToInstall(needsOn(across.needs, placedOn?.readiness))
               const commands = grouped && layouts.length > 0 ? { repositories: layouts } : plans[0]?.plan?.spec
               const setup = tools.length === 0 ? commands : { ...(commands ?? { directory: '', commands: [] }), tools }
+              // From here the worker may hold work the home hasn't: a move away brings it home first (taskPlaces.ts).
+              yield* workerOpened(thread.taskId, instance.systemId).pipe(
+                Effect.mapError(() => refuse(`Althar couldn’t note that its lead opens on ${workerNameOf(selectedWorker)}.`)),
+              )
               remote = yield* platform.open({
                 workerId: selectedWorker,
                 projectId: thread.projectId,

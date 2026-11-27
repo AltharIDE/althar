@@ -388,8 +388,11 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         const checkpoint = service.checkpointWorktree
         const command = service.startCommand
         if (checkpoint === undefined || command === undefined) return assert.fail('The worker should support commands and checkpoints')
-        assert.include((yield* Effect.flip(checkpoint({ ...input, workerId: 'another worker' }))).message, 'assigned worker')
-        assert.include((yield* Effect.flip(checkpoint({ ...input, worktree: 'missing' }))).message, 'assigned worker')
+        assert.include(
+          (yield* Effect.flip(checkpoint({ ...input, workerId: 'another worker' }))).message,
+          'isn’t running on this worker now',
+        )
+        assert.include((yield* Effect.flip(checkpoint({ ...input, worktree: 'missing' }))).message, 'isn’t running on this worker now')
         yield* Effect.scoped(command({ ...input, command: 'build', directory: '', id: 'proc_' + 'a'.repeat(32), output: () => undefined }))
         const capture = service.captureCheckouts
         if (capture === undefined) return assert.fail('No worker checkout capture service')

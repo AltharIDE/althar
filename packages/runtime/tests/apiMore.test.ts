@@ -1368,7 +1368,10 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           // runner-2 can't bring its work home just now: the task stays on it.
           changedOn.set(runner2, 'made-on-runner-2.txt')
           checkpointFails = true
-          assert.include((yield* Effect.flip(move('home'))).message, 'runner-2 couldn’t bring its work home just now, so it stays there.')
+          assert.strictEqual(
+            (yield* Effect.flip(move('home'))).message,
+            'runner-2 couldn’t bring its work home, so it stays there: The worker is gone. Try again, or move it from what its last turn brought home.',
+          )
           assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
           assert.isFalse(existsSync(join(worktree, 'made-on-runner-2.txt')))
           // Once it can, home it comes, with what runner-2 changed.
@@ -1487,8 +1490,24 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
             client.GetThread({ threadId: task.threadId, fresh: true }),
             (thread) => thread.task.workerId === runner2 && thread.task.placing === undefined,
           )
+          // Its lead opens on runner-2, and works there.
+          yield* client.Send({
+            commandId: commandId(),
+            threadId: task.threadId,
+            body: 'On runner-2 now. [lead:finish]',
+            disposition: 'after_current',
+          })
+          yield* until(
+            Effect.sync(() => opening),
+            (count) => count === 2,
+          )
+          yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => {
+            const at = thread.items.findIndex((item) => item.kind === 'user_message' && item.content.text.startsWith('On runner-2 now.'))
+            return (
+              at !== -1 && thread.items.slice(at + 1).some((item) => item.kind === 'agent_message') && thread.session?.turnRunning !== true
+            )
+          })
           // runner-2 can't bring its work home: the person said to move from what its last turn brought home.
-          yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.session?.turnRunning !== true)
           checkpointFails = true
           const lead: ToolAccess = { role: 'lead', projectId: project.id, threadId: task.threadId, sessionId: 'none', taskId: task.id }
           assert.match(
@@ -1499,5 +1518,139 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           )
         }),
       ),
+  )
+
+  it.live('moves back at once from a worker its lead never opened on, and otherwise says why a worker can’t bring its work home', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const runner1 = 'wrk_' + 'c'.repeat(32)
+        const runner2 = 'wrk_' + 'd'.repeat(32)
+        const capacity = { platform: 'linux', architecture: 'x64', cpuCores: 8, freeMemoryMib: 16_000, freeDiskMib: 80_000 } as const
+        const listed = (workerId: string, name: string) => ({
+          workerId,
+          name,
+          providers: ['codex'],
+          signedIn: ['codex'],
+          busy: false,
+          capacity,
+          readiness: READY,
+        })
+        // As the home's own platform does: a checkpoint reaches only a checkout its lead has open on the worker now
+        // (workerHome/execution.ts), and a worker may drop off the list of those connected.
+        const live = new Set<string>()
+        let online = true
+        let failing: string | undefined
+        let checkpoints = 0
+        const { client, grant, context } = yield* connected({
+          workers: {
+            list: () => [listed(runner1, 'runner-1'), ...(online ? [listed(runner2, 'runner-2')] : [])],
+            enrolled: () =>
+              [listed(runner1, 'runner-1'), listed(runner2, 'runner-2')].map(({ workerId, name }) => ({
+                workerId,
+                name,
+                connected: workerId === runner1 || online,
+                busy: false,
+                providers: ['codex'],
+                projectIds: [],
+              })),
+            checkpointWorktree: (input) =>
+              Effect.suspend(() => {
+                checkpoints += 1
+                if (!live.has(`${input.workerId} ${input.worktree}`))
+                  return Effect.fail(
+                    new AgentRequestFailed({
+                      method: 'workspace/checkpoint',
+                      failure: 'transient',
+                      message: 'Its lead isn’t running on this worker now, so Althar can’t reach its checkout there.',
+                    }),
+                  )
+                return failing === undefined
+                  ? Effect.void
+                  : Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: failing }))
+              }),
+            open: (request) =>
+              Effect.gen(function* () {
+                live.add(`${request.workerId} ${request.worktree}`)
+                const workerPath = repository()
+                return {
+                  path: workerPath,
+                  toolPort: request.toolPort,
+                  transport: yield* openFakeWorker(workerPath),
+                  checkpoint: Effect.void,
+                }
+              }),
+          },
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const task = yield* client.StartTask({
+          commandId: commandId(),
+          projectId: project.id,
+          title: 'Goes out and comes back',
+          description: '[lead:finish]',
+          end: 'ready',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        })
+        yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
+          thread.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
+        )
+        yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.session?.turnRunning !== true)
+        const move = (to: string, more: { readonly fromLastTurn?: boolean } = {}) =>
+          client.MoveTaskTo({ commandId: commandId(), taskId: task.id, to, ...more })
+        const coordinator: ToolAccess = { role: 'coordinator', projectId: project.id, threadId: 'none', sessionId: 'none', taskId: null }
+        const runsOn = (where: string) =>
+          callTool(coordinator, 'change_part', { task: task.slug, part: 'workspace', runs_on: where, why: 'The person asked.' }).pipe(
+            Effect.provideContext(context),
+          )
+        const placed = (place: string) => ({ kind: 'placed' as const, said: `Moved to ${place}: its lead carries on there.` })
+        // Moved to runner-1 between turns, its lead not started there: home again at once, nothing asked of runner-1, as
+        // everything of its work is still in the home's worktree. Worker to worker too.
+        assert.deepStrictEqual(yield* move(runner1), placed('runner-1'))
+        assert.deepStrictEqual(yield* move('home'), placed('this home'))
+        assert.deepStrictEqual(yield* move(runner1), placed('runner-1'))
+        assert.deepStrictEqual(yield* move(runner2), placed('runner-2'))
+        assert.strictEqual(checkpoints, 0)
+        // Its lead opens on runner-2 and works there: from now runner-2 may hold work the home hasn't.
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: task.threadId,
+          body: 'On runner-2. [lead:finish]',
+          disposition: 'after_current',
+        })
+        yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => {
+          const at = thread.items.findIndex((item) => item.kind === 'user_message' && item.content.text.startsWith('On runner-2.'))
+          return (
+            at !== -1 && thread.items.slice(at + 1).some((item) => item.kind === 'agent_message') && thread.session?.turnRunning !== true
+          )
+        })
+        assert.strictEqual(live.size, 1)
+        // A checkpoint that fails says why, to the person and to the coordinator's tool alike, and the task stays.
+        failing = 'The worker did not return its workspace changes.'
+        const why =
+          'runner-2 couldn’t bring its work home, so it stays there: The worker did not return its workspace changes. Try again, or move it from what its last turn brought home.'
+        assert.strictEqual((yield* Effect.flip(move('home'))).message, why)
+        assert.strictEqual(yield* runsOn('home'), `Nothing changed for ${task.slug}: ${why}`)
+        assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
+        // Offline, it is asked nothing, and Reconnect is what puts it right.
+        failing = undefined
+        online = false
+        const asked = checkpoints
+        assert.strictEqual(
+          (yield* Effect.flip(move('home'))).message,
+          'runner-2 isn’t connected now, so its work stays there. Reconnect it and move it again, or move it from what its last turn brought home.',
+        )
+        assert.strictEqual(checkpoints, asked)
+        // Back, with its lead's checkout on it gone since: it had one, so its work doesn't count as home.
+        online = true
+        live.clear()
+        assert.strictEqual(
+          (yield* Effect.flip(move('home'))).message,
+          'runner-2 couldn’t bring its work home, so it stays there: Its lead isn’t running on this worker now, so Althar can’t reach its checkout there. Try again, or move it from what its last turn brought home.',
+        )
+        assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
+        // Asked to, it moves from what its last turn brought home.
+        assert.strictEqual((yield* move('home', { fromLastTurn: true })).kind, 'placed')
+        assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId ?? null, null)
+      }),
+    ),
   )
 })

@@ -194,11 +194,13 @@ export const workerExecution = (
       Effect.suspend(() => {
         const workspace = workspaces.get(input.worktree)
         if (workspace?.projectId === input.projectId && workspace.workerId === input.workerId) return workspace.checkpoint
+        // Opened there once and gone since (its session ended, or the home started again): what it holds there is out of reach.
         return Effect.fail(
           new AgentRequestFailed({
             method: 'workspace/checkpoint',
             failure: 'transient',
-            message: 'Start the lead on its assigned worker before copying its checkout.',
+            message:
+              'Its lead isn’t running on this worker now, so Althar can’t reach its checkout there. Send its lead a message to start it there again.',
           }),
         )
       }),

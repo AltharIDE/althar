@@ -120,6 +120,16 @@ describe('the words for what went wrong, for the refusals the API’s tests don�
     assert.strictEqual(said({ _tag: 'AutomationRefused', message: 'That automation is paused.' }), 'That automation is paused.')
   })
 
+  it('says a refusal already in the window’s words as it is, to the agents’ tools too, and names one without words by its kind', () => {
+    const refused = { _tag: 'ApiError', reason: 'Invalid', message: 'runner-2 isn’t connected now, so its work stays there.' }
+    assert.strictEqual(said(refused), 'runner-2 isn’t connected now, so its work stays there.')
+    assert.isTrue(expected.has(words(refused, (id) => id).reason))
+    assert.strictEqual(
+      said({ _tag: 'ApiError', reason: 'Invalid', message: '' }),
+      "Althar's runtime couldn't do that. Its log has the details.",
+    )
+  })
+
   it('names a file refused without a name as a file, and says one refused for a reason it doesn’t know', () => {
     assert.strictEqual(said({ _tag: 'FileRefused', reason: 'missing', name: null }), "A file isn't there any more. Add it again.")
     assert.strictEqual(said({ _tag: 'FileRefused', reason: 'nowhere', name: null }), "The task's folder isn't ready yet.")

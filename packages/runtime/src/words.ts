@@ -551,6 +551,9 @@ export const words = (
         return text(error, 'message')
       case 'AutomationRefused':
         return text(error, 'message')
+      // Refused by a call in the window's own words already, as a move between the home and a worker is: those words.
+      case 'ApiError':
+        return text(error, 'message') || "Althar's runtime couldn't do that. Its log has the details."
       case 'TaskRefused':
         return taskRefused[text(error, 'why') as TaskRefused['why']] ?? "Althar can't change the task that way."
       case 'SignOutFailed':
@@ -821,6 +824,7 @@ const reviewIncomplete = {
 
 /** Errors the person caused or can put right; anything else is worth the log. */
 export const expected = new Set([
+  'ApiError',
   'FolderRefused',
   'CloneRefused',
   'PublishRefused',

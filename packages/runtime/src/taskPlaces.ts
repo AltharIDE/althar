@@ -10,17 +10,19 @@ import {
   workerUnfitWords,
 } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
-import { Effect, Option } from 'effect'
+import { Cause, Effect, Exit, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { touchCard } from './cards'
 import { RuntimeConfig } from './Config'
+import { redact } from './diagnostics'
 import { NotFound } from './errors'
 import { change, fact } from './records'
 import type { PlanStep } from './runRecords'
 import type { Sessions } from './Sessions'
 import { addItem } from './threads'
 import { workerRequirementsOf } from './workerRequirements'
+import { sentence } from './words'
 
 /*
  * Moving a task between the home and its workers, and between workers (ADR-103), from its ⋯ menu: between its lead's
@@ -87,29 +89,71 @@ export const placingOf = (taskId: string) =>
     }
   })
 
+/**
+ * Rewrites the task's running run's and accepted plan's parameters, each said as a fact: by default that its plan changed,
+ * or as `said` names it. Rows `update` leaves as they are (it returns undefined) are left alone.
+ */
+const rewritePlan = (
+  taskId: string,
+  update: (parameters: Record<string, unknown>) => Record<string, unknown> | undefined,
+  actorId: ActorId,
+  said?: { readonly run: string; readonly plan: string },
+) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const rows = yield* sql<{ table: 'runs' | 'task_plans'; id: string; projectId: ProjectId; parameters: string }>`
+      SELECT 'runs' AS "table", id, project_id, parameters FROM runs WHERE task_id = ${taskId} AND state = 'running'
+      UNION ALL
+      SELECT 'task_plans' AS "table", id, project_id, parameters FROM task_plans WHERE task_id = ${taskId} AND state = 'accepted'`
+    for (const row of rows) {
+      const parameters = update(JSON.parse(row.parameters) as Record<string, unknown>)
+      if (parameters === undefined) continue
+      const revision = yield* change(row.table, row.id, { parameters: JSON.stringify(parameters) })
+      yield* fact({
+        projectId: row.projectId,
+        aggregateType: row.table === 'runs' ? 'run' : 'task_plan',
+        aggregateId: row.id,
+        revision,
+        type: row.table === 'runs' ? (said?.run ?? 'run.plan_changed') : (said?.plan ?? 'task_plan.changed'),
+        payload: { workerId: parameters.workerId ?? null },
+        actorId,
+      })
+    }
+  })
+
+/**
+ * Its lead's folder opens on the worker its plan places it on: from now that worker may hold work the home hasn't, so a
+ * move away brings it home first. Noted before the worker is sent anything, so a start that fails on the way still counts.
+ * A move to a worker says its lead hasn't opened there yet (`workerOpened: false`); only that lets a move away go without
+ * bringing anything home (below).
+ */
+export const workerOpened = (taskId: string, actorId: ActorId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql.withTransaction(
+      rewritePlan(taskId, (now) => (now.workerOpened === true ? undefined : { ...now, workerOpened: true }), actorId, {
+        run: 'run.worker_opened',
+        plan: 'task_plan.worker_opened',
+      }),
+    )
+  })
+
+/** What went wrong, as the worker or the home said it: one line, its secrets taken out, ending as a sentence. */
+const reasonOf = (cause: Cause.Cause<unknown>): string => {
+  const error = Cause.findErrorOption(cause)
+  const said =
+    Option.isSome(error) && typeof error.value === 'object' && error.value !== null && 'message' in error.value
+      ? String(error.value.message)
+      : Cause.pretty(cause)
+  const line = redact(said.split('\n').find((one) => one.trim() !== '') ?? '')
+    .trim()
+    .replace(/^\w*Error: /u, '')
+  return line === '' ? 'It didn’t say why.' : sentence(line)
+}
+
 export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Service'] }) => {
-  /** Rewrites the task's running run's and accepted plan's parameters, each said as a fact. */
   const rewrite = (taskId: string, update: (parameters: Record<string, unknown>) => Record<string, unknown>, actorId: ActorId) =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
-      const rows = yield* sql<{ table: 'runs' | 'task_plans'; id: string; projectId: ProjectId; parameters: string }>`
-        SELECT 'runs' AS "table", id, project_id, parameters FROM runs WHERE task_id = ${taskId} AND state = 'running'
-        UNION ALL
-        SELECT 'task_plans' AS "table", id, project_id, parameters FROM task_plans WHERE task_id = ${taskId} AND state = 'accepted'`
-      for (const row of rows) {
-        const parameters = update(JSON.parse(row.parameters) as Record<string, unknown>)
-        const revision = yield* change(row.table, row.id, { parameters: JSON.stringify(parameters) })
-        yield* fact({
-          projectId: row.projectId,
-          aggregateType: row.table === 'runs' ? 'run' : 'task_plan',
-          aggregateId: row.id,
-          revision,
-          type: row.table === 'runs' ? 'run.plan_changed' : 'task_plan.changed',
-          payload: { workerId: parameters.workerId ?? null },
-          actorId,
-        })
-      }
-    })
+    rewritePlan(taskId, update, actorId)
 
   /**
    * Moves a task where the person asked: at once between its lead's turns, else once the one under way ends. Refused,
@@ -144,6 +188,8 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
         readonly here?: boolean
         readonly reads?: boolean
         readonly movingTo?: MovingTo
+        /** On a worker, whether its lead's folder has opened there since it moved there (`workerOpened`, above). */
+        readonly workerOpened?: boolean
       }
       const from: PlaceTo = parameters.workerId ?? 'home'
       const workers = config.workers?.list(task.projectId) ?? []
@@ -152,7 +198,9 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           ? 'this home'
           : (() => {
               const worker = workers.find((one) => one.workerId === place)
-              return worker === undefined ? workerNameOf(place) : workerName(worker)
+              if (worker !== undefined) return workerName(worker)
+              // Not connected now: by the name the home enrolled it under.
+              return config.workers?.enrolled?.()?.find((one) => one.workerId === place)?.name ?? workerNameOf(place)
             })()
       // Back where it is: a move that waited is called off.
       if (from === input.to) {
@@ -221,27 +269,48 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
       if (Option.isSome(lead) && lead.value.turnRunning) return yield* waits
       // Its work comes along: from a worker, brought home and checked against what the home has (workerWorkspace.ts) before
       // anything moves. Where it can't be, the task stays where it runs, unless the person said to move from what its last
-      // turn brought home.
+      // turn brought home. Where its lead never opened its folder on the worker, the worker has none of its work: the home's
+      // worktree is all of it, and it moves at once. Only a move to the worker says so (`workerOpened: false`); a plan that
+      // doesn't say, as one placed there from the start, counts as opened once its thread had a session at all.
       let behind = false
       if (from !== 'home') {
-        const checkpoint = config.workers?.checkpointWorktree
-        const folders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND access = 'write'`
-        for (const folder of folders) {
-          const saved =
-            checkpoint === undefined
-              ? undefined
-              : yield* Effect.exit(checkpoint({ workerId: from, projectId: task.projectId, worktree: folder.path }))
-          if (saved === undefined || saved._tag === 'Failure') behind = true
+        const [session] =
+          parameters.workerOpened === undefined
+            ? yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${task.threadId} LIMIT 1`
+            : []
+        const opened = parameters.workerOpened ?? session !== undefined
+        if (opened) {
+          const checkpoint = config.workers?.checkpointWorktree
+          const online = workers.some((one) => one.workerId === from)
+          const folders = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${input.taskId} AND access = 'write'`
+          const reasons: Array<string> = []
+          for (const folder of folders) {
+            if (!online) break
+            if (checkpoint === undefined) {
+              reasons.push('This home can’t bring work back from its workers.')
+              break
+            }
+            const saved = yield* Effect.exit(checkpoint({ workerId: from, projectId: task.projectId, worktree: folder.path }))
+            if (Exit.isSuccess(saved)) continue
+            const reason = reasonOf(saved.cause)
+            yield* Effect.logWarning('A worker couldn’t bring a task’s work home', saved.cause).pipe(
+              Effect.annotateLogs({ task: input.taskId, worker: from, worktree: folder.path }),
+            )
+            if (!reasons.includes(reason)) reasons.push(reason)
+          }
+          behind = folders.length > 0 && (!online || reasons.length > 0)
+          if (behind && input.fromLastTurn !== true)
+            return yield* refuse(
+              online
+                ? `${nameOf(from)} couldn’t bring its work home, so it stays there: ${reasons.join(' ')} Try again, or move it from what its last turn brought home.`
+                : `${nameOf(from)} isn’t connected now, so its work stays there. Reconnect it and move it again, or move it from what its last turn brought home.`,
+            )
         }
-        if (behind && input.fromLastTurn !== true)
-          return yield* refuse(
-            `${nameOf(from)} couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.`,
-          )
       }
       yield* sql.withTransaction(
         rewrite(
           input.taskId,
-          ({ workerId: _was, movingTo: _done, ...rest }) => ({
+          ({ workerId: _was, movingTo: _done, workerOpened: _opened, ...rest }) => ({
             ...rest,
             steps: (rest.steps as ReadonlyArray<PlanStep> | undefined)?.map((step) =>
               step.key === 'implement' && input.lead !== undefined
@@ -252,7 +321,8 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
                   }
                 : step,
             ),
-            ...(input.to === 'home' ? {} : { workerId: input.to }),
+            // Its lead hasn't opened there yet: until it does, the worker has none of its work (above).
+            ...(input.to === 'home' ? {} : { workerId: input.to, workerOpened: false }),
           }),
           input.actorId,
         ),
