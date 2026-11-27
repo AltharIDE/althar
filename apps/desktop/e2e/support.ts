@@ -382,7 +382,14 @@ export const planTask = (page: Page, title: string, lead = '[lead:finish]') => s
 export const startTask = async (page: Page, title: string, lead = '[lead:finish]') => {
   await planTask(page, title, lead)
   const plan = page.locator('[data-rhythm="card"]').filter({ has: page.getByText(title, { exact: true }), visible: true })
-  await plan.getByRole('button', { name: 'Start now', exact: true }).click()
+  const start = plan.getByRole('button', { name: 'Start now', exact: true })
+  // Pressed once the card has come in and folded what it folds, as the person presses it, where they see it. Pressed while
+  // the thread still moves under it, Playwright finds the button unstable and tries again, scrolling it to the middle of the
+  // view on the way: the thread, scrolled up from its bottom, rightly stops following it, and a reply said after is drawn
+  // nowhere (#453).
+  await start.waitFor()
+  await still(page)
+  await start.click()
 }
 
 /** A section of the project's settings: Settings, the last of its views in its header, then the section down the side. */
