@@ -74,13 +74,22 @@ const openTask = async (page: Page) => {
   if (await open.isVisible()) await open.click()
 }
 
+const TASK = 'Keep the session alive'
+
+/**
+ * The task's own header saying it is implementing. Not the coordinator's card of it, which says so too: that card stays
+ * on show after Open task until the task's thread is read, so a check that found it could pass before the task's screen
+ * had shown, and with the runtime stopped behind it that screen would wait on its read the whole time (#971).
+ */
+const implementing = (page: Page) => page.getByRole('banner', { name: TASK }).getByText('Implementing', { exact: true })
+
 /** Starts a task whose lead works until stopped, and opens it. */
 const working = async (electronApp: ElectronApplication, page: Page, home: string) => {
   await openFirstProject(electronApp, page, repository(home))
   await expect(page.getByRole('heading', { name: 'meridian', level: 1 })).toBeVisible()
-  await startTask(page, 'Keep the session alive', '[lead:wait]')
+  await startTask(page, TASK, '[lead:wait]')
   await page.getByRole('button', { name: /Open task/ }).click()
-  await expect(shown(page, 'Implementing', { exact: true }).first()).toBeVisible()
+  await expect(implementing(page)).toBeVisible()
 }
 
 test('Quitting and opening Althar again twice in a row carries the step on each time, asking nothing', async () => {
@@ -160,13 +169,13 @@ test('a suspended runtime keeps its task through wake and a later clean restart'
     await expect.poll(() => execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim()).toMatch(/T/)
     await first.electronApp.evaluate(({ powerMonitor }) => powerMonitor.emit('suspend'))
     // Main remains responsive while the runtime cannot process a turn. Waking resumes the same process and task.
-    await expect(shown(first.page, 'Implementing', { exact: true }).first()).toBeVisible()
+    await expect(implementing(first.page)).toBeVisible()
     await first.electronApp.evaluate(({ powerMonitor }) => powerMonitor.emit('resume'))
     process.kill(pid, 'SIGCONT')
     paused = undefined
     await expect.poll(() => runtimePid(first.electronApp)).toBe(pid)
     await expect(shown(first.page, CARRIED)).toHaveCount(0)
-    await expect(shown(first.page, 'Implementing', { exact: true }).first()).toBeVisible()
+    await expect(implementing(first.page)).toBeVisible()
   } finally {
     if (paused !== undefined) process.kill(paused, 'SIGCONT')
     await quit(first.electronApp)
