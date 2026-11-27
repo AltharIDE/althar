@@ -1224,10 +1224,7 @@ describe('limits', () => {
       const revision = sql<{ revision: number }>`SELECT revision FROM tasks WHERE id = ${task.taskId}`
       const said = (yield* revision)[0]?.revision
       // The held turn looks again every second until the reset: the same reset isn't said again.
-      for (const _ of [1, 2, 3]) {
-        yield* TestClock.adjust('1 second')
-        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
-      }
+      yield* TestClock.adjust('3 seconds')
       assert.deepStrictEqual(yield* held, first)
       assert.strictEqual((yield* revision)[0]?.revision, said)
       yield* atReset(back)
