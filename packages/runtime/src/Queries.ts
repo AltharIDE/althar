@@ -2804,13 +2804,24 @@ export class Queries extends Context.Service<
             task.firstSession === null &&
             stillDrafting(task.createdAt, yield* nowFor(task.createdAt, draftingMs), draftingMs) &&
             (madeInOpenTurn === 1 || madeInTurn === 0)
+          // An aside settled, by its × or Done, while its lead was still at what it was asked: that turn was let go with it, and
+          // its agent stops once it ends (LeftBehind.ts). Only what the person asked of it since it settled is under way again,
+          // so the board never brings back, as running, one the person just cleared (#941).
+          const [sinceSettled] =
+            task.state === 'done' && task.shelf === 'scratch' && task.settledAt !== null
+              ? yield* sql<{ asked: number }>`
+                  SELECT EXISTS (SELECT 1 FROM user_inputs u WHERE u.thread_id = ${task.threadId} AND u.accepted_at > ${task.settledAt})
+                    OR EXISTS (SELECT 1 FROM turn_deliveries d WHERE d.thread_id = ${task.threadId}
+                      AND d.requested_at > ${task.settledAt}) AS asked`
+              : []
+          const letGo = sinceSettled?.asked === 0
           const ready = ((): TaskPhase => {
             if (task.state === 'abandoned') return 'settled'
             if (task.planState === 'proposed') return task.startsAt === null ? 'held' : 'planned'
             // A call waiting on the person, and work under way, come before anything else (ADR-034): work sent back isn't ready
             // again until its lead is done with the note, and a merged task whose lead works on it again is running.
             if (task.waiting > 0) return 'waiting'
-            if (busy || queued || resolving !== undefined || opening || asked) return 'running'
+            if (!letGo && (busy || queued || resolving !== undefined || opening || asked)) return 'running'
             // Drafted, its plan not yet proposed: nowhere on the board yet.
             if (drafting) return 'drafting'
             // A review has no run: drafted, it is the person's to post, as a change is to accept. Posted, and written to again, it

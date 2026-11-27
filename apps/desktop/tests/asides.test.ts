@@ -414,6 +414,27 @@ describe('an aside’s first words', () => {
     expect(result.current.cache.getQueryData(['thread', 'th-new'])).toBeDefined()
   })
 
+  it('clears one whose first words went from here though the board still reads it unsaid: gone at once, and for good', async () => {
+    const { client } = fakeClient({ startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-new' }) as never) })
+    const { result, rerender } = renderHook((props: { board: BoardSnapshot }) => useScreen(client, { ...props, lead: LEAD }), {
+      initialProps: { board: boardOf([]) },
+    })
+    act(() => result.current.asides.begin(null))
+    const id = result.current.asides.open.kind === 'new' ? result.current.asides.open.taskId : ''
+    await act(async () => {
+      await result.current.asides.say('Which file holds the retry?')
+    })
+    // The board's read from before its first words landed: unsaid, as it was made by +.
+    rerender({ board: boardOf([boardTask({ taskId: id, title: '', phase: 'running', unsaid: true })], 2) })
+    expect(result.current.pills.map((pill) => pill.id)).toEqual([id])
+    act(() => result.current.asides.clear([id]))
+    // Its words were said, so its × clears it: it goes, the runtime is told, and no later frame brings it back (#941).
+    expect(result.current.pills).toEqual([])
+    expect(client.markTaskDone).toHaveBeenCalledWith(id)
+    rerender({ board: boardOf([boardTask({ taskId: id, title: 'Which file holds the retry?', phase: 'running' })], 3) })
+    expect(result.current.pills).toEqual([])
+  })
+
   it('returns failed first words to the composer, removes their optimistic copy, and can send again', async () => {
     const { client } = fakeClient({
       startTask: vi.fn(async () => ({ id: 'n1', threadId: 'th-new' }) as never),

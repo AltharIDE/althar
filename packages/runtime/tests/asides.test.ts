@@ -7,7 +7,7 @@ import { MessageChannel } from 'node:worker_threads'
 import { Api, clientProtocol, emitterPort } from '@althar/contracts'
 import { makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
-import type { FakeAgentOptions } from '@althar/provider-adapters/testing'
+import { type FakeAgentOptions, holds } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Duration, Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -464,6 +464,33 @@ describe('an aside opened with +', () => {
         assert.isTrue((yield* asks()).every((row) => row.state === 'withdrawn'))
         const card = (yield* client.GetBoard({ projectId: project.id })).tasks.find((one) => one.taskId === aside.id)
         assert.strictEqual(card?.phase, 'settled')
+      }),
+    ),
+  )
+
+  it.live('clears one whose lead is mid-turn: settled on the board from its answer on, its lead’s last words landing after too', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const held = holds()
+        const { client, project } = yield* connectedWith({ holds: held })
+        const aside = yield* client.StartTask({
+          commandId: commandId(),
+          projectId: project.id,
+          title: 'Which file holds the retry?',
+          description: 'Which file holds the retry? [lead:slowly]',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+          chat: true,
+        })
+        yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.session?.turnRunning === true)
+        yield* client.MarkTaskDone({ commandId: commandId(), taskId: aside.id })
+        const card = () =>
+          Effect.map(client.GetBoard({ projectId: project.id }), (board) => board.tasks.find((one) => one.taskId === aside.id))
+        // The window's read after the answer says whether the × held (#941): settled, though its lead's turn hasn't ended.
+        assert.strictEqual((yield* card())?.phase, 'settled')
+        // Its turn ends by itself after, its lead's words landing once the person had it seen: it stays settled.
+        held.open('[lead:slowly]')
+        yield* until(client.GetThread({ threadId: aside.threadId }), (thread) => thread.items.some((item) => item.kind === 'agent_message'))
+        assert.strictEqual((yield* card())?.phase, 'settled')
       }),
     ),
   )

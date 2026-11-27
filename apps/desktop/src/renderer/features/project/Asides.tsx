@@ -405,11 +405,13 @@ export function useAsides({
 
   /**
    * Clears asides, by their ×s or "N older": they leave the pills at once, and the pane goes back to the coordinator where one
-   * was open. A new one, nothing said in it, is only closed: it waits, ready, for the next +.
+   * was open. A new one, nothing said in it, is only closed: it waits, ready, for the next +. One whose first words went from
+   * here is said, though a board read from before them still says it is unsaid: it is cleared (#941).
    */
   const clear = (taskIds: ReadonlyArray<string>) => {
     if (open.kind !== 'coordinator' && taskIds.includes(open.taskId)) setOpened(COORDINATOR)
-    moves.clear(scratch.filter((one) => taskIds.includes(one.taskId) && one.unsaid !== true))
+    const saidHere = (taskId: string) => taskId === sent || taskId === said?.taskId
+    moves.clear(scratch.filter((one) => taskIds.includes(one.taskId) && (one.unsaid !== true || saidHere(one.taskId))))
   }
 
   /** Make it a task: it flies to the board at once, as work, and the pane goes back to the coordinator. */
