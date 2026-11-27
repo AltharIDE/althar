@@ -1196,6 +1196,46 @@ describe('limits', () => {
     }).pipe(Effect.provide(withAgents({ codex: { outOfUsage: {} } }))),
   )
 
+  it.effect('keep a turn held for a reset, say so on its card once, and deliver it once the account is back', () => {
+    const back = later()
+    return Effect.gen(function* () {
+      const limits = yield* Limits
+      const sessions = yield* Sessions
+      const projects = yield* Projects
+      const sql = yield* SqlClient.SqlClient
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Retry',
+      })
+      // Waiting for the reset rather than moving to another agent.
+      yield* waits(project.projectId)
+      yield* sessions.start({ threadId: task.threadId, agentId: 'codex' })
+      const say = (body: string) =>
+        Effect.gen(function* () {
+          yield* sessions.send({ envelope: yield* Runtime.envelope('thread.send', {}), threadId: task.threadId, body })
+        })
+      yield* say('hello')
+      yield* until(limits.out('codex'), Option.isSome)
+      yield* say('again')
+      const held = Effect.map(sessions.running(task.threadId), (live) => Option.getOrUndefined(live)?.usageOut)
+      const first = yield* until(held, (out) => out !== undefined)
+      const revision = sql<{ revision: number }>`SELECT revision FROM tasks WHERE id = ${task.taskId}`
+      const said = (yield* revision)[0]?.revision
+      // The held turn looks again every second until the reset: the same reset isn't said again.
+      for (const _ of [1, 2, 3]) {
+        yield* TestClock.adjust('1 second')
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 50)))
+      }
+      assert.deepStrictEqual(yield* held, first)
+      assert.strictEqual((yield* revision)[0]?.revision, said)
+      yield* atReset(back)
+      yield* until(held, (out) => out === undefined)
+      yield* until(replies(task.threadId), (rows) => rows.some((row) => row.text.includes('again')))
+    }).pipe(Effect.provide(withAgents({ codex: { outOfUsage: { until: back } } })), onTestClock)
+  })
+
   it('say when an agent is back, and what its work does meanwhile', () => {
     const now = Date.parse('2026-10-03T12:00:00')
     const later = new Date('2026-10-03T15:40:00')

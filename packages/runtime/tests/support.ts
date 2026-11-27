@@ -307,6 +307,10 @@ export const fakeConnectors = (
     /** Linear's fake, or one for each workspace, by the token that signs in to it. */
     readonly linear?: FakeService | Readonly<Record<string, FakeService>>
     readonly trello?: FakeService
+    /** The other code hosts, each there only where a test gives its fake. */
+    readonly gitlab?: FakeService
+    readonly bitbucket_cloud?: FakeService
+    readonly bitbucket_dc?: FakeService
   },
   more: {
     readonly fetch?: Fetch
@@ -330,6 +334,10 @@ export const fakeConnectors = (
           make: () => (services.trello === undefined ? {} : { tracker: services.trello }),
           access: services.trello?.access ?? null,
         },
+        ...(['gitlab', 'bitbucket_cloud', 'bitbucket_dc'] as const).flatMap((product) => {
+          const service = services[product]
+          return service === undefined ? [] : [{ ...products[product], make: () => ({ host: service }), access: service.access }]
+        }),
       ],
       fetch: more.fetch ?? (() => Promise.reject(new Error('No network in tests'))),
       clientIds: more.clientIds ?? {},

@@ -1,4 +1,4 @@
-import type { ActorId, ProjectId } from '@althar/domain'
+import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Fiber, Layer, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -425,6 +425,23 @@ describe('usage data', () => {
           { ask: 'permission', by: 'coordinator' },
         ],
       )
+      // A permission the system answered is the rules’ answer.
+      const [session] = yield* sql<{ id: string }>`SELECT id FROM provider_sessions LIMIT 1`
+      const at = yield* timestamp
+      const request = yield* newId(Ids.permissionRequest)
+      yield* sql`INSERT INTO permission_requests ${sql.insert({ id: request, projectId: project.projectId, providerSessionId: session?.id ?? '', toolCallId: 'call', toolKind: 'execute', title: 'Run it', actionDigest: 'digest', state: 'decided', receivedAt: at })}`
+      const asked = yield* newId(Ids.attentionRequest)
+      yield* sql`INSERT INTO attention_requests ${sql.insert({ id: asked, projectId: project.projectId, permissionRequestId: request, kind: 'permission', state: 'answered', createdAt: at, answeredAt: at })}`
+      yield* fact({
+        projectId: project.projectId as ProjectId,
+        aggregateType: 'attention_request',
+        aggregateId: asked,
+        revision: 2,
+        type: 'attention_request.answered',
+        actorId: instance.systemId,
+      })
+      yield* awaiting(events, (seen) => named(seen, 'ask_answered').length >= 3)
+      assert.deepInclude(named(events, 'ask_answered').at(-1)?.properties, { ask: 'permission', by: 'rules' })
       yield* stop
     }).pipe(Effect.provide(withUsage())),
   )

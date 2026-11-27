@@ -334,4 +334,85 @@ describe('the lead and coordinator’s integrations over MCP', () => {
       assert.lengthOf(h.sent, 0)
     }).pipe(Effect.provide(h.layer), Effect.ensuring(Effect.sync(() => removeTreeSync(outside))))
   })
+
+  it.live('refuses a Linear resource, relation or connection it can’t name, before asking the service', () => {
+    const h = harness()
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const message = yield* turn('Update the plan')
+      assert.include(yield* callTool(access, 'read_linear_resource', { entity: 'document' }), 'Name the resource ID')
+      for (const data of [undefined, {}])
+        assert.include(yield* callTool(access, 'save_linear_resource', { entity: 'document', data, message }), 'Give data')
+      for (const asked of [{}, { related: 'MER-2' }, { type: 'blocks' }])
+        assert.include(yield* callTool(access, 'change_issue_relation', { issue: 'MER-1', message, ...asked }), 'Give related and type')
+      assert.include(yield* callTool(access, 'tracker_api', { connection: 'nowhere', path: '/x' }), 'Name one connected tracker')
+      // GitHub and Linear are both here: one of the two has to be named.
+      assert.include(yield* callTool(access, 'tracker_api', { path: '/x' }), 'Name one connected tracker')
+      assert.lengthOf(h.sent, 0)
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('lists resources from a cursor with Linear’s filter, creates one without an ID, and removes a relation by its ID', () => {
+    const h = harness((call) =>
+      String(call.body['query']).includes('mutation')
+        ? { data: { result: { success: true, id: 'saved' } } }
+        : { data: { viewer: { id: 'me' }, result: { nodes: [] }, issue: { result: { nodes: [] } } } },
+    )
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      yield* callTool(access, 'list_linear_resource', { entity: 'project', cursor: 'next', filter: { name: { eq: 'Uploads' } }, limit: 7 })
+      assert.deepStrictEqual(h.sent.at(-1)?.body['variables'], { first: 7, after: 'next', filter: { name: { eq: 'Uploads' } } })
+      yield* callTool(access, 'read_issue_relations', { issue: 'MER-1', direction: 'incoming', cursor: 'on' })
+      assert.include(String(h.sent.at(-1)?.body['query']), 'inverseRelations')
+      const message = yield* turn('Create the document and unlink MER-1')
+      assert.include(yield* callTool(access, 'save_linear_resource', { entity: 'document', data: { title: 'Plan' }, message }), 'success')
+      assert.include(yield* callTool(access, 'change_issue_relation', { issue: 'MER-1', remove: 'relation-1', message }), 'success')
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('keeps GitHub issues to what GitHub does: no Linear relations, no comment of another issue, attachments in comments', () => {
+    const h = harness((call) =>
+      call.url.includes('/issues/comments/')
+        ? { id: 42, issue_url: 'https://api.github.com/repos/meridian/api/issues/99' }
+        : call.url.includes('/comments')
+          ? [{ id: 1, body: 'A screenshot', created_at: '2026-10-01T09:00:00Z', updated_at: '2026-10-01T09:00:00Z' }]
+          : { id: 'me' },
+    )
+    const issue = h.github.addIssue({ ref: 'meridian/api#12', title: 'Retry once' })
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const message = yield* turn('Tidy that GitHub issue')
+      assert.include(yield* callTool(access, 'read_issue_relations', { issue: issue.url }), 'uses Linear')
+      assert.include(yield* callTool(access, 'change_issue_relation', { issue: issue.url, remove: 'relation-1', message }), 'uses Linear')
+      assert.include(
+        yield* callTool(access, 'edit_issue_comment', { issue: issue.url, comment: '42', body: 'Corrected', message }),
+        'another issue',
+      )
+      const attachments = yield* callTool(access, 'read_issue_attachments', { issue: issue.url })
+      assert.include(attachments, '"source":"comments"')
+      assert.include(attachments, 'A screenshot')
+      assert.isFalse(h.sent.some((one) => one.method !== 'GET'))
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('refuses a Linear comment of another issue, and an attachment that isn’t a file of at most 5 MiB', () => {
+    const h = harness(() => ({ data: { comment: { id: 'c', issue: { id: 'another' }, parent: null } } }))
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const { folder } = yield* agentFolderOf(access.threadId)
+      assert.isNotNull(folder)
+      if (folder === null) return
+      mkdirSync(join(folder, 'reports'), { recursive: true })
+      writeFileSync(join(folder, 'large.bin'), new Uint8Array(5 * 1024 * 1024 + 1))
+      const message = yield* turn('Attach the report and correct the comment')
+      assert.include(
+        yield* callTool(access, 'edit_issue_comment', { issue: 'MER-1', comment: 'c', body: 'Corrected', message }),
+        'another issue',
+      )
+      for (const path of ['reports', 'large.bin'])
+        assert.include(yield* callTool(access, 'upload_issue_attachment', { issue: 'MER-1', path, message }), 'at most 5 MiB')
+      assert.include(yield* callTool(access, 'upload_issue_attachment', { issue: 'MER-1', path: 'absent.txt', message }), 'ENOENT')
+      assert.isFalse(h.sent.some((one) => String(one.body['query']).includes('mutation')))
+    }).pipe(Effect.provide(h.layer))
+  })
 })
