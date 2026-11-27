@@ -29,7 +29,7 @@ import * as Runtime from '../src/Runtime'
 import { RULES } from '../src/rules'
 import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
-import { atReset, callTool, fakeAgents, items, later, onTestClock, repository, runtime, until, withWork } from './support'
+import { atReset, callTool, fakeAgents, items, later, onTestClock, repository, runtime, until, weeksAway, withWork } from './support'
 import type { ToolAccess } from '../src/ToolServer'
 
 /*
@@ -200,7 +200,7 @@ const lead = (agentId: string, model: string | null = null): PlanStep => ({ key:
 
 describe('an agent out of usage', () => {
   it.live('hands a lead’s step to the next free agent, on the model it last ran in the project, and says so', () => {
-    const back = Date.now() + HOUR
+    const back = weeksAway()
     return Effect.gen(function* () {
       const sessions = yield* Sessions
       const projects = yield* Projects
@@ -532,7 +532,7 @@ describe('an agent out of usage', () => {
   }
 
   it.live('starts a planned reviewer that is out on the next free agent instead, other than the lead’s', () => {
-    const back = Date.now() + HOUR
+    const back = weeksAway()
     return Effect.gen(function* () {
       const lines = yield* reviewerOut
       assert.include(
@@ -544,7 +544,7 @@ describe('an agent out of usage', () => {
   })
 
   it.live('gives a review to the lead’s own agent only when nothing else is free, and says so', () => {
-    const back = Date.now() + HOUR
+    const back = weeksAway()
     return Effect.gen(function* () {
       const lines = yield* reviewerOut
       // Large, not Small, which is the lead itself: a review by the lead checks nothing.
@@ -638,7 +638,7 @@ describe('an agent out of usage', () => {
   })
 
   it.live('moves the coordinator on, with what the person said waiting for the agent that takes over', () => {
-    const back = Date.now() + HOUR
+    const back = weeksAway()
     return Effect.gen(function* () {
       // Make the replacement model known before a takeover can be selected.
       yield* until((yield* Models).catalog, (catalog) => catalog.every((agent) => !agent.probing))

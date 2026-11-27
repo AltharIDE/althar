@@ -533,6 +533,13 @@ export const task = (title = 'Retry checkout') =>
  */
 export const later = () => Date.now() + 2 * 60_000
 
+/**
+ * A reset two weeks off, for a test on the real clock that reads when the reset is in what the thread says
+ * (`whenWords`): that far off it is said as its date whatever the time is now, so a notice said before midnight
+ * reads the same to an assertion made after it (#1246). One nearer gains a weekday as the day turns.
+ */
+export const weeksAway = () => Date.now() + 14 * 24 * 60 * 60_000
+
 /** The test's clock moved on to a reset as an agent's error gives it, to the second, and no further: nothing due after it comes yet. */
 export const atReset = (at: number) => TestClock.setTime(Math.ceil(at / 1000) * 1000)
 
