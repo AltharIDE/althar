@@ -5,7 +5,8 @@ import { Readable, Writable } from 'node:stream'
 import { fakeAgentMain } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import type { ProjectId } from '@althar/domain'
-import { Clock, Duration, Effect, Layer } from 'effect'
+import { AgentStartFailed } from '@althar/provider-adapters'
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -161,9 +162,20 @@ describe('pressure and the real admission queue', () => {
     })
     const workerId = 'wrk_' + '5'.repeat(32)
     const workerPath = repository()
-    // The worker runs one task at a time: it holds a task's workspace from the session it opens for it until that session ends.
+    // The worker runs one task at a time: it holds a task's workspace from the session it opens for it until that session ends,
+    // and refuses another while it readies one. Readying can be held (`readying`), as a slow worker's is: until it is done the
+    // worker says it is free, as the real one does until it is asked.
     const opened: Array<string> = []
     let holds: string | null = null
+    let preparing = false
+    let readying: Deferred.Deferred<void> | undefined
+    // A lead's start can be held just after it is let start on the worker, before it asks the worker for anything
+    // (`claiming`): the moment two leads let start at once would both find it free.
+    let claiming: { readonly taskId: string; readonly reached: Deferred.Deferred<void>; readonly go: Deferred.Deferred<void> } | undefined
+    // A finished lead's release can be held just before its session stops (`releasing`), as a race test does.
+    let releasing:
+      | { readonly threadId: string; readonly reached: Deferred.Deferred<void>; readonly go: Deferred.Deferred<void> }
+      | undefined
     const workers: NonNullable<RuntimeOptions['workers']> = {
       // Checked already: its sandbox starts, it has git, and the lead's agent started there once.
       list: () => [
@@ -192,6 +204,12 @@ describe('pressure and the real admission queue', () => {
       ],
       open: (request) =>
         Effect.gen(function* () {
+          if (preparing || (holds !== null && holds !== request.workspaceId))
+            return yield* new AgentStartFailed({ command: 'codex', reason: 'This worker is preparing another task.' })
+          preparing = true
+          const held = readying
+          if (held !== undefined) yield* Deferred.await(held).pipe(Effect.ensuring(Effect.sync(() => void (preparing = false))))
+          preparing = false
           opened.push(request.workspaceId)
           holds = request.workspaceId
           const transport = yield* fakeWorker(workerPath, () => {
@@ -274,8 +292,9 @@ describe('pressure and the real admission queue', () => {
         // never started into it.
         yield* say(remote.threadId, 'One more thing. [lead:finish]')
         yield* until(busy.waitsForWorker, (now) => now.get(remote.taskId) === workerId)
-        // The window starts the lead as it sends: no session yet, and the worker isn't asked.
-        assert.strictEqual(yield* (yield* Sessions).start({ threadId: remote.threadId, agentId: 'codex' }), '')
+        // The window starts the lead as it sends, with a model the person picked: no session yet, and the worker isn't asked.
+        const sessions = yield* Sessions
+        assert.strictEqual(yield* sessions.start({ threadId: remote.threadId, agentId: 'codex', model: 'large', effort: 'high' }), '')
         assert.strictEqual(opened.length, 2, 'the worker was never asked for a second session while it runs one')
         const told = Effect.map(
           sql<{ n: number }>`SELECT count(*) AS n FROM user_inputs WHERE thread_id = ${remote.threadId} AND state = 'queued'`,
@@ -291,11 +310,113 @@ describe('pressure and the real admission queue', () => {
         assert.strictEqual(opened[2], opened[0], 'the first task’s workspace, back on the worker')
         yield* until(told, (n) => n === 0)
         yield* until(busy.waitsForWorker, (now) => !now.has(remote.taskId))
+        // It starts with the lead the person picked as it waited, not the one before.
+        const lastLead = (threadId: string) =>
+          Effect.map(
+            sql<{ model: string | null; effort: string | null }>`
+              SELECT model, effort FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`,
+            ([row]) => row,
+          )
+        assert.deepStrictEqual(yield* lastLead(remote.threadId), { model: 'large', effort: 'high' })
+        const live = (threadId: string) =>
+          until(sessions.running(threadId), (one) => Option.isSome(one) && !one.value.turnRunning).pipe(
+            Effect.map((one) => Option.getOrThrow(one).sessionId),
+          )
+
+        // Let go while something is said to it: held just before its session stops, the first's lead is told something.
+        // What was said reaches the lead it starts again, once.
+        const reached = yield* Deferred.make<void>()
+        const go = yield* Deferred.make<void>()
+        releasing = { threadId: remote.threadId, reached, go }
+        const letting = yield* Effect.forkChild(sessions.retireIdle(remote.threadId, yield* live(remote.threadId)))
+        yield* Deferred.await(reached)
+        const said = 'Said as it goes. [lead:finish]'
+        yield* say(remote.threadId, said)
+        yield* Deferred.succeed(go, undefined)
+        assert.isTrue(yield* Fiber.join(letting), 'past its last look, it goes')
+        releasing = undefined
+        const deliveries = Effect.map(
+          sql<{ n: number }>`
+            SELECT count(*) AS n FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
+            JOIN user_inputs u ON u.id = di.user_input_id
+            WHERE u.thread_id = ${remote.threadId} AND u.body = ${said} AND d.delivered_at IS NOT NULL`,
+          ([row]) => row?.n ?? 0,
+        )
+        yield* until(deliveries, (n) => n === 1)
+        yield* until(told, (n) => n === 0)
+        assert.strictEqual(opened.length, 4, 'it started again on its worker')
+        yield* live(remote.threadId)
+        assert.strictEqual(yield* deliveries, 1, 'once, never to the session let go as well')
+
+        // Two finished tasks' leads start at once on the worker as it frees: one is let start there, and the other waits for
+        // it in Up next rather than being sent to it too, both before either has asked it for anything, or while it readies
+        // the first.
+        assert.isTrue(yield* sessions.retireIdle(remote.threadId, yield* live(remote.threadId)))
+        yield* until(
+          Effect.sync(() => holds),
+          (now) => now === null,
+        )
+        const claimedNow = { taskId: remote.taskId, reached: yield* Deferred.make<void>(), go: yield* Deferred.make<void>() }
+        claiming = claimedNow
+        const starting = yield* Effect.forkChild(sessions.start({ threadId: remote.threadId, agentId: 'codex' }))
+        yield* Deferred.await(claimedNow.reached)
+        claiming = undefined
+        assert.deepStrictEqual(
+          yield* sessions.start({ threadId: next.threadId, agentId: 'codex' }).pipe(Effect.timeoutOption(Duration.seconds(10))),
+          Option.some(''),
+          'the second waits',
+        )
+        const ready = yield* Deferred.make<void>()
+        readying = ready
+        yield* Deferred.succeed(claimedNow.go, undefined)
+        yield* until(
+          Effect.sync(() => preparing),
+          (now) => now,
+        )
+        assert.deepStrictEqual(
+          yield* sessions.start({ threadId: next.threadId, agentId: 'codex' }).pipe(Effect.timeoutOption(Duration.seconds(10))),
+          Option.some(''),
+          'and waits as it readies',
+        )
+        yield* until(busy.waitsForWorker, (now) => now.get(next.taskId) === workerId)
+        readying = undefined
+        yield* Deferred.succeed(ready, undefined)
+        assert.notStrictEqual(yield* Fiber.join(starting), '')
+        assert.strictEqual(opened.length, 5)
+        assert.strictEqual(opened[4], opened[0], 'the first’s lead has the worker')
+        // The first's finished lead is let go for the one that waits, which starts there then.
+        yield* until(
+          Effect.sync(() => opened.length),
+          (n) => n === 6,
+        )
+        assert.strictEqual(opened[5], opened[1], 'the second’s lead, on the worker once it is free')
+        yield* until(busy.waitsForWorker, (now) => !now.has(next.taskId))
       }).pipe(
         Effect.provide(
           Queries.layer.pipe(
             Layer.provideMerge(
-              runtime(':memory:', {}, { busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: { read } }, workers }),
+              runtime(
+                ':memory:',
+                {},
+                {
+                  busy: {
+                    machine: { cores: 8, memory: 16 * 2 ** 30 },
+                    quick: 0,
+                    pressure: { read },
+                    claimed: (taskId) =>
+                      claiming?.taskId === taskId
+                        ? Effect.andThen(Deferred.succeed(claiming.reached, undefined), Deferred.await(claiming.go))
+                        : Effect.void,
+                  },
+                  workers,
+                  idle: {
+                    beforeCoordinatorStop: (threadId) =>
+                      releasing?.threadId === threadId
+                        ? Effect.andThen(Deferred.succeed(releasing.reached, undefined), Deferred.await(releasing.go))
+                        : Effect.void,
+                  },
+                },
+              ),
             ),
           ),
         ),

@@ -432,8 +432,15 @@ export class Busy extends Context.Service<
         ),
       )
       /**
-       * Whether a worker runs another task than this one: one of its agents is at work there, or the worker holds its
-       * workspace, or says it is busy with none, while nothing of this task is at work there.
+       * The task whose lead's session is starting on each of the home's workers, from the moment it was let start there
+       * (`gateStarts`) until its start ends: a worker says it is busy only once it is asked to ready the task, so two leads
+       * let start at once must not both find it free.
+       */
+      const claims = new Map<string, string>()
+      /**
+       * Whether a worker runs another task than this one: one of its agents is at work there, a lead of another is starting
+       * there, or the worker holds its workspace, or says it is busy with none, while nothing of this task is at work or
+       * starting there.
        */
       const workerTaken = (
         workerId: string,
@@ -442,11 +449,13 @@ export class Busy extends Context.Service<
         placed: ReadonlyMap<string, string>,
         held: ReadonlyMap<string, string | null>,
       ) => {
+        const claimed = claims.get(workerId)
+        if (claimed !== undefined && claimed !== taskId) return true
         const there = [...at].map(agentOf).filter((one) => workerOf(one, placed) === workerId)
         if (there.some((one) => one.taskId !== taskId)) return true
         if (!held.has(workerId)) return false
         const holds = held.get(workerId)
-        return holds === null ? !there.some((one) => one.taskId === taskId) : holds !== taskId
+        return holds === null ? claimed !== taskId && !there.some((one) => one.taskId === taskId) : holds !== taskId
       }
       /** The tasks automations' runs started that are under way; none where they can't be read, so nothing waits for that. */
       const automated = provide(automatedTasks).pipe(
@@ -1348,19 +1357,37 @@ export class Busy extends Context.Service<
       /*
        * A task's lead whose session starts while the home's worker its plan placed it on runs another task, as one let go
        * when its task finished, started again by what is said to it: it waits for that worker in Up next, kept on its thread
-       * (`waits_for_place`), and starts there once the worker is free.
+       * (`waits_for_place`), and starts there once the worker is free. Let start, it claims the worker until its start ends,
+       * one lead at a time, so another lead starting meanwhile waits for it rather than both being sent there.
        */
+      const claiming = yield* Semaphore.make(1)
       yield* sessions.gateStarts(({ taskId, threadId }) =>
-        Effect.gen(function* () {
-          const work = yield* atWork
-          const placed = yield* placedWith(work, [{ taskId }])
-          const worker = workerOf({ taskId }, placed)
-          if (worker === undefined || !workerTaken(worker, taskId, work.at, placed, yield* occupied)) return true
-          yield* sql`UPDATE threads SET waits_for_place = coalesce(waits_for_place, ${yield* timestamp}) WHERE id = ${threadId}`
-          yield* Effect.ignore(provide(touchTask(taskId)))
-          yield* wake
-          return false
-        }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not ask whether a lead’s worker is free', cause), true))),
+        claiming
+          .withPermit(
+            Effect.gen(function* () {
+              const work = yield* atWork
+              const placed = yield* placedWith(work, [{ taskId }])
+              const worker = workerOf({ taskId }, placed)
+              if (worker === undefined) return Effect.void
+              if (!workerTaken(worker, taskId, work.at, placed, yield* occupied)) {
+                claims.set(worker, taskId)
+                return Effect.suspend(() => {
+                  if (claims.get(worker) === taskId) claims.delete(worker)
+                  return wake
+                })
+              }
+              yield* sql`UPDATE threads SET waits_for_place = coalesce(waits_for_place, ${yield* timestamp}) WHERE id = ${threadId}`
+              yield* Effect.ignore(provide(touchTask(taskId)))
+              yield* wake
+              return null
+            }),
+          )
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.as(Effect.logWarning('Could not ask whether a lead’s worker is free', cause), Effect.void as Effect.Effect<void>),
+            ),
+            Effect.tap((let_) => (let_ === null || options.claimed === undefined ? Effect.void : options.claimed(taskId))),
+          ),
       )
 
       const set = (count: number | null) =>
