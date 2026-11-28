@@ -181,26 +181,12 @@ export function MergeButton({
       </span>
     )
   }
-  if (standing !== null && strip) {
-    const said = (
-      <NextStep
-        busy
-        doing={standing === 'merging' ? t.merging : standing === 'queued' ? t.queued : standing === 'waiting' ? t.waiting : t.merged}
-        onPress={() => {}}
-      >
+  if (standing !== null && strip)
+    return (
+      <NextStep busy doing={standing === 'merging' ? t.merging : standing === 'queued' ? t.queued : t.merged} onPress={() => {}}>
         {children}
       </NextStep>
     )
-    if (onLeave === undefined || (standing !== 'waiting' && standing !== 'queued')) return said
-    return (
-      <>
-        <NextStep onPress={onLeave} disabled={button.disabled}>
-          {t.leave}
-        </NextStep>
-        {said}
-      </>
-    )
-  }
   if (queued)
     return onBypassQueue === undefined
       ? null
