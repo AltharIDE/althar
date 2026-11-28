@@ -172,6 +172,9 @@ describe('pressure and the real admission queue', () => {
     // A lead's start can be held just after it is let start on the worker, before it asks the worker for anything
     // (`claiming`): the moment two leads let start at once would both find it free.
     let claiming: { readonly taskId: string; readonly reached: Deferred.Deferred<void>; readonly go: Deferred.Deferred<void> } | undefined
+    // A lead's start the busy worker turned away can be held there too, under its thread's lock, before it keeps what it was
+    // asked for (`refusing`).
+    let refusing: { readonly taskId: string; readonly reached: Deferred.Deferred<void>; readonly go: Deferred.Deferred<void> } | undefined
     // A finished lead's release can be held just before its session stops (`releasing`), as a race test does.
     let releasing:
       | { readonly threadId: string; readonly reached: Deferred.Deferred<void>; readonly go: Deferred.Deferred<void> }
@@ -293,6 +296,7 @@ describe('pressure and the real admission queue', () => {
         yield* say(remote.threadId, 'One more thing. [lead:finish]')
         yield* until(busy.waitsForWorker, (now) => now.get(remote.taskId) === workerId)
         // The window starts the lead as it sends, with a model the person picked: no session yet, and the worker isn't asked.
+        // (The pick made after it, below, is the one that starts.)
         const sessions = yield* Sessions
         assert.strictEqual(yield* sessions.start({ threadId: remote.threadId, agentId: 'codex', model: 'large', effort: 'high' }), '')
         assert.strictEqual(opened.length, 2, 'the worker was never asked for a second session while it runs one')
@@ -301,8 +305,26 @@ describe('pressure and the real admission queue', () => {
           ([row]) => row?.n ?? 0,
         )
         assert.strictEqual(yield* told, 1, 'what was said waits')
+        // The person picks again while a start from what was kept is on its way: it read the first pick, and waits for the
+        // thread while the window's start, turned away by the busy worker, keeps the new one. The worker frees before it
+        // goes on, and the new pick is what starts.
+        const turnedAway = { taskId: remote.taskId, reached: yield* Deferred.make<void>(), go: yield* Deferred.make<void>() }
+        refusing = turnedAway
+        const picking = yield* Effect.forkChild(
+          sessions.start({ threadId: remote.threadId, agentId: 'codex', model: 'small', effort: 'high' }),
+        )
+        yield* Deferred.await(turnedAway.reached)
+        refusing = undefined
+        const retrying = yield* Effect.forkChild(Effect.exit(sessions.startLast(remote.threadId)))
+        yield* Effect.sleep(Duration.millis(300))
         // The next finishes and lets the worker go: the first's lead starts there again, and what was said reaches it.
         yield* say(next.threadId, '[lead:finish]')
+        yield* until(
+          Effect.sync(() => holds),
+          (now) => now === null,
+        )
+        yield* Deferred.succeed(turnedAway.go, undefined)
+        assert.strictEqual(yield* Fiber.join(picking), '', 'the new pick waited for the worker')
         yield* until(
           Effect.sync(() => opened.length),
           (n) => n === 3,
@@ -317,7 +339,9 @@ describe('pressure and the real admission queue', () => {
               SELECT model, effort FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY started_at DESC, rowid DESC LIMIT 1`,
             ([row]) => row,
           )
-        assert.deepStrictEqual(yield* lastLead(remote.threadId), { model: 'large', effort: 'high' })
+        yield* Fiber.join(retrying)
+        assert.deepStrictEqual(yield* lastLead(remote.threadId), { model: 'small', effort: 'high' }, 'the pick made last')
+        assert.isEmpty(yield* sql`SELECT 1 FROM settings WHERE key LIKE 'lead.waits:%'`, 'taken up, nothing is kept')
         const live = (threadId: string) =>
           until(sessions.running(threadId), (one) => Option.isSome(one) && !one.value.turnRunning).pipe(
             Effect.map((one) => Option.getOrThrow(one).sessionId),
@@ -403,10 +427,12 @@ describe('pressure and the real admission queue', () => {
                     machine: { cores: 8, memory: 16 * 2 ** 30 },
                     quick: 0,
                     pressure: { read },
-                    claimed: (taskId) =>
-                      claiming?.taskId === taskId
-                        ? Effect.andThen(Deferred.succeed(claiming.reached, undefined), Deferred.await(claiming.go))
-                        : Effect.void,
+                    gated: (taskId, admitted) => {
+                      const hold = admitted ? claiming : refusing
+                      return hold?.taskId === taskId
+                        ? Effect.andThen(Deferred.succeed(hold.reached, undefined), Deferred.await(hold.go))
+                        : Effect.void
+                    },
                   },
                   workers,
                   idle: {

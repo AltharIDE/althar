@@ -1386,7 +1386,7 @@ export class Busy extends Context.Service<
             Effect.catchCause((cause) =>
               Effect.as(Effect.logWarning('Could not ask whether a lead’s worker is free', cause), Effect.void as Effect.Effect<void>),
             ),
-            Effect.tap((let_) => (let_ === null || options.claimed === undefined ? Effect.void : options.claimed(taskId))),
+            Effect.tap((let_) => (options.gated === undefined ? Effect.void : options.gated(taskId, let_ !== null))),
           ),
       )
 
