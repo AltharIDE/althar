@@ -313,7 +313,8 @@ export interface AvailableAgentWorker {
   /** It offers its agents for any project the home grants it. */
   readonly anyProject?: boolean
   readonly capabilities: ReadonlyArray<
-    Pick<AgentWorkerCapability, 'projectId' | 'providerId'> & Partial<Pick<AgentWorkerCapability, 'workspaceSets'>>
+    Pick<AgentWorkerCapability, 'projectId' | 'providerId'> &
+      Partial<Pick<AgentWorkerCapability, 'workspaceSets' | 'helperAgents' | 'helperSkillFiles' | 'managedCommands'>>
   >
   readonly busy: boolean
 }

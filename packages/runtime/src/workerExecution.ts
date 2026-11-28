@@ -45,6 +45,8 @@ export interface WorkerExecution {
    * worker's copy of the history lacked (`thin`) or the history too. None where it sent no checkout.
    */
   readonly sent?: WorkerSent
+  /** It joined the task's folder open on the worker already, as beside a command run there: no setup ran for it. */
+  readonly joined?: boolean
 }
 
 export interface WorkerSent {
@@ -58,6 +60,31 @@ export interface AssignedCommand extends WorkerManagedCommand {
   readonly workerId: string
   readonly projectId: string
   readonly worktree: string
+  /**
+   * How the task's folder opens on the worker where nothing of the task holds it there now, as its lead's start would open
+   * it: a command runs whether or not its lead does.
+   */
+  readonly opening?: Effect.Effect<WorkerOpening, AgentStartFailed>
+}
+
+/** What a task's folder on a worker opens with: the folder, its repositories and setup, and the agent it is opened for. */
+export interface WorkerOpening {
+  readonly workspaceId: string
+  /** The task's own folder, the first repository's where it has several. */
+  readonly worktree: string
+  readonly providerId: string
+  readonly toolPort: number
+  readonly setup?: WorkerSetup
+  readonly repositories?: ReadonlyArray<AssignedRepository>
+  /** Keeps what opening it found, as a lead's start keeps it: its setup's outcome. */
+  readonly record?: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup' | 'sent'>) => Effect.Effect<void>
+}
+
+/** What holds a task's folder on a worker now: its leads and helpers, and the commands run there, each counted. */
+export interface WorkerHeld {
+  readonly workspaceId: string
+  readonly agents: number
+  readonly commands: number
 }
 
 export interface AssignedRepository {
@@ -143,7 +170,16 @@ export interface WorkerExecutionPlatform {
   readonly admin?: WorkerAdmin
   /** Whether it adds workers itself now: it listens as its own authority, or doesn't listen yet. */
   readonly adds?: () => boolean
-  readonly startCommand?: (input: AssignedCommand) => Effect.Effect<WorkerManagedProcess, AgentStartFailed, Scope.Scope>
+  readonly startCommand?: (input: AssignedCommand) => Effect.Effect<WorkerManagedProcess, AgentStartFailed | WorkerTaken, Scope.Scope>
+  /**
+   * What holds the task folder a worker has open for this home now, where it has one: none where nothing of a task holds
+   * it there, when the home's copy is all of its work (`behind` says where its last changes didn't come home).
+   */
+  readonly held?: (workerId: string) => WorkerHeld | undefined
+  /** Whether the task folder of a worktree is open on its worker now: where it isn't, the home's copy is its work. */
+  readonly holds?: (input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'>) => boolean
+  /** Where a worker's folder closed before its last changes came home: the home's copy is behind it. */
+  readonly behind?: (worktree: string) => string | undefined
   readonly readFile?: (
     input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & { readonly path: string },
   ) => Effect.Effect<WorkerFile, AgentRequestFailed>
