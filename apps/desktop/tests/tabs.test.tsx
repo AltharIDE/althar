@@ -671,7 +671,7 @@ describe('how hard the Mac works, in the bar', () => {
     })
     await userEvent.click(await meter())
     const load = within(await screen.findByRole('dialog', { name: 'studio’s load' }))
-    expect(await load.findByText('1 of them on a worker')).toBeTruthy()
+    expect(await load.findByText('1 more on a worker')).toBeTruthy()
     expect(load.getByRole('heading', { name: 'Running on studio' })).toBeTruthy()
     await userEvent.click(load.getByRole('button', { name: /^Linux worker 222222/ }))
     await waitFor(() => expect(where()).toBe('/settings/computers'))
