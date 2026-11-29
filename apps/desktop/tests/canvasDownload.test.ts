@@ -7,7 +7,9 @@ import { readBoards } from '@althar/contracts'
 import { removeTree } from '@althar/testing'
 import { describe, expect, it } from 'vitest'
 
+import { groundDownloadOf } from '../src/main/canvases/boards'
 import { boardOutputs, boardPrint, reserveFolder, safeName, safeStoredPath } from '../src/main/canvases/downloadFiles'
+import { BOARD_SCALES, boardFileName, boardFormats, drawsAt, pixelsOf, sized } from '../src/overlay/boardDownload'
 
 const target = { canvasId: `cnv_${'ab'.repeat(16)}`, version: 3 }
 
@@ -90,5 +92,48 @@ describe('downloading boards', () => {
     expect(html).toContain('<img ')
     expect(boardPrint(target, read.boards, 1)?.match(/<section /g)).toHaveLength(1)
     expect(boardPrint(target, read.boards, 3)).toBeNull()
+  })
+})
+
+describe('downloading one board', () => {
+  it('offers PNG, JPG and PDF, and an SVG board as its own file too', () => {
+    expect(boardFormats('directions/phone.html')).toEqual(['png', 'jpg', 'pdf'])
+    expect(boardFormats('receipt/stamp.png')).toEqual(['png', 'jpg', 'pdf'])
+    expect(boardFormats('marks/Mark.SVG')).toEqual(['png', 'jpg', 'pdf', 'svg'])
+    expect(sized('png') && sized('jpg')).toBe(true)
+    expect(sized('pdf') || sized('svg')).toBe(false)
+  })
+
+  it('draws at exactly the pixels of each scale, as far as the drawing window holds', () => {
+    const screen = { width: 440, height: 956 }
+    expect(BOARD_SCALES.map((scale) => pixelsOf(screen, scale))).toEqual([
+      { width: 440, height: 956 },
+      { width: 880, height: 1912 },
+      { width: 1320, height: 2868 },
+    ])
+    expect(BOARD_SCALES.every((scale) => drawsAt(screen, scale))).toBe(true)
+    expect(drawsAt({ width: 6000, height: 4000 }, 2)).toBe(true)
+    expect(drawsAt({ width: 6000, height: 4000 }, 3)).toBe(false)
+    expect(drawsAt({ width: 1440, height: 9000 }, 2)).toBe(false)
+  })
+
+  it('names the file by the board, with its scale where it is drawn larger', () => {
+    expect(boardFileName('Home', 'png', 1)).toBe('Home')
+    expect(boardFileName('Home', 'png', 3)).toBe('Home@3x')
+    expect(boardFileName('Home', 'jpg', 2)).toBe('Home@2x')
+    expect(boardFileName('Home', 'pdf', 1)).toBe('Home')
+  })
+
+  it('takes from the ground only a board, a format and a scale it offers', () => {
+    expect(groundDownloadOf({ page: 1, board: 0, format: 'jpg', scale: 3 })).toEqual({ page: 1, board: 0, format: 'jpg', scale: 3 })
+    for (const asked of [
+      null,
+      { page: 0, board: 0, format: 'gif', scale: 1 },
+      { page: 0, board: 0, format: 'png', scale: 4 },
+      { page: 0, board: 0, format: 'png', scale: 1.5 },
+      { page: -1, board: 0, format: 'png', scale: 1 },
+      { page: 0, board: '0', format: 'png', scale: 1 },
+    ])
+      expect(groundDownloadOf(asked), JSON.stringify(asked)).toBeNull()
   })
 })
