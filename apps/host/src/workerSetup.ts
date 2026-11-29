@@ -22,6 +22,7 @@ import { bringProgram, workerAgentsIn } from './workerAgents'
 import type { Progress } from '@althar/runtime/installs'
 import { checkHere, checkWorker, linkShipped, shippedSandbox, workerPath, type CheckSystem } from './workerCheck'
 import { installTools } from './workerTools'
+import { ownNetwork, reachHome, resultOf, unreachableWords, type Dial, type OwnNetwork, type Tried } from './workerReach'
 
 /*
  * A worker, set up from the window (ADR-103): a signed worker release, published beside the home's. Nobody types
@@ -45,6 +46,8 @@ import { installTools } from './workerTools'
  * - `check`: whether its agents' sandbox starts, its tools, and each signed-in agent started once, which says its
  *   models (workerCheck.ts); kept where the worker reads it with its heartbeats. Setup ends with it, each start of the
  *   worker's service runs it (`althar-worker-check.service`), and the window's Check again runs it over SSH.
+ * - `reach`: whether it reaches its home at each address its enrollment names, each tried at once, and its own network
+ *   with whether it is on Tailscale (workerReach.ts): for the window's SSH setup, where the worker doesn't connect.
  * - `sandbox`: what only root may do to let the sandbox start (newer Ubuntu's AppArmor rule for bubblewrap), with
  *   `sudo -n` where this login may without a password; then the check again. Without, it only says the command.
  * - `tools <name@version>…`: what a project needs that the worker installs itself (workerTools.ts), before its setup.
@@ -215,6 +218,9 @@ export interface WorkerSystem {
   readonly bring: (id: AgentId, releases: ReadonlyArray<string>, progress?: Progress) => Promise<'adopted' | 'downloaded'>
   /** Readies a release just unpacked, by its own commands, before the worker moves to it (`prepare`); throws where it can't. */
   readonly prepare: (release: string) => Promise<void>
+  /** How `reach` tries an address (workerReach.ts), and this computer's own network. */
+  readonly dial?: Dial
+  readonly network?: () => OwnNetwork
 }
 /** A sign-in check's status as the worker keeps it: signed in, not, or `unknown` where the agent can't say. */
 export const signedInAs = (status: string): boolean | 'unknown' =>
@@ -521,8 +527,11 @@ export const join_ = async (code: string, name: string, out: (text: string) => v
   const publicKey = createPublicKey(createPrivateKey(key)).export({ type: 'spki', format: 'der' }).toString('base64url')
   const body = JSON.stringify({ token: read.token, publicKey, name })
   say(out, { step: 'enroll', state: 'started' })
-  let last = 'The home couldn’t be reached at any address the code gave.'
+  // What each address gave back, for the words where none takes the worker; and one that answered, where any did.
+  const tried: Tried[] = []
+  let answered: string | undefined
   for (const address of read.addresses) {
+    let heard = false
     const at = address.lastIndexOf(':')
     const host = address.slice(0, at).replace(/^\[|\]$/gu, '')
     try {
@@ -550,10 +559,11 @@ export const join_ = async (code: string, name: string, out: (text: string) => v
             })
           },
         )
-        asked.on('timeout', () => asked.destroy(new Error('timed out')))
+        asked.on('timeout', () => asked.destroy(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })))
         asked.on('error', reject)
         asked.end(body)
       })
+      heard = true
       if (answer.status !== 200) {
         const message = (answer.body as { message?: unknown }).message
         throw failed('Refused', typeof message === 'string' ? message : 'The home refused this worker.')
@@ -563,10 +573,26 @@ export const join_ = async (code: string, name: string, out: (text: string) => v
       return await enroll(answer.body, out, [`${address.slice(0, at)}:${(answer.body as { port?: number }).port ?? ''}`])
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'Refused') throw error
-      last = `Couldn’t reach the home at ${address}.`
+      if (heard) answered ??= address
+      tried.push({ address, result: heard ? 'answered' : resultOf(error) })
     }
   }
-  throw failed('Unreachable', last)
+  if (answered !== undefined)
+    throw failed(
+      'Unreachable',
+      `The home answered at ${answered}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run this line again.`,
+    )
+  throw failed('Unreachable', unreachableWords(tried, (system.network ?? ownNetwork)()))
+}
+
+/** Whether it reaches its home at each address its enrollment names, and its own network (workerReach.ts). */
+export const reach = async (out: (text: string) => void) => {
+  const enrollment = (await readPrivate(join(workerFolder(), 'enrollment'), 16384))?.toString('utf8').split('\n')
+  const addresses = (enrollment ?? []).slice(3).filter((line) => line !== '')
+  if (addresses.length === 0) throw failed('NotEnrolled', 'This worker isn’t enrolled with a home yet.', 'reach')
+  const tried = await reachHome(addresses, system.dial === undefined ? {} : { dial: system.dial })
+  say(out, { step: 'reach', state: 'done', tried, own: (system.network ?? ownNetwork)() })
+  return tried
 }
 
 export const listAgents = async (out: (text: string) => void) => {
@@ -810,8 +836,15 @@ const latestManifest = async (fetcher: typeof fetch) => {
   throw failed('NoRelease', 'No release to update to.')
 }
 
-/** `althar-host worker …`: the window's, over SSH or with a code. Exits 1 with its words where it can't. */
-export const workerMain = async (args: ReadonlyArray<string>, out: (text: string) => void): Promise<number> => {
+/**
+ * `althar-host worker …`: the window's, over SSH or with a code. Exits 1 with its words where it can't. A code's `join`
+ * is run by the person in a terminal, who reads its failure as a plain line too (`plain`), not only as JSON.
+ */
+export const workerMain = async (
+  args: ReadonlyArray<string>,
+  out: (text: string) => void,
+  plain?: (text: string) => void,
+): Promise<number> => {
   const [command, ...rest] = args
   const flag = (name: string) => {
     const at = rest.indexOf(name)
@@ -848,6 +881,9 @@ export const workerMain = async (args: ReadonlyArray<string>, out: (text: string
       case 'check':
         await check(out)
         return 0
+      case 'reach':
+        await reach(out)
+        return 0
       case 'prepare':
         // The updater's, with this release's own commands: the programs of the agents signed in here, for it.
         return (await prepareAgents(running(), out)) === 0 ? 0 : 1
@@ -876,6 +912,7 @@ export const workerMain = async (args: ReadonlyArray<string>, out: (text: string
     const step = error instanceof Error && 'step' in error && typeof error.step === 'string' ? error.step : command
     const message = error instanceof Error ? error.message : 'The worker couldn’t be set up.'
     say(out, { step: step ?? 'worker', state: 'failed', code, message })
+    if (command === 'join') plain?.(`\n${message}\n`)
     return 1
   }
 }

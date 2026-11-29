@@ -381,11 +381,18 @@ describe('a code’s way, where it doesn’t get through', () => {
             // Not installed yet: it has no key to enroll.
             await expect(join_(code, 'box', out)).rejects.toMatchObject({ code: 'NoKey' })
             await install(release(), out)
-            // Nobody answers at the addresses it gives.
-            await expect(join_(codeOf({ ...read, addresses: ['127.0.0.1:1', '[::1]:1'] }), 'box', out)).rejects.toMatchObject({
-              code: 'Unreachable',
-              message: 'Couldn’t reach the home at [::1]:1.',
-            })
+            // Nobody answers at the addresses it gives: each said with what came back, this machine's network, and what to do.
+            const stop = withWorkerSystem({ network: () => ({ addresses: ['10.0.4.17'], tailscale: false }) })
+            try {
+              await expect(join_(codeOf({ ...read, addresses: ['127.0.0.1:1', '[::1]:1'] }), 'box', out)).rejects.toMatchObject({
+                code: 'Unreachable',
+                message: expect.stringMatching(
+                  /^Can’t reach the home: 127\.0\.0\.1:1 refused the connection and \[::1\]:1 [^.]+\. This machine is on 10\.0\.4\.17, and isn’t on Tailscale\. /u,
+                ),
+              })
+            } finally {
+              stop()
+            }
             // The home answers, and refuses a token it never made.
             await expect(join_(codeOf({ ...read, token: 'not-its-token' }), 'box', out)).rejects.toMatchObject({ code: 'Refused' })
           })
@@ -824,7 +831,11 @@ describe('a home that answers a code oddly', () => {
       await install(release(), out)
       await expect(join_(code, 'box', out)).rejects.toMatchObject({ code: 'Refused', message: 'The home refused this worker.' })
       answer = { status: 200, body: '{}' }
-      await expect(join_(code, 'box', out)).rejects.toMatchObject({ code: 'Unreachable' })
+      // It answered, with nothing a worker can join with: said as that, not as a home it couldn't reach.
+      await expect(join_(code, 'box', out)).rejects.toMatchObject({
+        code: 'Unreachable',
+        message: `The home answered at 127.0.0.1:${port}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run this line again.`,
+      })
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
@@ -1320,5 +1331,51 @@ describe('its agents, every one Althar runs', () => {
     } finally {
       back()
     }
+  })
+})
+
+describe('whether it reaches its home', () => {
+  const enrolledAt = (addresses: ReadonlyArray<string>) => {
+    const folder = join(data, 'althar-worker')
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'enrollment'), [homeId, workerId, 'home.althar.invalid', ...addresses, ''].join('\n'), { mode: 0o600 })
+  }
+
+  it('tries each address it was given and says what came back, with its own network', async () => {
+    enrolledAt(['192.168.1.24:6770', '100.88.12.7:6770'])
+    const stop = withWorkerSystem({
+      dial: async (host) => {
+        if (host === '192.168.1.24') throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })
+      },
+      network: () => ({ addresses: ['10.0.4.17'], tailscale: true }),
+    })
+    try {
+      expect(await workerMain(['reach'], out)).toBe(0)
+    } finally {
+      stop()
+    }
+    expect(said.at(-1)).toEqual({
+      protocol: 1,
+      step: 'reach',
+      state: 'done',
+      tried: [
+        { address: '192.168.1.24:6770', result: 'no-answer' },
+        { address: '100.88.12.7:6770', result: 'answered' },
+      ],
+      own: { addresses: ['10.0.4.17'], tailscale: true },
+    })
+  })
+
+  it('says it isn’t enrolled where it has no home to reach', async () => {
+    expect(await workerMain(['reach'], out)).toBe(1)
+    expect(said.at(-1)).toMatchObject({ step: 'reach', state: 'failed', code: 'NotEnrolled' })
+  })
+
+  it('says a code’s failure as a plain line too, for the terminal it runs in', async () => {
+    const plain: string[] = []
+    expect(await workerMain(['join', '--code', 'nonsense'], out, (text) => plain.push(text))).toBe(1)
+    expect(plain).toEqual(['\nThat isn’t a worker code. Copy it again from Settings › Computers.\n'])
+    expect(await workerMain(['reach'], out, (text) => plain.push(text))).toBe(1)
+    expect(plain).toHaveLength(1)
   })
 })
