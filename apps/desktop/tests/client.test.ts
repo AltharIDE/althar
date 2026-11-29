@@ -416,6 +416,7 @@ describe('the client', () => {
           SaveCanvas: () => Effect.die('unused'),
           StopSavingCanvas: () => Effect.die('unused'),
           SeeCanvas: () => Effect.die('unused'),
+          DeleteCanvas: () => Effect.die('unused'),
           SetThreadGoal: () => Effect.die('unused'),
           Send: () => Effect.die('unused'),
           TakeBack: () => Effect.die('unused'),

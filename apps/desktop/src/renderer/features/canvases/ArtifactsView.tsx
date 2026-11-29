@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useState } from 'react'
 
 import type { AgentStatus, ArtifactDrawing, CanvasSummary, PlanStep } from '@althar/contracts'
@@ -6,7 +6,7 @@ import { type ArtifactRow, Artifacts, type ArtifactsFilter, type ArtifactsLayout
 
 import { pictureUrl } from '../../../main/pictureAddress'
 import { messageOf } from '../../data/client'
-import { reads } from '../../data/reads'
+import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
 import { ago } from '../../shared/time'
 import { ArtifactRoom, byOf, type OpenArtifact } from './ArtifactRoom'
@@ -110,6 +110,25 @@ export function ArtifactsView({
   useLayoutEffect(() => onOpened?.(opened), [opened, onOpened])
   useLayoutEffect(() => () => onOpened?.(false), [onOpened])
   const see = useSeeCanvas()
+  const cache = useQueryClient()
+  const [gone, setGone] = useState<string | null>(null)
+  /** Deleted, it leaves the list at once; what couldn't be deleted comes back, with why. */
+  const remove = (id: string) => {
+    const summary = summaryOf(id)
+    const key = summary === undefined ? keys.artifactsDrawing(projectId) : keys.canvases(projectId)
+    setGone(null)
+    void cache.cancelQueries({ queryKey: key })
+    cache.setQueryData<ReadonlyArray<CanvasSummary | ArtifactDrawing>>(key, (all) =>
+      all?.filter((one) => ('taskId' in one ? one.taskId : one.id) !== id),
+    )
+    if (summary !== undefined) host.canvases?.forget?.(projectId, id)
+    // One still being drawn is only its chat: abandoning it takes it away.
+    const done = summary === undefined ? client.abandonTask(id) : client.deleteCanvas(id)
+    void done.catch((error: unknown) => {
+      setGone(messageOf(error))
+      void cache.invalidateQueries({ queryKey: key })
+    })
+  }
   const summaryOf = (id: string) => (list.data ?? []).find((one) => one.id === id)
   const [shown, setShown] = useState(kept)
   // A page's and a canvas of boards' cards show the picture kept of them as they were last drawn, where one was.
@@ -157,7 +176,8 @@ export function ArtifactsView({
           const summary = summaryOf(row.id)
           if (summary !== undefined) see(summary, summary.latest.number)
         }}
-        {...(list.isError ? { error: messageOf(list.error) } : {})}
+        onDelete={(row) => remove(row.id)}
+        {...(gone !== null ? { error: gone } : list.isError ? { error: messageOf(list.error) } : {})}
         open={
           open !== null && (
             <ArtifactRoom

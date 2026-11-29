@@ -1170,6 +1170,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     listCanvases: vi.fn(async () => []),
     listArtifactsDrawing: vi.fn(async () => []),
     seeCanvas: vi.fn(async () => {}),
+    deleteCanvas: vi.fn(async () => {}),
     getCanvas: vi.fn(async () => {
       throw new Error('No canvas')
     }),

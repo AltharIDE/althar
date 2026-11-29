@@ -555,7 +555,11 @@ export const startCanvases = (options: CanvasesOptions) => {
     return { session, release: () => void downloads.delete(held) }
   }
 
-  return { show, close, reload, still, cover, opened, change, chip, pins, find, clear, picture, serveDownload }
+  /** A deleted canvas's storage goes with it (ADR-104). */
+  const forget = (projectId: string, canvasId: string) =>
+    sessionOf(projectId).clearStorageData({ origin: `${CANVAS_SCHEME}://${canvasHost(canvasId)}` })
+
+  return { show, close, reload, still, cover, opened, change, chip, pins, find, clear, picture, serveDownload, forget }
 }
 
 export type Canvases = ReturnType<typeof startCanvases>

@@ -386,6 +386,8 @@ export interface CanvasesHost {
   readonly onGround?: (listener: (threadId: string, news: CanvasGroundNews) => void) => () => void
   /** Saves the chosen version in the format the person picked. */
   readonly download?: (request: CanvasDownload) => Promise<CanvasDownloaded>
+  /** Clears what a deleted canvas's page kept in this app. */
+  readonly forget?: (projectId: string, canvasId: string) => void
 }
 
 /**

@@ -1945,7 +1945,7 @@ CREATE TABLE "errands" (
 CREATE INDEX errands_open ON errands(project_id, state);
 
 CREATE TABLE canvas_seen (
-    canvas_id TEXT PRIMARY KEY NOT NULL REFERENCES canvases(id),
+    canvas_id TEXT PRIMARY KEY NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
     version INTEGER NOT NULL CHECK (version >= 1),
     seen_at TEXT NOT NULL
   ) STRICT;

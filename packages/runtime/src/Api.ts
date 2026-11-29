@@ -203,7 +203,7 @@ import { makeBranch } from './newBranch'
 import { agentTools, forgetSkillRoles, setSkillRoles, setToolInProject, setToolRoles, syncIo } from './agentTools'
 import { addServer, removeServer, serverDetail } from './mcpAdd'
 import { checkHealth } from './mcpHealth'
-import { Canvases, seeCanvas } from './Canvases'
+import { Canvases, deleteCanvas, seeCanvas } from './Canvases'
 import { CanvasSaves } from './CanvasSaves'
 import { Elsewhere } from './Elsewhere'
 import { openWords } from './elsewhere/open'
@@ -2354,6 +2354,22 @@ export const handlers = apiLayer(
       SetArtifactsHome: ({ commandId, projectId, home }) => once(commandId, api(canvasSaves.setHome(projectId, home))),
       SaveCanvas: ({ commandId, ...asked }) => once(commandId, api(canvasSaves.save(asked))),
       StopSavingCanvas: ({ commandId, canvasId }) => once(commandId, api(canvasSaves.stop(canvasId))),
+      DeleteCanvas: ({ commandId, canvasId }) =>
+        once(
+          commandId,
+          api(
+            Effect.gen(function* () {
+              // Its own chat stops first, so it can't publish it again, and doesn't linger as one still drawing.
+              const chats = yield* sql<{ id: string }>`
+                SELECT id FROM tasks WHERE artifact_chat = 1 AND artifact_canvas_id = ${canvasId} AND state IN ('open', 'draft')`
+              for (const chat of chats) {
+                const said = yield* envelope('task.abandon', { taskId: chat.id }, commandId)
+                yield* tasks.abandon({ envelope: said, taskId: chat.id })
+              }
+              yield* Effect.provideService(deleteCanvas(canvasId), Ledger, ledger)
+            }),
+          ),
+        ),
       SeeCanvas: ({ commandId, canvasId, version }) =>
         once(commandId, api(Effect.provideService(seeCanvas(canvasId, version), Ledger, ledger))),
       ShelveTask: ({ commandId, taskId, shelf }) =>

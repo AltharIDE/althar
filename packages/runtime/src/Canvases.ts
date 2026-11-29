@@ -981,3 +981,19 @@ export const seeCanvas = (canvasId: string, version: number) =>
     const ledger = yield* Ledger
     yield* ledger.notify({ projectId: canvas.projectId as ProjectId, aggregateType: 'canvas', aggregateId: canvasId, aggregateRevision: 1 })
   })
+
+/**
+ * The person deletes a canvas for good (ADR-104: agents never do). Its
+ * versions, comments, copies' records and save go with its row; its chats are
+ * the caller's to abandon first. Files committed to a repository stay in it.
+ * Deleted already, nothing happens.
+ */
+export const deleteCanvas = (canvasId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [canvas] = yield* sql<{ projectId: string }>`SELECT project_id FROM canvases WHERE id = ${canvasId}`
+    if (canvas === undefined) return
+    yield* sql`DELETE FROM canvases WHERE id = ${canvasId}`
+    const ledger = yield* Ledger
+    yield* ledger.notify({ projectId: canvas.projectId as ProjectId, aggregateType: 'canvas', aggregateId: canvasId, aggregateRevision: 1 })
+  })

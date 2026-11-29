@@ -290,3 +290,14 @@ export const CardMenu: Story = {
     await userEvent.click(within(first).getByRole('button', { name: 'More' }))
   },
 }
+
+/** ⋯'s Delete asks first, saying what goes, that it can't be undone, and that what is in git stays. */
+export const CardDelete: Story = {
+  args: { ...CardsNew.args, onDelete: fn() },
+  play: async ({ canvasElement }) => {
+    const [first] = within(canvasElement).getAllByRole('listitem')
+    if (first === undefined) throw new Error('No card')
+    await userEvent.click(within(first).getByRole('button', { name: 'More' }))
+    await userEvent.click(await within(document.body).findByRole('menuitem', { name: 'Delete…' }))
+  },
+}

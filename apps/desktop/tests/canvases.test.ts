@@ -254,6 +254,7 @@ describe('the window’s calls about canvases', () => {
         find: found,
         clear: cleared,
         picture: pictured,
+        forget: vi.fn(async () => {}),
       },
       (contents) => contents === (mine as never),
       download,

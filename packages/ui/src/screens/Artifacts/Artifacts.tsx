@@ -5,6 +5,7 @@ import type { IconName } from '../../foundations/Icon/icons'
 import { cx } from '../../lib/cx'
 import type { RootProps } from '../../lib/props'
 import { Button } from '../../primitives/Button/Button'
+import { Dialog } from '../../primitives/Dialog/Dialog'
 import { IconButton } from '../../primitives/IconButton/IconButton'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
@@ -70,6 +71,14 @@ export interface ArtifactsText {
   saveTo: string
   download: string
   markSeen: string
+  /** ⋯'s Delete, and what it asks first. */
+  delete: string
+  deleteTitle: (title: string) => string
+  deleteWords: string
+  deleteDrawing: string
+  deleteInGit: (path: string) => string
+  cancel: string
+  confirmDelete: string
 }
 
 export const artifactsText: ArtifactsText = {
@@ -106,6 +115,13 @@ export const artifactsText: ArtifactsText = {
   saveTo: 'Save to repo…',
   download: 'Download…',
   markSeen: 'Mark as seen',
+  delete: 'Delete…',
+  deleteTitle: (title) => `Delete “${title}”?`,
+  deleteWords: 'Its versions and comments go with it. This can’t be undone.',
+  deleteDrawing: 'Its chat stops. This can’t be undone.',
+  deleteInGit: (path) => `The copy in ${path} stays in git.`,
+  cancel: 'Cancel',
+  confirmDelete: 'Delete',
 }
 
 /** An artifact as its row shows it. Today every one is a canvas. */
@@ -290,6 +306,8 @@ export type ArtifactsProps = RootProps<
     onDownload?: (artifact: ArtifactRow) => void
     /** Marks one new to you seen, without opening it. */
     onSeen?: (artifact: ArtifactRow) => void
+    /** Deletes one, once the person has said so in the warning. */
+    onDelete?: (artifact: ArtifactRow) => void
     /** Cards or the table: as it starts, or held by the host where it says when it changes. */
     layout?: ArtifactsLayout
     onLayout?: (layout: ArtifactsLayout) => void
@@ -310,6 +328,7 @@ export function Artifacts({
   onSaveTo,
   onDownload,
   onSeen,
+  onDelete,
   layout: givenLayout,
   onLayout,
   filter: givenFilter,
@@ -352,11 +371,14 @@ export function Artifacts({
     onOpen(row)
   }
   const settled = (id: string) => setSettling((was) => (was.has(id) ? new Set([...was].filter((one) => one !== id)) : was))
+  // The one a person asked to delete, while the warning asks whether they mean it.
+  const [doomed, setDoomed] = useState<ArtifactRow | null>(null)
   const asks: CardAsks = {
     onOpen: openRow,
     ...(onSaveTo === undefined ? {} : { onSaveTo }),
     ...(onDownload === undefined ? {} : { onDownload }),
     ...(onSeen === undefined ? {} : { onSeen }),
+    ...(onDelete === undefined ? {} : { onDelete: setDoomed }),
   }
 
   if (open !== undefined && open !== null && open !== false)
@@ -384,6 +406,31 @@ export function Artifacts({
   )
   return (
     <div className={cx(s.view, className)} {...rest}>
+      {doomed !== null && (
+        <Dialog
+          title={t.deleteTitle(doomed.title)}
+          description={[
+            doomed.drawing === true ? t.deleteDrawing : t.deleteWords,
+            ...((doomed.saved ?? null) === null ? [] : [t.deleteInGit(`${doomed.saved?.repository}/${doomed.saved?.path}`)]),
+          ].join(' ')}
+          width={440}
+          onClose={() => setDoomed(null)}
+          actions={
+            <>
+              <Button onClick={() => setDoomed(null)}>{t.cancel}</Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setDoomed(null)
+                  onDelete?.(doomed)
+                }}
+              >
+                {t.confirmDelete}
+              </Button>
+            </>
+          }
+        />
+      )}
       <div className={s.column}>
         <header className={s.head}>
           <div className={s.headWords}>
@@ -564,6 +611,7 @@ interface CardAsks {
   readonly onSaveTo?: (row: ArtifactRow) => void
   readonly onDownload?: (row: ArtifactRow) => void
   readonly onSeen?: (row: ArtifactRow) => void
+  readonly onDelete?: (row: ArtifactRow) => void
 }
 
 /**
@@ -705,6 +753,14 @@ function Card({
               <MenuSeparator />
               <MenuItem icon="check" onSelect={() => asks.onSeen?.(row)}>
                 {t.markSeen}
+              </MenuItem>
+            </>
+          )}
+          {asks.onDelete !== undefined && (
+            <>
+              <MenuSeparator />
+              <MenuItem icon="remove" tone="danger" onSelect={() => asks.onDelete?.(row)}>
+                {t.delete}
               </MenuItem>
             </>
           )}

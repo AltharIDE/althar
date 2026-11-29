@@ -574,6 +574,29 @@ describe('a project’s canvases', () => {
     ),
   )
 
+  it.live('are deleted by the person for good, with what was seen and its comments, never by an agent', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, project: opened } = yield* project(setup)
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const [one] = yield* setup.client.ListCanvases({ projectId: opened.id })
+        const canvasId = one?.id ?? assert.fail('No canvas')
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId, version: 1 })
+
+        yield* setup.client.DeleteCanvas({ commandId: commandId(), canvasId })
+        assert.deepStrictEqual(yield* setup.client.ListCanvases({ projectId: opened.id, archived: true }), [])
+        for (const table of ['canvas_versions', 'canvas_seen', 'canvas_copies']) {
+          const rows = yield* setup.sql`SELECT canvas_id FROM ${setup.sql(table)} WHERE canvas_id = ${canvasId}`
+          assert.deepStrictEqual([table, rows.length], [table, 0])
+        }
+        // Deleted already, nothing happens.
+        yield* setup.client.DeleteCanvas({ commandId: commandId(), canvasId })
+      }),
+    ),
+  )
+
   it.live('are new to the person until opened at their latest, and again once a newer version comes', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1216,6 +1239,12 @@ describe('an artifact’s own chat', () => {
         const spring = (yield* client.ListCanvases({ projectId: opened.id })).find((canvas) => canvas.name === 'spring')
         assert.deepStrictEqual(spring?.chat, { taskId: one.taskId, threadId: one.threadId })
         assert.strictEqual(spring?.latest.by.role, 'chat')
+
+        // Deleted, its chat is abandoned with it: nothing is left drawing it.
+        yield* client.DeleteCanvas({ commandId: commandId(), canvasId: spring?.id ?? '' })
+        assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
+        const [abandoned] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${one.taskId}`
+        assert.strictEqual(abandoned?.state, 'abandoned')
       }),
     ),
   )

@@ -296,6 +296,26 @@ describe('the Artifacts view as cards', () => {
     expect(screen.getByText('Not drawn yet')).toBeInTheDocument()
   })
 
+  it('deletes only once the warning is answered, saying what stays in git', async () => {
+    const onDelete = vi.fn()
+    const saved = { repository: 'kiln', path: 'design/gift/', state: 'saved' as const }
+    const rows = [row({ id: 'gift', title: 'Gift a class', saved })]
+    render(<Artifacts canvases={rows} onOpen={() => {}} onDelete={onDelete} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    const ask = async () => {
+      await userEvent.click(screen.getByRole('button', { name: 'More' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
+      return screen.findByRole('dialog', { name: 'Delete “Gift a class”?' })
+    }
+    const dialog = await ask()
+    expect(dialog.textContent).toContain('This can’t be undone.')
+    expect(dialog.textContent).toContain('The copy in kiln/design/gift/ stays in git.')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(onDelete).not.toHaveBeenCalled()
+    await userEvent.click(within(await ask()).getByRole('button', { name: 'Delete' }))
+    expect(onDelete).toHaveBeenCalledWith(rows[0])
+  })
+
   it('offers what else a card can be asked from ⋯, or pressing it with the other button', async () => {
     const onOpen = vi.fn()
     const onSaveTo = vi.fn()

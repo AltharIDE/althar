@@ -547,6 +547,32 @@ describe('the project’s Artifacts view', () => {
     await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
   })
 
+  it('takes a deleted one off at once, and brings it back with why where it couldn’t be deleted', async () => {
+    let fail = true
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => listed),
+      deleteCanvas: vi.fn(async () => {
+        if (fail) throw new ApiError({ reason: 'Unavailable', message: 'The home is away' })
+      }),
+    })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Cards' }))
+    const cards = () => within(screen.getByRole('list', { name: 'The project’s artifacts' })).getAllByRole('listitem')
+    const remove = async () => {
+      await userEvent.click(within(cards()[0]!).getByRole('button', { name: 'More' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
+      await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    }
+    await waitFor(() => expect(cards()).toHaveLength(2))
+    await remove()
+    expect(await screen.findByText('The home is away')).toBeTruthy()
+    await waitFor(() => expect(cards()).toHaveLength(2))
+    fail = false
+    await remove()
+    await waitFor(() => expect(client.deleteCanvas).toHaveBeenLastCalledWith(CANVAS))
+    expect(screen.queryByText('The home is away')).toBeNull()
+  })
+
   it('starts an artifact’s chat once, as the person goes to its composer, and one that has a chat starts none', async () => {
     const talked = { ...listed[1]!, chat: { taskId: 'task_chat', threadId: 'thr_chat' } }
     const { client } = canvasClient({ listCanvases: vi.fn(async () => [listed[0]!, talked]) })
