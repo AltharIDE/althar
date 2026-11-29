@@ -284,7 +284,7 @@ export interface IdleOptions {
   readonly compaction?: Duration.Duration
   /** How long an idle coordinator keeps its provider session: 30 minutes. */
   readonly coordinator?: Duration.Duration
-  /** Holds retirement just before provider shutdown in a race test. */
+  /** Holds retirement, an idle coordinator's or a finished lead's let go for its worker, just before provider shutdown in a race test. */
   readonly beforeCoordinatorStop?: (threadId: string) => Effect.Effect<void>
   /** How long an agent must say nothing outside a turn, once what it left running ended, to be taken as done: 30 seconds. */
   readonly quiet?: Duration.Duration
@@ -328,6 +328,11 @@ export interface BusyOptions {
   readonly cpuOf?: (
     agents: ReadonlyArray<{ readonly threadId: string; readonly pid: number | null }>,
   ) => Effect.Effect<ReadonlyMap<string, ReadonlyMap<number, number> | null>>
+  /**
+   * Holds a task's lead's start, under its thread's lock, just after its worker was looked at, in a race test: let start
+   * there (`admitted`) before it goes on, or not, before it keeps what it was asked for.
+   */
+  readonly gated?: (taskId: string, admitted: boolean) => Effect.Effect<void>
 }
 
 export interface SetupOptions {

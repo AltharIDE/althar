@@ -2855,6 +2855,11 @@ export const Queued = Schema.Struct({
    * fewer agents work (`atOnce` < `configured`). It starts as that frees up, or at once where the person starts it anyway.
    */
   held: Schema.optional(PlacesWhy),
+  /**
+   * Waits for the home's worker its accepted plan placed it on, by name: the worker runs one task at a time, and runs
+   * another now. Nothing of this computer's holds it, so `busy` and `holders` are that worker's.
+   */
+  worker: Schema.optional(Schema.String),
 })
 export const WorkPlaces = Schema.Struct({
   ...Queued.fields,
@@ -2870,8 +2875,8 @@ export type Queued = typeof Queued.Type
  * load popover and the Agents at once slider: how many are at work, the
  * person's number (or the default), how many may work for now, fewer while
  * the home's computer is under load, and why, and how many tasks wait for
- * one. The number counts every agent the home starts, wherever it runs:
- * `onWorkers` says how many of those at work run on its workers.
+ * one. The number counts the agents at work on the home's own computer: those
+ * on its workers take none of its places, and `onWorkers` counts them apart.
  */
 export const Places = Schema.Struct({
   busy: Schema.Int,
@@ -2880,7 +2885,7 @@ export const Places = Schema.Struct({
   /** Null while as many may work as the number says. */
   why: Schema.NullOr(PlacesWhy),
   waiting: Schema.Int,
-  /** Of `busy`, those on the home's workers rather than its own computer; none where an older home doesn't say. */
+  /** Besides `busy`, the agents at work on the home's workers; none where an older home doesn't say (it counted them in `busy`). */
   onWorkers: Schema.optionalKey(Schema.Int),
 })
 export type Places = typeof Places.Type
@@ -3176,6 +3181,11 @@ export const TaskCard = Schema.Struct({
   kind: TaskKind,
   /** The task whose lead started it (ADR-097: leads start tasks), which its card names; absent for one the person or the coordinator started. */
   startedBy: Schema.optional(Schema.Struct({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String })),
+  /**
+   * The worker it runs on now, by id, as its plan places it once started (ADR-103); absent on the home, before it starts,
+   * or from an older home. A move to the home drops it, whatever the worker still holds.
+   */
+  workerId: Schema.optional(Schema.String),
   /** A plain task's pictures and files, while it has some; null or absent otherwise. */
   handed: Schema.optional(Schema.NullOr(Handed)),
   /** The pull request a review task reads, and how its review stands; null or absent for any other task. */

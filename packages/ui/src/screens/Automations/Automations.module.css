@@ -247,6 +247,13 @@
   gap: 14px;
 }
 
+/* A third to a row where there's room, so a card stays a comfortable width to read; one keeps its column, however few there are. */
+@container (min-width: 1080px) {
+  .cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @container (max-width: 560px) {
   .cards {
     grid-template-columns: minmax(0, 1fr);
