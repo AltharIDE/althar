@@ -348,6 +348,17 @@ export const SHIPPED_LISTED = 12
 /** How long a Ship its lead asked for in its turn waits for that turn, and what it left at work, to end, at most. */
 export const AFTER_TURN_WAIT = Duration.minutes(30)
 
+/**
+ * How long a Ship its lead asked for in its turn is kept, once that turn is over, while the task is still at work (its
+ * plan's run going on, a review reading, a turn Althar sent after it): it ships as soon as nothing is, within this.
+ */
+export const KEPT_SHIP_WAIT = Duration.hours(12)
+
+/** How often a kept Ship looks again whether the task is still at work: soon at first, then less often, up to the most. */
+export const KEPT_SHIP_FIRST = Duration.millis(250)
+
+export const KEPT_SHIP_MOST = Duration.seconds(5)
+
 /** A finding's title as kept: on one line, trimmed, null where the reviewer gave none. */
 export const titleOf = (title: string | null | undefined): string | null => {
   const line = (title ?? '').replace(/\s+/g, ' ').trim()

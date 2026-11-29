@@ -14,7 +14,7 @@ import { Agents, RuntimeConfig } from './Config'
 import { NotConnected } from './Connections'
 import { Connectivity } from './Connectivity'
 import { envelope } from './envelope'
-import { NoChangeToOpen, NotFound, PushRefused } from './errors'
+import { NoChangeToOpen, NotFound, PushRefused, ShipRefused } from './errors'
 import { evidenceForReview } from './evidence'
 import { externalWaitOf } from './externalWaits'
 import { keptGoing } from './Failures'
@@ -43,6 +43,9 @@ import { makeRunPlanChanges } from './runPlanChanges'
 import {
   AFTER_TURN_WAIT,
   BLANKS,
+  KEPT_SHIP_FIRST,
+  KEPT_SHIP_MOST,
+  KEPT_SHIP_WAIT,
   BLANK_PAUSE,
   CONTINUES,
   CONTINUING,
@@ -3067,6 +3070,71 @@ export class Runs extends Context.Service<
         unstuck,
       })
 
+      /** The Ships kept for after their lead's turn, by task and change: asked again meanwhile, it is the same Ship. */
+      const keptShips = new Set<string>()
+
+      /**
+       * A Ship its own lead asked for in its turn: kept, and started once that turn is over and nothing else of the task is
+       * at work (its plan's run going on, a review reading, a turn sent after it), as the lead was told. Refused at once,
+       * so the lead never says it is on its way, only where it could never ship: a task not found, settled, or with no run.
+       * What it then can't start is said on the task.
+       */
+      /** Whether the person stopped the task: its latest run suspended, or its lead's latest turn interrupted, not failed. */
+      const stoppedNow = (taskId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [now] = yield* sql<{ run: string | null; turn: string | null; errorClass: string | null }>`
+            SELECT (SELECT state FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1) AS run,
+              d.state AS turn, d.error_class
+            FROM threads t LEFT JOIN turn_deliveries d ON d.id = (SELECT id FROM turn_deliveries WHERE thread_id = t.id
+              ORDER BY requested_at DESC, rowid DESC LIMIT 1)
+            WHERE t.task_id = ${taskId} AND t.kind = 'task'`
+          return now !== undefined && (now.run === 'suspended' || (now.turn === 'interrupted' && now.errorClass === null))
+        })
+
+      const keepShip = (input: Parameters<Runs['Service']['ship']>[0]) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [task] = yield* sql<{ state: string; archived: string | null; threadId: string | null; runs: number }>`
+            SELECT k.state, p.archived_at AS archived, t.id AS thread_id, (SELECT count(*) FROM runs r WHERE r.task_id = k.id) AS runs
+            FROM tasks k JOIN projects p ON p.id = k.project_id LEFT JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
+            WHERE k.id = ${input.taskId}`
+          if (task === undefined || task.archived !== null) return yield* new NotFound({ kind: 'task', id: input.taskId })
+          if ((task.state !== 'open' && task.state !== 'done') || task.runs === 0)
+            return yield* new ShipRefused({ taskId: input.taskId, why: 'nothing' })
+          const key = `${input.taskId} ${input.change ?? ''}`
+          if (keptShips.has(key)) return
+          keptShips.add(key)
+          const kept = Effect.gen(function* () {
+            if (task.threadId !== null) yield* sessions.untilIdle(task.threadId, AFTER_TURN_WAIT)
+            const over = (yield* Clock.currentTimeMillis) + Duration.toMillis(KEPT_SHIP_WAIT)
+            for (let every = KEPT_SHIP_FIRST; ; every = Duration.min(Duration.times(every, 2), KEPT_SHIP_MOST)) {
+              const sent = yield* Effect.exit(
+                ship(input.taskId, input.envelope.actorId, {
+                  onlyChange: input.change,
+                  ...(input.route === undefined ? {} : { route: input.route }),
+                }),
+              )
+              if (sent._tag === 'Success') return
+              const error = Cause.findErrorOption(sent.cause)
+              const working = Option.isSome(error) && error.value instanceof ShipRefused && error.value.why === 'working'
+              // Still at work after the turn: it waits for that too, rather than being dropped as the lead's turn ends. Not
+              // past the person's Stop, which a request made before it keeps intact.
+              if (!working || (yield* stoppedNow(input.taskId)) || (yield* Clock.currentTimeMillis) >= over)
+                return yield* Effect.failCause(sent.cause)
+              yield* Effect.sleep(every)
+            }
+          })
+          yield* Effect.forkIn(
+            kept.pipe(
+              Effect.ensuring(Effect.sync(() => keptShips.delete(key))),
+              Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : shipCouldNotStart(input.taskId, cause))),
+              provide,
+            ),
+            scope,
+          )
+        })
+
       return Runs.of({
         run: (planId) => provide(run(planId)),
         skipReview: (input) => provide(skipReview(input)),
@@ -3075,25 +3143,7 @@ export class Runs extends Context.Service<
         ship: (input) =>
           provide(
             input.afterTurn === true
-              ? Effect.asVoid(
-                  Effect.forkIn(
-                    Effect.gen(function* () {
-                      const sql = yield* SqlClient.SqlClient
-                      const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${input.taskId} AND kind = 'task'`
-                      if (thread !== undefined) yield* sessions.untilIdle(thread.id, AFTER_TURN_WAIT)
-                      yield* ship(input.taskId, input.envelope.actorId, {
-                        onlyChange: input.change,
-                        ...(input.route === undefined ? {} : { route: input.route }),
-                      })
-                    }).pipe(
-                      Effect.catchCause((cause) =>
-                        Cause.hasInterruptsOnly(cause) ? Effect.interrupt : shipCouldNotStart(input.taskId, cause),
-                      ),
-                      provide,
-                    ),
-                    scope,
-                  ),
-                )
+              ? keepShip(input)
               : shipPressed(input.taskId, input.envelope.actorId, {
                   onlyChange: input.change,
                   ...(input.route === undefined ? {} : { route: input.route }),

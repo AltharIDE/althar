@@ -20,7 +20,7 @@ import { Runs } from '../src/Runs'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from './support'
+import { callTool, callToolWhole, fakeConnectors, HOST, hosted, items, runtime, until } from './support'
 import { identify } from '@althar/testing'
 
 /*
@@ -709,6 +709,69 @@ describe('a Ship', () => {
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), 'Tidy up before pushing')
       yield* until(heldAt(task.taskId), (at) => at === null)
       assert.strictEqual((yield* results(task.threadId)).at(-1)?.summary, 'Shipped 1 commit to PR #1.')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('its lead asked for in its turn is kept while the task is still at work after it, and runs once it isn’t', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      yield* say(task.threadId, 'Push it now. push pls [lead:push] [lead:slowly]')
+      yield* until(sessions.busy(task.threadId), (busy) => busy)
+      const told = yield* callTool(yield* leadOf(task), 'ship_task', {})
+      assert.match(told, /^Althar ships this task once your turn ends: /)
+      // Asked again in the same turn, it is the same Ship.
+      assert.match(yield* callTool(yield* leadOf(task), 'ship_task', {}), /^Althar ships this task once your turn ends: /)
+      // Something of the task is still at work once the turn is over, as a review reading or a turn Althar sends next is.
+      yield* sql`UPDATE threads SET waits_for_place = ${new Date().toISOString()} WHERE id = ${task.threadId}`
+      yield* until(sessions.busy(task.threadId), (busy) => !busy)
+      yield* Effect.sleep(Duration.seconds(2))
+      // Kept, not refused: nothing went up, and the task says nothing of a Ship that couldn't start.
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+      const notices = yield* sql<{ title: string }>`
+        SELECT json_extract(content, '$.title') AS title FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'notice'`
+      assert.notInclude(
+        notices.map((notice) => notice.title),
+        'Shipping could not start. The task is still at work. Ship again once its turn ends.',
+      )
+      // Once nothing is, it ships what the turn committed, once.
+      yield* sql`UPDATE threads SET waits_for_place = NULL WHERE id = ${task.threadId}`
+      yield* until(
+        Effect.sync(() => [git(bare, 'rev-parse', BRANCH), git(task.path, 'rev-parse', 'HEAD')] as const),
+        ([there, here]) => there === here && there !== pushed,
+      )
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), 'Tidy up before pushing')
+      yield* until(results(task.threadId), (said) => said.at(-1)?.summary === 'Shipped 1 commit to PR #1.')
+      yield* Effect.sleep(Duration.seconds(1))
+      assert.lengthOf(
+        (yield* results(task.threadId)).filter((said) => said.summary === 'Shipped 1 commit to PR #1.'),
+        1,
+      )
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('its lead asks for where it could never ship fails the call, so the lead doesn’t say it’s on its way', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const runs = yield* Runs
+      const unknown = yield* Effect.flip(
+        runs.ship({ envelope: yield* Runtime.envelope('task.ship', {}), taskId: 'task_none', afterTurn: true }),
+      )
+      assert.strictEqual((unknown as { readonly _tag: string })._tag, 'NotFound')
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      // Settled as abandoned under its lead: nothing of it ships any more.
+      yield* sql`UPDATE tasks SET state = 'abandoned' WHERE id = ${task.taskId}`
+      const refused = yield* Effect.flip(
+        runs.ship({ envelope: yield* Runtime.envelope('task.ship', {}), taskId: task.taskId, afterTurn: true }),
+      )
+      assert.instanceOf(refused, ShipRefused)
+      const whole = yield* callToolWhole(yield* leadOf(task), 'ship_task', {})
+      assert.isTrue(whole.isError)
+      assert.notMatch(JSON.stringify(whole.content), /once your turn ends/)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
