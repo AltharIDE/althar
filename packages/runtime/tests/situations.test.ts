@@ -1,4 +1,4 @@
-import type { ProjectId } from '@althar/domain'
+import { Ids, newId, type ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -8,6 +8,7 @@ import { Permissions, refusedWords, setAsideWords } from '../src/Permissions'
 import { Policies } from '../src/Policies'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
+import { Runs } from '../src/Runs'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { endedNews, reportLine, Situations } from '../src/Situations'
@@ -331,6 +332,154 @@ describe('A lead-started task that stops reaching its parent', () => {
       yield* situations.look()
       assert.deepStrictEqual(yield* aboutOtherTasks(parent.threadId), [])
       assert.deepStrictEqual(yield* toldQuietly(parent.threadId), [])
+    }).pipe(Effect.provide(withQueries())),
+  )
+})
+
+describe('How a child ended, said to its parent', () => {
+  it('says a failed child as failed, and gives its report where it has one', () => {
+    const news = endedNews({ title: 'Reach the network', slug: 'reach-the-network' }, 'failed', 'The sandbox has no network.')
+    assert.include(news, 'Reach the network (reach-the-network), the task you started, failed.')
+    assert.include(news, 'Its report: The sandbox has no network.')
+    assert.include(endedNews({ title: 'Tidy', slug: 'tidy' }, 'unchanged'), 'is settled without a change. read_task')
+  })
+})
+
+/** The facts kept that a child's parent was told of it. */
+const parentTold = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    return yield* sql<{ how: string }>`
+      SELECT json_extract(payload, '$.how') AS how FROM record_events
+      WHERE aggregate_type = 'task' AND aggregate_id = ${taskId} AND type = 'task.parent_told'`
+  })
+
+describe('A lead-started task that ends some other way', () => {
+  it.live('whose last run failed: its parent’s lead is told it failed, once', () =>
+    Effect.gen(function* () {
+      const situations = yield* Situations
+      const sql = yield* SqlClient.SqlClient
+      const { project, parent, child } = yield* parentAndChild
+      const workflowVersionId = yield* (yield* Runs).workflowVersion
+      const policy = yield* (yield* Policies).current(project.projectId as ProjectId)
+      yield* sql`INSERT INTO runs (id, task_id, project_id, workflow_version_id, policy_id, state, created_at)
+        VALUES ('run_0123456789abcdef0123456789abcdef', ${child.taskId}, ${project.projectId}, ${workflowVersionId},
+          ${policy.id}, 'failed', '2026-01-01T00:00:00.000Z')`
+      yield* situations.look()
+      yield* situations.look()
+      assert.deepStrictEqual(yield* parentTold(child.taskId), [{ how: 'failed' }])
+      const told = yield* toldQuietly(parent.threadId)
+      assert.lengthOf(told, 1)
+      assert.include(told[0], 'reach-the-network), the task you started, failed.')
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('still at work, settled with a change, or stopped by Althar: its parent hears nothing of it', () =>
+    Effect.gen(function* () {
+      const situations = yield* Situations
+      const sql = yield* SqlClient.SqlClient
+      const { project, parent, child } = yield* parentAndChild
+      // Open, with no run failed: still at work.
+      yield* situations.look()
+      assert.deepStrictEqual(yield* parentTold(child.taskId), [])
+      // Settled with a pull request: it reached the parent through its change.
+      const at = '2026-01-01T00:00:00.000Z'
+      yield* sql`INSERT INTO external_links ${sql.insert({
+        id: yield* newId(Ids.externalLink),
+        projectId: project.projectId,
+        taskId: child.taskId,
+        product: 'github',
+        kind: 'change',
+        externalId: '42',
+        ref: '#42',
+        key: '#42',
+        url: 'https://github.com/meridian/api/pull/42',
+        snapshot: JSON.stringify({ state: 'merged' }),
+        createdAt: at,
+        updatedAt: at,
+      })}`
+      yield* sql`UPDATE tasks SET state = 'done' WHERE id = ${child.taskId}`
+      yield* situations.look()
+      assert.deepStrictEqual(yield* parentTold(child.taskId), [])
+      // Discarded, but not by the person: no record says they stopped it.
+      yield* sql`UPDATE tasks SET state = 'abandoned' WHERE id = ${child.taskId}`
+      yield* situations.look()
+      assert.deepStrictEqual(yield* parentTold(child.taskId), [])
+      assert.deepStrictEqual(yield* toldQuietly(parent.threadId), [])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('whose parent is settled already: kept as told, and no lead is woken for it', () =>
+    Effect.gen(function* () {
+      const situations = yield* Situations
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const { parent, child } = yield* parentAndChild
+      yield* sql`UPDATE tasks SET state = 'done' WHERE id IN (${parent.taskId}, ${child.taskId})`
+      yield* situations.look()
+      yield* situations.look()
+      assert.deepStrictEqual(yield* parentTold(child.taskId), [{ how: 'unchanged' }])
+      assert.deepStrictEqual(yield* toldQuietly(parent.threadId), [])
+      assert.isTrue(Option.isNone(yield* sessions.running(parent.threadId)))
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('whose parent’s lead is at work: told after its turn, in the session it has', () =>
+    Effect.gen(function* () {
+      const situations = yield* Situations
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const { parent, child } = yield* parentAndChild
+      const sessionId = yield* sessions.start({ threadId: parent.threadId, agentId: 'codex' })
+      yield* until(turns(parent.threadId), (rows) => rows.length >= 1 && rows.every(finished))
+      yield* sql`UPDATE tasks SET state = 'done' WHERE id = ${child.taskId}`
+      yield* situations.look()
+      const told = yield* until(toldQuietly(parent.threadId), (rows) => rows.some((body) => body.includes('reach-the-network')))
+      assert.lengthOf(
+        told.filter((body) => body.includes('reach-the-network')),
+        1,
+      )
+      // The same lead, not one started again for it.
+      const running = yield* sessions.running(parent.threadId)
+      assert.isTrue(Option.isSome(running))
+      const [session] = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${parent.threadId}`
+      assert.strictEqual(session?.id, sessionId)
+    }).pipe(Effect.provide(withQueries())),
+  )
+})
+
+describe('A call set aside that the person answers later', () => {
+  it.live('declined: its lead is told not to make it again', () =>
+    Effect.gen(function* () {
+      const permissions = yield* Permissions
+      const sql = yield* SqlClient.SqlClient
+      const met = yield* lead
+      const asked = yield* Effect.forkChild(met.ask('git push'))
+      const call = yield* waiting(met.created.threadId)
+      yield* permissions.setAside(call.id)
+      yield* Fiber.join(asked)
+      yield* answer(call.id, 'reject')
+      const told = yield* until(
+        sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${met.created.threadId} AND body LIKE 'The person declined%'`,
+        (rows) => rows.length === 1,
+      )
+      assert.include(told[0]?.body ?? '', 'Run git push')
+      assert.include(told[0]?.body ?? '', "Don't make it again")
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('that reached a device at a time that can’t be read is left waiting for the person', () =>
+    Effect.gen(function* () {
+      const permissions = yield* Permissions
+      const situations = yield* Situations
+      const met = yield* lead
+      const asked = yield* Effect.forkChild(met.ask('git status'))
+      const call = yield* waiting(met.created.threadId)
+      yield* permissions.reached(call.id, 'iPhone', 'not a time')
+      yield* situations.look()
+      assert.isUndefined((yield* waiting(met.created.threadId)).setAside)
+      yield* answer(call.id, 'reject')
+      assert.strictEqual((yield* Fiber.join(asked)).decision, 'reject')
     }).pipe(Effect.provide(withQueries())),
   )
 })

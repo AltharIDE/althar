@@ -506,4 +506,36 @@ describe('a repository put on a host', () => {
       assert.deepInclude(yield* Effect.flip(publishRepository(input)), { reason: 'has_remote' })
     }),
   )
+
+  it.effect('made, where the host can’t be asked whether it was pushed, is taken for a host’s already and refused', () =>
+    Effect.gen(function* () {
+      const { root, bare, host, input } = setUp({ pushes: 'fail' })
+      yield* Effect.flip(publishRepository(input))
+      // Its origin is the one made, but what it has there can't be read: it may hold the person's work.
+      const refused = yield* Effect.flip(publishRepository(input))
+      assert.deepInclude(refused, { reason: 'has_remote', remote: join(bare, 'missing'), host: 'GitHub' })
+      assert.lengthOf(host.repositoriesMade, 1)
+      assert.strictEqual(git(root, 'remote', 'get-url', 'origin'), join(bare, 'missing'))
+    }),
+  )
+
+  it.effect('with a remote of another name only is refused by that remote, and nothing is made', () =>
+    Effect.gen(function* () {
+      const { root, host, input } = setUp()
+      git(root, 'remote', 'add', 'upstream', 'https://gitlab.com/someone/else.git')
+      const refused = yield* Effect.flip(publishRepository(input))
+      assert.deepInclude(refused, { reason: 'has_remote', remote: 'https://gitlab.com/someone/else.git' })
+      assert.lengthOf(host.repositoriesMade, 0)
+    }),
+  )
+
+  it.effect('on no branch, as a commit checked out, is pushed as main', () =>
+    Effect.gen(function* () {
+      const { root, bare, input } = setUp()
+      git(root, 'checkout', '--quiet', '--detach')
+      const published = yield* publishRepository(input)
+      assert.deepInclude(published, { remote: 'you/tidepool', branch: 'main' })
+      assert.strictEqual(git(bare, 'rev-parse', 'main'), git(root, 'rev-parse', 'HEAD'))
+    }),
+  )
 })

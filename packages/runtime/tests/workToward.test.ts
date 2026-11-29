@@ -605,4 +605,62 @@ describe('a branch the person makes from a branch list', () => {
       }).pipe(Effect.provide(runtimeWith({ github })))
     },
   )
+
+  it.live('says what it couldn’t reach: the repository on its host, its branches, or the branch to start from', () => {
+    const { working, bare } = hosted()
+    const missing = join(mkdtempSync(join(tmpdir(), 'althar-gone-')), 'missing.git')
+    let pushUrl = missing
+    const github = makeFakeService({ pushUrl: () => pushUrl })
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const { projectId, repositoryId } = yield* opened(working)
+      const refusal = (branch: string) =>
+        Effect.map(Effect.flip(makeBranch({ projectId, repositoryId, branch })), (error) =>
+          error._tag === 'BranchRefused' ? error.message : error._tag,
+        )
+      // The host doesn't have the repository its remote names.
+      assert.strictEqual(yield* refusal('release/3'), 'Althar couldn’t reach meridian/api. Try again.')
+      // It has it, but where git pushes to it there is nothing to list.
+      github.addRepository(['meridian', 'api'])
+      assert.strictEqual(yield* refusal('release/3'), 'Althar couldn’t reach meridian/api to read its branches. Try again.')
+      // Its default branch went from the host: nothing to start the new one from.
+      pushUrl = bare
+      git(bare, 'update-ref', '-d', 'refs/heads/main')
+      assert.strictEqual(yield* refusal('release/3'), 'Althar couldn’t read main on meridian/api. Try again.')
+      assert.strictEqual(spawnSync('git', ['rev-parse', '--verify', '-q', 'release/3'], { cwd: bare }).status, 1)
+      assert.strictEqual(spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/althar/start/release/3'], { cwd: working }).status, 1)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('is refused for a repository with no remote to make it on', () =>
+    Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const { projectId, repositoryId } = yield* opened(repository())
+      const refused = yield* Effect.flip(makeBranch({ projectId, repositoryId, branch: 'release/4' }))
+      assert.strictEqual(refused._tag, 'BranchRefused')
+      assert.include('message' in refused ? refused.message : '', 'isn’t on a code host Althar is connected to')
+    }).pipe(Effect.provide(runtimeWith({ github: makeFakeService() }))),
+  )
+
+  it.live('gives the person the branch made there as its push was refused, and leaves it where it is', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    const main = git(bare, 'rev-parse', 'main')
+    const elsewhere = git(bare, '-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit-tree', '-m', 'Elsewhere', `${main}^{tree}`)
+    // Someone makes it on the host while Althar's push of it is on its way, which then can't take it.
+    writeFileSync(
+      join(bare, 'hooks', 'pre-receive'),
+      `#!/bin/sh\nenv -u GIT_QUARANTINE_PATH git update-ref refs/heads/release/5 ${elsewhere}\nexit 1\n`,
+      { mode: 0o755 },
+    )
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const { projectId, repositoryId } = yield* opened(working)
+      assert.strictEqual(yield* makeBranch({ projectId, repositoryId, branch: 'release/5' }), 'release/5')
+      assert.strictEqual(git(bare, 'rev-parse', 'release/5'), elsewhere)
+      assert.strictEqual(git(working, 'rev-parse', 'refs/remotes/origin/release/5'), elsewhere)
+      assert.strictEqual(spawnSync('git', ['rev-parse', '--verify', '-q', 'refs/althar/start/release/5'], { cwd: working }).status, 1)
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
 })
