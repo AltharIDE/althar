@@ -91,6 +91,111 @@ const running = (id: string) => until(attempt(id), (rows) => rows.at(-1)?.state 
 const queued = (id: string) => until(attempt(id), (rows) => rows.at(-1)?.state === 'held' && rows.at(-1)?.holdReason === 'machine_busy')
 
 describe('pressure and the real admission queue', () => {
+  it.effect('holds a task when its enrolled worker is busy preparing a workspace the home cannot identify', () => {
+    const workerId = 'wrk_' + '6'.repeat(32)
+    const workerPath = repository()
+    let reportedBusy = true
+    let workspaceId: string | undefined
+    const opened: string[] = []
+    const workers: NonNullable<RuntimeOptions['workers']> = {
+      list: () => [
+        {
+          workerId,
+          providers: ['codex'],
+          busy: reportedBusy,
+          readiness: {
+            sandbox: { starts: true },
+            tools: [{ name: 'git', version: '2.43.0' }],
+            models: [],
+            agents: [{ providerId: 'codex', starts: true }],
+          },
+        },
+      ],
+      enrolled: () => [
+        {
+          workerId,
+          name: 'build-box',
+          connected: true,
+          busy: reportedBusy,
+          ...(workspaceId === undefined ? {} : { workspaceId }),
+          providers: ['codex'],
+          projectIds: [],
+        },
+      ],
+      open: (request) =>
+        Effect.gen(function* () {
+          opened.push(request.workspaceId)
+          const transport = yield* fakeWorker(workerPath, () => {})
+          return { path: workerPath, toolPort: request.toolPort, transport, checkpoint: Effect.void }
+        }),
+    }
+    return onTestClock(
+      Effect.gen(function* () {
+        const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const projectId = project.projectId as ProjectId
+        const busy = yield* Busy
+        const task = yield* start(projectId, 'Wait for an enrolled worker', workerId)
+        yield* queued(task.taskId)
+        yield* until(busy.waitsForWorker, (now) => now.get(task.taskId) === workerId)
+        assert.deepStrictEqual(opened, [])
+        workspaceId = 'unrecognised-workspace'
+        yield* busy.set(2)
+        yield* TestClock.adjust(Duration.seconds(2))
+        assert.strictEqual((yield* busy.waitsForWorker).get(task.taskId), workerId)
+        assert.deepStrictEqual(opened, [])
+        reportedBusy = false
+        yield* busy.set(3)
+        yield* running(task.taskId)
+        assert.lengthOf(opened, 1)
+        assert.isFalse((yield* busy.waitsForWorker).has(task.taskId))
+      }).pipe(Effect.provide(runtime(':memory:', {}, { workers, busy: { pressure: false } }))),
+    )
+  })
+
+  it.effect('returns to the configured capacity when the host stops reporting pressure', () => {
+    let readable = true
+    let failures = 0
+    const read = Effect.gen(function* () {
+      if (!readable) {
+        failures += 1
+        return yield* Effect.die(new Error('Host pressure probe unavailable'))
+      }
+      const at = yield* Clock.currentTimeMillis
+      return {
+        at,
+        cores: { busy: at, total: at * 4, count: 4 },
+        memory: { used: 50, total: 100 },
+        pressure: 'critical',
+        contention: 0.5,
+      } satisfies PressureReading
+    })
+    return onTestClock(
+      Effect.gen(function* () {
+        const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const projectId = project.projectId as ProjectId
+        const busy = yield* Busy
+        yield* busy.set(2)
+        yield* running((yield* start(projectId, 'Already running')).taskId)
+        yield* TestClock.adjust(Duration.seconds(5))
+        yield* until(busy.places, (places) => places.atOnce === 1 && places.why === 'memory')
+        const waiting = yield* start(projectId, 'Waiting for capacity')
+        yield* queued(waiting.taskId)
+        readable = false
+        yield* TestClock.adjust(Duration.seconds(5))
+        yield* running(waiting.taskId)
+        assert.deepInclude(yield* busy.places, { configured: 2, atOnce: 2, why: null, waiting: 0 })
+        yield* TestClock.adjust(Duration.seconds(5))
+        yield* until(
+          Effect.sync(() => failures),
+          (count) => count >= 2,
+        )
+        assert.deepInclude(yield* busy.places, { atOnce: 2, why: null })
+      }).pipe(
+        Effect.provide(runtime(':memory:', {}, { busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: { read } } })),
+      ),
+    )
+  })
+
   it.effect('says which waiting tasks are held back, and starts one anyway as the person’s own start', () => {
     const read = Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis

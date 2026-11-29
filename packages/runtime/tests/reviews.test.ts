@@ -1790,6 +1790,49 @@ describe('finding pull requests to review', () => {
 })
 
 describe('the coordinator reading a pull request', () => {
+  it.live('distinguishes an unqueued pull request, duplicate check names and an external check with no host log', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare, conflictsOf: () => false })
+    github.addRepository(['meridian', 'api'])
+    const pull = github.addPullRequest({ path: ['meridian', 'api'], title: 'Check discovery', author: 'dana' })
+    github.setChecks(pull.number, [
+      { name: 'verify', state: 'passed' },
+      { name: 'verify', state: 'failed', log: 'second attempt failed' },
+      { name: 'external', state: 'failed', url: 'https://ci.test/external' },
+    ])
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(at.working)
+      const input = { pull_request: pull.number }
+      assert.include(yield* callTool(coordinator, 'read_pull_request', input), 'It has no conflicts with main.')
+      assert.include(yield* callTool(coordinator, 'read_checks', { ...input, ref: 'main', queue: true }), 'Choose queue or ref')
+      assert.include(yield* callTool(coordinator, 'read_checks', { ...input, queue: true }), 'no merge-queue build')
+      assert.include(yield* callTool(coordinator, 'read_check_log', { ...input, queue: true, check: 'verify' }), 'no merge-queue build')
+      assert.include(yield* callTool(coordinator, 'read_check_log', { ...input, check: 'VERIFY' }), 'That check name is ambiguous')
+      assert.include(yield* callTool(coordinator, 'read_check_log', { ...input, check: 'external' }), 'https://ci.test/external')
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('can read a pull request that has no head or description, and says why no checks can be read', () => {
+    const at = hosted()
+    const service = makeFakeService({ pushUrl: () => at.bare })
+    const github: FakeService = {
+      ...service,
+      change: (...args) => Effect.map(service.change(...args), (change) => ({ ...change, headSha: null })),
+    }
+    github.addRepository(['meridian', 'api'])
+    const pull = github.addPullRequest({ path: ['meridian', 'api'], title: 'Empty head', author: 'dana', state: 'closed' })
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(at.working)
+      const input = { pull_request: pull.number }
+      const read = yield* callTool(coordinator, 'read_pull_request', input)
+      assert.include(read, 'dana (closed)')
+      assert.include(read, 'It has no description.')
+      assert.notInclude(read, 'whether it conflicts')
+      assert.include(yield* callTool(coordinator, 'read_checks', input), 'has no commit to read')
+      assert.include(yield* callTool(coordinator, 'read_check_log', { ...input, check: 'verify' }), 'has no commits, so no checks')
+    }).pipe(Effect.provide(withQueries(github)))
+  })
+
   it.live('reads queue failure details, job listings and whole logs by pull-request number', () => {
     const at = hosted()
     const github = makeFakeService({
