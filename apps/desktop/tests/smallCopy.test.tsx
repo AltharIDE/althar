@@ -13,8 +13,8 @@ import { localText } from '../src/renderer/shared/local'
 import { linkedWords } from '../src/renderer/shared/noteLinks'
 import { StandInPlace, standInText } from '../src/renderer/shared/StandInPlace'
 
-const taken = { why: 'taken', by: { title: 'Pairing' }, repository: 'althar' } as CheckoutWait
-const committed = { why: 'committed', by: { title: 'Pairing' }, repository: 'althar' } as CheckoutWait
+const taken: CheckoutWait = { why: 'taken', by: { taskId: 'task_1', title: 'Pairing' } }
+const committed: CheckoutWait = { why: 'changes', repository: 'althar' }
 
 describe('words and marks the window keeps for itself', () => {
   afterEach(() => {
