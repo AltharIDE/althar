@@ -2677,6 +2677,11 @@ export const ProjectWorker = Schema.Struct({
   readiness: Schema.optionalKey(WorkerReadiness),
   /** What the project's files need that it lacks, where they need anything it lacks. */
   needs: Schema.optionalKey(Schema.Array(ToolNeed)),
+  /**
+   * Enrolled and allowed on the project, not connected now: listed so the window can say so; nothing is placed on it until
+   * it is back. None from an older home, which lists only those connected.
+   */
+  offline: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ProjectWorker = typeof ProjectWorker.Type
 export type WorkerCapacity = typeof WorkerCapacity.Type

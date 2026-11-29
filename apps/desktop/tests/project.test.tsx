@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type CoordinatorSnapshot, type ThreadItem } from '@althar/contracts'
+import { ApiError, type CoordinatorSnapshot, type ProjectWorker, type ThreadItem } from '@althar/contracts'
 import { Room } from '@althar/ui'
 
 import { ProjectView } from '../src/renderer/features/project/ProjectView'
@@ -645,32 +645,112 @@ describe('the Talk room', () => {
     expect(client.startPlan).toHaveBeenCalledTimes(2)
   })
 
-  it('offers a held plan the worker at once, as last read, while the home’s read of its workers is still on its way', async () => {
-    const workerId = 'wrk_' + 'c'.repeat(32)
-    const free = { workerId, name: 'hermes-box', providers: ['claude-code'], busy: false, readiness: CHECKED }
+  /** The held plan the person asked about: Opus 5.5 leads in a worktree, GPT-6.2 Sol reviews, one repository. */
+  const heldOnOpus = () => {
     const plan = card().plan
     if (plan == null) throw new Error('The task card fixture needs a plan.')
-    const held = card({
+    return card({
       phase: 'held',
-      plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false } },
+      plan: {
+        ...plan,
+        startsAt: null,
+        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        steps: [
+          { key: 'implement', agentId: 'claude-code', model: 'opus', effort: 'medium', skipped: false },
+          { key: 'review', agentId: 'codex', model: 'gpt-6.2-sol', skipped: false },
+        ],
+      },
     })
-    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(held)] }))
-    // Read once, as an earlier launch did.
-    const before = fakeClient({ getCoordinator, listProjectWorkers: vi.fn(async () => [free]) })
-    const first = withServices(<Project room={Room.Talk} />, before.client)
-    await screen.findByRole('button', { name: 'Runs on: This Mac' })
-    first.unmount()
-    // Launched again, the home slow to answer: the picker is there with the card, the worker in it.
-    let answer: (workers: ReadonlyArray<typeof free>) => void = () => undefined
-    const listProjectWorkers = vi.fn(() => new Promise<ReadonlyArray<typeof free>>((resolve) => (answer = resolve)))
-    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers }).client)
+  }
+  /** hermes-box as its own check found it: Claude Code signed in and starting, offering Opus 5.5, 6 GB free. */
+  const hermes = {
+    workerId: 'wrk_67912f4efb3c4687837ecf2c384476f5',
+    name: 'hermes-box',
+    providers: ['claude-code', 'codex'],
+    signedIn: ['claude-code', 'codex'],
+    busy: false,
+    capacity: { platform: 'linux', architecture: 'x64', cpuCores: 4, freeMemoryMib: 6_036, freeDiskMib: 65_366 },
+    readiness: { ...CHECKED, models: [{ providerId: 'claude-code', models: [{ id: 'opus', name: 'Opus 5.5' }] }] },
+  } as const
+  const pending = () => {
+    let answer: (workers: ReadonlyArray<ProjectWorker>) => void = () => undefined
+    let refuse: (error: Error) => void = () => undefined
+    const listProjectWorkers = vi.fn(
+      () =>
+        new Promise<ReadonlyArray<ProjectWorker>>((resolve, reject) => {
+          answer = resolve
+          refuse = reject
+        }),
+    )
+    return {
+      listProjectWorkers,
+      answer: (workers: ReadonlyArray<ProjectWorker>) => answer(workers),
+      refuse: (error: Error) => refuse(error),
+    }
+  }
+  const hermesRow = () => screen.getByRole('menuitemradio', { name: /hermes-box/ })
+
+  it('shows a held plan’s Runs on with the card on a first read, before the home has said which workers it has', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    const read = pending()
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: read.listProjectWorkers }).client)
+    // Nothing kept from before: the picker is there all the same, saying it reads them.
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
-    expect(listProjectWorkers).toHaveBeenCalled()
-    const row = await screen.findByRole('menuitemradio', { name: /hermes-box/ })
-    expect(row.getAttribute('aria-disabled')).not.toBe('true')
-    // The home's own read replaces it as it lands: here, the worker now at work.
-    await act(async () => answer([{ ...free, busy: true }]))
-    await waitFor(() => expect(screen.getByRole('menuitemradio', { name: /hermes-box/ }).textContent).toContain('At work'))
+    expect(screen.getByText('Reading this home’s workers…')).toBeTruthy()
+    // The home answers: hermes-box is offered, to pick.
+    await act(async () => read.answer([hermes]))
+    await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
+    expect(hermesRow().textContent).toContain('6 GB free')
+    expect(screen.getByText('The setup and lead run on the worker, the review on This Mac.')).toBeTruthy()
+  })
+
+  it('says a first read of the workers failed, and keeps the picker', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    const read = pending()
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: read.listProjectWorkers }).client)
+    await act(async () => read.refuse(new Error('The runtime did not answer.')))
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    expect(await screen.findByText('Couldn’t read this home’s workers. Trying again.')).toBeTruthy()
+  })
+
+  it('lists the workers last read at once, none to pick until the home confirms them, and none where its read fails', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    // Read once, as an earlier launch did.
+    const first = withServices(
+      <Project room={Room.Talk} />,
+      fakeClient({ getCoordinator, listProjectWorkers: vi.fn(async () => [hermes]) }).client,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
+    first.unmount()
+    // Launched again, the home slow to answer: hermes-box is listed with the card, checking.
+    const slow = pending()
+    const again = withServices(
+      <Project room={Room.Talk} />,
+      fakeClient({ getCoordinator, listProjectWorkers: slow.listProjectWorkers }).client,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    expect(hermesRow().getAttribute('aria-disabled')).toBe('true')
+    expect(hermesRow().textContent).toContain('Checking…')
+    await act(async () => slow.answer([hermes]))
+    await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
+    again.unmount()
+    // And where the home can't be read, it stays listed and can't be picked, saying so.
+    const failing = pending()
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: failing.listProjectWorkers }).client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await act(async () => failing.refuse(new Error('The runtime did not answer.')))
+    await waitFor(() => expect(hermesRow().textContent).toContain('Can’t check it now'))
+    expect(hermesRow().getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('lists a worker allowed on the project that isn’t connected, greyed, as Not connected', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    const away = { workerId: hermes.workerId, name: 'hermes-box', providers: [], busy: false, offline: true as const }
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: vi.fn(async () => [away]) }).client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await waitFor(() => expect(hermesRow().textContent).toContain('Not connected'))
+    expect(hermesRow().getAttribute('aria-disabled')).toBe('true')
   })
 
   it('names no default effort for a lead on a worker, which says its models and never their efforts', async () => {

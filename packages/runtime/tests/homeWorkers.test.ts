@@ -2,7 +2,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { AgentStartFailed } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 
-import { homeWorkers } from '../src/homeWorkers'
+import { homeWorkers, offlineWorkers } from '../src/homeWorkers'
 import type { WorkerAdmin, WorkerExecutionPlatform } from '../src/workerExecution'
 import { runtime } from './support'
 
@@ -82,4 +82,33 @@ describe('the home’s workers as Settings › Computers lists them', () => {
       })
     }).pipe(Effect.provide(runtime(':memory:'))),
   )
+})
+
+describe('a project’s workers not connected now, beside those that are', () => {
+  it('lists each allowed on the project and offline, by name, and never one connected, listed or not allowed', () => {
+    const project = 'proj_1'
+    const enrolled = platform(() => [
+      { workerId: 'wrk_away', name: 'hermes-box', connected: false, busy: false, providers: [], projectIds: [project] },
+      { workerId: 'wrk_held', connected: false, busy: true, providers: [], projectIds: [project] },
+      { workerId: 'wrk_other', connected: false, busy: false, providers: [], projectIds: ['proj_2'] },
+      { workerId: 'wrk_here', connected: true, busy: false, providers: ['codex'], projectIds: [project] },
+    ])
+    assert.deepStrictEqual(offlineWorkers(enrolled, project, []), [
+      { workerId: 'wrk_away', name: 'hermes-box', providers: [], busy: false, offline: true },
+      { workerId: 'wrk_held', providers: [], busy: true, offline: true },
+    ])
+    assert.deepStrictEqual(
+      offlineWorkers(enrolled, project, [{ workerId: 'wrk_away' }]).map((one) => one.workerId),
+      ['wrk_held'],
+    )
+    assert.deepStrictEqual(offlineWorkers(undefined, project, []), [])
+    assert.deepStrictEqual(
+      offlineWorkers(
+        platform(() => null),
+        project,
+        [],
+      ),
+      [],
+    )
+  })
 })

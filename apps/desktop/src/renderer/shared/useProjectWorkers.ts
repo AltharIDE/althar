@@ -4,9 +4,7 @@ import type { ProjectWorker } from '@althar/contracts'
 
 import { useServices } from '../data/services'
 
-const NONE: ReadonlyArray<ProjectWorker> = []
-
-/** The project's workers as the window last read them, by project, kept across launches. */
+/** The project's workers as the window last read them, by project, kept across launches: none read yet included. */
 const KEPT = 'althar.projectWorkers.'
 
 const keptOf = (projectId: string): ReadonlyArray<ProjectWorker> | undefined => {
@@ -20,37 +18,54 @@ const keptOf = (projectId: string): ReadonlyArray<ProjectWorker> | undefined => 
 
 const keep = (projectId: string, workers: ReadonlyArray<ProjectWorker>) => {
   try {
-    if (workers.length === 0) window.localStorage.removeItem(KEPT + projectId)
-    else window.localStorage.setItem(KEPT + projectId, JSON.stringify(workers))
+    window.localStorage.setItem(KEPT + projectId, JSON.stringify(workers))
   } catch {
     // Kept or not, the read itself stands.
   }
+}
+
+export interface ProjectWorkers {
+  /** As last read; null where this computer has never read them, its first read on its way or failed. */
+  readonly workers: ReadonlyArray<ProjectWorker> | null
+  /** As the home said them since this view showed; until then the list is the one kept, which places nothing. */
+  readonly confirmed: boolean
+  /** The latest read failed: it is tried again in a moment. */
+  readonly failed: boolean
 }
 
 /**
  * The project's workers as the home lists them now (ADR-103), each with what its own check found and what the project
  * needs that it lacks: read every few seconds while shown, one read for every view of the project. What shows them, a
  * plan's Runs on above all, draws at once from the last list read, kept for the session and across launches, and the
- * home's own read replaces it as it lands: it never waits on the home to appear.
+ * home's own read confirms or replaces it as it lands: it never waits on the home to appear.
  */
-export const useProjectWorkers = (projectId: string | undefined): ReadonlyArray<ProjectWorker> => {
+export const useProjectWorkersRead = (projectId: string | undefined): ProjectWorkers => {
   const { client } = useServices()
-  return (
-    useQuery({
-      queryKey: ['project-workers', projectId],
-      queryFn: async () => {
-        const workers = await client.listProjectWorkers(projectId ?? '')
-        if (projectId !== undefined) keep(projectId, workers)
-        return workers
-      },
-      enabled: projectId !== undefined,
-      retry: false,
-      refetchInterval: 5000,
-      gcTime: Infinity,
-      // As last read, until the home says how they stand now: read again at once all the same, each time a view shows them.
-      initialData: () => (projectId === undefined ? undefined : keptOf(projectId)),
-      initialDataUpdatedAt: 0,
-      staleTime: 0,
-    }).data ?? NONE
-  )
+  const read = useQuery({
+    queryKey: ['project-workers', projectId],
+    queryFn: async () => {
+      const workers = await client.listProjectWorkers(projectId ?? '')
+      if (projectId !== undefined) keep(projectId, workers)
+      return workers
+    },
+    enabled: projectId !== undefined,
+    retry: false,
+    refetchInterval: 5000,
+    gcTime: Infinity,
+    // As last read, until the home says how they stand now: read again at once all the same, each time a view shows them.
+    initialData: () => (projectId === undefined ? undefined : keptOf(projectId)),
+    initialDataUpdatedAt: 0,
+    staleTime: 0,
+  })
+  return {
+    workers: read.data ?? null,
+    confirmed: read.data !== undefined && read.isFetchedAfterMount && !read.isError,
+    failed: read.isError,
+  }
 }
+
+const NONE: ReadonlyArray<ProjectWorker> = []
+
+/** The project's workers as last read, none where none were ever read. */
+export const useProjectWorkers = (projectId: string | undefined): ReadonlyArray<ProjectWorker> =>
+  useProjectWorkersRead(projectId).workers ?? NONE

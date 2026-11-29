@@ -104,7 +104,7 @@ import { localTasksIn } from './local'
 import { PARENT_KEPT, tellOf, toldOf } from './forks'
 import { namedRemotes } from './git'
 import { MachineLoad } from './MachineLoad'
-import { homeWorkers } from './homeWorkers'
+import { homeWorkers, offlineWorkers } from './homeWorkers'
 import { modelRooms } from './modelRooms'
 import { PlanUsage } from './PlanUsage'
 import { Issues } from './Issues'
@@ -1370,9 +1370,11 @@ export const handlers = apiLayer(
         api(
           Effect.gen(function* () {
             const workers = config.workers?.list(projectId) ?? []
+            // Those allowed on it and not connected now, so the window says so rather than leaving them out: never placed on.
+            const away = offlineWorkers(config.workers, projectId, workers)
             // What the project's files need that each lacks, for a worker that has checked itself.
-            if (workers.every((worker) => worker.readiness === undefined)) return workers
-            return withNeeds(workers, yield* checkoutNeeds(projectId).pipe(Effect.orElseSucceed(() => [])))
+            if (workers.every((worker) => worker.readiness === undefined)) return [...workers, ...away]
+            return [...withNeeds(workers, yield* checkoutNeeds(projectId).pipe(Effect.orElseSucceed(() => []))), ...away]
           }).pipe(Effect.provideService(Instance, instance)),
         ),
       ListTasks: ({ projectId }) => api(queries.tasks(projectId)),

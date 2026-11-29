@@ -21,6 +21,7 @@ import {
   GOAL_LENGTH,
   goalCommand,
   type AttentionRequest,
+  type ProjectWorker,
   type Service,
   type TaskAction,
   type ThreadItem,
@@ -83,7 +84,7 @@ import { OpenIn, text as openInText, useEditors } from '../../shared/OpenIn'
 import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items'
 import { ModelChoice } from '../../shared/ModelChoice'
 import { pendingText } from '../../shared/Pending'
-import { useProjectWorkers } from '../../shared/useProjectWorkers'
+import { useProjectWorkersRead } from '../../shared/useProjectWorkers'
 import { device } from '../../shared/device'
 import { useHomeState } from '../homes/useHomes'
 import { runsOnText } from '../project/runsOn'
@@ -176,6 +177,8 @@ import { useTaskTitle } from '../../shared/taskTitle'
 import { turnsById } from '../../shared/turnTime'
 import { ReadFailed } from '../../shared/ReadFailed'
 import { pictureOf } from '../../shared/code/FilePicture'
+
+const NO_WORKERS: ReadonlyArray<ProjectWorker> = []
 
 /*
  * A task, with its faces under its header, as in the prototype: the
@@ -896,7 +899,8 @@ export function TaskView({
   // An agent's rename types itself into the title; the person's own shows at once.
   const typedTitle = useTaskTitle(snapshot?.task.id, snapshot?.task.title ?? '')
   // The project's workers: where it may move to, and, on one, what its lead may run there.
-  const workers = useProjectWorkers(snapshot?.project.id)
+  const workersRead = useProjectWorkersRead(snapshot?.project.id)
+  const workers = workersRead.workers ?? NO_WORKERS
   // Assigned a worker, it runs there whether or not the worker is listed now: one not listed yet, or gone, has said nothing,
   // so its picker offers only the lead agent's own default, which a run there starts on, never this home's models.
   const leadAgent = snapshot?.session?.agentId ?? snapshot?.task.lead?.agentId ?? null
@@ -1416,15 +1420,20 @@ export function TaskView({
             const current = worker.workerId === placedOn
             // The worker it runs on is at work on it: that's where it is, not a reason it can't be.
             const unfit = current ? undefined : workerUnfit(worker, leadSteps)
-            const hint =
-              unfit === undefined
+            // As last read, not yet confirmed by the home since this view showed: none to move to until it is.
+            const unsure = !current && unfit === undefined && !workersRead.confirmed
+            const hint = unsure
+              ? workersRead.failed
+                ? runsOnText.unconfirmed
+                : runsOnText.checking
+              : unfit === undefined
                 ? [runsOnText.free(worker.capacity?.freeMemoryMib), runsOnText.needs(worker)].filter(Boolean).join(' · ')
                 : runsOnText.unfit(unfit, agentName)
             return {
               value: worker.workerId,
               label: workerName(worker),
               ...(hint === undefined || hint === '' ? {} : { hint }),
-              ...(unfit === undefined ? {} : { disabled: true }),
+              ...(unfit === undefined && !unsure ? {} : { disabled: true }),
             }
           }),
         ],
