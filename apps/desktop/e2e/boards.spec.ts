@@ -284,7 +284,8 @@ const input = (electronApp: ElectronApplication, events: ReadonlyArray<object>) 
     if (contents === undefined) throw new Error('No canvas view.')
     for (const event of list) {
       contents.sendInputEvent(event as Electron.MouseInputEvent)
-      await new Promise((done) => setTimeout(done, 30))
+      // The canvas has drawn since, as it has between a person's own movements.
+      await contents.executeJavaScript('new Promise((done) => requestAnimationFrame(() => done(true)))')
     }
   }, events)
 
