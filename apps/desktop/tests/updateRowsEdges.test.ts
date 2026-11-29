@@ -165,9 +165,14 @@ describe('the worker fleet’s update row', () => {
   })
 
   it('says a fleet gone from the window’s list, and one that waits, can copy the command or cancel', () => {
-    expect(workersRow(fleet({ one: { workerId: 'wrk_1', name: 'hermes-box' } as FleetUpdate['one'] }), 1, vi.fn(), vi.fn())?.who).toBe(
-      'hermes-box',
-    )
+    expect(
+      workersRow(
+        fleet({ one: { workerId: 'wrk_1', name: 'hermes-box' } as unknown as NonNullable<FleetUpdate['one']> }),
+        1,
+        vi.fn(),
+        vi.fn(),
+      )?.who,
+    ).toBe('hermes-box')
     expect(workersRow(fleet({ state: 'failed', press: undefined }), 3, vi.fn(), vi.fn())?.end).toBeUndefined()
     expect(workersRow(fleet({ state: 'failed', ids: [] }), 3, vi.fn(), vi.fn())?.end).toBeUndefined()
     expect(workersRow(fleet({ state: 'byItself' }), 3, vi.fn(), vi.fn())).toMatchObject({
