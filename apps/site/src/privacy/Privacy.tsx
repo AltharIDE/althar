@@ -240,7 +240,8 @@ const PARTS: Part[] = [
             file changes. It’s encrypted. A copy older than 14 days isn’t shown, and is deleted the next time the app saves.
           </li>
           <li>
-            <strong>Drafts and anything not yet sent</strong>, encrypted too, until it’s sent or you put it aside or forget the home.
+            <strong>Drafts and anything not yet sent</strong>, encrypted too. A draft stays until you send or erase it, or forget the home.
+            Set aside, on something that may not have arrived, stops retrying it and keeps its text as a draft.
           </li>
         </ul>
         <p>On Android none of it is backed up. A backup of an iPhone can’t open the encrypted copy on another phone.</p>
@@ -278,9 +279,15 @@ const PARTS: Part[] = [
             keep keychain entries, such as keys and home addresses, after an app is deleted.
           </li>
           <li>
-            <strong>Your phone, as your home knows it:</strong> remove it on the home, from Pair a phone… on a computer or with{' '}
-            <code>althar-host revoke-device</code> on a server. It can no longer connect, and deletes its copy when it next tries. The home
-            keeps a record of the removed device, on your own machine.
+            <strong>A first pairing that didn’t finish</strong> can leave its key on the phone, with no home to forget and no button to
+            remove it. On iPhone it can stay after the app is deleted. Pairing that home and then forgetting it removes it.
+          </li>
+          <li>
+            <strong>Your phone, as your home knows it:</strong> remove it on the home. On a computer, use Pair a phone…; on a server, find
+            its id with <code>althar-host devices --profile &lt;path&gt;</code>, then run{' '}
+            <code>althar-host revoke-device --profile &lt;path&gt; --device-id &lt;id&gt;</code>. It can no longer connect, and the phone
+            deletes its copy of what you read when it next tries. Its key, the saved home and your drafts stay until you press Forget. The
+            home keeps a record of the removed device, on your own machine.
           </li>
           <li>
             <strong>Permissions:</strong> turn the camera or local network off in your phone’s settings at any time.
@@ -291,6 +298,11 @@ const PARTS: Part[] = [
           </li>
           <li>
             <strong>Problem reports:</strong> kept until we delete them. Ask, and we will.
+          </li>
+          <li>
+            <strong>What ML Kit sent from Android:</strong> Google holds it. We can’t delete it and don’t set how long it’s kept. See{' '}
+            <a href="https://policies.google.com/technologies/retention">how long Google keeps data</a>, and{' '}
+            <a href="https://policies.google.com/privacy">Google’s privacy policy</a> for how to ask Google about it.
           </li>
         </ul>
         <p>
