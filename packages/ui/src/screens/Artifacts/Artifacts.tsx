@@ -60,6 +60,8 @@ export interface ArtifactsText {
   saveFailed: string
   /** An artifact its own chat is still drawing the first version of. */
   drawing: string
+  /** One whose chat stopped before publishing a first version. */
+  undrawn: string
   /** Its latest version is new to you: its number, or 1 for a first. */
   fresh: (version: number) => string
   /** ⋯ and what it offers. */
@@ -97,6 +99,7 @@ export const artifactsText: ArtifactsText = {
   savingTo: (path) => `Saving to ${path}`,
   saveFailed: 'Saving failed',
   drawing: 'Drawing the first version',
+  undrawn: 'Not drawn yet',
   fresh: (version) => (version > 1 ? `v${version} new` : 'New'),
   more: 'More',
   open: 'Open',
@@ -126,6 +129,8 @@ export interface ArtifactRow {
   readonly saved?: { readonly repository: string; readonly path: string; readonly state: 'saving' | 'saved' | 'failed' } | null
   /** Its own chat is drawing its first version: it has no version, picture or kind of its own yet. */
   readonly drawing?: boolean
+  /** With drawing: its chat isn't at it, having stopped or failed before publishing. */
+  readonly stalled?: boolean
   /** Its latest version came after you last opened it: new to you. */
   readonly fresh?: boolean
 }
@@ -525,7 +530,9 @@ export function Artifacts({
                             </span>
                           </span>
                         </td>
-                        <td className={s.wide}>{row.drawing === true ? t.drawing : t.kinds[row.kind]}</td>
+                        <td className={s.wide}>
+                          {row.drawing === true ? (row.stalled === true ? t.undrawn : t.drawing) : t.kinds[row.kind]}
+                        </td>
                         <td className={cx(s.num, s.wide)}>{row.drawing === true ? '' : row.version}</td>
                         <td className={s.num}>
                           {row.openComments === 0 ? (
@@ -606,7 +613,7 @@ function Card({
           setMenu(true)
         }}
       >
-        <span className={cx(s.cardPicture, row.drawing === true && s.cardDrawn)} aria-hidden="true">
+        <span className={cx(s.cardPicture, row.drawing === true && row.stalled !== true && s.cardDrawn)} aria-hidden="true">
           {row.picture !== undefined && row.picture !== null ? (
             <img src={row.picture} alt="" draggable={false} />
           ) : (
@@ -619,10 +626,14 @@ function Card({
           <span className={s.cardTitle}>{row.title}</span>
           <span className={s.cardFacts}>
             {row.drawing === true ? (
-              <span className={s.cardLive}>
-                <LiveDot />
-                {t.drawing}
-              </span>
+              row.stalled === true ? (
+                <span>{t.undrawn}</span>
+              ) : (
+                <span className={s.cardLive}>
+                  <LiveDot />
+                  {t.drawing}
+                </span>
+              )
             ) : (
               <>
                 <span className={s.cardKind}>

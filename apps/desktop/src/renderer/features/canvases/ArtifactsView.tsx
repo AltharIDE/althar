@@ -68,6 +68,7 @@ export const drawingRowOf = (one: ArtifactDrawing, now = new Date()): ArtifactRo
   at: one.startedAt,
   openComments: 0,
   drawing: true,
+  stalled: one.working === false,
 })
 
 export function ArtifactsView({

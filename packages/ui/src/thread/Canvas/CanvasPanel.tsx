@@ -342,10 +342,10 @@ export function CanvasPanel({
 }
 
 /** A picture on a canvas, an SVG's or a picture's: at its own size, or the panel's where that is smaller, on the page's ground. */
-export function CanvasPicture({ src, alt }: { src: string; alt: string }) {
+export function CanvasPicture({ src, alt, onLoad }: { src: string; alt: string; onLoad?: () => void }) {
   return (
     <div className={s.picture}>
-      <img src={src} alt={alt} />
+      <img src={src} alt={alt} onLoad={onLoad} />
     </div>
   )
 }

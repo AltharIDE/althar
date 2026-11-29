@@ -1027,7 +1027,7 @@ export function ProjectView({
       ? null
       : (artifactsList ?? []).some(isNew)
         ? ('new' as const)
-        : (artifactsDrawing ?? []).length > 0
+        : (artifactsDrawing ?? []).some((one) => one.working === true)
           ? ('drawing' as const)
           : null
   // An artifact open in Artifacts takes the window as a task does: its row is in the project's place.

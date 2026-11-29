@@ -467,6 +467,11 @@ export const ArtifactDrawing = Schema.Struct({
   /** What it is, as whoever started it named it. */
   title: Schema.String,
   startedAt: Schema.String,
+  /**
+   * Its chat is at it now: a turn under way, one starting, or the first words not yet taken up. False where it stopped,
+   * failed or finished its turn without publishing, which still lists it here.
+   */
+  working: Schema.optional(Schema.Boolean),
 })
 export type ArtifactDrawing = typeof ArtifactDrawing.Type
 

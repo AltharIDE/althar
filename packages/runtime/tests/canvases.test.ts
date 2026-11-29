@@ -1194,6 +1194,10 @@ describe('an artifact’s own chat', () => {
           drawing.map((one) => one.title),
           ['Spring mood board'],
         )
+        // At work while its lead's turn waits.
+        assert.isTrue(
+          (yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === true))[0]?.working,
+        )
         const [one] = drawing
         if (one === undefined) return
         const board = yield* client.GetBoard({ projectId: opened.id })
@@ -1201,6 +1205,10 @@ describe('an artifact’s own chat', () => {
 
         // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.
         const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId}`
+        // Stopped before publishing, it is still listed, and no longer at work.
+        yield* client.StopTask({ commandId: commandId(), taskId: one.taskId })
+        const stopped = yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === false)
+        assert.strictEqual(stopped[0]?.working, false)
         draw(folder?.path ?? '', 'spring', { 'README.md': '# Spring\n' })
         const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: one.threadId, sessionId: 'session', taskId: one.taskId }
         yield* ask(setup, access, 'canvas_publish', { name: 'spring' })

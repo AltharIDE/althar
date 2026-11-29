@@ -1445,15 +1445,27 @@ export const handlers = apiLayer(
       // the project's artifacts from the moment it starts, until its first canvas.
       ListArtifactsDrawing: ({ projectId }) =>
         api(
-          Effect.map(
-            sql<{ taskId: string; threadId: string; projectId: string; title: string; startedAt: string }>`
-              SELECT k.id AS task_id, t.id AS thread_id, k.project_id, k.title, k.created_at AS started_at
+          Effect.gen(function* () {
+            // At work: mid-turn, a session starting, or first words that no session has taken up yet.
+            const turning = new Set((yield* sessions.onTasks).flatMap((one) => (one.turnRunning ? [one.taskId] : [])))
+            const rows = yield* sql<{
+              taskId: string
+              threadId: string
+              projectId: string
+              title: string
+              startedAt: string
+              starting: number
+            }>`
+              SELECT k.id AS task_id, t.id AS thread_id, k.project_id, k.title, k.created_at AS started_at,
+                (EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id AND s.state = 'starting')
+                  OR (NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+                    AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state = 'queued'))) AS starting
               FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
               WHERE k.project_id = ${projectId} AND k.artifact_chat = 1 AND k.artifact_canvas_id IS NULL
                 AND k.state IN ('open', 'draft')
-              ORDER BY k.created_at DESC, k.id DESC`,
-            (rows) => rows.map((row) => ({ ...row })),
-          ),
+              ORDER BY k.created_at DESC, k.id DESC`
+            return rows.map(({ starting, ...row }) => ({ ...row, working: starting === 1 || turning.has(row.taskId) }))
+          }),
         ),
       GetCanvas: ({ canvasId }) => api(canvases.get(canvasId)),
       GetArtifactsPlace: ({ projectId }) => api(canvasSaves.place(projectId)),

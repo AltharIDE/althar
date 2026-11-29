@@ -498,6 +498,55 @@ describe('the project’s Artifacts view', () => {
     expect(screen.queryByRole('heading', { name: 'The plan' })).toBeNull()
   })
 
+  it('keeps one new while its words are still on their way, or can’t be read', async () => {
+    for (const read of [() => new Promise<never>(() => {}), async () => Promise.reject(new Error('Gone'))]) {
+      const { client } = canvasClient({
+        listCanvases: vi.fn(async () => [{ ...listed[0]!, seen: 2 }]),
+        getCanvas: vi.fn(async () => ({ ...held, summary: { ...held.summary, seen: 2 } })),
+        readCanvasText: vi.fn(read),
+      })
+      const view = withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+      await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Sign-in flow, take 3, v3 new' }))
+      await panelOf('Sign-in flow, take 3')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(client.seeCanvas).not.toHaveBeenCalled()
+      view.unmount()
+      forgetArtifactsView()
+    }
+  })
+
+  it('sees a page once its own view has loaded it, not before', async () => {
+    type Tell = (threadId: string, news: { kind: 'shown'; canvasId: string; version: number }) => void
+    const listeners = new Set<Tell>()
+    const tell: Tell = (threadId, news) => listeners.forEach((one) => one(threadId, news))
+    const page = version(3, { kind: 'html', entry: 'index.html' })
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => [{ ...summary(CANVAS, 'sign-in-flow', page), seen: 2 }]),
+      getCanvas: vi.fn(async () => ({ ...held, summary: { ...summary(CANVAS, 'sign-in-flow', page), seen: 2 }, versions: [page] })),
+    })
+    const host = fakeHost({
+      canvases: {
+        show: vi.fn(),
+        close: vi.fn(),
+        cover: vi.fn(async () => {}),
+        still: vi.fn(async () => null),
+        chip: vi.fn(),
+        onGround: vi.fn((listener: Tell) => {
+          listeners.add(listener)
+          return () => void listeners.delete(listener)
+        }),
+      },
+    } as unknown as Parameters<typeof fakeHost>[0])
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client, host)
+    await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+    await userEvent.click(await screen.findByRole('button', { name: /v3 new/ }))
+    await waitFor(() => expect(listeners.size).toBeGreaterThan(0))
+    expect(client.seeCanvas).not.toHaveBeenCalled()
+    act(() => tell(THREAD, { kind: 'shown', canvasId: CANVAS, version: 3 }))
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+  })
+
   it('starts an artifact’s chat once, as the person goes to its composer, and one that has a chat starts none', async () => {
     const talked = { ...listed[1]!, chat: { taskId: 'task_chat', threadId: 'thr_chat' } }
     const { client } = canvasClient({ listCanvases: vi.fn(async () => [listed[0]!, talked]) })

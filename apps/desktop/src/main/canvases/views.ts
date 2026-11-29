@@ -246,8 +246,20 @@ export const startCanvases = (options: CanvasesOptions) => {
       if (take) event.preventDefault()
       if (hold !== undefined) void run(one, `globalThis.__altharGround?.hold(${JSON.stringify(hold)})`).catch(() => undefined)
     })
+    // A load that failed, or answered with an error, shows nothing to be seen.
+    let failed = false
+    view.webContents.on('did-start-navigation', (event) => {
+      if (event.isMainFrame && !event.isSameDocument) failed = false
+    })
+    view.webContents.on('did-navigate', (_event, _url, status) => {
+      if (status >= 400) failed = true
+    })
+    view.webContents.on('did-fail-load', (_event, _code, _why, _url, isMainFrame) => {
+      if (isMainFrame) failed = true
+    })
     // Each load of a canvas of boards starts its ground afresh, as a load starts its isolated world afresh.
     view.webContents.on('did-finish-load', () => {
+      if (!failed) send(one, { kind: 'shown', canvasId: one.target.canvasId, version: one.target.version })
       one.loads += 1
       if (one.target.boards === true) void ground(one, one.loads)
       else if (one.chip !== null) void pageChip(one, one.loads)

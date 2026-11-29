@@ -287,6 +287,15 @@ describe('the Artifacts view as cards', () => {
     expect(screen.getByRole('button', { name: 'Receipt' })).toBeInTheDocument()
   })
 
+  it('says one whose chat stopped before a first version isn’t drawn yet', async () => {
+    render(<Artifacts canvases={[row({ id: 'a', title: 'Widgets', drawing: true, stalled: true })]} onOpen={() => {}} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    expect(screen.getByText('Not drawn yet')).toBeInTheDocument()
+    expect(screen.queryByText('Drawing the first version')).toBeNull()
+    await userEvent.click(screen.getByRole('radio', { name: 'List' }))
+    expect(screen.getByText('Not drawn yet')).toBeInTheDocument()
+  })
+
   it('offers what else a card can be asked from ⋯, or pressing it with the other button', async () => {
     const onOpen = vi.fn()
     const onSaveTo = vi.fn()

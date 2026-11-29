@@ -459,7 +459,9 @@ describe('the project’s bar', () => {
       getCoordinator: vi.fn(async () => coordinatorSnapshot()),
       listCanvases: vi.fn(async () => [{ ...canvas, seen }]),
       listArtifactsDrawing: vi.fn(async () =>
-        drawing ? [{ taskId: 't9', threadId: 'th9', projectId: 'p1', title: 'Widgets', startedAt: '2026-10-05T09:00:00.000Z' }] : [],
+        drawing
+          ? [{ taskId: 't9', threadId: 'th9', projectId: 'p1', title: 'Widgets', startedAt: '2026-10-05T09:00:00.000Z', working: true }]
+          : [],
       ),
     })
     const first = withServices(<Project room={Room.Both} />, client)

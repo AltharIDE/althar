@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { CANVAS_DOWNLOADS, type CanvasDownloadFormat, type CanvasKind } from '@althar/contracts'
 import { Button, IconButton, Menu, MenuItem, Popover } from '@althar/ui'
@@ -61,14 +61,24 @@ export function DownloadCanvas({ projectId, canvasId, name, kind, version, manif
   const { host } = useServices()
   const download = host.canvases?.download
   const [busy, setBusy] = useState(false)
+  // A diagram is drawn after it loads, by the window: until it has, what is made from the drawing waits, its source doesn't.
+  const [drawn, setDrawn] = useState(() => (body?.querySelector('svg') ?? null) !== null)
+  useEffect(() => {
+    if (kind !== 'mermaid' || body === null) return setDrawn(false)
+    const look = () => setDrawn(body.querySelector('svg') !== null)
+    look()
+    const watching = new MutationObserver(look)
+    watching.observe(body, { childList: true, subtree: true })
+    return () => watching.disconnect()
+  }, [kind, body])
   const [failed, setFailed] = useState<{ readonly why: string; readonly format: CanvasDownloadFormat } | null>(null)
   if (download === undefined) return null
 
   const start = (format: CanvasDownloadFormat) => {
     setFailed(null)
     // A diagram is drawn in the window, so its SVG goes with the request.
-    const drawn = kind === 'mermaid' && format !== 'source' ? body?.querySelector('svg') : null
-    const svg = drawn === null || drawn === undefined ? undefined : new XMLSerializer().serializeToString(drawn)
+    const shown = kind === 'mermaid' && format !== 'source' ? body?.querySelector('svg') : null
+    const svg = shown === null || shown === undefined ? undefined : new XMLSerializer().serializeToString(shown)
     setBusy(true)
     void download({ projectId, canvasId, version, manifest, name, kind, format, ...(svg === undefined ? {} : { svg }) })
       .then((done) => {
@@ -111,8 +121,13 @@ export function DownloadCanvas({ projectId, canvasId, name, kind, version, manif
       {formats.map((format) => {
         const [words, hint] = formatWords(kind, format)
         return (
-          // oxlint-disable-next-line althar/press-at-once -- its result is the system's save dialog, which opens at once; the answer only says why a download failed
-          <MenuItem key={format} {...(hint === '' ? {} : { hint })} onSelect={() => start(format)}>
+          <MenuItem
+            key={format}
+            {...(hint === '' ? {} : { hint })}
+            disabled={kind === 'mermaid' && format !== 'source' && !drawn}
+            // oxlint-disable-next-line althar/press-at-once -- its result is the system's save dialog, which opens at once; the answer only says why a download failed
+            onSelect={() => start(format)}
+          >
             {words}
           </MenuItem>
         )
