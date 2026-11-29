@@ -876,7 +876,7 @@ export class SettingsTools extends Context.Service<
           id: 'althar/computers',
           title: 'Computers',
           scope: 'althar',
-          note: "Where the home's agents run: the home, and the workers it runs tasks on, one task at a time each. Adding a worker and removing one are the person's.",
+          note: "Where the home's agents run: the home, and the workers it runs tasks on, as many side by side as each takes. Adding a worker and removing one are the person's.",
           fields: {},
           read: () =>
             Effect.gen(function* () {

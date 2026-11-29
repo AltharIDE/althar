@@ -556,6 +556,8 @@ export class Sessions extends Context.Service<
       )
       const setups = yield* Setups
       const runtimeConfig = yield* RuntimeConfig
+      // A task's folder a worker kept while the home was away reaches the home's tools again by their port here.
+      runtimeConfig.workers?.homeTools?.(toolServer.port)
       // Told each look for where what an agent left running answers, where a test watches them.
       const looked = runtimeConfig.serving ?? (() => undefined)
       const skillsConfig = runtimeConfig.skills

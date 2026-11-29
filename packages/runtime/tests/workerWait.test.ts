@@ -29,6 +29,18 @@ describe('a worker’s hold', () => {
     expect(holdOn(enrolledAs({ busy: true, workspaceId: 'ws' }), 'project', 'worker')).toEqual({ kind: 'busy', workspaceId: 'ws' })
   })
 
+  it('is nothing on a worker that runs tasks side by side, at work on others, unless it is updating', () => {
+    const sideBySide = (updating: boolean): WorkerExecutionPlatform => ({
+      list: () => [{ workerId: 'worker', providers: [], busy: updating, sideBySide: true }],
+      open,
+      enrolled: () => [
+        { workerId: 'worker', connected: true, busy: true, sideBySide: true, workspaceId: 'ws', providers: [], projectIds: [] },
+      ],
+    })
+    expect(holdOn(sideBySide(false), 'project', 'worker')).toBeUndefined()
+    expect(holdOn(sideBySide(true), 'project', 'worker')).toEqual({ kind: 'busy' })
+  })
+
   it('is the project’s list otherwise, where a worker it doesn’t list is away', () => {
     expect(holdOn(listedAs(false), 'project', 'worker')).toBeUndefined()
     expect(holdOn(listedAs(true), 'project', 'worker')).toEqual({ kind: 'busy' })
@@ -48,7 +60,8 @@ describe('what the thread says while its lead waits', () => {
     const run = holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' }, { workspaceId: 'ws', agents: 0, commands: 1 })
     expect(run).toEqual({
       title: 'Waiting for hermes: a run of “Retry uploads” holds it.',
-      description: 'The lead starts there once that run is stopped. A worker works on one task at a time.',
+      description:
+        'The lead starts there once that run is stopped: its release works on one task at a time. Update it to run tasks side by side.',
     })
     expect(
       holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' }, { workspaceId: 'ws', agents: 1, commands: 1 }).title,

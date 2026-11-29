@@ -1177,6 +1177,7 @@ describe('a normal task assigned to a worker', () => {
         const managed: string[] = []
         const openings: Array<WorkerOpening> = []
         let managedStopped = 0
+        const terminals: Array<{ cols: number; rows: number }> = []
         let homeSandboxProbes = 0
         let workerAvailable = true
         let previewMode: 'live' | 'refuse' | 'closed' = 'live'
@@ -1242,6 +1243,26 @@ describe('a normal task assigned to a worker', () => {
                     ? []
                     : [[input.worktree, { head: stageState === 'changed' ? 'a'.repeat(40) : head, tree, index }]],
                 )
+              }),
+            openTerminal: (terminal) =>
+              Effect.gen(function* () {
+                assert.strictEqual(terminal.workerId, workerId)
+                assert.strictEqual(terminal.worktree, placed[0]?.site)
+                // Nothing of the task open there: it would open as its lead's start opens it.
+                assert.isDefined(terminal.opening)
+                terminals.push({ cols: terminal.cols, rows: terminal.rows })
+                terminal.front('bash')
+                terminal.output(Buffer.from('worker$ '))
+                let ended!: (result: AgentManagedExit) => void
+                const exit = new Promise<AgentManagedExit>((resolve) => {
+                  ended = resolve
+                })
+                const stop = async () => ended({ $typeName: 'althar.worker.v1.AgentManagedExit', outcome: AgentRunOutcome.STOPPED })
+                yield* Effect.addFinalizer(() => Effect.promise(stop))
+                return {
+                  path: '/worker/task',
+                  process: { exit, stop, write: async () => undefined, resize: () => undefined, hold: () => undefined },
+                }
               }),
             startCommand: (command) =>
               Effect.gen(function* () {
@@ -1368,18 +1389,18 @@ describe('a normal task assigned to a worker', () => {
         const { projectId } = readPreview
         const previewRun = { projectId, id: launch.id }
         yield* Effect.flip(client.OpenLaunchPreviewSocket({ ...previewRun, projectId: 'proj_' + '0'.repeat(32) }))
-        const remoteRunShell = yield* Effect.flip(
-          client.OpenTerminal({
-            commandId: commandId(),
-            projectId: project.id,
-            taskId: task.id,
-            launchId: launch.id,
-            id: 'term_worker_run',
-            cols: 80,
-            rows: 24,
-          }),
-        )
-        assert.include(remoteRunShell.message, 'It runs on Linux worker')
+        // A terminal beside its run opens where it runs, in the task's folder on its worker.
+        const remoteRunShell = yield* client.OpenTerminal({
+          commandId: commandId(),
+          projectId: project.id,
+          taskId: task.id,
+          launchId: launch.id,
+          id: 'term_worker_run',
+          cols: 80,
+          rows: 24,
+        })
+        assert.strictEqual(remoteRunShell.id, 'term_worker_run')
+        assert.deepStrictEqual(terminals, [{ cols: 80, rows: 24 }])
         previewMode = 'refuse'
         assert.include((yield* Effect.flip(client.ReadLaunchPreview(readPreview))).message, 'couldn’t reach the app')
         yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))
@@ -1426,17 +1447,17 @@ describe('a normal task assigned to a worker', () => {
         assert.lengthOf(setup, 1)
         assert.include(JSON.stringify(setup[0]?.content), 'Setup completed on the worker.')
         assert.isUndefined(permission(snapshot))
-        const shell = yield* Effect.flip(
-          client.OpenTerminal({
-            commandId: commandId(),
-            projectId: project.id,
-            taskId: task.id,
-            id: 'term_worker_copy',
-            cols: 80,
-            rows: 24,
-          }),
-        )
-        assert.include(shell.message, 'To work in its files here, copy them from its Worktree.')
+        // The task's own terminal opens on its worker too, with what its shell prints there.
+        const shell = yield* client.OpenTerminal({
+          commandId: commandId(),
+          projectId: project.id,
+          taskId: task.id,
+          id: 'term_worker_copy',
+          cols: 100,
+          rows: 30,
+        })
+        assert.strictEqual(shell.id, 'term_worker_copy')
+        assert.deepStrictEqual(terminals.at(-1), { cols: 100, rows: 30 })
         const requested = { projectId: project.id, taskId: task.id, source: 'worker' as const }
         yield* Effect.flip(client.PrepareWorkerSnapshot({ ...requested, projectId: 'proj_' + '0'.repeat(32) }))
         const copy = yield* client.PrepareWorkerSnapshot(requested)

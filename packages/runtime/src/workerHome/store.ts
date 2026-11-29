@@ -142,10 +142,14 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
         state TEXT NOT NULL CHECK(state IN ('active', 'exited', 'stopped', 'start_failed')),
         exit_code INTEGER CHECK(exit_code IS NULL OR exit_code BETWEEN 0 AND 255)
       ) STRICT;
-      CREATE UNIQUE INDEX IF NOT EXISTS agent_worker_active ON agent_worker_run(worker_id) WHERE state = 'active';
       CREATE UNIQUE INDEX IF NOT EXISTS agent_workspace_active ON agent_worker_run(workspace_id) WHERE state = 'active';
+      CREATE INDEX IF NOT EXISTS agent_worker_running ON agent_worker_run(worker_id) WHERE state = 'active';
       CREATE TABLE IF NOT EXISTS agent_worker_withdrawn (
         run_id TEXT PRIMARY KEY REFERENCES agent_worker_run(id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS agent_worker_folder (
+        run_id TEXT PRIMARY KEY REFERENCES agent_worker_run(id),
+        record TEXT NOT NULL CHECK(length(record) <= 65536)
       ) STRICT;
       CREATE TABLE IF NOT EXISTS worker_profile (
         worker_id TEXT PRIMARY KEY REFERENCES worker_enrollment(id),
@@ -194,6 +198,8 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       WHERE w.revoked = 0 ORDER BY w.rowid, p.project_id`)
     const withdraw = db.prepare(`INSERT OR IGNORE INTO agent_worker_withdrawn SELECT id FROM agent_worker_run
       WHERE worker_id = ? AND project_id = ? AND state = 'active'`)
+    // A worker runs tasks side by side: many runs at once, one in each workspace. An older ledger held one at a time.
+    db.exec('DROP INDEX IF EXISTS agent_worker_active')
     const projectDetails = db.prepare('SELECT project_id AS projectId, command_name AS commandName FROM project_attempt WHERE id = ?')
     const cancellable = db.prepare(
       "SELECT 1 FROM project_attempt WHERE worker_id = ? AND id = ? AND fence = ? AND state = 'claimed' AND cancel_requested = 1",
@@ -220,11 +226,17 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
     `)
     const runningAgent = db.prepare(`
       SELECT id AS runId, project_id AS projectId, provider_id AS providerId, workspace_id AS workspaceId
-      FROM agent_worker_run WHERE worker_id = ? AND state = 'active'
+      FROM agent_worker_run WHERE worker_id = ? AND state = 'active' ORDER BY rowid
     `)
+    // A run beside the worker's others: only a diagnostic or project command holds a worker to itself.
+    const agentWorker = `
+      SELECT id FROM worker_enrollment WHERE id = ? AND revoked = 0
+        AND NOT EXISTS (SELECT 1 FROM diagnostic WHERE worker_id = worker_enrollment.id AND state IN ('queued', 'offered', 'claimed'))
+        AND NOT EXISTS (SELECT 1 FROM project_attempt WHERE worker_id = worker_enrollment.id AND state IN ('queued', 'offered', 'claimed'))
+    `
     const beginAgent = db.prepare(`
       INSERT INTO agent_worker_run (id, worker_id, project_id, provider_id, workspace_id, state)
-      SELECT ?, candidate.id, ?, ?, ?, 'active' FROM (${availableWorker}) candidate
+      SELECT ?, candidate.id, ?, ?, ?, 'active' FROM (${agentWorker}) candidate
       WHERE EXISTS (SELECT 1 FROM agent_worker_journal WHERE worker_id = candidate.id)
         AND EXISTS (SELECT 1 FROM agent_worker_project WHERE worker_id = candidate.id AND project_id = ?)
         AND NOT EXISTS (SELECT 1 FROM agent_worker_run WHERE workspace_id = ? AND state = 'active')
@@ -234,6 +246,13 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       UPDATE agent_worker_run SET state = ?, exit_code = ?
       WHERE id = ? AND worker_id = ? AND state = 'active'
     `)
+    const keepFolder = db.prepare(`
+      INSERT INTO agent_worker_folder (run_id, record) SELECT id, ? FROM agent_worker_run WHERE id = ? AND state = 'active'
+      ON CONFLICT(run_id) DO UPDATE SET record = excluded.record
+    `)
+    const dropFolder = db.prepare('DELETE FROM agent_worker_folder WHERE run_id = ?')
+    const folderOf = db.prepare(`SELECT f.record FROM agent_worker_folder f JOIN agent_worker_run r ON r.id = f.run_id
+      WHERE f.run_id = ? AND r.worker_id = ? AND r.state = 'active'`)
     const permits = db.prepare(`SELECT 1 FROM agent_worker_project p JOIN worker_enrollment w ON p.worker_id = w.id
       WHERE p.worker_id = ? AND p.project_id = ? AND w.revoked = 0`)
     const permitsRun = db.prepare(`SELECT 1 FROM agent_worker_run r
@@ -245,7 +264,7 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       bind: (workerId, journalId) => journal.get(journalId, workerId) !== undefined,
       permits: (workerId, projectId) => permits.get(workerId, projectId) !== undefined,
       permitsRun: (workerId, runId) => permitsRun.get(workerId, runId) !== undefined,
-      outstanding: (workerId) => runningAgent.get(workerId) as ReturnType<AgentRunLedger['outstanding']>,
+      outstanding: (workerId) => runningAgent.all(workerId) as unknown as ReturnType<AgentRunLedger['outstanding']>,
       begin: (workerId, run) =>
         beginAgent.get(run.runId, run.projectId, run.providerId, run.workspaceId, workerId, run.projectId, run.workspaceId) !== undefined,
       finish: (workerId, result) => {
@@ -257,11 +276,23 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
               : result.outcome === AgentRunOutcome.START_FAILED
                 ? 'start_failed'
                 : undefined
-        return state !== undefined && finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes === 1
+        if (state === undefined || finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes !== 1) return false
+        dropFolder.run(result.runId)
+        return true
       },
+    }
+    /**
+     * What the home keeps of a task's folder open on a worker, by the run that holds it there: what it needs to take the
+     * folder up again after a restart, as the worker kept it (`AgentKeptRuns`). Kept while the run is outstanding.
+     */
+    const folders = {
+      keep: (runId: string, record: string) => keepFolder.run(record, runId).changes === 1,
+      drop: (runId: string) => void dropFolder.run(runId),
+      of: (workerId: string, runId: string) => folderOf.get(runId, workerId)?.record as string | undefined,
     }
     return {
       agents,
+      folders,
       close: () => db.close(),
       workerForCertificate: (fingerprint: string) => enrolled.get(fingerprint)?.id as string | undefined,
       /** The person removed the worker of this fingerprint, and hasn't added it again: it is told so when it connects. */

@@ -16,6 +16,9 @@ export const holdOn = (platform: WorkerExecutionPlatform, projectId: string, wor
   if (enrolled !== undefined) {
     const holding = enrolled.workspaceId === undefined ? {} : { workspaceId: enrolled.workspaceId }
     if (!enrolled.connected) return { kind: 'away', ...holding }
+    // At work on other tasks, one that runs them side by side takes this one too; it holds a start only while it updates.
+    if (enrolled.sideBySide === true)
+      return platform.list(projectId).find((one) => one.workerId === workerId)?.busy === true ? { kind: 'busy' } : undefined
     return enrolled.busy ? { kind: 'busy', ...holding } : undefined
   }
   const listed = platform.list(projectId).find((one) => one.workerId === workerId)
@@ -56,11 +59,13 @@ export const holdWords = (
         holder === undefined
           ? `Waiting for ${worker}: a run of another task holds it.`
           : `Waiting for ${worker}: a run of “${holder.title}” holds it.`,
-      description: 'The lead starts there once that run is stopped. A worker works on one task at a time.',
+      description:
+        'The lead starts there once that run is stopped: its release works on one task at a time. Update it to run tasks side by side.',
     }
   return {
     title: holder === undefined ? `Waiting for ${worker}: another run holds it.` : `Waiting for ${worker}: “${holder.title}” runs there.`,
-    description: 'The lead starts there once that one is done. A worker works on one task at a time.',
+    description:
+      'The lead starts there once that one is done: its release works on one task at a time. Update it to run tasks side by side.',
   }
 }
 

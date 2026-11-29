@@ -42,7 +42,7 @@ import { ASIDE_BUILDS, onScratch } from './scratch'
 import { Setups } from './Setups'
 import { POOL, type Tool, type ToolAccess, ToolRefused, ToolServer } from './ToolServer'
 import { toolRefusalOf } from './toolRefusal'
-import { taskWorker } from './workerExecution'
+import { taskWorker, type AssignedTerminal } from './workerExecution'
 import { workerCalled, workerRunOpening, workerRunRefusal } from './workerRun'
 import { readWorkerPreview, workerPreviewPort } from './workerPreviewHttp'
 
@@ -250,11 +250,15 @@ export class Launches extends Context.Service<
      * With where that is, in words: the run's, the task's title, or the
      * repository's name.
      */
-    terminalFolder(input: {
-      readonly projectId: string
-      readonly taskId: string | null
-      readonly launchId?: string
-    }): Effect.Effect<{ readonly path: string; readonly where: string }, unknown>
+    terminalFolder(input: { readonly projectId: string; readonly taskId: string | null; readonly launchId?: string }): Effect.Effect<
+      {
+        readonly path: string
+        readonly where: string
+        /** The task works on a worker: its terminal opens in its folder there, opened for it where nothing holds it. */
+        readonly worker?: Omit<AssignedTerminal, 'cols' | 'rows' | 'output' | 'front'>
+      },
+      unknown
+    >
     /** Every run still running, by its process, in every project: for how hard each works (`MachineLoad.ts`). */
     processes(): Effect.Effect<ReadonlyArray<{ readonly pid: number; readonly projectId: string; readonly taskId: string | null }>>
     /**
@@ -846,7 +850,7 @@ export class Launches extends Context.Service<
                         error._tag === 'WorkerTaken'
                           ? new LaunchRefused({
                               why: 'elsewhere',
-                              message: `${workerCalled(config.workers, input.projectId, worker.id)} took another task just now. A worker works on one task at a time: run this once that’s done.`,
+                              message: `${workerCalled(config.workers, input.projectId, worker.id)} took another task just now, and its release works on one task at a time. Update it to run tasks side by side, or run this once that’s done.`,
                             })
                           : new LaunchRefused({ why: 'elsewhere', message: error.reason }),
                       ),
@@ -1890,18 +1894,51 @@ export class Launches extends Context.Service<
           provide(
             Effect.gen(function* () {
               const launch = launchId === undefined ? undefined : (launches.get(launchId) ?? leftBehind.get(launchId))
-              if (launch?.workerId != null)
+              // A run on a worker: its terminal opens where it runs, in its task's folder there.
+              const ofTask = launch?.workerId != null ? launch.taskId : taskId
+              if (launch?.workerId != null && ofTask === null)
                 return yield* new LaunchRefused({
                   why: 'elsewhere',
-                  message: `It runs on ${workerNameOf(launch.workerId)}, where no terminal opens from here. Its output is in its run.`,
+                  message: `It runs on ${workerNameOf(launch.workerId)} for no task, where no terminal opens from here. Its output is in its run.`,
                 })
-              if (launch !== undefined && existsSync(launch.folder)) return { path: launch.folder, where: launch.where }
-              const onWorker = taskId === null ? null : yield* taskWorker(taskId)
-              if (onWorker !== null)
-                return yield* new LaunchRefused({
-                  why: 'elsewhere',
-                  message: `This task works on ${workerNameOf(onWorker)}. To work in its files here, copy them from its Worktree.`,
-                })
+              if (launch !== undefined && launch.workerId == null && existsSync(launch.folder))
+                return { path: launch.folder, where: launch.where }
+              const onWorker = ofTask === null ? null : yield* taskWorker(ofTask)
+              if (onWorker !== null && ofTask !== null) {
+                const [place] = yield* placesOf(projectId, ofTask, undefined)
+                if (place === undefined)
+                  return yield* new LaunchRefused({
+                    why: 'elsewhere',
+                    message: 'The task has no worktree on this computer to open on its worker.',
+                  })
+                if (config.workers?.openTerminal === undefined)
+                  return yield* new LaunchRefused({
+                    why: 'elsewhere',
+                    message: `This home can’t open terminals on ${workerNameOf(onWorker)}: update Althar here.`,
+                  })
+                const sql = yield* SqlClient.SqlClient
+                const [task] = yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${ofTask}`
+                return {
+                  path: place.root,
+                  where: task?.title ?? place.binding.name,
+                  worker: {
+                    workerId: onWorker,
+                    projectId,
+                    worktree: place.root,
+                    directory: (place.binding.within ?? '').split(sep).join('/'),
+                    // Nothing of the task open there: it opens as its lead's start would open it, as a command run there does.
+                    opening: workerRunOpening({
+                      setups,
+                      platform: config.workers,
+                      projectId,
+                      taskId: ofTask,
+                      workerId: onWorker,
+                      toolPort: toolServer.port,
+                      deviceId: instance.deviceId,
+                    }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+                  },
+                }
+              }
               const [place] = yield* placesOf(projectId, taskId, undefined)
               if (place === undefined)
                 return yield* new LaunchRefused({

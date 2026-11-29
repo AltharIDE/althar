@@ -314,17 +314,20 @@ export class Canvases extends Context.Service<
           const workerId = yield* taskWorker(access.taskId)
           const put = (yield* RuntimeConfig).workers?.putFiles
           if (workerId === null || put === undefined) return
-          // Its canvases above several repositories never come home from a worker: only one repository's folder does.
+          // A task of several repositories keeps its canvases above them, in its lead's own folder there, which no checkout
+          // carries: they go there as they are put here, and come home with its checkpoints (canvasMirror.ts).
           const [repositories] = yield* sql<{ count: number }>`
             SELECT count(*) AS count FROM workspaces WHERE task_id = ${access.taskId} AND access = 'write' AND state = 'ready'`
-          if ((repositories?.count ?? 0) > 1)
-            return yield* refuse(
-              'This task has several repositories on its worker, and a canvas’s files above them don’t travel between it and the home. Draw it in a task with one repository, or on the home.',
-            )
+          const several = (repositories?.count ?? 0) > 1
+          const [worktree] = several
+            ? yield* sql<{ path: string }>`
+                SELECT path FROM workspaces WHERE task_id = ${access.taskId} AND access = 'write' AND state = 'ready' ORDER BY rowid LIMIT 1`
+            : [{ path: folder }]
           yield* put({
             workerId,
             projectId: access.projectId,
-            worktree: folder,
+            worktree: worktree?.path ?? folder,
+            ...(several ? { root: true } : {}),
             files: [
               { path: `${CANVASES_FOLDER}/.gitignore`, bytes: new TextEncoder().encode('*\n') },
               ...files.map((file) => ({ path: `${CANVASES_FOLDER}/${path}/${file.path}`, bytes: file.bytes })),

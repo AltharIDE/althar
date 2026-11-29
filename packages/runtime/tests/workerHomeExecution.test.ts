@@ -70,6 +70,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         updateOf: () => undefined,
         retryUpdate: () => undefined,
         stopRun: () => false,
+        keepRuns: () => undefined,
         list: () => [
           {
             workerId: input.workerId,
@@ -87,6 +88,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
             ],
           )
           return {
+            runId: 'war_' + '7'.repeat(32),
             workspacePath: '/worker/task',
             toolPort: 4517,
             skillsPath: '/private/lead-skills',
@@ -305,6 +307,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     const finishCopy = yield* Deferred.make<void>()
     const written: Uint8Array[] = []
     const worker: WorkerAgentProcess = {
+      runId: 'war_' + '7'.repeat(32),
       workspacePath: '/worker/project',
       toolPort: 4517,
       output: new PassThrough(),
@@ -344,6 +347,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     const pool: AgentWorkerPool = {
       connect: () => assert.fail('No transport fixture needed'),
       connectPreview: () => assert.fail('No transport fixture needed'),
+      keepRuns: () => undefined,
       connected: () => [],
       openTools: () => undefined,
       history: () => undefined,
@@ -375,6 +379,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
           return worker
         }
         return {
+          runId: worker.runId,
           workspacePath: worker.workspacePath,
           output: worker.output,
           exit: worker.exit,

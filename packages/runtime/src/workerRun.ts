@@ -18,7 +18,7 @@ export const workerCalled = (platform: WorkerExecutionPlatform | undefined, proj
 
 /**
  * Why a command the person runs in a task can't start on its worker now, where something real keeps it: the worker isn't
- * connected, or it works on another task (it works on one at a time). None where it can take the command.
+ * connected, or, on an older release that works on one task at a time, it works on another. None where it can take it.
  */
 export const workerRunRefusal = (input: {
   readonly platform: WorkerExecutionPlatform | undefined
@@ -35,6 +35,8 @@ export const workerRunRefusal = (input: {
     if (platform.holds?.({ workerId, projectId, worktree: input.worktree }) === true) return undefined
     const enrolled = platform.enrolled?.()?.find((one) => one.workerId === workerId)
     const listed = platform.list(projectId).find((one) => one.workerId === workerId)
+    if (listed?.sideBySide === true)
+      return listed.busy ? `${name} is updating. Run this once it’s back on its new release, in a moment.` : undefined
     if (enrolled?.busy !== true && listed?.busy !== true) return undefined
     const sql = yield* SqlClient.SqlClient
     const [holder] =
@@ -43,9 +45,10 @@ export const workerRunRefusal = (input: {
         : yield* sql<{ taskId: string; title: string }>`
             SELECT t.id AS task_id, t.title FROM workspaces w JOIN tasks t ON t.id = w.task_id WHERE w.id = ${enrolled.workspaceId}`
     if (holder?.taskId === input.taskId) return `${name} is still stopping this task’s last run there. Run it again in a moment.`
+    // Its release runs one task at a time: a newer one runs them side by side.
     return holder === undefined
-      ? `${name} is working on another task. A worker works on one task at a time: run this once that’s done, or stop it.`
-      : `${name} is working on “${holder.title}”. A worker works on one task at a time: run this once that’s done, or stop it.`
+      ? `${name} is working on another task, and its release runs one task at a time. Update it to run tasks side by side, or run this once that’s done.`
+      : `${name} is working on “${holder.title}”, and its release runs one task at a time. Update it to run tasks side by side, or run this once that’s done.`
   })
 
 /**
@@ -80,7 +83,11 @@ export const workerRunOpening = (input: {
       SELECT s.agent_id FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
       WHERE t.task_id = ${taskId} AND t.kind = 'task' ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`.pipe(Effect.orDie)
     const ready = worker.providers.filter((providerId) => unreadyFor(worker, providerId) === undefined)
-    const providerId = lead !== undefined && ready.includes(lead.agentId) ? lead.agentId : ready[0]
+    // A worker that opens a task's folder with no agent of its own needs none ready to run a command there.
+    const providerId =
+      lead !== undefined && (ready.includes(lead.agentId) || worker.sideBySide === true)
+        ? lead.agentId
+        : (ready[0] ?? (worker.sideBySide === true ? worker.providers[0] : undefined))
     // None ready there: what its own check found, as a lead's start would say it.
     if (providerId === undefined)
       return yield* failed(

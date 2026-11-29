@@ -70,6 +70,7 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     updateOf: () => undefined,
     retryUpdate: () => undefined,
     stopRun: () => false,
+    keepRuns: () => undefined,
     list: () => [
       {
         workerId,
@@ -89,6 +90,7 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
       current = { ended }
       let owns = true
       const agent: WorkerAgentProcess = {
+        runId: 'war_' + '7'.repeat(32),
         workspacePath: '/worker/task',
         toolPort: 4517,
         ...(start?.setup === undefined

@@ -30,6 +30,8 @@ const journalId = `wjn_${'3'.repeat(32)}`
 
 const hello = (workerId: string, release: string, updatesOnRequest = true): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  sideBySide: false,
+  detachedRuns: [],
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -57,6 +59,10 @@ const hello = (workerId: string, release: string, updatesOnRequest = true): Agen
       fileReads: false,
       workspaceIndex: false,
       fileWrites: false,
+      manyCommands: false,
+      terminals: false,
+      folderFiles: false,
+      folderRuns: false,
     },
   ],
 })
