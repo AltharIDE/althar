@@ -275,6 +275,11 @@ export interface ShipOptions {
   readonly openDraft?: boolean | undefined
   /** A fresh press may take the committed work of a stopped run, without resuming its Implement. */
   readonly acceptStopped?: boolean | undefined
+  /**
+   * Whether it is still wanted, asked in the write that admits it: a Ship kept for after its lead's turn is let go by the
+   * person's Stop, which is either before it (nothing admitted) or after (the run it admitted stops with the task).
+   */
+  readonly wanted?: Effect.Effect<boolean> | undefined
 }
 
 /** What a Ship that went up says as it ends: its step's result, unless that was said already (`sayResult` false). */

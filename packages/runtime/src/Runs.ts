@@ -5,7 +5,7 @@ import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, ShipRoute }
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId, taskLifecycle, transition } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
-import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Schema, Stream } from 'effect'
+import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Layer, Option, Queue, Schema, Stream } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { Busy, type Order } from './Busy'
 import { touchCard } from './cards'
@@ -197,6 +197,11 @@ export class Runs extends Context.Service<
      * stops goes on behind. What the route leaves out stays as it was (ship_task's, which may say only one). ShipRefused
      * (`not_shipping`) where no Ship is under way.
      */
+    /**
+     * The person's Stop lets go of the Ships its lead asked for in its turn and that haven't started: none starts after this,
+     * and one admitted just before stops with the task. Whether there was one.
+     */
+    dropKept(taskId: string): Effect.Effect<boolean>
     routeShip(input: {
       readonly envelope: CommandEnvelope
       readonly taskId: string
@@ -3070,15 +3075,12 @@ export class Runs extends Context.Service<
         unstuck,
       })
 
-      /** The Ships kept for after their lead's turn, by task and change: asked again meanwhile, it is the same Ship. */
-      const keptShips = new Set<string>()
-
       /**
-       * A Ship its own lead asked for in its turn: kept, and started once that turn is over and nothing else of the task is
-       * at work (its plan's run going on, a review reading, a turn sent after it), as the lead was told. Refused at once,
-       * so the lead never says it is on its way, only where it could never ship: a task not found, settled, or with no run.
-       * What it then can't start is said on the task.
+       * The Ships kept for after their lead's turn, by task, then by change ('' for all of it): asked again meanwhile, it is
+       * the same Ship, going by the route asked last. Let go (`dropped`) by the person's Stop.
        */
+      const keptShips = new Map<string, Map<string, { route: ShipRoute | undefined; readonly dropped: Deferred.Deferred<void> }>>()
+
       /** Whether the person stopped the task: its latest run suspended, or its lead's latest turn interrupted, not failed. */
       const stoppedNow = (taskId: string) =>
         Effect.gen(function* () {
@@ -3092,6 +3094,12 @@ export class Runs extends Context.Service<
           return now !== undefined && (now.run === 'suspended' || (now.turn === 'interrupted' && now.errorClass === null))
         })
 
+      /**
+       * A Ship its own lead asked for in its turn: kept, and started once that turn is over and nothing else of the task is
+       * at work (its plan's run going on, a review reading, a turn sent after it), as the lead was told. Refused at once,
+       * so the lead never says it is on its way, only where it could never ship: a task not found, settled, with no run, or
+       * no change of the name asked for. What it then can't start is said on the task.
+       */
       const keepShip = (input: Parameters<Runs['Service']['ship']>[0]) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
@@ -3102,32 +3110,61 @@ export class Runs extends Context.Service<
           if (task === undefined || task.archived !== null) return yield* new NotFound({ kind: 'task', id: input.taskId })
           if ((task.state !== 'open' && task.state !== 'done') || task.runs === 0)
             return yield* new ShipRefused({ taskId: input.taskId, why: 'nothing' })
-          const key = `${input.taskId} ${input.change ?? ''}`
-          if (keptShips.has(key)) return
-          keptShips.add(key)
+          // A change named is one of the task's here, as its Ship finds it (by name or branch); whether it has commits waiting
+          // is for the Ship, once the turn has made them.
+          let change = ''
+          if (input.change !== undefined) {
+            const asked = input.change.trim()
+            const [named] = yield* sql<{ name: string | null; branch: string }>`
+              SELECT name, branch FROM workspaces WHERE task_id = ${input.taskId} AND device_id = ${instance.deviceId}
+                AND access = 'write' AND reviewing IS NULL AND state = 'ready'
+                AND (lower(coalesce(name, '')) = lower(${asked}) OR branch = ${asked}) LIMIT 1`
+            if (named === undefined) return yield* new ToolRefused({ message: `The task has no change “${input.change}” here.` })
+            change = (named.name ?? named.branch).toLowerCase()
+          }
+          const ofTask = keptShips.get(input.taskId) ?? new Map()
+          keptShips.set(input.taskId, ofTask)
+          const already = ofTask.get(change)
+          // Asked again before it starts: the same Ship, as far and with the review the lead said last.
+          if (already !== undefined) {
+            already.route = input.route
+            return
+          }
+          const entry = { route: input.route, dropped: yield* Deferred.make<void>() }
+          ofTask.set(change, entry)
+          const unlessDropped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            Effect.raceFirst(effect, Effect.andThen(Deferred.await(entry.dropped), Effect.interrupt))
           const kept = Effect.gen(function* () {
-            if (task.threadId !== null) yield* sessions.untilIdle(task.threadId, AFTER_TURN_WAIT)
+            if (task.threadId !== null) yield* unlessDropped(sessions.untilIdle(task.threadId, AFTER_TURN_WAIT))
             const over = (yield* Clock.currentTimeMillis) + Duration.toMillis(KEPT_SHIP_WAIT)
             for (let every = KEPT_SHIP_FIRST; ; every = Duration.min(Duration.times(every, 2), KEPT_SHIP_MOST)) {
+              if (yield* Deferred.isDone(entry.dropped)) return yield* Effect.interrupt
               const sent = yield* Effect.exit(
                 ship(input.taskId, input.envelope.actorId, {
                   onlyChange: input.change,
-                  ...(input.route === undefined ? {} : { route: input.route }),
+                  ...(entry.route === undefined ? {} : { route: entry.route }),
+                  wanted: Effect.map(Deferred.isDone(entry.dropped), (done) => !done),
                 }),
               )
               if (sent._tag === 'Success') return
+              if (yield* Deferred.isDone(entry.dropped)) return yield* Effect.interrupt
               const error = Cause.findErrorOption(sent.cause)
               const working = Option.isSome(error) && error.value instanceof ShipRefused && error.value.why === 'working'
               // Still at work after the turn: it waits for that too, rather than being dropped as the lead's turn ends. Not
               // past the person's Stop, which a request made before it keeps intact.
               if (!working || (yield* stoppedNow(input.taskId)) || (yield* Clock.currentTimeMillis) >= over)
                 return yield* Effect.failCause(sent.cause)
-              yield* Effect.sleep(every)
+              yield* unlessDropped(Effect.sleep(every))
             }
           })
           yield* Effect.forkIn(
             kept.pipe(
-              Effect.ensuring(Effect.sync(() => keptShips.delete(key))),
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (ofTask.get(change) === entry) ofTask.delete(change)
+                  if (ofTask.size === 0 && keptShips.get(input.taskId) === ofTask) keptShips.delete(input.taskId)
+                }),
+              ),
               Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : shipCouldNotStart(input.taskId, cause))),
               provide,
             ),
@@ -3135,11 +3172,34 @@ export class Runs extends Context.Service<
           )
         })
 
+      /** The person's Stop lets go of the Ships its lead asked for: none is admitted after this (`ShipOptions.wanted`). */
+      const dropKept = (taskId: string) =>
+        Effect.gen(function* () {
+          const ofTask = keptShips.get(taskId)
+          if (ofTask === undefined) return false
+          keptShips.delete(taskId)
+          // Each ends as it is let go, leaving its place: counted first.
+          const dropping = [...ofTask.values()]
+          for (const entry of dropping) yield* Deferred.succeed(entry.dropped, undefined)
+          if (dropping.length === 0) return false
+          const sql = yield* SqlClient.SqlClient
+          const [thread] = yield* sql<{ id: string; projectId: ProjectId }>`
+            SELECT id, project_id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
+          if (thread !== undefined)
+            yield* addItem({ projectId: thread.projectId, threadId: thread.id }, 'notice', {
+              source: 'runtime',
+              severity: 'info',
+              title: 'The Ship its lead asked for won’t run: the task was stopped.',
+            })
+          return true
+        })
+
       return Runs.of({
         run: (planId) => provide(run(planId)),
         skipReview: (input) => provide(skipReview(input)),
         declineReview: (taskId, actorId) => provide(declineReview(taskId, actorId)),
         mergeWaiting: (input) => provide(mergeWaiting(input)),
+        dropKept: (taskId) => provide(Effect.orDie(dropKept(taskId))),
         ship: (input) =>
           provide(
             input.afterTurn === true

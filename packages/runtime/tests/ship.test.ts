@@ -22,6 +22,7 @@ import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
 import { callTool, callToolWhole, fakeConnectors, HOST, hosted, items, runtime, until } from './support'
 import { identify } from '@althar/testing'
+import type { Holds } from '@althar/provider-adapters/testing'
 
 /*
  * Talking to a lead once its plan is done (a task is a conversation plus
@@ -36,6 +37,12 @@ import { identify } from '@althar/testing'
 const runtimeWith = (github: FakeService) =>
   Queries.layer.pipe(
     Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })),
+  )
+
+/** As `runtimeWith`, its agents holding at what `held` names until the test lets them go on. */
+const runtimeWithHolds = (github: FakeService, held: Holds) =>
+  Queries.layer.pipe(
+    Layer.provideMerge(runtime(':memory:', { holds: held }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })),
   )
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
@@ -721,10 +728,10 @@ describe('a Ship', () => {
       const pushed = git(bare, 'rev-parse', BRANCH)
       yield* say(task.threadId, 'Push it now. push pls [lead:push] [lead:slowly]')
       yield* until(sessions.busy(task.threadId), (busy) => busy)
-      const told = yield* callTool(yield* leadOf(task), 'ship_task', {})
+      const told = yield* callTool(yield* leadOf(task), 'ship_task', { far: 'ready' })
       assert.match(told, /^Althar ships this task once your turn ends: /)
-      // Asked again in the same turn, it is the same Ship.
-      assert.match(yield* callTool(yield* leadOf(task), 'ship_task', {}), /^Althar ships this task once your turn ends: /)
+      // Asked again in the same turn, as the person said otherwise, it is the same Ship, going as said last.
+      assert.match(yield* callTool(yield* leadOf(task), 'ship_task', { far: 'push' }), /^Althar ships this task once your turn ends: /)
       // Something of the task is still at work once the turn is over, as a review reading or a turn Althar sends next is.
       yield* sql`UPDATE threads SET waits_for_place = ${new Date().toISOString()} WHERE id = ${task.threadId}`
       yield* until(sessions.busy(task.threadId), (busy) => !busy)
@@ -745,11 +752,95 @@ describe('a Ship', () => {
       )
       assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), 'Tidy up before pushing')
       yield* until(results(task.threadId), (said) => said.at(-1)?.summary === 'Shipped 1 commit to PR #1.')
+      const shipped = yield* sql<{ far: string | null }>`
+        SELECT json_extract(parameters, '$.ships.route.far') AS far FROM runs WHERE task_id = ${task.taskId} AND plan_id IS NULL`
+      assert.deepStrictEqual(
+        shipped.map((one) => one.far),
+        ['push'],
+      )
       yield* Effect.sleep(Duration.seconds(1))
       assert.lengthOf(
         (yield* results(task.threadId)).filter((said) => said.summary === 'Shipped 1 commit to PR #1.'),
         1,
       )
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('its lead asked for in its turn while a Ship’s review reads waits for that review, then sends what the turn made', () => {
+    const { working, bare, github } = onGitHub()
+    // The review reads until the test lets it go on; the lead's slow turn keeps its own pace.
+    let reading = false
+    const review: Holds = {
+      has: (marker) => marker === '[review:slowly]',
+      open: () => {
+        reading = false
+      },
+      opened: () => !reading,
+    }
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const runs = yield* Runs
+      const sessions = yield* Sessions
+      const task = yield* opened(working, '[review:pass] [review:slowly]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      yield* say(task.threadId, 'Make it retry twice. tidy pls [lead:commit]')
+      yield* answered(task.threadId, task.turns + 1)
+      yield* until(heldAt(task.taskId), (at) => at !== null)
+      // The person ships it, and its review reads.
+      reading = true
+      yield* runs.ship({ envelope: yield* Runtime.envelope('task.ship', { taskId: task.taskId }), taskId: task.taskId })
+      const reviewOf = sql<{ state: string }>`
+        SELECT a.state FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+        JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${task.taskId} AND r.plan_id IS NULL AND n.node_key = 'review'
+        ORDER BY r.created_at, r.rowid`
+      yield* until(reviewOf, (rows) => rows[0]?.state === 'running')
+      // Meanwhile the person asks its lead for more, and to push it: its lead ships its own task in that turn.
+      yield* say(task.threadId, 'And log each retry, then push it. push pls [lead:push] [lead:slowly]')
+      yield* until(sessions.busy(task.threadId), (busy) => busy)
+      assert.match(yield* callTool(yield* leadOf(task), 'ship_task', {}), /^Althar ships this task once your turn ends: /)
+      yield* until(sessions.busy(task.threadId), (busy) => !busy)
+      // The turn is over and the review still reads: kept, nothing refused, nothing up yet.
+      assert.strictEqual((yield* reviewOf)[0]?.state, 'running')
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+      const warned = sql<{ title: string }>`
+        SELECT json_extract(content, '$.title') AS title FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'notice'
+          AND json_extract(content, '$.severity') = 'warning'`
+      assert.lengthOf(yield* warned, 0)
+      // The review reports: what it read goes up, then the kept Ship sends what the turn made, its own review first.
+      review.open('[review:slowly]')
+      yield* until(
+        Effect.sync(() => [git(bare, 'rev-parse', BRANCH), git(task.path, 'rev-parse', 'HEAD')] as const),
+        ([there, here]) => there === here && there !== pushed,
+      )
+      assert.strictEqual(git(bare, 'log', '-1', '--format=%s', BRANCH), 'Tidy up before pushing')
+      yield* until(heldAt(task.taskId), (at) => at === null)
+      assert.lengthOf(yield* warned, 0)
+    }).pipe(Effect.provide(runtimeWithHolds(github, review)))
+  })
+
+  it.live('its lead asked for in its turn is let go by the person’s Stop after that turn, and never starts', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const task = yield* opened(working, '[coordinator:plan-no-review]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      yield* say(task.threadId, 'Push it now. push pls [lead:push] [lead:slowly]')
+      yield* until(sessions.busy(task.threadId), (busy) => busy)
+      assert.match(yield* callTool(yield* leadOf(task), 'ship_task', {}), /^Althar ships this task once your turn ends: /)
+      yield* sql`UPDATE threads SET waits_for_place = ${new Date().toISOString()} WHERE id = ${task.threadId}`
+      // The turn ends as it should, then the person stops the task while the Ship is still kept.
+      yield* until(sessions.busy(task.threadId), (busy) => !busy)
+      yield* (yield* Tasks).stop({ envelope: yield* Runtime.envelope('task.stop', {}), taskId: task.taskId })
+      yield* sql`UPDATE threads SET waits_for_place = NULL WHERE id = ${task.threadId}`
+      yield* until(
+        sql<{ title: string }>`
+          SELECT json_extract(content, '$.title') AS title FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'notice'`,
+        (rows) => rows.some((row) => row.title === 'The Ship its lead asked for won’t run: the task was stopped.'),
+      )
+      yield* Effect.sleep(Duration.seconds(3))
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+      assert.lengthOf(yield* sql`SELECT id FROM runs WHERE task_id = ${task.taskId} AND plan_id IS NULL`, 0)
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
@@ -763,6 +854,10 @@ describe('a Ship', () => {
       )
       assert.strictEqual((unknown as { readonly _tag: string })._tag, 'NotFound')
       const task = yield* opened(working, '[coordinator:plan-no-review]')
+      // A change it doesn't have: refused as it is asked, not later on the task.
+      const unnamed = yield* callToolWhole(yield* leadOf(task), 'ship_task', { change: 'No such change' })
+      assert.isTrue(unnamed.isError)
+      assert.match(JSON.stringify(unnamed.content), /no change “No such change”/)
       // Settled as abandoned under its lead: nothing of it ships any more.
       yield* sql`UPDATE tasks SET state = 'abandoned' WHERE id = ${task.taskId}`
       const refused = yield* Effect.flip(

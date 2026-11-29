@@ -369,6 +369,8 @@ export class Tasks extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const standing = yield* standingOf(input.taskId)
           yield* pauseTaskGoal(input.taskId)
+          // What its lead asked to ship once its turn ended starts no more; one admitted just before stops with the rest.
+          yield* runs.dropKept(input.taskId)
           if (!actionsOf(standing).includes('stop')) return
           // Suspended first, so no step takes its agents stopping as one going.
           yield* sql.withTransaction(suspend(input.taskId, input.envelope, 'stopped'))

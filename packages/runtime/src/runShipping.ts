@@ -818,6 +818,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           !(yield* changes.keptOpen(taskId)) &&
           (yield* changes.onlyBaseWaits(taskId))
         ) {
+          if (options.wanted !== undefined && !(yield* options.wanted)) return yield* new ShipRefused({ taskId, why: 'working' })
           yield* changes.sendBaseOnly(taskId)
           if (route !== undefined && route.far !== 'push')
             for (const one of yield* changes.ofTask(taskId)) {
@@ -888,6 +889,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           Effect.gen(function* () {
             const at = yield* timestamp
             const executionId = yield* newId(Ids.workflowExecution)
+            // A Ship kept for after its lead's turn, let go meanwhile (the person's Stop): admitted in this write or not at all.
+            if (options.wanted !== undefined && !(yield* options.wanted)) return yield* new ShipRefused({ taskId, why: 'working' })
             if (replacing) {
               // Recheck after reading git and pinning the boundary. Retiring the predecessor and admitting this Ship are
               // one durable write: restart can resume neither an old implementation nor a half-admitted replacement.
