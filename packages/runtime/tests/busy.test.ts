@@ -778,7 +778,7 @@ describe('Agents at once', () => {
     }).pipe(Effect.provide(machine(1))),
   )
 
-  it.live('leave a waiting task out of the count and the holders it is shown', () =>
+  it.live('say no wait on a task with an agent of its own in a turn, whatever else of it waits', () =>
     Effect.gen(function* () {
       const { projectId } = yield* opened
       const task = yield* reviewed(projectId, 'Reviewed', 'Work on it. [lead:finish] [review:wait]')
@@ -786,10 +786,20 @@ describe('Agents at once', () => {
       yield* idle(task.threadId)
       // Althar tells the lead something while the task's reviewer holds the place: the lead's turn waits.
       yield* tell(task.threadId, 'The checks failed.')
-      const [queued] = yield* queuedOn(projectId, task.taskId)
-      assert.deepStrictEqual(countsOf(queued), { busy: 0, atOnce: 1 })
-      assert.deepStrictEqual(queued?.holders, [])
-      assert.strictEqual((yield* (yield* Busy).now).busy, 1)
+      yield* until(waitsOn(task.threadId), (since) => since !== null)
+      const busy = yield* Busy
+      const card = yield* cardOf(projectId, task.taskId)
+      assert.deepStrictEqual([card?.queued, card?.phase, card?.continues], [null, 'running', undefined])
+      assert.deepStrictEqual([(yield* busy.places).busy, (yield* busy.places).waiting], [1, 0])
+      // Another task that waits says the same number as the load peek, which counts it alone as waiting.
+      const other = yield* started(projectId, 'Other', 'Do it. [lead:finish]')
+      yield* waiting(other.taskId)
+      const [queued] = yield* queuedOn(projectId, other.taskId)
+      assert.deepStrictEqual([queued?.busy, (yield* busy.places).busy, (yield* busy.places).waiting], [1, 1, 1])
+      assert.deepStrictEqual(
+        queued?.holders?.map((holder) => [holder.title, holder.role, holder.reason]),
+        [['Reviewed', 'reviewer', 'turn']],
+      )
     }).pipe(Effect.provide(machine(1))),
   )
 
@@ -1025,6 +1035,51 @@ describe('Agents at once, and what they left running', () => {
         const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
         assert.strictEqual(second.outcome, 'running')
         yield* until(attempts(second.taskId), (rows) => rows[0]?.state === 'succeeded')
+      }),
+    ),
+  )
+
+  it.live('take no place for what a chat on Scratch left running, however hard it works', () =>
+    withCpu(1, (cpu) =>
+      Effect.gen(function* () {
+        cpu.burning = true
+        const { projectId } = yield* opened
+        const chat = yield* (yield* Projects).createTask({
+          envelope: yield* Runtime.envelope('task.create', { title: 'Chat' }),
+          projectId,
+          title: 'Chat',
+          description: 'Serve it. [lead:serve]',
+          draft: true,
+          plain: true,
+          shelf: 'scratch',
+          request: 'Serve it. [lead:serve]',
+        })
+        const actor = yield* person
+        const plans = yield* Plans
+        const planId = yield* plans.propose({
+          projectId,
+          taskId: chat.taskId,
+          steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }],
+          reason: null,
+          actorId: actor,
+          end: null,
+          here: true,
+          aside: true,
+          held: true,
+        })
+        yield* plans.start(planId, actor)
+        const sessions = yield* Sessions
+        yield* until(
+          Effect.map(sessions.running(chat.threadId), (live) =>
+            Option.isSome(live) && !live.value.turnRunning ? live.value.background : [],
+          ),
+          (left) => left.length === 1,
+        )
+        const busy = yield* Busy
+        yield* until(busy.now, (now) => now.holders.length === 0)
+        assert.strictEqual((yield* busy.places).busy, 0)
+        const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
+        assert.strictEqual(second.outcome, 'running')
       }),
     ),
   )

@@ -1597,7 +1597,22 @@ export class Coordinator extends Context.Service<
             aside: true,
           })
           yield* plans.start(planId, instance.coordinatorId)
-          return `Started the artifact ${title}: its own chat draws it now, and it shows in the project's Artifacts, where the person opens it and talks to it there. It is not a task or an aside. Say so in a sentence; don't draw it yourself.`
+          // The thread that started it shows it, as its chat draws it and once it is drawn (ADR-104).
+          // Of the turn that called it, so it stands under what that turn says rather than in one of its own.
+          const place = {
+            projectId: access.projectId as ProjectId,
+            threadId: access.threadId,
+            sessionId: access.sessionId,
+            ...(access.turnId == null ? {} : { deliveryId: access.turnId }),
+          }
+          yield* addItem(place, 'artifact', {
+            taskId: created.taskId,
+            threadId: created.threadId,
+            projectId: access.projectId,
+            title,
+            version: null,
+          })
+          return `Started the artifact ${title}: its own chat draws it now. It shows in this thread as a picture, under what you say, and in the project's Artifacts, where the person opens it and talks to it. It is not a task or an aside. Say so in a sentence, without repeating its title or what it will show at length; don't draw it yourself.`
         })
 
       /**
@@ -3391,7 +3406,7 @@ export class Coordinator extends Context.Service<
         ),
         tool(
           'start_artifact',
-          "Makes something for the person to look at as an artifact: a mockup, design directions, a mood board, a diagram, a page. Its own chat, with the lead you pick (a Claude model for design), draws it and publishes it; it shows in the project's Artifacts at once, where the person opens it and talks to it to change it. It is never a task on the board nor an aside, and nothing of it waits on the person. Use it, not start_task or an aside, whenever what they want is a thing to look at rather than work in the repository. Give it a title (what it is, in a few words) and the request in their words, with what the lead needs to know.",
+          "Makes something for the person to look at as an artifact: a mockup, design directions, a mood board, a diagram, a page. Its own chat, with the lead you pick (a Claude model for design), draws it and publishes it; it shows in the project's Artifacts at once, where the person opens it and talks to it to change it. It is never a task nor an aside. While its chat draws or asks the person something, the board shows it as an artifact (in Running, or in Needs you), and your thread shows it as a picture under what you say. Use it, not start_task or an aside, whenever what they want is a thing to look at rather than work in the repository. Give it a title (what it is, in a few words) and the request in their words, with what the lead needs to know.",
           {
             type: 'object',
             properties: {

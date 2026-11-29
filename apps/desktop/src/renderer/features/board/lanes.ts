@@ -147,10 +147,13 @@ export const lanesOf = (
   /** Of those, the tasks going into their merge queue, in it from just after the press. */
   queuing: ReadonlySet<string> = new Set(),
 ): Lanes => {
-  const every = asMerging(board.tasks, merging, queuing)
+  const all = asMerging(board.tasks, merging, queuing)
+  // An artifact's own chat is never an aside (ADR-104): in Running while it works, in Needs you while it asks the person,
+  // on no lane otherwise.
+  const every = all.filter((task) => task.artifact === undefined || task.phase === 'running' || task.phase === 'waiting')
   // A chat stays off the lanes, but for a call of its that waits on the person, and once it is settled.
-  const scratch = every.filter(isAside)
-  const tasks = every.filter((task) => !isAside(task))
+  const scratch = every.filter((task) => isAside(task) && task.artifact === undefined)
+  const tasks = every.filter((task) => !isAside(task) || task.artifact !== undefined)
   const of = (...phases: ReadonlyArray<BoardTask['phase']>) => tasks.filter((task) => phases.includes(task.phase))
   const waits = waitingOn(tasks, board.calls)
   const stopped = waits.stopped.toSorted((a, b) => (b.stopped?.at ?? '').localeCompare(a.stopped?.at ?? ''))

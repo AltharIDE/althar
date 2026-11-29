@@ -1350,7 +1350,7 @@ describe('saving a canvas to its repository', () => {
 describe('an artifact’s own chat', () => {
   const LEAD = { key: 'implement' as const, agentId: 'codex', model: null, skipped: false }
 
-  it.live('is one per canvas, never on the board or among the asides, briefed as the artifact’s, and what it publishes says so', () =>
+  it.live('is one per canvas, on the board as the artifact’s while open, briefed as the artifact’s, and what it publishes says so', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const setup = yield* connected
@@ -1381,9 +1381,9 @@ describe('an artifact’s own chat', () => {
         const thread = yield* client.GetThread({ threadId: chat.threadId })
         assert.deepStrictEqual(thread.task?.artifact, { canvasId: drawn.id })
 
-        // Never a task on the board, nor an aside's pill.
+        // On the board as the artifact's own chat, which the window shows while it draws or asks, never as an aside's pill.
         const board = yield* client.GetBoard({ projectId: opened.id })
-        assert.isFalse(board.tasks.some((task) => task.taskId === chat.id))
+        assert.deepStrictEqual(board.tasks.find((task) => task.taskId === chat.id)?.artifact, { canvasId: drawn.id })
         assert.isTrue(board.tasks.some((task) => task.taskId === first.task.id))
         assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
 
@@ -1432,57 +1432,106 @@ describe('an artifact’s own chat', () => {
     ),
   )
 
-  it.live('started by the coordinator, is drawing among the artifacts until its first canvas, which is then its own', () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const setup = yield* connected
-        const { client, sql } = setup
-        const { project: opened, coordinator } = yield* project(setup)
-        const said = yield* ask(setup, coordinator, 'start_artifact', {
-          title: 'Spring mood board',
-          request: 'A mood board for the spring classes. [lead:wait]',
-          lead: { agent: 'codex' },
-        })
-        assert.include(said, 'Started the artifact Spring mood board')
-        assert.include(
-          yield* ask(setup, coordinator, 'start_artifact', { title: 'Spring mood board', request: 'Again', lead: { agent: 'codex' } }),
-          'already',
-        )
-        const drawing = yield* client.ListArtifactsDrawing({ projectId: opened.id })
-        assert.deepStrictEqual(
-          drawing.map((one) => one.title),
-          ['Spring mood board'],
-        )
-        // At work while its lead's turn waits.
-        assert.isTrue(
-          (yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === true))[0]?.working,
-        )
-        const [one] = drawing
-        if (one === undefined) return
-        const board = yield* client.GetBoard({ projectId: opened.id })
-        assert.isFalse(board.tasks.some((task) => task.taskId === one.taskId))
+  it.live(
+    'started by the coordinator, is drawing among the artifacts until its first canvas, which is then its own; its thread shows it',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const setup = yield* connected
+          const { client, sql } = setup
+          const { project: opened, coordinator: tools } = yield* project(setup)
+          // The coordinator's session as the store has it, as a call's is: its item is of it, and so of its turn.
+          const sessionId = `sess_${'a1'.repeat(16)}`
+          yield* sql`INSERT INTO provider_sessions ${sql.insert({
+            id: sessionId,
+            projectId: opened.id,
+            threadId: tools.threadId,
+            agentId: 'codex',
+            state: 'active',
+            startedAt: '2026-01-01T00:00:00.000Z',
+          })}`
+          const coordinator: ToolAccess = { ...tools, sessionId }
+          const said = yield* ask(setup, coordinator, 'start_artifact', {
+            title: 'Spring mood board',
+            request: 'A mood board for the spring classes. [lead:wait]',
+            lead: { agent: 'codex' },
+          })
+          assert.include(said, 'Started the artifact Spring mood board')
+          assert.include(
+            yield* ask(setup, coordinator, 'start_artifact', { title: 'Spring mood board', request: 'Again', lead: { agent: 'codex' } }),
+            'already',
+          )
+          const drawing = yield* client.ListArtifactsDrawing({ projectId: opened.id })
+          assert.deepStrictEqual(
+            drawing.map((one) => one.title),
+            ['Spring mood board'],
+          )
+          // At work while its lead's turn waits.
+          assert.isTrue(
+            (yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === true))[0]?.working,
+          )
+          const [one] = drawing
+          if (one === undefined) return
+          // Its chat is on the board while it is open, said to be an artifact's, with no canvas yet.
+          const board = yield* client.GetBoard({ projectId: opened.id })
+          assert.deepStrictEqual(board.tasks.find((task) => task.taskId === one.taskId)?.artifact, { canvasId: null })
 
-        // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.
-        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId}`
-        // Stopped before publishing, it is still listed, and no longer at work.
-        yield* client.StopTask({ commandId: commandId(), taskId: one.taskId })
-        const stopped = yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === false)
-        assert.strictEqual(stopped[0]?.working, false)
-        draw(folder?.path ?? '', 'spring', { 'README.md': '# Spring\n' })
-        const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: one.threadId, sessionId: 'session', taskId: one.taskId }
-        yield* ask(setup, access, 'canvas_publish', { name: 'spring' })
-        assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
-        const spring = (yield* client.ListCanvases({ projectId: opened.id })).find((canvas) => canvas.name === 'spring')
-        assert.deepStrictEqual(spring?.chat, { taskId: one.taskId, threadId: one.threadId })
-        assert.strictEqual(spring?.latest.by.role, 'chat')
+          // The coordinator's thread shows it, once, by its chat: what it shows is read from there.
+          const shown = (yield* client.GetCoordinator({ projectId: opened.id })).items.filter((item) => item.kind === 'artifact')
+          assert.deepStrictEqual(
+            shown.map((item) => item.content),
+            [{ taskId: one.taskId, threadId: one.threadId, projectId: opened.id, title: 'Spring mood board', version: null }],
+          )
+          // Of the agent that started it, so it stands in that agent's turn, under what it says.
+          assert.deepStrictEqual(
+            shown.map((item) => item.agentId),
+            ['codex'],
+          )
 
-        // Deleted, its chat is abandoned with it: nothing is left drawing it.
-        yield* client.DeleteCanvas({ commandId: commandId(), canvasId: spring?.id ?? '' })
-        assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
-        const [abandoned] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${one.taskId}`
-        assert.strictEqual(abandoned?.state, 'abandoned')
-      }),
-    ),
+          // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.
+          const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId}`
+          // Stopped before publishing, it is still listed, and no longer at work.
+          yield* client.StopTask({ commandId: commandId(), taskId: one.taskId })
+          const stopped = yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === false)
+          assert.strictEqual(stopped[0]?.working, false)
+          draw(folder?.path ?? '', 'spring', { 'README.md': '# Spring\n' })
+          const access: ToolAccess = {
+            role: 'lead',
+            projectId: opened.id,
+            threadId: one.threadId,
+            sessionId: 'session',
+            taskId: one.taskId,
+          }
+          yield* ask(setup, access, 'canvas_publish', { name: 'spring' })
+          assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
+          const spring = (yield* client.ListCanvases({ projectId: opened.id })).find((canvas) => canvas.name === 'spring')
+          assert.deepStrictEqual(spring?.chat, { taskId: one.taskId, threadId: one.threadId })
+          assert.strictEqual(spring?.latest.by.role, 'chat')
+          const after = yield* client.GetBoard({ projectId: opened.id })
+          assert.deepStrictEqual(after.tasks.find((task) => task.taskId === one.taskId)?.artifact, { canvasId: spring?.id ?? '' })
+          // Its first version is the started item's to show: nothing new arrives in the coordinator's thread for it.
+          const items = () =>
+            Effect.map(client.GetCoordinator({ projectId: opened.id }), (thread) => thread.items.filter((item) => item.kind === 'artifact'))
+          assert.lengthOf(yield* items(), 1)
+
+          // A later version arrives there as an item of its own, saying which.
+          writeFileSync(join(folder?.path ?? '', CANVASES_FOLDER, 'spring', 'README.md'), '# Spring\n\nBlossom and clay.\n')
+          assert.include(yield* ask(setup, access, 'canvas_publish', { name: 'spring' }), 'Published spring v2 on v1')
+          const arrived = yield* items()
+          assert.deepStrictEqual(
+            arrived.map((item) => (item.kind === 'artifact' ? item.content.version : undefined)),
+            [null, 2],
+          )
+
+          // Deleted, its chat is abandoned with it: nothing is left drawing it, and it leaves the board.
+          yield* client.DeleteCanvas({ commandId: commandId(), canvasId: spring?.id ?? '' })
+          assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
+          const [abandoned] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${one.taskId}`
+          assert.strictEqual(abandoned?.state, 'abandoned')
+          const closed = yield* client.GetBoard({ projectId: opened.id })
+          assert.isFalse(closed.tasks.some((task) => task.taskId === one.taskId))
+        }),
+      ),
   )
 
   it.live('looks at a board of its canvas at the board’s size, headless, from files served for that one picture', () =>

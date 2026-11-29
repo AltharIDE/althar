@@ -54,6 +54,15 @@
   flex-shrink: 100;
   color: var(--t-3);
 }
+/* an artifact's chat: its glyph before the word, as its tile's chip has it */
+.artifact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.artifact > svg {
+  flex: none;
+}
 
 /* what a permission asks to run, in one line */
 .asks {
