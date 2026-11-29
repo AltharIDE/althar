@@ -213,12 +213,12 @@ describe('a review reads only the task’s own change, as its pull request does'
           lower = commit(root, 'lower.txt', 'Lower change')
           git(worktree.path, 'reset', '-q', '--hard', lower)
           commit(worktree.path, 'retry.txt', 'Retry')
-          // It squash-merged into main as a commit of its own, and the task was retargeted there: its recorded base still the lower.
+          // It squash-merged into main as a commit of its own, and the task was retargeted there as Althar does it: toward the
+          // default, which is no branch named (`retargetAbove`), its recorded base still the lower.
           git(root, 'switch', '-q', '-c', 'squashed', start)
           const squash = commit(root, 'lower.txt', 'Lower change')
           move(root, worktree.baseRef, squash)
-          const towards = worktree.baseRef.replace(/^origin\//, '')
-          yield* sql`UPDATE workspaces SET base_ref = 'lower', base_commit = ${lower}, toward = ${towards} WHERE id = ${worktree.id}`
+          yield* sql`UPDATE workspaces SET base_ref = 'lower', base_commit = ${lower}, toward = NULL WHERE id = ${worktree.id}`
         }),
       )
       // Where the branch meets main, so the lower change, which the pull request into main shows, is read too.

@@ -158,14 +158,18 @@ export const reviewBaseOf = (worktree: string, target: string | null, started: s
         Effect.orElseSucceed(() => started),
       )
 
-/** The ref of the branch a worktree's work goes into now: where it goes toward one, its remote's copy where there is one. */
-export const targetRefOf = (worktree: string, repository: { readonly toward: string | null; readonly baseRef: string }) =>
-  repository.toward === null
-    ? Effect.succeed(repository.baseRef)
-    : git(worktree, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${repository.toward}`).pipe(
-        Effect.as(`origin/${repository.toward}`),
-        Effect.orElseSucceed(() => repository.toward as string),
-      )
+/**
+ * The ref of the branch a worktree's work goes into now, its remote's copy where there is one: the branch it goes toward, or,
+ * going toward none, its repository's default. Never the base it was made from, which still names the branch below it for a
+ * stacked change retargeted onto the default once that one merged (`retargetAbove`, which leaves `toward` null then).
+ */
+export const targetRefOf = (worktree: string, repository: { readonly toward: string | null; readonly defaultBranch: string }) => {
+  const name = repository.toward ?? repository.defaultBranch
+  return git(worktree, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${name}`).pipe(
+    Effect.as(`origin/${name}`),
+    Effect.orElseSucceed(() => name),
+  )
+}
 
 /**
  * The files git tracks that a task changed since `base`, committed or not:
