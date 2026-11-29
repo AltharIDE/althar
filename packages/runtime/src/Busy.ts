@@ -23,9 +23,8 @@ import { PressureAdmission } from './resourcePressure'
  * place among them (DEV-58, ADR-032). An agent at work takes a place: a
  * task's lead, reviewer or helper while it starts or is in a turn. A
  * task takes one place for background work using CPU, if no agent of its
- * already holds one, and only while its run is under way. An idle session, the
- * leftover commands of a finished task or of one with no run (a chat), and an
- * agent waiting on the person take no place. The
+ * already holds one. An idle session, a finished step's leftover commands
+ * and an agent waiting on the person take no place. The
  * coordinator, its asides, the permission judge and the runs Althar makes itself take no
  * place. An aside's lead starts and takes every turn at once, including after a restart;
  * once it leaves Scratch it takes a task's place again.
@@ -669,10 +668,14 @@ export class Busy extends Context.Service<
             .filter((task) => task.state === 'done' || task.state === 'abandoned' || task.runState === 'suspended')
             .map((task) => task.id),
         )
-        // Only a run under way lets what its agents left running hold a place: not a finished one's, nor a task with none.
-        const underWay = new Set(
+        const finished = new Set(
           ended
-            .filter((task) => !stale.has(task.id) && task.publishing !== 1 && (task.runState === 'running' || task.runState === 'admitted'))
+            .filter(
+              (task) =>
+                stale.has(task.id) ||
+                task.publishing === 1 ||
+                (task.runState !== null && task.runState !== 'running' && task.runState !== 'admitted'),
+            )
             .map((task) => task.id),
         )
         // A turn waiting on the person releases its place. An open call can outlive the session or be set aside.
@@ -730,7 +733,7 @@ export class Busy extends Context.Service<
             take(session.taskId, session.reviewer, session.threadId, 'turn', helper)
           else if (!session.turnRunning && session.acceptingTurns !== false && told.has(session.threadId))
             take(session.taskId, session.reviewer, session.threadId, 'starting', helper)
-          else if (underWay.has(session.taskId) && session.background && (sampled.get(session.threadId)?.working ?? true))
+          else if (!finished.has(session.taskId) && session.background && (sampled.get(session.threadId)?.working ?? true))
             take(session.taskId, session.reviewer, session.threadId, 'background', helper)
         }
         // One task, one place: what its agents left running counts once, and not at all beside an agent of its at work.
@@ -1560,6 +1563,8 @@ export class Busy extends Context.Service<
           const { at, holders, placed } = yield* atWork
           const settings = yield* atOnce
           const waiters = yield* waiting
+          // A task with an agent at work is running, not waiting, whatever else of it waits: as Up next and its card say.
+          const working = new Set(holders.flatMap((holder) => (holder.kept ? [] : [holder.taskId])))
           // Agents at once counts the agents at work on this computer: a lead placed on a worker by its task's accepted plan,
           // and its helpers there with it, run on that worker and take none of its places, so they are counted apart; its
           // reviews run here.
@@ -1568,7 +1573,7 @@ export class Busy extends Context.Service<
             configured: settings.count,
             atOnce: capacity(settings),
             why: pressure.why(settings.count),
-            waiting: new Set(waiters.map(({ waiter }) => waiter.taskId)).size,
+            waiting: new Set(waiters.flatMap(({ waiter, line }) => (line || !working.has(waiter.taskId) ? [waiter.taskId] : []))).size,
             onWorkers: holders.filter((holder) => holder.workerId !== undefined).length,
           }
         }),

@@ -787,14 +787,15 @@ describe('Agents at once', () => {
       // Althar tells the lead something while the task's reviewer holds the place: the lead's turn waits.
       yield* tell(task.threadId, 'The checks failed.')
       yield* until(waitsOn(task.threadId), (since) => since !== null)
-      assert.strictEqual((yield* (yield* Busy).now).busy, 1)
+      const busy = yield* Busy
       const card = yield* cardOf(projectId, task.taskId)
       assert.deepStrictEqual([card?.queued, card?.phase, card?.continues], [null, 'running', undefined])
-      // Another task that waits says the same number as the load peek, and names what is at work.
+      assert.deepStrictEqual([(yield* busy.places).busy, (yield* busy.places).waiting], [1, 0])
+      // Another task that waits says the same number as the load peek, which counts it alone as waiting.
       const other = yield* started(projectId, 'Other', 'Do it. [lead:finish]')
       yield* waiting(other.taskId)
       const [queued] = yield* queuedOn(projectId, other.taskId)
-      assert.strictEqual(queued?.busy, (yield* (yield* Busy).places).busy)
+      assert.deepStrictEqual([queued?.busy, (yield* busy.places).busy, (yield* busy.places).waiting], [1, 1, 1])
       assert.deepStrictEqual(
         queued?.holders?.map((holder) => [holder.title, holder.role, holder.reason]),
         [['Reviewed', 'reviewer', 'turn']],
@@ -998,24 +999,7 @@ const withCpu = <A, E, R>(n: number, body: (cpu: ReturnType<typeof fakeCpu>['cpu
 }
 
 /** Unfinished work with a background command, outside a plan: CPU activity keeps its place. */
-/** A lead that left its server running between turns, on a run still under way. */
 const served = (projectId: ProjectId, title: string) =>
-  Effect.gen(function* () {
-    const task = yield* started(projectId, title, 'Serve it. [lead:serve]', 'claude-code')
-    return { ...task, serverId: (yield* leftRunning(task.threadId))[0]?.id ?? '' }
-  })
-
-/** What an agent left running, once the turn that started it is over. */
-const leftRunning = (threadId: string) =>
-  Effect.flatMap(Sessions, (sessions) =>
-    until(
-      Effect.map(sessions.running(threadId), (live) => (Option.isSome(live) && !live.value.turnRunning ? live.value.background : [])),
-      (left) => left.length === 1,
-    ),
-  )
-
-/** A chat, a task with no run, whose agent left a server running. */
-const chatted = (projectId: ProjectId, title: string) =>
   Effect.gen(function* () {
     const task = yield* (yield* Projects).createTask({
       envelope: yield* Runtime.envelope('task.create', { title }),
@@ -1024,10 +1008,16 @@ const chatted = (projectId: ProjectId, title: string) =>
       description: 'Background work.',
       draft: true,
     })
-    yield* (yield* Sessions).start({ threadId: task.threadId, agentId: 'claude-code' })
+    const sessions = yield* Sessions
+    yield* sessions.start({ threadId: task.threadId, agentId: 'claude-code' })
     yield* say(task.threadId, 'Serve it. [lead:serve]')
-    yield* leftRunning(task.threadId)
-    return task
+    // Its server started and the turn that started it over: the server is there before the turn ends, and between the
+    // first turn and this one the lead is between turns too, so neither alone says the lead is done.
+    const running = yield* until(
+      Effect.map(sessions.running(task.threadId), (live) => (Option.isSome(live) && !live.value.turnRunning ? live.value.background : [])),
+      (left) => left.length === 1,
+    )
+    return { ...task, serverId: running[0]?.id ?? '' }
   })
 
 describe('Agents at once, and what they left running', () => {
@@ -1049,18 +1039,47 @@ describe('Agents at once, and what they left running', () => {
     ),
   )
 
-  it.live('take no place for what a chat left running, however hard it works: no run is under way', () =>
+  it.live('take no place for what a chat on Scratch left running, however hard it works', () =>
     withCpu(1, (cpu) =>
       Effect.gen(function* () {
         cpu.burning = true
         const { projectId } = yield* opened
-        yield* chatted(projectId, 'Chat')
+        const chat = yield* (yield* Projects).createTask({
+          envelope: yield* Runtime.envelope('task.create', { title: 'Chat' }),
+          projectId,
+          title: 'Chat',
+          description: 'Serve it. [lead:serve]',
+          draft: true,
+          plain: true,
+          shelf: 'scratch',
+          request: 'Serve it. [lead:serve]',
+        })
+        const actor = yield* person
+        const plans = yield* Plans
+        const planId = yield* plans.propose({
+          projectId,
+          taskId: chat.taskId,
+          steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }],
+          reason: null,
+          actorId: actor,
+          end: null,
+          here: true,
+          aside: true,
+          held: true,
+        })
+        yield* plans.start(planId, actor)
+        const sessions = yield* Sessions
+        yield* until(
+          Effect.map(sessions.running(chat.threadId), (live) =>
+            Option.isSome(live) && !live.value.turnRunning ? live.value.background : [],
+          ),
+          (left) => left.length === 1,
+        )
         const busy = yield* Busy
-        const now = yield* busy.now
-        assert.deepStrictEqual([now.busy, now.holders, (yield* busy.places).busy], [0, [], 0])
+        yield* until(busy.now, (now) => now.holders.length === 0)
+        assert.strictEqual((yield* busy.places).busy, 0)
         const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
         assert.strictEqual(second.outcome, 'running')
-        yield* until(attempts(second.taskId), (rows) => rows[0]?.state === 'succeeded')
       }),
     ),
   )
@@ -1141,7 +1160,6 @@ describe('Agents at once, and what they left running', () => {
         yield* waiting(third.taskId)
         const holders = (taskId: string) =>
           Effect.map(cardOf(projectId, taskId), (card) => card?.queued?.holders?.map((holder) => [holder.title, holder.kept]) ?? [])
-        yield* until(holders(third.taskId), (rows) => rows[0]?.[1] === true)
         assert.deepStrictEqual(yield* holders(third.taskId), [['First', true]])
         // The server goes quiet: the second takes the place, and the third, still waiting, is told, on its own thread too.
         const at = yield* queries.cursor

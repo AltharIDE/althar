@@ -2868,7 +2868,7 @@ export type PlacesWhy = typeof PlacesWhy.Type
  * places, and how many the machine runs at once. It starts on its own, oldest
  * first, when one is free. `busy` and `holders` are every agent at work here,
  * the waiting task's own among them, so they read as the load peek does. A task
- * with an agent of its own in a turn says none: it is at work.
+ * with an agent of its own starting or in a turn says none: it is at work.
  */
 export const Queued = Schema.Struct({
   busy: Schema.Int,
@@ -2910,6 +2910,7 @@ export const Places = Schema.Struct({
   atOnce: Schema.Int,
   /** Null while as many may work as the number says. */
   why: Schema.NullOr(PlacesWhy),
+  /** How many tasks wait for a place with no agent of their own at work. */
   waiting: Schema.Int,
   /** Besides `busy`, the agents at work on the home's workers; none where an older home doesn't say (it counted them in `busy`). */
   onWorkers: Schema.optionalKey(Schema.Int),
