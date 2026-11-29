@@ -81,6 +81,13 @@
   flex: 1;
   min-height: 0;
 }
+.undrawn {
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--t-3);
+  background: var(--sunk);
+}
 @media (max-width: 760px) {
   .body {
     flex-direction: column;

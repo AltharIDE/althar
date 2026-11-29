@@ -41,14 +41,16 @@ const windowOf = (options: { tall?: number; element?: unknown; scale?: number; f
     close: () => void asked.push('close'),
   }
   let allowed: (url: string) => boolean = () => false
-  const open = (width: number, height: number, allows: (url: string) => boolean) => {
+  let guarded: ((url: string) => boolean) | null = null
+  const open = (width: number, height: number, allows: (url: string) => boolean, blocked: ((url: string) => boolean) | null) => {
     allowed = allows
+    guarded = blocked
     size = { width, height }
     asked.push(`open ${width}x${height}`)
     return window
   }
   const closed = () => asked.filter((one) => one === 'close').length
-  return { open, window, asked, closed, allows: (url: string) => allowed(url) }
+  return { open, window, asked, closed, allows: (url: string) => allowed(url), guarded: () => guarded }
 }
 
 const shot = { url: 'http://localhost:5173/', width: 800, height: 600, fullPage: false, selector: null, origins: [] }
@@ -123,6 +125,41 @@ describe('a screenshot drawn offscreen', () => {
     ])
       expect(window.allows(url), url).toBe(true)
     for (const url of ['file:///etc/passwd', 'ftp://localhost/']) expect(window.allows(url), url).toBe(false)
+  })
+})
+
+describe('a canvas’s page drawn offscreen (canvas_look)', () => {
+  const listener = (url: string) => url.startsWith('http://127.0.0.1:4100/')
+  const look = { ...shot, url: 'http://127.0.0.1:5000/secret/phone.html', canvas: true }
+
+  it('is held off Althar’s own listeners, its requests and its navigations, as the canvas view holds it', async () => {
+    const window = windowOf({ fails: new Error('ERR_BLOCKED_BY_CLIENT'), strays: 'http://127.0.0.1:4100/mcp' })
+    await expect(takeScreenshot(look, window.open, undefined, listener)).rejects.toThrow(
+      "the page went on to http://127.0.0.1:4100/mcp, one of Althar's own listeners, which a canvas never reaches",
+    )
+    // Its session cancels each request there: a frame's, a picture's, a fetch.
+    expect(window.guarded()?.('http://127.0.0.1:4100/mcp')).toBe(true)
+    expect(window.guarded()?.('http://127.0.0.1:5000/secret/style.css')).toBe(false)
+    expect(window.allows('http://127.0.0.1:4100/')).toBe(false)
+    expect(window.allows('https://fonts.googleapis.com/css')).toBe(true)
+    // Any other page is drawn as before, unguarded.
+    const page = windowOf()
+    await takeScreenshot(shot, page.open, undefined, listener)
+    expect(page.guarded()).toBeNull()
+    expect(page.allows('http://127.0.0.1:4100/')).toBe(true)
+  })
+
+  it('is laid out at its board’s own size however large, and its picture scaled down whole to fit', async () => {
+    const window = windowOf({ scale: 2 })
+    const taken = await takeScreenshot({ ...look, width: 6000, height: 9000, fit: { width: 3840, height: 8000 } }, window.open)
+    expect(window.asked[0]).toBe('open 6000x9000')
+    expect(taken).toMatchObject({ width: 3840, height: 5760 })
+    // One that fits is taken at 1×.
+    const small = await takeScreenshot(
+      { ...look, width: 390, height: 844, fit: { width: 3840, height: 8000 } },
+      windowOf({ scale: 2 }).open,
+    )
+    expect(small).toMatchObject({ width: 390, height: 844 })
   })
 })
 

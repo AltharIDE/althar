@@ -1,7 +1,10 @@
+import { dirname, join } from 'node:path'
+
+import { CANVASES_FOLDER } from '@althar/contracts'
 import type { ProjectId, WorksIn } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
-import { CANVAS_BRIEF } from './Canvases'
+import { CANVAS_BRIEF, CANVAS_LOOK } from './Canvases'
 import { type ModelNamer, modelNamer } from './coordinatorNews'
 import { thisDevice } from './device'
 import { errandLines } from './Errands'
@@ -45,6 +48,19 @@ interface SessionBriefsDependencies {
   readonly instance: InstanceInfo
   readonly policies: Policies['Service']
   readonly threads: Map<string, Running>
+}
+
+/**
+ * Where a task's agent writes its canvases' files, as canvas_publish and canvas_look read them (sentFiles.ts,
+ * agentFolderOf): in its one repository's copy, whatever folder in it the project is about; with several, in the folder
+ * that holds them, never in one of them.
+ */
+export const canvasesFolderOf = (thread: Pick<TaskThread, 'cwd' | 'repositories'>) => {
+  const [first] = thread.repositories
+  return join(
+    first === undefined ? thread.cwd : thread.repositories.length === 1 ? first.worktree : dirname(first.worktree),
+    CANVASES_FOLDER,
+  )
 }
 
 export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
@@ -241,10 +257,11 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
               JOIN canvas_versions v ON v.canvas_id = c.id AND v.number = (SELECT max(number) FROM canvas_versions WHERE canvas_id = c.id)
               WHERE c.id = ${canvasId}`
       const [first] = thread.repositories
+      const canvases = canvasesFolderOf(thread)
       const about =
         canvas === undefined
           ? 'The person asked for a new artifact, in the words below: draw it, then publish it with canvas_publish. For design work, lay its designs out as a canvas of boards (canvas.json), as canvas_publish describes; for anything else, the kind that shows it best. Its first version makes it the artifact this conversation is about.'
-          : `The artifact is ${canvas.title} (${canvas.name}, ${canvasId}), a ${canvas.kind === 'boards' ? 'canvas of boards' : canvas.kind} at v${canvas.version}. To change it, get it with canvas_get, which puts its files in .althar/canvases/${canvas.name}/ in your folder, change them there, and publish a new version of the same canvas with canvas_publish, based on the version you got. Read its comments with canvas_read; the person's pointed comments come with their messages, each on a part of a board.`
+          : `The artifact is ${canvas.title} (${canvas.name}, ${canvasId}), a ${canvas.kind === 'boards' ? 'canvas of boards' : canvas.kind} at v${canvas.version}. To change it, get it with canvas_get, which puts its files in ${canvases}/${canvas.name}/, change them there, and publish a new version of the same canvas with canvas_publish, based on the version you got. Read its comments with canvas_read; the person's pointed comments come with their messages, each on a part of a board.`
       return [
         why.kind === 'start'
           ? "You are an artifact's own chat in Althar: the person opened an artifact, a design, a diagram or a page the project's agents drew, and talks to it here, beside it, to ask about it or have it changed. Answer in your reply, briefly. When they ask for a change, make it and publish the artifact again: they see the new version beside the conversation as you publish it. There is no step to finish, no report, no finish_step or evidence to give, and nothing waits on the person: ask in your reply where you must."
@@ -253,8 +270,12 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         ...askedFor(thread),
         first === undefined
           ? `Your folder is ${thread.cwd}.`
-          : `Your folder is ${first.worktree}: a copy of ${withRole(first.name, first.role)} at ${first.baseRef}, with no branch and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it.`,
-        'Change nothing outside .althar/canvases/ in your folder: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.',
+          : thread.repositories.length === 1
+            ? `Your folder is ${first.worktree}: a copy of ${withRole(first.name, first.role)} at ${first.baseRef}, with no branch and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it.`
+            : `Your folder is ${dirname(first.worktree)}, which holds copies of the project's repositories side by side, with no branches and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it:\n${thread.repositories.map((repository) => `- ${withRole(repository.name, repository.role)}: ${repository.worktree}, at ${repository.baseRef}`).join('\n')}`,
+        // canvas_publish and canvas_look read the folder Althar starts the chat in (sentFiles.ts, agentFolderOf), above the copies where there are several.
+        `Write the artifact's files in ${canvases}/<name>/, that folder exactly, never in a repository's copy inside it: canvas_publish and canvas_look read them only there. Change nothing outside it: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.`,
+        CANVAS_LOOK,
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
         STANDING_DICTATED,
         ...(why.kind === 'start' ? [] : yield* threadSoFar(thread.threadId)),
@@ -459,8 +480,9 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         "Show each screenshot once. Don't hand over again, or take again, one you have already handed over, unless the screen has changed since. Never list your screenshots in a table or a list in a message: each one shows with its caption already.",
         // Althar draws a mermaid block as a diagram, in the thread and in a Markdown file the thread opens (packages/ui, Diagram).
         'When you explain something architectural or otherwise complicated, such as how parts of the code fit together or how a flow runs, include a diagram without being asked: a ```mermaid block, in a message or in a Markdown file you link, is drawn as a diagram in Althar.',
-        // The project's canvases, which every lead and the coordinator reach (ADR-104).
+        // The project's canvases, which every lead and the coordinator reach (ADR-104), and how a lead looks at what it draws.
         CANVAS_BRIEF,
+        CANVAS_LOOK,
         // Outputs, and the pull request, show the work as built: options and explorations stay in the thread.
         'A change\'s Outputs and its pull request show the work as it is now, from your screenshots in finish_step. Give each picture of the work as built a `view`, a short name you keep each time you take it again ("Running page"), so a later picture replaces it. Mark each option or direction the person chooses between, and each exploration, with `option`: those stay in the thread, where the person saw them. Mark a screenshot of main or the work before your change with `before`, and give it the same `view` as the picture of it after: the pull request shows the two side by side. The task owns a persistent visual collection: each handoff updates the views it names and adds new ones; every unrelated view stays without resubmitting it. Read it with read_gallery to recover its view IDs and revision, including after a handover or compaction. Captions may change; reuse the view ID. Retire views explicitly with finish_step gallery.remove; mark uncertain ones with gallery.invalidate, so older pictures stay visible without claiming they show the latest work. gallery.mode replace deliberately starts a new selection. These edits require expected_gallery_revision from read_gallery. Options stay outside a change’s collection. A recording can be an animated GIF; keep the original file so it plays when opened.',
         // Pictures the person asks to see show in the thread at any time, not as file names (show_pictures).

@@ -387,6 +387,7 @@ describe('a canvas as the Artifacts view lists it', () => {
       when: '2h ago',
       at: NOW,
       openComments: 2,
+      fresh: false,
       picture: null,
       saved: null,
     })
@@ -396,6 +397,16 @@ describe('a canvas as the Artifacts view lists it', () => {
       'Lead of a task',
     )
     expect(rowOf(summary(OTHER, 'plan', version(1, { by: { role: 'chat', taskId: 'task_3', taskTitle: null } })), now).by).toBe('')
+  })
+
+  it('is new to you while its latest version is past the one you last opened, never where the runtime doesn’t say', () => {
+    const at3 = summary(CANVAS, 'sign-in-flow', version(3))
+    expect([
+      rowOf({ ...at3, seen: 2 }).fresh,
+      rowOf({ ...at3, seen: null }).fresh,
+      rowOf({ ...at3, seen: 3 }).fresh,
+      rowOf(at3).fresh,
+    ]).toEqual([true, true, false, false])
   })
 
   it('shows a picture as itself, smaller', () => {
@@ -451,6 +462,177 @@ describe('the project’s Artifacts view', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Back to Artifacts' }))
     expect(await screen.findByRole('table', { name: 'The project’s artifacts' })).toBeTruthy()
+  })
+
+  it('says which are new to you until opened, opening one seeing it at once, and ⋯ marking one seen unopened', async () => {
+    let seen = 2
+    const fresh = () => [
+      { ...listed[0]!, seen },
+      { ...listed[1]!, seen: null },
+    ]
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => fresh()),
+      getCanvas: vi.fn(async () => ({ ...held, summary: fresh()[0]! })),
+      seeCanvas: vi.fn(async (_id: string, version: number) => {
+        seen = version
+      }),
+    })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+    const table = await screen.findByRole('table', { name: 'The project’s artifacts' })
+    expect(within(table).getByRole('button', { name: 'Sign-in flow, take 3, v3 new' })).toBeTruthy()
+    expect(within(table).getByRole('button', { name: 'The plan, New' })).toBeTruthy()
+
+    await userEvent.click(within(table).getByRole('button', { name: 'Sign-in flow, take 3, v3 new' }))
+    await panelOf('Sign-in flow, take 3')
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Artifacts' }))
+    const back = await screen.findByRole('table', { name: 'The project’s artifacts' })
+    expect(within(back).getByRole('button', { name: 'Sign-in flow, take 3' })).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    const plan = within(screen.getByRole('list', { name: 'The project’s artifacts' })).getAllByRole('listitem')[1]!
+    await userEvent.click(within(plan).getByRole('button', { name: 'More' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark as seen' }))
+    expect(client.seeCanvas).toHaveBeenCalledWith(OTHER, 1)
+    expect(screen.queryByRole('heading', { name: 'The plan' })).toBeNull()
+  })
+
+  it('keeps one new while its words are still on their way, or can’t be read', async () => {
+    for (const read of [() => new Promise<never>(() => {}), async () => Promise.reject(new Error('Gone'))]) {
+      const { client } = canvasClient({
+        listCanvases: vi.fn(async () => [{ ...listed[0]!, seen: 2 }]),
+        getCanvas: vi.fn(async () => ({ ...held, summary: { ...held.summary, seen: 2 } })),
+        readCanvasText: vi.fn(read),
+      })
+      const view = withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+      await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Sign-in flow, take 3, v3 new' }))
+      await panelOf('Sign-in flow, take 3')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(client.seeCanvas).not.toHaveBeenCalled()
+      view.unmount()
+      forgetArtifactsView()
+    }
+  })
+
+  it('sees a page once its own view has loaded it, not before', async () => {
+    type Tell = (threadId: string, news: { kind: 'shown'; canvasId: string; version: number }) => void
+    const listeners = new Set<Tell>()
+    const tell: Tell = (threadId, news) => listeners.forEach((one) => one(threadId, news))
+    const page = version(3, { kind: 'html', entry: 'index.html' })
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => [{ ...summary(CANVAS, 'sign-in-flow', page), seen: 2 }]),
+      getCanvas: vi.fn(async () => ({ ...held, summary: { ...summary(CANVAS, 'sign-in-flow', page), seen: 2 }, versions: [page] })),
+    })
+    const host = fakeHost({
+      canvases: {
+        show: vi.fn(),
+        close: vi.fn(),
+        cover: vi.fn(async () => {}),
+        still: vi.fn(async () => null),
+        chip: vi.fn(),
+        onGround: vi.fn((listener: Tell) => {
+          listeners.add(listener)
+          return () => void listeners.delete(listener)
+        }),
+      },
+    } as unknown as Parameters<typeof fakeHost>[0])
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client, host)
+    await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+    await userEvent.click(await screen.findByRole('button', { name: /v3 new/ }))
+    await waitFor(() => expect(listeners.size).toBeGreaterThan(0))
+    expect(client.seeCanvas).not.toHaveBeenCalled()
+    act(() => tell(THREAD, { kind: 'shown', canvasId: CANVAS, version: 3 }))
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+  })
+
+  it('takes a deleted one off at once, and brings it back with why where it couldn’t be deleted', async () => {
+    let fail = true
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => listed),
+      deleteCanvas: vi.fn(async () => {
+        if (fail) throw new ApiError({ reason: 'Unavailable', message: 'The home is away' })
+      }),
+    })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Cards' }))
+    const cards = () => within(screen.getByRole('list', { name: 'The project’s artifacts' })).getAllByRole('listitem')
+    const remove = async () => {
+      await userEvent.click(within(cards()[0]!).getByRole('button', { name: 'More' }))
+      await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
+      await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    }
+    await waitFor(() => expect(cards()).toHaveLength(2))
+    await remove()
+    expect(await screen.findByText('The home is away')).toBeTruthy()
+    await waitFor(() => expect(cards()).toHaveLength(2))
+    fail = false
+    await remove()
+    await waitFor(() => expect(client.deleteCanvas).toHaveBeenLastCalledWith(CANVAS))
+    expect(screen.queryByText('The home is away')).toBeNull()
+  })
+
+  it('sees an SVG only once its picture has loaded', async () => {
+    const drawing = version(3, { kind: 'svg', entry: 'chart.svg' })
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => [{ ...summary(CANVAS, 'sign-in-flow', drawing), seen: 2 }]),
+      getCanvas: vi.fn(async () => ({ ...held, summary: { ...summary(CANVAS, 'sign-in-flow', drawing), seen: 2 }, versions: [drawing] })),
+    })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+    await userEvent.click(await screen.findByRole('button', { name: /v3 new/ }))
+    const picture = await screen.findByRole('img', { name: drawing.title })
+    expect(client.seeCanvas).not.toHaveBeenCalled()
+    fireEvent.load(picture)
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+  })
+
+  it('sees boards only once their view has drawn them, not as their list of boards is read', async () => {
+    type Tell = (threadId: string, news: { kind: 'shown'; canvasId: string; version: number }) => void
+    const listeners = new Set<Tell>()
+    const boards = version(3, { kind: 'boards', entry: 'canvas.json' })
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => [{ ...summary(CANVAS, 'sign-in-flow', boards), seen: 2 }]),
+      getCanvas: vi.fn(async () => ({ ...held, summary: { ...summary(CANVAS, 'sign-in-flow', boards), seen: 2 }, versions: [boards] })),
+    })
+    const host = fakeHost({
+      canvases: {
+        show: vi.fn(),
+        close: vi.fn(),
+        cover: vi.fn(async () => {}),
+        still: vi.fn(async () => null),
+        onGround: vi.fn((listener: Tell) => {
+          listeners.add(listener)
+          return () => void listeners.delete(listener)
+        }),
+      },
+    } as unknown as Parameters<typeof fakeHost>[0])
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client, host)
+    await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+    await userEvent.click(await screen.findByRole('button', { name: /v3 new/ }))
+    await waitFor(() => expect(client.readCanvasText).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(client.seeCanvas).not.toHaveBeenCalled()
+    act(() => listeners.forEach((one) => one(THREAD, { kind: 'shown', canvasId: CANVAS, version: 3 })))
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+  })
+
+  it('says one whose chat stopped before a first version isn’t drawn, in its room too', async () => {
+    const stopped = { taskId: 'task_new', threadId: 'thr_new', projectId: PROJECT, title: 'Mood board', startedAt: NOW, working: false }
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => listed),
+      listArtifactsDrawing: vi.fn(async () => [stopped]),
+    })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    const cards = await screen.findByRole('list', { name: 'The project’s artifacts' })
+    await userEvent.click(await within(cards).findByRole('button', { name: /^Mood board/ }))
+    const placeholder = (await screen.findByText('Not drawn yet')).parentElement
+    expect(placeholder?.getAttribute('aria-busy')).toBe('false')
+    expect(screen.queryByText('Drawing the first version')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Mood board/ }))
+    expect(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: /Mood board/ }).textContent).toContain('Mood board')
+    expect(within(screen.getByRole('menu')).getByText('Not drawn yet')).toBeTruthy()
   })
 
   it('starts an artifact’s chat once, as the person goes to its composer, and one that has a chat starts none', async () => {
