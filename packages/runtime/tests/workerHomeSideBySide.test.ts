@@ -700,3 +700,127 @@ it.live('takes up a sync a restart cut short after its files and before its comm
     assert.deepStrictEqual(asked[0], { tree: landed, head })
   }),
 )
+
+it.live('takes up only a folder whose record reads back whole, of a task still here and not moving', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const second = repository()
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    service.homeTools!(3200)
+    const head = 'a'.repeat(40)
+    const entry = { worktree, directory: 'api', base: { head, tree: 'b'.repeat(40) } }
+    const wanted = (record: unknown) => {
+      const runId = 'war_' + Math.random().toString(16).slice(2).padEnd(32, '0').slice(0, 32)
+      folders.set(runId, typeof record === 'string' ? record : JSON.stringify(record))
+      return service.kept!.wants(workerId, { runId, projectId, workspaceId: 'ws_' + 'a'.repeat(32), providerId: '' })
+    }
+    // Whatever doesn't read back as the home kept it is no folder to take up: it is reconciled.
+    for (const broken of [
+      'not json',
+      { workspaceId: 'ws', entries: [entry] },
+      { projectId, workspaceId: 'ws', entries: [] },
+      { projectId, workspaceId: 'ws', entries: [{ ...entry, worktree: 'relative/path' }] },
+      { projectId, workspaceId: 'ws', entries: [{ ...entry, base: { head: 'short', tree: 'b'.repeat(40) } }] },
+      { projectId, workspaceId: 'ws', entries: [{ ...entry, base: { ...entry.base, home: 'nope' } }] },
+      { projectId, workspaceId: 'ws', entries: [{ ...entry, pending: { head, tree: 'nope' } }] },
+      { projectId, workspaceId: 'ws', entries: [{ ...entry, workspaceId: 7 }] },
+      { projectId, workspaceId: 'ws', entries: [{ ...entry, worktree: join(worktree, 'gone') }] },
+    ])
+      assert.isUndefined(wanted(broken), JSON.stringify(broken))
+    // A repository set's: taken up with its repositories.
+    assert.deepStrictEqual(
+      wanted({
+        projectId,
+        workspaceId: 'ws_' + '5'.repeat(32),
+        entries: [
+          { ...entry, workspaceId: 'ws_' + '5'.repeat(32) },
+          { ...entry, worktree: second, workspaceId: 'ws_' + '6'.repeat(32) },
+        ],
+      }),
+      { toolPort: 3200, repositories: ['ws_' + '5'.repeat(32), 'ws_' + '6'.repeat(32)] },
+    )
+    // One moving off the worker: not taken up there.
+    yield* Effect.flip(service.closeFolder!({ workerId, worktree })).pipe(Effect.ignore)
+    assert.isUndefined(wanted({ projectId, workspaceId: 'ws', entries: [entry] }))
+    // Lost where its worktree is gone: nothing to say of a home copy that isn't there.
+    folders.set(
+      'war_' + 'f'.repeat(32),
+      JSON.stringify({ projectId, workspaceId: 'ws', entries: [{ ...entry, worktree: join(worktree, 'gone') }] }),
+    )
+    service.kept!.lost(workerId, 'war_' + 'f'.repeat(32))
+    assert.isUndefined(service.behind!(join(worktree, 'gone')))
+    // Without a ledger it waits: nothing is stopped before the home can say what it kept.
+    const early = workerExecution(
+      () => worker.pool,
+      () => undefined,
+    )
+    assert.strictEqual(
+      early.kept!.wants(workerId, { runId: 'war_' + '1'.repeat(32), projectId, workspaceId: 'ws', providerId: '' }),
+      'wait',
+    )
+  }),
+)
+
+it.live('says a worker that runs tasks side by side is free while it works, and holds each task’s workspace on its own', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger } = ledgerOf()
+    const worktree = repository()
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+    )
+    const one = 'ws_' + 'a'.repeat(32)
+    const release = service.reserve!(workerId, one)
+    assert.isDefined(release)
+    // The same workspace once; another beside it.
+    assert.isUndefined(service.reserve!(workerId, one))
+    const other = service.reserve!(workerId, 'ws_' + 'b'.repeat(32))
+    assert.isDefined(other)
+    // Nothing it holds is a start's to wait for.
+    assert.isFalse(service.settle!(workerId))
+    release?.()
+    release?.()
+    other?.()
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* service.startCommand!(run(worktree, one, 'proc_' + '1'.repeat(32)))
+        const [listed] = service.enrolled!() ?? []
+        assert.isTrue(listed?.connected)
+        assert.isTrue(listed?.sideBySide)
+        assert.isTrue(listed?.busy)
+        assert.isFalse(service.list(projectId)[0]?.busy)
+        // A file of its folder, read there; none where nothing of the task is open.
+        assert.strictEqual(
+          Buffer.from(
+            (yield* Effect.flip(service.readFile!({ workerId, projectId, worktree: repository(), path: 'x' }))).message,
+          ).toString(),
+          'This task has nothing open on its worker now.',
+        )
+        // Files put where nothing of the task is open go nowhere: the worker has nothing of it.
+        yield* service.putFiles!({
+          workerId,
+          projectId,
+          worktree: repository(),
+          files: [{ path: '.althar/canvases/a/i.html', bytes: Buffer.from('x') }],
+        })
+        // Put at its own folder for a task of one repository: its checkout's, as for any.
+        yield* service.putFiles!({
+          workerId,
+          projectId,
+          worktree,
+          root: true,
+          files: [{ path: '.althar/canvases/a/i.html', bytes: Buffer.from('x') }],
+        })
+        assert.deepStrictEqual(worker.asked.written.at(-1), { path: '.althar/canvases/a/i.html', workspaceId: '', text: 'x' })
+      }),
+    )
+  }),
+)

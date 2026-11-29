@@ -1705,6 +1705,10 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           const release = yield* Deferred.make<void>()
           let opening = 0
           let checkpointFails = false
+          // Its folder there can't close, as where what ran in it isn't confirmed stopped: the move is refused.
+          let closeFails = false
+          const placed: Array<string | null> = []
+          const unbarred: Array<string> = []
           const { client, grant, context } = yield* connected({
             workers: {
               list: () => [
@@ -1733,6 +1737,18 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
                       new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'The worker is gone.' }),
                     )
                   : Effect.void,
+              closeFolder: (input) =>
+                closeFails && input.fromLastCheckpoint !== true
+                  ? Effect.fail(
+                      new AgentRequestFailed({
+                        method: 'workspace/checkpoint',
+                        failure: 'transient',
+                        message: 'runner-2 couldn’t confirm that what ran in the task’s folder stopped, so the folder stays there with it.',
+                      }),
+                    )
+                  : Effect.succeed({ stopped: 0 }),
+              unbar: (input) => void unbarred.push(input.workerId),
+              placed: (input) => void placed.push(input.workerId),
               open: (request) =>
                 Effect.gen(function* () {
                   opening += 1
@@ -1796,6 +1812,14 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           )
           // runner-2 can't bring its work home: the person said to move from what its last turn brought home.
           yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) => thread.session?.turnRunning !== true)
+          // Where each move put it, said before its old folder could open again.
+          assert.include(placed, runner2)
+          // Its folder there won't close: the move is refused, the task stays, and its folder there may open again.
+          closeFails = true
+          const stays = yield* Effect.flip(client.MoveTaskTo({ commandId: commandId(), taskId: task.id, to: 'home' }))
+          assert.include(stays.message, 'couldn’t confirm that what ran in the task’s folder stopped')
+          assert.include(unbarred, runner2)
+          assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
           checkpointFails = true
           const lead: ToolAccess = { role: 'lead', projectId: project.id, threadId: task.threadId, sessionId: 'none', taskId: task.id }
           assert.match(
