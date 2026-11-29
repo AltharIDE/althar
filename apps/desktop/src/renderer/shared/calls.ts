@@ -1,4 +1,4 @@
-import { kindWords, type Reviewing, isAnswered } from '@althar/contracts'
+import { kindWords, type Reviewing, isAnswered, isUndrafted } from '@althar/contracts'
 
 /*
  * What waits on the person, by kind, in the words every place uses for it:
@@ -7,7 +7,7 @@ import { kindWords, type Reviewing, isAnswered } from '@althar/contracts'
  * runtime's notifications say too), so the same call never reads two ways.
  */
 
-export { isAnswered, isUnshipped, kindWords } from '@althar/contracts'
+export { isAnswered, isUndrafted, isUnshipped, kindWords } from '@althar/contracts'
 
 /** A call's kind, in its word: an agent's question; out of usage or stuck if it is about a step; else a permission. */
 export const callKindOf = (call: { readonly kind: string; readonly stuck: { readonly why: string } | null }): string =>
@@ -27,12 +27,14 @@ export const callKindOf = (call: { readonly kind: string; readonly stuck: { read
 export const whereOf = (call: { readonly taskTitle: string | null }): string => call.taskTitle ?? 'Coordinator'
 
 /**
- * A plain task that finished (DEV-96), or a review answered: it waits in
- * Needs you, as Finished, counted as any work ready, until the person
- * settles it (Done) or keeps it for later. Opening it moves nothing.
+ * A plain task that finished (DEV-96), or a review answered, or one that
+ * finished with no draft to post: it waits in Needs you, as Finished,
+ * counted as any work ready, until the person settles it (Done) or keeps it
+ * for later. Opening it moves nothing.
  */
 export const isFinished = (task: { readonly kind: string; readonly phase: string; readonly reviewing?: Reviewing }): boolean =>
-  (task.kind === 'plain' || (task.kind === 'review' && isAnswered(task.reviewing))) && task.phase === 'ready'
+  (task.kind === 'plain' || (task.kind === 'review' && (isAnswered(task.reviewing) || isUndrafted(task.reviewing)))) &&
+  task.phase === 'ready'
 
 /**
  * Whether a task is the person's to settle with Done or Keep for later: a
@@ -83,9 +85,15 @@ export const askOf = (summary: string | null | undefined): string | null => {
   return lines.findLast((line) => line.endsWith('?')) ?? lines.at(-1) ?? null
 }
 
-/** Whether a settleable task takes Done: a plain one, a change that built nothing, or a review answered; a review with a draft settles as it is posted. */
+/**
+ * Whether a settleable task takes Done: a plain one, a change that built nothing, a review answered, or one with no draft to
+ * post (DEV-315); a review with a draft settles as it is posted.
+ */
 export const takesDone = (task: {
   readonly kind: string
   readonly reviewing?: Reviewing
   readonly nothingBuilt?: boolean | undefined
-}): boolean => task.kind === 'plain' || task.nothingBuilt === true || (task.kind === 'review' && isAnswered(task.reviewing))
+}): boolean =>
+  task.kind === 'plain' ||
+  task.nothingBuilt === true ||
+  (task.kind === 'review' && (isAnswered(task.reviewing) || isUndrafted(task.reviewing)))

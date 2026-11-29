@@ -62,7 +62,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/WorkedFor/WorkedFor.tsx': 'the row that folds the work',
   'thread/ReviewLine/ReviewLine.tsx': 'the line that folds a review round’s findings and words',
   'thread/WorkLine/WorkLine.tsx': 'the line that folds a round’s work; what it looked at, as thumbnails',
-  'thread/MergingLine/MergingLine.tsx': 'the line of what is merging, its marks in a row, which folds a row for each',
+  'composer/MergingPill/MergingPill.tsx':
+    'the pill of what is merging, its marks in a row, which opens into its card; the card’s head, which folds it back',
   'thread/Checked/Checked.tsx': 'the row of a check, which folds what it printed',
   'thread/Tool/Tool.tsx': 'the rows that fold a call or a run of them, and the path as a link',
   'thread/Terminal/Terminal.tsx': 'the line over a command’s output that folds its earlier lines',
@@ -90,6 +91,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'composer/ContextRing/ContextRing.tsx': 'the ring',
   'chrome/LoadMeter/LoadMeter.tsx': 'the meters, drawn in steps as the ring is drawn',
   'chrome/PlanGauge/PlanGauge.tsx': 'the plan gauge, drawn in steps as the load meters are',
+  'chrome/Updates/Updates.tsx': 'the updates glyph, drawn turning, marked or as the problem mark by what is under it, beside the meters',
   'composer/Composer/Composer.tsx': 'the dictation button, drawn as your voice',
   'thread/Shots/Shots.tsx': 'a screenshot’s thumbnail',
   'thread/Gallery/Gallery.tsx': 'a screenshot, large, which opens full size',

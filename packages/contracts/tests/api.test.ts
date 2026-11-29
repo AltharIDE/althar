@@ -567,6 +567,8 @@ describe('the API', () => {
                   workers: [{ workerId: 'wrk_' + '1'.repeat(32), connected: false, busy: false, providers: [], projects: [], task: null }],
                 }),
               RemoveWorker: () => Effect.void,
+              UpdateWorker: () => Effect.void,
+              CancelWorkerUpdate: () => Effect.void,
               AddWorker: () => Effect.die('unused'),
               CreateWorkerCode: () => Effect.die('unused'),
               SetWorkerProjects: () => Effect.void,
@@ -683,6 +685,7 @@ describe('the API', () => {
               PostReviewDraft: () => Effect.void,
               DiscardReviewDraft: () => Effect.void,
               AnswerStuck: () => Effect.void,
+              FixWithCoordinator: () => Effect.die('unused'),
               HandOverHeld: () => Effect.void,
               StartSession: ({ commandId: id }) => Effect.succeed(id),
               SwitchAgent: () => Effect.die('unused'),
@@ -946,6 +949,9 @@ describe('the calls a socket may make', () => {
     for (const tag of ['ListProjects', 'WatchFrom', 'FindHomeFolders', 'CloneRepository', 'OpenProject']) assert.include(SOCKET_CALLS, tag)
     // A home is set up from its window: its code hosts connected and its agents signed in there.
     for (const tag of ['ConnectToken', 'StartSignIn', 'ConnectCli', 'AddAccount', 'StartAccountSignIn', 'PasteAccountSignInCode'])
+      assert.include(SOCKET_CALLS, tag)
+    // A home's status line: its runs, and terminals opened there, read and typed into, the stream of what they print too.
+    for (const tag of ['ListLaunches', 'StopLaunch', 'OpenTerminal', 'ListTerminals', 'AttachTerminal', 'WriteTerminal', 'CloseTerminal'])
       assert.include(SOCKET_CALLS, tag)
     // Putting a repository on a host, a project's tracker, and the person's word stay with the person's own window.
     for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'SetProjectTracker', 'ListContainers', 'Answer'])

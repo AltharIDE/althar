@@ -173,9 +173,15 @@ A worker cleans up after its tasks too. Each run gets its own checkout, its help
 | --- | --- |
 | Its key, its certificate, the home's authority and addresses, its journal and task checkouts | `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker` |
 | The worker release it runs, as `current`, and the one before | `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program` |
-| Its services | `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/althar-worker.service`, `althar-worker-update.timer` |
+| Its services | `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/althar-worker.service`, `althar-worker-check.service`, `althar-worker-update.timer` |
 
-The timer checks hourly for a newer worker release from the same place its own came from, signed by the same key, and switches to it while the worker runs no task. A worker installed from a home's release moves to the worker's own release of the same version at its first check. `journalctl --user -u althar-worker.service` shows what the worker did.
+Each time `althar-worker.service` starts, it starts `althar-worker-check.service` beside it, the worker's check of itself (its agents' sandbox, its tools, each signed-in agent started once), so a fix an administrator made since, such as the sandbox's AppArmor rule, reaches the home within seconds; Settings › Computers' Check again runs the same check over SSH at once. The timer checks hourly for a newer worker release on Althar's releases page, signed by the same key, and switches to it while the worker runs no task. A worker carries the programs of the agents signed in on it only, under `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker/programs`: signing an agent in downloads its program first (or uses the worker's own install of it, where it fits), and an update downloads the release's base and brings the programs its new pins need before it moves. A worker installed from a home's release moves to the worker's own release of the same version at its first check. `journalctl --user -u althar-worker.service` shows what the worker did, and `journalctl --user -u althar-worker-update.service` what its updates did.
+
+**Updating now.** Once a newer worker release is out, the window offers it: under the Updates glyph in its bar, and in Settings › Computers. The home asks the worker between its runs, after the task it runs, or once it connects; the worker runs the same update in a unit of its own and says how it ended, or comes back on its new release. A worker from before this, or one set up by hand, can't be asked: it updates on its own timer, and the window gives the line to run on it now, as its own login:
+
+```sh
+systemctl --user start althar-worker-update.service
+```
 
 ## Set a worker up by hand
 
@@ -344,7 +350,7 @@ To bring the task to your computer, open its **Parts** menu, choose **Worktree**
 
 If the worker is offline, Althar offers to save the home’s copy. Its files may be older than the files on the worker. Each copy carries an `althar-snapshot.json` record so you can see which version you opened.
 
-The home sends a Git bundle with the task’s tracked and unignored files and reachable history. It keeps the task’s own checkout and receives the agent’s original commits and binary Git patches back. The initial bundle limit is 128 MiB. A checkpoint can contain up to 64 MiB of new commits and a 16 MiB patch. If the home checkout changes independently, the home reports the conflict and the worker keeps its files. Interrupted runs keep their checkouts under the worker’s workspace root so you can recover unsynced edits.
+The home sends a Git bundle with the task’s tracked and unignored files and the history the worker lacks. A worker keeps a copy of each project’s history in its project folder (`.althar-history.git`) and tells its home, as it connects, the newest commits that copy holds. The first send for a project carries its history, up to 4 GiB; later sends carry only the task’s new commits and changes, leaving out uncommitted files it was sent before, and the thread says how much went. The home checks the worker has room for the send, and the worker checks it has room for the checkout it makes, saying how much it has and needs where it hasn't. A worker set up before it kept history takes whole bundles of up to 128 MiB, as before, until it updates. Where a send is still too large, the start says what makes it so (a large uncommitted, unignored file, the history, or an older worker) and what to do. The home keeps the task’s own checkout and receives the agent’s original commits and binary Git patches back. A checkpoint's new commits, its patch and its staged patch can each be up to 4 GiB: the worker writes them to files and streams them, and the home receives them into files of its own, refusing in plain words where its disk hasn't room. A home on an older release takes 64 MiB of commits and a 16 MiB patch, and a worker says so, with what to do, when a checkpoint is larger than that. If the home checkout changes independently, the home reports the conflict and the worker keeps its files. Interrupted runs keep their checkouts under the worker’s workspace root so you can recover unsynced edits.
 
 Publish from the home, where the project's Git credentials and approval
 rules apply. The worker checkout's Git hook directs pushes back to the home.

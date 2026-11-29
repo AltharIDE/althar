@@ -3,10 +3,10 @@ import { type ReactNode, useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { Brand } from '../../foundations/brands/brands'
-import { CLOUD_USE, WORKER_AT_WORK, WORKER_FREE, WORKER_OFFLINE, WORKERS } from '../../fixtures/computers'
+import { CLOUD_USE, WORKER_AT_WORK, WORKER_FREE, WORKER_FULL, WORKER_OFFLINE, WORKERS } from '../../fixtures/computers'
 import { AGENTS_BUSY, AGENTS_FEWER, LOAD_BUSY, LOAD_MEMORY_SHORT, LOAD_SLOTS } from '../../fixtures/load'
 import { AgentsAtOnce, SettingList } from '../Preferences/Preferences'
-import { AddWorkerByHandDialog, Computers, type ComputersProps, HOME } from './Computers'
+import { AddWorkerByHandDialog, Computers, type ComputersProps, type ComputerWorker, HOME } from './Computers'
 
 const width = (px: number) => (Story: () => ReactNode) => <div style={{ maxWidth: px }}>{Story()}</div>
 
@@ -254,6 +254,65 @@ export const WorkerSigningIn: Story = {
   },
 }
 
+/** Signing Codex in on a worker that hasn't its program yet: it downloads to the worker first. */
+export const WorkerAgentDownloading: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: { enabled: true, list: [{ ...ADDED, projects: ['meridian'], projectIds: ['proj_meridian'] }] },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onSignIn: fn(),
+    onCancelSignIn: fn(),
+    onOpenLink: fn(),
+    signingIn: { workerId: ADDED.id, agent: 'codex', step: { kind: 'getting', percent: 42 } },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Downloading to the worker')).toBeInTheDocument()
+    await expect(c.getByText('42%')).toBeInTheDocument()
+  },
+}
+
+/** Signing OpenCode in on a worker: its sign-in is its own command, run on the worker from a terminal here, then Check. */
+export const WorkerAgentSignsInInATerminal: Story = {
+  args: {
+    opened: ADDED.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...ADDED,
+          projects: ['meridian'],
+          projectIds: ['proj_meridian'],
+          agents: [...ADDED.agents, { id: 'opencode', name: 'OpenCode', mark: Brand.OpenCode, signedIn: false }],
+        },
+      ],
+    },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onSignIn: fn(),
+    onCheckSignIn: fn(),
+    onCancelSignIn: fn(),
+    onOpenLink: fn(),
+    signingIn: {
+      workerId: ADDED.id,
+      agent: 'opencode',
+      step: {
+        kind: 'terminal',
+        command: "ssh -t althar@build-box '~/.local/share/althar-worker/programs/opencode/current/opencode auth login --standalone'",
+        notYet: true,
+      },
+    },
+  },
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText(/ssh -t althar@build-box '.*opencode auth login --standalone'/u)).toBeInTheDocument()
+    await expect(c.getByText('Not signed in yet')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Check' }))
+    await expect(args.onCheckSignIn).toHaveBeenCalled()
+  },
+}
+
 /** A worker added with a code whose check found newer Ubuntu keeps its sandbox from starting: what to run there, to copy. */
 export const WorkerNotReady: Story = {
   args: {
@@ -281,3 +340,132 @@ export const WorkerNotReady: Story = {
 }
 
 export const WorkerNotReadyDark: Story = { ...WorkerNotReady, globals: { theme: 'dark' } }
+
+const SANDBOX_FIX =
+  'sudo sh -c \'printf "%s\\n" "abi <abi/4.0>," "include <tunables/global>" "profile althar-worker-bwrap /home/ubuntu/.local/share/althar-worker-program/bundle-*/**/bwrap flags=(unconfined) {" "  userns," "  include if exists <local/althar-worker-bwrap>" "}" > /etc/apparmor.d/althar-worker-bwrap && apparmor_parser -r /etc/apparmor.d/althar-worker-bwrap\''
+
+const BLOCKED: ComputerWorker = {
+  ...ADDED,
+  name: 'cloud-ubuntu',
+  projects: ['meridian'],
+  projectIds: ['proj_meridian'],
+  unready: {
+    title: 'Its agents’ sandbox can’t start.',
+    body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',
+    command: SANDBOX_FIX,
+  },
+}
+
+/**
+ * A worker reached over SSH whose sandbox an administrator has just let start: Check again runs its check now, says so at
+ * once, and its problem goes as soon as the check says the sandbox starts, without waiting for the hourly one.
+ */
+function CheckAgain(props: Parameters<typeof Held>[0]) {
+  const [worker, setWorker] = useState<ComputerWorker>(BLOCKED)
+  return (
+    <Held
+      {...props}
+      workers={{ enabled: true, list: [worker] }}
+      onCheckWorker={(id) => {
+        props.onCheckWorker?.(id)
+        setWorker((was) => (was.unready === undefined ? was : { ...was, unready: { ...was.unready, checking: true } }))
+        setTimeout(() => {
+          const { unready: _cleared, ...ready } = BLOCKED
+          setWorker(ready)
+        }, 400)
+      }}
+    />
+  )
+}
+
+/** Its sandbox can't start, with Check again under the command for once its administrator has run it. */
+export const SandboxCheckAgain: Story = {
+  args: { opened: BLOCKED.id, allProjects: PROJECTS, onProjects: fn(), onSignIn: fn(), onCheckWorker: fn() },
+  render: (args) => <CheckAgain {...args} />,
+}
+
+/** Check again pressed after the fix: Checking… at once, then the problem gone and the worker ready for a task. */
+export const SandboxCleared: Story = {
+  ...SandboxCheckAgain,
+  play: async ({ canvasElement, args }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Can’t take a task yet')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Check again' }))
+    await expect(args.onCheckWorker).toHaveBeenCalledWith(BLOCKED.id)
+    await expect(c.getByRole('button', { name: 'Checking…' })).toBeDisabled()
+    await expect(await c.findByText('Ready for a task')).toBeInTheDocument()
+    await expect(c.queryByText('Its agents’ sandbox can’t start.')).not.toBeInTheDocument()
+  },
+}
+
+/** Checked again before the fix took: it still can't start, said beside Check again, with the check's own command. */
+export const SandboxStillFails: Story = {
+  args: {
+    opened: BLOCKED.id,
+    workers: { enabled: true, list: [{ ...BLOCKED, unready: { ...BLOCKED.unready!, note: 'Checked again: it still can’t start.' } }] },
+    allProjects: PROJECTS,
+    onProjects: fn(),
+    onCheckWorker: fn(),
+  },
+}
+
+export const SandboxStillFailsDark: Story = { ...SandboxStillFails, globals: { theme: 'dark' } }
+
+const behind = (worker: ComputerWorker, update: NonNullable<ComputerWorker['update']>): ComputerWorker => ({
+  ...worker,
+  release: '0.2.2',
+  update,
+})
+
+/** A newer release out: Workers leads with it, one press for all; a module says only what differs, as the one at work. */
+export const WorkersCanUpdate: Story = {
+  args: {
+    onUpdate: fn(),
+    newest: '0.3.0',
+    workers: {
+      enabled: true,
+      list: [
+        behind(WORKER_AT_WORK, { state: 'offer', to: '0.3.0' }),
+        behind(WORKER_FREE, { state: 'offer', to: '0.3.0' }),
+        behind(WORKER_FULL, { state: 'byItself', to: '0.3.0' }),
+        WORKER_OFFLINE,
+      ],
+    },
+  },
+}
+
+/** Under way: Updating where Free was, how many are done of all, the one at work after its task. */
+export const WorkersUpdating: Story = {
+  args: {
+    onUpdate: fn(),
+    newest: '0.3.0',
+    workers: {
+      enabled: true,
+      list: [
+        behind(WORKER_AT_WORK, { state: 'afterTask', to: '0.3.0' }),
+        behind(WORKER_FREE, { state: 'running', to: '0.3.0', step: 'restarting' }),
+        { ...WORKER_FULL, release: '0.3.0', update: { state: 'done', version: '0.3.0' } },
+        WORKER_OFFLINE,
+      ],
+    },
+  },
+}
+
+/** One opened out whose update failed: why, Try again, the command to run there folded under it, its release beside the newest. */
+export const WorkerUpdateFailed: Story = {
+  args: {
+    opened: WORKER_FREE.id,
+    onUpdate: fn(),
+    newest: '0.3.0',
+    workers: {
+      enabled: true,
+      list: [
+        behind(WORKER_FREE, {
+          state: 'failed',
+          to: '0.3.0',
+          message: '0.3.0 didn’t start there, so it went back to 0.2.2 and takes tasks as before.',
+        }),
+      ],
+    },
+  },
+}

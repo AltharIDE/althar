@@ -1001,6 +1001,7 @@ describe('the Settings tab', () => {
           act: vi.fn(async () => undefined),
           onSetup: vi.fn(() => () => undefined),
           agents: vi.fn(async () => []),
+          check: vi.fn(async () => null),
           signIn,
           signInAct: vi.fn(async () => undefined),
           onSignIn: vi.fn(() => () => undefined),
@@ -1058,6 +1059,7 @@ describe('the Settings tab', () => {
         return () => undefined
       }),
       agents: vi.fn(async () => []),
+      check: vi.fn(async () => null),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1144,6 +1146,7 @@ describe('the Settings tab', () => {
         return () => undefined
       }),
       agents: vi.fn(async () => []),
+      check: vi.fn(async () => null),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1189,6 +1192,7 @@ describe('the Settings tab', () => {
       act: vi.fn(async () => undefined),
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
+      check: vi.fn(async () => null),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1214,6 +1218,7 @@ describe('the Settings tab', () => {
       act: vi.fn(async () => undefined),
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
+      check: vi.fn(async () => null),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1257,6 +1262,7 @@ describe('the Settings tab', () => {
       act: vi.fn(async () => undefined),
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
+      check: vi.fn(async () => null),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1859,8 +1865,11 @@ describe('Settings › Browser', () => {
     expect(await screen.findByRole('heading', { name: 'Editor and browser', level: 1 })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Pages beside conversations', level: 2 })).toBeTruthy()
     const links = screen.getByRole('radiogroup', { name: 'Links from threads' })
-    expect(within(links).getByRole('radio', { name: 'Beside the conversation' }).getAttribute('aria-checked')).toBe('true')
-    await userEvent.click(within(links).getByRole('radio', { name: 'In your browser' }))
+    expect(within(links).getByRole('radio', { name: 'Local only' }).getAttribute('aria-checked')).toBe('true')
+    await userEvent.click(within(links).getByRole('radio', { name: 'All beside' }))
+    await waitFor(() => expect(host.setPreference).toHaveBeenLastCalledWith('browserLinks', 'beside'))
+    expect(screen.getByText(/Every link opens beside the conversation/)).toBeTruthy()
+    await userEvent.click(within(links).getByRole('radio', { name: 'All in your browser' }))
     await waitFor(() => expect(host.setPreference).toHaveBeenLastCalledWith('browserLinks', 'outside'))
     await userEvent.click(screen.getByRole('combobox', { name: 'Keep cookies' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Until Althar quits' }))
@@ -1880,6 +1889,7 @@ describe('Add a worker… from the Computers menu', () => {
       setup: vi.fn(async () => null),
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
+      check: vi.fn(async () => null),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),

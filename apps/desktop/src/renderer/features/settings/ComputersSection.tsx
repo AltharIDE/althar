@@ -19,7 +19,17 @@ import { reads } from '../../data/reads'
 import { useServices } from '../../data/services'
 import { useNow } from '../../shared/time'
 import { usePlaces } from '../../shared/usePlaces'
-import { computerWorkerOf, useRemoveWorker, useWorkerProjects, useWorkersRead, useWorkerSignIn } from '../../shared/useWorkers'
+import {
+  checkedUnready,
+  checkedWorker,
+  computerWorkerOf,
+  useRemoveWorker,
+  useWorkerCheck,
+  useWorkerProjects,
+  useWorkersRead,
+  useWorkerSignIn,
+} from '../../shared/useWorkers'
+import { useNewestWorkerRelease, usePressed, useWorkerUpdates, withIntents, workerUpdateOf } from '../../shared/workerUpdates'
 import { useAddWorker } from './useAddWorker'
 import { homesUi, useHomesUi } from '../homes/useHomes'
 import { useWindowHome } from '../homes/windowHome'
@@ -79,10 +89,16 @@ export function ComputersSection({
   })
   const places = usePlaces(true)
   const workersRead = useWorkersRead(true)
-  const workers = workersRead.data ?? null
+  // What was pressed, held over the reads until one confirms it.
+  const pressed = usePressed()
+  const workers = withIntents(workersRead.data ?? null, pressed.intents)
   const removing = useRemoveWorker()
   const picking = useWorkerProjects()
   const signing = useWorkerSignIn()
+  const checking = useWorkerCheck()
+  // Each worker's update, against the newest worker release: asked from here, or from the bar's Updates.
+  const newest = useNewestWorkerRelease()
+  const updates = useWorkerUpdates()
   const atOnce = useAgentsAtOnce()
   const [adding, setAdding] = useState(false)
   // Add a worker…, from the Computers menu: open here as the section shows.
@@ -111,9 +127,12 @@ export function ComputersSection({
   // the home's workers, as this computer's own home or one reached over SSH is, never one paired over the network.
   const signsIn = host.workers !== undefined && here.canManageWorkers
   const confirmed = signing.confirmed
+  const checked = checking.confirmed
   useEffect(() => {
-    if (workers !== null) confirmed(workers.workers)
-  }, [confirmed, workers])
+    if (workers === null) return
+    confirmed(workers.workers)
+    checked(workers.workers)
+  }, [checked, confirmed, workers])
   return (
     <>
       <Computers
@@ -123,13 +142,22 @@ export function ComputersSection({
             ? null
             : {
                 enabled: workers.enabled,
-                list: workers.workers.map((one) =>
-                  computerWorkerOf(
-                    signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one,
+                list: workers.workers.map((one) => {
+                  const update = workerUpdateOf(one, newest, pressed.refused.get(one.workerId), pressed.cancelRefused.get(one.workerId))
+                  const check = checking.checks.get(one.workerId)
+                  const shown = computerWorkerOf(
+                    checkedWorker(signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one, check),
                     (id) => names.get(id) ?? id,
                     signsIn,
-                  ),
-                ),
+                  )
+                  const unready = checkedUnready(shown.unready, check, shown.name)
+                  return {
+                    ...shown,
+                    ...(unready === undefined ? {} : { unready }),
+                    ...(one.release === undefined ? {} : { release: one.release }),
+                    ...(update === undefined ? {} : { update }),
+                  }
+                }),
               }
         }
         opened={opened}
@@ -142,6 +170,9 @@ export function ComputersSection({
         canRemove={here.canManageWorkers}
         {...(here.olderHome ? { text: { removeElsewhere: text.olderHome } } : {})}
         onTask={onTask}
+        onUpdate={updates.update}
+        onCancelUpdate={updates.cancel}
+        {...(newest === null ? {} : { newest })}
         allProjects={allProjects}
         {...(here.canManageWorkers
           ? {
@@ -161,7 +192,12 @@ export function ComputersSection({
               },
               signingIn: signing.signingIn,
               onPaste: signing.paste,
+              onCheckSignIn: signing.check,
               onCancelSignIn: signing.cancel,
+              onCheckWorker: (workerId: string) => {
+                const worker = workers?.workers.find((one) => one.workerId === workerId)
+                if (worker !== undefined) checking.check(worker)
+              },
               onOpenLink: (url: string) => window.open(url, '_blank', 'noopener'),
             })}
         homeSettings={

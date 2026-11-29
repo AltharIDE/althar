@@ -17,6 +17,7 @@
     "./pullRequestReview": "./src/pullRequestReview.ts",
     "./privateFiles": "./src/privateFiles.ts",
     "./workerHome": "./src/workerHome/index.ts",
+    "./installs": "./src/Installs.ts",
     "./windowActions": "./src/windowActions.ts",
     "./repositories": "./src/repositoriesFound.ts"
   },
@@ -32,6 +33,7 @@
     "test:responsiveness": "vp test run --config vite.real.config.ts tests/real/responsiveness.test.ts"
   },
   "dependencies": {
+    "@althar/access": "workspace:*",
     "@althar/connectors": "workspace:*",
     "@althar/contracts": "workspace:*",
     "@althar/domain": "workspace:*",

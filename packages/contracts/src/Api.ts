@@ -2696,6 +2696,22 @@ export type ProjectWorker = typeof ProjectWorker.Type
 export type WorkerCapacity = typeof WorkerCapacity.Type
 
 /**
+ * Where an update the person asked of a worker stands on its home: asked (until the worker is between runs and held for
+ * no task, or connects), started (told to the worker, so no longer taken back), waiting (the worker said something of
+ * its own runs: it's asked again before long), or how it ended: on a new release (`done`), with nothing newer it trusts
+ * (`current`), or failed, and why. One that ended is said for a while, then not at all.
+ */
+export const WorkerUpdate = Schema.Union([
+  Schema.Struct({ state: Schema.Literal('asked') }),
+  Schema.Struct({ state: Schema.Literal('started') }),
+  Schema.Struct({ state: Schema.Literal('waiting') }),
+  Schema.Struct({ state: Schema.Literal('done'), version: Schema.String }),
+  Schema.Struct({ state: Schema.Literal('current'), version: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ state: Schema.Literal('failed'), message: Schema.String }),
+])
+export type WorkerUpdate = typeof WorkerUpdate.Type
+
+/**
  * A worker the home enrolled, as Settings › Computers and the load popover
  * list it (ADR-103): whether it is connected now, whether it runs a task (one
  * at a time) and which, what it reported last, the agents it can run and the
@@ -2721,6 +2737,10 @@ export const HomeWorker = Schema.Struct({
   signedIn: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The Althar release it runs, where it says. */
   release: Schema.optionalKey(Schema.String),
+  /** It updates when its home asks (`UpdateWorker`), where it says: an older worker, or one set up by hand, doesn't. */
+  updatesOnRequest: Schema.optionalKey(Schema.Boolean),
+  /** Where an update the person asked of it stands, where one was. */
+  update: Schema.optionalKey(WorkerUpdate),
   /** What its own check found, while it is connected and has checked. */
   readiness: Schema.optionalKey(WorkerReadiness),
   /** It works on whatever project it is given, as one the home set up does: its projects are picked in the window. */
@@ -2978,6 +2998,11 @@ export const ReviewBrief = Schema.Struct({
    */
   waiting: Schema.optional(Schema.Boolean),
   /**
+   * Whether it ever had a draft saved, whatever became of it. Without one, as where its lead's draft couldn't be saved
+   * (DEV-315), a review whose lead finished has nothing ever to post: Done settles it.
+   */
+  drafted: Schema.optional(Schema.Boolean),
+  /**
    * How far its code is trusted, once the person said Run it (a task is a conversation plus parts): `safe`, it runs offline
    * with its install scripts off; `full`, as the team's code. Absent while its lead only reads.
    */
@@ -3037,6 +3062,11 @@ export const HeldForConnection = Schema.Struct({
   /** When it is tried again; null while it waits for the connection. */
   next: Schema.NullOr(Schema.String),
   failure: Schema.NullOr(Schema.String),
+  /**
+   * Waiting on a local cause another task of the project stopped for (DEV-285), rather than on the connection: the
+   * cause, after "<agent> can't start: ". It goes on once the cause is gone.
+   */
+  local: Schema.optional(Schema.String),
 })
 export type HeldForConnection = typeof HeldForConnection.Type
 
@@ -3148,6 +3178,11 @@ export const TaskCard = Schema.Struct({
   kind: TaskKind,
   /** The task whose lead started it (ADR-097: leads start tasks), which its card names; absent for one the person or the coordinator started. */
   startedBy: Schema.optional(Schema.Struct({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String })),
+  /**
+   * The worker it runs on now, by id, as its plan places it once started (ADR-103); absent on the home, before it starts,
+   * or from an older home. A move to the home drops it, whatever the worker still holds.
+   */
+  workerId: Schema.optional(Schema.String),
   /** A plain task's pictures and files, while it has some; null or absent otherwise. */
   handed: Schema.optional(Schema.NullOr(Handed)),
   /** The pull request a review task reads, and how its review stands; null or absent for any other task. */
@@ -3485,8 +3520,11 @@ export const PushRequestItem = Schema.Struct({
 export const IssuePriority = Schema.Literals(['urgent', 'high', 'medium', 'low', 'none'])
 export type IssuePriority = typeof IssuePriority.Type
 
-/** Where an issue the coordinator drafted stands: waiting on you, being filed, filed, not filed and why, perhaps filed (its answer was lost), or discarded. */
-export const IssueDraftState = Schema.Literals(['pending', 'filing', 'filed', 'failed', 'uncertain', 'discarded'])
+/**
+ * Where an issue the coordinator drafted stands: waiting on you, filed by you and waiting for its tracker (nothing sent yet), being
+ * filed, filed, not filed and why, perhaps filed (its answer was lost), or discarded.
+ */
+export const IssueDraftState = Schema.Literals(['pending', 'waiting', 'filing', 'filed', 'failed', 'uncertain', 'discarded'])
 export type IssueDraftState = typeof IssueDraftState.Type
 
 /**
@@ -3553,6 +3591,8 @@ export const IssueDraftCard = Schema.Struct({
   direct: Schema.optional(Schema.Boolean),
   /** What its tracker left off once filed, in a line each: a label it hasn't, a field it refused. */
   leftOff: Schema.optional(Schema.Array(Schema.String)),
+  /** While it waits, when Althar asks its tracker again, as the tracker said; null or absent while it waits its turn. */
+  waitingUntil: Schema.optional(Schema.NullOr(Schema.String)),
 })
 export type IssueDraftCard = typeof IssueDraftCard.Type
 
@@ -4216,6 +4256,9 @@ export const StuckStep = Schema.Struct({
     'not_installed',
     // The lead stopped to wait for the person's answer: its detail is the question, and the answer starts it again.
     'waiting_on_person',
+    // Its agent can't start for a reason on this computer, such as a file where it reads a folder (DEV-285): the detail
+    // says it, the coordinator can be asked to fix it, and it is tried again once the cause is gone.
+    'local_cause',
     // The code host refused the push that opens the pull request: its detail says whose sign-in, for which repository, and what
     // puts it right; the host's connection is changed in Settings, then it is tried again.
     'push_refused',
@@ -4239,6 +4282,8 @@ export const StuckStep = Schema.Struct({
   /** The model it last ran on, where it had one: the one that failed, so handing on can leave it out; for a sign-in refused, the provider within the agent that refused it (OpenCode Go). */
   model: Schema.optional(Schema.String),
   provider: Schema.optional(Schema.String),
+  /** For a local cause: the path in the way, where there is one, and when the coordinator was asked to fix it. */
+  cause: Schema.optional(Schema.Struct({ path: Schema.optional(Schema.String), askedAt: Schema.optional(Schema.String) })),
 })
 export type StuckStep = typeof StuckStep.Type
 
@@ -5436,6 +5481,8 @@ const socketCalls = new Set<string>([
   'CreateWorkerCode',
   'SetWorkerProjects',
   'RemoveWorker',
+  'UpdateWorker',
+  'CancelWorkerUpdate',
   'SearchTasks',
   'GetSearchDocuments',
   'GetSearchFiles',
@@ -5463,6 +5510,18 @@ const socketCalls = new Set<string>([
   'ReadLaunchPreviewSocket',
   'WriteLaunchPreviewSocket',
   'CloseLaunchPreviewSocket',
+  // The status line along a home's window: the project's runs there, and terminals opened in its folders on the home.
+  'RunProject',
+  'ListLaunches',
+  'ReadLaunchOutput',
+  'StopLaunch',
+  'ClearLaunch',
+  'OpenTerminal',
+  'ListTerminals',
+  'AttachTerminal',
+  'WriteTerminal',
+  'ResizeTerminal',
+  'CloseTerminal',
   'PrepareWorkerSnapshot',
   'ReadWorkerSnapshotChunk',
   'ReleaseWorkerSnapshot',
@@ -6527,6 +6586,11 @@ const WorkApi = RpcGroup.make(
     Schema.Void,
   ),
   /**
+   * Asks the project's coordinator to fix what stops a step's agent on this computer (DEV-285): it hears the cause in
+   * its news, puts it right or plans a fix, and tries the step again once it is gone. The call stays open meanwhile.
+   */
+  command('FixWithCoordinator', { attentionId: Schema.String }, Schema.Void),
+  /**
    * Hands a step held for a usage limit to another agent, on the account and
    * model the person picked, rather than waiting for the reset: as answering
    * its call would. A lead's step without a free place waits its turn in Up next.
@@ -6918,6 +6982,13 @@ const WorkApi = RpcGroup.make(
   /** Takes a worker out of this home: its certificate is no longer accepted, and it gets no more work. */
   command('RemoveWorker', { workerId: WorkerId }, Schema.Void),
   /**
+   * Asks a worker to update now, as its hourly timer would: at once where it is between runs, else once its run ends or
+   * it connects. Its update unfolds on `HomeWorker.update`. Refused for a worker that can't be asked.
+   */
+  command('UpdateWorker', { workerId: WorkerId }, Schema.Void),
+  /** Takes back an update asked of a worker that hasn't started yet. */
+  command('CancelWorkerUpdate', { workerId: WorkerId }, Schema.Void),
+  /**
    * Adds a worker: the home signs the worker's own P-256 public key (SPKI DER, base64url) as its certificate, enrolls it
    * by that key under the name the person knows it by, and opens its worker port where it hasn't yet. Again for the same
    * key, the same worker. The home's operator or the person's own client only, as pairing a device is.
@@ -7098,7 +7169,10 @@ const WorkApi = RpcGroup.make(
   /** What Althar runs of the project itself, its tasks' too, in the order they started. */
   call('ListLaunches', { projectId: Schema.String }, Schema.Array(Launch)),
   /** What a terminal prints: what it printed so far, kept to its end, then each piece as it comes, until it ends or is closed. */
-  Rpc.make('AttachTerminal', { payload: { id: Schema.String }, success: TerminalChunk, error: ApiError, stream: true }),
+  Rpc.make('AttachTerminal', { payload: { id: Schema.String }, success: TerminalChunk, error: ApiError, stream: true }).annotate(
+    SocketAllowed,
+    socketCanCall('AttachTerminal'),
+  ),
   /** What the person typed or pasted into a terminal, as its keys send it. */
   call('WriteTerminal', { id: Schema.String, data: Schema.String.check(Schema.isMaxLength(1_000_000)) }, Schema.Void),
   /** A terminal's new size, in characters. */

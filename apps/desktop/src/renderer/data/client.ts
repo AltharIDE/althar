@@ -816,6 +816,10 @@ export interface Client {
   readonly getWorkers: () => Promise<HomeWorkers>
   /** Takes a worker out of this home: its certificate is no longer accepted. */
   readonly removeWorker: (workerId: string) => Promise<void>
+  /** Asks a worker to update now: between its runs, or once it connects. Its update unfolds on `HomeWorker.update`. */
+  readonly updateWorker: (workerId: string) => Promise<void>
+  /** Takes back an update asked of a worker that hasn't started. */
+  readonly cancelWorkerUpdate: (workerId: string) => Promise<void>
   /** Has the home sign a worker's own key, as the worker set up over SSH made it: what the worker needs, to hand to it. */
   readonly addWorker: (input: { readonly publicKey: string; readonly name: string; readonly ssh?: string }) => Promise<WorkerGrant>
   /** A one-time code for a machine without SSH to add itself with. */
@@ -928,6 +932,8 @@ export interface Client {
   readonly getRunnableRefs: (projectId: string, text?: string) => Promise<ReadonlyArray<OfferedRefs>>
   /** The person's answer to a step that needs them. */
   readonly answerStuck: (input: { readonly attentionId: string; readonly answer: StuckAnswer }) => Promise<void>
+  /** Asks the coordinator to fix what stops a step's agent on this computer (DEV-285); the call stays open meanwhile. */
+  readonly fixWithCoordinator: (attentionId: string) => Promise<void>
   /** The person's answer to what Althar asked before a Local task takes their checkout (ADR-091). */
   readonly answerCheckout: (input: { readonly attentionId: string; readonly answer: CheckoutAnswer }) => Promise<void>
   /** Moves a running task between a worktree and Local; `consent` answers what it asked about a checkout on a branch of the person's own. */
@@ -1483,6 +1489,8 @@ export const connect = async (
     getPlaces: () => settle(api.GetPlaces({})),
     getWorkers: () => settle(api.GetWorkers({})),
     removeWorker: (workerId) => command((commandId) => api.RemoveWorker({ commandId, workerId })),
+    updateWorker: (workerId) => command((commandId) => api.UpdateWorker({ commandId, workerId })),
+    cancelWorkerUpdate: (workerId) => command((commandId) => api.CancelWorkerUpdate({ commandId, workerId })),
     addWorker: (input) => command((commandId) => api.AddWorker({ commandId, ...input })),
     createWorkerCode: (name) => settle(api.CreateWorkerCode({ name })),
     setWorkerProjects: (workerId, projectIds) => command((commandId) => api.SetWorkerProjects({ commandId, workerId, projectIds })),
@@ -1550,6 +1558,7 @@ export const connect = async (
     resizeTerminal: (id, cols, rows) => settle(api.ResizeTerminal({ id, cols, rows })),
     closeTerminal: (id) => command((commandId) => api.CloseTerminal({ commandId, id })),
     answerStuck: (input) => command((commandId) => api.AnswerStuck({ commandId, ...input })),
+    fixWithCoordinator: (attentionId) => command((commandId) => api.FixWithCoordinator({ commandId, attentionId })),
     answerCheckout: (input) => command((commandId) => api.AnswerCheckout({ commandId, ...input })),
     moveTask: (input) => command((commandId) => api.MoveTask({ commandId, ...input })),
     dropMove: (taskId) => command((commandId) => api.DropMove({ commandId, taskId })),

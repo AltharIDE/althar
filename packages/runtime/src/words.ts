@@ -2,7 +2,14 @@ import { basename, dirname } from 'node:path'
 
 import { MESSAGE_FILES } from '@althar/contracts'
 import { products } from '@althar/connectors'
-import { closingErrorLine, closingFailureOf, firstErrorLine, type StartFailure, startFailureOf } from '@althar/provider-adapters'
+import {
+  closingErrorLine,
+  closingFailureOf,
+  firstErrorLine,
+  localCauseOf,
+  type StartFailure,
+  startFailureOf,
+} from '@althar/provider-adapters'
 import { Cause, Option } from 'effect'
 
 import { thisDevice } from './device'
@@ -95,6 +102,17 @@ export const signInEndedWords = 'Its sign-in has ended. Sign it in again in Sett
 
 /** An agent that couldn't reach its servers: nothing to sign in, the connection to look at. */
 export const unreachableWords = (device: string) => `Its servers can't be reached. Check ${device}'s connection, then try again.`
+
+/**
+ * A start whose agent doesn't list the model it was put on just now, where it listed it lately: an agent's list can come
+ * back short for a while, so it is asked again for a while before the work goes elsewhere.
+ */
+export const modelMissingWords = (agent: string, model: string, within: string) =>
+  `${agent} doesn't list ${model} just now. Asking it again for up to ${within} before the work goes to another agent.`
+
+/** A start whose agent stopped listing its model, and still didn't list it when asked again for a while. */
+export const modelGoneWords = (model: string, within: string) =>
+  `It stopped listing ${model}, and still didn't after ${within} of asking again.`
 
 /** An agent that couldn't start where the folder it starts in is gone: deleted by hand, or a Local task's checkout moved. */
 export const folderGoneWords = (path: string) => `Its folder isn't there any more: ${path}.`
@@ -203,10 +221,13 @@ export const agentSaid = (error: unknown, whose?: Whose): string | undefined => 
       // Its class from its last lines alone, and the line said from them: what it wrote further up, an MCP server's 401 or a
       // hook's "command not found", is no reason it stopped.
       const said = own(closingErrorLine(stderr))
-      return (
-        classWords(closingFailureOf(stderr), '', said, whose) ??
-        (said === '' ? 'The agent stopped.' : sentence(`The agent stopped: ${said}`))
-      )
+      const classWord = classWords(closingFailureOf(stderr), '', said, whose)
+      if (classWord !== undefined) return classWord
+      // A reason on this computer in the error it stopped on, such as `ENOTDIR` above its stack: kept in its own words,
+      // which the step's call reads again for the path in the way (DEV-285). What it warned of further up is no reason.
+      const local = localCauseOf(closingErrorLine(stderr))
+      if (local !== undefined) return sentence(`The agent stopped: ${own(local.said)}`)
+      return said === '' ? 'The agent stopped.' : sentence(`The agent stopped: ${said}`)
     }
     case 'AgentRequestFailed': {
       const message = text(error, 'message')
