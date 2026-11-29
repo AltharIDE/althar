@@ -1,12 +1,13 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { type AgentStatus, ApiError, type HomeWorker } from '@althar/contracts'
 import { EdgeSpot } from '@althar/ui'
 
 import { DEFAULT_PREFERENCES } from '../src/main/appPreferences'
+import { CODE_GRACE, CONNECT_GRACE } from '../src/renderer/features/settings/useAddWorker'
 import type { WorkersHost, WorkerSetup } from '../src/workers'
 import { SYSTEM_SOUND } from '../src/main/notify'
 import { soundToPutBack } from '../src/renderer/features/settings/QuickCards'
@@ -1002,6 +1003,7 @@ describe('the Settings tab', () => {
           onSetup: vi.fn(() => () => undefined),
           agents: vi.fn(async () => []),
           check: vi.fn(async () => null),
+          reach: vi.fn(async () => ({ kind: 'unknown' as const })),
           signIn,
           signInAct: vi.fn(async () => undefined),
           onSignIn: vi.fn(() => () => undefined),
@@ -1060,6 +1062,7 @@ describe('the Settings tab', () => {
       }),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1147,6 +1150,7 @@ describe('the Settings tab', () => {
       }),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1184,6 +1188,137 @@ describe('the Settings tab', () => {
     expect(screen.getByRole('dialog', { name: 'Add a worker to This Mac' })).toBeTruthy()
   })
 
+  it('asks a worker it added why it hasn’t connected, and fails its last step there with what to do, keeping it added', async () => {
+    let listening: ((setup: WorkerSetup | null) => void) | undefined
+    const added: WorkerSetup = {
+      target: { target: 'althar@hermes-box' },
+      name: 'hermes-box',
+      log: [],
+      phase: 'done',
+      at: 6,
+      workerId: `wrk_${'6'.repeat(32)}`,
+      check: { sandbox: { starts: true }, agents: [] },
+    }
+    const bridge: WorkersHost = {
+      release: vi.fn(async () => ({ kind: 'ready' as const, version: '0.3.0', base: 'https://example.com' })),
+      setup: vi.fn(async () => added),
+      setUp: vi.fn(async () => undefined),
+      act: vi.fn(async () => undefined),
+      onSetup: vi.fn((listener: (setup: WorkerSetup | null) => void) => {
+        listening = listener
+        return () => undefined
+      }),
+      agents: vi.fn(async () => []),
+      check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
+      signIn: vi.fn(async () => undefined),
+      signInAct: vi.fn(async () => undefined),
+      onSignIn: vi.fn(() => () => undefined),
+    }
+    // Enrolled, and never connected.
+    const workers: HomeWorker[] = [
+      { workerId: added.workerId!, name: 'hermes-box', connected: false, busy: false, providers: [], projects: [], task: null, seen: null },
+    ]
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers, addresses: ['192.168.1.24:6770', '100.88.12.7:6770'] })),
+    })
+    // The window's wait for it, on the test's clock; the rest goes on as it would.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+    onTestFinished(() => void vi.useRealTimers())
+    withServices(<Settings at="computers" />, client, fakeHost({ workers: bridge }))
+    const page = screen.getByRole('main')
+    await userEvent.click(await within(page).findByRole('button', { name: /^Add a worker/ }))
+    const adding = await screen.findByRole('dialog', { name: 'Add a worker to This Mac' })
+    expect(await within(adding).findByText('Waiting for it to connect')).toBeTruthy()
+    expect(bridge.act).not.toHaveBeenCalledWith({ kind: 'reach' })
+    // A while after its check, still not connected: the worker is asked why, over SSH.
+    act(() => vi.advanceTimersByTime(CONNECT_GRACE))
+    expect(bridge.act).toHaveBeenCalledWith({ kind: 'reach' })
+    expect(within(adding).getByText('Not connected yet: checking whether it reaches This Mac')).toBeTruthy()
+    act(() =>
+      listening?.({
+        ...added,
+        reaching: false,
+        reach: {
+          kind: 'reach',
+          reach: {
+            tried: [
+              { address: '192.168.1.24:6770', result: 'no-answer' },
+              { address: '100.88.12.7:6770', result: 'no-route' },
+            ],
+            own: { addresses: ['10.0.4.17'], tailscale: false },
+          },
+        },
+      }),
+    )
+    expect(await within(adding).findByText('It can’t reach This Mac.')).toBeTruthy()
+    expect(within(adding).getByRole('region', { name: 'hermes-box can’t reach This Mac' })).toBeTruthy()
+    expect(within(adding).getByText('Install Tailscale on hermes-box')).toBeTruthy()
+    expect(within(adding).getByText('It stays added, and connects by itself once it can.')).toBeTruthy()
+    await userEvent.click(within(adding).getByRole('button', { name: 'Check again' }))
+    expect(vi.mocked(bridge.act).mock.calls.filter(([one]) => one.kind === 'reach')).toHaveLength(2)
+  })
+
+  it('opens a worker that never connected on why, asking it over SSH, and says it apart from one gone offline', async () => {
+    const never = `wrk_${'6'.repeat(32)}`
+    const bridge: WorkersHost = {
+      release: vi.fn(async () => ({ kind: 'ready' as const, version: '0.3.0', base: 'https://example.com' })),
+      setup: vi.fn(async () => null),
+      setUp: vi.fn(async () => undefined),
+      act: vi.fn(async () => undefined),
+      onSetup: vi.fn(() => () => undefined),
+      agents: vi.fn(async () => []),
+      check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({
+        kind: 'reach' as const,
+        reach: {
+          tried: [{ address: '192.168.1.24:6770', result: 'no-answer' as const }],
+          own: { addresses: ['10.0.4.17'], tailscale: false },
+        },
+      })),
+      signIn: vi.fn(async () => undefined),
+      signInAct: vi.fn(async () => undefined),
+      onSignIn: vi.fn(() => () => undefined),
+    }
+    const workers: HomeWorker[] = [
+      {
+        workerId: never,
+        name: 'hermes-box',
+        ssh: 'althar@hermes-box',
+        connected: false,
+        busy: false,
+        providers: [],
+        projects: [],
+        task: null,
+        seen: null,
+      },
+      {
+        workerId: `wrk_${'8'.repeat(32)}`,
+        name: 'atlas',
+        connected: false,
+        busy: false,
+        providers: [],
+        projects: [],
+        task: null,
+        seen: { connectedAt: new Date(2026, 10, 27, 8, 0).toISOString(), leftAt: new Date(2026, 10, 27, 9, 41).toISOString() },
+      },
+    ]
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers, addresses: ['192.168.1.24:6770'] })),
+    })
+    withServices(<Settings at="computers" />, client, fakeHost({ workers: bridge }))
+    const page = screen.getByRole('main')
+    expect(await within(page).findByText('Never connected')).toBeTruthy()
+    expect(within(page).getByText('Hasn’t connected to This Mac')).toBeTruthy()
+    expect(within(page).getByText(/^Since .*9:41/u)).toBeTruthy()
+    await userEvent.click(within(page).getByRole('button', { name: /hermes-box/u }))
+    expect(await within(page).findByRole('region', { name: 'hermes-box has never reached This Mac' })).toBeTruthy()
+    expect(bridge.reach).toHaveBeenCalledWith('althar@hermes-box')
+    expect(within(page).getByText('It’s on another network, 10.0.4.x, without Tailscale.')).toBeTruthy()
+    await userEvent.click(within(page).getByRole('button', { name: 'Check again' }))
+    await waitFor(() => expect(bridge.reach).toHaveBeenCalledTimes(2))
+  })
+
   it('says plainly, before anything is pressed, that no release can add a worker yet, and checks again', async () => {
     const bridge: WorkersHost = {
       release: vi.fn(async () => ({ kind: 'none' as const, newest: '0.1.0' })),
@@ -1193,6 +1328,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1219,6 +1355,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1263,6 +1400,7 @@ describe('the Settings tab', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),
@@ -1295,6 +1433,47 @@ describe('the Settings tab', () => {
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(within(adding()).getByText(/join 'althar-worker1\.fresh'/)).toBeTruthy()
     expect(within(adding()).queryByText(/althar-worker1\.stale/)).toBeNull()
+  })
+
+  it('with a code, says the ways back once the code goes unused, and opens the worker it adds once it connects', async () => {
+    const bridge: WorkersHost = {
+      release: vi.fn(async () => ({ kind: 'ready' as const, version: '0.2.0', base: 'https://example.invalid/host-v0.2.0' })),
+      setup: vi.fn(async () => null),
+      setUp: vi.fn(async () => undefined),
+      act: vi.fn(async () => undefined),
+      onSetup: vi.fn(() => () => undefined),
+      agents: vi.fn(async () => []),
+      check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
+      signIn: vi.fn(async () => undefined),
+      signInAct: vi.fn(async () => undefined),
+      onSignIn: vi.fn(() => () => undefined),
+    }
+    const workerId = `wrk_${'9'.repeat(32)}`
+    let workers: HomeWorker[] = []
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers, addresses: ['192.168.1.24:6770', '100.88.12.7:6770'] })),
+      createWorkerCode: vi.fn(async () => ({ code: 'althar-worker1.x', expiresAt: Date.now() + 600_000 })),
+    })
+    // The window's own wait for the code, on the test's clock.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true })
+    onTestFinished(() => void vi.useRealTimers())
+    withServices(<Settings at="computers" />, client, fakeHost({ workers: bridge }))
+    const page = screen.getByRole('main')
+    await userEvent.click(await within(page).findByRole('button', { name: /^Add a worker/ }))
+    const adding = () => screen.getByRole('dialog', { name: 'Add a worker to This Mac' })
+    await userEvent.click(within(adding()).getByRole('radio', { name: 'With a code' }))
+    expect(await within(adding()).findByText(/join 'althar-worker1\.x'/)).toBeTruthy()
+    expect(within(adding()).getByText('Waiting for it to connect…')).toBeTruthy()
+    expect(within(adding()).queryByRole('region', { name: 'Nothing has used the code yet' })).toBeNull()
+    act(() => vi.advanceTimersByTime(CODE_GRACE + 15_000))
+    expect(await within(adding()).findByRole('region', { name: 'Nothing has used the code yet' })).toBeTruthy()
+    expect(within(adding()).getByText('Signed in to the same tailnet as This Mac, which is on it already, at 100.88.12.7.')).toBeTruthy()
+    // The machine ran it, and its worker connected: the dialog gives way to its sheet.
+    workers = [{ workerId, name: 'spare-box', anyProject: true, connected: true, busy: false, providers: [], projects: [], task: null }]
+    act(() => vi.advanceTimersByTime(3_000))
+    expect(await within(page).findByRole('heading', { name: 'spare-box' })).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: 'Add a worker to This Mac' })).toBeNull()
   })
 
   it('opens Althar at login, in the background, and pauses every automation, saying when that can’t be kept', async () => {
@@ -1887,6 +2066,7 @@ describe('Add a worker… from the Computers menu', () => {
       onSetup: vi.fn(() => () => undefined),
       agents: vi.fn(async () => []),
       check: vi.fn(async () => null),
+      reach: vi.fn(async () => ({ kind: 'unknown' as const })),
       signIn: vi.fn(async () => undefined),
       signInAct: vi.fn(async () => undefined),
       onSignIn: vi.fn(() => () => undefined),

@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 
 import { findRelease, findWorkerRelease, workerRelease } from '../src/main/homes/release'
 import { runProgram, type Ran, type RunOptions, type SetupSystem } from '../src/main/homes/setup'
-import { forTheLog, terminalLine, transferTime, workerSetups, type WorkerLog } from '../src/main/homes/workerSetup'
+import { forTheLog, reachOf, terminalLine, transferTime, workerSetups, type WorkerLog } from '../src/main/homes/workerSetup'
 import type { WorkerSetup } from '../src/workers'
 
 const now = Date.parse('2026-01-20T00:00:00.000Z')
@@ -510,4 +510,87 @@ it('says a worker’s sandbox for Check again as soon as its check sees it, whil
     workerSetups(broken.system, vi.fn(), vi.fn(), vi.fn(), { log: broken.log, release: vi.fn() }).check('build@box'),
   ).rejects.toThrow()
   expect(broken.lines).toContainEqual(expect.objectContaining({ level: 'WARN', message: 'A worker’s check said nothing of its sandbox' }))
+})
+
+it('reads what a worker found of its way back, keeping only what the window shows', () => {
+  expect(
+    reachOf({
+      step: 'reach',
+      state: 'done',
+      tried: [
+        { address: '192.168.1.24:6770', result: 'no-answer' },
+        { address: '100.88.12.7:6770', result: 'sideways' },
+        { address: 42, result: 'answered' },
+      ],
+      own: { addresses: ['10.0.4.17', 7], tailscale: true },
+    }),
+  ).toEqual({ tried: [{ address: '192.168.1.24:6770', result: 'no-answer' }], own: { addresses: ['10.0.4.17'], tailscale: true } })
+  expect(reachOf({ step: 'reach', state: 'done' })).toBeUndefined()
+  expect(reachOf(undefined)).toBeUndefined()
+})
+
+it('asks a worker over SSH whether it reaches its home: what it found, that an older one can’t say, or that SSH can’t reach it', async () => {
+  const event = (step: string, state: string, more: Record<string, unknown> = {}) => JSON.stringify({ protocol: 1, step, state, ...more })
+  const found = {
+    tried: [{ address: '192.168.1.24:6770', result: 'no-answer' }],
+    own: { addresses: ['10.0.4.17'], tailscale: false },
+  }
+  const reached = machine({ 'worker-reach': { stdout: event('reach', 'done', found) } })
+  const setups = workerSetups(reached.system, vi.fn(), vi.fn(), vi.fn(), { log: reached.log, release: vi.fn() })
+  expect(await setups.reach('build@box')).toEqual({ kind: 'reach', reach: found })
+  expect(reached.asked).toEqual(['worker-reach'])
+  expect(reached.lines).toContainEqual(
+    expect.objectContaining({ message: 'A worker’s way back', fields: expect.objectContaining({ tried: '192.168.1.24:6770 no-answer' }) }),
+  )
+  // A release from before it had the command answers that it doesn't know it.
+  const older = machine({
+    'worker-reach': { code: 64, stdout: event('worker', 'failed', { code: 'InvalidRequest', message: 'Unknown worker command.' }) },
+  })
+  expect(await workerSetups(older.system, vi.fn(), vi.fn(), vi.fn(), { log: older.log, release: vi.fn() }).reach('build@box')).toEqual({
+    kind: 'unknown',
+  })
+  const off = machine({ 'worker-reach': { code: 255, stderr: 'ssh: connect to host box port 22: Operation timed out' } })
+  expect(await workerSetups(off.system, vi.fn(), vi.fn(), vi.fn(), { log: off.log, release: vi.fn() }).reach('build@box')).toEqual({
+    kind: 'off',
+  })
+})
+
+it('asks a worker it added that hasn’t connected whether it reaches its home, keeping it added', async () => {
+  const event = (step: string, state: string, more: Record<string, unknown> = {}) => JSON.stringify({ protocol: 1, step, state, ...more })
+  const found = { tried: [{ address: '192.168.1.24:6770', result: 'no-answer' }], own: { addresses: ['10.0.4.17'], tailscale: false } }
+  const { system, asked, log } = machine({
+    probe: { stdout: [event('reach', 'done'), event('look', 'done', { arch: 'x64', freeKiB: 65_000_000, linger: true })].join('\n') },
+    'worker-install': { stdout: event('key', 'done', { publicKey: 'PUBLIC' }) },
+    'worker-enroll': {
+      stdout: [event('start', 'done', { agents: [] }), event('check', 'done', { sandbox: { starts: true }, agents: [] })].join('\n'),
+    },
+    'worker-reach': { stdout: event('reach', 'done', found) },
+  })
+  vi.mocked(system.release).mockResolvedValue({
+    envelope: new Uint8Array([1]),
+    key: 'KEY',
+    version: '0.3.0',
+    url: 'https://x.test/a.tar.gz',
+    sha256: 'a'.repeat(64),
+    bytes: 1,
+    unpackedBytes: 1,
+    apiVersion: 1,
+    storage: 'c'.repeat(64),
+  })
+  const told: Array<WorkerSetup | null> = []
+  const release = vi.fn(async () => ({ kind: 'ready' as const, version: '0.3.0', base: 'https://x.test' }))
+  const setups = workerSetups(system, vi.fn(), (setup) => told.push(setup), vi.fn(), { log, release })
+  // Asking before it is added does nothing.
+  await setups.act({ kind: 'reach' })
+  setups.start({ target: 'build@box' }, true)
+  await vi.waitFor(() => expect(told.at(-1)?.phase).toBe('enroll'))
+  await setups.act({ kind: 'reach' })
+  expect(asked).not.toContain('worker-reach')
+  await setups.act({ kind: 'enroll', grant: { homeId: `home_${'1'.repeat(32)}`, workerId: `wrk_${'7'.repeat(32)}` } as never })
+  await vi.waitFor(() => expect(told.at(-1)).toMatchObject({ phase: 'done', at: 6 }))
+  await setups.act({ kind: 'reach' })
+  await vi.waitFor(() =>
+    expect(told.at(-1)).toMatchObject({ phase: 'done', at: 6, reaching: false, reach: { kind: 'reach', reach: found } }),
+  )
+  expect(told.some((one) => one?.reaching === true)).toBe(true)
 })

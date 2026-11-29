@@ -129,7 +129,15 @@ export const startWorkerSetups = ({
       const said = (action as { said?: unknown }).said
       return setups.act({ kind, ...(typeof said === 'string' ? { said: said.slice(0, 2_000) } : {}) })
     }
-    if (kind !== 'trust' && kind !== 'stop' && kind !== 'again' && kind !== 'dismiss' && kind !== 'check' && kind !== 'sandbox')
+    if (
+      kind !== 'trust' &&
+      kind !== 'stop' &&
+      kind !== 'again' &&
+      kind !== 'dismiss' &&
+      kind !== 'check' &&
+      kind !== 'sandbox' &&
+      kind !== 'reach'
+    )
       throw new Error('Choose what to do with the worker.')
     return setups.act({ kind } satisfies WorkerSetupAction)
   })
@@ -140,6 +148,10 @@ export const startWorkerSetups = ({
   ipcMain.handle('althar:workers-check', (event, at: unknown) => {
     operator(event)
     return setups.check(address(at))
+  })
+  ipcMain.handle('althar:workers-reach', (event, at: unknown) => {
+    operator(event)
+    return setups.reach(address(at))
   })
   ipcMain.handle('althar:workers-sign-in', (event, at: unknown, agent: unknown, way: unknown) => {
     operator(event)

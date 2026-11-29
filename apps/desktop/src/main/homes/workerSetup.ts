@@ -7,7 +7,15 @@ import { sshArguments } from '@althar/transport-node'
 
 import script from '../../../../host/bootstrap/ssh.sh?raw'
 import type { SshHomeTarget } from '../../homes'
-import type { WorkerAgent, WorkerCheck, WorkerSetup, WorkerSetupAction, WorkerSignInEvent } from '../../workers'
+import type {
+  WorkerAgent,
+  WorkerCheck,
+  WorkerReach,
+  WorkerReachFound,
+  WorkerSetup,
+  WorkerSetupAction,
+  WorkerSignInEvent,
+} from '../../workers'
 import type { Fields } from '../../logs/logFile'
 import { ReleaseProblem, type HostRelease, type WorkerRelease } from './release'
 import { loggedInWith, type SetupSystem } from './setup'
@@ -78,6 +86,24 @@ export const checkOf = (event: Readonly<Record<string, unknown>> | undefined): W
         : [],
     ),
   }
+}
+
+const RESULTS = new Set(['answered', 'no-answer', 'refused', 'no-route', 'no-name', 'failed'])
+
+/** Whether the worker reaches its home, from its `reach done` event: kept to what the window shows, and checked. */
+export const reachOf = (event: Readonly<Record<string, unknown>> | undefined): WorkerReach | undefined => {
+  if (event === undefined || !Array.isArray(event.tried) || typeof event.own !== 'object' || event.own === null) return undefined
+  const own = event.own as { addresses?: unknown; tailscale?: unknown }
+  const tried = (event.tried as ReadonlyArray<unknown>).slice(0, 16).flatMap((one) => {
+    const { address, result } = (typeof one === 'object' && one !== null ? one : {}) as { address?: unknown; result?: unknown }
+    return typeof address === 'string' && address.length <= 270 && typeof result === 'string' && RESULTS.has(result)
+      ? [{ address, result: result as WorkerReach['tried'][number]['result'] }]
+      : []
+  })
+  const addresses = Array.isArray(own.addresses)
+    ? own.addresses.filter((one): one is string => typeof one === 'string' && one.length <= 64).slice(0, 8)
+    : []
+  return { tried, own: { addresses, tailscale: own.tailscale === true } }
 }
 
 /** Where it goes in main.log: Althar's own log, for what went wrong. */
@@ -533,6 +559,30 @@ export const workerSetups = (
     return checkOf(ran.events.findLast((one) => one.step === 'check' && one.state === 'done')) ?? null
   }
 
+  /**
+   * Whether the worker at its SSH address reaches its home, by its own `reach` there: a release from before it had one
+   * can't say; SSH failing to reach it says it may be off, or off this network.
+   */
+  const reachOver = async (target: SshHomeTarget, signal: AbortSignal): Promise<WorkerReachFound> => {
+    try {
+      const ran = await bootstrap(target, 'worker-reach', [], signal, { timeout: 60_000 })
+      const reach = reachOf(ran.events.findLast((one) => one.step === 'reach' && one.state === 'done'))
+      if (reach === undefined) return { kind: 'unknown' }
+      log.info('A worker’s way back', {
+        target: sshAddressOf(target),
+        tried: reach.tried.map((one) => `${one.address} ${one.result}`).join(', '),
+        tailscale: reach.own.tailscale,
+      })
+      return { kind: 'reach', reach }
+    } catch (error) {
+      if (signal.aborted) throw error
+      if (error instanceof Stopped && (error.code === 'Unreachable' || error.code === 'AuthFailed')) return { kind: 'off' }
+      // An older release doesn't know the command, or the worker isn't enrolled there: it can't say.
+      if (error instanceof Stopped) return { kind: 'unknown' }
+      throw error
+    }
+  }
+
   // One sign-in at a time, over its own SSH connection: its input carries a pasted code.
   let signingIn: { readonly controller: AbortController; readonly write: (line: string) => void } | undefined
 
@@ -604,6 +654,18 @@ export const workerSetups = (
               })
             }
           })
+        case 'reach':
+          if (setup.phase !== 'done' || setup.reaching === true) return
+          set({ reaching: true })
+          return go(async (signal) => {
+            say(`Checking whether ${setup!.name} reaches its home`)
+            try {
+              set({ reach: await reachOver(setup!.target, signal), reaching: false })
+            } catch (error) {
+              set({ reaching: false })
+              throw error
+            }
+          })
         case 'again':
           if (setup.phase !== 'failed') return
           again = true
@@ -667,6 +729,7 @@ export const workerSetups = (
           },
         )
       }),
+    reach: (ssh: string) => reachOver(sshTargetOf(ssh), new AbortController().signal),
     signIn: (ssh: string, agent: string, way: 'browser' | 'device') => {
       signingIn?.controller.abort()
       const controller = new AbortController()
