@@ -1592,11 +1592,19 @@ describe('a task moving between the home and its workers (ADR-103)', () => {
           checkpointFails = true
           assert.include((yield* Effect.flip(move('home'))).message, 'runner-2 couldn’t bring its work home just now, so it stays there.')
           assert.strictEqual((yield* client.GetThread({ threadId: task.threadId, fresh: true })).task.workerId, runner2)
+          // Its board card says where it runs too, as its plan places it.
+          const cardWorker = Effect.map(
+            client.GetBoard({ projectId: project.id }),
+            (board) => board.tasks.find((one) => one.taskId === task.id)?.workerId,
+          )
+          assert.strictEqual(yield* cardWorker, runner2)
           assert.isFalse(existsSync(join(worktree, 'made-on-runner-2.txt')))
           // Once it can, home it comes, with what runner-2 changed.
           checkpointFails = false
           assert.match(yield* runsOn({ runs_on: 'This Mac' }), /: Moved to this home: its lead carries on there\.$/u)
           yield* placedOn(null)
+          // On the home, its card names no worker.
+          assert.isUndefined(yield* cardWorker)
           assert.strictEqual(readFileSync(join(worktree, 'made-on-runner-2.txt'), 'utf8'), `written on ${runner2}\n`)
           assert.includeMembers(readdirSync(worktree), ['made-at-home.txt', 'made-on-runner-1.txt', 'made-on-runner-2.txt'])
           assert.deepStrictEqual(yield* move('home'), { kind: 'same' })
