@@ -8,6 +8,7 @@ import { platform } from '../../shared/device'
 import { PartPending } from '../../shared/Pending'
 import { usePreferences } from '../../shared/usePreferences'
 import { useNow } from '../../shared/time'
+import { farText, HomeHolds, type Unshown } from '../homes/HomeHolds'
 import { AutomationCardOf } from './AutomationCardOf'
 import { type AutomationModel, type AutomationsModel, useAutomation, useAutomations, useNewAutomation } from './useAutomations'
 import {
@@ -17,6 +18,7 @@ import {
   LATE,
   markOf,
   minuteChoices,
+  REVIEW_SCOPE,
   type Starter,
   STARTERS,
   standingOf,
@@ -68,6 +70,19 @@ const limitsOf = (
   change: (definition: AutomationDefinition) => void,
   posts?: { readonly on: boolean; readonly set: (on: boolean) => void },
 ): ReadonlyArray<AutomationLimit> => [
+  ...(definition.work.kind === 'review'
+    ? [
+        {
+          id: 'reviewScope',
+          kind: 'select' as const,
+          title: words.reviewScope,
+          value: definition.work.reviewRequested ? 'requested' : 'all',
+          options: REVIEW_SCOPE,
+          onChange: (value: string) =>
+            change({ ...definition, work: value === 'requested' ? { kind: 'review', reviewRequested: true } : { kind: 'review' } }),
+        },
+      ]
+    : []),
   {
     id: 'allow',
     kind: 'switch',
@@ -301,7 +316,26 @@ function New({
   )
 }
 
-export function AutomationsView({
+/** A project's automations, as the window's home shows them: on another computer's home that keeps them from it, a calm line. */
+export function AutomationsView(props: Parameters<typeof AutomationsRoom>[0]) {
+  return (
+    <HomeHolds
+      reads={['GetAutomations', 'GetAutomation']}
+      changes={['MakeAutomation', 'ChangeAutomation', 'PauseAutomation', 'DeleteAutomation']}
+      unshown={unshown}
+    >
+      <AutomationsRoom {...props} />
+    </HomeHolds>
+  )
+}
+
+const unshown = {
+  icon: 'automation',
+  title: (home: string) => `This project’s automations stay on ${home} for now`,
+  line: `${farText('them')} They still run there on their schedules.`,
+} satisfies Unshown
+
+function AutomationsRoom({
   projectId,
   project,
   agents,

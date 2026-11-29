@@ -8,7 +8,7 @@ import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 
 import { locations as locationsOf } from './locations'
-import { NO_SETUP_ARG, type WindowHome } from '../homes'
+import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowHome } from '../homes'
 import { startHomeConnections } from './homes/main'
 import { canSetUp } from './homes/setup'
 import { homePartition, localServicesUnavailable, remoteExternalUrl } from './homes/policy'
@@ -35,6 +35,7 @@ import { setAppMenu } from './menu'
 import { dockCount, notificationsShown, soundOf, tells } from './notify'
 import { idle, isQuitAnswer, type QuitAnswer, type QuitQuestion, type Work, workIn } from './quitWork'
 import { readAppPreferences, writeAppPreference } from './preferences'
+import { claimOnce } from './claimOnce'
 import { PICTURE_SCHEME } from './pictureAddress'
 import { CANVAS_SCHEME, emitterPort, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
 import { watchRuntimeAttention } from './runtimeAttention'
@@ -848,7 +849,9 @@ const startRuntime = () => {
         logs.info('Profile is open in another Althar or the command line', { reason: storeFailure.reason })
       else if (storeFailure !== undefined)
         logs.error('Update couldn’t move the store', { stopped: storeFailure.stopped, reason: storeFailure.reason })
-      for (const window of BrowserWindow.getAllWindows()) if (homes.state(window.webContents.id).current.kind === 'local') connect(window)
+      // Althar's own windows: a preview's isn't one.
+      for (const window of BrowserWindow.getAllWindows())
+        if (mine(window.webContents) && homes.state(window.webContents.id).current.kind === 'local') connect(window)
       return
     }
     if (message.type !== 'folder-allowed' || message.requestId === undefined) return
@@ -885,7 +888,7 @@ const startRuntime = () => {
       storeFailure = undefined
       startRuntime()
       for (const window of BrowserWindow.getAllWindows())
-        if (homes.state(window.webContents.id).current.kind === 'local') window.webContents.reload()
+        if (mine(window.webContents) && homes.state(window.webContents.id).current.kind === 'local') window.webContents.reload()
       return
     }
     logs.error('Runtime keeps stopping; quitting', { restarts: restarts.length })
@@ -1030,7 +1033,29 @@ const framedNow = () => {
 
 const chromeArgs = () => {
   const chrome = chromeNow()
-  return [...(chrome === undefined ? [] : [CHROME_ARG + JSON.stringify(chrome)]), ...(canSetUp() ? [] : [NO_SETUP_ARG])]
+  return [
+    ...(chrome === undefined ? [] : [CHROME_ARG + JSON.stringify(chrome)]),
+    ...(canSetUp() ? [] : [NO_SETUP_ARG]),
+    APP_VERSION_ARG + app.getVersion(),
+  ]
+}
+
+/* The home sessions that serve pictures already: a scheme is handled once in a session. */
+const pictureSessions = new Set<string>()
+
+/**
+ * A window on a home draws the pictures its threads show by the same address a local one does; its session answers them
+ * from a store of that home's own here, fetching what it doesn't hold from the home (homes/pictures.ts).
+ */
+const servePicturesOf = (window: BrowserWindow, home: WindowHome) => {
+  const partition = homePartition(home)
+  if (partition === undefined || home.kind === 'local' || pictureSessions.has(partition)) return
+  pictureSessions.add(partition)
+  const homeId = home.home.homeId
+  window.webContents.session.protocol.handle(
+    PICTURE_SCHEME,
+    servePicture(join(locations().profile, 'home-pictures', homeId), resize, (digest) => homes.readPicture(homeId, digest)),
+  )
 }
 
 const openWindow = (home: WindowHome = { kind: 'local' }) => {
@@ -1062,6 +1087,7 @@ const openWindow = (home: WindowHome = { kind: 'local' }) => {
   }
   windows.add(window)
   homes.register(window, home)
+  servePicturesOf(window, home)
   window.on('focus', () => focusedLast(windows, window))
   window.on('close', () => closingWindows.add(window))
   // The window's own buttons say maximize or restore by what the window is (windowOptions.ts).
@@ -1277,6 +1303,18 @@ const startAtLogin = (on: boolean) => {
 }
 
 // The app's own preferences, as kept; and a change to one, kept, then acted on at once. Anything a key can't hold fails, and the window says so.
+// Homes are still experimental: said once for the profile, claimed here so windows asking together never both say it.
+const claimHomesExperimental = claimOnce(
+  async () => {
+    await preferencesRead
+    return preferences.homesExperimentalSaid
+  },
+  async () => {
+    const kept = await writeAppPreference(locations().profile, 'homesExperimentalSaid', true)
+    preferences = { ...preferences, homesExperimentalSaid: kept }
+  },
+)
+ipcMain.handle('althar:claim-homes-experimental', () => claimHomesExperimental())
 ipcMain.handle('althar:preferences', async () => {
   await preferencesRead
   return preferences

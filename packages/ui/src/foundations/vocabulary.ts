@@ -348,6 +348,8 @@ export enum IssuePriority {
 /** Where an issue the coordinator drafted stands. */
 export enum IssueDraftState {
   Pending = 'pending',
+  /** Filed by the person, waiting before its tracker is asked: its turn on the account, or the time the tracker said. */
+  Waiting = 'waiting',
   Filing = 'filing',
   Filed = 'filed',
   Failed = 'failed',
@@ -413,6 +415,8 @@ export enum Delivery {
   Queued = 'queued',
   /** Sent now, while the agent works: it is stopping at a safe point to read it. */
   Interrupting = 'interrupting',
+  /** No agent is on its way to read it: the one started for it couldn't start. It waits for you to send it again. */
+  NotSent = 'not-sent',
 }
 
 /** How far a permission reaches when you allow it always. */

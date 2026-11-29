@@ -4,6 +4,7 @@ import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Cause, type Crypto, Deferred, Duration, Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
+import type { Accounts } from './Accounts'
 import type { Artifacts } from './Artifacts'
 import { Busy, type Order } from './Busy'
 import { Changes, type Published } from './Changes'
@@ -59,6 +60,10 @@ export const CONTINUING = "Your last turn stopped at the agent's own limit on a 
 /** What it is told, as quietly, when its turn is sent again once its connection, or its service, is back (ADR-060). */
 export const RECONNECTED =
   "Your last turn stopped because the connection to your model's service failed. It's back: carry on from where you were."
+
+/** What it is told, as quietly, when its turn is sent again once what stopped it on this computer is gone (DEV-285). */
+export const CAUSE_GONE =
+  "Your last turn stopped for a problem on this computer, not your model's service. It's put right now: carry on from where you were."
 
 /** A pause before a step tries its service again, as a thread says it. */
 export const pauseWords = (pause: Duration.Duration) => {
@@ -141,6 +146,12 @@ export const PlanParameters = Schema.Struct({
    * its host is connected.
    */
   here: Schema.optional(Schema.Boolean),
+  /**
+   * Whether it runs only on this home (`homeOnly` in its worker requirements): as `here` says, without it. A task started
+   * at once and placed on a worker (`start_task` with `runs_on`) keeps `here`, so nothing of it goes up when it is done,
+   * and sets this false, so it runs where it was placed; its work comes home at each turn's end as any worker's does.
+   */
+  homeOnly: Schema.optional(Schema.Boolean),
   /**
    * An aside the person started (`StartTask` with `chat`, docs/decisions/tasks.md, "Asides"): its first step ends with its
    * lead's turn, its reply the answer, as a turn after a plan does, and the coordinator hears nothing of it. Not once it is
@@ -269,6 +280,11 @@ export interface ShipOptions {
   readonly openDraft?: boolean | undefined
   /** A fresh press may take the committed work of a stopped run, without resuming its Implement. */
   readonly acceptStopped?: boolean | undefined
+  /**
+   * Whether it is still wanted, asked in the write that admits it: a Ship kept for after its lead's turn is let go by the
+   * person's Stop, which is either before it (nothing admitted) or after (the run it admitted stops with the task).
+   */
+  readonly wanted?: Effect.Effect<boolean> | undefined
 }
 
 /** What a Ship that went up says as it ends: its step's result, unless that was said already (`sayResult` false). */
@@ -342,6 +358,17 @@ export const SHIPPED_LISTED = 12
 /** How long a Ship its lead asked for in its turn waits for that turn, and what it left at work, to end, at most. */
 export const AFTER_TURN_WAIT = Duration.minutes(30)
 
+/**
+ * How long a Ship its lead asked for in its turn is kept, once that turn is over, while the task is still at work (its
+ * plan's run going on, a review reading, a turn Althar sent after it): it ships as soon as nothing is, within this.
+ */
+export const KEPT_SHIP_WAIT = Duration.hours(12)
+
+/** How often a kept Ship looks again whether the task is still at work: soon at first, then less often, up to the most. */
+export const KEPT_SHIP_FIRST = Duration.millis(250)
+
+export const KEPT_SHIP_MOST = Duration.seconds(5)
+
 /** A finding's title as kept: on one line, trimmed, null where the reviewer gave none. */
 export const titleOf = (title: string | null | undefined): string | null => {
   const line = (title ?? '').replace(/\s+/g, ' ').trim()
@@ -384,6 +411,12 @@ export const Hold = Schema.Struct({
   tries: Schema.optional(Schema.Int),
   service: Schema.optional(Schema.String),
   failure: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
+   * Held for a local cause another task of the project stopped for (DEV-285), rather than the connection: the cause in
+   * words, the key it is known by, and the path in the way. It goes on once the cause is gone, or the other task's call
+   * is answered.
+   */
+  local: Schema.optional(Schema.Struct({ words: Schema.String, key: Schema.String, path: Schema.optional(Schema.String) })),
 })
 
 /** Why a step held for a usage limit waits: its project waits for resets, nothing else was free to move it to, or the person said to. */
@@ -476,6 +509,7 @@ export type Store =
   | MergeReviews
   | Setups
   | Connections
+  | Accounts
 
 /**
  * Whether a publish step's failure may pass if tried again (DEV-173): the
@@ -521,6 +555,10 @@ export type StuckWhy =
   | 'not_installed'
   /** The lead stopped to wait for the person's answer, which starts it again. */
   | 'waiting_on_person'
+  /** Its agent can't start for a reason on this computer (DEV-285): retrying can't help; the coordinator can fix it. */
+  | 'local_cause'
+  /** The code host refused the push that opens the pull request, for its sign-in: changing that sign-in, then trying again. */
+  | 'push_refused'
 
 /** What a stuck step's call says: the step, why, what went wrong in words, who was on it, the round, and the findings still open. */
 export interface StuckInfo {
@@ -541,6 +579,11 @@ export interface StuckInfo {
   /** The model the step last ran on, where it had a session (the one that failed, so handing on can leave it out), and for a sign-in refused, the provider within the agent whose sign-in it was (`opencode-go`). */
   readonly model?: string
   readonly provider?: string
+  /**
+   * For a local cause (DEV-285): the path in the way, where there is one; the key the same cause is known by on another
+   * task of the project; and when the coordinator was asked to fix it.
+   */
+  readonly cause?: { readonly key: string; readonly path?: string; readonly askedAt?: string }
 }
 
 /**

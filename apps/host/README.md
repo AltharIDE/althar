@@ -21,7 +21,7 @@ node apps/host/dist/althar-host.js init --project /absolute/path/to/repository -
 node apps/host/dist/althar-host.js serve
 ```
 
-`init` registers a checkout that's already on the home machine. Pass `--project` again for each checkout you want to open. You can also leave it out and make projects from the desktop once it's connected: a home with none opens on its welcome. Keep the `homeId` and project IDs it prints. You can initialize again with the same profile to add projects while the service is stopped. The home keeps its identity and key.
+`init` registers a checkout that's already on the home machine. Pass `--project` again for each checkout you want to open. You can also leave it out and make projects from the desktop once it's connected: a home with none opens on its welcome, where its agents sign in, GitHub or GitLab connects on the home (with a token made on the host's page, or the home's own `gh` or `glab` sign-in), and a project clones from the home's code hosts or from one of your projects on the desktop. Keep the `homeId` and project IDs it prints. You can initialize again with the same profile to add projects while the service is stopped. The home keeps its identity and key.
 
 `serve` runs in the foreground. You can stop it with Ctrl-C. For a home that stays up on its own, install the service below.
 
@@ -129,7 +129,7 @@ A worker can be any 64-bit Linux machine (x64 or arm64) with systemd 254 or late
 **Over SSH.** In the home's window, open **Settings › Computers › Add a worker**, type its SSH address as you would after `ssh` (a name from your SSH config, or `user@host`), and choose **Add worker**. Althar uses your own OpenSSH, its keys and your known hosts, and asks you to trust the machine's key the first time.
 
 1. It looks the machine over. Logged in as root, it makes a user of its own, `althar`, with the SSH key you logged in with, and lingering on, as setting up a home does.
-2. It installs the same signed release a home installs, which carries the worker, Node, both agents' ACP adapters and the agents' own programs. The machine downloads it, or Althar sends it from your computer. Its signature is checked against Althar's release key before anything runs.
+2. It installs the worker's own signed release, published beside the home's: the worker, Node, both agents' ACP adapters and the agents' own programs, and none of the home. The machine downloads it, or Althar sends it from your computer. Its signature is checked against Althar's release key before anything runs.
 3. The release makes the worker's own key. Your window asks the home to sign it, and the home enrolls the worker by that key under the name you gave.
 4. Althar writes what the home gave onto the worker and starts `althar-worker.service`, a systemd user service that restarts if it stops, and a timer that updates it.
 
@@ -141,10 +141,22 @@ The worker is a service of its login's own, so that login must linger: without i
 
 ```sh
 program="${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current"
-"$program/node/bin/node" "$program/dist/althar-host.js" worker sign-in --agent codex --way device
+"$program/node/bin/node" "$program/dist/althar-worker.js" sign-in --agent codex --way device
 ```
 
-To take a worker out, open it in **Settings › Computers** and choose **Remove**. The home no longer accepts its key and gives it no more work. Add it again, over SSH or with a code, and it becomes a new worker with the same key.
+On a worker installed from a home's release, before workers had their own, it's `"$program/dist/althar-host.js" worker sign-in …` until its next update moves it to the worker's release.
+
+### Taking a worker out
+
+Open it in **Settings › Computers** and choose **Remove**. The home no longer accepts its key and gives it no more work, and the worker takes itself off its computer: it stops its services and removes them, its folder (its key, journal, checkouts and tools) and its program folder. Offline at the time, it does so once it next reaches its home; **Remove** also shows the line that does it there now, as the worker's user:
+
+```sh
+"${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program/current/althar-worker" uninstall
+```
+
+Its agents' sign-ins (`~/.codex`, `~/.claude`) stay: they're the agents' own files. So does the login's lingering, and the `althar` user where setup made one. The AppArmor rule setup made for the sandbox goes where the login may use `sudo` without a password; otherwise the uninstall shows the line for the machine's administrator. Add the worker again, over SSH or with a code, and it becomes a new worker with the same key.
+
+A worker cleans up after its tasks too. Each run gets its own checkout, its helpers' copies and some scratch, and they all go once the home has recorded how the run ended: nothing reads them after that. A worker that stopped mid-run keeps that run's checkout until its home has settled the run, and when it starts again it removes what a crash left of runs its home is done with. A workspace set up by hand, named only by its workspace ID, is never the worker's to remove.
 
 ### How a worker and its home trust each other
 
@@ -160,10 +172,16 @@ To take a worker out, open it in **Settings › Computers** and choose **Remove*
 | What | Where |
 | --- | --- |
 | Its key, its certificate, the home's authority and addresses, its journal and task checkouts | `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker` |
-| The release it runs, as `current`, and the one before | `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program` |
-| Its services | `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/althar-worker.service`, `althar-worker-update.timer` |
+| The worker release it runs, as `current`, and the one before | `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker-program` |
+| Its services | `${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/althar-worker.service`, `althar-worker-check.service`, `althar-worker-update.timer` |
 
-The timer checks hourly for a newer release from the same place its own came from, signed by the same key, and switches to it while the worker runs no task. `journalctl --user -u althar-worker.service` shows what the worker did.
+Each time `althar-worker.service` starts, it starts `althar-worker-check.service` beside it, the worker's check of itself (its agents' sandbox, its tools, each signed-in agent started once), so a fix an administrator made since, such as the sandbox's AppArmor rule, reaches the home within seconds; Settings › Computers' Check again runs the same check over SSH at once. The timer checks hourly for a newer worker release on Althar's releases page, signed by the same key, and switches to it while the worker runs no task. A worker carries the programs of the agents signed in on it only, under `${XDG_DATA_HOME:-$HOME/.local/share}/althar-worker/programs`: signing an agent in downloads its program first (or uses the worker's own install of it, where it fits), and an update downloads the release's base and brings the programs its new pins need before it moves. A worker installed from a home's release moves to the worker's own release of the same version at its first check. `journalctl --user -u althar-worker.service` shows what the worker did, and `journalctl --user -u althar-worker-update.service` what its updates did.
+
+**Updating now.** Once a newer worker release is out, the window offers it: under the Updates glyph in its bar, and in Settings › Computers. The home asks the worker between its runs, after the task it runs, or once it connects; the worker runs the same update in a unit of its own and says how it ended, or comes back on its new release. A worker from before this, or one set up by hand, can't be asked: it updates on its own timer, and the window gives the line to run on it now, as its own login:
+
+```sh
+systemctl --user start althar-worker-update.service
+```
 
 ## Set a worker up by hand
 
@@ -332,7 +350,7 @@ To bring the task to your computer, open its **Parts** menu, choose **Worktree**
 
 If the worker is offline, Althar offers to save the home’s copy. Its files may be older than the files on the worker. Each copy carries an `althar-snapshot.json` record so you can see which version you opened.
 
-The home sends a Git bundle with the task’s tracked and unignored files and reachable history. It keeps the task’s own checkout and receives the agent’s original commits and binary Git patches back. The initial bundle limit is 128 MiB. A checkpoint can contain up to 64 MiB of new commits and a 16 MiB patch. If the home checkout changes independently, the home reports the conflict and the worker keeps its files. Interrupted runs keep their checkouts under the worker’s workspace root so you can recover unsynced edits.
+The home sends a Git bundle with the task’s tracked and unignored files and the history the worker lacks. A worker keeps a copy of each project’s history in its project folder (`.althar-history.git`) and tells its home, as it connects, the newest commits that copy holds. The first send for a project carries its history, up to 4 GiB; later sends carry only the task’s new commits and changes, leaving out uncommitted files it was sent before, and the thread says how much went. The home checks the worker has room for the send, and the worker checks it has room for the checkout it makes, saying how much it has and needs where it hasn't. A worker set up before it kept history takes whole bundles of up to 128 MiB, as before, until it updates. Where a send is still too large, the start says what makes it so (a large uncommitted, unignored file, the history, or an older worker) and what to do. The home keeps the task’s own checkout and receives the agent’s original commits and binary Git patches back. A checkpoint's new commits, its patch and its staged patch can each be up to 4 GiB: the worker writes them to files and streams them, and the home receives them into files of its own, refusing in plain words where its disk hasn't room. A home on an older release takes 64 MiB of commits and a 16 MiB patch, and a worker says so, with what to do, when a checkpoint is larger than that. If the home checkout changes independently, the home reports the conflict and the worker keeps its files. Interrupted runs keep their checkouts under the worker’s workspace root so you can recover unsynced edits.
 
 Publish from the home, where the project's Git credentials and approval
 rules apply. The worker checkout's Git hook directs pushes back to the home.
@@ -396,12 +414,15 @@ The host and its agents run as the home user and share that user's file access. 
 
 ## Producing a release
 
-The [host release workflow](../../.github/workflows/host-release.yml) builds native Linux x64 and arm64 releases and opens a draft after the exact `main` commit passes host and post-merge validation.
+The [host release workflow](../../.github/workflows/host-release.yml) builds native Linux x64 and arm64 releases and opens a draft after the exact commit passes host and post-merge validation, waiting up to two hours for runs still going: on `main`, or for a patch on its version's release branch (`release/host-0.2` for 0.2.3; [Release branches](../../DEVELOPMENT.md#release-branches)).
 
-1. Bump the version in `apps/host/package.json` and add `release-notes/<version>.md`.
-2. After validation, tag that commit `host-v<version>` or dispatch the workflow on `main`.
+1. On `main`, or for a patch on its release branch, bump the version in `apps/host/package.json` and add `release-notes/<version>.md`.
+2. Once its validation has started or passed, tag that commit `host-v<version>` or dispatch the workflow on that branch.
 3. Use the protected `release` environment with `ALTHAR_HOST_RELEASE_SIGNING_KEY` set to the Ed25519 private PEM. Keep the private key out of Git, logs and release assets. Distribute the public key separately.
 4. Verify a reboot on a personal VPS and actual provider sign-in and refresh on a headless host. Publish the draft after those checks. Give a corrected release a new version and sequence so published signed assets stay immutable.
+5. For a new minor or major, cut its release branch at the tag through the cascade: `gh workflow run cascade.yml -f cut=release/host-0.3 -f at=host-v0.3.0`.
+
+A release is built with the public ids of Althar's own apps, from the repository variables `ALTHAR_GITHUB_CLIENT_ID`, `ALTHAR_GITHUB_APP`, `ALTHAR_GITLAB_CLIENT_ID` and, optionally, `ALTHAR_COPILOT_CLIENT_ID`; `bun run build` reads the same names from the environment or `apps/host/.env`, and the home's own environment overrides each at run time. A window attached to the home then offers GitHub's and GitLab's sign-in by a code: it shows in the window and the person approves in any browser. Linear's sign-in comes back to the computer's own loopback address, so a home doesn't offer it; Linear takes a pasted token there.
 
 `bun run release:smoke` builds a portable release with a throwaway key, verifies its signature and archive and checks the bundled provider binaries outside the workspace. Use an official Node installation with its license file.
 

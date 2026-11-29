@@ -30,6 +30,10 @@ message AgentWorkerFrame {
     AgentFileChunk file_chunk = 13;
     AgentRunBytes index_patch = 14;
     AgentRunAccepted accepted = 15;
+    // How an update the home asked for went, where it ended without the
+    // worker restarting: on success it restarts, and its next hello says its
+    // new release.
+    AgentWorkerUpdateState update_state = 16;
   }
 }
 
@@ -53,6 +57,14 @@ message AgentHomeFrame {
     AgentManagedInput helper_skills_chunk = 16;
     AgentManagedInput helper_checkout_chunk = 17;
     AgentFileRequest file_request = 18;
+    // The person removed this worker from its home: it takes itself off its
+    // computer. Sent between runs, or instead of a hello to a worker the home
+    // removed while it was away.
+    AgentWorkerRemoved removed = 19;
+    // The person asked the worker to update now: it runs its own updater, as
+    // its hourly timer would. Sent between runs, and only to a worker whose
+    // hello says it updates on request.
+    AgentWorkerUpdate update = 20;
   }
 }
 
@@ -71,6 +83,62 @@ message AgentWorkerHello {
   repeated string signed_in = 9;
   // The Althar release it runs, where it was installed from one.
   string release = 10;
+  // What its own check found it can do, where it has checked.
+  AgentWorkerReadiness readiness = 11;
+  // It updates when its home asks (AgentWorkerUpdate): it has its updater's
+  // service. An older worker, or one set up by hand, doesn't.
+  bool updates_on_request = 12;
+  // It keeps a copy of each project's Git history and takes a send that
+  // carries only what that copy lacks: a bundle whose prerequisites are among
+  // `histories`, up to 4 GiB each. An older worker takes whole bundles of at
+  // most 128 MiB.
+  bool keeps_history = 13;
+  // The commits its copies hold, with all their history, for each project.
+  repeated AgentWorkerHistory histories = 14;
+}
+
+// The newest commits a worker's copy of a project's history holds.
+message AgentWorkerHistory {
+  string project_id = 1;
+  repeated string commits = 2;
+}
+
+// A worker's check of itself, as its setup and its hourly timer run it: whether
+// Claude Code's sandbox starts there, which tools it has, and the models its
+// signed-in agents offer.
+message AgentWorkerReadiness {
+  bool sandbox_starts = 1;
+  // Where it doesn't: why, as a code (NoUserNamespaces, NoBubblewrap, NoSocat,
+  // Failed), and the command an administrator runs there to let it, where one would.
+  string sandbox_problem = 2;
+  string sandbox_fix = 3;
+  repeated AgentWorkerTool tools = 4;
+  repeated AgentWorkerModels models = 5;
+  // Each signed-in agent, started once as a run starts it: whether it did, and
+  // where not, why in its own words.
+  repeated AgentWorkerAgentStart agents = 6;
+}
+
+message AgentWorkerAgentStart {
+  string provider_id = 1;
+  bool starts = 2;
+  string problem = 3;
+}
+
+// A program on the worker's PATH, or one a run asks it to have first.
+message AgentWorkerTool {
+  string name = 1;
+  string version = 2;
+}
+
+message AgentWorkerModels {
+  string provider_id = 1;
+  repeated AgentWorkerModel models = 2;
+}
+
+message AgentWorkerModel {
+  string id = 1;
+  string name = 2;
 }
 
 message AgentWorkerCapacity {
@@ -105,6 +173,9 @@ message AgentHomeHello {
   uint32 version = 3;
   uint32 lease_ms = 4;
   bool reserve_before_transfer = 5;
+  // It takes a checkpoint's patch, staged patch and commits each up to 4 GiB,
+  // through its disk. An older home takes a 16 MiB patch and 64 MiB of commits.
+  bool takes_large_checkpoints = 6;
 }
 
 // Provider executable, provider arguments, and account credentials stay on the worker.
@@ -149,6 +220,10 @@ message AgentWorkspaceSetup {
   string directory = 1;
   repeated string commands = 2;
   repeated AgentRepositorySetup repositories = 3;
+  // Tools the project needs that the worker installs into its own folder,
+  // without root, before the commands run: bun, node, pnpm or uv, at a version
+  // or the latest.
+  repeated AgentWorkerTool tools = 4;
 }
 
 message AgentRepositorySetup {
@@ -157,7 +232,8 @@ message AgentRepositorySetup {
   repeated string commands = 3;
 }
 
-// A single Git bundle with one scoped snapshot ref, staged before launch.
+// A single Git bundle with one scoped snapshot ref, staged before launch. To a
+// worker that keeps history, its prerequisites are commits it said it holds.
 message AgentWorkspaceSource {
   uint32 size = 1;
   bytes sha256 = 2;
@@ -274,6 +350,9 @@ message AgentRunExit {
   // Present only for a confirmed process exit with an exit code.
   optional uint32 exit_code = 3;
   bool worker_busy = 4;
+  // Where it couldn't start: why, in words to show, such as the disk the
+  // task's checkout needs there.
+  string problem = 5;
 }
 
 enum AgentRunOutcome {
@@ -291,6 +370,8 @@ message AgentWorkerHeartbeat {
   // in or out during a run reaches the home without the worker starting again.
   bool reports_sign_in = 3;
   repeated string signed_in = 4;
+  // Its check again, with every fourth heartbeat.
+  AgentWorkerReadiness readiness = 5;
 }
 
 message AgentFileRef {
@@ -338,6 +419,8 @@ message AgentSnapshotResult {
   bytes commits_sha256 = 8;
   string workspace_id = 9;
   AgentSnapshotIndex index = 10;
+  // Where it is unavailable: why, in words to show, such as what is too large.
+  string problem = 11;
 }
 
 message AgentSnapshotIndex {
@@ -467,4 +550,28 @@ message DiagnosticLog {
   string fence = 2;
   uint32 offset = 3;
   bytes output = 4;
+}
+
+message AgentWorkerRemoved {}
+
+message AgentWorkerUpdate {}
+
+// Where an update the home asked for got to, as the worker's updater said.
+message AgentWorkerUpdateState {
+  AgentWorkerUpdateOutcome outcome = 1;
+  // The newest release its updater found, where it says.
+  string version = 2;
+  // Why it failed, in the updater's own words; at most 512 characters.
+  string message = 3;
+}
+
+enum AgentWorkerUpdateOutcome {
+  AGENT_WORKER_UPDATE_OUTCOME_UNSPECIFIED = 0;
+  // Its updater started: it restarts into the new release once it has it.
+  AGENT_WORKER_UPDATE_OUTCOME_STARTED = 1;
+  // No newer release it trusts.
+  AGENT_WORKER_UPDATE_OUTCOME_CURRENT = 2;
+  // Something of its own runs: it updates later, between runs.
+  AGENT_WORKER_UPDATE_OUTCOME_WAITING = 3;
+  AGENT_WORKER_UPDATE_OUTCOME_FAILED = 4;
 }

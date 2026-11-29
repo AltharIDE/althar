@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { WORKER_FREE } from '../src/fixtures/computers'
 import { Brand } from '../src/foundations/brands/brands'
 import { AddWorkerDialog, type AddWorkerDialogProps, type WorkerSetupView } from '../src/setup/Computers/AddWorker'
-import { AddWorkerByHandDialog, Computers, type ComputersProps, type ComputerWorker } from '../src/setup/Computers/Computers'
+import { AddWorkerByHandDialog, Computers, type ComputersProps, type ComputerWorker, UNINSTALL } from '../src/setup/Computers/Computers'
 
 /*
  * Add a worker, and a worker's sheet once added (ADR-103): an SSH address or a code; the steps as they go, a host key
@@ -117,12 +117,40 @@ describe('adding a worker', () => {
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
   })
 
-  it('once started, waits for it to connect', () => {
-    dialog({ setup: running({ phase: 'done', at: 5, version: '0.11.0' }) })
+  it('once started and checked, waits for it to connect', () => {
+    dialog({ setup: running({ phase: 'done', at: 6, version: '0.11.0', checked: 'Its sandbox starts, and Codex started.' }) })
     expect(screen.getByText('0.11.0, signature checked')).toBeTruthy()
     expect(screen.getByText('Signed by This Mac')).toBeTruthy()
     expect(screen.getByText('Starts with the machine, updates itself')).toBeTruthy()
+    expect(screen.getByText('Its sandbox starts, and Codex started.')).toBeTruthy()
     expect(screen.getByText('Waiting for it to connect…')).toBeTruthy()
+  })
+
+  it('stops at its check where it found what stops a task, with what lets it, Check again and Allow with sudo', async () => {
+    const onAllow = vi.fn()
+    const onCheckWorker = vi.fn()
+    dialog({
+      setup: running({
+        phase: 'done',
+        at: 5,
+        canAllow: true,
+        problem: {
+          title: 'Its agents’ sandbox can’t start on box.',
+          body: 'Allow the worker’s once:',
+          command: 'sudo sh -c x',
+          retry: true,
+        },
+      }),
+      onAllow,
+      onCheckWorker,
+    })
+    expect(screen.getByText('Its agents’ sandbox can’t start on box.')).toBeTruthy()
+    expect(screen.getByText('sudo sh -c x')).toBeTruthy()
+    expect(screen.queryByText('Waiting for it to connect…')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Allow with sudo' }))
+    expect(onAllow).toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(onCheckWorker).toHaveBeenCalled()
   })
 
   it('gives a code’s line, how long it works, and says when the home couldn’t make one', () => {
@@ -138,19 +166,20 @@ describe('adding a worker', () => {
         onTrust={vi.fn()}
         onAgain={vi.fn()}
         onStop={vi.fn()}
-        code={{ command: null, lasts: null }}
+        code={{ command: null }}
         onClose={vi.fn()}
       />,
     )
     expect(screen.getByText('Making a code…')).toBeTruthy()
     unmount()
-    dialog({ way: 'code', code: { command: "curl … | sh -s -- join 'althar-worker1.x'", lasts: '9 minutes' } })
+    dialog({ way: 'code', code: { command: "curl … | sh -s -- join 'althar-worker1.x'" } })
     expect(screen.getByText("curl … | sh -s -- join 'althar-worker1.x'")).toBeTruthy()
-    expect(screen.getByText('Works for 9 minutes')).toBeTruthy()
+    // Only what the person needs: the line, not how long it lasts or where the worker will show.
+    expect(screen.queryByText(/Works for|once it connects/)).toBeNull()
   })
 
   it('without SSH here, offers only the code', () => {
-    dialog({ ssh: false, code: { command: null, lasts: null, failed: 'The home couldn’t make a code.' } })
+    dialog({ ssh: false, code: { command: null, failed: 'The home couldn’t make a code.' } })
     expect(screen.queryByRole('radio', { name: 'Over SSH' })).toBeNull()
     expect(screen.getByText('The home couldn’t make a code.')).toBeTruthy()
   })
@@ -253,5 +282,31 @@ describe('a worker’s sheet', () => {
     sheet({ onSignIn: vi.fn(), workers: { enabled: true, list: [{ ...ADDED, reachable: false }] } })
     expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
     expect(screen.getByText('Sign in on the worker itself: this window can’t reach it over SSH.')).toBeTruthy()
+  })
+
+  it('says, at Remove, that it takes itself off its computer, and offline, the line that does it there now', async () => {
+    const onRemove = vi.fn()
+    const { unmount } = sheet({ onRemove })
+    await userEvent.click(screen.getByRole('button', { name: 'Remove build-box' }))
+    const online = within(screen.getByRole('dialog', { name: 'Remove build-box?' }))
+    expect(online.getByText(/takes itself off its computer: its service, its checkouts and its releases/)).toBeTruthy()
+    expect(online.queryByText(UNINSTALL)).toBeNull()
+    await userEvent.click(online.getByRole('button', { name: 'Remove' }))
+    expect(onRemove).toHaveBeenCalledWith(ADDED.id)
+    unmount()
+
+    sheet({ workers: { enabled: true, list: [{ ...ADDED, state: 'offline' }] } })
+    await userEvent.click(screen.getByRole('button', { name: 'Remove build-box' }))
+    const offline = within(screen.getByRole('dialog', { name: 'Remove build-box?' }))
+    expect(offline.getByText('It’s offline, so it does that once it next reaches This Mac. To do it now, run this on it:')).toBeTruthy()
+    expect(offline.getByText(UNINSTALL)).toBeTruthy()
+  })
+
+  it('says only that a worker set up by hand gets no more tasks', async () => {
+    sheet({ workers: { enabled: true, list: [{ ...ADDED, managed: false, state: 'offline' }] } })
+    await userEvent.click(screen.getByRole('button', { name: 'Remove build-box' }))
+    const asked = within(screen.getByRole('dialog', { name: 'Remove build-box?' }))
+    expect(asked.getByText(/its key isn’t accepted again/)).toBeTruthy()
+    expect(asked.queryByText(UNINSTALL)).toBeNull()
   })
 })

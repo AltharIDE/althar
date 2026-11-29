@@ -1,6 +1,7 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -13,6 +14,27 @@ import type { InProcessAgent } from '../AgentConnection'
 import { stopBackgroundMethod, type StopBackgroundResponse } from '../background'
 import { REFUSAL_META } from '../registry'
 import { recorded } from './recorded'
+
+/**
+ * What Codex keeps in its own log of a thread, as it does (`$CODEX_HOME/logs_2.sqlite`, the columns Althar reads): only
+ * where a test set `CODEX_HOME`.
+ */
+const codexLogs = (thread: string, body: string) => {
+  const home = process.env['CODEX_HOME']
+  if (home === undefined) return
+  const now = Date.now()
+  const { DatabaseSync } = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite')
+  const db = new DatabaseSync(join(home, 'logs_2.sqlite'))
+  try {
+    db.exec(`CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, ts_nanos INTEGER NOT NULL,
+      level TEXT NOT NULL, target TEXT NOT NULL, feedback_log_body TEXT, thread_id TEXT)`)
+    db.prepare(
+      `INSERT INTO logs (ts, ts_nanos, level, target, feedback_log_body, thread_id) VALUES (?, ?, 'WARN', 'codex_core::responses_retry', ?, ?)`,
+    ).run(Math.floor(now / 1000), (now % 1000) * 1_000_000, body, thread)
+  } finally {
+    db.close()
+  }
+}
 
 /** A program run to its end, as `git` is, without stopping whatever else runs in this process meanwhile. */
 const run = promisify(execFile)
@@ -73,6 +95,11 @@ export const scenarios = {
   fetch: 'fetch',
   /** A tool call that says what it is, then asks permission with nothing but its id, as Codex does for an MCP tool. */
   bareAsk: 'bare-ask',
+  /**
+   * Asks for one of Althar's own tools as Claude Code's bridge does (claude-agent-acp 0.113.0): titled by server and tool,
+   * `althar: report_review`, of kind `other`, the tool's name only in `_meta.claudeCode`.
+   */
+  claudeMcpAsk: 'claude-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
   updates: 'updates',
   /** Usage updates that carry Claude Code's rate-limit event in `_meta`: the five-hour window at 82 percent, then the weekly at 40. */
@@ -342,9 +369,12 @@ export interface FakeAgentOptions {
    * prompt ends as the agents' did when theirs was (`recorded.ts`): offline
    * or given a server error, as Claude Code ends its turn, having used
    * nothing; `waits`, as Codex waits for the network, its turn not ending
-   * until the connection is back, when it carries on, or it is cancelled.
+   * until the connection is back, when it carries on, or it is cancelled;
+   * `local`, as Codex failed for a file in its way (DEV-285): its stream
+   * says it retries and then that it had an internal error, and only its
+   * log, under `CODEX_HOME`, says why.
    */
-  readonly connection?: () => 'offline' | 'server' | 'waits' | 'lost' | undefined
+  readonly connection?: () => 'offline' | 'server' | 'waits' | 'lost' | 'local' | undefined
   /**
    * Offer effort as OpenCode does: as a model's variants, with a `default`
    * that leaves it at its own. The small model has none, and a third, huge
@@ -472,6 +502,13 @@ const SERVING =
   '\n  \u001b[32mVITE\u001b[39m v7.1.0  ready in 312 ms\n\n  ➜  Local:   \u001b[36mhttp://localhost:\u001b[1m5173\u001b[22m/\u001b[39m\n  ➜  Network: use --host to expose\n'
 
 /**
+ * The file beside a quiet server's output that says, a JSON line each, when
+ * the fake agent spawned it, whether it listened and on which port, and how
+ * it ended: what a test that waits for its port says when it gives up.
+ */
+export const serverSeen = (outputPath: string) => `${outputPath}.seen`
+
+/**
  * Leaves `bun dev` running in the background (`background`), as Claude Code
  * or Codex reports it. Sent as raw notifications: ACP's schema doesn't have
  * these updates yet.
@@ -527,10 +564,19 @@ const leaveRunning = async (
     server.unref()
     closeSync(out)
   } else if (options.quiet === true) {
-    // A server whose output says nothing: its own process holds the file open and listens on a port it chose.
+    // A server whose output says nothing: its own process holds the file open and listens on a port it chose. Where it
+    // started, on which port, and how it ended go in a file beside its output (`serverSeen`), for a test to say what it saw.
     const out = openSync(outputPath, 'a')
-    server = spawn(process.execPath, ['-e', "require('net').createServer().listen(0, '127.0.0.1')"], { stdio: ['ignore', out, out] })
+    const seen = serverSeen(outputPath)
+    // Begun again for each: the folder is shared, and a session's name comes again in the next run.
+    writeFileSync(seen, '')
+    const note = (what: Record<string, unknown>) => appendFileSync(seen, `${JSON.stringify({ at: Date.now(), ...what })}\n`)
+    const listen = `const s = require('net').createServer(); s.on('error', (e) => require('fs').appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ at: Date.now(), server: 'error', message: String(e) }) + '\\n')); s.listen(0, '127.0.0.1', () => require('fs').appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ at: Date.now(), server: 'listening', pid: process.pid, port: s.address().port }) + '\\n'))`
+    server = spawn(process.execPath, ['-e', listen], { stdio: ['ignore', out, out] })
     closeSync(out)
+    note({ agent: 'spawned', pid: server.pid ?? null, agentPid: process.pid })
+    server.on('error', (error) => note({ agent: 'spawn failed', message: String(error) }))
+    server.on('exit', (code, signal) => note({ agent: 'server exited', code, signal }))
   }
   session.background.set(id, { toolCallId, outputPath, ...(server === undefined ? {} : { process: server }) })
   await notify({
@@ -1109,6 +1155,11 @@ const playRole = async (
         ],
       })
     }
+    // A lead woken by Althar's news for an errand's step, `[lead:take-steps]` (in its brief, as a settled task's lead keeps it),
+    // takes the step the news names, `Take it now: <tool> with <json>.`, as a lead does what it is told to take.
+    const step = session.markers.has('[lead:take-steps]') ? /Take it now: ([a-z_]+) with (\{[^\n]*\})\./.exec(text) : null
+    if (step?.[1] !== undefined && step[2] !== undefined && available.has(step[1]))
+      return await call(step[1], JSON.parse(step[2]) as Record<string, unknown>)
     if (available.has('finish_step')) {
       // A lead that takes a while over what it was asked, `[lead:slowly]`: long enough to be seen at work.
       if (text.includes('[lead:slowly]')) await takesAWhile(session, '[lead:slowly]', 6_000)
@@ -1203,6 +1254,12 @@ const playRole = async (
         if (text.includes('[lead:canvas-boards]')) {
           draw('gift-a-class', CANVAS_BOARDS)
           await told('canvas_publish', { name: 'gift-a-class', title: 'Gift a class', note: 'Three directions, and the receipt' })
+          return said.join('\n\n')
+        }
+        // Asked for tall ones (`[lead:canvas-tall]`), three boards taller than the panel shows, two pages and a picture.
+        if (text.includes('[lead:canvas-tall]')) {
+          draw('gift-screens', CANVAS_TALL)
+          await told('canvas_publish', { name: 'gift-screens', title: 'Gift screens', note: 'The three screens, full height' })
           return said.join('\n\n')
         }
         if (text.includes('[lead:canvas-open]')) {
@@ -2057,6 +2114,11 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         await update(said.retrying)
         return said.ended
       }
+      if (down === 'local') {
+        codexLogs(params.sessionId, recorded.codex.local.log)
+        await update(recorded.codex.local.retrying)
+        return recorded.codex.local.ended
+      }
       if (down === 'waits') {
         await update(recorded.codex.waiting)
         while (!session.cancelled && options.connection?.() === 'waits') await pause(10)
@@ -2665,6 +2727,19 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await say(`chosen=${chosen}`)
           return ended()
         }
+        case scenarios.claudeMcpAsk: {
+          const asked = {
+            toolCallId: 'call-5',
+            title: 'althar: report_review',
+            kind: 'other' as const,
+            rawInput: { verdict: 'pass', summary: 'Fine.' },
+            _meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'sdk' } } },
+          }
+          await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
+          const chosen = await ask(asked, permissionOptions(false))
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
         case scenarios.planUsage: {
           // As the CLI sends them (SDK 0.3.312): each window it tracks, and its own window with no use of its own until one nears its limit.
           // Resets ahead of now: one that has passed is unknown.
@@ -2988,6 +3063,29 @@ const CANVAS_BOARDS: Readonly<Record<string, string | Uint8Array>> = {
     '<div class="receipt"><h1>Sam gave you a class</h1><p>An evening on the wheel at kiln, two hours, clay and firing included.</p><dl><dt>From</dt><dd>Sam</dd><dt>Valid</dt><dd>A year</dd></dl><button class="go">Pick a date</button></div>',
     true,
   ),
+}
+
+const tall = (title: string) =>
+  board(
+    `<h1 data-part="title">${title}</h1><p><a href="https://example.com/terms" data-part="terms">How gifts work</a></p><input aria-label="Name" data-part="name">${AMOUNTS}${CLASSES}${CLASSES}${CLASSES}<button class="go" data-part="go">Send the gift</button>`,
+  )
+const CANVAS_TALL: Readonly<Record<string, string | Uint8Array>> = {
+  'canvas.json': JSON.stringify({
+    pages: [
+      {
+        name: 'Screens',
+        boards: [
+          { name: 'Choose', file: 'screens/choose.html', width: 1440, height: 1800 },
+          { name: 'Pay', file: 'screens/pay.html', width: 1440, height: 1800 },
+          { name: 'Sent', file: 'screens/sent.png', width: 1440, height: 1800 },
+        ],
+      },
+    ],
+  }),
+  'kiln.css': BOARD_CSS,
+  'screens/choose.html': tall('Choose the gift'),
+  'screens/pay.html': tall('Pay for it'),
+  'screens/sent.png': Buffer.from(SCREENSHOT_PNG, 'base64'),
 }
 
 const CANVAS_PAGE_CSS = `body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f2ec; color: #141417; font: 14px/1.45 Inter, -apple-system, system-ui, sans-serif }

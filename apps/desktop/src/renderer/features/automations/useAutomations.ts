@@ -11,7 +11,7 @@ import type {
 } from '@althar/contracts'
 import { AUTOMATION_DEFAULTS } from '@althar/contracts'
 
-import { messageOf } from '../../data/client'
+import { canCall, messageOf } from '../../data/client'
 import { useGoneAtOnce } from '../../data/goneAtOnce'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
@@ -51,7 +51,8 @@ export interface AutomationsModel {
 export const useAutomations = (projectId: string): AutomationsModel => {
   const { client, cache } = useServices()
   // A project not known yet has none to read.
-  const read = useQuery({ ...reads(client).automations(projectId), enabled: projectId !== '' })
+  // Not asked of a home that keeps them from this window: its room says so instead.
+  const read = useQuery({ ...reads(client).automations(projectId), enabled: projectId !== '' && canCall(client, 'GetAutomations') })
   const [error, setError] = useState<string | null>(null)
   // Those deleted here, gone from the press until a read without them lands.
   const gone = useGoneAtOnce(read.data?.automations, (one) => one.id)
@@ -115,12 +116,25 @@ export interface AutomationModel {
 
 export const useAutomation = (automationId: string): AutomationModel => {
   const { client, cache } = useServices()
-  const read = useQuery(reads(client).automation(automationId))
+  const read = useQuery({ ...reads(client).automation(automationId), enabled: canCall(client, 'GetAutomation') })
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   // Changes in the order they were made: only the latest failing reads again.
   const made = useRef(0)
-  const view = read.data?.automation ?? null
+  // Hold a review-scope choice over reads that started before the write.
+  const [scope, setScope] = useState<{ readonly requested: boolean } | null>(null)
+  const scopeWrite = useRef(0)
+  const saved = read.data?.automation ?? null
+  const view =
+    saved !== null && saved.definition.work.kind === 'review' && scope !== null
+      ? {
+          ...saved,
+          definition: {
+            ...saved.definition,
+            work: scope.requested ? ({ kind: 'review', reviewRequested: true } as const) : ({ kind: 'review' } as const),
+          },
+        }
+      : saved
 
   /** Shows a change at once, as the window keeps the automation. */
   const shown = useCallback(
@@ -164,6 +178,12 @@ export const useAutomation = (automationId: string): AutomationModel => {
     error: error ?? (read.error === null ? null : failed(read.error)),
     pending,
     change: (definition) => {
+      const requested = definition.work.kind === 'review' && definition.work.reviewRequested === true
+      const previous = view?.definition.work
+      const choice =
+        scope !== null || requested !== (previous?.kind === 'review' && previous.reviewRequested === true) ? { requested } : null
+      const write = ++scopeWrite.current
+      if (choice !== null) setScope(choice)
       shown((was) => ({
         ...was,
         definition,
@@ -172,7 +192,11 @@ export const useAutomation = (automationId: string): AutomationModel => {
         schedule: definition.schedule,
         work: definition.work.kind,
       }))
-      void send(() => client.changeAutomation(automationId, definition))
+      void send(() => client.changeAutomation(automationId, definition)).then(async () => {
+        if (choice === null || write !== scopeWrite.current) return
+        await cache.refetchQueries({ queryKey: keys.automation(automationId), exact: true })
+        if (write === scopeWrite.current) setScope(null)
+      })
     },
     turnOn: () => {
       shown((was) => ({ ...was, ...shownAs.on, pausedBy: null, pauseReason: null }))

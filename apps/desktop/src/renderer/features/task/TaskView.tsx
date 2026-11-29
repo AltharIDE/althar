@@ -25,6 +25,10 @@ import {
   type TaskAction,
   type ThreadItem,
   type ThreadSnapshot,
+  workerModels,
+  workerName,
+  workerOffersModel,
+  workerUnfit,
 } from '@althar/contracts'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -79,6 +83,11 @@ import { OpenIn, text as openInText, useEditors } from '../../shared/OpenIn'
 import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items'
 import { ModelChoice } from '../../shared/ModelChoice'
 import { pendingText } from '../../shared/Pending'
+import { useProjectWorkers } from '../../shared/useProjectWorkers'
+import { device } from '../../shared/device'
+import { useHomeState } from '../homes/useHomes'
+import { runsOnText } from '../project/runsOn'
+import { MovePick } from './MovePick'
 import { useModelNames } from '../../shared/modelNames'
 import { type Choice, runningOn, upcomingOn } from '../../shared/models'
 import { issuePriority, issueStatus, productBrand, productName } from '../../shared/products'
@@ -91,6 +100,7 @@ import { shortFolder } from '../../shared/folders'
 import { documentVersions, editorPath, type OutputSoFar, wholePath } from '../../shared/handed'
 import type { Heard } from '../../shared/heard'
 import { Now } from '../../shared/Now'
+import { useEdge, usePinnedMerges } from '../../shared/PinnedMerges'
 import type { Streamed } from '../../shared/thread'
 import { usePrinted } from '../../shared/useOutputs'
 import { useStreaming } from '../../shared/useStreamed'
@@ -413,7 +423,9 @@ const typing = (event: KeyboardEvent) => {
 export const openingFace = (snapshot: ThreadSnapshot): Face => {
   const { task } = snapshot
   if (snapshot.attention.length > 0 || (task.kind !== undefined && task.kind !== 'change')) return 'talk'
-  return (task.phase === 'ready' && hasOutputs(snapshot)) || task.merged.some((one) => one.ahead > 0) ? 'out' : 'talk'
+  return ((task.phase === 'ready' || task.phase === 'kept') && hasOutputs(snapshot)) || task.merged.some((one) => one.ahead > 0)
+    ? 'out'
+    : 'talk'
 }
 
 const noLead: ModelInfo = { id: 'none', name: text.noLead, short: text.noLead, runtime: '', efforts: [] }
@@ -423,6 +435,8 @@ const conflictsChoice = (own: boolean | null): TaskConflicts => (own === null ? 
 
 /** How long a title may be, as the runtime keeps it. */
 const TITLE_LENGTH = 60
+/** A thread with nothing in it yet, the same each time, so what is read from it is read once. */
+const NO_ITEMS: ReadonlyArray<ThreadItem> = []
 
 /** The line of a file's first change, where its diff is read: for an editor to open at. */
 const firstChange = (view: FileView): number | undefined => {
@@ -500,7 +514,11 @@ function LiveRounds({
           items: snapshot.items,
           turnRunning: session?.turnRunning ?? false,
           turnStarted: session?.turnStartedAt ?? null,
-          reading: readingNow(session, pending, snapshot.task.queued !== null || snapshot.task.waits !== null, snapshot.accepting),
+          // What no agent is on its way to read isn't being read, unless the person just sent it again.
+          reading:
+            (pending || !snapshot.items.some((item) => item.kind === 'user_message' && item.input?.unsent === true)) &&
+            readingNow(session, pending, snapshot.task.queued !== null || snapshot.task.waits !== null, snapshot.accepting),
+          resending: pending,
           readingLocally: readingLocallyOf(session, snapshot.accepting, snapshot.task.queued !== null || snapshot.task.waits !== null),
           turnEnded: session?.turnEndedAt ?? null,
           // What the person asked for, which opens the thread above, is what the lead's first turn answers.
@@ -599,7 +617,12 @@ export function TaskView({
   // Whether the person has their team's reviews posted once drafted: what a review's reach says it posts.
   const postsTeamReviews = usePostTeamReviews()?.on === true
   const steers = useSendMidTurn()?.to === 'steer'
-  const [goalExpanded, setGoalExpanded] = useState(false)
+  // What is open on the composer's edge, one at a time: the goal, the run chip's list, or a merging pill.
+  const { edge, opens } = useEdge()
+  const goalExpanded = edge === 'goal'
+  const setGoalExpanded = opens('goal')
+  // What is on its way into a branch, pinned on the composer's edge while the thread scrolls on.
+  const pinned = usePinnedMerges(model.snapshot?.items ?? NO_ITEMS, edge, opens)
   // The composer's command picked and open: /goal shows the goal itself there, and its line over the composer steps aside.
   const [commanding, setCommanding] = useState<string | null>(null)
   const [savingWorkerCopy, setSavingWorkerCopy] = useState(false)
@@ -626,6 +649,8 @@ export function TaskView({
   const [outputOf, setOutputOf] = useState<string | null>(null)
   // Abandoning it asks first, saying what happens to its worktree and branch, and offering to close its pull requests.
   const [abandoning, setAbandoning] = useState(false)
+  // A move to where its lead's model isn't offered: the person picks one that is, first.
+  const [movingTo, setMovingTo] = useState<{ readonly place: string; readonly name: string; readonly model: string } | null>(null)
   // Its plan's team, while nothing of it has begun, as its project's board reads it; and its dialog, open.
   const teamed = useTeamed(model.snapshot?.project.id ?? null, model.snapshot?.task.id ?? null)
   const [changingTeam, setChangingTeam] = useState(false)
@@ -870,6 +895,19 @@ export function TaskView({
   const snapshot = model.snapshot
   // An agent's rename types itself into the title; the person's own shows at once.
   const typedTitle = useTaskTitle(snapshot?.task.id, snapshot?.task.title ?? '')
+  // The project's workers: where it may move to, and, on one, what its lead may run there.
+  const workers = useProjectWorkers(snapshot?.project.id)
+  // Assigned a worker, it runs there whether or not the worker is listed now: one not listed yet, or gone, has said nothing,
+  // so its picker offers only the lead agent's own default, which a run there starts on, never this home's models.
+  const leadAgent = snapshot?.session?.agentId ?? snapshot?.task.lead?.agentId ?? null
+  const onWorker =
+    snapshot?.task.workerId == null
+      ? undefined
+      : (workers.find((one) => one.workerId === snapshot.task.workerId) ?? { providers: leadAgent === null ? [] : [leadAgent] })
+  const homes = servicesHost.homes
+  const here = useHomeState(homes)
+  // The home by the window's name for it: This Mac, or the remote home's own.
+  const homeName = homes === undefined || here?.current.kind === 'local' ? device.This : (here?.current.home.name ?? runsOnText.home)
   if (snapshot === null) {
     return (
       <div className={embedded ? s.aside : s.window}>
@@ -1191,17 +1229,17 @@ export function TaskView({
     reviewing: snapshot.task.review,
     nothingBuilt: snapshot.task.nothingBuilt,
   })
-  // Held for Ship, Ship is its one way on, first in the chip; a finished task that isn't a change keeps Done and Keep beside it.
-  const held = !busy && snapshot.task.phase === 'ready' ? snapshot.task.held : undefined
-  // Keep for later, for any kind that finished, a prototype or a chat ending on its branch too: not one whose pull request is
-  // open, or held for Ship, which wait on the person in their own ways.
+  // Held for Ship, Ship is its one way on, first in the chip, kept for later as well: a finished task that isn't a change keeps
+  // Done and Keep beside it.
+  const held = !busy && (snapshot.task.phase === 'ready' || snapshot.task.phase === 'kept') ? snapshot.task.held : undefined
+  // Keep for later, for any kind that finished, a prototype or a chat ending on its branch too, and one held for Ship: not one
+  // whose pull request is open, which waits on the person on its host.
   const keeps =
     !busy &&
     takesKeep({
       phase: snapshot.task.phase ?? '',
       state: snapshot.task.state,
       pullOpen: snapshot.task.changes.some((one) => one.state === 'open'),
-      held: snapshot.task.held,
     })
   // What its review after a merge found: Fix it and Leave it, first in the chip.
   const found = !busy && snapshot.task.afterMerge?.state === 'found' ? snapshot.task.afterMerge : undefined
@@ -1319,7 +1357,9 @@ export function TaskView({
       ? {
           move: (to, consent) => void model.move(to, consent),
           dropMove: () => void model.dropMove(),
-          workToward: (branch) => void model.workToward(branch),
+          // Back where it runs: the move that waited is called off.
+          dropPlace: () => void model.moveTo(snapshot.task.workerId ?? 'home'),
+          workToward: (branch) => model.workToward(branch),
         }
       : {}),
     ...(snapshot.task.helpers === undefined ? {} : { stopHelper: (helper: string) => void model.stopHelper(helper) }),
@@ -1342,6 +1382,54 @@ export function TaskView({
     const partsActions = partsActionsAt(readingAt(now))
     return <TaskParts parts={partsOf(snapshot, partsActions)} kinds={kindsOf(snapshot, partsActions)} />
   }
+  // Where it runs, among the home and its workers (ADR-103), for a task under way in a worktree of its own: picking another
+  // moves it there once its lead's turn ends, with its work; where its lead's model isn't offered there, the person picks one.
+  const leadSteps = choice === null ? [] : [{ key: 'implement' as const, agentId: choice.agentId, model: choice.model, skipped: false }]
+  const placedOn = snapshot.task.workerId ?? 'home'
+  const movable =
+    workers.length > 0 &&
+    snapshot.task.phase !== 'settled' &&
+    snapshot.task.review == null &&
+    snapshot.task.worktree !== null &&
+    snapshot.task.local !== true &&
+    planId === null &&
+    choice !== null
+  const moveOrAsk = (place: string) => {
+    if (choice === null) return
+    const worker = workers.find((one) => one.workerId === place)
+    const name = place === 'home' ? homeName : worker === undefined ? place : workerName(worker)
+    // The home's own models: those its agent offers here.
+    const offered =
+      place === 'home'
+        ? (models ?? []).find((one) => one.agentId === choice.agentId)?.models.some((one) => one.id === choice.model) !== false
+        : workerOffersModel(worker, choice.agentId, choice.model)
+    if (!offered && choice.model !== null) return setMovingTo({ place, name, model: named(choice.agentId, choice.model).name })
+    void model.moveTo(place)
+  }
+  const runsOn = !movable
+    ? undefined
+    : {
+        value: snapshot.task.placing?.to ?? placedOn,
+        places: [
+          { value: 'home', label: homeName },
+          ...workers.map((worker) => {
+            const current = worker.workerId === placedOn
+            // The worker it runs on is at work on it: that's where it is, not a reason it can't be.
+            const unfit = current ? undefined : workerUnfit(worker, leadSteps)
+            const hint =
+              unfit === undefined
+                ? [runsOnText.free(worker.capacity?.freeMemoryMib), runsOnText.needs(worker)].filter(Boolean).join(' · ')
+                : runsOnText.unfit(unfit, agentName)
+            return {
+              value: worker.workerId,
+              label: workerName(worker),
+              ...(hint === undefined || hint === '' ? {} : { hint }),
+              ...(unfit === undefined ? {} : { disabled: true }),
+            }
+          }),
+        ],
+        onMove: moveOrAsk,
+      }
   // What else it can do is in its menu.
   const actionsAt = (now: string) => (
     <>
@@ -1421,6 +1509,8 @@ export function TaskView({
           : {})}
         // Held on by its project, allowing everything opens the project's rules, where it is turned off.
         {...(onRules === undefined ? {} : { onRules })}
+        // Where it runs, among the home and its workers (ADR-103): another place moves it there, with its work.
+        {...(runsOn === undefined ? {} : { runsOn })}
         // Its folder opens in the editor files open in, once it has a worktree: a plain task's has no branch, but is there.
         {...(snapshot.task.worktree === null || editor === undefined
           ? {}
@@ -1498,7 +1588,8 @@ export function TaskView({
           conflict !== null ||
           line !== null ||
           aside?.notice != null ||
-          turnUndo.notice !== null ? (
+          turnUndo.notice !== null ||
+          pinned.back !== null ? (
             <>
               {aside?.notice}
               {turnUndo.notice}
@@ -1525,6 +1616,7 @@ export function TaskView({
                 </div>
               )}
               {line !== null && <div>{line}</div>}
+              {pinned.back}
             </>
           ) : null
         }
@@ -1579,9 +1671,12 @@ export function TaskView({
                   heard={heard}
                   onStopListening={(url) => void model.stopListening(url)}
                   text={listeningText}
+                  open={edge === 'runs'}
+                  onOpenChange={opens('runs')}
                 />
               )}
             </Now>
+            {pinned.pills}
           </>
         }
         onSubmit={(body) => submit(body, false)}
@@ -1626,6 +1721,7 @@ export function TaskView({
                 projectId={snapshot.project.id}
                 value={choice}
                 onChange={choose}
+                {...(onWorker === undefined ? {} : { worker: onWorker })}
                 {...(teamed === null ? {} : { onTeam: () => setChangingTeam(true) })}
               />
             )}
@@ -1655,6 +1751,7 @@ export function TaskView({
         agents={model.agents}
         agentName={agentName}
         onAnswer={model.answerStuck}
+        onFixWithCoordinator={model.fixWithCoordinator}
         {...(onSignIn === undefined ? {} : { onSignIn })}
         {...(onInstall === undefined ? {} : { onInstall })}
         {...(onConnections === undefined ? {} : { onConnect: onConnections })}
@@ -1706,7 +1803,7 @@ export function TaskView({
             // The task's tie to it names it alone: two trackers may share its key.
             const tie = issue.link ?? `${issue.product}:${issue.ref}`
             return (
-              <div key={tie} className={s.issue}>
+              <div key={tie}>
                 {/* A task with a merge says at its issue's foot whether that closes it or leaves it open. */}
                 {merges ? (
                   <IssuePart
@@ -2147,6 +2244,33 @@ export function TaskView({
           {turnUndo.dialog}
           {changingTeam && (
             <ChangeTeam projectId={snapshot.project.id} task={teamed} agents={model.agents} onClose={() => setChangingTeam(false)} />
+          )}
+          {movingTo !== null && choice !== null && (
+            <MovePick
+              place={movingTo.name}
+              model={movingTo.model}
+              agents={model.agents}
+              // The first model the lead's agent offers there, to start from; the person picks another as they like.
+              start={{
+                agentId: choice.agentId,
+                model:
+                  workerModels(
+                    workers.find((one) => one.workerId === movingTo.place),
+                    choice.agentId,
+                  )?.[0]?.id ?? null,
+                effort: null,
+              }}
+              worker={workers.find((one) => one.workerId === movingTo.place)}
+              projectId={snapshot.project.id}
+              onMove={(picked) => {
+                setMovingTo(null)
+                void model.moveTo(movingTo.place, {
+                  ...(picked.model === null ? {} : { model: picked.model }),
+                  ...(picked.effort === null ? {} : { effort: picked.effort }),
+                })
+              }}
+              onClose={() => setMovingTo(null)}
+            />
           )}
           {abandoning && (
             <AbandonTask

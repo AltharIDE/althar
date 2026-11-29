@@ -1,9 +1,18 @@
-import type { MessageSender, SentCanvasComment } from '@althar/contracts'
+import type { AutomationSummary, MessageSender, SentCanvasComment } from '@althar/contracts'
 import { createHash } from 'node:crypto'
 
 import { type ActorId, type CommandEnvelope, type ProjectId, type WorksIn } from '@althar/domain'
 import { type Commands, Ledger } from '@althar/persistence-sqlite'
-import { AUTOMATION_DEFAULTS, type AutomationDefinition, GOAL_LENGTH, GOAL_ROUNDS, Schedule, scheduleInLine } from '@althar/contracts'
+import {
+  AUTOMATION_DEFAULTS,
+  type AutomationDefinition,
+  GOAL_LENGTH,
+  GOAL_ROUNDS,
+  Schedule,
+  scheduleInLine,
+  workerName,
+  workerNameOf,
+} from '@althar/contracts'
 import { Priority, StatusCategory } from '@althar/connectors'
 import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, Semaphore, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -85,6 +94,8 @@ import { addItem, transcript } from './threads'
 import { controlGoal } from './threadGoals'
 import { hearsOf, personsWords, quoted, threadsSaying } from './TaskActions'
 import { ToolRefused, ToolServer, type Tool, type ToolAccess } from './ToolServer'
+import { toolRefusalOf } from './toolRefusal'
+import { whereaboutsOf } from './workerLookup'
 import { describe as describePreset, presetsIn, resetPreset, tunePreset } from './presets'
 import {
   callBegan,
@@ -111,6 +122,15 @@ import { waitFor } from './waits'
 export const LEAD_STARTS = { turn: 3, all: 10 } as const
 
 /** What a task's lead is told of starting tasks, in each tool that starts one. */
+/** Where a task's plan runs, as an agent named it: a worker's id, `auto` for any free one, or null for the home; and its name. */
+interface Placing {
+  readonly runsOn: string | null
+  readonly name: string
+}
+
+/** Where a task runs, as draft_task, propose_plan and start_task take it, and change_part's workspace part later. */
+const RUNS_ON =
+  "Where it runs once it starts, where the person asked: a worker of this home by its name as Settings › Computers shows it (hermes-box) or its id, any free worker (any), or the home (home). It is placed as its card's Runs on places it: one counting down that the worker can't take now is held for the person, and the answer says why. The home without it. change_part's workspace part changes it later, at any stage."
 const LEAD_STARTING = ` From a task's lead: for work the person asked for that your task shouldn't do itself, such as a review's findings into a fix, never for work your brief covers, and never to change your own task's shape or approach: prototyping or exploring designs for its work, or building what it prototyped, happens on your task itself, on its branch and pull request, with change_part (preset Prototype, or Change). It records your task as where it came from: its card says it was started by your task, and your thread has a line linking to it. You may start ${LEAD_STARTS.turn} in a turn and ${LEAD_STARTS.all} from your task in all.`
 
 /*
@@ -178,6 +198,8 @@ const Where = {
   works_in: Schema.optional(Schema.Literals(['local', 'worktree'])),
   works_in_why: Schema.optional(Schema.String),
   toward: Schema.optional(Schema.String),
+  /* Where it runs once it starts: the home, any free worker, or one of the home's workers by name or id (workerLookup.ts). */
+  runs_on: Schema.optional(Schema.String),
 }
 const Drafted = Schema.Struct({
   title: Schema.String,
@@ -313,6 +335,10 @@ const When = Schema.Struct({
 })
 /* What each run ends in: nothing outside this computer, a draft pull request, one ready for review, or a review of each new pull request. */
 const EndsIn = Schema.Literals(['nothing', 'draft', 'ready', 'reviews'])
+const reviewRequested = {
+  type: 'boolean',
+  description: 'For ends_in: reviews, only pull requests asking you or your team for review. False means every eligible pull request.',
+} as const
 /* An automation the coordinator proposes. */
 const ProposedAutomation = Schema.Struct({
   name: Schema.String,
@@ -321,6 +347,7 @@ const ProposedAutomation = Schema.Struct({
   lead: StepPick,
   review: Schema.optional(Schema.NullOr(StepPick)),
   ends_in: EndsIn,
+  review_requested: Schema.optional(Schema.Boolean),
   minutes: Schema.optional(Schema.Int),
 })
 /* A change to an automation: what changes, the rest as it is. */
@@ -332,6 +359,7 @@ const ChangedAutomation = Schema.Struct({
   lead: Schema.optional(StepPick),
   review: Schema.optional(Schema.NullOr(StepPick)),
   ends_in: Schema.optional(EndsIn),
+  review_requested: Schema.optional(Schema.Boolean),
   minutes: Schema.optional(Schema.Int),
 })
 const NamedAutomation = Schema.Struct({ automation: Schema.String })
@@ -1010,7 +1038,7 @@ export class Coordinator extends Context.Service<
        */
       const drafting = (
         access: ToolAccess,
-        { title, description, repositories, works_in: asked, toward, ...fromIssues }: typeof Drafted.Type,
+        { title, description, repositories, works_in: asked, toward, runs_on: _placed, ...fromIssues }: typeof Drafted.Type,
         plain = false,
         aside = false,
       ) =>
@@ -1271,6 +1299,71 @@ export class Coordinator extends Context.Service<
        * here as draft_task makes it; one whose plan came already is held there and then.
        */
       const heldTasks = new Set<string>()
+
+      /**
+       * Where a task drafted with runs_on runs, kept with the task as a fact of its own (`task.draft_placed`), so it holds
+       * through a restart: its first plan is placed there, unless propose_plan says another. A plan after it keeps where the
+       * one it replaces was placed, which the person may have changed on its card since.
+       */
+      const placeDraft = (projectId: string, taskId: string, placing: Placing) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [task] = yield* sql<{ revision: number }>`SELECT revision FROM tasks WHERE id = ${taskId}`
+          yield* fact({
+            projectId: projectId as ProjectId,
+            aggregateType: 'task',
+            aggregateId: taskId,
+            revision: task?.revision ?? 1,
+            type: 'task.draft_placed',
+            payload: { runsOn: placing.runsOn, name: placing.name },
+            actorId: instance.coordinatorId,
+          })
+        })
+      const draftPlacing = (taskId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [row] = yield* sql<{ runsOn: string | null; name: string | null }>`
+            SELECT json_extract(e.payload, '$.runsOn') AS runs_on, json_extract(e.payload, '$.name') AS name FROM record_events e
+            WHERE e.aggregate_type = 'task' AND e.aggregate_id = ${taskId} AND e.type = 'task.draft_placed'
+              AND NOT EXISTS (SELECT 1 FROM task_plans p WHERE p.task_id = ${taskId})
+            ORDER BY e.sequence DESC LIMIT 1`
+          return row === undefined ? undefined : ({ runsOn: row.runsOn, name: row.name ?? 'the home' } satisfies Placing)
+        })
+
+      /** Where an agent said a task runs, as its plan keeps it (Plans.place): a worker's id, `auto`, or null for the home; refused with why. */
+      const placingOf = (projectId: string, said: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [project] = yield* sql<{ name: string }>`SELECT name FROM projects WHERE id = ${projectId}`
+          const place = whereaboutsOf(config.workers, projectId, said, project?.name ?? 'this project')
+          switch (place.kind) {
+            case 'refused':
+              return yield* new ToolRefused({ message: place.message })
+            case 'home':
+              return { runsOn: null, name: 'the home' } satisfies Placing
+            case 'any':
+              return { runsOn: 'auto', name: 'any free worker' } satisfies Placing
+            case 'worker':
+              return { runsOn: place.worker.workerId, name: workerName(place.worker) } satisfies Placing
+          }
+        })
+
+      /** Where a plan runs that kept the place of the one it replaced, where it has one. */
+      const keptPlacing = (projectId: string, planId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [row] = yield* sql<{ runsOn: string | null }>`
+            SELECT json_extract(parameters, '$.runsOn') AS runs_on FROM task_plans WHERE id = ${planId}`
+          if (row?.runsOn == null) return undefined
+          return yield* placingOf(projectId, row.runsOn).pipe(
+            // A worker gone since keeps its id on the plan, and its card says so.
+            Effect.orElseSucceed(() => ({ runsOn: row.runsOn, name: workerNameOf(row.runsOn ?? '') }) satisfies Placing),
+          )
+        })
+
+      /** What keeps a plan just placed from starting there, where something does, in its card's words. */
+      const placedProblem = (planId: string, placing: Placing | undefined) =>
+        placing === undefined || placing.runsOn === null ? Effect.succeed(undefined) : plans.problem(planId)
       const holdDraft = (threadId: string, key: string, actorId: ActorId) =>
         Effect.gen(function* () {
           yield* redraft(threadId, (drafts) => heldDraft(drafts, key))
@@ -1305,7 +1398,10 @@ export class Coordinator extends Context.Service<
           const { pull_request: pullRequest, ...drafted } = yield* read(DraftedTask, input)
           // Work on a pull request names it; asked only to review one, the person gets a review task.
           if (pullRequest === undefined) yield* notAReview(access)
+          // Where it runs, found first, so a worker that can't be used drafts nothing.
+          const placing = drafted.runs_on === undefined ? undefined : yield* placingOf(access.projectId, drafted.runs_on)
           const { created, issues: tied } = yield* drafting(access, drafted)
+          if (placing !== undefined) yield* placeDraft(access.projectId, created.taskId, placing)
           if (access.role === 'coordinator') {
             draftedThisTurn.set(access.threadId, (draftedThisTurn.get(access.threadId) ?? new Map()).set(created.taskId, created.slug))
             yield* redraft(access.threadId, (drafts) =>
@@ -1324,7 +1420,8 @@ export class Coordinator extends Context.Service<
             lifetime,
           )
           const from = fromWords(tied.map((one) => ({ key: one.found.key, partOf: one.partOf })))
-          if (pullRequest === undefined) return `Drafted ${created.slug}${from}. Now propose its plan with propose_plan.`
+          const runsLine = placing === undefined ? '' : ` Its plan runs on ${placing.name}.`
+          if (pullRequest === undefined) return `Drafted ${created.slug}${from}.${runsLine} Now propose its plan with propose_plan.`
           // A new task has nothing of its own to lose: it starts on the pull request's head.
           const attached = yield* changes
             .attach({ taskId: created.taskId, pullRequest: String(pullRequest), start: true, actorId: instance.coordinatorId })
@@ -1333,8 +1430,8 @@ export class Coordinator extends Context.Service<
               Effect.catch((error) => (error instanceof AttachRefused ? Effect.succeed(error.message) : Effect.fail(error))),
             )
           if (attached !== null)
-            return `Drafted ${created.slug}${from}, but it doesn't follow that pull request: ${attached} Fix that with attach_pull_request, or propose its plan with propose_plan as it is.`
-          return `Drafted ${created.slug}${from}, on that pull request's head: it follows it, and its work goes there when it publishes, with no new pull request. Now propose its plan with propose_plan.`
+            return `Drafted ${created.slug}${from}, but it doesn't follow that pull request: ${attached}${runsLine} Fix that with attach_pull_request, or propose its plan with propose_plan as it is.`
+          return `Drafted ${created.slug}${from}, on that pull request's head: it follows it, and its work goes there when it publishes, with no new pull request.${runsLine} Now propose its plan with propose_plan.`
         })
 
       /**
@@ -1380,6 +1477,8 @@ export class Coordinator extends Context.Service<
           // The lead is found first, so a model that can't be used drafts nothing.
           const lead = yield* stepOf(access.projectId, pick)
           yield* notAReview(access)
+          // Where it runs, found first too.
+          const placing = drafted.runs_on === undefined ? undefined : yield* placingOf(access.projectId, drafted.runs_on)
           // A lead's starts after the countdown, as any plan, so the person can hold it; the coordinator's at once, as an aside.
           const byLead = parentOf(access) !== null
           const { created } = yield* drafting(access, drafted, true, !byLead)
@@ -1398,12 +1497,23 @@ export class Coordinator extends Context.Service<
             here: true,
             worksIn,
             ...(drafted.works_in_why === undefined ? {} : { worksInWhy: drafted.works_in_why }),
+            // Placed on a worker, it runs there: nothing of it still goes up when it is done.
+            ...(placing === undefined || placing.runsOn === null ? {} : { runsOn: placing.runsOn, homeOnly: false }),
           })
-          if (byLead)
-            return `Planned ${created.slug}, started from this task: its lead starts in 25 seconds unless the person holds it, with no review, and nothing goes outside the project when it is done. The person sees it as a card, started by this task; say in a sentence what it does.`
+          const runsLine = placing === undefined ? '' : ` It runs on ${placing.name}.`
+          if (byLead) {
+            const problem = yield* placedProblem(planId, placing)
+            if (problem !== undefined)
+              return `Planned ${created.slug}, started from this task, on ${placing?.name ?? 'the home'}, which can't take it now, so it is held for the person rather than starting: ${problem}`
+            return `Planned ${created.slug}, started from this task: its lead starts in 25 seconds unless the person holds it, with no review, and nothing goes outside the project when it is done.${runsLine} The person sees it as a card, started by this task; say in a sentence what it does.`
+          }
           // A chat: it sits on Scratch, off the board's lanes, until it takes a worktree or an output (a task is a conversation plus
           // parts, "Asides"). Made there; one this session drafted before, under the same title, is put there now.
           yield* shelve(created.taskId, 'scratch', instance.coordinatorId)
+          // Placed where it can't start now, it stays held for the person, its card saying why.
+          const problem = yield* placedProblem(planId, placing)
+          if (problem !== undefined)
+            return `Made ${created.slug} on ${placing?.name ?? 'the home'}, but it can't start there now, so it is held for the person: ${problem}`
           const started = yield* plans.start(planId, instance.coordinatorId)
           if (started === 'waiting' && worksIn === 'checkout') {
             const taken = yield* localTakenFor(created.taskId)
@@ -1415,7 +1525,7 @@ export class Coordinator extends Context.Service<
             const { busy: atWork, atOnce } = yield* busy.now
             return `Started ${created.slug}, but it waits for a free agent: ${atWork} of the ${atOnce} this computer runs at once are busy. Its lead starts on it by itself when one is free, with no review, and nothing goes outside the project when it is done. The person sees it as a card, waiting; say in a sentence what it does, and that it waits its turn.`
           }
-          return `Started ${created.slug}: its lead is on it now, with no review, and nothing goes outside the project when it is done. The person sees it as a card; say in a sentence what it does.`
+          return `Started ${created.slug}: its lead is on it now${placing === undefined ? '' : `, on ${placing.name}`}, with no review, and nothing goes outside the project when it is done. The person sees it as a card; say in a sentence what it does.`
         })
 
       /**
@@ -1833,7 +1943,12 @@ export class Coordinator extends Context.Service<
                 : `Planned ${task.slug}: this plan went through and ${task.slug} has started. Nothing changed.`
           }
           if (task.state !== 'draft')
-            return yield* new ToolRefused({ message: `${task.slug} has started already; message its lead instead.` })
+            return yield* new ToolRefused({
+              message: `${task.slug} has started already; message its lead instead${proposed.runs_on === undefined ? '' : ', or move it with change_part (workspace, runs_on)'}.`,
+            })
+          // Where it runs: as said now, else as it was drafted; found before anything changes, so a worker that can't be used plans nothing.
+          const placing =
+            proposed.runs_on === undefined ? yield* draftPlacing(task.id) : yield* placingOf(access.projectId, proposed.runs_on)
           // A lead plans the tasks it drafted; the coordinator any.
           const parent = parentOf(access)
           if (parent !== null) {
@@ -1907,6 +2022,7 @@ export class Coordinator extends Context.Service<
             // A plan the person held stays held; otherwise a small change starts at once.
             ...(small ? { smallChange: true, ...(held === undefined && !heldWhileDrafted ? { startsIn: Duration.zero } : {}) } : {}),
             ...(heldWhileDrafted ? { held: true } : {}),
+            ...(placing === undefined ? {} : { runsOn: placing.runsOn }),
           })
           // Held as it was being proposed: held now.
           if (!heldWhileDrafted && heldTasks.delete(task.id)) yield* plans.hold(planId, instance.personId)
@@ -1928,9 +2044,20 @@ export class Coordinator extends Context.Service<
                       ),
                     ),
                   )
-          const where = `${preset === undefined ? '' : ` As ${preset}.`}${yield* localLine(access.projectId, task.id, worksIn)}${waitsSaid}`
+          // Where it runs: as asked, or where the plan it replaced was placed, which it keeps.
+          const placed = placing ?? (yield* keptPlacing(access.projectId, planId))
+          const problem = yield* placedProblem(planId, placed)
+          const runsLine =
+            placed === undefined
+              ? ''
+              : problem === undefined
+                ? ` It runs on ${placed.name}.`
+                : ` It is placed on ${placed.name}, which can't take it as it stands: ${problem}`
+          const where = `${preset === undefined ? '' : ` As ${preset}.`}${yield* localLine(access.projectId, task.id, worksIn)}${runsLine}${waitsSaid}`
           if (held !== undefined)
             return `Changed ${task.slug}'s plan.${where} It stays held until the person starts it; they see it as a card, so there's no need to describe the plan again.`
+          if (problem !== undefined)
+            return `Planned ${task.slug}.${where} So it is held for the person rather than starting; they see it as a card, with why, so there's no need to describe the plan again.`
           if (small) {
             // A preset may replace these parts, and a small plan can explicitly have no reviewer.
             const sql = yield* SqlClient.SqlClient
@@ -2402,10 +2529,15 @@ export class Coordinator extends Context.Service<
             ...card.left.map((why) => `${why}.`),
           ]
           const leftWords = left.length === 0 ? '' : ` Left off: ${left.join(' ')}`
+          // Filed at once, it is said as its card ended: filed, discarded while it waited its turn, perhaps filed, or not.
           if (fileNow === true)
-            return card.issue === null
-              ? `Drafted the issue “${card.title}”, but it wasn't filed: ${card.error ?? 'the tracker did not take it'}.${leftWords} The person can file it again from its card.`
-              : `Filed the issue “${card.title}” on ${card.tracker}, in ${card.container}, as ${card.issue.key}: ${card.issue.url}. Its card in this thread is the record of it.${leftWords}${card.leftOff.length === 0 ? '' : ` ${card.tracker} left off: ${card.leftOff.join(' ')}`}`
+            return card.state === 'discarded'
+              ? `Drafted the issue “${card.title}”, but the person discarded it while it waited its turn on ${card.tracker}, so nothing was sent. Don't draft it again unless they ask.`
+              : card.state === 'uncertain'
+                ? `Drafted the issue “${card.title}” and asked ${card.tracker} to file it, but Althar can't tell whether it did: ${card.error ?? 'its answer was lost.'} Its card says so. Don't draft or file it again: the person looks on ${card.tracker} first.`
+                : card.issue === null
+                  ? `Drafted the issue “${card.title}”, but it wasn't filed: ${card.error ?? 'the tracker did not take it'}.${leftWords} The person can file it again from its card.`
+                  : `Filed the issue “${card.title}” on ${card.tracker}, in ${card.container}, as ${card.issue.key}: ${card.issue.url}. Its card in this thread is the record of it.${leftWords}${card.leftOff.length === 0 ? '' : ` ${card.tracker} left off: ${card.leftOff.join(' ')}`}`
           return `Drafted the issue “${card.title}” on ${card.tracker}, in ${card.container}.${leftWords} Nothing is filed until the person files it from its card, where they can change it or discard it; they see it there, so there's no need to repeat it. You'll hear what they decide.`
         })
 
@@ -2448,14 +2580,11 @@ export class Coordinator extends Context.Service<
         }))
 
       /** What each run does, from what it ends in and its reviewer. Any agent may lead a review. */
-      const workOf = (
-        projectId: string,
-        endsIn: typeof EndsIn.Type,
-        lead: { readonly agentId: string },
-        review: typeof StepPick.Type | null,
-      ) =>
+      const workOf = (projectId: string, endsIn: typeof EndsIn.Type, review: typeof StepPick.Type | null, requested: boolean | undefined) =>
         Effect.gen(function* () {
-          if (endsIn === 'reviews') return { kind: 'review' } as const
+          if (endsIn === 'reviews') return requested ? ({ kind: 'review', reviewRequested: true } as const) : ({ kind: 'review' } as const)
+          if (requested !== undefined)
+            return yield* new ToolRefused({ message: 'Only an automation that reviews pull requests can filter by requested reviewer.' })
           return {
             kind: 'task',
             review: review === null ? null : yield* keptStep(projectId, review, 'its reviewer'),
@@ -2475,17 +2604,7 @@ export class Coordinator extends Context.Service<
           : Effect.succeed(name.trim())
 
       /** An automation in a line, for the coordinator to read. */
-      const automationLine = (one: {
-        readonly id: string
-        readonly name: string
-        readonly schedule: AutomationDefinition['schedule']
-        readonly work: 'task' | 'review'
-        readonly state: string
-        readonly pausedBy: string | null
-        readonly pauseReason: string | null
-        readonly nextAt: string | null
-        readonly latest: ReadonlyArray<{ readonly state: string; readonly reason: string | null; readonly subject: string | null }>
-      }) => {
+      const automationLine = (one: AutomationSummary) => {
         const stands =
           one.state === 'on'
             ? `on${one.nextAt === null ? '' : `, next at ${one.nextAt}`}`
@@ -2495,7 +2614,12 @@ export class Coordinator extends Context.Service<
                 : 'paused by the person'
               : 'waiting for the person to turn it on'
         const last = one.latest[0]
-        return `- “${one.name}” (${one.id}): ${scheduleInLine(one.schedule)}, ${one.work === 'review' ? 'a review of each new pull request' : 'a task from its prompt'}; ${stands}${last === undefined ? '' : `; last run ${last.state}${last.reason === null ? '' : `: ${last.reason}`}`}`
+        const work = one.reviewRequested
+          ? 'reviews only pull requests asking for your review'
+          : one.work === 'review'
+            ? 'a review of each new pull request'
+            : 'a task from its prompt'
+        return `- “${one.name}” (${one.id}): ${scheduleInLine(one.schedule)}, ${work}; ${stands}${last === undefined ? '' : `; last run ${last.state}${last.reason === null ? '' : `: ${last.reason}`}`}`
       }
 
       const listAutomations = (access: ToolAccess) =>
@@ -2511,7 +2635,7 @@ export class Coordinator extends Context.Service<
           const name = yield* nameChecked(asked.name)
           const schedule = yield* scheduleOf(asked.when)
           const lead = yield* keptStep(access.projectId, asked.lead, 'its lead')
-          const work = yield* workOf(access.projectId, asked.ends_in, lead, asked.review ?? null)
+          const work = yield* workOf(access.projectId, asked.ends_in, asked.review ?? null, asked.review_requested)
           const definition: AutomationDefinition = {
             name,
             prompt: asked.prompt.trim(),
@@ -2556,9 +2680,15 @@ export class Coordinator extends Context.Service<
             schedule: asked.when === undefined ? now.definition.schedule : yield* scheduleOf(asked.when),
             lead,
             work:
-              asked.ends_in === undefined && asked.review === undefined && asked.lead === undefined
+              asked.ends_in === undefined && asked.review === undefined && asked.review_requested === undefined
                 ? now.definition.work
-                : yield* workOf(access.projectId, endsIn, lead, reviewer),
+                : yield* workOf(
+                    access.projectId,
+                    endsIn,
+                    reviewer,
+                    asked.review_requested ??
+                      (endsIn === 'reviews' && now.definition.work.kind === 'review' ? now.definition.work.reviewRequested : undefined),
+                  ),
             minutes: asked.minutes === undefined ? now.definition.minutes : yield* minutesOf(asked.minutes),
           }
           const { again } = yield* automations.changeFor({
@@ -2624,10 +2754,7 @@ export class Coordinator extends Context.Service<
             Effect.catch((error) =>
               error instanceof ToolRefused
                 ? Effect.fail(error)
-                : Effect.andThen(
-                    Effect.logWarning('A coordinator tool did not succeed', error),
-                    Effect.fail(new ToolRefused({ message: 'Althar could not do that. Try again, or tell the person.' })),
-                  ),
+                : Effect.andThen(Effect.logWarning('A coordinator tool did not succeed', error), Effect.fail(toolRefusalOf(error))),
             ),
           ),
       })
@@ -2869,6 +2996,10 @@ export class Coordinator extends Context.Service<
                 type: 'string',
                 description:
                   "The branch it works toward, such as release/0.8.0: it starts from it, and its pull request goes into it. Only where the person asked for that branch, or the task is a fix for it; the project's Work toward without it. Its repository's remote must have it.",
+              },
+              runs_on: {
+                type: 'string',
+                description: RUNS_ON,
               },
             },
             required: ['title'],
@@ -3179,6 +3310,10 @@ export class Coordinator extends Context.Service<
                 description:
                   "The branch it works toward, such as release/0.8.0: it starts from it, and its pull request goes into it. Only where the person asked for that branch, or the task is a fix for it; the project's Work toward without it. Its repository's remote must have it.",
               },
+              runs_on: {
+                type: 'string',
+                description: RUNS_ON,
+              },
               waits_for: {
                 type: 'array',
                 items: { type: 'string' },
@@ -3227,6 +3362,10 @@ export class Coordinator extends Context.Service<
                 type: 'string',
                 description:
                   "The branch it works toward, such as release/0.8.0: it starts from it, and its pull request goes into it. Only where the person asked for that branch, or the task is a fix for it; the project's Work toward without it. Its repository's remote must have it.",
+              },
+              runs_on: {
+                type: 'string',
+                description: RUNS_ON,
               },
             },
             required: ['title', 'lead'],
@@ -3329,6 +3468,7 @@ export class Coordinator extends Context.Service<
                 required: ['model'],
               },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
+              review_requested: reviewRequested,
               minutes: { type: 'integer', minimum: 5, maximum: 240, description: 'How long a run may work at most; 45 when left out.' },
             },
             required: ['name', 'prompt', 'when', 'lead', 'ends_in'],
@@ -3355,6 +3495,7 @@ export class Coordinator extends Context.Service<
               lead: { type: 'object', properties: { model: { type: 'string' }, effort }, required: ['model'] },
               review: { type: ['object', 'null'], properties: { model: { type: 'string' }, effort }, required: ['model'] },
               ends_in: { type: 'string', enum: ['nothing', 'draft', 'ready', 'reviews'] },
+              review_requested: reviewRequested,
               minutes: { type: 'integer', minimum: 5, maximum: 240 },
             },
             required: ['automation'],

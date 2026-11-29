@@ -1,4 +1,13 @@
-import { ApiError, automaticWorker, automaticWorkerUnavailable, workerPlanProblem, workerProblem } from '@althar/contracts'
+import {
+  ApiError,
+  automaticWorker,
+  automaticWorkerUnavailable,
+  workerModelUnfit,
+  workerModelWords,
+  workerName,
+  workerPlanProblem,
+  workerProblem,
+} from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId, type WorksIn } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, type Crypto, Duration, Effect, Layer, Queue } from 'effect'
@@ -26,7 +35,7 @@ import { change, fact, timestamp } from './records'
 import { setToward } from './towards'
 import { type PlanStep, Runs, type TaskEnd } from './Runs'
 import { blockedIn } from './waits'
-import { workerRequirementsOf } from './workerRequirements'
+import { homeOnlyOf, workerRequirementsOf } from './workerRequirements'
 
 /*
  * A task's plan before it runs (docs/architecture/04): its steps and who does
@@ -81,6 +90,8 @@ export class Plans extends Context.Service<
       readonly held?: boolean
       /** Nothing of it leaves this Mac when it is done, whatever the project's host (`PlanParameters.here`). */
       readonly here?: boolean
+      /** Whether it runs only on this home, where that isn't as `here` says (`PlanParameters.homeOnly`). */
+      readonly homeOnly?: boolean
       /** A review of someone else's pull request, its one step its lead (`PlanParameters.reads`). */
       readonly reads?: boolean
       /**
@@ -97,6 +108,11 @@ export class Plans extends Context.Service<
       readonly worksInWhy?: string | null
       /** What the proposing call was, as the coordinator made it: kept with the plan through the person's changes, so a repeat of the call is known for one (`Coordinator.propose`). */
       readonly proposal?: string
+      /**
+       * Where it runs once it starts, as `place` chooses it: a worker by its id, or `auto` for any free one; null for the home.
+       * Left out, a plan it replaces keeps where it was placed. One counting down that the place can't take now is held.
+       */
+      readonly runsOn?: string | null
     }): Effect.Effect<string, unknown>
     /**
      * Starts a proposed plan now: its first step is under way (`running`), or
@@ -104,12 +120,22 @@ export class Plans extends Context.Service<
      * null where it no longer stood to start. One accepted whose run was never
      * made, as when Althar stopped in between, runs now.
      */
-    start(planId: string, actorId: ActorId, workerId?: string): Effect.Effect<'running' | 'waiting' | null, unknown>
+    start(planId: string, actorId: ActorId, workerId?: string | null): Effect.Effect<'running' | 'waiting' | null, unknown>
     /**
      * Holds a plan until someone starts it: one counting down, or one started whose first step still waits for a place or its
      * checkout, which leaves the line. Whether it was held; a plan under way isn't.
      */
     hold(planId: string, actorId: ActorId): Effect.Effect<boolean, unknown>
+    /**
+     * Where a plan not yet begun runs (ADR-103), chosen as it counts down or is held: a worker by its id, any free worker
+     * (`auto`), or null for the home. Its countdown starts it there, as Start does without a worker of its own. One counting
+     * down that the chosen place can't take now is held, so it waits for the person rather than failing as its time comes.
+     * Whether it was held. With `chosenAt`, when the person chose it, a choice older than the one the plan has changes nothing,
+     * so choices that reach it out of order leave the latest.
+     */
+    place(planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number): Effect.Effect<boolean, unknown>
+    /** What keeps a plan not yet begun from starting where it is placed, in the words its card says it; undefined where nothing does. */
+    problem(planId: string): Effect.Effect<string | undefined, unknown>
     /**
      * Changes a proposed plan's steps (who does them, or which are skipped),
      * and what happens when the work is done; or a started one's, while its
@@ -152,8 +178,15 @@ export class Plans extends Context.Service<
       const load = (planId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [plan] = yield* sql<{ projectId: ProjectId; taskId: string; state: string; parameters: string; startsAt: string | null }>`
-            SELECT project_id, task_id, state, parameters, starts_at FROM task_plans
+          const [plan] = yield* sql<{
+            projectId: ProjectId
+            taskId: string
+            state: string
+            parameters: string
+            startsAt: string | null
+            revision: number
+          }>`
+            SELECT project_id, task_id, state, parameters, starts_at, revision FROM task_plans
             WHERE id = ${planId} AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)`
           return plan === undefined ? yield* new NotFound({ kind: 'plan', id: planId }) : plan
         })
@@ -198,6 +231,7 @@ export class Plans extends Context.Service<
           end?: TaskEnd | null
           endChosen?: boolean
           here?: boolean
+          homeOnly?: boolean
           aside?: boolean
           reads?: boolean
           worksIn?: WorksIn
@@ -207,6 +241,10 @@ export class Plans extends Context.Service<
           reviewAfterMerge?: boolean
           smallChange?: boolean
           workerId?: string
+          /** Where it runs, chosen before it starts (`place`): a worker's id or `auto`; absent for the home. */
+          runsOn?: string
+          /** When the person chose `runsOn`, as their window said (`place`). */
+          runsOnChosenAt?: number
         }
 
       /** Whether a plan still counts down. */
@@ -222,11 +260,16 @@ export class Plans extends Context.Service<
             const countdown = input.startsIn ?? testCountdown ?? (yield* countdownNow)
             const countdownEnds = new Date(Date.parse(at) + Duration.toMillis(countdown)).toISOString()
             let startsAt: string | null = null
+            let placed = false
             yield* sql.withTransaction(
               Effect.gen(function* () {
                 // A task has one plan waiting: a new proposal replaces the one before.
-                const earlier = yield* sql<{ id: string; startsAt: string | null }>`
-                  SELECT id, starts_at FROM task_plans WHERE task_id = ${input.taskId} AND state = 'proposed'`
+                const earlier = yield* sql<{ id: string; startsAt: string | null; runsOn: string | null }>`
+                  SELECT id, starts_at, json_extract(parameters, '$.runsOn') AS runs_on FROM task_plans
+                  WHERE task_id = ${input.taskId} AND state = 'proposed'`
+                // Where it runs: as asked now, else where the plan it replaces was placed.
+                const runsOn = input.runsOn === undefined ? (earlier.find((plan) => plan.runsOn !== null)?.runsOn ?? null) : input.runsOn
+                placed = runsOn !== null
                 // A plan the person held stays held when it is re-planned, unless this one is to start at once or says how soon.
                 const keepsHold = input.held === undefined && input.startsIn === undefined && earlier.some((plan) => plan.startsAt === null)
                 startsAt = input.held === true || keepsHold ? null : countdownEnds
@@ -255,6 +298,7 @@ export class Plans extends Context.Service<
                     end: input.end ?? null,
                     ...(input.endChosen === true ? { endChosen: true } : {}),
                     ...(input.here === true ? { here: true } : {}),
+                    ...(input.homeOnly === undefined ? {} : { homeOnly: input.homeOnly }),
                     ...(input.aside === true ? { aside: true } : {}),
                     ...(input.reads === true ? { reads: true } : {}),
                     ...(input.reviewAfterMerge === true ? { reviewAfterMerge: true } : {}),
@@ -266,6 +310,7 @@ export class Plans extends Context.Service<
                     ...(input.worksIn === undefined ? {} : { worksIn: input.worksIn }),
                     ...(input.worksInWhy == null || input.worksInWhy.trim() === '' ? {} : { worksInWhy: input.worksInWhy.trim() }),
                     ...(input.proposal === undefined ? {} : { proposal: input.proposal }),
+                    ...(runsOn === null ? {} : { runsOn }),
                   }),
                   proposedByActorId: input.actorId,
                   state: 'proposed',
@@ -284,6 +329,8 @@ export class Plans extends Context.Service<
               }),
             )
             if (input.aside !== true) yield* postCard(input.projectId, input.taskId)
+            // Placed where it can't start now, it waits for the person, as a place chosen on its card does.
+            if (placed) yield* holdIfUnfit(planId, input.actorId)
             yield* Queue.offer(wake, undefined)
             return planId
           }),
@@ -324,16 +371,19 @@ export class Plans extends Context.Service<
        * Starts a proposed plan: when the person says, or, `due`, when its countdown has ended, it isn't held, and nothing it
        * waits for is open (waits.ts). The person's own start doesn't wait.
        */
-      const placeOn = (workerId: string | undefined) => (plan: PlanRow) =>
+      const placeOn = (asked: string | null | undefined) => (plan: PlanRow) =>
         Effect.gen(function* () {
-          const parameters = parametersOf(plan)
+          const { runsOn, ...kept } = parametersOf(plan)
+          // A start that names no place runs where the person chose as it counted down or was held; one that names one keeps it.
+          const workerId = asked === null ? undefined : (asked ?? runsOn)
+          const parameters = workerId === undefined ? kept : { ...kept, runsOn: workerId }
           if (workerId === undefined) {
             // A plan brought back to Hold may still hold its previous acceptance's placement.
             const { workerId: previous, ...atHome } = parameters
-            return previous === undefined ? {} : { parameters: JSON.stringify(atHome) }
+            return previous === undefined && runsOn === undefined ? {} : { parameters: JSON.stringify(atHome) }
           }
           const requirements = yield* workerRequirementsOf(plan.taskId, {
-            homeOnly: parameters.here === true,
+            homeOnly: homeOnlyOf(parameters),
             readOnly: parameters.reads === true,
           })
           const available = config.workers?.list(plan.projectId) ?? []
@@ -348,10 +398,36 @@ export class Plans extends Context.Service<
               : workerProblem(worker, parameters.steps, requirements.repositoryCount))
           if (worker === undefined || message !== undefined)
             return yield* new ApiError({ reason: 'Invalid', message: message ?? automaticWorkerUnavailable })
+          // Its agent there doesn't offer the lead's model: the person picks one it does.
+          const model = workerModelUnfit(worker, parameters.steps)
+          if (model !== undefined)
+            return yield* new ApiError({ reason: 'Invalid', message: workerModelWords(workerName(worker), model.model) })
           return { parameters: JSON.stringify({ ...parameters, workerId: worker.workerId }) }
         })
 
-      const start = (planId: string, actorId: ActorId, due = false, workerId?: string) =>
+      /**
+       * Holds a plan counting down whose place can no longer take it, as a change to it or the place chosen made it: unless it
+       * changed again since it was looked at, when the change after holds it or not. Whether it was held.
+       */
+      const holdIfUnfit = (planId: string, actorId: ActorId) =>
+        Effect.gen(function* () {
+          const plan = yield* load(planId)
+          if (!counting(plan) || parametersOf(plan).runsOn === undefined) return false
+          const fits = yield* placeOn(undefined)(plan).pipe(
+            Effect.as(true),
+            Effect.catch((error) => (error instanceof ApiError ? Effect.succeed(false) : Effect.fail(error))),
+          )
+          if (fits) return false
+          return yield* transition(
+            planId,
+            (now) => counting(now) && now.revision === plan.revision,
+            () => ({ startsAt: null }),
+            'task_plan.held',
+            actorId,
+          )
+        })
+
+      const start = (planId: string, actorId: ActorId, due = false, workerId?: string | null) =>
         Effect.gen(function* () {
           const at = yield* timestamp
           if (due) {
@@ -360,15 +436,39 @@ export class Plans extends Context.Service<
               SELECT p.id FROM task_plans p WHERE p.id = ${planId} AND ${sql.unsafe(blockedIn('p'))}`
             if (blocked !== undefined) return null
           }
-          const accepted = yield* transition(
+          // The plan as it was when its place turned it down, so only that version of it is held.
+          let tried: number | undefined
+          const accepting = transition(
             planId,
             (plan) => (due ? counting(plan) && plan.startsAt !== null && plan.startsAt <= at : plan.state === 'proposed'),
             () => ({ state: 'accepted', startsAt: null, decidedAt: at }),
             'task_plan.accepted',
             actorId,
-            placeOn(workerId),
+            (plan) => {
+              tried = plan.revision
+              return placeOn(workerId)(plan)
+            },
           )
-          if (!accepted && workerId !== undefined)
+          // Due on a worker that can't take it now, it is held for the person, its card saying why, rather than tried again.
+          const accepted = yield* due
+            ? accepting.pipe(
+                Effect.catch((error) =>
+                  error instanceof ApiError
+                    ? Effect.as(
+                        transition(
+                          planId,
+                          (now) => counting(now) && now.revision === tried,
+                          () => ({ startsAt: null }),
+                          'task_plan.held',
+                          actorId,
+                        ),
+                        false,
+                      )
+                    : Effect.fail(error),
+                ),
+              )
+            : accepting
+          if (!accepted && workerId != null)
             return yield* new ApiError({ reason: 'Invalid', message: 'This task has started already, so where it runs can’t change now.' })
           const plan = yield* load(planId)
           const parameters = parametersOf(plan)
@@ -433,6 +533,35 @@ export class Plans extends Context.Service<
           return true
         })
 
+      const place = (planId: string, runsOn: string | null, actorId: ActorId, chosenAt?: number) =>
+        Effect.gen(function* () {
+          const later = (plan: PlanRow) => {
+            const before = parametersOf(plan).runsOnChosenAt
+            return chosenAt === undefined || before === undefined || chosenAt > before
+          }
+          const placed = yield* transition(
+            planId,
+            (plan) => plan.state === 'proposed' && later(plan),
+            (plan) => {
+              const { runsOn: _was, runsOnChosenAt: _then, ...rest } = parametersOf(plan)
+              return {
+                parameters: JSON.stringify({
+                  ...rest,
+                  ...(runsOn === null ? {} : { runsOn }),
+                  ...(chosenAt === undefined ? {} : { runsOnChosenAt: chosenAt }),
+                }),
+              }
+            },
+            'task_plan.changed',
+            actorId,
+          )
+          // A choice made before the one it has, reaching it after: the later one stands.
+          if (!placed && (yield* load(planId)).state === 'proposed') return false
+          if (!placed)
+            return yield* new ApiError({ reason: 'Invalid', message: 'This task has started already, so where it runs can’t change now.' })
+          return yield* holdIfUnfit(planId, actorId)
+        })
+
       /** Plans that couldn't start when their time came, each waiting a while before it is tried again. */
       const tries = backoff()
 
@@ -486,6 +615,18 @@ export class Plans extends Context.Service<
         propose,
         start: (planId, actorId, workerId) => provide(start(planId, actorId, false, workerId)),
         hold: (planId, actorId) => provide(hold(planId, actorId)),
+        place: (planId, runsOn, actorId, chosenAt) => provide(place(planId, runsOn, actorId, chosenAt)),
+        problem: (planId) =>
+          provide(
+            Effect.gen(function* () {
+              const plan = yield* load(planId)
+              if (plan.state !== 'proposed') return undefined
+              return yield* placeOn(undefined)(plan).pipe(
+                Effect.as(undefined),
+                Effect.catch((error) => (error instanceof ApiError ? Effect.succeed(error.message) : Effect.fail(error))),
+              )
+            }),
+          ),
         change: (planId, steps, actorId, end, worksIn, toward) =>
           provide(
             Effect.gen(function* () {
@@ -501,6 +642,7 @@ export class Plans extends Context.Service<
                   // A card sends the ending it shows with every change: only another one than the plan had is the person's choice.
                   ...(before.endChosen === true || (end !== undefined && end !== (before.end ?? null)) ? { endChosen: true } : {}),
                   ...(before.here === true ? { here: true } : {}),
+                  ...(before.homeOnly === undefined ? {} : { homeOnly: before.homeOnly }),
                   ...(before.aside === true ? { aside: true } : {}),
                   ...(before.reads === true ? { reads: true } : {}),
                   ...(where === undefined ? {} : { worksIn: where }),
@@ -509,6 +651,8 @@ export class Plans extends Context.Service<
                   ...(before.reviewAfterMerge === true ? { reviewAfterMerge: true } : {}),
                   ...(before.smallChange === undefined ? {} : { smallChange: before.smallChange }),
                   ...(before.workerId === undefined ? {} : { workerId: before.workerId }),
+                  ...(before.runsOn === undefined ? {} : { runsOn: before.runsOn }),
+                  ...(before.runsOnChosenAt === undefined ? {} : { runsOnChosenAt: before.runsOnChosenAt }),
                   // The preset it was planned from: its card names it while its parts still have that preset's shape.
                   ...(before.preset === undefined ? {} : { preset: before.preset }),
                 })
@@ -605,6 +749,8 @@ export class Plans extends Context.Service<
               'task_plan.changed',
               actorId,
             )
+            // Changed so that the place chosen for it can't take it (Local, an agent the worker lacks), its countdown stops.
+            yield* holdIfUnfit(planId, actorId)
             return
           }
           // Started, it can still be changed while its first step waits for a place, nothing of it begun: its run with it.

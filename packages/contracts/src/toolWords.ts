@@ -143,6 +143,7 @@ const ALTHAR: Readonly<Record<string, string>> = {
   fetch_from_remote: 'Fetch from the remote',
   find_issues: 'Find issues',
   find_pull_requests: 'Find pull requests',
+  find_base_again: 'Find the task’s base again',
   find_tasks: 'Find tasks',
   finish_step: 'Finish the step',
   hand_checks_to_person: 'Hand the checks to the person',

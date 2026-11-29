@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { type AgentDefinition, agents, type LaunchSpec, usingLocated } from '@althar/provider-adapters'
+import { type AgentDefinition, agents, agyServer, type LaunchSpec, usingLocated, type PinnedDownload } from '@althar/provider-adapters'
 import { assert, describe, expect, it } from '@effect/vitest'
 import { Deferred, Effect, Exit, Fiber } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -126,8 +126,10 @@ describe('downloading an agent', () => {
           assert.isNotNull(signal)
           if (signal == null) throw new Error('No abort signal')
           if (stage.endsWith('headers')) return hang(signal)
+          // An archive is read as it comes: its body never sends a byte.
+          if (!release) return new Response(new ReadableStream<Uint8Array>({ pull: () => hang(signal) }))
           const response = new Response()
-          Object.defineProperty(response, release ? 'json' : 'arrayBuffer', { value: () => hang(signal) })
+          Object.defineProperty(response, 'json', { value: () => hang(signal) })
           return response
         }
         const { root } = using({})
@@ -405,28 +407,39 @@ describe('downloading an agent', () => {
     expect(Exit.isSuccess(both) ? both.value[1].second : '').toContain('already downloading')
   })
 
-  it('runs Claude Code from the copy that ships with Althar where the person has none, and theirs where they do', async () => {
-    // The SDK ships the build for the computer the tests run on.
+  it('runs Claude Code from the copy beside its adapter where the person has none that fits, and theirs where it does', async () => {
+    // The SDK installs the build for the computer the tests run on, in this repository.
     const { run } = using({ platform: process.platform, arch: process.arch })
     const shipped = await run(Effect.map(Installs, (installs) => installs.locate(agents['claude-code'])))
     assert.isTrue(
       Exit.isSuccess(shipped) && shipped.value?.whose === 'bundled' && /[/\\]claude(\.exe)?$/.test(shipped.value.command),
       JSON.stringify(shipped),
     )
+    // Where no build ships it, the package the lockfile pins is what Althar downloads.
     const state = await run(Effect.flatMap(Installs, (installs) => installs.state(agents['claude-code'])))
-    assert.isTrue(Exit.isSuccess(state) && !state.value.downloadable)
-    const theirs = mkdtempSync(join(tmpdir(), 'althar-claude-'))
-    // A program, as Windows names one.
-    const mine = join(theirs, process.platform === 'win32' ? 'claude.exe' : 'claude')
-    writeFileSync(mine, '#!/bin/sh\necho mine\n')
-    chmodSync(mine, 0o755)
-    const own = using({ platform: process.platform, arch: process.arch, search: { env: { PATH: theirs }, dirs: [] } })
-    const found = await own.run(Effect.map(Installs, (installs) => installs.locate(agents['claude-code'])))
+    assert.isTrue(Exit.isSuccess(state) && state.value.downloadable && state.value.pinned === '0.3.331', JSON.stringify(state))
+    const program = process.platform === 'win32' ? 'claude.exe' : 'claude'
+    const theirs = (folder: string) => {
+      mkdirSync(folder, { recursive: true })
+      const mine = join(folder, program)
+      writeFileSync(mine, '#!/bin/sh\necho mine\n')
+      chmodSync(mine, 0o755)
+      return mine
+    }
+    const found = async (folder: string) => {
+      const own = using({ platform: process.platform, arch: process.arch, search: { env: { PATH: folder }, dirs: [] } })
+      const located = await own.run(Effect.map(Installs, (installs) => installs.locate(agents['claude-code'])))
+      return Exit.isSuccess(located) ? located.value : null
+    }
+    // A Claude Code of theirs whose version can't be read isn't one its adapter is known to drive: passed over.
+    const unknown = mkdtempSync(join(tmpdir(), 'althar-claude-'))
+    theirs(unknown)
+    assert.strictEqual((await found(unknown))?.whose, 'bundled')
+    // One its installer keeps by version, at or past the release its SDK names, is the one that runs.
+    const versions = join(mkdtempSync(join(tmpdir(), 'althar-claude-')), 'claude', 'versions', '2.1.999')
+    const mine = theirs(versions)
     // Named bare, as the shell finds it; on Windows by the path it was found at, as a launch there needs.
-    assert.deepStrictEqual(Exit.isSuccess(found) ? found.value : null, {
-      command: process.platform === 'win32' ? mine : 'claude',
-      whose: 'theirs',
-    })
+    assert.deepStrictEqual(await found(versions), { command: process.platform === 'win32' ? mine : 'claude', whose: 'theirs' })
   })
 
   // Not on Windows: the release it downloads is a shell script, which Althar runs (--version) to check it.
@@ -454,7 +467,7 @@ describe('downloading a pinned agent', () => {
   /** A zip of what it holds, and Antigravity with it pinned: its own sha256 and its files', unless told otherwise. */
   const pinnedTo = (held: Readonly<Record<string, string>>, pins: { zip?: string; files?: Readonly<Record<string, string>> } = {}) => {
     const zip = zipSync(Object.fromEntries(Object.entries(held).map(([name, body]) => [name, text(body)])))
-    const download = agents.antigravity.cli?.download
+    const download = agents.antigravity.cli?.download as PinnedDownload | undefined
     if (download === undefined || !('version' in download)) throw new Error('Antigravity has a pinned download')
     const agent: AgentDefinition = {
       ...agents.antigravity,
@@ -499,8 +512,9 @@ describe('downloading a pinned agent', () => {
     assert.strictEqual(execFileSync(join(root, 'antigravity', 'current', 'localharness_external'), { encoding: 'utf8' }).trim(), 'harness')
     assert.deepStrictEqual(readdirSync(join(root, 'antigravity')).toSorted(), ['1.3.0', 'current'])
     const after = await run(Effect.map(Installs, (installs) => installs.locate(agent)))
+    // Found in the folder of the version pinned, never through `current`, so a pin that moves finds no copy of the one before.
     assert.deepStrictEqual(Exit.isSuccess(after) ? after.value : null, {
-      command: join(root, 'antigravity', 'current', 'agy_acp_server.par'),
+      command: join(root, 'antigravity', '1.3.0', 'agy_acp_server.par'),
       whose: 'althar',
     })
   })
@@ -526,12 +540,76 @@ describe('downloading a pinned agent', () => {
     await refused({ 'agy_acp_server.par': SERVER }, {}, "didn't hold what it was pinned with")
   })
 
-  it('has nothing to download where its maker has no build, as for Windows', async () => {
+  it('has nothing to download where its maker has no build, as for 32-bit Windows, and says there is none', async () => {
     const { fetch } = pinnedTo(whole)
-    const { run } = using({ fetch, platform: 'win32' })
+    const { run } = using({ fetch, platform: 'win32', arch: 'ia32' })
     const state = await run(Effect.flatMap(Installs, (installs) => installs.state(agents.antigravity)))
-    assert.isTrue(Exit.isSuccess(state) && !state.value.downloadable)
+    assert.isTrue(Exit.isSuccess(state) && !state.value.downloadable && state.value.noBuild)
     const failed = await run(Effect.flatMap(Installs, (installs) => installs.install(agents.antigravity)))
     assert.include(JSON.stringify(failed), 'no Google Antigravity for this computer')
+  })
+
+  it('offers its download on Windows, on Intel and Arm alike, and on every other system Google builds it for', async () => {
+    for (const [platform, arch] of [
+      ['win32', 'x64'],
+      ['win32', 'arm64'],
+      ['darwin', 'arm64'],
+      ['darwin', 'x64'],
+      ['linux', 'x64'],
+      ['linux', 'arm64'],
+    ] as const) {
+      const { run } = using({ platform, arch })
+      const state = await run(Effect.flatMap(Installs, (installs) => installs.state(agents.antigravity)))
+      assert.isTrue(
+        Exit.isSuccess(state) && state.value.downloadable && !state.value.noBuild && state.value.pinned === '1.3.0',
+        platform + arch,
+      )
+    }
+    // One that has its own installer is never said to have no build, wherever its download has none.
+    const { run } = using({ platform: 'win32', arch: 'ia32' })
+    const opencodeState = await run(Effect.flatMap(Installs, (installs) => installs.state(opencode)))
+    assert.isTrue(Exit.isSuccess(opencodeState) && !opencodeState.value.noBuild)
+  })
+
+  it('keeps Windows’ server and harness, `.exe`s, together, and runs the server from them', async () => {
+    const pins = agents.antigravity.cli?.download as PinnedDownload | undefined
+    if (pins === undefined || !('version' in pins)) throw new Error('Antigravity has a pinned download')
+    // The names Google's Windows zip holds, as the registry pins them.
+    assert.deepStrictEqual(Object.keys(pins.assets['win32-x64']?.files ?? {}).toSorted(), [
+      'agy_acp_server.exe',
+      'localharness_external.exe',
+    ])
+    const held = { 'agy_acp_server.exe': 'server', 'localharness_external.exe': 'harness' }
+    const zip = zipSync(Object.fromEntries(Object.entries(held).map(([name, body]) => [name, text(body)])))
+    const agent: AgentDefinition = {
+      ...agents.antigravity,
+      cli: {
+        name: agyServer('win32'),
+        download: {
+          ...pins,
+          assets: {
+            'win32-x64': {
+              url: URL,
+              sha256: sum(zip),
+              files: Object.fromEntries(Object.entries(held).map(([name, body]) => [name, sum(text(body))])),
+            },
+          },
+        },
+      },
+    }
+    const { root, run } = using({ fetch: async () => new Response(new Uint8Array(zip)), platform: 'win32', arch: 'x64' })
+    const done = await run(Effect.flatMap(Installs, (installs) => installs.install(agent)))
+    assert.isTrue(Exit.isSuccess(done), JSON.stringify(done))
+    const current = join(root, 'antigravity', 'current')
+    assert.strictEqual(readFileSync(join(current, 'agy_acp_server.exe'), 'utf8'), 'server')
+    assert.strictEqual(readFileSync(join(current, 'localharness_external.exe'), 'utf8'), 'harness')
+    const found = await run(Effect.map(Installs, (installs) => installs.locate(agent)))
+    const command = join(root, 'antigravity', '1.3.0', 'agy_acp_server.exe')
+    assert.deepStrictEqual(Exit.isSuccess(found) ? found.value : null, { command, whose: 'althar' })
+    // Its launch names the same program, so Althar runs the copy it kept.
+    const pointed = usingLocated({ ...agent, launch: () => ({ ...agents.antigravity.launch(''), command: agyServer('win32') }) }, () =>
+      Exit.isSuccess(found) ? found.value : null,
+    )
+    assert.strictEqual(pointed.launch('').command, command)
   })
 })

@@ -2,7 +2,14 @@ import { basename, dirname } from 'node:path'
 
 import { MESSAGE_FILES } from '@althar/contracts'
 import { products } from '@althar/connectors'
-import { closingErrorLine, closingFailureOf, firstErrorLine, type StartFailure, startFailureOf } from '@althar/provider-adapters'
+import {
+  closingErrorLine,
+  closingFailureOf,
+  firstErrorLine,
+  localCauseOf,
+  type StartFailure,
+  startFailureOf,
+} from '@althar/provider-adapters'
 import { Cause, Option } from 'effect'
 
 import { thisDevice } from './device'
@@ -95,6 +102,17 @@ export const signInEndedWords = 'Its sign-in has ended. Sign it in again in Sett
 
 /** An agent that couldn't reach its servers: nothing to sign in, the connection to look at. */
 export const unreachableWords = (device: string) => `Its servers can't be reached. Check ${device}'s connection, then try again.`
+
+/**
+ * A start whose agent doesn't list the model it was put on just now, where it listed it lately: an agent's list can come
+ * back short for a while, so it is asked again for a while before the work goes elsewhere.
+ */
+export const modelMissingWords = (agent: string, model: string, within: string) =>
+  `${agent} doesn't list ${model} just now. Asking it again for up to ${within} before the work goes to another agent.`
+
+/** A start whose agent stopped listing its model, and still didn't list it when asked again for a while. */
+export const modelGoneWords = (model: string, within: string) =>
+  `It stopped listing ${model}, and still didn't after ${within} of asking again.`
 
 /** An agent that couldn't start where the folder it starts in is gone: deleted by hand, or a Local task's checkout moved. */
 export const folderGoneWords = (path: string) => `Its folder isn't there any more: ${path}.`
@@ -203,10 +221,13 @@ export const agentSaid = (error: unknown, whose?: Whose): string | undefined => 
       // Its class from its last lines alone, and the line said from them: what it wrote further up, an MCP server's 401 or a
       // hook's "command not found", is no reason it stopped.
       const said = own(closingErrorLine(stderr))
-      return (
-        classWords(closingFailureOf(stderr), '', said, whose) ??
-        (said === '' ? 'The agent stopped.' : sentence(`The agent stopped: ${said}`))
-      )
+      const classWord = classWords(closingFailureOf(stderr), '', said, whose)
+      if (classWord !== undefined) return classWord
+      // A reason on this computer in the error it stopped on, such as `ENOTDIR` above its stack: kept in its own words,
+      // which the step's call reads again for the path in the way (DEV-285). What it warned of further up is no reason.
+      const local = localCauseOf(closingErrorLine(stderr))
+      if (local !== undefined) return sentence(`The agent stopped: ${own(local.said)}`)
+      return said === '' ? 'The agent stopped.' : sentence(`The agent stopped: ${said}`)
     }
     case 'AgentRequestFailed': {
       const message = text(error, 'message')
@@ -250,13 +271,18 @@ export const agentSaid = (error: unknown, whose?: Whose): string | undefined => 
 }
 
 /** A git failure, summed up: the subcommand and git's most telling line, `git rev-parse: gitfile does not point to a valid repository: ~/….` */
+/** A push refused, in the words the window gives it. */
+const pushFailed = (error: unknown): string | undefined => (tagOf(error) === 'PushRefused' ? words(error, (id) => id).message : undefined)
+
 const gitFailed = (error: unknown): string | undefined =>
   tagOf(error) === 'GitFailed' ? sentence(gitSummary(error as GitFailure)) : undefined
 
 /** A cause, summed up for a person: what the agent said, what the host said no to, or the first line of what went wrong. */
 export const summarize = (cause: Cause.Cause<unknown>, whose?: Whose): string => {
   const error = Cause.findErrorOption(cause)
-  const said = Option.isSome(error) ? (agentSaid(error.value, whose) ?? hostFailed(error.value) ?? gitFailed(error.value)) : undefined
+  const said = Option.isSome(error)
+    ? (agentSaid(error.value, whose) ?? hostFailed(error.value) ?? pushFailed(error.value) ?? gitFailed(error.value))
+    : undefined
   if (said !== undefined) return said
   const first = lastLine(Cause.pretty(cause).split('\n')[0] ?? '').replace(/^\w*Error: /, '')
   return first === '' ? '' : sentence(first)
@@ -488,6 +514,21 @@ export const words = (
         if (why === 'no_push_address')
           return `This clone’s push address for ${remote} is ‘${said}’, which isn’t a repository, so nothing was pushed. Set another with git remote set-url --push.`
         if (why === 'refused') return sentence(`${remote} refused the push${said === '' ? '' : `: ${said}`}`)
+        // Pushed with a connection's sign-in: whose, for which repository, and what puts it right.
+        const signIn = fieldOf(error, 'signIn')
+        if ((why === 'forbidden' || why === 'denied') && typeof signIn === 'object' && signIn !== null) {
+          const { account, kind, product, repository, cause } = signIn as Record<string, unknown>
+          const service = redacted(text(error, 'host')) || 'The code host'
+          return refusedSignIn(why, {
+            service,
+            product: typeof product === 'string' ? product : '',
+            account: typeof account === 'string' ? account : '',
+            kind: kind === 'app' ? 'app' : 'token',
+            repository: typeof repository === 'string' ? repository : '',
+            cause: cause === 'role' || cause === 'token' ? cause : null,
+            said,
+          })
+        }
         // Where the person's own git pushed, the host by name: GitLab, not origin/a-long-branch-name.
         const host = redacted(text(error, 'host'))
         const where = host === '' ? remote : host
@@ -579,6 +620,9 @@ export const words = (
         return `Althar only gives ${text(error, 'tool')}'s sign-in to a server it knows, over HTTPS. ${text(error, 'address')} isn't one.`
       case 'OtherAccount':
         return `This token is ${text(error, 'login')}'s. Make one as ${text(error, 'expected')}, or connect ${text(error, 'login')} as well from the list.`
+      // Worded already, for the window (`@althar/contracts`' ApiError): the runtime's own sentence, as the window shows it.
+      case 'ApiError':
+        return text(error, 'message') === '' ? "Althar's runtime couldn't do that. Its log has the details." : text(error, 'message')
       default:
         return agentSaid(error) ?? "Althar's runtime couldn't do that. Its log has the details."
     }
@@ -632,6 +676,47 @@ export const words = (
 }
 
 /** What a code host or tracker said no to, when that is what the error is: in the person's words, not the error's name. */
+/**
+ * A push with a connection's sign-in, refused: whose sign-in, for which repository, and what to do about it, in a line. A
+ * sign-in the host didn't take is connected again; one it took but that may not write there is given write access, or swapped
+ * for one that has it. Never git's own words, which stay under Details.
+ */
+export const refusedSignIn = (
+  why: 'forbidden' | 'denied',
+  refused: {
+    readonly service: string
+    readonly product: string
+    readonly account: string
+    readonly kind: 'token' | 'app'
+    readonly repository: string
+    /** Why, where the host established it: the account's role, or the sign-in while the account may push; null where it didn't. */
+    readonly cause: 'role' | 'token' | null
+    /** The host's own line, where it gave one. */
+    readonly said: string
+  },
+): string => {
+  const { service, product, account, kind, repository, cause, said } = refused
+  const whose = kind === 'app' ? `Althar’s ${service} app, signed in as ${account}` : `${account}’s token`
+  if (why === 'denied')
+    return `${service} didn’t take ${whose} for a push to ${repository}. Connect ${service} again in Settings › Code hosts, then try again.`
+  // The account itself may not write there, as the host said when it was asked: a role, which no token of it changes.
+  if (cause === 'role')
+    return `${service} won’t take a push to ${repository} from ${account}: the account may only read there. Ask its owners for write access, or connect ${service} as an account that can push, then try again.`
+  const owner = repository.split('/')[0] ?? repository
+  const fix =
+    kind === 'app'
+      ? `Give Althar’s app access to ${repository} on ${owner}`
+      : product === 'github'
+        ? `Give the token write access to ${repository} (a fine-grained token’s Contents: Read and write, made for ${owner}), or connect ${service} with one that can push there`
+        : `Give the token write access to ${repository}, or connect ${service} with one that can push there`
+  // The host said it is about writing: the sign-in reads there, and may not push.
+  if (cause === 'token' || /write access|permission to \S+ denied|not allowed to push/i.test(said))
+    return `${service} refused ${whose} for ${repository}: it can read the repository but not push to it. ${fix}, then try again.`
+  // Only a refusal, with no word why: said as that, with the host's own line where it gave another.
+  const words = said === '' ? '' : ` It said: ${sentence(said)}`
+  return `${service} refused a push to ${repository} with ${whose}.${words} ${fix}, then try again.`
+}
+
 const hostFailed = (error: unknown): string | undefined =>
   tagOf(error) === 'ConnectorFailed'
     ? hostSaid(productOf(text(error, 'product')), text(error, 'reason'), text(error, 'message'))
@@ -727,6 +812,7 @@ const taskRefused = {
   folder_in_use: 'Something is running in the task’s folder. Stop it, then remove the folder.',
   folder_in_way: 'Something else is where the task’s folder goes. Move it away, then try again.',
   no_lead: 'The task has no lead to change.',
+  pull_open: 'Its pull request is open, so it waits there: merge or close it first.',
 } as const satisfies Record<TaskRefused['why'], string>
 
 /** Why an issue draft can't change, by where it stands. */

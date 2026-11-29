@@ -209,6 +209,8 @@ export interface Host {
   readonly welcomeUsage?: (...milestone: WelcomeMilestone) => void
   /** The system Althar runs on: darwin, win32, linux; off a Mac the window's chrome is the app's own. */
   readonly platform: string
+  /** This app's version: on another computer's home, its runtime says the home's own, not this. */
+  readonly appVersion?: string
   /** DO_NOT_TRACK is set where Althar started: usage data is off, whatever its switch says. */
   readonly doNotTrack?: boolean
   /** The desktop the window sits on, and what it says of the window's own buttons and accent (`main/desktop`); absent where main said nothing, as on an edge page. */
@@ -259,6 +261,8 @@ export interface Host {
   readonly preferences: () => Promise<AppPreferences>
   /** Changes one, kept and acted on at once; all of them as they now stand. */
   readonly setPreference: <K extends PreferenceKey>(key: K, value: AppPreferences[K]) => Promise<AppPreferences>
+  /** Homes are still experimental: true for the one dialog in the profile, in any window, that says it first (main's claimOnce). */
+  readonly claimHomesExperimental?: () => Promise<boolean>
   /** An editor's icon as a picture's address, by its id (`ListEditors`); null where it can't be drawn. */
   readonly editorPicture: (id: string) => Promise<string | null>
   /** The Mac's alert sounds a notification can play, by name; none off a Mac. */

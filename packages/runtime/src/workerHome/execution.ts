@@ -2,17 +2,22 @@ import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
-import { acceptWorkerPatch, prepareWorkerWorkspace, verifyWorkerIndex } from '../workerWorkspace'
+import { acceptWorkerPatch, prepareWorkerWorkspace, sendSizeWords, verifyWorkerIndex, type WorkerSendLimits } from '../workerWorkspace'
 import type { CapturedWorkerCheckout, WorkerAdmin, WorkerExecution, WorkerExecutionPlatform, WorkerSetupOutcome } from '../workerExecution'
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import {
+  isWorkerBusy,
   MAX_WORKER_BUNDLE_BYTES,
+  MAX_WORKER_SET_BYTES,
   type AgentWorkerPool,
   type WorkerAgentProcess,
   type WorkerManagedProcess,
+  WORKER_UPDATE_UNSUPPORTED,
 } from '@althar/worker-protocol/agent-runs'
 import { Effect, Scope, Semaphore } from 'effect'
 
+import type { GitFailed } from '../errors'
+import { WorkerTaken } from '../workerWait'
 import { WorkerHomeError } from './errors'
 import type { WorkerEnrollment } from './network'
 import type { EnrolledWorker } from './store'
@@ -21,6 +26,9 @@ const unavailable = (error: unknown): string => {
   if (error instanceof Error) return error.message
   return typeof error === 'string' ? error : 'The worker connection was lost.'
 }
+
+/** A send that couldn't be made, in the words it gives where it gives any (what is too large, and what to do), not git's. */
+const saidPlainly = (error: GitFailed): Error | GitFailed => (error.reason === undefined ? error : new Error(error.reason))
 
 const setupOutcome = (report: { exitCode: number; timedOut: boolean; outputTail: Uint8Array }): WorkerSetupOutcome => ({
   code: report.exitCode,
@@ -64,12 +72,27 @@ export const workerExecution = (
       readonly writes: Semaphore.Semaphore
       readonly toolPort: number
       readonly homeToolPort: number
+      /** What a helper's copy sent to the worker may leave out: what its copy of the history held, and what this run sent it. */
+      readonly limits: WorkerSendLimits
     }
   >()
-  const preparing = new Set<string>()
+  /** What a send to a worker for a project may leave out and how large it may be, as the worker said it on its stream. */
+  const limitsOf = (workerId: string, projectId: string): WorkerSendLimits => {
+    const history = active()?.history(workerId, projectId)
+    if (history === undefined) return { maxBytes: MAX_WORKER_BUNDLE_BYTES }
+    return { maxBytes: history.maxBytes, keeps: history.keeps, known: history.commits }
+  }
+  /** The workers being readied for a task, each by the workspace it is readied for: it holds the worker as a run does. */
+  const preparing = new Map<string, string>()
+  /** The workers held for a start that hasn't opened there yet, each by its workspace (`reserve`): used once, by its open. */
+  const reserved = new Map<string, string>()
+  /** Being readied for a task, or held for one about to be. */
+  const readying = (workerId: string) => preparing.get(workerId) ?? reserved.get(workerId)
+  /** The agent each worker runs for a lead of this home now: a run a worker holds with none here is no lead's any more. */
+  const live = new Map<string, WorkerAgentProcess>()
   /** A worker at work, or being readied for a task: taking it out would cut its task off, so it waits. */
   const working = (workerId: string) =>
-    preparing.has(workerId) || (active()?.connected() ?? []).some((one) => one.workerId === workerId && one.busy)
+    readying(workerId) !== undefined || (active()?.connected() ?? []).some((one) => one.workerId === workerId && one.busy)
   const named = () => new Map((ledger?.()?.workers() ?? []).flatMap(({ workerId, name }) => (name === undefined ? [] : [[workerId, name]])))
   /** The home's managed enrollment, its worker port opened first where it isn't yet. */
   const managed = Effect.gen(function* () {
@@ -90,13 +113,28 @@ export const workerExecution = (
         }
   return {
     ...(admin === undefined ? {} : { admin }),
+    reserve: (workerId, workspaceId) => {
+      if (working(workerId)) return
+      reserved.set(workerId, workspaceId)
+      return () => {
+        if (reserved.get(workerId) !== workspaceId) return
+        reserved.delete(workerId)
+        // Held no longer, and not run after all: an update asked meanwhile goes now.
+        if (readying(workerId) === undefined) active()?.retryUpdate(workerId)
+      }
+    },
+    settle: (workerId) => {
+      // Being readied, or run by a lead here, it is in use; else what it holds is no lead's.
+      if (readying(workerId) !== undefined || live.has(workerId)) return false
+      return active()?.stopRun(workerId) ?? false
+    },
     adds: () => {
       const listening = ledger?.()
       return admin !== undefined && (listening === undefined || listening.managed !== undefined)
     },
     list: (projectId) => {
       const names = named()
-      return (active()?.list(projectId) ?? []).map(({ workerId, busy, capabilities, capacity }) => {
+      return (active()?.list(projectId) ?? []).map(({ workerId, busy, capabilities, capacity, signedIn, readiness }) => {
         const multiRepoProviders = capabilities.filter((one) => one.workspaceSets === true).map(({ providerId }) => providerId)
         const name = names.get(workerId)
         return {
@@ -104,8 +142,10 @@ export const workerExecution = (
           ...(name === undefined ? {} : { name }),
           providers: capabilities.map(({ providerId }) => providerId),
           ...(multiRepoProviders.length === 0 ? {} : { multiRepoProviders }),
-          busy: busy || preparing.has(workerId),
+          busy: busy || readying(workerId) !== undefined,
           ...(capacity === undefined ? {} : { capacity }),
+          ...(signedIn === undefined ? {} : { signedIn: [...signedIn] }),
+          ...(readiness === undefined ? {} : { readiness }),
         }
       })
     },
@@ -116,9 +156,14 @@ export const workerExecution = (
       return listing.workers().map(({ workerId, projectIds, name, ssh }) => {
         const worker = live.get(workerId)
         // The workspace its run holds, connected or not: one that dropped mid-run still holds it until it says it stopped.
-        const workspaceId = listing.outstanding?.(workerId)?.workspaceId
+        const workspaceId = listing.outstanding?.(workerId)?.workspaceId ?? readying(workerId)
         const holding = workspaceId === undefined ? {} : { workspaceId }
-        const known = { ...(name === undefined ? {} : { name }), ...(ssh === undefined ? {} : { ssh }) }
+        const update = active()?.updateOf(workerId)
+        const known = {
+          ...(name === undefined ? {} : { name }),
+          ...(ssh === undefined ? {} : { ssh }),
+          ...(update === undefined ? {} : { update }),
+        }
         if (worker === undefined)
           return { workerId, ...known, connected: false, busy: workspaceId !== undefined, providers: [], projectIds, ...holding }
         return {
@@ -126,9 +171,11 @@ export const workerExecution = (
           ...known,
           ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
           ...(worker.release === undefined ? {} : { release: worker.release }),
+          ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+          ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
           ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
           connected: true,
-          busy: worker.busy || preparing.has(workerId) || workspaceId !== undefined,
+          busy: worker.busy || workspaceId !== undefined,
           ...(worker.capacity === undefined ? {} : { capacity: worker.capacity }),
           providers: [...new Set(worker.capabilities.map(({ providerId }) => providerId))],
           projectIds,
@@ -149,6 +196,25 @@ export const workerExecution = (
           listing.revoke(workerId)
         },
         catch: (error) => (error instanceof Error ? error.message : 'Could not remove the worker.'),
+      }),
+    update: (workerId) =>
+      Effect.try({
+        try: () => {
+          const pool = active()
+          const listing = ledger?.()
+          if (pool === undefined || listing === undefined) throw new Error('This home takes no workers.')
+          if (!listing.workers().some((one) => one.workerId === workerId)) throw new Error('This home has no such worker.')
+          // Not while the home readies it for a task: told once that's let go, or after the run, between runs.
+          if (!pool.update(workerId, undefined, (id) => readying(id) !== undefined)) throw new Error(WORKER_UPDATE_UNSUPPORTED)
+        },
+        catch: (error) => (error instanceof Error ? error.message : 'Could not ask the worker to update.'),
+      }),
+    cancelUpdate: (workerId) =>
+      Effect.try({
+        try: () => {
+          if (active()?.cancelUpdate(workerId) !== true) throw new Error('Its update has started already, or wasn’t asked for.')
+        },
+        catch: (error) => (error instanceof Error ? error.message : 'Could not take the update back.'),
       }),
     startCommand: (input) =>
       Effect.gen(function* () {
@@ -224,8 +290,8 @@ export const workerExecution = (
             const checkout =
               input.copy === undefined
                 ? undefined
-                : yield* prepareWorkerWorkspace(input.copy, MAX_WORKER_BUNDLE_BYTES).pipe(
-                    Effect.mapError((error) => failed(unavailable(error))),
+                : yield* prepareWorkerWorkspace(input.copy, workspace.limits).pipe(
+                    Effect.mapError((error) => failed(unavailable(saidPlainly(error)))),
                   )
             const child = yield* Effect.tryPromise({
               try: () =>
@@ -283,7 +349,7 @@ export const workerExecution = (
                     try: () => workspace.agent.readPatch(previous.tree, previous.head, commandId),
                     catch: unavailable,
                   })
-                  yield* acceptWorkerPatch(copy, previous, changed, owns)
+                  yield* acceptWorkerPatch(copy, previous, changed, owns).pipe(Effect.ensuring(Effect.sync(() => changed.release?.())))
                   baseline = { head: changed.head, tree: changed.tree }
                 }).pipe(
                   Effect.mapError(
@@ -316,27 +382,60 @@ export const workerExecution = (
       Effect.gen(function* () {
         const { workerId, projectId, workspaceId, providerId, worktree, toolPort, setup, repositories, skills } = input
         const failed = (error: unknown) =>
-          error instanceof AgentStartFailed ? error : new AgentStartFailed({ command: providerId, reason: unavailable(error) })
+          error instanceof AgentStartFailed || error instanceof WorkerTaken
+            ? error
+            : isWorkerBusy(error)
+              ? new WorkerTaken({ workerId, reason: unavailable(error) })
+              : new AgentStartFailed({ command: providerId, reason: unavailable(error) })
         const pool = active()
         if (pool === undefined) return yield* failed(new Error('The home’s worker listener is unavailable.'))
         const made = Effect.scoped(
           Effect.gen(function* () {
+            // Reserved for this workspace by its start (`reserve`), this open uses the reservation; else it takes the worker here.
             yield* Effect.acquireRelease(
               Effect.suspend(() => {
-                if (preparing.has(workerId)) return Effect.fail(new Error('This worker is preparing another task.'))
-                preparing.add(workerId)
+                if (preparing.has(workerId) || (reserved.has(workerId) && reserved.get(workerId) !== workspaceId))
+                  return Effect.fail(new WorkerTaken({ workerId, reason: 'This worker is preparing another task.' }))
+                reserved.delete(workerId)
+                preparing.set(workerId, workspaceId)
                 return Effect.void
               }),
-              () => Effect.sync(() => void preparing.delete(workerId)),
+              () =>
+                Effect.sync(() => {
+                  preparing.delete(workerId)
+                  // Readied, or let go: an update asked meanwhile goes where nothing runs there now.
+                  if (readying(workerId) === undefined) active()?.retryUpdate(workerId)
+                }),
             )
+            const limits = limitsOf(workerId, projectId)
             const entries = yield* Effect.forEach(
               repositories ?? [{ workspaceId, directory: '', worktree }],
               (entry) =>
-                Effect.map(prepareWorkerWorkspace(entry.worktree, MAX_WORKER_BUNDLE_BYTES), (checkout) => ({ ...entry, checkout })),
+                prepareWorkerWorkspace(entry.worktree, limits).pipe(
+                  Effect.map((checkout) => ({ ...entry, checkout })),
+                  Effect.mapError(saidPlainly),
+                ),
               { concurrency: 2 },
             )
             const [primary] = entries
             if (primary === undefined) return yield* failed('There are no task repositories to send to this worker.')
+            const bytes = entries.reduce((sum, entry) => sum + entry.checkout.size, 0)
+            // A worker on an older release takes a repository set's sends together only up to its own limit.
+            if (limits.keeps !== true && repositories !== undefined && bytes > MAX_WORKER_SET_BYTES)
+              return yield* failed(
+                new Error(
+                  `The task’s repositories come to ${sendSizeWords(bytes)} together; the worker takes at most ${sendSizeWords(MAX_WORKER_SET_BYTES)} at once. Update the worker: it then keeps each project’s history, and later sends carry only what’s new. Or run this task on the home.`,
+                ),
+              )
+            // What the home knows it needs there: the send staged, then taken into the worker's copy of the history, or, on an
+            // older worker, into its checkout. The checkout a copy makes the worker checks itself, as it knows its copy's size.
+            const free = pool.list(projectId).find((one) => one.workerId === workerId)?.capacity?.freeDiskMib
+            if (free !== undefined && bytes * 2 > free * 1024 ** 2)
+              return yield* failed(
+                new Error(
+                  `The worker has ${sendSizeWords(free * 1024 ** 2)} free; this task’s send of ${sendSizeWords(bytes)} needs about ${sendSizeWords(bytes * 2)} there. Free space on the worker, or run this task on the home.`,
+                ),
+              )
             const agent = yield* Effect.tryPromise({
               try: (signal) =>
                 pool.start(
@@ -344,6 +443,8 @@ export const workerExecution = (
                   { projectId, workspaceId, providerId },
                   {
                     signal,
+                    // Decided by the slot that receives it, as its own check found it there now.
+                    requireReady: true,
                     ...(repositories === undefined ? { checkout: primary.checkout } : { repositories: entries }),
                     toolPort,
                     ...(setup === undefined ? {} : { setup }),
@@ -354,11 +455,14 @@ export const workerExecution = (
             })
             return {
               agent,
+              limits,
+              sent: { bytes, thin: entries.every((entry) => entry.checkout.thin), keeps: limits.keeps === true },
               entries: entries.map(({ worktree, workspaceId, directory, checkout }) => ({
                 worktree,
                 workspaceId: repositories === undefined ? undefined : workspaceId,
                 directory,
                 base: { head: checkout.head, tree: checkout.tree },
+                sent: [checkout.basis, checkout.head],
               })),
             }
           }),
@@ -370,13 +474,20 @@ export const workerExecution = (
               () => undefined,
             ),
           )
-        const { agent, entries } = yield* Effect.acquireRelease(made, ({ agent }) => stop(agent))
+        const { agent, entries, limits, sent } = yield* Effect.acquireRelease(made, ({ agent }) => stop(agent))
         if (agent.toolPort === undefined) return yield* failed(new Error('The worker did not open the Althar tools connection.'))
         const scope = yield* Effect.scope
         yield* Scope.addFinalizer(
           scope,
           Effect.sync(() => {
             for (const entry of entries) if (workspaces.get(entry.worktree)?.agent === agent) workspaces.delete(entry.worktree)
+          }),
+        )
+        live.set(workerId, agent)
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => {
+            if (live.get(workerId) === agent) live.delete(workerId)
           }),
         )
         const writes = yield* Semaphore.make(1)
@@ -389,12 +500,15 @@ export const workerExecution = (
                   try: () => agent.readPatch(entry.base.tree, entry.base.head, entry.workspaceId, captureIndex),
                   catch: unavailable,
                 })
-                if (captureIndex) {
-                  if (changed.index === undefined) return yield* Effect.fail('The worker did not return its staged files.')
-                  const index = yield* verifyWorkerIndex(entry.worktree, entry.base.tree, changed.index)
-                  captured.set(entry.worktree, { head: changed.head, tree: changed.tree, index })
-                }
-                yield* acceptWorkerPatch(entry.worktree, entry.base, changed, agent.ownsRun)
+                // What came back is in files of its own until it is taken in, or refused.
+                yield* Effect.gen(function* () {
+                  if (captureIndex) {
+                    if (changed.index === undefined) return yield* Effect.fail('The worker did not return its staged files.')
+                    const index = yield* verifyWorkerIndex(entry.worktree, entry.base.tree, changed.index)
+                    captured.set(entry.worktree, { head: changed.head, tree: changed.tree, index })
+                  }
+                  yield* acceptWorkerPatch(entry.worktree, entry.base, changed, agent.ownsRun)
+                }).pipe(Effect.ensuring(Effect.sync(() => changed.release?.())))
                 entry.base = { head: changed.head, tree: changed.tree }
                 if (!agent.ownsRun()) return yield* Effect.fail('The worker no longer owns this run.')
               }
@@ -419,6 +533,9 @@ export const workerExecution = (
             writes,
             toolPort: agent.toolPort,
             homeToolPort: toolPort,
+            // The worker added what it was sent to its copy of the history: a helper's copy needn't carry it again.
+            limits:
+              limits.keeps === true ? { ...limits, known: [...(limits.known ?? []), ...entries.flatMap(({ sent }) => sent)] } : limits,
           })
         return {
           transport: {
@@ -448,6 +565,7 @@ export const workerExecution = (
                   repositorySetup: Object.fromEntries(agent.setup.repositories.map((report) => [report.workspaceId, setupOutcome(report)])),
                 }),
           checkpoint,
+          sent,
         }
       }),
   }

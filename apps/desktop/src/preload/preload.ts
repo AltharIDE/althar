@@ -3,6 +3,7 @@ import {
   isHomeSetup,
   isHomesOverview,
   NO_SETUP_ARG,
+  appVersionFromArgs,
   isHomeState,
   type HomeProject,
   type HomeSetup,
@@ -208,6 +209,7 @@ contextBridge.exposeInMainWorld('althar', {
       }
     },
     agents: (ssh: string) => ipcRenderer.invoke('althar:workers-agents', ssh),
+    check: (ssh: string) => ipcRenderer.invoke('althar:workers-check', ssh),
     signIn: (ssh: string, agent: string, way: 'browser' | 'device') => ipcRenderer.invoke('althar:workers-sign-in', ssh, agent, way),
     signInAct: (action: unknown) => ipcRenderer.invoke('althar:workers-sign-in-act', action),
     onSignIn: (listener: (event: WorkerSignInEvent) => void) => {
@@ -291,6 +293,8 @@ contextBridge.exposeInMainWorld('althar', {
   },
   // Which system it is, for the words the window uses (this Mac, this PC, this computer) and for its own chrome: on macOS the system draws the lights.
   platform: process.platform,
+  // This app's version, as main handed it: what the window says of Althar itself, whichever home it's on.
+  appVersion: appVersionFromArgs(process.argv),
   startup: (stage: string, duration?: number): void => ipcRenderer.send('althar:startup', stage, duration),
   welcomeUsage: (...milestone: WelcomeMilestone): void => ipcRenderer.send('althar:welcome-usage', ...milestone),
   onStartupStage: (listener: (stage: StartupStage) => void): (() => void) => {
@@ -335,6 +339,8 @@ contextBridge.exposeInMainWorld('althar', {
   setAppIcon: (icon: string): Promise<void> => ipcRenderer.invoke('althar:set-app-icon', icon),
   preferences: (): Promise<unknown> => ipcRenderer.invoke('althar:preferences'),
   setPreference: (key: string, value: unknown): Promise<unknown> => ipcRenderer.invoke('althar:set-preference', key, value),
+  // Homes are still experimental: true for the one dialog in the profile that says it first.
+  claimHomesExperimental: (): Promise<boolean> => ipcRenderer.invoke('althar:claim-homes-experimental'),
   sounds: (): Promise<ReadonlyArray<string>> => ipcRenderer.invoke('althar:sounds'),
   saveWorkerSnapshot: (request: { readonly projectId: string; readonly taskId: string }): Promise<void> =>
     ipcRenderer.invoke('althar:save-worker-snapshot', request),

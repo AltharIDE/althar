@@ -60,6 +60,7 @@ import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute }
 import { addItem } from './threads'
 import { ToolRefused } from './ToolServer'
 import { summarize, words } from './words'
+import { findBasesAgain } from './baseAgain'
 
 interface RunShippingDependencies {
   readonly admit: (
@@ -796,6 +797,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (((last.state === 'running' || last.state === 'suspended') && !replacing) || busyNow || (yield* atWork(taskId)))
           return yield* new ShipRefused({ taskId, why: 'working' })
         if (yield* unbranched(taskId)) return yield* new ShipRefused({ taskId, why: 'nothing' })
+        // A base a history rewrite pruned is found again first: what waits, its review and its push are all read from it.
+        yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
         const held = yield* changes.holds(taskId)
         const unpushed = (yield* changes.aheadOfOpen(taskId)).length > 0
         const after = yield* changes.unshipped(taskId)
@@ -818,7 +821,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           !(yield* changes.keptOpen(taskId)) &&
           (yield* changes.onlyBaseWaits(taskId))
         ) {
-          yield* changes.sendBaseOnly(taskId)
+          yield* changes.sendBaseOnly(taskId, options.wanted)
           if (route !== undefined && route.far !== 'push')
             for (const one of yield* changes.ofTask(taskId)) {
               if (one.state !== 'open') continue
@@ -888,6 +891,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           Effect.gen(function* () {
             const at = yield* timestamp
             const executionId = yield* newId(Ids.workflowExecution)
+            // A Ship kept for after its lead's turn, let go meanwhile (the person's Stop): admitted in this write or not at all.
+            if (options.wanted !== undefined && !(yield* options.wanted)) return yield* new ShipRefused({ taskId, why: 'working' })
             if (replacing) {
               // Recheck after reading git and pinning the boundary. Retiring the predecessor and admitting this Ship are
               // one durable write: restart can resume neither an old implementation nor a half-admitted replacement.

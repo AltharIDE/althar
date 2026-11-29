@@ -12,6 +12,7 @@ import { useModelNames } from '../src/renderer/shared/modelNames'
 import {
   catalogOf,
   defaultEffortOf,
+  startEffortOf,
   choiceOf,
   defaultPins,
   effortId,
@@ -297,6 +298,19 @@ describe('the models every agent offers', () => {
     expect(modelName(bothRoutes, 'opencode', 'opencode-go/deepseek-v4.1-flash')).toBe('DeepSeek Go')
   })
 
+  it('pass over a default effort the model no longer offers, as the runtime does when it starts', () => {
+    const gone = catalogOf(
+      models.map((offered) => (offered.agentId === 'codex' ? { ...offered, defaults: [{ model: 'gpt-5.2', effort: 'max' }] } : offered)),
+      signedIn,
+    )
+    expect(
+      defaultEffortOf(
+        gone,
+        gone.models.find((model) => model.id === 'codex:gpt-5.2')!,
+      ),
+    ).toBe('Medium')
+  })
+
   it('carry the person’s default effort for each model, or else the one it starts at', () => {
     const kept = catalogOf(
       models.map((offered) =>
@@ -321,6 +335,8 @@ describe('the models every agent offers', () => {
     )
     const on = (id: string) => seen.models.find((model) => model.id === id)!
     expect([defaultEffortOf(seen, on('codex:gpt-5.2-codex')), defaultEffortOf(seen, on('codex:gpt-5.2'))]).toEqual(['High', null])
+    // That is no start effort: it may be what its latest session was asked, and a new one isn't started on it.
+    expect(startEffortOf(seen, on('codex:gpt-5.2-codex'))).toBeNull()
   })
 })
 
@@ -578,5 +594,114 @@ describe('naming a model on a screen', () => {
     await waitFor(() => expect(client.getModels).toHaveBeenCalled())
     await waitFor(() => expect(shown?.textContent).toBe('DeepSeek V4.1 Flash|via OpenCode Go'))
     expect(withAccount?.textContent).toBe('DeepSeek V4.1 Flash|via OpenCode Go · work')
+  })
+})
+
+describe('a worker’s models (ADR-103)', () => {
+  it('offers only its agents, signed in there, and of each the models it offers there', async () => {
+    const { onWorker } = await import('../src/renderer/shared/models')
+    const known = [
+      {
+        agentId: 'claude-code',
+        models: [
+          { id: 'opus', name: 'Opus', description: null, efforts: [], effort: null },
+          { id: 'sonnet', name: 'Sonnet', description: null, efforts: [{ id: 'high', name: 'High' }], effort: null },
+        ],
+        model: 'opus',
+        effort: null,
+        defaults: [],
+        blocked: [],
+        probing: false,
+        images: true,
+      },
+      {
+        agentId: 'codex',
+        models: [{ id: 'gpt', name: 'GPT', description: null, efforts: [], effort: null }],
+        model: 'gpt',
+        effort: null,
+        defaults: [],
+        blocked: [],
+        probing: false,
+        images: true,
+      },
+    ]
+    const agents = [
+      { id: 'claude-code', name: 'Claude Code' },
+      { id: 'codex', name: 'Codex' },
+    ] as never
+    const there = onWorker(known, agents, {
+      providers: ['claude-code', 'codex'],
+      signedIn: ['claude-code'],
+      readiness: {
+        sandbox: { starts: true },
+        tools: [],
+        models: [
+          {
+            providerId: 'claude-code',
+            models: [
+              { id: 'sonnet', name: 'Sonnet' },
+              { id: 'haiku', name: 'Haiku' },
+            ],
+          },
+        ],
+      },
+    })
+    expect(there.agents.map((agent) => agent.id)).toEqual(['claude-code'])
+    expect(there.known[0]?.models.map((model) => model.id)).toEqual(['sonnet', 'haiku'])
+    // What the home knows of a model it has too stays with it.
+    expect(there.known[0]?.models[0]?.efforts).toEqual([{ id: 'high', name: 'High' }])
+  })
+
+  it('offers what the worker said of an agent the home hasn’t read yet, and only an agent’s default where the worker hasn’t said', async () => {
+    const { onWorker } = await import('../src/renderer/shared/models')
+    const agents = [
+      { id: 'claude-code', name: 'Claude Code' },
+      { id: 'codex', name: 'Codex' },
+    ] as never
+    const home = [
+      {
+        agentId: 'claude-code',
+        models: [{ id: 'opus', name: 'Opus', description: null, efforts: [], effort: null }],
+        model: 'opus',
+        effort: null,
+        defaults: [],
+        blocked: [],
+        probing: false,
+        images: true,
+      },
+    ]
+    const there = onWorker(home, agents, {
+      providers: ['claude-code', 'codex'],
+      readiness: {
+        sandbox: { starts: true },
+        tools: [],
+        models: [{ providerId: 'codex', models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }] }],
+      },
+    })
+    // Codex, which the home hasn't read: the worker's own list.
+    expect(there.known.find((one) => one.agentId === 'codex')).toMatchObject({
+      models: [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }],
+      model: 'gpt-6.2-sol',
+    })
+    // Claude Code, which the worker said nothing of: its own default only, never the home's Opus.
+    expect(there.known.find((one) => one.agentId === 'claude-code')).toMatchObject({ models: [], model: null })
+    // Where the worker offers the model the home is on, it stays on it, at its effort.
+    const same = onWorker([{ ...home[0]!, effort: 'high' }], agents, {
+      providers: ['claude-code'],
+      readiness: {
+        sandbox: { starts: true },
+        tools: [],
+        models: [
+          {
+            providerId: 'claude-code',
+            models: [
+              { id: 'sonnet', name: 'Sonnet' },
+              { id: 'opus', name: 'Opus' },
+            ],
+          },
+        ],
+      },
+    })
+    expect(same.known[0]).toMatchObject({ model: 'opus', effort: 'high' })
   })
 })

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { homeController, type HomeUsageEvent } from '../src/main/homes/controller'
 import { homeGlances, reportedProjects } from '../src/main/homes/glances'
 import { homeName, homeStore, homeTarget } from '../src/main/homes/store'
-import { homePartition, remoteExternalUrl } from '../src/main/homes/policy'
+import { homePartition, homeWindowAllows, remoteExternalUrl } from '../src/main/homes/policy'
 import type { RemoteHome, WindowHome } from '../src/homes'
 
 const homeId = `home_${'1'.repeat(32)}`
@@ -255,9 +255,34 @@ describe('managing saved homes', () => {
       [{ ...project('x'), id: '../x' }],
       [{ ...project('x'), working: -1 }],
       Array.from({ length: 201 }, (_, i) => project(`p${i}`)),
+      // Where its code is: a page on a host, never an address with a sign-in in it, or anything but https.
+      [
+        {
+          ...project('x'),
+          remotes: [{ url: 'https://token@github.com/acme/site', product: 'github', host: 'github.com', path: 'acme/site' }],
+        },
+      ],
+      [{ ...project('x'), remotes: [{ url: 'git@github.com:acme/site.git', product: 'github', host: 'github.com', path: 'acme/site' }] }],
+      [{ ...project('x'), remotes: [{ url: 'https://github.com/acme/site', product: 'github', host: 'github.com', path: '../etc' }] }],
+      [{ ...project('x'), remotes: [{ url: 'https://github.com/acme/site', product: 'github', host: 'a b', path: 'acme/site' }] }],
+      [
+        {
+          ...project('x'),
+          remotes: Array.from({ length: 9 }, () => ({
+            url: 'https://github.com/acme/site',
+            product: null,
+            host: 'github.com',
+            path: 'acme/site',
+          })),
+        },
+      ],
     ])
       expect(() => at.controller.report(1, bad)).toThrow()
     expect(reportedProjects([project('a'), project('a')])).toHaveLength(1)
+    const told = [
+      { ...project('a'), remotes: [{ url: 'https://github.com/acme/site', product: 'github', host: 'github.com', path: 'acme/site' }] },
+    ]
+    expect(reportedProjects(told)).toEqual(told)
   })
   it('keeps names and inks across launches, prunes forgotten homes, and ignores a cache it can’t read', async () => {
     const at = fixture()
@@ -469,6 +494,12 @@ describe('home confirmations', () => {
       { name: 'home_connection', properties: { transport: 'https', outcome: 'connected' } },
     ])
   })
+})
+
+it('lets a home’s window write the clipboard, as its terminal copies, and ask for nothing else', () => {
+  expect(homeWindowAllows('clipboard-sanitized-write')).toBe(true)
+  for (const permission of ['clipboard-read', 'media', 'notifications', 'geolocation', 'openExternal'])
+    expect(homeWindowAllows(permission), permission).toBe(false)
 })
 
 it('isolates storage and refuses desktop-local addresses in links from a remote home', () => {

@@ -1,19 +1,21 @@
+import type { PlaceTo, TaskPlaced } from './taskPlaces'
 import { readGoal } from './threadGoals'
 import { createHash } from 'node:crypto'
 import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, ShipRoute } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId, taskLifecycle, transition } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
-import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Schema, Stream } from 'effect'
+import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema, Stream } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { Busy, type Order } from './Busy'
 import { touchCard } from './cards'
 import { Changes, type Published } from './Changes'
+import { Accounts } from './Accounts'
 import { Agents, RuntimeConfig } from './Config'
 import { NotConnected } from './Connections'
 import { Connectivity } from './Connectivity'
 import { envelope } from './envelope'
-import { NoChangeToOpen, NotFound } from './errors'
+import { NoChangeToOpen, NotFound, PushRefused, ShipRefused } from './errors'
 import { evidenceForReview } from './evidence'
 import { externalWaitOf } from './externalWaits'
 import { keptGoing } from './Failures'
@@ -26,6 +28,8 @@ import { LeftBehind } from './LeftBehind'
 import { Limits, noReportWords } from './Limits'
 import { Live, type LiveEvent } from './Live'
 import { type MoveConsent, type Moved, dropMove } from './local'
+import { lastDone } from './lastDone'
+import { carryOnLost } from './lostLead'
 import { type AfterMergeChoice, MergeReviews } from './MergeReviews'
 import { NO_REPORT } from './missedReports'
 import { AutoModels } from './modelMoves'
@@ -41,10 +45,14 @@ import { makeRunPlanChanges } from './runPlanChanges'
 import {
   AFTER_TURN_WAIT,
   BLANKS,
+  KEPT_SHIP_FIRST,
+  KEPT_SHIP_MOST,
+  KEPT_SHIP_WAIT,
   BLANK_PAUSE,
   CONTINUES,
   CONTINUING,
   Finding,
+  Hold,
   type Lead,
   type Place,
   PlanParameters,
@@ -77,6 +85,7 @@ import { makeRunShipping } from './runShipping'
 import { makeRunTools } from './runTools'
 import { Sessions } from './Sessions'
 import { type GiveUp, watchStalls } from './Stalls'
+import { codexHomeOf, diagnose } from './startCause'
 import { type StandIn, standInOf } from './standIn'
 import { addItem } from './threads'
 import { ToolRefused, ToolServer } from './ToolServer'
@@ -192,6 +201,11 @@ export class Runs extends Context.Service<
      * stops goes on behind. What the route leaves out stays as it was (ship_task's, which may say only one). ShipRefused
      * (`not_shipping`) where no Ship is under way.
      */
+    /**
+     * The person's Stop lets go of the Ships its lead asked for in its turn and that haven't started: none starts after this,
+     * and one admitted just before stops with the task. Whether there was one.
+     */
+    dropKept(taskId: string): Effect.Effect<boolean>
     routeShip(input: {
       readonly envelope: CommandEnvelope
       readonly taskId: string
@@ -321,6 +335,17 @@ export class Runs extends Context.Service<
     /** Calls off a move that waits: the task stays where it works. */
     dropMove(input: { readonly envelope: CommandEnvelope; readonly taskId: string }): Effect.Effect<void, unknown>
     /**
+     * Moves a running task between the home and its workers, or between workers (taskPlaces.ts): between its lead's turns,
+     * with its work, and its lead started afresh there, on the model picked for there where its own isn't offered.
+     */
+    place(input: {
+      readonly envelope: CommandEnvelope
+      readonly taskId: string
+      readonly to: PlaceTo
+      readonly lead?: { readonly model?: string; readonly effort?: string }
+      readonly fromLastTurn?: boolean
+    }): Effect.Effect<TaskPlaced, unknown>
+    /**
      * Points a running task at another branch to work toward (a task is a conversation plus parts, "Changing the branch a
      * task works toward"), or its default with null: between its lead's turns, the person's word waiting for one under way;
      * its lead's own, from its tool, at once. A conflict goes to its lead; a change pushed already opens its new pull
@@ -340,6 +365,8 @@ export class Runs extends Context.Service<
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
+      // The Codex home each account's sessions run with, where Codex's own log of them is (DEV-285).
+      const homeOf = codexHomeOf(yield* Accounts)
       const sessions = yield* Sessions
       const leftBehind = yield* LeftBehind
       const mergeReviews = yield* MergeReviews
@@ -981,12 +1008,18 @@ export class Runs extends Context.Service<
           if (published._tag === 'Failure') {
             const error = Cause.findErrorOption(published.cause)
             const notConnected = Option.isSome(error) && error.value instanceof NotConnected
+            // The host refused the connection's sign-in for the push: said by whose and where, and put right in Settings.
+            const refused =
+              Option.isSome(error) &&
+              error.value instanceof PushRefused &&
+              error.value.signIn !== undefined &&
+              (error.value.why === 'forbidden' || error.value.why === 'denied')
             return yield* stuck(
               run,
               { id: attemptId },
               {
                 step: 'publish',
-                why: notConnected ? 'not_connected' : 'failed_to_start',
+                why: notConnected ? 'not_connected' : refused ? 'push_refused' : 'failed_to_start',
                 detail: summarize(published.cause) || null,
                 agentId: null,
                 round: 0,
@@ -1014,15 +1047,45 @@ export class Runs extends Context.Service<
       /**
        * A step needs the person (docs/architecture/05): its attempt waits on
        * them, and a call in the task says why. A run has one such call open at
-       * a time.
+       * a time. True where this asked, or held the step on another task's
+       * call; false where the step was asked about, or moved on, already.
        */
-      const stuck = (run: RunRow, attempt: { readonly id: string } | null, asked: StuckInfo) =>
+      const stuckAsked = (run: RunRow, attempt: { readonly id: string } | null, asked: StuckInfo) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           // An agent that couldn't start because it is signed out, its sign-in ended or it isn't installed stops for that:
           // signing it in again, or installing it, is the way on, which the call offers.
           const startWhy = asked.why === 'failed_to_start' ? stuckWhyOf(asked.detail) : undefined
-          const told: StuckInfo = startWhy === undefined ? asked : { ...asked, why: startWhy }
+          const classed: StuckInfo = startWhy === undefined ? asked : { ...asked, why: startWhy }
+          // One that couldn't start, or whose service seemed to fail, for a reason on this computer stops for that (DEV-285).
+          const local =
+            (classed.why === 'failed_to_start' || classed.why === 'transient') && classed.agentId !== null && classed.step !== 'publish'
+              ? yield* diagnose({
+                  taskId: run.taskId,
+                  agentId: classed.agentId,
+                  deviceId: instance.deviceId,
+                  said: classed.detail ?? '',
+                  homeOf,
+                })
+              : undefined
+          const told: StuckInfo =
+            local === undefined
+              ? classed
+              : {
+                  ...classed,
+                  why: 'local_cause',
+                  detail: local.words,
+                  cause: { key: local.key, ...(local.path === undefined ? {} : { path: local.path }) },
+                }
+          // The same cause on another task of the project, whose card says it already: this one waits on it, said once.
+          if (told.why === 'local_cause' && told.cause !== undefined && attempt !== null && told.agentId !== null) {
+            const [other] = yield* sql<{ taskId: string; title: string }>`
+              SELECT q.task_id, k.title FROM attention_requests q JOIN tasks k ON k.id = q.task_id
+              WHERE q.project_id = ${run.projectId} AND q.kind = 'stuck' AND q.state = 'open' AND q.task_id <> ${run.taskId}
+                AND json_extract(q.payload, '$.cause.key') = ${told.cause.key}
+              ORDER BY q.created_at LIMIT 1`
+            if (other !== undefined) return yield* waitOnCause(run, attempt.id, told, other)
+          }
           // The model it was on, so handing the step on can leave out the one that failed.
           const on =
             told.agentId === null || told.step === 'publish' || told.model !== undefined
@@ -1042,6 +1105,9 @@ export class Runs extends Context.Service<
               const [now] = yield* sql<{ attempt: string | null }>`
                 SELECT (SELECT state FROM node_attempts WHERE id = ${attempt?.id ?? ''}) AS attempt`
               if (!(yield* going(run)) || now?.attempt === 'cancelled') return false
+              // A local cause is asked about only for a step still at work: the second look into one failure finds it
+              // held on another task's call, or asked about, already.
+              if (info.why === 'local_cause' && attempt !== null && now?.attempt !== 'running') return false
               if (attempt !== null) {
                 // One held for a limit, whose handover didn't go through, waits on the person instead.
                 const revision = yield* change('node_attempts', attempt.id, { state: 'waiting_attention', holdReason: null })
@@ -1080,6 +1146,80 @@ export class Runs extends Context.Service<
             }),
           )
           if (opened) yield* touchCard(run.taskId)
+          if (!opened) return false
+          // A local cause is said once for the project, in the coordinator's thread, where the person looks across tasks.
+          if (opened && info.why === 'local_cause' && info.agentId !== null) {
+            const [home] = yield* sql<{ id: string }>`
+              SELECT id FROM threads WHERE project_id = ${run.projectId} AND kind = 'coordinator' AND owner_actor_id = ${instance.personId}`
+            const [task] = yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${run.taskId}`
+            if (home !== undefined)
+              yield* addItem({ projectId: run.projectId, threadId: home.id }, 'notice', {
+                source: 'runtime',
+                severity: 'error',
+                title: `${(yield* limits.named(info.agentId, null)).agent} can't start: ${info.detail ?? ''}`,
+                description: `It stopped “${task?.title ?? 'a task'}” without retrying, and stops any other task here the same way. Its card offers the coordinator’s fix.`,
+              })
+          }
+          return true
+        })
+
+      const stuck = (run: RunRow, attempt: { readonly id: string } | null, asked: StuckInfo) =>
+        Effect.asVoid(stuckAsked(run, attempt, asked))
+
+      /**
+       * A step whose agent can't start for the local cause another task of the project already asks the person about
+       * (DEV-285): it waits on that one, held as for the connection, rather than asking again; its thread says it once.
+       * It goes on once the cause is gone, or the other task's call is answered (runRecovery's `holds`).
+       */
+      const waitOnCause = (run: RunRow, attemptId: string, told: StuckInfo, other: { readonly taskId: string; readonly title: string }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const agentId = told.agentId ?? ''
+          const agent = (yield* limits.named(agentId, null)).agent
+          const words = told.detail ?? ''
+          const until = new Date(Date.parse(yield* timestamp) + Duration.toMillis(connectivity.every)).toISOString()
+          const held = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              // Only a step still at work: both the agent's warning and its turn's end look into one failure, and the
+              // second to see it finds the step held already, or gone on.
+              const [now] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attemptId}`
+              if (now?.state !== 'running' || !(yield* going(run))) return false
+              const revision = yield* change('node_attempts', attemptId, {
+                state: 'held',
+                holdReason: 'agent_unavailable',
+                output: JSON.stringify({
+                  heldFor: agentId,
+                  until,
+                  model: told.model ?? null,
+                  offline: false,
+                  tries: 0,
+                  service: agent,
+                  failure: words,
+                  local: { words, key: told.cause?.key ?? '', ...(told.cause?.path === undefined ? {} : { path: told.cause.path }) },
+                } satisfies typeof Hold.Encoded),
+              })
+              yield* fact({
+                projectId: run.projectId,
+                aggregateType: 'node_attempt',
+                aggregateId: attemptId,
+                revision,
+                type: 'node_attempt.held',
+                payload: { reason: 'agent_unavailable', agentId, until, local: told.cause?.key },
+                actorId: instance.systemId,
+              })
+              return true
+            }),
+          )
+          if (!held) return false
+          yield* addItem({ projectId: run.projectId, threadId: run.threadId }, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: `${agent} can't start: ${words}`,
+            description: `The same stops “${other.title}”, whose card offers the fix. This task goes on once it’s gone.`,
+          })
+          yield* touchCard(run.taskId)
+          yield* Queue.offer(holdsChanged, undefined)
+          return true
         })
 
       /** The model and effort a step's agent last ran on, on the step's own thread. */
@@ -1572,6 +1712,7 @@ export class Runs extends Context.Service<
             from: yield* limits.named(agentId ?? next.agentId, model),
             to: yield* limits.named(next.agentId, next.model),
             ...(step === undefined ? {} : { step }),
+            did: detail,
           })
           const handing = yield* envelope('thread.send', { threadId: on.run.threadId, noReport: on.attemptId })
           const carried = yield* Effect.exit(
@@ -1768,6 +1909,17 @@ export class Runs extends Context.Service<
               : outOfUsage(on, turn.agentId, turn.accountId)
           }
           if (on === undefined) {
+            // Gone on its own in the middle of a turn after its plan, the lead is started again as a step's is, apart from the
+            // events, as its start may wait for its worker.
+            if (event._tag === 'SessionEnded' && event.state === 'lost') {
+              yield* Effect.forkIn(
+                carryOnLost(sessions, asking, event.threadId, event.sessionId).pipe(
+                  Effect.catchCause((cause) => Effect.logWarning('Could not start a lost lead again', cause)),
+                ),
+                scope,
+              )
+              return
+            }
             // After its plan, a turn that did nothing at all is told to carry on too, as a step's is (a task is a conversation plus parts).
             const toldAgain =
               event._tag === 'TurnEnded' && event.state === 'completed' && event.errorClass === undefined
@@ -1881,7 +2033,13 @@ export class Runs extends Context.Service<
           // An aside answered in its turn: no report is asked of it, nor any reminder to give one.
           if (event.state === 'completed' && event.errorClass === undefined && (yield* asideAnswered(on, event.turnId))) return
           // Reminded already, it ended again without its report: the step goes to another model, or needs the person.
-          if (output.reminded === true) return yield* noReport(on, event.turnId, output, info, event.errorClass ?? null)
+          if (output.reminded === true) {
+            // What it last did, said on the card and in the task's thread: its own thread, a review's, is out of sight (DEV-311).
+            const did = yield* lastDone(event.threadId, { attemptId: on.attemptId, turnId: event.turnId }, event).pipe(
+              Effect.orElseSucceed(() => null),
+            )
+            return yield* noReport(on, event.turnId, output, info, did ?? event.failure ?? null)
+          }
           yield* change('node_attempts', on.attemptId, { output: JSON.stringify({ ...output, reminded: true }) })
           yield* sessions
             .send({
@@ -2479,6 +2637,7 @@ export class Runs extends Context.Service<
         unavailable,
       } = makeRunCapacity({
         agentsHere,
+        homeOf,
         autoModels,
         get carryOn(): RunCapacityDependencies['carryOn'] {
           return carryOn
@@ -2495,10 +2654,10 @@ export class Runs extends Context.Service<
         sessions,
         stepOn,
         stepsOf,
-        stuck,
+        stuck: stuckAsked,
         usageLimitOfRun,
       })
-      const { answerCheckout, checkoutWakes, checkoutsEvery, lookAtCheckouts, moving, placeFirst, workToward, worksInOf } =
+      const { answerCheckout, checkoutWakes, checkoutsEvery, lookAtCheckouts, moving, place, placeFirst, workToward, worksInOf } =
         yield* makeRunCheckouts({ busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace })
 
       yield* Effect.forkScoped(
@@ -3037,33 +3196,174 @@ export class Runs extends Context.Service<
         unstuck,
       })
 
+      /**
+       * The Ships kept for after their lead's turn, by task, then by change ('' for all of it): asked again meanwhile, it is
+       * the same Ship, going by the route asked last (`asked` counts the asks), until it is under way (`claimed`): its run
+       * admitted, or what only brings its base in pushing. Let go (`dropped`) by the person's Stop until then.
+       */
+      interface KeptShip {
+        route: ShipRoute | undefined
+        asked: number
+        claimed: boolean
+        /** Said once the run it claimed is admitted: from then it is the Ship under way, and an ask after it is another. */
+        admitted: Deferred.Deferred<void, unknown> | undefined
+        readonly dropped: Deferred.Deferred<void>
+      }
+      const keptShips = new Map<string, Map<string, KeptShip>>()
+
+      /** Whether the person stopped the task: its latest run suspended, or its lead's latest turn interrupted, not failed. */
+      const stoppedNow = (taskId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [now] = yield* sql<{ run: string | null; turn: string | null; errorClass: string | null }>`
+            SELECT (SELECT state FROM runs WHERE task_id = ${taskId} ORDER BY created_at DESC, rowid DESC LIMIT 1) AS run,
+              d.state AS turn, d.error_class
+            FROM threads t LEFT JOIN turn_deliveries d ON d.id = (SELECT id FROM turn_deliveries WHERE thread_id = t.id
+              ORDER BY requested_at DESC, rowid DESC LIMIT 1)
+            WHERE t.task_id = ${taskId} AND t.kind = 'task'`
+          return now !== undefined && (now.run === 'suspended' || (now.turn === 'interrupted' && now.errorClass === null))
+        })
+
+      /**
+       * A Ship its own lead asked for in its turn: kept, and started once that turn is over and nothing else of the task is
+       * at work (its plan's run going on, a review reading, a turn sent after it), as the lead was told. Refused at once,
+       * so the lead never says it is on its way, only where it could never ship: a task not found, settled, with no run, or
+       * no change of the name asked for. What it then can't start is said on the task.
+       */
+      const keepShip = (input: Parameters<Runs['Service']['ship']>[0]) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [task] = yield* sql<{ state: string; archived: string | null; threadId: string | null; runs: number }>`
+            SELECT k.state, p.archived_at AS archived, t.id AS thread_id, (SELECT count(*) FROM runs r WHERE r.task_id = k.id) AS runs
+            FROM tasks k JOIN projects p ON p.id = k.project_id LEFT JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
+            WHERE k.id = ${input.taskId}`
+          if (task === undefined || task.archived !== null) return yield* new NotFound({ kind: 'task', id: input.taskId })
+          if ((task.state !== 'open' && task.state !== 'done') || task.runs === 0)
+            return yield* new ShipRefused({ taskId: input.taskId, why: 'nothing' })
+          // A change named is one of the task's here, as its Ship finds it (by name or branch); whether it has commits waiting
+          // is for the Ship, once the turn has made them.
+          let change = ''
+          if (input.change !== undefined) {
+            const asked = input.change.trim()
+            const [named] = yield* sql<{ name: string | null; branch: string }>`
+              SELECT name, branch FROM workspaces WHERE task_id = ${input.taskId} AND device_id = ${instance.deviceId}
+                AND access = 'write' AND reviewing IS NULL AND state = 'ready'
+                AND (lower(coalesce(name, '')) = lower(${asked}) OR branch = ${asked}) LIMIT 1`
+            if (named === undefined) return yield* new ToolRefused({ message: `The task has no change “${input.change}” here.` })
+            change = (named.name ?? named.branch).toLowerCase()
+          }
+          const ofTask = keptShips.get(input.taskId) ?? new Map()
+          keptShips.set(input.taskId, ofTask)
+          const already = ofTask.get(change)
+          // Asked again before it starts: the same Ship, as far and with the review the lead said last. Once under way, its
+          // route is the Ship's own, changed as one under way is.
+          const under =
+            already !== undefined && already.claimed && already.admitted !== undefined && Deferred.isDoneUnsafe(already.admitted)
+          if (already !== undefined && !under) {
+            if (already.claimed)
+              return yield* new ToolRefused({
+                message:
+                  'Its Ship is starting just now, as it was asked before. Ask again in a moment: ship_task with review or far then changes the route of the Ship under way.',
+              })
+            already.route = input.route
+            already.asked += 1
+            return
+          }
+          const entry: KeptShip = {
+            route: input.route,
+            asked: 0,
+            claimed: false,
+            admitted: undefined,
+            dropped: yield* Deferred.make<void>(),
+          }
+          ofTask.set(change, entry)
+          const unlessDropped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+            Effect.raceFirst(effect, Effect.andThen(Deferred.await(entry.dropped), Effect.interrupt))
+          const kept = Effect.gen(function* () {
+            if (task.threadId !== null) yield* unlessDropped(sessions.untilIdle(task.threadId, AFTER_TURN_WAIT))
+            const over = (yield* Clock.currentTimeMillis) + Duration.toMillis(KEPT_SHIP_WAIT)
+            for (let every = KEPT_SHIP_FIRST; ; every = Duration.min(Duration.times(every, 2), KEPT_SHIP_MOST)) {
+              if (yield* Deferred.isDone(entry.dropped)) return yield* Effect.interrupt
+              const { route, asked } = entry
+              const admitted = yield* Deferred.make<void, unknown>()
+              entry.admitted = admitted
+              // Claimed where its work is admitted, at once: not where it was let go, or asked again since this try read its
+              // route (it tries again, with the route asked last).
+              const wanted = Effect.sync(() => {
+                if (Deferred.isDoneUnsafe(entry.dropped) || entry.asked !== asked) return false
+                entry.claimed = true
+                return true
+              })
+              const sent = yield* Effect.exit(
+                ship(input.taskId, input.envelope.actorId, {
+                  onlyChange: input.change,
+                  ...(route === undefined ? {} : { route }),
+                  wanted,
+                  admitted,
+                }),
+              )
+              if (sent._tag === 'Success') return
+              if (yield* Deferred.isDone(entry.dropped)) return yield* Effect.interrupt
+              // Refused before anything went up (a write that admitted it rolled back with the refusal): not under way.
+              entry.claimed = false
+              const error = Cause.findErrorOption(sent.cause)
+              const working = Option.isSome(error) && error.value instanceof ShipRefused && error.value.why === 'working'
+              // Still at work after the turn: it waits for that too, rather than being dropped as the lead's turn ends. Not
+              // past the person's Stop, which a request made before it keeps intact.
+              if (!working || (yield* stoppedNow(input.taskId)) || (yield* Clock.currentTimeMillis) >= over)
+                return yield* Effect.failCause(sent.cause)
+              yield* unlessDropped(Effect.sleep(every))
+            }
+          })
+          yield* Effect.forkIn(
+            kept.pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (ofTask.get(change) === entry) ofTask.delete(change)
+                  if (ofTask.size === 0 && keptShips.get(input.taskId) === ofTask) keptShips.delete(input.taskId)
+                }),
+              ),
+              Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : shipCouldNotStart(input.taskId, cause))),
+              provide,
+            ),
+            scope,
+          )
+        })
+
+      /**
+       * The person's Stop lets go of the Ships its lead asked for that aren't under way: none is admitted after this
+       * (`ShipOptions.wanted`). One under way goes on as the person's own Ship does, its run stopping with the task.
+       */
+      const dropKept = (taskId: string) =>
+        Effect.gen(function* () {
+          const ofTask = keptShips.get(taskId)
+          if (ofTask === undefined) return false
+          // Each ends as it is let go, leaving its place: counted first. In one step with the claims, so each is one or other.
+          const dropping = [...ofTask.values()].filter((entry) => !entry.claimed)
+          for (const entry of dropping) Deferred.doneUnsafe(entry.dropped, Exit.void)
+          if (dropping.length === 0) return false
+          const sql = yield* SqlClient.SqlClient
+          const [thread] = yield* sql<{ id: string; projectId: ProjectId }>`
+            SELECT id, project_id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
+          if (thread !== undefined)
+            yield* addItem({ projectId: thread.projectId, threadId: thread.id }, 'notice', {
+              source: 'runtime',
+              severity: 'info',
+              title: 'The Ship its lead asked for won’t run: the task was stopped.',
+            })
+          return true
+        })
+
       return Runs.of({
         run: (planId) => provide(run(planId)),
         skipReview: (input) => provide(skipReview(input)),
         declineReview: (taskId, actorId) => provide(declineReview(taskId, actorId)),
         mergeWaiting: (input) => provide(mergeWaiting(input)),
+        dropKept: (taskId) => provide(Effect.orDie(dropKept(taskId))),
         ship: (input) =>
           provide(
             input.afterTurn === true
-              ? Effect.asVoid(
-                  Effect.forkIn(
-                    Effect.gen(function* () {
-                      const sql = yield* SqlClient.SqlClient
-                      const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${input.taskId} AND kind = 'task'`
-                      if (thread !== undefined) yield* sessions.untilIdle(thread.id, AFTER_TURN_WAIT)
-                      yield* ship(input.taskId, input.envelope.actorId, {
-                        onlyChange: input.change,
-                        ...(input.route === undefined ? {} : { route: input.route }),
-                      })
-                    }).pipe(
-                      Effect.catchCause((cause) =>
-                        Cause.hasInterruptsOnly(cause) ? Effect.interrupt : shipCouldNotStart(input.taskId, cause),
-                      ),
-                      provide,
-                    ),
-                    scope,
-                  ),
-                )
+              ? keepShip(input)
               : shipPressed(input.taskId, input.envelope.actorId, {
                   onlyChange: input.change,
                   ...(input.route === undefined ? {} : { route: input.route }),
@@ -3097,6 +3397,16 @@ export class Runs extends Context.Service<
             ).pipe(Effect.tap(() => Queue.offer(checkoutWakes, undefined))),
           ),
         workToward: (input) => provide(workToward(input)),
+        place: (input) =>
+          provide(
+            place({
+              taskId: input.taskId,
+              to: input.to,
+              ...(input.lead === undefined ? {} : { lead: input.lead }),
+              ...(input.fromLastTurn === true ? { fromLastTurn: true } : {}),
+              actorId: input.envelope.actorId,
+            }),
+          ).pipe(Effect.tap(() => Queue.offer(checkoutWakes, undefined))),
         dropMove: (input) =>
           provide(
             Effect.gen(function* () {

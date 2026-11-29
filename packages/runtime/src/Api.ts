@@ -17,7 +17,10 @@ import {
   BACKGROUND,
   LANE_HEADER,
   ClientAuthority,
+  PICTURE_BYTES,
   SOCKET_CALLS,
+  SOCKET_CODE_HOSTS,
+  SOCKET_CODE_SERVICES,
   SocketAllowed,
   type MessageSender,
   type ClientIdentity,
@@ -52,6 +55,7 @@ import { SqlClient } from 'effect/sql'
 import { type Account, Accounts } from './Accounts'
 import { AccountSignIns } from './AccountSignIns'
 import { Artifacts } from './Artifacts'
+import { pictureType } from './artifactFiles'
 import { Automations } from './Automations'
 import { Changes } from './Changes'
 import {
@@ -78,6 +82,7 @@ import { type AgentEntry, Agents, RuntimeConfig } from './Config'
 import { storageSizes } from './StorageSizes'
 import { modelNamer } from './coordinatorNews'
 import { teamChanges, teamLine } from './teamWords'
+import { askToFix } from './startCause'
 import { addItem } from './threads'
 import { type ConnectionInfo, Connections } from './Connections'
 import { coAuthorLine, coAuthorOn, setCoAuthor } from './credit'
@@ -90,6 +95,7 @@ import { homeFolders, machineFacts } from './homeFolders'
 import { vocabulary } from './vocabulary'
 import { conventionsOnBase } from './conventions'
 import { Instance } from './Instance'
+import { checkoutNeeds, withNeeds } from './toolNeeds'
 import { Fetches } from './Fetches'
 import { Launches } from './Launches'
 import { Terminals } from './Terminals'
@@ -198,6 +204,7 @@ import { checkHealth } from './mcpHealth'
 import { Canvases } from './Canvases'
 import { CanvasSaves } from './CanvasSaves'
 import { Elsewhere } from './Elsewhere'
+import { openWords } from './elsewhere/open'
 import * as mcpSync from './mcpSync'
 import * as skillSync from './skillSync'
 import { cancelWaitingTurn, upNextMove } from './upNextMoves'
@@ -352,11 +359,28 @@ export const handlers = apiLayer(
       identity.actorId === instance.personId && (identity.role !== 'socket' || identity.deviceId === instance.deviceId)
         ? effect
         : Effect.fail(
-            new ApiError({ reason: 'Forbidden', message: 'Manage connection devices from a trusted client or the host console.' }),
+            new ApiError({ reason: 'Forbidden', message: 'Pair and remove devices from a window over SSH, or on the home itself.' }),
           )
     const nudges = yield* Nudges
     const actorId = yield* Effect.orDie(Schema.decodeUnknownEffect(ActorId)(identity.actorId))
     const sql = yield* SqlClient.SqlClient
+    /**
+     * A socket sets its home's code hosts up, never its trackers, whose links to projects stay with the person's own window:
+     * a product it names, or a connection's own, must host code, and it follows and ends only the sign-ins it started.
+     */
+    const socketSetUp = identity.role === 'socket'
+    const signInsStarted = new Set<string>()
+    const notTrackers = () => new ApiError({ reason: 'PersonRequired', message: 'Connect or remove a tracker in the person’s own window.' })
+    const codeHostOnly = (product: string) => (socketSetUp && !SOCKET_CODE_HOSTS.has(product) ? Effect.fail(notTrackers()) : Effect.void)
+    const codeServiceOnly = (service: string) =>
+      socketSetUp && !SOCKET_CODE_SERVICES.has(service) ? Effect.fail(notTrackers()) : Effect.void
+    const codeHostConnection = (connectionId: string | undefined) =>
+      !socketSetUp || connectionId === undefined
+        ? Effect.void
+        : Effect.flatMap(Effect.orDie(sql<{ product: string }>`SELECT product FROM connections WHERE id = ${connectionId}`), ([row]) =>
+            row === undefined ? Effect.void : codeHostOnly(row.product),
+          )
+    const ownSignIn = (flowId: string) => (socketSetUp && !signInsStarted.has(flowId) ? Effect.fail(notTrackers()) : Effect.void)
     const ledger = yield* Ledger
     // What writes a project's notes needs, as the services have it.
     const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto>()
@@ -503,6 +527,15 @@ export const handlers = apiLayer(
     const timedCall = lagLogged()
       ? <A, E, R>(effect: Effect.Effect<A, E, R>) => slowCall(callName, effect)
       : <A, E, R>(effect: Effect.Effect<A, E, R>) => effect
+    /**
+     * Refused, in the composer's words, while another process has a conversation brought into the thread open
+     * (elsewhere/open.ts): the window puts the message back in the composer, and the person sends it again once it's closed.
+     */
+    const closedElsewhere = (threadId: string) =>
+      Effect.flatMap(elsewhere.openElsewhere(threadId), (open) =>
+        open === null ? Effect.void : Effect.fail(new ApiError({ reason: 'OpenElsewhere', why: open, message: openWords(open) })),
+      )
+
     const api = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, ApiError, Exclude<R, QueryServices>> =>
       Effect.provideContext(
         Effect.catchCause(timedCall(effect), (cause) => {
@@ -556,9 +589,6 @@ export const handlers = apiLayer(
         return result.goal
       })
 
-    /** A terminal is the person's own shell: only their window opens, reads, types into or closes one, never a paired device or a socket. */
-    const terminalRefused = new ApiError({ reason: 'Forbidden', message: 'A terminal opens only in Althar’s window on this computer.' })
-    const windowOnly = <A, E, R>(effect: Effect.Effect<A, E, R>) => (sender.kind === 'window' ? api(effect) : Effect.fail(terminalRefused))
     /* GitHub as the skills page reaches it: over the app's own network, unauthenticated, for public repositories. */
     const github: GitHubAccess = config.fetch === undefined ? {} : { fetch: config.fetch }
     /**
@@ -883,6 +913,7 @@ export const handlers = apiLayer(
           addsAccounts: entry.definition.home.accounts !== 'one',
           ...(entry.definition.native === undefined && entry.definition.signIn.logout !== undefined ? { signsOut: true } : {}),
           guide: entry.definition.cli?.guide ?? null,
+          ...(install.noBuild ? { noBuild: true } : {}),
           problem: null,
         } satisfies AgentStatus
       }).pipe(
@@ -1089,15 +1120,19 @@ export const handlers = apiLayer(
             return (yield* host.repositories()).map((repository) => ({ ...repository, path: [...repository.path] }))
           }),
         ),
+      // A host that can't tell lists all it says it does.
+      ReadHostReach: ({ connectionId }) =>
+        api(Effect.flatMap(codeHostOf(connectionId), (host) => host.reach?.() ?? Effect.succeed({ limited: null }))),
       ListRepositoryOwners: ({ connectionId }) => api(Effect.flatMap(codeHostOf(connectionId), (host) => host.owners())),
-      CloneRepository: ({ commandId, grant, from }) =>
+      CloneRepository: ({ commandId, grant, from, folder }) =>
         once(
           commandId,
           api(
             Effect.gen(function* () {
               const parent = yield* folders.place(grant)
               const source = yield* cloneSource(from)
-              const path = yield* cloneRepository({ parent, ...source })
+              // A name of the window's, in place of the repository's: refused, as one taken is, where it is anything but a name.
+              const path = yield* cloneRepository({ parent, ...source, ...(folder === undefined ? {} : { folder }) })
               return { grant: yield* folders.allow(path, 'repository'), path }
             }),
           ),
@@ -1331,7 +1366,15 @@ export const handlers = apiLayer(
             }),
           ),
         ),
-      ListProjectWorkers: ({ projectId }) => Effect.sync(() => config.workers?.list(projectId) ?? []),
+      ListProjectWorkers: ({ projectId }) =>
+        api(
+          Effect.gen(function* () {
+            const workers = config.workers?.list(projectId) ?? []
+            // What the project's files need that each lacks, for a worker that has checked itself.
+            if (workers.every((worker) => worker.readiness === undefined)) return workers
+            return withNeeds(workers, yield* checkoutNeeds(projectId).pipe(Effect.orElseSucceed(() => [])))
+          }).pipe(Effect.provideService(Instance, instance)),
+        ),
       ListTasks: ({ projectId }) => api(queries.tasks(projectId)),
       GetSearchDocuments: ({ after, search }) =>
         api(
@@ -1435,7 +1478,13 @@ export const handlers = apiLayer(
         once(
           commandId,
           api(
-            sessions.start({ threadId, agentId, ...(model === undefined ? {} : { model }), ...(effort === undefined ? {} : { effort }) }),
+            sessions.start({
+              threadId,
+              agentId,
+              ...(model === undefined ? {} : { model }),
+              ...(effort === undefined ? {} : { effort }),
+              waitsAside: true,
+            }),
           ),
         ),
       SwitchAgent: ({ commandId, threadId, agentId, model, effort, body, images, files, dictated, comments }) =>
@@ -1443,6 +1492,8 @@ export const handlers = apiLayer(
           commandId,
           api(
             Effect.gen(function* () {
+              // Handed over with words, a conversation brought in from another tool that it still has open waits, as a send does.
+              if (body !== undefined) yield* closedElsewhere(threadId)
               // Its images and files are read and kept first, outside any transaction; one that can't be sent refuses the switch.
               const kept = body === undefined || images === undefined || images.length === 0 ? [] : yield* keptFor(threadId, images)
               const copied = body === undefined ? [] : yield* filesFor(threadId, files)
@@ -1886,6 +1937,8 @@ export const handlers = apiLayer(
                   return
                 }
               }
+              // A conversation brought in from another tool that it still has open waits, before anything of it is kept.
+              yield* closedElsewhere(threadId)
               // Its images and files are read, checked and kept first, outside the command's transaction: one that can't be sent refuses the message.
               const kept = images === undefined || images.length === 0 ? [] : yield* keptFor(threadId, images)
               const copied = yield* filesFor(threadId, files)
@@ -2042,6 +2095,7 @@ export const handlers = apiLayer(
         ),
       StartPlan: ({ commandId, planId, workerId }) => once(commandId, api(Effect.asVoid(plans.start(planId, actorId, workerId)))),
       HoldPlan: ({ commandId, planId }) => once(commandId, api(plans.hold(planId, actorId))),
+      PlacePlan: ({ commandId, planId, workerId, chosenAt }) => once(commandId, api(plans.place(planId, workerId, actorId, chosenAt))),
       // Its plan, waiting for nothing else now, starts as planned: the countdown hears the record change.
       StopWaiting: ({ commandId, taskId, on }) =>
         once(commandId, api(Effect.asVoid(Effect.provideContext(stopWaiting({ taskId, on, actorId }), folderStore)))),
@@ -2182,6 +2236,25 @@ export const handlers = apiLayer(
             }),
           ),
         ),
+      FixWithCoordinator: ({ commandId, attentionId }) =>
+        once(
+          commandId,
+          api(
+            Effect.gen(function* () {
+              const said = yield* envelope('attention.fix_with_coordinator', { attentionId }, commandId)
+              const asked = yield* Effect.provideContext(askToFix(attentionId, said), folderStore)
+              yield* coordinator.say({
+                envelope: said,
+                threadId: asked.threadId,
+                body: asked.body,
+                disposition: 'after_current',
+                sender: { kind: 'internal' },
+                origin: 'news',
+                quiet: true,
+              })
+            }),
+          ),
+        ),
       MoveTask: ({ commandId, taskId, to, change, consent }) =>
         once(
           commandId,
@@ -2280,6 +2353,28 @@ export const handlers = apiLayer(
         once(commandId, api(pullRequests.joinChanges(taskId, change, into ?? null, actorId))),
       DropChange: ({ commandId, taskId, change }) => once(commandId, api(pullRequests.dropChange(taskId, change, actorId))),
       StopHelper: ({ commandId, taskId, helper }) => once(commandId, api(Effect.asVoid(helpers.stop({ taskId, helper, by: 'person' })))),
+      MoveTaskTo: ({ commandId, taskId, to, lead, fromLastTurn }) =>
+        once(
+          commandId,
+          api(
+            Effect.flatMap(envelope('task.place', { taskId, to }, commandId), (said) =>
+              runs.place({
+                envelope: said,
+                taskId,
+                to,
+                ...(lead === undefined
+                  ? {}
+                  : {
+                      lead: {
+                        ...(lead.model === undefined ? {} : { model: lead.model }),
+                        ...(lead.effort === undefined ? {} : { effort: lead.effort }),
+                      },
+                    }),
+                ...(fromLastTurn === true ? { fromLastTurn: true } : {}),
+              }),
+            ),
+          ),
+        ),
       DropMove: ({ commandId, taskId }) =>
         once(
           commandId,
@@ -2398,56 +2493,69 @@ export const handlers = apiLayer(
           }),
         ),
       StartSignIn: ({ commandId, product, webUrl, connectionId }) =>
-        once(
-          commandId,
-          api(
-            connections.startSignIn({
-              product,
-              actorId: actorId,
-              ...(webUrl === undefined ? {} : { webUrl }),
-              ...(connectionId === undefined ? {} : { connectionId }),
-            }),
+        Effect.andThen(
+          Effect.andThen(codeHostOnly(product), codeHostConnection(connectionId)),
+          once(
+            commandId,
+            api(
+              connections
+                .startSignIn({
+                  product,
+                  actorId: actorId,
+                  ...(webUrl === undefined ? {} : { webUrl }),
+                  ...(connectionId === undefined ? {} : { connectionId }),
+                })
+                .pipe(Effect.tap((started) => Effect.sync(() => signInsStarted.add(started.flowId)))),
+            ),
           ),
         ),
-      GetSignIn: ({ flowId }) => api(connections.signIn(flowId)),
-      CancelSignIn: ({ flowId }) => api(connections.cancelSignIn(flowId)),
+      GetSignIn: ({ flowId }) => Effect.andThen(ownSignIn(flowId), api(connections.signIn(flowId))),
+      CancelSignIn: ({ flowId }) => Effect.andThen(ownSignIn(flowId), api(connections.cancelSignIn(flowId))),
       ConnectToken: ({ commandId, product, webUrl, user, key, token, connectionId }) =>
-        once(
-          commandId,
-          api(
-            Effect.map(
-              connections.connectToken({
-                product,
-                token,
-                actorId: actorId,
-                ...(webUrl === undefined ? {} : { webUrl }),
-                ...(user === undefined ? {} : { user }),
-                ...(key === undefined ? {} : { key }),
-                ...(connectionId === undefined ? {} : { connectionId }),
-              }),
-              connectionOf,
+        Effect.andThen(
+          Effect.andThen(codeHostOnly(product), codeHostConnection(connectionId)),
+          once(
+            commandId,
+            api(
+              Effect.map(
+                connections.connectToken({
+                  product,
+                  token,
+                  actorId: actorId,
+                  ...(webUrl === undefined ? {} : { webUrl }),
+                  ...(user === undefined ? {} : { user }),
+                  ...(key === undefined ? {} : { key }),
+                  ...(connectionId === undefined ? {} : { connectionId }),
+                }),
+                connectionOf,
+              ),
             ),
           ),
         ),
-      GetConnectGuide: ({ service }) => api(connections.guide(service)),
-      FindServer: ({ service, webUrl }) => api(connections.findServer(service, webUrl)),
+      GetConnectGuide: ({ service }) => Effect.andThen(codeServiceOnly(service), api(connections.guide(service))),
+      FindServer: ({ service, webUrl }) => Effect.andThen(codeServiceOnly(service), api(connections.findServer(service, webUrl))),
       ConnectCli: ({ commandId, product, webUrl, connectionId }) =>
-        once(
-          commandId,
-          api(
-            Effect.map(
-              connections.connectCli({
-                product,
-                webUrl,
-                actorId: actorId,
-                ...(connectionId === undefined ? {} : { connectionId }),
-              }),
-              connectionOf,
+        Effect.andThen(
+          Effect.andThen(codeHostOnly(product), codeHostConnection(connectionId)),
+          once(
+            commandId,
+            api(
+              Effect.map(
+                connections.connectCli({
+                  product,
+                  webUrl,
+                  actorId: actorId,
+                  ...(connectionId === undefined ? {} : { connectionId }),
+                }),
+                connectionOf,
+              ),
             ),
           ),
         ),
-      CheckConnection: ({ connectionId }) => api(connections.check(connectionId)),
-      Disconnect: ({ commandId, connectionId }) => once(commandId, api(connections.remove(connectionId, actorId))),
+      CheckConnection: ({ connectionId, project }) =>
+        Effect.andThen(codeHostConnection(connectionId), api(connections.check(connectionId, project))),
+      Disconnect: ({ commandId, connectionId }) =>
+        Effect.andThen(codeHostConnection(connectionId), once(commandId, api(connections.remove(connectionId, actorId)))),
       ListIssues: ({ projectId }) => api(Effect.map(issues.mine(projectId), (found) => ({ issues: found }))),
       MarkReady: ({ commandId, taskId, url }) => once(commandId, api(pullRequests.markReady(taskId, url))),
       PostScreenshots: ({ commandId, taskId, url, leftOut }) => once(commandId, api(screenshots.post({ taskId, url, leftOut }))),
@@ -2687,6 +2795,24 @@ export const handlers = apiLayer(
               ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes no workers.' }))
               : config.workers.revoke(workerId).pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotRemoved', message }))),
           ),
+        ),
+      // Updating a worker only runs its own updater between its runs, as its hourly timer would: any of the home's clients
+      // may ask.
+      UpdateWorker: ({ commandId, workerId }) =>
+        once(
+          commandId,
+          config.workers?.update === undefined
+            ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes no workers.' }))
+            : config.workers.update(workerId).pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotUpdated', message }))),
+        ),
+      CancelWorkerUpdate: ({ commandId, workerId }) =>
+        once(
+          commandId,
+          config.workers?.cancelUpdate === undefined
+            ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes no workers.' }))
+            : config.workers
+                .cancelUpdate(workerId)
+                .pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotUpdated', message }))),
         ),
       AddWorker: ({ commandId, publicKey, name, ssh }) =>
         connectionAdmin(
@@ -2937,6 +3063,17 @@ export const handlers = apiLayer(
       ReadLaunchPreviewSocket: ({ socket }) => previews.read(socket),
       WriteLaunchPreviewSocket: ({ socket, data }) => previews.write(socket, data),
       CloseLaunchPreviewSocket: ({ socket }) => previews.end(socket),
+      // A picture a thread shows, by its digest, for a window on another computer or a phone: only what a window draws.
+      ReadPicture: ({ digest }) =>
+        api(
+          Effect.gen(function* () {
+            const bytes = yield* artifacts.read(digest)
+            const type = bytes === null ? null : pictureType(bytes)
+            if (bytes === null || type === null || bytes.byteLength > PICTURE_BYTES)
+              return yield* new ApiError({ reason: 'NotFound', message: 'This picture isn’t kept here.' })
+            return { mediaType: type, bodyBase64: Buffer.from(bytes).toString('base64') }
+          }),
+        ),
       ReadWorkerFile: ({ projectId, taskId, workspaceId, relativePath }) =>
         api(
           Effect.gen(function* () {
@@ -2961,7 +3098,7 @@ export const handlers = apiLayer(
       OpenTerminal: ({ commandId, ...input }) =>
         once(
           commandId,
-          windowOnly(
+          api(
             terminals.open({
               id: input.id,
               projectId: input.projectId,
@@ -2972,16 +3109,15 @@ export const handlers = apiLayer(
             }),
           ),
         ),
-      ListTerminals: ({ projectId }) => windowOnly(terminals.ofProject(projectId)),
+      // A terminal is the person's own shell, on the computer whose window or paired window opens it: a home runs it where its files are.
+      ListTerminals: ({ projectId }) => api(terminals.ofProject(projectId)),
       ListLaunches: ({ projectId }) => api(launches.ofProject(projectId)),
       AttachTerminal: ({ id }) =>
-        sender.kind === 'window'
-          ? Stream.mapError(terminals.attach(id), (error) => new ApiError({ reason: 'NotFound', message: `No terminal ${error.id}.` }))
-          : Stream.fail(terminalRefused),
+        Stream.mapError(terminals.attach(id), (error) => new ApiError({ reason: 'NotFound', message: `No terminal ${error.id}.` })),
       // Each key as it is pressed: straight to the shell, not through the call log a command keeps.
-      WriteTerminal: ({ id, data }) => windowOnly(terminals.write(id, data)),
-      ResizeTerminal: ({ id, cols, rows }) => windowOnly(terminals.resize(id, cols, rows)),
-      CloseTerminal: ({ commandId, id }) => once(commandId, windowOnly(terminals.close(id))),
+      WriteTerminal: ({ id, data }) => api(terminals.write(id, data)),
+      ResizeTerminal: ({ id, cols, rows }) => api(terminals.resize(id, cols, rows)),
+      CloseTerminal: ({ commandId, id }) => once(commandId, api(terminals.close(id))),
       Watch: ({ since, deltas }) => Stream.merge(changes(since), streaming(deltas === true)),
     }
     return implemented
@@ -3102,7 +3238,7 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
               if (identity.role === 'socket' && !Context.get(rpc.annotations, SocketAllowed))
                 return yield* new ApiError({
                   reason: 'PersonRequired',
-                  message: 'This call needs the person in the window or on a paired device.',
+                  message: 'This home doesn’t take that from this connection yet.',
                 })
               const background = headers[LANE_HEADER] === BACKGROUND && BEHIND_CALLS.has(rpc._tag)
               const prioritized = effect.pipe(

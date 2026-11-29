@@ -1,4 +1,4 @@
-import { shipsToOpen } from '@althar/contracts'
+import { ApiError, shipsToOpen, workerName } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, type Crypto, Duration, Effect, Layer, Option, Schema } from 'effect'
@@ -16,7 +16,7 @@ import { StepPick, stepOf } from './stepPick'
 import { modelNamer, withEffort } from './coordinatorNews'
 import { presetsIn } from './presets'
 import { TITLES_FOLLOW_WORK } from './presetBrief'
-import { Agents } from './Config'
+import { Agents, RuntimeConfig } from './Config'
 import { envelope } from './envelope'
 import { Errands } from './Errands'
 import { CantMerge, PushRefused, ShipRefused } from './errors'
@@ -38,10 +38,13 @@ import { teamLeadOf } from './teamLead'
 import { actionsOf, standingOf, Tasks } from './Tasks'
 import { addItem, updateItem } from './threads'
 import { touchTask } from './cards'
+import { findBasesAgain } from './baseAgain'
 import { POOL, ToolRefused, ToolServer, type Tool, type ToolAccess } from './ToolServer'
 import { cancelWaitingTurn, upNextMove } from './upNextMoves'
 import { blockersOf, stopWaiting, waitFor } from './waits'
 import { expected, words } from './words'
+import { refusalWords } from './toolRefusal'
+import { whereaboutsOf } from './workerLookup'
 
 /*
  * The coordinator and the leads steering a task as the person's buttons do
@@ -286,7 +289,7 @@ export class TaskActions extends Context.Service<
     shape(taskId: string, preset: string, actorId: ActorId): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/TaskActions') {
-  static readonly layer: Layer.Layer<TaskActions, never, Store | ToolServer | Agents> = Layer.effect(
+  static readonly layer: Layer.Layer<TaskActions, never, Store | ToolServer | Agents | RuntimeConfig> = Layer.effect(
     TaskActions,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
@@ -301,6 +304,8 @@ export class TaskActions extends Context.Service<
       const projects = yield* Projects
       const errands = yield* Errands
       const busy = yield* Busy
+      // Its workers, for moving a task between the home and them.
+      const runtimeConfig = yield* RuntimeConfig
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
 
       /** A task of the project, by its slug or its id, with its thread and whether it is a change. */
@@ -317,13 +322,16 @@ export class TaskActions extends Context.Service<
             pullOpen: number
             reviews: number
             answered: number
+            /** A review draft it had, whatever became of it: one that never had one has nothing ever to post. */
+            drafted: number
           }>`
             SELECT k.id, k.slug, k.title, k.project_id, t.id AS thread_id,
               CASE WHEN ${sql.unsafe(quickIn('k'))} OR EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review')
                 THEN 0 ELSE 1 END AS change,
               ${sql.unsafe(keepWaitsIn('k'))} AS pull_open,
               EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review') AS reviews,
-              ${sql.unsafe(answeredIn('k'))} AS answered
+              ${sql.unsafe(answeredIn('k'))} AS answered,
+              EXISTS (SELECT 1 FROM review_drafts r WHERE r.task_id = k.id) AS drafted
             FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             WHERE k.project_id = ${projectId} AND (k.id = ${reference} OR k.slug = ${reference})`
           return task === undefined
@@ -516,8 +524,9 @@ export class TaskActions extends Context.Service<
             case 'done': {
               if (standing.state === 'done') return nothing(`${task.slug} is done already: it is in Settled.`)
               if (standing.state === 'abandoned') return nothing(`${task.slug} is discarded: restart it first.`)
-              // A review posted and answered since is finished as a quick task is; one with a draft settles as it is posted.
-              if (task.reviews === 1 && (task.answered !== 1 || standing.state !== 'open'))
+              // A review posted and answered since is finished as a quick task is; one with a draft settles as it is posted. One with
+              // nothing drafted to post, as where its draft couldn't be saved (DEV-315), settles once its lead has finished.
+              if (task.reviews === 1 && task.drafted === 1 && (task.answered !== 1 || standing.state !== 'open'))
                 return nothing(
                   `${task.slug} reviews a pull request: it settles once its draft is posted, which the person does, or discards, on its draft. To set it aside, keep it for later instead.`,
                 )
@@ -531,12 +540,10 @@ export class TaskActions extends Context.Service<
                 : nothing(`${task.slug} can’t be marked done yet: it is still at work, or something on it waits on the person.`)
             }
             case 'keep': {
-              // Any kind keeps, a prototype or a chat ending on its branch included; one with its pull request open, or commits held
-              // for Ship, waits on that.
+              // Any kind keeps, a prototype or a chat ending on its branch included, commits held for Ship too; one with its pull
+              // request open waits on that.
               if (task.pullOpen === 1)
-                return nothing(
-                  `${task.slug} has its pull request open, or commits waiting for Ship: it waits on that, so there is nothing to keep.`,
-                )
+                return nothing(`${task.slug} has its pull request open: it waits on that, so there is nothing to keep.`)
               if (standing.state !== 'open') return nothing(`${task.slug} is settled already.`)
               return (yield* tasks.keep({ envelope: yield* said('task.keep'), taskId: task.id }))
                 ? did(`Kept ${task.slug} for later: out of Needs you as it is, under Kept for later. Writing to it brings it back.`)
@@ -801,15 +808,12 @@ export class TaskActions extends Context.Service<
                 ? Effect.fail(error)
                 : Effect.andThen(
                     Effect.logWarning('A task action did not succeed', error),
+                    // What failed, in the window's words, else in its own; nothing was done where it says why.
                     Effect.fail(
                       new ToolRefused({
-                        message: (() => {
-                          // What failed, in the window's words; a failure with none of its own is named by its kind.
-                          const said = words(error, (agentId) => agentId)
-                          return said.reason === 'Unknown' || said.message.startsWith("Althar's runtime couldn't do that")
-                            ? `Althar could not do that${said.reason === 'Unknown' ? '' : ` (${said.reason})`}, and what it did is in its log. Try again, or tell the person.`
-                            : `Nothing was done: ${said.message}`
-                        })(),
+                        message: ((said) => (said.startsWith('Althar could not do that') ? said : `Nothing was done: ${said}`))(
+                          refusalWords(error),
+                        ),
                       }),
                     ),
                   ),
@@ -981,6 +985,10 @@ export class TaskActions extends Context.Service<
         name: Schema.optional(Schema.String),
         pull_request: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
         to: Schema.optional(Schema.Literals(['worktree', 'checkout'])),
+        /* Where it runs: the home, or one of its workers by name or id; and the model its lead starts on there. */
+        runs_on: Schema.optional(Schema.String),
+        model: Schema.optional(Schema.String),
+        from_last_turn: Schema.optional(Schema.Boolean),
         toward: Schema.optional(Schema.NullOr(Schema.String)),
         shelf: Schema.optional(Schema.Literals(['scratch', 'board'])),
         /* Checked by, or the preset's reviewer override: null for none; otherwise the model and effort requested. */
@@ -1030,8 +1038,11 @@ export class TaskActions extends Context.Service<
             if (error instanceof PushRefused) return Effect.fail(new ToolRefused({ message: pushRefused(error) }))
             if (error instanceof CantMerge) return Effect.fail(new ToolRefused({ message: cantMerge(slug, error) }))
             const said = words(error, (agentId) => agentId)
+            // What the runtime refused in the window's words (ApiError), as the window would say it.
             return Effect.fail(
-              expected.has(said.reason) ? new ToolRefused({ message: `Nothing changed for ${slug}: ${said.message}` }) : error,
+              expected.has(said.reason) || error instanceof ApiError
+                ? new ToolRefused({ message: `Nothing changed for ${slug}: ${said.message}` })
+                : error,
             )
           }),
         )
@@ -1619,6 +1630,59 @@ export class TaskActions extends Context.Service<
           }
         })
 
+      /**
+       * Where a task runs, at any stage, by the worker's name as the person says it, or its id (workerLookup.ts): a plan not
+       * begun yet, counting down or held, is placed as its card's Runs on places it (Plans.place), a held one staying held;
+       * a task under way moves between the home and its workers (taskPlaces.ts).
+       */
+      const runsOn = (access: ToolAccess, input: unknown, task: Task, where: string, model: string | undefined, fromLastTurn: boolean) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [project] = yield* sql<{ name: string }>`SELECT name FROM projects WHERE id = ${task.projectId}`
+          const place = whereaboutsOf(runtimeConfig.workers, task.projectId, where, project?.name ?? 'this project')
+          if (place.kind === 'refused') return yield* new ToolRefused({ message: place.message })
+          const placeName = place.kind === 'home' ? 'the home' : place.kind === 'any' ? 'any free worker' : workerName(place.worker)
+          const [plan] = yield* sql<{ id: string; state: string; startsAt: string | null }>`
+            SELECT id, state, starts_at FROM task_plans WHERE task_id = ${task.id} AND state IN ('proposed', 'accepted')
+            ORDER BY proposed_at DESC, rowid DESC LIMIT 1`
+          if (plan === undefined)
+            return yield* new ToolRefused({
+              message: `${task.slug} has no plan yet: propose_plan with runs_on plans it to run there.`,
+            })
+          if (plan.state === 'proposed') {
+            const runsOnId = place.kind === 'home' ? null : place.kind === 'any' ? 'auto' : place.worker.workerId
+            const heldNow = yield* plainly(plans.place(plan.id, runsOnId, actorOf(access)), task.slug)
+            const problem = yield* plainly(plans.problem(plan.id), task.slug)
+            yield* did(access, input, task, `Placed “${task.title}” on ${placeName}`, `placed this task on ${placeName}`)
+            const lead = model === undefined ? '' : ' Its lead stays as planned: change_lead changes its model before it starts.'
+            if (plan.startsAt === null)
+              return `${task.slug} runs on ${placeName} once it starts; it stays held until the person starts it.${problem === undefined ? '' : ` It can’t start there as it stands: ${problem}`}${lead}`
+            return heldNow
+              ? `${task.slug} is placed on ${placeName}, which can’t take it now, so it is held for the person rather than starting: ${problem ?? 'its card says why.'}${lead}`
+              : `${task.slug} runs on ${placeName} when its countdown ends.${lead}`
+          }
+          if (place.kind === 'any')
+            return yield* new ToolRefused({
+              message: `${task.slug} has started: it moves to a worker by its name, or to the home, not to any free one.`,
+            })
+          const to = place.kind === 'home' ? 'home' : place.worker.workerId
+          const placed = yield* plainly(
+            runs.place({
+              envelope: yield* envelope('task.place', { taskId: task.id, to }, undefined, actorOf(access)),
+              taskId: task.id,
+              to,
+              ...(model === undefined ? {} : { lead: { model } }),
+              ...(fromLastTurn ? { fromLastTurn: true } : {}),
+            }),
+            task.slug,
+          )
+          return placed.kind === 'placed'
+            ? `${task.slug}: ${placed.said}`
+            : placed.kind === 'waits'
+              ? `${task.slug} ${placed.why.charAt(0).toLowerCase()}${placed.why.slice(1)}`
+              : `${task.slug} runs there already.`
+        })
+
       const changePart = (access: ToolAccess, input: unknown): Effect.Effect<string, unknown, Store> =>
         Effect.gen(function* () {
           const asked = yield* read(PartAsked, input)
@@ -1626,9 +1690,12 @@ export class TaskActions extends Context.Service<
           switch (asked.part) {
             case 'workspace': {
               if (asked.toward !== undefined) return yield* workToward(access, { task: asked.task, toward: asked.toward })
+              if (asked.runs_on !== undefined)
+                return yield* runsOn(access, input, task, asked.runs_on, asked.model, asked.from_last_turn === true)
               if (asked.to === undefined)
                 return yield* new ToolRefused({
-                  message: 'Say where it moves (to: worktree or checkout), or what it works toward (toward).',
+                  message:
+                    'Say where it moves (to: worktree or checkout; runs_on: the home or a worker), or what it works toward (toward).',
                 })
               const moved = yield* plainly(
                 runs.move({
@@ -1839,6 +1906,18 @@ export class TaskActions extends Context.Service<
             'asked its lead to fix what the review after the merge found',
           )
           return `${task.slug}'s lead has what the review after the merge found, as the person's word: once its turn is over, its fix ships as a new pull request after the merged one. ${threadsSaying(access, task)}.`
+        })
+
+      /** Finds a task's base again where its branch meets the branch it works toward, on the person's word, its branch as it is. */
+      const findBaseAgain = (access: ToolAccess, input: unknown) =>
+        Effect.gen(function* () {
+          const asked = yield* read(Named, input)
+          const task = yield* named(access, asked.task)
+          const moved = yield* findBasesAgain({ deviceId: instance.deviceId, taskId: task.id }, actorOf(access), { always: true })
+          yield* touchTask(task.id)
+          if (moved.length === 0)
+            return `Nothing changed: ${task.slug} starts where its branch meets the branch it works toward already, or git can't say where they meet.`
+          return `${task.slug} starts from ${moved.map((one) => `${one.base.slice(0, 7)} in ${one.name} (where it meets ${one.toward}, in place of ${one.was.slice(0, 7)})`).join(' and ')} now; its branch is as it was, and its thread says so.`
         })
 
       const publishTask = (access: ToolAccess, input: unknown) =>
@@ -2065,7 +2144,7 @@ export class TaskActions extends Context.Service<
         {
           ...tool(
             'settle_task',
-            'Settles a task when the person says it is done, to keep it for later, or to discard it, as its menu does. done is for a task that isn’t a change (a quick task, or a review once its review was posted); a change is done when its pull request merges. keep is for any task, a prototype or a chat ending on its branch included, except one with its pull request open or commits waiting for Ship, which wait on those. discard settles any task as it stands (its menu’s Abandon): its worktree and branch stay, and restart_task opens it again; a lead discarding its own task does so as its turn ends. It acts at once, with a line in your thread and the task’s. A task’s lead may leave task out for its own. One call for each task.',
+            'Settles a task when the person says it is done, to keep it for later, or to discard it, as its menu does. done is for a task that isn’t a change (a quick task, or a review once its review was posted); a change is done when its pull request merges. keep is for any task, a prototype or a chat ending on its branch included, and one with commits waiting for Ship (they stay held, and Ship is there when it is opened), except one with its pull request open, which waits on that. discard settles any task as it stands (its menu’s Abandon): its worktree and branch stay, and restart_task opens it again; a lead discarding its own task does so as its turn ends. It acts at once, with a line in your thread and the task’s. A task’s lead may leave task out for its own. One call for each task.',
             {
               type: 'object',
               properties: { task: optionalTask, how: { type: 'string', enum: ['done', 'keep', 'discard'] }, why },
@@ -2208,7 +2287,7 @@ export class TaskActions extends Context.Service<
         ),
         tool(
           'change_part',
-          `Changes one of a task’s parts, with why, any task’s, your own included, either way and at any time, on the person’s word, in plain words or by voice (a task is a conversation plus parts): act at once, and say what you did in a line; never ask them again. preset gives it another preset’s parts all at once, by name as list_presets names it: a prototype the person wants built becomes a Change (a reviewer added, the project’s pull request ending, and a worktree with its branch where it had none), a change steps back into a Prototype (no review, so none runs and its card drops the step; ending with its branch, so nothing more goes up; an open pull request staying as it is, for the same task to carry on in once it is a Change again) or a Chat (no review, nothing going up, on Scratch), a chat becomes a Change; its lead stays (change_lead changes it). When the person names a reviewer or effort while choosing a preset, pass review in this same call so no other reviewer is selected first. checked_by puts a review of its own work on before it ships, by review’s model or, left out, the one its plan had or the project’s rules pick, or changes its reviewer; null takes it off, one under way stopping. ending: here (nothing goes up until it ships), branch (its branch pushed, no pull request; while one is open it stays as it is and nothing more goes to it, its work waiting on the branch here), draft or ready (a pull request: an open one carries on, and an open draft is marked ready). Never start a new task to change a task’s shape: change its parts here. Where the ending is a pull request and its work isn’t up, Ship runs its review and opens it: ship ships it now, as ship_task does, where the person asked for it to go up. workspace moves it between a worktree and Local (to: worktree or checkout; it waits for the lead’s turn to end, and asks the person before taking their checkout off a branch of their own) or points it at another branch to work toward (toward, null for the default); shelf puts it on Scratch or on the board. Running an outside author’s code is the person’s word alone: suggest Run it to them. ${TITLES_FOLLOW_WORK}`,
+          `Changes one of a task’s parts, with why, any task’s, your own included, either way and at any time, on the person’s word, in plain words or by voice (a task is a conversation plus parts): act at once, and say what you did in a line; never ask them again. preset gives it another preset’s parts all at once, by name as list_presets names it: a prototype the person wants built becomes a Change (a reviewer added, the project’s pull request ending, and a worktree with its branch where it had none), a change steps back into a Prototype (no review, so none runs and its card drops the step; ending with its branch, so nothing more goes up; an open pull request staying as it is, for the same task to carry on in once it is a Change again) or a Chat (no review, nothing going up, on Scratch), a chat becomes a Change; its lead stays (change_lead changes it). When the person names a reviewer or effort while choosing a preset, pass review in this same call so no other reviewer is selected first. checked_by puts a review of its own work on before it ships, by review’s model or, left out, the one its plan had or the project’s rules pick, or changes its reviewer; null takes it off, one under way stopping. ending: here (nothing goes up until it ships), branch (its branch pushed, no pull request; while one is open it stays as it is and nothing more goes to it, its work waiting on the branch here), draft or ready (a pull request: an open one carries on, and an open draft is marked ready). Never start a new task to change a task’s shape: change its parts here. Where the ending is a pull request and its work isn’t up, Ship runs its review and opens it: ship ships it now, as ship_task does, where the person asked for it to go up. workspace moves it between a worktree and Local (to: worktree or checkout; it waits for the lead’s turn to end, and asks the person before taking their checkout off a branch of their own), where it runs, at any stage (runs_on: the home, or a worker by its name or id): a plan counting down or held is placed there as its card’s Runs on places it, a held one staying held, or any free worker (any); one under way moves between the home and its workers or between workers, its work coming along (model, where the lead’s isn’t offered there, one that is), or points it at another branch to work toward (toward, null for the default); shelf puts it on Scratch or on the board. Running an outside author’s code is the person’s word alone: suggest Run it to them. ${TITLES_FOLLOW_WORK}`,
           {
             type: 'object',
             properties: {
@@ -2223,6 +2302,16 @@ export class TaskActions extends Context.Service<
                 description: 'Ship it now, its review first, where the person asked for it to go up: as ship_task does.',
               },
               to: { type: 'string', enum: ['worktree', 'checkout'] },
+              runs_on: {
+                type: 'string',
+                description: 'For workspace: the home, one of its workers by name or id, or, before it starts, any free worker (any).',
+              },
+              model: { type: 'string', description: 'With runs_on: the model its lead starts on there, where its own isn’t offered.' },
+              from_last_turn: {
+                type: 'boolean',
+                description:
+                  'With runs_on, on the person’s word: move from what its last turn brought home, where the worker it runs on can’t bring the rest.',
+              },
               toward: { type: ['string', 'null'] },
               shelf: { type: 'string', enum: ['scratch', 'board'] },
             },
@@ -2274,6 +2363,12 @@ export class TaskActions extends Context.Service<
             required: ['toward'],
           },
           workToward,
+        ),
+        tool(
+          'find_base_again',
+          'Finds a task’s base again, on the person’s word: where its branch meets the branch it works toward now becomes the commit it started from, which what it publishes, reviews and counts is read from, as after a history rewrite gave its commits new ids. Its branch stays as it is: nothing is rebased, pushed or lost. Ship and opening its pull request do it by themselves where the old commit is gone from the repository; this is for one still kept by a reflog or another ref. It acts at once, with a line in the task’s thread.',
+          { type: 'object', properties: { task: optionalTask, why } },
+          findBaseAgain,
         ),
         tool(
           'answer_review_after_merge',

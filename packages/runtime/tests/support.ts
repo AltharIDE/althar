@@ -106,6 +106,9 @@ export const sessionsAsked: Array<{
   readonly params: Parameters<NonNullable<FakeAgentOptions['sessionAsked']>>[0]
 }> = []
 
+/** Each prompt a fake agent in this process received, when and as it read it: what a test says it was asked, failing. */
+export const promptsGot: Array<{ readonly agentId: string; readonly at: string; readonly text: string }> = []
+
 /** What the registry's launch reads of this machine for an agent's own config, set aside while it is made here. */
 const MACHINE_CONFIG = ['HOME', 'TMPDIR', 'XDG_CONFIG_HOME', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT'] as const
 
@@ -266,6 +269,7 @@ export const fakeAgents = (
                 agent: fakeAgent({
                   now: () => clock.currentTimeMillisUnsafe(),
                   sessionAsked: (params) => void sessionsAsked.push({ agentId, params }),
+                  promptAsked: (text) => void promptsGot.push({ agentId, at: new Date().toISOString(), text }),
                   ...options,
                   ...each[agentId],
                   ...each[`${agentId}@${env.FAKE_HOME === undefined ? 'usual' : basename(env.FAKE_HOME)}`],
@@ -365,6 +369,12 @@ export const runtime = (
     readonly betweenAgents?: Duration.Duration
     /** How a start waits for an agent's own program that isn't there yet: a moment unless a test says. */
     readonly programWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
+    /** Where Althar keeps the agents it downloads; none unless a test says. */
+    readonly agentsRoot?: string
+    /** What Althar's own downloads reach (an agent's program); nothing unless a test says. */
+    readonly download?: Fetch
+    /** How a start asks its agent again for a model it listed lately and doesn't now: a moment unless a test says. */
+    readonly modelWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
     /** How long cards are kept between reads at most, until their task moves: none unless a test says, as most write the store by hand. */
     readonly keptFor?: Duration.Duration
     readonly each?: Readonly<Record<string, FakeAgentOptions>>
@@ -421,6 +431,8 @@ export const runtime = (
     readonly leftEvery?: Duration.Duration
     /** How often what waits for a checkout is looked at again (ADR-091): every 100 milliseconds unless a test says. */
     readonly localEvery?: Duration.Duration
+    /** Told each look for where something an agent left running answers from its port, to say what a test saw. */
+    readonly serving?: RuntimeOptions['serving']
   } = {},
 ) =>
   Runtime.layer({
@@ -447,6 +459,9 @@ export const runtime = (
     ...(more.agentConfigs === undefined ? {} : { agentConfigs: more.agentConfigs }),
     betweenAgents: more.betweenAgents ?? Duration.zero,
     programWait: more.programWait ?? { every: Duration.millis(10), within: Duration.millis(100) },
+    ...(more.agentsRoot === undefined ? {} : { agentsRoot: more.agentsRoot }),
+    ...(more.download === undefined ? {} : { fetch: more.download }),
+    modelWait: more.modelWait ?? { every: Duration.millis(10), within: Duration.millis(50) },
     // Cards worked out afresh on every read, as most tests write the store by hand; `ALTHAR_TEST_KEEP_CARDS=1` keeps them as
     // Althar does, to run any test on the cache production reads through.
     keptFor: more.keptFor ?? (process.env.ALTHAR_TEST_KEEP_CARDS === '1' ? KEPT_FOR : Duration.zero),
@@ -462,6 +477,7 @@ export const runtime = (
     // A round waits a moment, not two seconds, for its lead to report what it left running after its turn: the fake
     // agents report it within the turn, but where a test says.
     idle: { reports: Duration.millis(300), ...more.idle },
+    ...(more.serving === undefined ? {} : { serving: more.serving }),
     ...(more.onDevice === undefined ? {} : { onDevice: more.onDevice }),
     ...(more.screenshot === undefined ? {} : { screenshot: more.screenshot }),
     ...(more.page === undefined ? {} : { page: more.page }),

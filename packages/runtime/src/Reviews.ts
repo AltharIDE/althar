@@ -21,6 +21,7 @@ import { removeFully } from '@althar/provider-adapters'
 import { Cause, Context, type Crypto, Effect, Layer, Option, Result, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { pullRequestRemotes } from './coordinatorPullRequests'
 import { offScratch, postCard, touchCard } from './cards'
 import { Agents, RuntimeConfig } from './Config'
 import { Connections } from './Connections'
@@ -54,6 +55,7 @@ import { LeftBehind } from './LeftBehind'
 import { notInstalled } from './lockOutside'
 import { addItem, moveToEnd, updateItem } from './threads'
 import { ToolRefused, ToolServer, type ToolAccess } from './ToolServer'
+import { toolRefusalOf } from './toolRefusal'
 import { ChecksAsked, inspectChecks } from './readChecks'
 
 /*
@@ -254,6 +256,7 @@ export const reviewBriefOf = (taskId: string) =>
       ORDER BY created_at DESC, rowid DESC LIMIT 1`
     const [waiting] = yield* sql<{ id: string }>`
       SELECT id FROM review_drafts WHERE task_id = ${taskId} AND state IN ('pending', 'posting', 'failed', 'uncertain') LIMIT 1`
+    const [ever] = yield* sql<{ id: string }>`SELECT id FROM review_drafts WHERE task_id = ${taskId} LIMIT 1`
     const [posted] = yield* sql<{ reviewUrl: string; decidedAt: string }>`
       SELECT review_url, decided_at FROM review_drafts WHERE task_id = ${taskId} AND state = 'posted'
       ORDER BY decided_at DESC, rowid DESC LIMIT 1`
@@ -278,6 +281,7 @@ export const reviewBriefOf = (taskId: string) =>
       verdict: latest?.verdict ?? null,
       posted: posted === undefined ? null : { url: posted.reviewUrl, at: posted.decidedAt },
       waiting: waiting !== undefined,
+      drafted: ever !== undefined,
       ...(trusted?.trust == null ? {} : { trust: trusted.trust }),
     } satisfies ReviewBrief
   })
@@ -525,14 +529,21 @@ export class Reviews extends Context.Service<
       const placeOf = (projectId: string, asked: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const bindings = yield* sql<{ id: string; slug: string; name: string; remotes: string; repository: string; projectSlug: string }>`
-            SELECT b.id, b.slug, b.display_name AS name, b.remote_fingerprints AS remotes, l.path AS repository, p.slug AS project_slug
+          const bindings = yield* sql<{
+            id: string
+            slug: string
+            name: string
+            remotes: string
+            changeTarget: string | null
+            repository: string
+            projectSlug: string
+          }>`
+            SELECT b.id, b.slug, b.display_name AS name, b.remote_fingerprints AS remotes, b.change_target, l.path AS repository,
+              p.slug AS project_slug
             FROM repository_bindings b
             JOIN repository_locations l ON l.binding_id = b.id AND l.device_id = ${instance.deviceId}
             JOIN projects p ON p.id = b.project_id AND p.archived_at IS NULL
             WHERE b.project_id = ${projectId} AND b.detached_at IS NULL ORDER BY b.created_at, b.rowid`
-          const remotesOf = (binding: (typeof bindings)[number]) =>
-            Option.getOrElse(Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)))(binding.remotes), () => [])
           const wanted = asked.trim()
           if (/^https?:\/\//i.test(wanted)) {
             const found = yield* connections.resolve(wanted)
@@ -544,7 +555,12 @@ export class Reviews extends Context.Service<
             const ref = found.ref
             const same = (path: ReadonlyArray<string>) => path.join('/').toLowerCase() === ref.path.join('/').toLowerCase()
             // Each remote with its host as Althar knows it: an SSH alias of GitHub's is on github.com.
-            const reached = yield* Effect.forEach(bindings, (one) => Effect.forEach(remotesOf(one), connections.reached))
+            const reached = yield* Effect.forEach(bindings, (one) =>
+              Effect.flatMap(
+                pullRequestRemotes({ remotes: one.remotes, changeTarget: one.changeTarget, path: one.repository }),
+                ({ remotes }) => Effect.forEach(remotes, (remote) => connections.reached(remote)),
+              ),
+            )
             const binding = bindings.find((_, index) =>
               (reached[index] ?? []).some((remote) => {
                 const place = parseRemote(remote)
@@ -557,8 +573,17 @@ export class Reviews extends Context.Service<
           }
           const number = /^#?(\d+)$/.exec(wanted)?.[1]
           if (number === undefined) return yield* refused('Give the pull request’s link, or its number: #123.')
+          // Each where its pull requests are: a fork's upstream, where its work goes there (DEV-169).
           const hosted = (yield* Effect.forEach(bindings, (binding) =>
-            Effect.map(connections.hostOf(remotesOf(binding)), (host) => (host === null ? [] : [{ ...host, binding }])),
+            Effect.gen(function* () {
+              const { remotes } = yield* pullRequestRemotes({
+                remotes: binding.remotes,
+                changeTarget: binding.changeTarget,
+                path: binding.repository,
+              })
+              const host = yield* connections.hostOf(remotes)
+              return host === null ? [] : [{ ...host, binding }]
+            }),
           )).flat()
           const [only] = hosted
           if (only === undefined)
@@ -1453,7 +1478,7 @@ export class Reviews extends Context.Service<
                   ? Effect.fail(error)
                   : Effect.andThen(
                       Effect.logWarning('draft_review did not succeed', error),
-                      Effect.fail(new ToolRefused({ message: 'Althar could not keep that draft. Try again, or tell the person.' })),
+                      Effect.fail(toolRefusalOf(error, 'Althar could not keep that draft')),
                     ),
               ),
             ),
@@ -1590,7 +1615,7 @@ export class Reviews extends Context.Service<
                 )
               return Effect.andThen(
                 Effect.logWarning('A coordinator pull request tool did not succeed', error),
-                Effect.fail(new ToolRefused({ message: 'Althar could not do that. Try again, or tell the person.' })),
+                Effect.fail(toolRefusalOf(error)),
               )
             }),
           )

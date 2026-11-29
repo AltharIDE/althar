@@ -26,26 +26,34 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Streaming, transport::Channel};
 
 use crate::{
-    PROTOCOL_VERSION,
+    MAX_HELLO_BYTES, PROTOCOL_VERSION,
     agent_capacity::worker_capacity,
+    agent_checkpoint::{CheckpointLimits, Written},
     agent_files::send_file,
+    agent_history,
     agent_managed::ManagedCommands,
+    agent_readiness::readiness_from,
     agent_reservation::{agent_service, reserve},
-    agent_setup::{DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, WorkspaceSetup, worker_environment},
+    agent_setup::{
+        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, tools_of,
+        worker_environment,
+    },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_tools::forward_tools,
     agent_workspace::{WorkspaceTransfer, workspace_patch},
     agent_workspace_set::{AgentWorkspace, WorkspaceSet},
+    cleanup::forget_run,
     diagnostic::{DiagnosticJournal, read_credentials},
     grpc::{WorkerEnrollment, control_client, endpoint},
     project::{cgroup_empty, cgroup_path, monotonic_ms},
     relay::{WorkerRelay, relay_channel},
-    valid_id,
+    update, valid_id,
     wire::{
         AgentHomeFrame, AgentRunAccepted, AgentRunBytes, AgentRunExit, AgentRunOutcome,
         AgentRunReady, AgentRunStart, AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest,
         AgentSnapshotResult, AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat,
-        AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
+        AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdateOutcome,
+        AgentWorkerUpdateState, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
         AgentWorkspaceSetupSource, agent_home_frame::Payload as HomeMessage,
         agent_worker_frame::Payload as WorkerMessage,
     },
@@ -228,6 +236,17 @@ impl AgentConfig {
             .any(|provider| provider.capability.project_id == ANY_PROJECT)
     }
 
+    /// What the worker's own check found, kept beside `signed-in`; none where it hasn't checked.
+    fn readiness(&self) -> Option<AgentWorkerReadiness> {
+        let path = self.signed_in.as_ref()?.with_file_name("readiness");
+        let providers: Vec<String> = self
+            .providers
+            .iter()
+            .map(|provider| provider.capability.provider_id.clone())
+            .collect();
+        readiness_from(&path, &providers)
+    }
+
     /// The configured agents signed in now, as the file the setup keeps says; none where it can't be read.
     fn signed_in(&self) -> Vec<String> {
         let Some(path) = &self.signed_in else {
@@ -290,6 +309,11 @@ impl AgentConfig {
             executable: path.into(),
         });
         Ok(())
+    }
+
+    /// Where its runs' checkouts go, a folder for each project.
+    pub fn workspaces(&self) -> &Path {
+        &self.root
     }
 
     fn provider(&self, project: &str, provider: &str) -> io::Result<&Provider> {
@@ -483,6 +507,10 @@ struct Slot {
     until: Instant,
     workspace_root: PathBuf,
     reserve_before_transfer: bool,
+    /// How much of a checkpoint its home takes at once, as its hello said.
+    checkpoint_limits: CheckpointLimits,
+    /// Why its last start failed, in words for the home, where it knows them.
+    problem: Option<String>,
     /// Where it keeps which agents are signed in, and the agents it has: said again with its capacity.
     sign_ins: Option<(PathBuf, Vec<String>)>,
 }
@@ -513,6 +541,12 @@ impl Slot {
                         }
                         _ => Vec::new(),
                     },
+                    readiness: match &self.sign_ins {
+                        Some((path, providers)) if self.sequence.is_multiple_of(4) => {
+                            readiness_from(&path.with_file_name("readiness"), providers)
+                        }
+                        _ => None,
+                    },
                 }),
             ),
         )
@@ -529,6 +563,24 @@ impl Slot {
         }
         self.until = sent + self.lease;
         Ok(())
+    }
+
+    /// Waits for `work`, its heartbeats going meanwhile: the home sends nothing else while it waits for the worker.
+    async fn alongside<T>(&mut self, work: impl Future<Output = T>) -> Result<T, Failure> {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(self.until) => return Err(invalid("The home stopped renewing the agent lease").into()),
+                _ = self.send_heartbeat.tick() => self.heartbeat().await?,
+                incoming = self.incoming.message() => match incoming?.and_then(|message| message.payload) {
+                    Some(HomeMessage::Heartbeat(heartbeat)) => self.acknowledge(heartbeat)?,
+                    Some(_) => return Err(invalid("The home sent work while the worker updates").into()),
+                    None => return Err(invalid("The home closed the agent worker stream").into()),
+                },
+                value = &mut work => return Ok(value),
+            }
+        }
     }
 
     async fn message(&mut self) -> Result<HomeMessage, Failure> {
@@ -562,11 +614,12 @@ impl AgentUnit {
         cwd: &Path,
         journal: &DiagnosticJournal,
         setup: Option<&SetupPlan>,
+        tools: &[String],
     ) -> Result<Self, Failure> {
         let mut args = setup.map_or_else(|| vec!["--agent-unit".into()], SetupPlan::guardian_args);
         args.push(provider.executable.clone().into_os_string());
         args.extend(provider.args.iter().map(OsString::from));
-        let unit = Self::open(agent_service(&run.run_id), cwd, &args, None).await?;
+        let unit = Self::open_with(agent_service(&run.run_id), cwd, &args, None, tools).await?;
         let recorded = unit
             .group
             .strip_prefix("/sys/fs/cgroup")
@@ -582,6 +635,17 @@ impl AgentUnit {
         cwd: &Path,
         args: &[OsString],
         parent: Option<&str>,
+    ) -> Result<Self, Failure> {
+        Self::open_with(name, cwd, args, parent, &[]).await
+    }
+
+    /// A unit whose guardian installs `tools` (`name@version`) before its setup runs.
+    async fn open_with(
+        name: String,
+        cwd: &Path,
+        args: &[OsString],
+        parent: Option<&str>,
+        tools: &[String],
     ) -> Result<Self, Failure> {
         let mut command = Command::new("/usr/bin/systemd-run");
         command.args([
@@ -600,6 +664,9 @@ impl AgentUnit {
             "--property=NoNewPrivileges=yes",
             "--property=UMask=0077",
         ]);
+        if !tools.is_empty() {
+            command.arg(format!("--setenv={TOOLS_VARIABLE}={}", tools.join(" ")));
+        }
         if let Some(parent) = parent {
             command.arg(format!("--property=Requisite={parent}"));
             command.arg(format!("--property=PartOf={parent}"));
@@ -817,7 +884,7 @@ async fn serve_agent(
                 Some(HomeMessage::Snapshot(request)) if request.run_id == run.run_id && checkpoints.is_empty() => {
                     let path = workspace.checkout(&request.workspace_id)
                         .or_else(|| managed.checkout(&request.workspace_id)).map(Path::to_owned);
-                    checkpoints.spawn(send_snapshot(slot.outgoing.clone(), path, request));
+                    checkpoints.spawn(send_snapshot(slot.outgoing.clone(), path, request, slot.checkpoint_limits));
                 }
                 Some(HomeMessage::FileRequest(request)) if files.len() < 2 => {
                     let file = request.file.as_ref().ok_or_else(|| invalid("No worker file identity"))?;
@@ -858,107 +925,172 @@ async fn serve_agent(
     }
 }
 
+/// How a checkpoint part's bytes go to the home: as a patch, a staged patch or commits.
+type PartFrame = fn(AgentRunBytes) -> WorkerMessage;
+
 async fn send_snapshot(
     outgoing: Sender,
     cwd: Option<PathBuf>,
     request: AgentSnapshotRequest,
+    limits: CheckpointLimits,
 ) -> io::Result<()> {
     let run_id = request.run_id;
     let workspace_id = request.workspace_id;
-    let result = match cwd {
-        Some(cwd) => {
-            workspace_patch(
-                &cwd,
-                &run_id,
-                &request.base_tree,
-                &request.base_head,
-                request.capture_index,
-            )
-            .await
-        }
-        None => Err(invalid(
-            "The requested repository is outside this worker workspace",
-        )),
+    let made = async {
+        let checkpoint = match cwd {
+            Some(cwd) => {
+                workspace_patch(
+                    &cwd,
+                    &run_id,
+                    &request.base_tree,
+                    &request.base_head,
+                    request.capture_index,
+                    limits,
+                )
+                .await?
+            }
+            None => {
+                return Err(invalid(
+                    "The requested repository is outside this worker workspace",
+                ));
+            }
+        };
+        let described = |part: &Written| -> io::Result<(u32, Vec<u8>)> {
+            let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+            part.digest(&mut |bytes| context.update(bytes))?;
+            let size = u32::try_from(part.size)
+                .map_err(|_| invalid("A checkpoint part is larger than the protocol carries"))?;
+            Ok((size, context.finish().as_ref().to_vec()))
+        };
+        let (size, sha256) = described(&checkpoint.patch)?;
+        let (commits_size, commits_sha256) = described(&checkpoint.commits)?;
+        let index = match &checkpoint.index {
+            Some((tree, part)) => {
+                let (size, sha256) = described(part)?;
+                Some(AgentSnapshotIndex {
+                    tree: tree.clone(),
+                    size,
+                    sha256,
+                })
+            }
+            None => None,
+        };
+        Ok::<_, io::Error>((
+            checkpoint,
+            size,
+            sha256,
+            commits_size,
+            commits_sha256,
+            index,
+        ))
     };
-    let checkpoint = match result {
-        Ok(checkpoint) => checkpoint,
+    let (checkpoint, size, sha256, commits_size, commits_sha256, index) = match made.await {
+        Ok(made) => made,
         Err(error) => {
             eprintln!("Could not checkpoint agent files: {error}");
+            // What is too large, and what to do, the home shows; anything else it says in its own words.
+            let problem = if error.kind() == io::ErrorKind::FileTooLarge {
+                error.to_string()
+            } else {
+                String::new()
+            };
             return send(
                 &outgoing,
                 WorkerMessage::Snapshot(AgentSnapshotResult {
                     run_id,
                     workspace_id,
                     unavailable: true,
+                    problem,
                     ..Default::default()
                 }),
             )
             .await;
         }
     };
-    let sha256 = |bytes: &[u8]| {
-        ring::digest::digest(&ring::digest::SHA256, bytes)
-            .as_ref()
-            .to_vec()
-    };
     send(
         &outgoing,
         WorkerMessage::Snapshot(AgentSnapshotResult {
             run_id: run_id.clone(),
             workspace_id,
-            tree: checkpoint.tree,
-            size: checkpoint.patch.len() as u32,
-            sha256: sha256(&checkpoint.patch),
-            head: checkpoint.head,
-            commits_size: checkpoint.commits.len() as u32,
-            commits_sha256: sha256(&checkpoint.commits),
-            index: checkpoint
-                .index
-                .as_ref()
-                .map(|(tree, bytes)| AgentSnapshotIndex {
-                    tree: tree.clone(),
-                    size: bytes.len() as u32,
-                    sha256: sha256(bytes),
-                }),
+            tree: checkpoint.tree.clone(),
+            size,
+            sha256,
+            head: checkpoint.head.clone(),
+            commits_size,
+            commits_sha256,
+            index,
             unavailable: false,
+            problem: String::new(),
         }),
     )
     .await?;
-    for chunk in checkpoint.patch.chunks(CHUNK_BYTES) {
-        send(
-            &outgoing,
-            WorkerMessage::Patch(AgentRunBytes {
-                run_id: run_id.clone(),
-                data: chunk.to_vec(),
-            }),
-        )
-        .await?;
+    // Each part from its file, a frame at a time: none is read whole into memory.
+    let mut parts: Vec<(&Written, PartFrame)> = vec![(&checkpoint.patch, WorkerMessage::Patch)];
+    if let Some((_, staged)) = &checkpoint.index {
+        parts.push((staged, WorkerMessage::IndexPatch));
     }
-    for chunk in checkpoint
-        .index
-        .iter()
-        .flat_map(|(_, bytes)| bytes.chunks(CHUNK_BYTES))
-    {
-        send(
-            &outgoing,
-            WorkerMessage::IndexPatch(AgentRunBytes {
-                run_id: run_id.clone(),
-                data: chunk.to_vec(),
-            }),
-        )
-        .await?;
-    }
-    for chunk in checkpoint.commits.chunks(CHUNK_BYTES) {
-        send(
-            &outgoing,
-            WorkerMessage::Commits(AgentRunBytes {
-                run_id: run_id.clone(),
-                data: chunk.to_vec(),
-            }),
-        )
-        .await?;
+    parts.push((&checkpoint.commits, WorkerMessage::Commits));
+    for (part, frame) in parts {
+        let mut chunks = part.chunks(CHUNK_BYTES)?;
+        while let Some(data) = chunks.next_chunk()? {
+            send(
+                &outgoing,
+                frame(AgentRunBytes {
+                    run_id: run_id.clone(),
+                    data,
+                }),
+            )
+            .await?;
+        }
     }
     Ok(())
+}
+
+/// Asked by its home between runs: its updater, as its timer would run it, its heartbeats going meanwhile; then how it
+/// went. On success the updater restarts it into its new release, and this never returns.
+async fn update_now(slot: &mut Slot) -> Result<(), Failure> {
+    let said = |outcome: AgentWorkerUpdateOutcome, version: String, message: String| {
+        WorkerMessage::UpdateState(AgentWorkerUpdateState {
+            outcome: outcome.into(),
+            version: version.chars().take(64).collect(),
+            message,
+        })
+    };
+    timeout(
+        REPLY_TIMEOUT,
+        send(
+            &slot.outgoing,
+            said(
+                AgentWorkerUpdateOutcome::Started,
+                String::new(),
+                String::new(),
+            ),
+        ),
+    )
+    .await??;
+    let tools = update::Tools::default();
+    let reply = match slot.alongside(update::run(&tools)).await? {
+        update::Outcome::Current { version } => {
+            said(AgentWorkerUpdateOutcome::Current, version, String::new())
+        }
+        update::Outcome::Waiting { version } => {
+            said(AgentWorkerUpdateOutcome::Waiting, version, String::new())
+        }
+        update::Outcome::Failed { message } => {
+            said(AgentWorkerUpdateOutcome::Failed, String::new(), message)
+        }
+    };
+    timeout(REPLY_TIMEOUT, send(&slot.outgoing, reply)).await??;
+    Ok(())
+}
+
+/// How an exchange with the home ended.
+#[derive(Debug, Eq, PartialEq)]
+pub enum SlotEnd {
+    /// It ran or reconciled what the home sent, or the home had nothing for it.
+    Served,
+    /// The person removed this worker from its home: it should take itself off this computer.
+    Removed,
 }
 
 pub async fn watch_agent_slot(
@@ -967,43 +1099,52 @@ pub async fn watch_agent_slot(
     relay: Option<&WorkerRelay<'_>>,
     config: &AgentConfig,
     journal: &DiagnosticJournal,
-) -> Result<(), Failure> {
+) -> Result<SlotEnd, Failure> {
     let journal_id = journal.agent_identity()?;
-    let mut slot = timeout(REPLY_TIMEOUT, async {
+    let Some(mut slot) = timeout(REPLY_TIMEOUT, async {
         let endpoint = endpoint(address, enrollment)?;
         let channel = match relay {
             Some(relay) => relay_channel(endpoint, relay).await?,
             None => endpoint.connect().await?,
         };
         let (outgoing, receiver) = mpsc::channel(4);
-        send(
-            &outgoing,
-            WorkerMessage::Hello(AgentWorkerHello {
-                worker_id: enrollment.worker_id.into(),
-                version: PROTOCOL_VERSION,
-                journal_id,
-                capacity: worker_capacity(&config.root),
-                reserve_before_transfer: true,
-                capabilities: config
-                    .providers
-                    .iter()
-                    .map(|provider| provider.capability.clone())
-                    .collect(),
-                any_project: config.any_project(),
-                reports_sign_in: config.signed_in.is_some(),
-                signed_in: config.signed_in(),
-                release: config.release.clone(),
-            }),
-        )
-        .await?;
+        let mut hello = AgentWorkerHello {
+            worker_id: enrollment.worker_id.into(),
+            version: PROTOCOL_VERSION,
+            journal_id,
+            capacity: worker_capacity(&config.root),
+            reserve_before_transfer: true,
+            capabilities: config
+                .providers
+                .iter()
+                .map(|provider| provider.capability.clone())
+                .collect(),
+            any_project: config.any_project(),
+            reports_sign_in: config.signed_in.is_some(),
+            signed_in: config.signed_in(),
+            release: config.release.clone(),
+            readiness: config.readiness(),
+            updates_on_request: update::available(),
+            // It keeps each project's history, so the home sends only what that copy lacks.
+            keeps_history: true,
+            histories: Vec::new(),
+        };
+        // What it holds, as much as its hello has room for once framed.
+        agent_history::tell(
+            &mut hello,
+            &agent_history::known(&config.root).await,
+            MAX_HELLO_BYTES - 256,
+        );
+        send(&outgoing, WorkerMessage::Hello(hello)).await?;
         let mut incoming = control_client(channel.clone())
             .run_agent(ReceiverStream::new(receiver))
             .await?
             .into_inner();
-        let Some(HomeMessage::Hello(hello)) =
-            incoming.message().await?.and_then(|frame| frame.payload)
-        else {
-            return Err(invalid("The home did not accept the agent worker").into());
+        let hello = match incoming.message().await?.and_then(|frame| frame.payload) {
+            Some(HomeMessage::Hello(hello)) => hello,
+            // Removed while it was away: the home says so in place of its hello.
+            Some(HomeMessage::Removed(_)) => return Ok(None),
+            _ => return Err(invalid("The home did not accept the agent worker").into()),
         };
         let lease = Duration::from_millis(hello.lease_ms.into());
         if hello.home_id != enrollment.home_id
@@ -1016,7 +1157,7 @@ pub async fn watch_agent_slot(
         }
         let mut send_heartbeat = interval(HEARTBEAT_EVERY);
         send_heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        Ok::<_, Failure>(Slot {
+        Ok::<_, Failure>(Some(Slot {
             channel,
             incoming,
             outgoing,
@@ -1037,52 +1178,72 @@ pub async fn watch_agent_slot(
                 )
             }),
             reserve_before_transfer: hello.reserve_before_transfer,
-        })
+            checkpoint_limits: CheckpointLimits::of(hello.takes_large_checkpoints),
+            problem: None,
+        }))
     })
-    .await??;
+    .await??
+    else {
+        return Ok(SlotEnd::Removed);
+    };
 
-    let reply = match slot.message().await? {
-        HomeMessage::Start(run) => {
-            let (outcome, exit_code, worker_busy) =
-                match execute(&mut slot, config, journal, &run).await {
-                    Ok((outcome, exit_code)) => (outcome, exit_code, false),
-                    Err(error) if error.downcast_ref::<WorkerBusy>().is_some() => {
-                        (AgentRunOutcome::StartFailed, None, true)
+    let reply = loop {
+        break match slot.message().await? {
+            // Only ever sent between runs, to a worker whose hello says it can: then the next instruction, on this stream.
+            HomeMessage::Update(_) => {
+                update_now(&mut slot).await?;
+                continue;
+            }
+            HomeMessage::Start(run) => {
+                let (outcome, exit_code, worker_busy) =
+                    match execute(&mut slot, config, journal, &run).await {
+                        Ok((outcome, exit_code)) => (outcome, exit_code, false),
+                        Err(error) if error.downcast_ref::<WorkerBusy>().is_some() => {
+                            (AgentRunOutcome::StartFailed, None, true)
+                        }
+                        Err(error) => return Err(error),
+                    };
+                AgentRunExit {
+                    run_id: run.run_id,
+                    outcome: outcome.into(),
+                    exit_code,
+                    worker_busy,
+                    problem: slot.problem.take().unwrap_or_default(),
+                }
+            }
+            HomeMessage::Reconcile(run) => {
+                if !valid_id(&run.workspace_id, "ws_") {
+                    return Err(invalid("The home sent an invalid workspace to reconcile").into());
+                }
+                let stopped = match journal.agent_group(&run.run_id)? {
+                    Some(group) => {
+                        let name = agent_service(&run.run_id);
+                        stop_group(&name, &cgroup_path(&name, &group)?).await
                     }
-                    Err(error) => return Err(error),
+                    // The guardian only grants a launch after its group was recorded.
+                    None => true,
                 };
-            AgentRunExit {
-                run_id: run.run_id,
-                outcome: outcome.into(),
-                exit_code,
-                worker_busy,
-            }
-        }
-        HomeMessage::Reconcile(run) => {
-            if !valid_id(&run.workspace_id, "ws_") {
-                return Err(invalid("The home sent an invalid workspace to reconcile").into());
-            }
-            let stopped = match journal.agent_group(&run.run_id)? {
-                Some(group) => {
-                    let name = agent_service(&run.run_id);
-                    stop_group(&name, &cgroup_path(&name, &group)?).await
+                AgentRunExit {
+                    run_id: run.run_id,
+                    outcome: if stopped {
+                        AgentRunOutcome::Stopped
+                    } else {
+                        AgentRunOutcome::Unconfirmed
+                    }
+                    .into(),
+                    exit_code: None,
+                    worker_busy: false,
+                    problem: String::new(),
                 }
-                // The guardian only grants a launch after its group was recorded.
-                None => true,
-            };
-            AgentRunExit {
-                run_id: run.run_id,
-                outcome: if stopped {
-                    AgentRunOutcome::Stopped
-                } else {
-                    AgentRunOutcome::Unconfirmed
-                }
-                .into(),
-                exit_code: None,
-                worker_busy: false,
             }
-        }
-        _ => return Err(invalid("Expected an agent run or reconciliation from the home").into()),
+            // Only ever sent between runs: the home refuses to remove a worker at work.
+            HomeMessage::Removed(_) => return Ok(SlotEnd::Removed),
+            _ => {
+                return Err(
+                    invalid("Expected an agent run or reconciliation from the home").into(),
+                );
+            }
+        };
     };
     let run_id = reply.run_id.clone();
     let start_failed = reply.outcome() == AgentRunOutcome::StartFailed;
@@ -1117,8 +1278,12 @@ pub async fn watch_agent_slot(
     .await??;
     if confirmed {
         journal.forget_agent_group(&run_id)?;
+        // Recorded and confirmed: nothing will ask for the run again, so what it made goes (cleanup.rs).
+        if let Err(error) = forget_run(&config.root, &run_id) {
+            eprintln!("Couldn't clean up after agent run {run_id}: {error}");
+        }
     }
-    Ok(())
+    Ok(SlotEnd::Served)
 }
 
 #[derive(Debug)]
@@ -1211,6 +1376,16 @@ async fn execute(
         Ok(None) => return Ok((AgentRunOutcome::Stopped, None)),
         Err(error) => {
             eprintln!("Could not stage the agent checkout: {error}");
+            // What the home shows: a disk without room, or a send too large, in words that say what to do.
+            slot.problem = error
+                .downcast_ref::<io::Error>()
+                .filter(|error| {
+                    matches!(
+                        error.kind(),
+                        io::ErrorKind::StorageFull | io::ErrorKind::FileTooLarge
+                    )
+                })
+                .map(ToString::to_string);
             return Ok((AgentRunOutcome::StartFailed, None));
         }
     };
@@ -1240,14 +1415,29 @@ async fn execute(
         .map(SkillDirectory::as_str)
         .transpose()?
         .unwrap_or_default();
-    let mut unit =
-        match AgentUnit::start(run, provider, &workspace.root, journal, setup.as_ref()).await {
-            Ok(unit) => unit,
-            Err(error) => {
-                eprintln!("Could not prepare the agent unit: {error}");
-                return Ok((AgentRunOutcome::StartFailed, None));
-            }
-        };
+    // Checked with the plan above: a setup asking for a tool it doesn't install never got here.
+    let tools = descriptor
+        .as_ref()
+        .map(tools_of)
+        .transpose()
+        .unwrap_or_default()
+        .unwrap_or_default();
+    let mut unit = match AgentUnit::start(
+        run,
+        provider,
+        &workspace.root,
+        journal,
+        setup.as_ref(),
+        &tools,
+    )
+    .await
+    {
+        Ok(unit) => unit,
+        Err(error) => {
+            eprintln!("Could not prepare the agent unit: {error}");
+            return Ok((AgentRunOutcome::StartFailed, None));
+        }
+    };
     let result = match run.tools {
         true => {
             // The listener stays on worker loopback. The home checks both
@@ -1321,7 +1511,11 @@ async fn stage_workspace(
         }
         return Ok(Some(AgentWorkspace::single(path)));
     };
-    let mut transfer = WorkspaceTransfer::create(path, &run.run_id, source)?;
+    let project = path
+        .parent()
+        .ok_or_else(|| invalid("The assigned worker workspace is unavailable"))?
+        .to_owned();
+    let mut transfer = WorkspaceTransfer::create(path, &run.run_id, source, &project)?;
     while !transfer.complete() {
         match slot.message().await? {
             HomeMessage::Checkout(frame)

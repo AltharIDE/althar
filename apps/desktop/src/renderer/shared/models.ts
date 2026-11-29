@@ -3,6 +3,7 @@ import { useSyncExternalStore } from 'react'
 import {
   type AgentModels,
   type AgentStatus,
+  type ProjectWorker,
   agentDefaultName,
   isAgentDefault,
   knownModelName,
@@ -361,14 +362,24 @@ export const effortId = (catalog: Catalog, key: string, name: string): string =>
   offeredOf(catalog, key).model?.efforts.find((offered) => effortWord(offered.name) === name)?.id ?? name
 
 /**
- * A model's default effort, in the words the picker shows: the person's, or
- * else the one it starts at by itself; until that is known, what its agent is
- * on, for the model it is on.
+ * The effort a session on a model starts at with none asked, in the words the
+ * picker shows: the person's default, or else the model's own; null until
+ * that is known. One the model doesn't offer is passed over, as the runtime
+ * passes over it. What its agent is on now is no part of it: that may be an
+ * effort asked of its latest session.
+ */
+export const startEffortOf = (catalog: Catalog, info: ModelInfo): string | null =>
+  effortName(catalog, info.id, catalog.defaults.get(info.id) ?? null) ??
+  effortName(catalog, info.id, offeredOf(catalog, info.id).model?.effort ?? null)
+
+/**
+ * A model's default effort, as a picker shows it: the one a session starts at;
+ * until that is known, what its agent is on, for the model it is on.
  */
 export const defaultEffortOf = (catalog: Catalog, info: ModelInfo): string | null => {
   const { agent, model } = offeredOf(catalog, info.id)
   const on = model !== undefined && model.id === agent?.model ? agent.effort : null
-  return effortName(catalog, info.id, catalog.defaults.get(info.id) ?? model?.effort ?? on)
+  return startEffortOf(catalog, info) ?? effortName(catalog, info.id, on)
 }
 
 /** Until the person pins a model: each agent's current one. */
@@ -531,4 +542,50 @@ export const moveTo = async (client: Client, threadId: string, current: Choice, 
   if (back && model === null && effort === null) await client.setAgent({ threadId, agentId })
   if (model !== null && (back || model !== current.model)) await client.setModel({ threadId, agentId, model })
   if (effort !== null && (back || effort !== current.effort)) await client.setEffort({ threadId, agentId, effort })
+}
+
+/** The worker a pick is for: the agents it has and has signed in, and the models each offers there, as its check found. */
+export type PickOn = Pick<ProjectWorker, 'providers' | 'signedIn' | 'readiness'>
+
+/**
+ * What a worker offers (ADR-103), from what its own check said: of the home's agents, those it has, signed in there where it
+ * says, each with the models it offers there, in its order, with what the home knows of the same model (its efforts, its
+ * description) where it knows it. An agent whose models the worker hasn't said offers only its own default, which is what
+ * a run there starts on: never the home's list, which the worker may not have.
+ */
+export const onWorker = (
+  known: ReadonlyArray<AgentModels>,
+  agents: ReadonlyArray<AgentStatus>,
+  worker: PickOn,
+): { readonly known: ReadonlyArray<AgentModels>; readonly agents: ReadonlyArray<AgentStatus> } => {
+  const there = new Map((worker.readiness?.models ?? []).map((entry) => [entry.providerId, entry.models]))
+  const offering = agents.filter((agent) => worker.providers.includes(agent.id) && (worker.signedIn?.includes(agent.id) ?? true))
+  return {
+    agents: offering,
+    known: offering.map((agent): AgentModels => {
+      const home = known.find((offered) => offered.agentId === agent.id)
+      const said = there.get(agent.id) ?? []
+      const models = said.map(
+        (model) =>
+          home?.models.find((one) => one.id === model.id) ?? {
+            id: model.id,
+            name: model.name,
+            description: null,
+            efforts: [],
+            effort: null,
+          },
+      )
+      const on = home?.model != null && said.some((model) => model.id === home.model) ? home.model : (said[0]?.id ?? null)
+      return {
+        agentId: agent.id,
+        models,
+        model: on,
+        effort: on !== null && on === home?.model ? home.effort : null,
+        defaults: home?.defaults ?? [],
+        blocked: home?.blocked ?? [],
+        probing: false,
+        images: home?.images ?? null,
+      }
+    }),
+  }
 }

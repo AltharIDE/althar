@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
 import { MOST_AT_ONCE } from '@althar/contracts'
 import {
@@ -19,8 +19,19 @@ import { reads } from '../../data/reads'
 import { useServices } from '../../data/services'
 import { useNow } from '../../shared/time'
 import { usePlaces } from '../../shared/usePlaces'
-import { computerWorkerOf, useRemoveWorker, useWorkerProjects, useWorkers, useWorkerSignIn } from '../../shared/useWorkers'
+import {
+  checkedUnready,
+  checkedWorker,
+  computerWorkerOf,
+  useRemoveWorker,
+  useWorkerCheck,
+  useWorkerProjects,
+  useWorkersRead,
+  useWorkerSignIn,
+} from '../../shared/useWorkers'
+import { useNewestWorkerRelease, usePressed, useWorkerUpdates, withIntents, workerUpdateOf } from '../../shared/workerUpdates'
 import { useAddWorker } from './useAddWorker'
+import { homesUi, useHomesUi } from '../homes/useHomes'
 import { useWindowHome } from '../homes/windowHome'
 import { PhonesDialog } from '../phones/PhonesDialog'
 import { phoneOf, usePairedPhones } from '../phones/usePairing'
@@ -29,6 +40,8 @@ import { EVERY, glanceOf, SLOTS } from '../tabs/useLoad'
 import s from './Settings.module.css'
 import { text } from './text'
 import { useAgentsAtOnce } from './useAgentsAtOnce'
+import { HomeSettings } from './HomeSettings'
+import { device } from '../../shared/device'
 
 /*
  * Settings › Computers: where the home's agents run (ADR-103). The home, with
@@ -46,7 +59,8 @@ import { useAgentsAtOnce } from './useAgentsAtOnce'
  * set up at. A home that takes workers only by its operator's certificates
  * gets the commands that add one by hand.
  * Under them, the phones paired with the home, each with Remove, and Pair a
- * phone…, the homes menu's own dialog.
+ * phone…, the Computers menu's own dialog. Add a worker…, from that menu,
+ * opens its dialog here.
  */
 
 export function ComputersSection({
@@ -54,12 +68,15 @@ export function ComputersSection({
   opened,
   onOpen,
   onTask,
+  folders,
 }: {
   start: StartModel
   /** The computer opened out: the home (`HOME`) or a worker, by its id; null for all of them. */
   opened: string | null
   onOpen: (id: string | null) => void
   onTask?: ((threadId: string) => void) | undefined
+  /** A home's finished tasks' folders, on its disk: under it, opened out, after its agents at once. */
+  folders?: ReactNode
 }) {
   const { client, host } = useServices()
   const reading = useQuery({
@@ -71,12 +88,26 @@ export function ComputersSection({
     retry: false,
   })
   const places = usePlaces(true)
-  const workers = useWorkers(true)
+  const workersRead = useWorkersRead(true)
+  // What was pressed, held over the reads until one confirms it.
+  const pressed = usePressed()
+  const workers = withIntents(workersRead.data ?? null, pressed.intents)
   const removing = useRemoveWorker()
   const picking = useWorkerProjects()
   const signing = useWorkerSignIn()
+  const checking = useWorkerCheck()
+  // Each worker's update, against the newest worker release: asked from here, or from the bar's Updates.
+  const newest = useNewestWorkerRelease()
+  const updates = useWorkerUpdates()
   const atOnce = useAgentsAtOnce()
   const [adding, setAdding] = useState(false)
+  // Add a worker…, from the Computers menu: open here as the section shows.
+  const { addWorker } = useHomesUi()
+  useEffect(() => {
+    if (!addWorker) return
+    homesUi.set({ addWorker: false })
+    setAdding(true)
+  }, [addWorker])
   const [pairing, setPairing] = useState(false)
   const phones = usePairedPhones()
   const now = useNow(false)
@@ -96,9 +127,12 @@ export function ComputersSection({
   // the home's workers, as this computer's own home or one reached over SSH is, never one paired over the network.
   const signsIn = host.workers !== undefined && here.canManageWorkers
   const confirmed = signing.confirmed
+  const checked = checking.confirmed
   useEffect(() => {
-    if (workers !== null) confirmed(workers.workers)
-  }, [confirmed, workers])
+    if (workers === null) return
+    confirmed(workers.workers)
+    checked(workers.workers)
+  }, [checked, confirmed, workers])
   return (
     <>
       <Computers
@@ -108,13 +142,22 @@ export function ComputersSection({
             ? null
             : {
                 enabled: workers.enabled,
-                list: workers.workers.map((one) =>
-                  computerWorkerOf(
-                    signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one,
+                list: workers.workers.map((one) => {
+                  const update = workerUpdateOf(one, newest, pressed.refused.get(one.workerId), pressed.cancelRefused.get(one.workerId))
+                  const check = checking.checks.get(one.workerId)
+                  const shown = computerWorkerOf(
+                    checkedWorker(signing.held.has(one.workerId) ? { ...one, signedIn: signing.held.get(one.workerId) ?? [] } : one, check),
                     (id) => names.get(id) ?? id,
                     signsIn,
-                  ),
-                ),
+                  )
+                  const unready = checkedUnready(shown.unready, check, shown.name)
+                  return {
+                    ...shown,
+                    ...(unready === undefined ? {} : { unready }),
+                    ...(one.release === undefined ? {} : { release: one.release }),
+                    ...(update === undefined ? {} : { update }),
+                  }
+                }),
               }
         }
         opened={opened}
@@ -127,6 +170,9 @@ export function ComputersSection({
         canRemove={here.canManageWorkers}
         {...(here.olderHome ? { text: { removeElsewhere: text.olderHome } } : {})}
         onTask={onTask}
+        onUpdate={updates.update}
+        onCancelUpdate={updates.cancel}
+        {...(newest === null ? {} : { newest })}
         allProjects={allProjects}
         {...(here.canManageWorkers
           ? {
@@ -146,22 +192,34 @@ export function ComputersSection({
               },
               signingIn: signing.signingIn,
               onPaste: signing.paste,
+              onCheckSignIn: signing.check,
               onCancelSignIn: signing.cancel,
+              onCheckWorker: (workerId: string) => {
+                const worker = workers?.workers.find((one) => one.workerId === workerId)
+                if (worker !== undefined) checking.check(worker)
+              },
               onOpenLink: (url: string) => window.open(url, '_blank', 'noopener'),
             })}
         homeSettings={
-          atOnce === null ? null : (
-            <SettingList>
-              <AgentsAtOnce
-                count={atOnce.atOnce.count}
-                own={atOnce.atOnce.own !== null}
-                machine={atOnce.atOnce.machine}
-                most={MOST_AT_ONCE}
-                onChange={atOnce.set}
-                fewer={places === null ? null : fewerOf(places)}
-                text={{ note: text.atOnceNote, mark: text.atOnceMark, value: text.atOnceValue }}
-              />
-            </SettingList>
+          atOnce === null && folders === undefined ? null : (
+            <HomeSettings inset>
+              {atOnce !== null && (
+                <SettingList>
+                  <AgentsAtOnce
+                    count={atOnce.atOnce.count}
+                    own={atOnce.atOnce.own !== null}
+                    machine={atOnce.atOnce.machine}
+                    most={MOST_AT_ONCE}
+                    onChange={atOnce.set}
+                    disabled={!atOnce.canSet}
+                    fewer={places === null ? null : fewerOf(places)}
+                    // Named by the home it's about: This Mac's, or runner-1's.
+                    text={text.atOnce(here.standalone ? here.name : device.this)}
+                  />
+                </SettingList>
+              )}
+              {folders}
+            </HomeSettings>
           )
         }
         slots={SLOTS}
@@ -190,6 +248,24 @@ export function ComputersSection({
       {removing.failed !== null && <Problem className={s.failed}>{removing.failed}</Problem>}
       {picking.failed !== null && <Problem className={s.failed}>{picking.failed}</Problem>}
       {atOnce?.failed === true && <Problem className={s.failed}>{text.failed}</Problem>}
+      {/* Asked before the home's workers are read, as from the Computers menu: held until they are, to pick the right way to add one. */}
+      {adding && workers === null && workersRead.isError && (
+        <Problem
+          className={s.failed}
+          action={
+            <>
+              <Button size="small" onClick={() => void workersRead.refetch()} disabled={workersRead.isFetching}>
+                {text.workersAgain}
+              </Button>
+              <Button size="small" variant="quiet" onClick={() => setAdding(false)}>
+                {text.workersCancel}
+              </Button>
+            </>
+          }
+        >
+          {text.workersUnread(here.name)}
+        </Problem>
+      )}
       {adding && workers?.adds === true && here.canManageWorkers && (
         <AddWorkerDialog
           home={here.name}
@@ -204,6 +280,8 @@ export function ComputersSection({
           onTrust={adder.trust}
           onAgain={adder.again}
           onStop={adder.stop}
+          onCheckWorker={adder.checkWorker}
+          onAllow={adder.allow}
           code={adder.code}
           unavailable={adder.unavailable}
           onCheck={adder.check}
@@ -211,13 +289,8 @@ export function ComputersSection({
           onClose={adder.close}
         />
       )}
-      {adding && (workers?.adds !== true || !here.canManageWorkers) && (
-        <AddWorkerByHandDialog
-          home={here.name}
-          enabled={workers?.enabled ?? false}
-          standalone={here.standalone}
-          onClose={() => setAdding(false)}
-        />
+      {adding && workers !== null && (workers.adds !== true || !here.canManageWorkers) && (
+        <AddWorkerByHandDialog home={here.name} enabled={workers.enabled} standalone={here.standalone} onClose={() => setAdding(false)} />
       )}
     </>
   )

@@ -1,4 +1,4 @@
-import { deepEqual, equal, ok, rejects } from 'node:assert/strict'
+import { deepEqual, equal, match, ok, rejects } from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,10 +10,10 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { setInterval, setTimeout as delay } from 'node:timers/promises'
-import { createHash, X509Certificate } from 'node:crypto'
+import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Client, credentials, status } from '@grpc/grpc-js'
-import { makeAgentWorkerPool, runAgentMethod, type AgentRunAssignment } from '../src/agentRuns.ts'
+import { isWorkerBusy, makeAgentWorkerPool, readBytes, runAgentMethod, type AgentRunAssignment } from '../src/agentRuns.ts'
 import { agentToolsMethod } from '../src/agentTools.ts'
 import { agentPreviewMethod } from '../src/agentPreviews.ts'
 import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc.ts'
@@ -46,13 +46,14 @@ const journalId = 'wjn_' + '5'.repeat(32)
 const providerId = 'codex'
 const placement = { projectId, workspaceId, providerId }
 
-const fixture = async (t: TestContext, id = homeId) => {
+const fixture = async (t: TestContext, id = homeId, { removed = false } = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-agent-worker-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = workerCertificates(root, true)
   const read = (name: string) => readFileSync(path(name))
   const fingerprint = workerCertificateFingerprint(new X509Certificate(read('enrolled.pem')).raw)
-  const enrolled = new Map([[fingerprint, workerId]])
+  // Removed by the person: not enrolled, and told so when it connects.
+  const enrolled = new Map(removed ? [] : [[fingerprint, workerId]])
   const outstanding = new Map<string, AgentRunAssignment>()
   const withdrawn = new Set<string>()
   const journals = new Map<string, string>()
@@ -78,6 +79,7 @@ const fixture = async (t: TestContext, id = homeId) => {
     certificatePem: read('home.pem'),
     privateKeyPem: read('home.key'),
     workerForCertificate: (value) => enrolled.get(value),
+    workerRemoved: (value) => removed && value === fingerprint,
     agentWorkers: pool,
   })
   t.after(home.close)
@@ -160,6 +162,9 @@ const hello = (
     signedIn: [],
     release: '',
     reserveBeforeTransfer: false,
+    updatesOnRequest: false,
+    keepsHistory: false,
+    histories: [],
     workerId: id,
     version: 1,
     journalId: journal,
@@ -202,7 +207,10 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
   await rejects(pool.start(workerId, { ...placement, providerId: 'other' }), /unavailable/)
 
   const pending = pool.start(workerId, placement)
-  await rejects(pool.start(workerId, placement), /already running/)
+  // A second start is turned away as one to wait for, not as a failure.
+  const refused: unknown = await pool.start(workerId, placement).catch((error: unknown) => error)
+  ok(isWorkerBusy(refused))
+  match(String(refused), /already running/)
   const start = await worker.read()
   ok(start?.case === 'start')
   const { runId } = start.value
@@ -245,9 +253,49 @@ void test('the enrolled stream owns one project-scoped agent run and confirms st
   equal(stop.value.runId, runId)
   worker.send({
     case: 'exit',
-    value: { $typeName: 'althar.worker.v1.AgentRunExit', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+    value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
   })
   equal((await stopping).outcome, AgentRunOutcome.STOPPED)
+  equal(await worker.read(), undefined)
+  deepEqual(pool.list(projectId), [])
+})
+
+void test('stops a run no lead holds any more, and frees the slot once the worker confirms it', { timeout: 15_000 }, async (t) => {
+  const { pool, connect } = await fixture(t)
+  const worker = connect()
+  worker.send(hello())
+  equal((await worker.read())?.case, 'hello')
+  equal(pool.stopRun(workerId), false)
+  const pending = pool.start(workerId, placement)
+  const start = await worker.read()
+  ok(start?.case === 'start')
+  const { runId } = start.value
+  worker.send({
+    case: 'ready',
+    value: {
+      $typeName: 'althar.worker.v1.AgentRunReady',
+      runId,
+      workspacePath: '/private/worker/workspace',
+      toolsPort: 0,
+      skillsPath: '',
+      mcpCommands: [],
+    },
+  })
+  const agent = await pending
+  deepEqual(
+    pool.list(projectId).map(({ busy }) => busy),
+    [true],
+  )
+  // The home has no use for it any more: the worker is asked to stop it, and the slot frees once it says it has.
+  ok(pool.stopRun(workerId))
+  const stop = await worker.read()
+  ok(stop?.case === 'stop')
+  equal(stop.value.runId, runId)
+  worker.send({
+    case: 'exit',
+    value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+  })
+  equal((await agent.exit).outcome, AgentRunOutcome.STOPPED)
   equal(await worker.read(), undefined)
   deepEqual(pool.list(projectId), [])
 })
@@ -392,11 +440,79 @@ void test('verifies the staged-file digest independently of the working checkout
   }
   const captured = await checkpoint(true)
   equal(captured.index?.tree, index)
-  deepEqual(captured.index?.patch, bytes)
-  deepEqual(captured.patch, Buffer.alloc(0))
+  deepEqual(readBytes(captured.index?.patch ?? new Uint8Array()), bytes)
+  deepEqual(readBytes(captured.patch), Buffer.alloc(0))
+  captured.release?.()
   await rejects(checkpoint(false), /wrong workspace transfer digest/)
   equal(agent.ownsRun(), false)
 })
+
+void test(
+  'takes back a checkpoint larger than an older home did, through its disk, and says what a worker found too large',
+  { timeout: 30_000 },
+  async (t) => {
+    const { pool, connect } = await fixture(t)
+    const worker = connect()
+    worker.send(hello(workerId, journalId))
+    const greeted = await worker.read()
+    ok(greeted?.case === 'hello')
+    // It tells the worker it takes large checkpoints.
+    equal(greeted.value.takesLargeCheckpoints, true)
+    const opening = pool.start(workerId, placement)
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    const { runId } = start.value
+    worker.send({
+      case: 'ready',
+      value: {
+        $typeName: 'althar.worker.v1.AgentRunReady',
+        runId,
+        workspacePath: '/worker/project',
+        toolsPort: 0,
+        skillsPath: '',
+        mcpCommands: [],
+      },
+    })
+    const agent = await opening
+    const base = 'a'.repeat(40)
+    const digest = (given: Uint8Array) => createHash('sha256').update(given).digest()
+    const empty = digest(Buffer.alloc(0))
+
+    // More than the 16 MiB patch an older home took: received in full.
+    const patch = randomBytes(17 * 1024 * 1024)
+    const large = agent.readPatch(base, base)
+    ok((await worker.read())?.case === 'snapshot')
+    worker.send({
+      case: 'snapshot',
+      value: create(AgentSnapshotResultSchema, {
+        runId,
+        head: base,
+        tree: 'd'.repeat(40),
+        size: patch.byteLength,
+        sha256: digest(patch),
+        commitsSize: 0,
+        commitsSha256: empty,
+      }),
+    })
+    for (let offset = 0; offset < patch.byteLength; offset += 2_048)
+      worker.send({ case: 'patch', value: create(AgentRunBytesSchema, { runId, data: patch.subarray(offset, offset + 2_048) }) })
+    const received = await large
+    ok(readBytes(received.patch).equals(patch))
+    ok(!(received.patch instanceof Uint8Array))
+    const file = received.patch.file
+    ok(existsSync(file))
+    received.release?.()
+    ok(!existsSync(file))
+
+    // Too large even so: the worker's own words, what is too large and what to do.
+    const refused = agent.readPatch(base, base)
+    ok((await worker.read())?.case === 'snapshot')
+    const problem = 'The worker’s new commits come to 5 GB; a checkpoint carries at most 4 GB of them at once.'
+    worker.send({ case: 'snapshot', value: create(AgentSnapshotResultSchema, { runId, unavailable: true, problem }) })
+    await rejects(refused, (error: Error) => error.message === problem)
+    equal(agent.ownsRun(), true)
+  },
+)
 
 void test('waits for a negotiated worker reservation before reading project bytes', { timeout: 15_000 }, async (t) => {
   const { pool, connect } = await fixture(t)
@@ -672,7 +788,7 @@ void test('managed output and stop stay attached to the selected task lease', { 
   equal((await worker.read())?.case, 'stop')
   worker.send({
     case: 'exit',
-    value: { $typeName: 'althar.worker.v1.AgentRunExit', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+    value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
   })
   equal((await agent.exit).outcome, AgentRunOutcome.STOPPED)
 })
@@ -777,7 +893,7 @@ void test('withdrawing one project grant rejects new work and lets the enrolled 
   equal((await worker.read())?.case, 'stop')
   worker.send({
     case: 'exit',
-    value: { $typeName: 'althar.worker.v1.AgentRunExit', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+    value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
   })
   equal((await agent.exit).outcome, AgentRunOutcome.STOPPED)
 })
@@ -868,6 +984,48 @@ void test(
 )
 
 void test(
+  'the native worker sweeps what a crash left, and a worker set up by hand stops once its home says it was removed',
+  { timeout: 15_000, skip: process.platform !== 'linux' },
+  async (t) => {
+    const { root, path, home } = await fixture(t, homeId, { removed: true })
+    const project = join(root, 'workspaces', projectId)
+    mkdirSync(project, { recursive: true, mode: 0o700 })
+    const run = 'war_' + '6'.repeat(32)
+    // A crash's leftovers: a checkout whose run the journal has no record of, and its import.
+    const leftovers = [join(project, `${workspaceId}-${run}`), join(project, `.${run}.import`)]
+    for (const folder of leftovers) mkdirSync(folder)
+    // Set up by its operator: never the worker's to remove.
+    const kept = join(project, workspaceId)
+    mkdirSync(kept)
+    const config = join(root, 'agent-config')
+    writeFileSync(config, [join(root, 'workspaces'), [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + home.port,
+        homeId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    t.after(() => child.kill())
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()))
+    deepEqual(await once(child, 'exit'), [0, null])
+    ok(stderr.includes('The home removed this worker.'), stderr)
+    for (const folder of leftovers) equal(existsSync(folder), false, folder)
+    ok(existsSync(kept))
+  },
+)
+
+void test(
   'the native worker checks out one repository and a repository set under systemd',
   { timeout: 25_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
@@ -897,6 +1055,21 @@ void test(
       sha256: createHash('sha256').update(bundle).digest(),
       contents: async function* () {
         yield bundle
+      },
+    }
+    // A later send, as the home makes it for a worker that holds HEAD: the task's files alone, without the history.
+    const again = git('commit-tree', tree, '-p', head, '-m', 'Snapshot again')
+    git('update-ref', 'refs/althar/worker-snapshot', again)
+    const thinArchive = join(root, 'thin.bundle')
+    git('bundle', 'create', thinArchive, 'refs/althar/worker-snapshot', '^' + head)
+    const thinBundle = readFileSync(thinArchive)
+    ok(thinBundle.length < bundle.length)
+    const thin = {
+      size: thinBundle.length,
+      head,
+      sha256: createHash('sha256').update(thinBundle).digest(),
+      contents: async function* () {
+        yield thinBundle
       },
     }
     const provider = join(root, 'agent.sh')
@@ -974,27 +1147,33 @@ void test(
     const open = async (grouped: boolean) => {
       for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(8000) })) {
         if (child.exitCode !== null) throw new Error(stderr())
-        if (pool.list(projectId).some((slot) => !slot.busy))
-          return pool.start(workerId, placement, {
-            ...(grouped
-              ? {
-                  repositories: [
-                    { workspaceId, directory: 'api', checkout },
-                    { workspaceId: webId, directory: 'web', checkout },
-                  ],
-                }
-              : { checkout }),
-            toolPort,
-            skills: [{ path: '.agents/skills/fixture/SKILL.md', data: Buffer.from('Worker skill'), executable: false }],
-            setup: grouped
-              ? {
-                  repositories: [
-                    { workspaceId, directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
-                    { workspaceId: webId, directory: '', commands: ['printf second-setup > web-setup.log; printf web-failed; exit 7'] },
-                  ],
-                }
-              : { directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
-          })
+        if (!pool.list(projectId).some((slot) => !slot.busy)) continue
+        // Back for its next run, it says it keeps the history it was sent, and holds HEAD: that run is sent only what's new.
+        if (grouped) {
+          const told = pool.history(workerId, projectId)
+          equal(told?.keeps, true)
+          ok(told.commits.includes(head), stderr())
+        }
+        return pool.start(workerId, placement, {
+          ...(grouped
+            ? {
+                repositories: [
+                  { workspaceId, directory: 'api', checkout: thin },
+                  { workspaceId: webId, directory: 'web', checkout: thin },
+                ],
+              }
+            : { checkout }),
+          toolPort,
+          skills: [{ path: '.agents/skills/fixture/SKILL.md', data: Buffer.from('Worker skill'), executable: false }],
+          setup: grouped
+            ? {
+                repositories: [
+                  { workspaceId, directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
+                  { workspaceId: webId, directory: '', commands: ['printf second-setup > web-setup.log; printf web-failed; exit 7'] },
+                ],
+              }
+            : { directory: '', commands: ['printf worker-setup > setup.log', 'printf ready'] },
+        })
       }
       throw new Error(stderr() || 'The native worker did not connect')
     }
@@ -1073,7 +1252,7 @@ void test(
         await scratch.write(Buffer.from('A separate change\n'))
         equal(Buffer.from(await spoken).toString(), 'Home source\nA separate change\n')
         equal(readFileSync(join(leadCheckout, 'README.md'), 'utf8'), 'Home source\n')
-        ok(Buffer.from((await agent.readPatch(tree, head, id)).patch).includes('+A separate change'))
+        ok(readBytes((await agent.readPatch(tree, head, id)).patch).includes('+A separate change'))
         await scratch.stop()
         await rejects(agent.readPatch(tree, head, id), /does not own/)
       }
@@ -1114,16 +1293,16 @@ void test(
       writeFileSync(join(leadCheckout, 'stage.txt'), 'unstaged on the native worker\n')
       const change = await agent.readPatch(tree, head, grouped ? workspaceId : undefined, true)
       equal(change.index?.tree, staged)
-      ok(Buffer.from(change.index?.patch ?? []).includes('+staged on the native worker'))
-      ok(!Buffer.from(change.index?.patch ?? []).includes('unstaged on the native worker'))
-      ok(Buffer.from(change.patch).includes('+unstaged on the native worker'))
-      ok(Buffer.from(change.patch).includes('+' + data))
+      ok(readBytes(change.index?.patch ?? new Uint8Array()).includes('+staged on the native worker'))
+      ok(!readBytes(change.index?.patch ?? new Uint8Array()).includes('unstaged on the native worker'))
+      ok(readBytes(change.patch).includes('+unstaged on the native worker'))
+      ok(readBytes(change.patch).includes('+' + data))
       if (grouped) {
         equal(readFileSync(join(agent.workspacePath, 'web/README.md'), 'utf8'), 'Home source\n')
         const secondSetup = agent.setup?.repositories.find((one) => one.workspaceId === webId)
         equal(secondSetup?.exitCode, 7)
         equal(Buffer.from(secondSetup?.outputTail ?? []).toString(), 'web-failed')
-        ok(Buffer.from((await agent.readPatch(tree, head, webId)).patch).includes('+second-setup'))
+        ok(readBytes((await agent.readPatch(tree, head, webId)).patch).includes('+second-setup'))
         await rejects(agent.readPatch(tree, head, 'ws_' + '8'.repeat(32)), /does not own/)
       }
       const response = await fetch('http://127.0.0.1:' + agent.toolPort + '/mcp', {
@@ -1133,6 +1312,10 @@ void test(
       equal(await response.text(), 'home tools')
       equal((await agent.stop()).outcome, AgentRunOutcome.STOPPED)
       equal(existsSync(agent.skillsPath), false)
+      // Its end recorded, nothing asks for the run again: the worker takes its checkout away.
+      for await (const _ of setInterval(25, undefined, { signal: AbortSignal.timeout(5_000) })) {
+        if (!existsSync(agent.workspacePath)) break
+      }
     }
   },
 )
@@ -1165,7 +1348,7 @@ void test(
     await rejects(pool.start(workerId, placement), /already running/)
     resumed.send({
       case: 'exit',
-      value: { $typeName: 'althar.worker.v1.AgentRunExit', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
+      value: { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId, outcome: AgentRunOutcome.STOPPED },
     })
     equal(await resumed.read(), undefined)
     const reconnected = connect()

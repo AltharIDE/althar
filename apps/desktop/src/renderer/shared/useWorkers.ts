@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
 import type { ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
@@ -36,8 +36,14 @@ export const text = {
 
 /** Null while nothing shows them, before the first reading, or where the home can't say, as an older Althar can't. */
 export const useWorkers = (shown: boolean): HomeWorkers | null => {
+  const reading = useWorkersRead(shown)
+  return shown ? (reading.data ?? null) : null
+}
+
+/** The read of the home's workers itself: what it gave, whether it failed, and reading again, where that matters. */
+export const useWorkersRead = (shown: boolean) => {
   const { client } = useServices()
-  const reading = useQuery({
+  return useQuery({
     queryKey: keys.workers,
     queryFn: () => client.getWorkers(),
     enabled: shown,
@@ -46,7 +52,6 @@ export const useWorkers = (shown: boolean): HomeWorkers | null => {
     staleTime: 0,
     retry: false,
   })
-  return shown ? (reading.data ?? null) : null
 }
 
 export interface RemoveWorkerModel {
@@ -125,7 +130,34 @@ export const computerWorkerOf = (worker: HomeWorker, agentName: (id: string) => 
     reachable: reachable && worker.ssh !== undefined,
     // Offline, yet holding a task's workspace: it went offline during that task, and keeps it until it says it stopped.
     stranded: !worker.connected && worker.busy,
+    ...(unreadyOf(worker) === undefined ? {} : { unready: unreadyOf(worker) }),
   }
+}
+
+/**
+ * What a worker's own check found that stops a task there (ADR-103), in words, with the command its administrator runs:
+ * its agents' sandbox, which Runs on greys it out for. None where it starts, or the worker hasn't checked.
+ */
+export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker['unready'] => {
+  const sandbox = worker.readiness?.sandbox
+  if (sandbox === undefined || sandbox.starts) return undefined
+  if (sandbox.problem === 'NoUserNamespaces')
+    return sandbox.fix === undefined
+      ? {
+          title: 'Its agents’ sandbox can’t start.',
+          body: 'This Linux keeps user namespaces off, which it needs. Have its administrator turn them on.',
+        }
+      : {
+          title: 'Its agents’ sandbox can’t start.',
+          body: 'This Linux lets only programs it names make the namespaces it needs. Have its administrator run this once there:',
+          command: sandbox.fix,
+        }
+  if (sandbox.problem === 'NoBubblewrap' || sandbox.problem === 'NoSocat')
+    return {
+      title: 'Its agents’ sandbox can’t start.',
+      body: 'Its release lacks what the sandbox needs: add it again to install it afresh.',
+    }
+  return { title: 'Its agents’ sandbox can’t start.', body: 'Its check found bubblewrap couldn’t make a sandbox there.' }
 }
 
 /** A worker as the load popover lists it, under the home's readings: where it stands, and the task it runs or what it has free. */
@@ -181,6 +213,100 @@ export const useWorkerProjects = (): WorkerProjectsModel => {
   return { set, failed }
 }
 
+/** A worker's check run from here, by Check again: under way, what it found, or that it couldn't run. */
+export type WorkerCheckView =
+  | { readonly kind: 'checking' }
+  | { readonly kind: 'checked'; readonly sandbox: NonNullable<HomeWorker['readiness']>['sandbox'] }
+  | { readonly kind: 'failed' }
+  /** Its release ran its check without saying what it found: an older one. */
+  | { readonly kind: 'unsaid' }
+
+export const checkText = {
+  stillFails: 'Checked again: it still can’t start.',
+  failed: (name: string) => `Couldn’t check ${name} over SSH. Althar’s log says why.`,
+  unsaid: (name: string) => `${name}’s release doesn’t say what its check found. Update it, then check again.`,
+}
+
+export interface WorkerCheckModel {
+  /** Each worker checked from here, by its id: held over the home's reads until one says what it found. */
+  readonly checks: ReadonlyMap<string, WorkerCheckView>
+  readonly check: (worker: HomeWorker) => void
+  /** Lets go of each check a read of the home now says too. */
+  readonly confirmed: (workers: ReadonlyArray<HomeWorker>) => void
+}
+
+/**
+ * Check again on a worker's sandbox problem: the worker's whole check, run now over the SSH address it was set up at, as
+ * after a sign-in. What it found shows at once, over the home's reads, until the worker's next heartbeats tell its home
+ * the same: a sandbox an administrator let start clears within seconds of the press, not at the next hourly check.
+ */
+export const useWorkerCheck = (): WorkerCheckModel => {
+  const { host } = useServices()
+  const bridge = host.workers
+  const [checks, setChecks] = useState<ReadonlyMap<string, WorkerCheckView>>(new Map())
+  const check = useCallback(
+    (worker: HomeWorker) => {
+      const ssh = worker.ssh
+      if (bridge === undefined || ssh === undefined) return
+      const id = worker.workerId
+      const settle = (view: WorkerCheckView) =>
+        setChecks((before) => (before.get(id)?.kind === 'checking' ? new Map(before).set(id, view) : before))
+      setChecks((before) => new Map(before).set(id, { kind: 'checking' }))
+      bridge.check(ssh).then(
+        (found) =>
+          // A release that doesn't say its check: the home's reads stand, with why nothing changed.
+          settle(
+            found === null
+              ? { kind: 'unsaid' }
+              : {
+                  kind: 'checked',
+                  sandbox: found.starts
+                    ? { starts: true }
+                    : { starts: false, problem: found.problem, ...(found.fix === undefined ? {} : { fix: found.fix }) },
+                },
+          ),
+        () => settle({ kind: 'failed' }),
+      )
+    },
+    [bridge],
+  )
+  // A sandbox that starts now is let go once the home says so too; one that still fails keeps its line until the next press,
+  // or until the home says it starts after all.
+  const confirmed = useCallback(
+    (workers: ReadonlyArray<HomeWorker>) =>
+      setChecks((before) => {
+        const still = [...before].filter(([id, view]) => {
+          const sandbox = workers.find((one) => one.workerId === id)?.readiness?.sandbox
+          return sandbox === undefined || view.kind === 'checking' || !sandbox.starts
+        })
+        return still.length === before.size ? before : new Map(still)
+      }),
+    [],
+  )
+  return { checks, check, confirmed }
+}
+
+/** A worker as Check again found it: its sandbox, as the check said, over the home's read. */
+export const checkedWorker = (worker: HomeWorker, view: WorkerCheckView | undefined): HomeWorker =>
+  view?.kind !== 'checked' || worker.readiness === undefined
+    ? worker
+    : { ...worker, readiness: { ...worker.readiness, sandbox: view.sandbox } }
+
+/** Its problem, with Check again's press as it stands: under way, or what it found where that is no change. */
+export const checkedUnready = (
+  unready: ComputerWorker['unready'],
+  view: WorkerCheckView | undefined,
+  name: string,
+): ComputerWorker['unready'] =>
+  unready === undefined || view === undefined
+    ? unready
+    : view.kind === 'checking'
+      ? { ...unready, checking: true }
+      : {
+          ...unready,
+          note: view.kind === 'failed' ? checkText.failed(name) : view.kind === 'unsaid' ? checkText.unsaid(name) : checkText.stillFails,
+        }
+
 export interface WorkerSignInModel {
   readonly signingIn: WorkerSignInView | null
   /** Who is signed in on a worker, as a sign-in that ended here showed it, until a read of the home says so too. */
@@ -188,6 +314,8 @@ export interface WorkerSignInModel {
   readonly confirmed: (workers: ReadonlyArray<HomeWorker>) => void
   readonly start: (worker: HomeWorker, agent: string) => void
   readonly paste: (code: string) => void
+  /** Reads who is signed in on the worker again, for a sign-in run in a terminal there. */
+  readonly check: () => void
   readonly cancel: () => void
 }
 
@@ -199,6 +327,10 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
   const { host } = useServices()
   const bridge = host.workers
   const [signingIn, setSigningIn] = useState<WorkerSignInView | null>(null)
+  // The worker a sign-in is under way on, by its SSH address, for Check; and the sign-in as it stands, for its answer.
+  const address = useRef<string | undefined>(undefined)
+  const signingInRef = useRef<WorkerSignInView | null>(null)
+  signingInRef.current = signingIn
   const [held, setHeld] = useState<ReadonlyMap<string, ReadonlyArray<string>>>(new Map())
   useEffect(
     () =>
@@ -206,6 +338,19 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
         setSigningIn((was) => {
           if (was === null) return was
           switch (event.kind) {
+            case 'getting':
+              return {
+                ...was,
+                step: {
+                  kind: 'getting',
+                  percent:
+                    event.totalBytes !== undefined && event.totalBytes > 0
+                      ? Math.min(100, Math.floor((event.bytes / event.totalBytes) * 100))
+                      : 0,
+                },
+              }
+            case 'terminal':
+              return { ...was, step: { kind: 'terminal', command: event.command } }
             case 'device':
               return { ...was, step: { kind: 'code', code: event.code, page: event.page } }
             case 'browser':
@@ -219,7 +364,8 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
               // next heartbeats), so an older read never takes it back.
               const signedIn = event.agents.filter((agent) => agent.signedIn).map((agent) => agent.id)
               setHeld((before) => new Map(before).set(was.workerId, signedIn))
-              return null
+              // A sign-in run in a terminal stays, its line and Check, until it is done there.
+              return was.step.kind === 'terminal' && !signedIn.includes(was.agent) ? was : null
             }
             default:
               return was
@@ -247,6 +393,7 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
     confirmed,
     start: (worker, agent) => {
       if (bridge === undefined || worker.ssh === undefined) return
+      address.current = worker.ssh
       setSigningIn({ workerId: worker.workerId, agent, step: { kind: 'starting' } })
       // Codex signs in with a one-time code on another device; Claude Code's page shows a code to paste back.
       bridge.signIn(worker.ssh, agent, agent === 'codex' ? 'device' : 'browser').catch((error: unknown) =>
@@ -259,6 +406,30 @@ export const useWorkerSignIn = (): WorkerSignInModel => {
     },
     paste: (code) => {
       void bridge?.signInAct({ paste: code })
+    },
+    check: () => {
+      const ssh = address.current
+      const at = signingInRef.current
+      if (bridge === undefined || ssh === undefined || at === null) return
+      setSigningIn((was) => (was?.step.kind === 'terminal' ? { ...was, step: { ...was.step, checking: true, notYet: false } } : was))
+      // Its answer, for the sign-in it was asked for, as long as that is still the one under way.
+      const settle = (signedIn: boolean | undefined, ids: ReadonlyArray<string>) => {
+        if (signedIn === true) setHeld((before) => new Map(before).set(at.workerId, ids))
+        setSigningIn((was) =>
+          was === null || was.workerId !== at.workerId || was.agent !== at.agent || was.step.kind !== 'terminal'
+            ? was
+            : signedIn === true
+              ? null
+              : { ...was, step: { ...was.step, checking: false, notYet: signedIn === false } },
+        )
+      }
+      bridge.agents(ssh).then(
+        (agents) => {
+          const ids = agents.filter((one) => one.signedIn).map((one) => one.id)
+          settle(ids.includes(at.agent), ids)
+        },
+        () => settle(undefined, []),
+      )
     },
     cancel: () => {
       setSigningIn(null)

@@ -7,7 +7,7 @@ import { sshArguments } from '@althar/transport-node'
 
 import script from '../../../../host/bootstrap/ssh.sh?raw'
 import type { SshHomeTarget } from '../../homes'
-import type { WorkerAgent, WorkerSetup, WorkerSetupAction, WorkerSignInEvent } from '../../workers'
+import type { WorkerAgent, WorkerCheck, WorkerSetup, WorkerSetupAction, WorkerSignInEvent } from '../../workers'
 import type { Fields } from '../../logs/logFile'
 import { ReleaseProblem, type HostRelease, type WorkerRelease } from './release'
 import { loggedInWith, type SetupSystem } from './setup'
@@ -43,10 +43,42 @@ const lastWords = (stderr: string) =>
     .at(-1)
     ?.slice(0, 300)
 
-const STEP = { reach: 0, look: 1, get: 2, enroll: 3, start: 4 } as const
-const STEP_NAMES = ['reach', 'look', 'get', 'enroll', 'start', 'done']
+const STEP = { reach: 0, look: 1, get: 2, enroll: 3, start: 4, check: 5 } as const
+const STEP_NAMES = ['reach', 'look', 'get', 'enroll', 'start', 'check', 'done']
 /** A field of an event as text: its string, else nothing. */
 const textOf = (value: unknown) => (typeof value === 'string' ? value : '')
+
+const ALLOWED = new Set(['NeedsAdministrator', 'SandboxStillFails', 'SandboxUnfixable'])
+
+/** The worker's check, from its `check done` event: kept to what the window shows. */
+export const checkOf = (event: Readonly<Record<string, unknown>> | undefined): WorkerCheck | undefined => {
+  if (event === undefined || typeof event.sandbox !== 'object' || event.sandbox === null) return undefined
+  const sandbox = event.sandbox as { starts?: unknown; problem?: unknown; fix?: unknown }
+  const agents = Array.isArray(event.agents) ? (event.agents as ReadonlyArray<Record<string, unknown>>) : []
+  return {
+    sandbox:
+      sandbox.starts === true
+        ? { starts: true }
+        : {
+            starts: false,
+            problem: typeof sandbox.problem === 'string' ? sandbox.problem : 'Failed',
+            ...(typeof sandbox.fix === 'string' && sandbox.fix.length <= 4_096 && !sandbox.fix.includes('\n') ? { fix: sandbox.fix } : {}),
+          },
+    agents: agents.flatMap((agent) =>
+      typeof agent.id === 'string' && typeof agent.name === 'string' && typeof agent.signedIn === 'boolean'
+        ? [
+            {
+              id: agent.id,
+              name: agent.name,
+              signedIn: agent.signedIn,
+              ...(typeof agent.started === 'boolean' ? { started: agent.started } : {}),
+              ...(typeof agent.message === 'string' ? { message: agent.message.slice(0, 300) } : {}),
+            },
+          ]
+        : [],
+    ),
+  }
+}
 
 /** Where it goes in main.log: Althar's own log, for what went wrong. */
 export interface WorkerLog {
@@ -59,6 +91,12 @@ export interface WorkerLog {
  * What of a program's words may go to the log: never a one-time code, the home's grant or anything as long as a key or
  * a token (base64 of 40 characters or more), and its last lines only.
  */
+/**
+ * How long a release's transfer to a worker may take, with unpacking and checking it: ten minutes, and as long as its bytes
+ * take at 128 KiB/s, the slowest the worker's own downloads allow (apps/host/src/updates/network.ts `downloadTime`).
+ */
+export const transferTime = (bytes: number) => 10 * 60_000 + Math.ceil(bytes / 131_072) * 1000
+
 export const forTheLog = (text: string, lines = 20) =>
   text
     .replaceAll(/althar-worker1\.[A-Za-z0-9._-]+/g, 'althar-worker1.…')
@@ -111,6 +149,15 @@ export const workerSshArgs = (target: SshHomeTarget, verbose = false) => {
 
 /** A worker's SSH address as the home keeps it, `user@host` or `user@host:port`, and back. */
 export const sshAddressOf = (target: SshHomeTarget) => (target.port === undefined ? target.target : `${target.target}:${target.port}`)
+/**
+ * The line a person runs in a terminal here to run `command` on the worker at this SSH address, with a terminal of its
+ * own there (`-t`), as an agent's own sign-in needs: by its address, its port where it has one.
+ */
+export const terminalLine = (address: string, command: string) => {
+  const target = sshTargetOf(address)
+  return ['ssh', '-t', ...(target.port === undefined ? [] : ['-p', String(target.port)]), target.target, quote(command)].join(' ')
+}
+
 export const sshTargetOf = (address: string): SshHomeTarget => {
   const match = /^(.*?)(?::(\d{1,5}))?$/u.exec(address)
   const port = match?.[2] === undefined ? undefined : Number(match[2])
@@ -158,7 +205,18 @@ export const workerSetups = (
     operation: string,
     args: ReadonlyArray<string>,
     signal: AbortSignal,
-    { verbose = false, timeout = 60_000, event }: { verbose?: boolean; timeout?: number; event?: (event: Event) => void } = {},
+    {
+      verbose = false,
+      timeout = 60_000,
+      event,
+      late,
+    }: {
+      verbose?: boolean
+      timeout?: number
+      event?: (event: Event) => void
+      /** What it stopping at its deadline means, where that isn't the connection's failure. */
+      late?: () => Stopped
+    } = {},
   ) => {
     const ran = await system.run('ssh', [...workerSshArgs(target, verbose), `sh -s -- ${[operation, ...args].map(quote).join(' ')}`], {
       input: script,
@@ -186,6 +244,8 @@ export const workerSetups = (
         stderr: forTheLog(ran.stderr),
       })
     else log.info('Worker SSH call done', { operation, target: sshAddressOf(target) })
+    // Its deadline, before what SSH exits with when stopped (255, as for a connection that failed).
+    if (ran.timedOut === true && late !== undefined && !events.some((one) => one.state === 'failed')) throw late()
     if (ran.code === 255 && !events.some((one) => one.state === 'failed')) {
       const words = lastWords(ran.stderr)
       if (/HOST IDENTIFICATION HAS CHANGED/i.test(ran.stderr)) throw new Stopped('HostKeyChanged', STEP.reach, words)
@@ -298,7 +358,9 @@ export const workerSetups = (
       // As a home is, a worker runs as a user of its own, reached with the key that logged in.
       const key = await acceptedKey(target, probed.stderr, signal)
       say('useradd --create-home althar · your SSH key to ~althar/.ssh/authorized_keys · loginctl enable-linger althar')
-      await bootstrap(target, 'root-login', [key], signal)
+      const made = await bootstrap(target, 'root-login', [key], signal)
+      if (made.events.some((one) => one.step === 'setup' && one.state === 'done' && one.sandboxRule === true))
+        say('AppArmor: bubblewrap may make namespaces for the worker (/etc/apparmor.d/althar-worker-bwrap)')
       target = { ...target, target: `althar@${hostOf(target.target)}` }
       set({ target })
       say(`$ ssh ${target.target}`)
@@ -312,12 +374,19 @@ export const workerSetups = (
       throw new Stopped(error instanceof ReleaseProblem ? error.code : 'ReleaseRejected', STEP.get)
     }
     const release = found
-    set({ version: release.version, progress: { bytes: 0, total: release.bytes } })
+    // Downloaded on the machine, a release comes as its base where it has one: each agent's program follows with its sign-in.
+    // Sent from here, it goes whole.
+    const base = release.base
+    set({ version: release.version, progress: { bytes: 0, total: base?.bytes ?? release.bytes } })
     const signed = [release.sha256, String(release.bytes), String(release.unpackedBytes)]
     const trust = [Buffer.from(release.envelope).toString('base64'), Buffer.from(release.key).toString('base64')]
     const install = async (method: 'download' | 'upload', source: string) => {
-      const ran = await bootstrap(target, 'worker-install', [method, ...signed, source, ...trust], signal, {
-        timeout: 15 * 60_000,
+      const asked = method === 'download' && base !== undefined ? [base.sha256, String(base.bytes), String(base.unpackedBytes)] : signed
+      const total = method === 'download' && base !== undefined ? base.bytes : release.bytes
+      const ran = await bootstrap(target, 'worker-install', [method, ...asked, source, ...trust], signal, {
+        timeout: transferTime(total),
+        // Still downloading at its deadline: sent from here instead.
+        ...(method === 'download' ? { late: () => new Stopped('CannotDownload', STEP.get) } : {}),
         event: (one) => {
           if (one.step === 'get' && typeof one.bytes === 'number' && typeof one.totalBytes === 'number')
             set({ progress: { bytes: one.bytes, total: one.totalBytes } })
@@ -330,7 +399,7 @@ export const workerSetups = (
     }
     try {
       say(`Release ${release.version}: downloading on the machine`)
-      return await install('download', release.url)
+      return await install('download', base?.url ?? release.url)
     } catch (error) {
       if (!(error instanceof Stopped) || error.code !== 'CannotDownload') throw error
     }
@@ -357,7 +426,7 @@ export const workerSetups = (
           ...(target.port === undefined ? [] : ['-P', String(target.port)]),
           target.target,
         ],
-        { input: `put "${file}" "${started.uploadPath}"\n`, signal, timeout: 15 * 60_000 },
+        { input: `put "${file}" "${started.uploadPath}"\n`, signal, timeout: transferTime(release.bytes) },
       )
       if (signal.aborted) throw signal.reason
       if (sent.code !== 0) {
@@ -379,6 +448,22 @@ export const workerSetups = (
             : []
         })
       : []
+
+  /** The check that ends adding it, or ran again: done, and at its step where it found the worker can't run a task yet. */
+  const checked = (events: ReadonlyArray<Event>) => {
+    const check = checkOf(events.findLast((one) => one.step === 'check' && one.state === 'done'))
+    const ready = check === undefined || (check.sandbox.starts && check.agents.every((agent) => agent.started !== false))
+    if (check !== undefined)
+      log.info('Adding a worker: checked', {
+        worker: setup!.name,
+        sandbox: check.sandbox.starts ? 'starts' : check.sandbox.problem,
+        agents: check.agents
+          .map((agent) => `${agent.id}:${agent.started === undefined ? 'signed out' : agent.started ? 'started' : 'failed'}`)
+          .join(' '),
+      })
+    if (check !== undefined && !check.sandbox.starts) say(`Sandbox: ${check.sandbox.problem}`)
+    set({ phase: 'done', at: ready ? STEP.check + 1 : STEP.check, checking: false, ...(check === undefined ? {} : { check }) })
+  }
 
   const go = (work: (signal: AbortSignal) => Promise<void>) => {
     running?.abort()
@@ -436,6 +521,18 @@ export const workerSetups = (
       set({ phase: 'enroll', at: STEP.enroll, publicKey })
     })
 
+  /** The worker's whole check, run over SSH at its address, for its agents; it writes what it found where the worker tells its home. */
+  const checkOver = async (ssh: string) => {
+    const controller = new AbortController()
+    const ran = await bootstrap(sshTargetOf(ssh), 'worker-check', [], controller.signal, { timeout: 5 * 60_000 }).catch(
+      (error: unknown) => {
+        log.warn('A worker couldn’t be checked', { target: ssh, code: error instanceof Stopped ? error.code : String(error) })
+        throw error
+      },
+    )
+    return checkOf(ran.events.findLast((one) => one.step === 'check' && one.state === 'done')) ?? null
+  }
+
   // One sign-in at a time, over its own SSH connection: its input carries a pasted code.
   let signingIn: { readonly controller: AbortController; readonly write: (line: string) => void } | undefined
 
@@ -466,11 +563,46 @@ export const workerSetups = (
           return go(async (signal) => {
             const grant = Buffer.from(JSON.stringify(action.grant)).toString('base64url')
             say(`Signed by the home as ${action.grant.workerId}: starting the worker’s service`)
-            const ran = await bootstrap(setup!.target, 'worker-enroll', [grant, here ? '1' : '0'], signal, { timeout: 120_000 })
+            const ran = await bootstrap(setup!.target, 'worker-enroll', [grant, here ? '1' : '0'], signal, {
+              timeout: 5 * 60_000,
+              event: (one) => {
+                if (one.step === 'start' && one.state === 'done') set({ at: STEP.check })
+              },
+            })
             const started = ran.events.find((one) => one.step === 'start' && one.state === 'done')
             if (started === undefined) throw new Stopped('NotStarted', STEP.start)
             log.info('Adding a worker: started', { worker: setup!.name, workerId: action.grant.workerId })
-            set({ phase: 'done', at: STEP.start + 1, workerId: action.grant.workerId, agents: agentsOf(started.agents) })
+            set({ workerId: action.grant.workerId, agents: agentsOf(started.agents) })
+            checked(ran.events)
+          })
+        case 'check':
+        case 'sandbox':
+          if (setup.phase !== 'done' || setup.checking === true) return
+          set({ checking: true })
+          return go(async (signal) => {
+            let last: Readonly<Record<string, unknown>> | undefined
+            const keep = (one: Readonly<Record<string, unknown>> & { step: string; state: string }) => {
+              if (one.step === 'check' && one.state === 'done') last = one
+            }
+            try {
+              say(action.kind === 'sandbox' ? `$ sudo -n sh -c '…' on ${setup!.name}` : `Checking ${setup!.name} again`)
+              const ran = await bootstrap(setup!.target, action.kind === 'sandbox' ? 'worker-sandbox' : 'worker-check', [], signal, {
+                timeout: 5 * 60_000,
+                event: keep,
+              })
+              checked(ran.events)
+            } catch (error) {
+              // Allowing it couldn't: its check stands, with why, and the command stays for an administrator.
+              if (!(error instanceof Stopped) || !ALLOWED.has(error.code)) {
+                set({ checking: false })
+                throw error
+              }
+              const found = checkOf(last) ?? setup!.check
+              set({
+                checking: false,
+                ...(found === undefined ? {} : { check: { ...found, allowed: error.code as NonNullable<WorkerCheck['allowed']> } }),
+              })
+            }
           })
         case 'again':
           if (setup.phase !== 'failed') return
@@ -490,15 +622,51 @@ export const workerSetups = (
           changed(null)
       }
     },
-    /** The worker's agents and their sign-ins, checked over SSH. */
+    /**
+     * The worker's agents and their sign-ins, by its whole check over SSH: each signed in started once, as a task would
+     * start it, which also says its models to the home. One that can't say whether it is signed in (Junie, Qwen Code, Mistral
+     * Vibe, signed in in a terminal) is signed in only once it starts.
+     */
     agents: async (ssh: string) => {
-      const controller = new AbortController()
-      const ran = await bootstrap(sshTargetOf(ssh), 'worker-agents', [], controller.signal, { timeout: 60_000 }).catch((error: unknown) => {
-        log.warn('A worker’s agents couldn’t be checked', { target: ssh, code: error instanceof Stopped ? error.code : String(error) })
-        throw error
-      })
-      return agentsOf(ran.events.find((one) => one.step === 'agents' && one.state === 'done')?.agents)
+      const check = await checkOver(ssh)
+      return (check?.agents ?? []).map(({ id, name, signedIn }) => ({ id, name, signedIn }))
     },
+    /**
+     * The worker's sandbox, by its check run now over SSH, as Check again runs it: said as soon as the check sees it, while
+     * the rest of the check (each agent started) goes on there. Null from a release that doesn't say it; it fails where the
+     * check couldn't run.
+     */
+    check: (ssh: string) =>
+      new Promise<WorkerCheck['sandbox'] | null>((resolve, reject) => {
+        let said = false
+        const tell = (sandbox: WorkerCheck['sandbox']) => {
+          if (said) return
+          said = true
+          log.info('A worker checked', { target: ssh, sandbox: sandbox.starts ? 'starts' : sandbox.problem })
+          resolve(sandbox)
+        }
+        bootstrap(sshTargetOf(ssh), 'worker-check', [], new AbortController().signal, {
+          timeout: 5 * 60_000,
+          event: (one) => {
+            const seen = one.step === 'sandbox' && one.state === 'seen' ? checkOf(one) : undefined
+            if (seen !== undefined) tell(seen.sandbox)
+          },
+        }).then(
+          (ran) => {
+            const check = checkOf(ran.events.findLast((one) => one.step === 'check' && one.state === 'done'))
+            if (check !== undefined) return tell(check.sandbox)
+            if (said) return
+            // Nothing said of its check: a release from before it said one, or a command that ended without its words.
+            log.warn('A worker’s check said nothing of its sandbox', { target: ssh, exit: ran.code })
+            if (ran.code === 0) resolve(null)
+            else reject(new Stopped('Failed', STEP.check))
+          },
+          (error: unknown) => {
+            log.warn('A worker couldn’t be checked', { target: ssh, code: error instanceof Stopped ? error.code : String(error) })
+            if (!said) reject(error)
+          },
+        )
+      }),
     signIn: (ssh: string, agent: string, way: 'browser' | 'device') => {
       signingIn?.controller.abort()
       const controller = new AbortController()
@@ -522,9 +690,15 @@ export const workerSetups = (
             // words go in, cut as every line is.
             if (one.kind === 'failed') log.warn('Worker sign-in failed', { target: ssh, agent, message: forTheLog(textOf(one.message), 3) })
             else log.info('Worker sign-in', { target: ssh, agent, kind: one.kind })
-            said(one as unknown as WorkerSignInEvent)
+            // Its own command, to run on the worker: given as the line that reaches it over this SSH address.
+            if (one.kind === 'terminal' && typeof one.command === 'string')
+              said({ kind: 'terminal', command: terminalLine(ssh, one.command) })
+            else said(one as unknown as WorkerSignInEvent)
           } else if (one.step === 'agents' && one.state === 'done') said({ kind: 'agents', agents: agentsOf(one.agents) })
-          else if (one.state === 'failed') {
+          else if (one.step === 'check' && one.state === 'done') {
+            const check = checkOf(one)
+            if (check !== undefined) said({ kind: 'checked', check })
+          } else if (one.state === 'failed') {
             log.warn('Worker sign-in failed', {
               target: ssh,
               agent,

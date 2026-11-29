@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join, posix, relative, sep } from 'node:path'
-import { workerNameOf } from '@althar/contracts'
+import { type ProjectWorker, type WorkerUnfit, workerName, workerNameOf, workerUnfitWords } from '@althar/contracts'
 import { WORKER_REPOSITORY_FOLDER } from '@althar/worker-protocol/agent-runs'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
@@ -17,6 +17,7 @@ import {
   connect,
   inFlatpakSandbox,
   skillsIn,
+  type AgentDefinition,
 } from '@althar/provider-adapters'
 import { Cause, Clock, Data, Deferred, Duration, Effect, Exit, Option, Queue, type Schema, Scope, Semaphore, Stream } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
@@ -66,11 +67,15 @@ import { blockGoalAfterDisconnect } from './threadGoals'
 import { addItem, betweenTurns, recorder } from './threads'
 import type { ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
+import type { InstallFailed } from './Installs'
 import { taskWorker, type WorkerExecution } from './workerExecution'
+import { WorkerTaken } from './workerWait'
 import { workerSkillFiles } from './workerSkills'
 import { workerStdioMcp } from './workerMcp'
+import { sentWords } from './workerWorkspace'
 import { startsAgain } from './startAgain'
-import { folderGoneWords, signInEndedWords, summarize } from './words'
+import { needsAcross, needsOn, toolsToInstall } from './toolNeeds'
+import { folderGoneWords, modelGoneWords, modelMissingWords, signInEndedWords, summarize } from './words'
 
 export interface SessionConnectionsDependencies {
   readonly accounts: Accounts['Service']
@@ -91,6 +96,15 @@ export interface SessionConnectionsDependencies {
   readonly questions: Questions['Service']
   /** Forgets what Althar holds of an agent, its sign-in as last checked and the models it offers, so both are read again. */
   readonly refreshAgent: (agentId: string) => Effect.Effect<void>
+  /**
+   * Downloads the agent's own program where Althar can (`Installs.install`): at its first use, a session's start, where
+   * it isn't on this computer yet. True once it is there; false where nothing here downloads programs.
+   */
+  readonly install?: (definition: AgentDefinition) => Effect.Effect<boolean, InstallFailed>
+  /** Whether Althar knows the agent to have offered the model lately, as the pickers and list_models show it (Models' catalog). */
+  readonly listedLately: (agentId: string, model: string) => Effect.Effect<boolean>
+  /** A start found the account no longer lists the model, after asking it again: the pickers leave it out there a while. */
+  readonly modelGone: (accountId: string, model: string) => Effect.Effect<void>
   readonly quietFor: Duration.Duration
   readonly run: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E>
   readonly runtimeConfig: RuntimeOptions
@@ -125,6 +139,30 @@ class StartAgain extends Data.TaggedError('StartAgain')<{}> {}
 /** A first start whose agent's own program isn't there yet, or is of another version: looked for again a while (`connectSession`). */
 class ProgramArriving extends Data.TaggedError('ProgramArriving')<{ readonly check: () => string | undefined }> {}
 
+/** A start whose agent doesn't list its model just now, where it listed it lately: asked again a while (`connectSession`). */
+class ModelMissing extends Data.TaggedError('ModelMissing')<{}> {}
+
+/**
+ * How long a start asks its agent again for a model it listed lately and doesn't list now, and how often. An agent's list
+ * can come back short for a while: Codex, whose list from OpenAI briefly left out GPT-6.2 Sol and GPT-6.1 Terra, keeps what it
+ * fetched for 5 minutes (`~/.codex/models_cache.json`). Each try is a new process of the agent, which reads its list afresh.
+ */
+const MODEL_WAIT = { every: Duration.seconds(30), within: Duration.minutes(6) }
+
+/** A while, as a person reads it: `6 minutes`, `90 seconds`. */
+const whileWords = (span: Duration.Duration) => {
+  const seconds = Math.max(1, Math.round(Duration.toSeconds(span)))
+  if (seconds >= 120 && seconds % 60 === 0) return `${seconds / 60} minutes`
+  if (seconds === 60) return 'a minute'
+  return seconds === 1 ? 'a second' : `${seconds} seconds`
+}
+
+/** Whether a start failed because the agent doesn't offer the model it was put on. */
+const modelRefused = (cause: Cause.Cause<unknown>, definition: AgentEntry['definition']) => {
+  const error = Cause.findErrorOption(cause)
+  return Option.isSome(error) && error.value instanceof OptionUnavailable && error.value.configId === definition.options.model
+}
+
 /**
  * How long a start waits for the program Althar brings for its agent, and
  * how often it looks: an install of Althar unpacks Claude Code's 364 MB in
@@ -157,12 +195,15 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     heardWork,
     instance,
     limits,
+    listedLately,
     live,
+    modelGone,
     permissions,
     policies,
     questions,
     quietFor,
     refreshAgent,
+    install,
     run,
     runtimeConfig,
     sessionFact,
@@ -179,17 +220,16 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     wakeFor,
   } = dependencies
 
+  /** Starts waiting for their agent to list their model again, by thread: a stop calls each off (`callOffWaits`). */
+  const modelWaits = new Map<string, Set<Deferred.Deferred<void>>>()
+
   /**
    * Whether a start failed because the agent doesn't offer the step's model while its account's usage reads as needing its
    * sign-in again: a signed-out Codex lists fewer models, and its `login status` may still say it is signed in, so the model
    * missing is how its ended sign-in shows. Said as the sign-in, whose call offers signing in again, not as the model.
    */
-  const signedOutRefusal = (cause: Cause.Cause<unknown>, definition: AgentEntry['definition'], account: Account) => {
-    const error = Cause.findErrorOption(cause)
-    return Option.isSome(error) && error.value instanceof OptionUnavailable && error.value.configId === definition.options.model
-      ? signInFault(account.id)
-      : Effect.succeed(false)
-  }
+  const signedOutRefusal = (cause: Cause.Cause<unknown>, definition: AgentEntry['definition'], account: Account) =>
+    modelRefused(cause, definition) ? signInFault(account.id) : Effect.succeed(false)
 
   /**
    * Ends a session: closes it and its process, and records how both ended.
@@ -345,6 +385,12 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     model: string | undefined,
     effort: string | undefined,
     first: boolean,
+    /**
+     * Where it is asked again for a model its agent listed lately (`modelReturns`): the model's name as it was listed, which
+     * the start keeps for the whole wait, whatever the agent's list says meanwhile; and at its last try, how long it was asked
+     * again for, which a model still missing says.
+     */
+    again?: { readonly name: string; readonly last?: Duration.Duration },
   ) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -356,6 +402,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const untrusted = thread.role === 'task' && thread.review !== null && thread.trust !== 'full'
       const offline = thread.role === 'task' && thread.review?.outside === true && thread.trust !== 'full'
       const selectedWorker = thread.role !== 'task' ? null : yield* taskWorker(thread.taskId)
+      // The worker as it is now, with what its own check found: whether its agents' sandbox starts there, and its tools.
+      const placedOn =
+        selectedWorker === null ? undefined : runtimeConfig.workers?.list(thread.projectId).find((one) => one.workerId === selectedWorker)
       const startWithin = selectedWorker === null ? SESSION_START_TIMEOUT : Duration.minutes(15)
       // Local providers use the account's home. An enrolled worker uses its own provider sign-in.
       if (selectedWorker === null) yield* accounts.prepare(account)
@@ -544,6 +593,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                     taskBranch: thread.branch,
                     // Its git stops what can't be undone whatever runs it, so a Never of only that needn't read the rest (rules.ts).
                     ...(selectedWorker === null && guardHolds ? { guarded: true } : {}),
+                    // On a worker, running as root there asks the person first.
+                    ...(selectedWorker === null
+                      ? {}
+                      : { worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn) }),
                   },
                 }
               : {
@@ -577,6 +630,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               : { sandbox: upFront }),
         ...(skills === undefined ? {} : { skills: skills.folder }),
         ...heldSkills,
+        // On a worker, its sandbox is the worker's to say; one that hasn't found it starts takes no work (below).
+        ...(selectedWorker === null ? {} : { sandboxStarts: placedOn?.readiness?.sandbox.starts === true }),
       }
       // A sandbox probe describes the machine running it. A worker starts its own provider process.
       const waiting = selectedWorker === null ? definition.ready?.() : undefined
@@ -605,9 +660,22 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       // What the launch's environment holds: whether it drives the person's own copy rather than the one Althar brings.
       const launchEnv = transport._tag === 'Process' ? { ...inherited(transport.spec.inheritEnv), ...transport.spec.env } : {}
       const drivenBy = definition.cli?.drivenBy
-      const ownCopy = drivenBy !== undefined && launchEnv[drivenBy] !== undefined
+      // The person's own: one Althar downloaded is kept under its agents' folder, and is Althar's to put right.
+      const driven = drivenBy === undefined ? undefined : launchEnv[drivenBy]
+      const keptRoot = runtimeConfig.agentsRoot
+      const ownCopy = driven !== undefined && (keptRoot === undefined || !driven.startsWith(keptRoot))
       // The program Althar brings for it, there and of the version its adapter needs, before it is spawned (bundledPrograms.ts).
-      const check = selectedWorker === null && definition.program !== undefined ? () => definition.program?.(launchEnv) : undefined
+      // Asked as a launch now would be: one that names a copy downloaded since (its `drivenBy`, which `usingLocated` sets once
+      // it is found) is the one its adapter drives, so a look again while it arrives sees it as soon as it is there.
+      const drivenNow = (): Readonly<Record<string, string>> => {
+        if (drivenBy === undefined) return {}
+        const named = definition.launch(adapterNode()).env?.[drivenBy]
+        return named === undefined ? {} : { [drivenBy]: named }
+      }
+      const check =
+        selectedWorker === null && definition.program !== undefined
+          ? () => definition.program?.({ ...drivenNow(), ...launchEnv })
+          : undefined
       const program = check?.()
       const started = yield* Effect.exit(
         Effect.gen(function* () {
@@ -633,6 +701,12 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               return yield* refuse('This agent or task can’t run on a worker.')
             if (thread.repositories.length === 0 || thread.repositories.some((repository) => repository.local === 1))
               return yield* refuse('A worker needs the task in a worktree of its own, not Local.')
+            // It takes work only where its own check found its agents' sandbox starts, and this agent started there once;
+            // a worker that hasn't said, or found otherwise, takes none, and says why, before anything opens there.
+            // The worker that receives the run is checked again as it does (agentRuns.ts, `requireReady`), in case it was
+            // replaced meanwhile.
+            const refusal = workerRefusal(placedOn, selectedWorker, definition.id)
+            if (refusal !== undefined) return yield* refuse(refusal)
             const assets =
               !workerCanLoadSkills || skills === undefined || skills.given.length === 0
                 ? []
@@ -679,7 +753,21 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                 (workspaceId) => setups.workerPlan(thread.taskId, workspaceId).pipe(Effect.map((plan) => ({ workspaceId, plan }))),
               ).pipe(Effect.mapError(() => refuse(`Althar couldn’t work out the setup for its folder on ${workerNameOf(selectedWorker)}.`)))
               const layouts = plans.flatMap(({ workspaceId, plan }) => (plan?.spec === undefined ? [] : [{ workspaceId, ...plan.spec }]))
-              const setup = grouped && layouts.length > 0 ? { repositories: layouts } : plans[0]?.plan?.spec
+              // What the task's files need that the worker lacks and installs itself, into its own folder, before the setup: read
+              // in each repository's folder, as its setup runs there.
+              const across = yield* Effect.promise(() =>
+                needsAcross(
+                  thread.repositories.map((one) => ({
+                    name: one.name,
+                    folder: one.within === null ? one.worktree : join(one.worktree, one.within),
+                  })),
+                ),
+              )
+              // Two repositories pinning versions of a tool that can't be one install: it doesn't go to a worker, which has one.
+              if ('conflict' in across) return yield* refuse(across.conflict)
+              const tools = toolsToInstall(needsOn(across.needs, placedOn?.readiness))
+              const commands = grouped && layouts.length > 0 ? { repositories: layouts } : plans[0]?.plan?.spec
+              const setup = tools.length === 0 ? commands : { ...(commands ?? { directory: '', commands: [] }), tools }
               remote = yield* platform.open({
                 workerId: selectedWorker,
                 projectId: thread.projectId,
@@ -809,6 +897,21 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       if (Exit.isFailure(started)) {
         yield* Scope.close(scope, Exit.void)
         yield* tools.revoke
+        // Its worker taken by another run between looking and asking: no failure to say. The start waits for it again (Sessions.ts).
+        const taken = Option.getOrUndefined(Cause.findErrorOption(started.cause))
+        if (taken instanceof WorkerTaken) {
+          yield* Effect.logInfo('The worker was taken before the agent could start there').pipe(
+            Effect.annotateLogs({ agent: definition.id, session: sessionId, thread: thread.threadId, reason: taken.reason }),
+          )
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const revision = yield* moveSession(sessionId, 'failed', { endedAt: yield* timestamp })
+              // Kept apart from a start that failed: what waits for it isn't unsent (Queries.ts).
+              yield* sessionFact(thread, sessionId, revision, 'provider_session.failed', { reason: taken.reason, workerTaken: true })
+            }),
+          )
+          return yield* taken
+        }
         // The whole answer, its code and all its data (failures.ts' rawOf), is the log's and the record's; the person reads words.
         const answer = answerOf(started.cause)
         yield* Effect.logWarning(first ? 'Agent could not start' : 'Agent could not start again', started.cause).pipe(
@@ -827,16 +930,32 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         // Its own program missing, or of another version, as while an install of Althar is still under way: looked for again a
         // while, before anything is said.
         if (first && program !== undefined && check !== undefined) return yield* new ProgramArriving({ check })
+        // A model it listed lately and doesn't now, its sign-in not in question: its list may be short for a while, as Codex's
+        // can be, so it is asked again a while before anything is said. One it never listed is said at once, as before.
+        const missing =
+          model !== undefined &&
+          existsSync(folder) &&
+          !signInEnded &&
+          modelRefused(started.cause, entry.definition) &&
+          (again !== undefined || (yield* listedLately(definition.id, model)))
+        if (missing && again?.last === undefined) {
+          if (processId !== undefined) yield* change('processes', processId, { state: 'unknown', endedAt: yield* timestamp })
+          return yield* new ModelMissing()
+        }
         // One that may pass starts again once, afresh, by itself: what Althar holds of the agent read again first.
         if (first && program === undefined && existsSync(folder) && !signInEnded && startsAgain(started.cause)) {
           if (processId !== undefined) yield* change('processes', processId, { state: 'unknown', endedAt: yield* timestamp })
           return yield* new StartAgain()
         }
+        const gone = missing && again?.last !== undefined ? again : undefined
+        if (gone !== undefined && model !== undefined) yield* modelGone(account.id, model)
         const summary = existsSync(folder)
           ? signInEnded
             ? signInEndedWords
-            : // Whose copy to put right: Althar's, unless this launch drives the person's own (Codex's `CODEX_PATH`).
-              summarize(started.cause, { bundled: definition.source === 'bundled' && !ownCopy })
+            : gone?.last !== undefined
+              ? modelGoneWords(gone.name, whileWords(gone.last))
+              : // Whose copy to put right: Althar's, unless this launch drives the person's own (Codex's `CODEX_PATH`).
+                summarize(started.cause, { bundled: definition.source === 'bundled' && !ownCopy })
           : folderGoneWords(folder)
         yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -851,8 +970,17 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           severity: 'error',
           title: `${definition.name} couldn't start.`,
           ...(summary === '' ? {} : { description: summary }),
+          // What it was started on: what waits for it is unsent, and Try again starts it so again (Queries.ts, Sessions.ts).
+          startFailed: { agentId: definition.id, model: model ?? null, effort: effort ?? null },
         })
-        return yield* new SessionFailed({ agentId: definition.id, reason, summary })
+        return yield* new SessionFailed({
+          agentId: definition.id,
+          reason,
+          summary,
+          ...(gone !== undefined && model !== undefined ? { modelGone: model } : {}),
+          // Refused its model, whether Althar knew it listed lately or not: handing on goes past it (Sessions.ts).
+          ...(model !== undefined && !signInEnded && modelRefused(started.cause, entry.definition) ? { modelRefused: model } : {}),
+        })
       }
       const { connection, agent, unavailableMcp } = started.value
       yield* Effect.logInfo('Agent started').pipe(
@@ -871,6 +999,15 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           osStartedAt: connection.process.osStartedAt ?? null,
           environmentDigest: connection.process.environmentDigest,
           state: 'running',
+        })
+      }
+      // What went to the worker, and how much: only what's new to the history it keeps, or the history too.
+      const sent = remote?.sent
+      if (selectedWorker !== null && sent !== undefined) {
+        yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title: sentWords(sent, placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)),
         })
       }
       // Skills it should have had and didn't get are said in the thread, as the other things a start couldn't do are.
@@ -952,10 +1089,31 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     account: Account,
     model: string | undefined,
     effort: string | undefined,
+    /** Whether its thread was stopped since its start was asked for: a wait for its model then ends, starting nothing more. */
+    stopped: () => boolean = () => false,
   ) =>
     connectOnce(thread, sessionId, entry, account, model, effort, true).pipe(
       Effect.catchTag('ProgramArriving', ({ check }) =>
         Effect.gen(function* () {
+          // Its first use: its own program, where Althar downloads it, brought now, before it starts. One already on its
+          // way (another session's start, Settings' Download) is waited for below.
+          if (install !== undefined && entry.definition.cli?.download !== undefined) {
+            yield* Effect.logInfo('Downloading the agent’s own program, at its first use').pipe(
+              Effect.annotateLogs({ agent: entry.definition.id, session: sessionId }),
+            )
+            const brought = yield* Effect.exit(install(entry.definition))
+            if (brought._tag === 'Failure')
+              yield* Effect.logWarning('The agent’s own program couldn’t be downloaded', brought.cause).pipe(
+                Effect.annotateLogs({ agent: entry.definition.id, session: sessionId }),
+              )
+            else if (brought.value) {
+              // Brought: started again at once, a launch of its own, which names the copy just kept.
+              yield* refreshAgent(entry.definition.id)
+              return yield* connectOnce(thread, sessionId, entry, account, model, effort, false).pipe(
+                Effect.catchTags({ StartAgain: (again) => Effect.die(again), ProgramArriving: (again) => Effect.die(again) }),
+              )
+            }
+          }
           const { every, within } = runtimeConfig.programWait ?? PROGRAM_WAIT
           yield* Effect.logInfo('Waiting for the agent’s own program, which isn’t there yet').pipe(
             Effect.annotateLogs({ agent: entry.definition.id, session: sessionId, problem: check() ?? '' }),
@@ -979,9 +1137,105 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           )
         }),
       ),
+      Effect.catchTag('ModelMissing', () => modelReturns(thread, sessionId, entry, account, model, effort, stopped)),
     )
 
-  type Connected = Effect.Success<ReturnType<typeof connectSession>>
+  /**
+   * A start whose agent doesn't list its model just now, where it listed it lately: an agent's list can come back short for
+   * a while, so it is asked again, a new process of it each time, what Althar holds of the agent read again first, every so
+   * often for a bounded while (`MODEL_WAIT`). The thread says so once, as the start takes longer than a start does. Its last
+   * try that still finds the model missing fails as `modelGone`, which hands the work to the same model on another agent
+   * (Sessions.ts), or else says what happened.
+   */
+  const modelReturns = (
+    thread: ThreadContext,
+    sessionId: string,
+    entry: AgentEntry,
+    account: Account,
+    model: string | undefined,
+    effort: string | undefined,
+    stopped: () => boolean,
+  ) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { every, within } = runtimeConfig.modelWait ?? MODEL_WAIT
+      // Its name as listed now, while what Althar holds of the agent still has it: the agent's next list may not.
+      const named = yield* limits.named(entry.definition.id, model ?? null)
+      const name = named.model ?? model ?? 'its model'
+      yield* Effect.logInfo('The agent doesn’t list its model just now; asking it again').pipe(
+        Effect.annotateLogs({ agent: entry.definition.id, session: sessionId, thread: thread.threadId, model: model ?? '' }),
+      )
+      yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+        source: 'runtime',
+        severity: 'info',
+        title: modelMissingWords(named.agent, name, whileWords(within)),
+      })
+      // A stop calls the wait off at once, without the thread's lock its start holds (`callOffWaits`).
+      const calledOff = yield* Deferred.make<void>()
+      const waits = modelWaits.get(thread.threadId) ?? new Set()
+      waits.add(calledOff)
+      modelWaits.set(thread.threadId, waits)
+      const tries = Math.max(1, Math.ceil(Duration.toMillis(within) / Math.max(1, Duration.toMillis(every))))
+      // Its last try says how long it was asked again for, and can't find it missing again: it fails, as any start does.
+      const once = (last: boolean) =>
+        connectOnce(thread, sessionId, entry, account, model, effort, false, last ? { name, last: within } : { name }).pipe(
+          Effect.map(Option.some),
+          Effect.catchTags({
+            StartAgain: (one) => Effect.die(one),
+            ProgramArriving: (one) => Effect.die(one),
+            ModelMissing: (one) => (last ? Effect.die(one) : Effect.succeed(Option.none())),
+          }),
+        )
+      // Stopped as it waited: no agent starts again, here or elsewhere, and its session ends as one that didn't start.
+      const stoppedWords = 'Stopped while it waited for its agent to list its model again.'
+      const halt = Effect.gen(function* () {
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const [row] = yield* sql<{ state: string }>`SELECT state FROM provider_sessions WHERE id = ${sessionId}`
+            if (row?.state !== 'starting') return
+            const revision = yield* moveSession(sessionId, 'failed', { endedAt: yield* timestamp })
+            yield* sessionFact(thread, sessionId, revision, 'provider_session.failed', { reason: stoppedWords, stopped: true })
+          }),
+        )
+        return yield* new SessionFailed({ agentId: entry.definition.id, reason: stoppedWords, summary: stoppedWords })
+      })
+      // Called off by a stop at any point: one counted before the wait was registered is read from `stopped`, one after wakes it.
+      const off = Effect.map(Deferred.isDone(calledOff), (done) => done || stopped())
+      return yield* Effect.gen(function* () {
+        for (let tried = 1; ; tried++) {
+          if (yield* off) return yield* halt
+          yield* refreshAgent(entry.definition.id)
+          yield* Effect.raceFirst(Effect.sleep(every), Deferred.await(calledOff))
+          if (yield* off) return yield* halt
+          const started = yield* once(tried >= tries)
+          if (Option.isNone(started)) continue
+          // Stopped while that try started: it never takes the thread.
+          if (yield* off) {
+            yield* discard(started.value, Cause.fail(stoppedWords))
+            return yield* halt
+          }
+          return started.value
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            waits.delete(calledOff)
+            if (waits.size === 0 && modelWaits.get(thread.threadId) === waits) modelWaits.delete(thread.threadId)
+          }),
+        ),
+      )
+    })
+
+  /** Calls off every start on the thread waiting for its agent to list its model again; whether there was one. */
+  const callOffWaits = (threadId: string) =>
+    Effect.gen(function* () {
+      const waits = [...(modelWaits.get(threadId) ?? [])]
+      for (const one of waits) yield* Deferred.succeed(one, undefined)
+      return waits.length > 0
+    })
+
+  // What a start gives, its retries' included: read from one try, as a wait for its model lets go of a try it was stopped during.
+  type Connected = Effect.Success<ReturnType<typeof connectOnce>>
 
   /**
    * Lets go of a session that started but never took over its thread, as
@@ -1271,5 +1525,34 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       )
     })
 
-  return { activate, beforeTakingOver, busyNow, connectSession, stopRunning }
+  return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, stopRunning }
+}
+
+/**
+ * What keeps a worker from taking an agent's run, from its own check (ADR-103): it hasn't said, its sandbox can't start,
+ * or the agent couldn't start there; none where its check found both start. Not whether it is busy: placement says that.
+ */
+export const unreadyFor = (worker: ProjectWorker, agentId: string): WorkerUnfit | undefined => {
+  const readiness = worker.readiness
+  if (readiness === undefined) return { kind: 'unchecked' }
+  if (!readiness.sandbox.starts)
+    return {
+      kind: 'sandbox',
+      problem: readiness.sandbox.problem,
+      ...(readiness.sandbox.fix === undefined ? {} : { fix: readiness.sandbox.fix }),
+    }
+  const started = readiness.agents?.find((agent) => agent.providerId === agentId)
+  return started?.starts === true
+    ? undefined
+    : { kind: 'agentStarts', agentId, ...(started?.problem === undefined ? {} : { problem: started.problem }) }
+}
+
+/**
+ * Why a run doesn't open on its worker, in words, or none: one not connected to the project now (nothing is known of it,
+ * so nothing opens there), or one its own check didn't find ready for this agent (`unreadyFor`).
+ */
+export const workerRefusal = (placedOn: ProjectWorker | undefined, workerId: string, agentId: string): string | undefined => {
+  if (placedOn === undefined) return workerUnfitWords({ kind: 'gone' }, workerNameOf(workerId))
+  const refusal = unreadyFor(placedOn, agentId)
+  return refusal === undefined ? undefined : workerUnfitWords(refusal, workerName(placedOn))
 }
