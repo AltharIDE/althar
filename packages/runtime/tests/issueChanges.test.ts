@@ -4,6 +4,7 @@ import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { migrations } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
+import { isoAfter } from '@althar/testing'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -11,7 +12,7 @@ import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { coordinatorNews, modelNamer } from '../src/coordinatorNews'
 import { Instance } from '../src/Instance'
-import { ChangesClosed, IssueChanges } from '../src/IssueChanges'
+import { cardOf, ChangesClosed, IssueChanges, proposedWords } from '../src/IssueChanges'
 import { Issues } from '../src/Issues'
 import { notesOf } from '../src/notes'
 import { Policies } from '../src/Policies'
@@ -790,5 +791,356 @@ describe('changes to issues', () => {
         assert.strictEqual((yield* tracker.issue('MER-234')).status.name, 'Canceled')
       }).pipe(Effect.provide(withQueries({ linear: tracker })))
     })
+  })
+})
+
+describe('an issue change’s card and words', () => {
+  const entry = (over: Record<string, unknown>) => ({
+    connectionId: 'conn_1',
+    product: 'linear',
+    tracker: 'Linear',
+    ref: 'MER-231',
+    key: 'MER-231',
+    url: 'https://linear.app/fake/issue/MER-231',
+    title: 'Rate-limit refunds like charges',
+    applied: null,
+    error: null,
+    ...over,
+  })
+  const row = (entries: ReadonlyArray<Record<string, unknown>>) =>
+    ({
+      id: 'changes_1',
+      projectId: 'project_1' as ProjectId,
+      threadId: 'thread_1',
+      changes: JSON.stringify(entries),
+      note: null,
+      state: 'pending',
+      error: null,
+      direct: 0,
+      proposedBy: 'coordinator',
+    }) as const
+
+  it('reads entries kept before every field: one assignee on Linear and Jira, a project kept a project off a code host', () => {
+    const card = cardOf(
+      row([
+        // Linear: its one assignee taken off, and a project that stays a project.
+        entry({ change: { assignee: null, project: { id: 'p', name: 'Refunds' } } }),
+        // Jira: its one assignee put on.
+        entry({ product: 'jira_cloud', key: 'OPS-1', change: { assignee: { id: 'u', name: 'Sam Rivera' } } }),
+        // GitHub, with neither: nothing more to read.
+        entry({ product: 'github', key: 'meridian/api#12', change: { title: 'Renamed' } }),
+        // Kept since: read as it is, with the pull request that moved it as the card's note.
+        entry({
+          key: 'MER-232',
+          assignees: 'many',
+          change: { close: true },
+          from: 'In Progress',
+          became: 'Done',
+          why: { url: 'https://github.test/meridian/api/pull/12', task: 'Rate-limit refunds' },
+        }),
+      ]),
+    )
+    assert.strictEqual(card.direct, false)
+    assert.strictEqual(card.noteUrl, 'https://github.test/meridian/api/pull/12')
+    assert.strictEqual(card.task, 'Rate-limit refunds')
+    assert.deepStrictEqual(
+      card.issues.map((issue) => [issue.key, issue.from, issue.became, issue.changes]),
+      [
+        [
+          'MER-231',
+          null,
+          null,
+          [
+            { field: 'assignee', to: null },
+            { field: 'project', to: 'Refunds' },
+          ],
+        ],
+        ['OPS-1', null, null, [{ field: 'assignee', to: 'Sam Rivera' }]],
+        ['meridian/api#12', null, null, [{ field: 'title', to: 'Renamed' }]],
+        ['MER-232', 'In Progress', 'Done', [{ field: 'close', to: null }]],
+      ],
+    )
+    // A card no pull request moved has no note link.
+    assert.isUndefined(cardOf(row([entry({ assignees: 'one', change: { title: 'x' } })])).noteUrl)
+  })
+
+  const card = (over: Partial<IssueChangesCard>, issues: IssueChangesCard['issues'][number][] = []): IssueChangesCard => ({
+    changesId: 'changes_1',
+    note: null,
+    state: 'pending',
+    error: null,
+    direct: false,
+    issues,
+    ...over,
+  })
+  const issue = (key: string, applied: boolean | null, error: string | null) => ({
+    product: 'linear' as const,
+    tracker: 'Linear',
+    key,
+    url: `https://linear.app/fake/issue/${key}`,
+    title: key,
+    from: null,
+    became: null,
+    changes: [{ field: 'status' as const, to: 'Done' }],
+    applied,
+    error,
+  })
+
+  it('says nothing changed, and why, where no card was made', () => {
+    assert.strictEqual(proposedWords({ card: null, left: [], already: [] }), 'Nothing changed.')
+    assert.strictEqual(
+      proposedWords({ card: null, left: ['MER-1: no status called Shipped.'], already: ['MER-2: status Done', 'MER-3: status Done'] }),
+      'Nothing changed. MER-1: no status called Shipped. Already so: MER-2: status Done; MER-3: status Done.',
+    )
+  })
+
+  it('says a proposal waits on the person, what applied at once, and what didn’t, with what was left off', () => {
+    const waiting = proposedWords({
+      card: card({}, [issue('MER-1', null, null)]),
+      left: ['MER-9: Althar couldn’t read it.'],
+      already: ['MER-2: status Done'],
+    })
+    assert.match(waiting, /^Proposed MER-1: status to Done\. Nothing changes until the person applies it/)
+    assert.match(waiting, / Not changed: MER-9: Althar couldn’t read it\. Already so: MER-2: status Done\.$/)
+    assert.strictEqual(
+      proposedWords({ card: card({ direct: true, state: 'applied' }, [issue('MER-1', true, null)]), left: [], already: [] }),
+      'Done: MER-1: status to Done. The thread shows it as a line.',
+    )
+    assert.strictEqual(
+      proposedWords({
+        card: card({ direct: true, state: 'failed' }, [issue('MER-1', true, null), issue('MER-2', false, 'Linear refused it.')]),
+        left: [],
+        already: [],
+      }),
+      'Tried MER-1: status to Done; MER-2: status to Done, and not all of it applied: MER-2: Linear refused it. The person can apply it again from its card.',
+    )
+  })
+})
+
+describe('applying issue changes when a tracker refuses', () => {
+  it.live('says which of several didn’t change, and each refusal in words the person can act on', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { access } = yield* project()
+      const changes = yield* IssueChanges
+      const instance = yield* Instance
+      const proposed = (priority: string) =>
+        Effect.gen(function* () {
+          yield* callTool(access, 'change_issues', {
+            changes: [
+              { issue: 'MER-231', priority },
+              { issue: 'MER-232', priority },
+            ],
+          })
+          const sql = yield* SqlClient.SqlClient
+          const [row] = yield* sql<{ id: string }>`SELECT id FROM issue_changes ORDER BY created_at DESC, rowid DESC LIMIT 1`
+          return row?.id ?? ''
+        })
+      // The first goes through, the second is refused: the card says which, and keeps what applied.
+      const both = yield* proposed('urgent')
+      tracker.failNext('update', 'rejected', undefined, undefined, { message: '', after: 1 })
+      const partly = yield* changes.apply(both, instance.personId)
+      assert.strictEqual(partly.state, 'failed')
+      assert.strictEqual(partly.error, 'MER-232 didn’t change.')
+      assert.deepStrictEqual(
+        partly.issues.map((one) => [one.key, one.applied, one.error]),
+        [
+          ['MER-231', true, null],
+          ['MER-232', false, 'Linear refused it.'],
+        ],
+      )
+      // Applied again, only what didn't apply is tried, and a refusal with no words of the host's says whose it is.
+      tracker.failNext('update', 'forbidden', undefined, undefined, { message: '' })
+      const forbidden = yield* changes.apply(both, instance.personId)
+      assert.strictEqual(forbidden.issues[1]?.error, 'Linear says this account may not change it.')
+      // Every issue failing: the card says the first's reason.
+      const neither = yield* proposed('low')
+      tracker.failNext('update', 'rejected', undefined, undefined, { message: 'Priority is locked' })
+      tracker.failNext('issue', 'not_found', undefined, undefined, { after: 1 })
+      const none = yield* changes.apply(neither, instance.personId)
+      assert.strictEqual(none.state, 'failed')
+      assert.strictEqual(none.error, 'Priority is locked')
+      assert.strictEqual(none.issues[1]?.error, 'Linear doesn’t have it any more, or this account can’t see it.')
+      // A rate limit with no time to wait, an unreadable one, or one too far off: said, not waited out.
+      for (const retryAt of ['soon', isoAfter(10 * 60_000)]) {
+        tracker.failNext('update', 'rate_limited', retryAt)
+        const waited = yield* changes.apply(both, instance.personId)
+        assert.strictEqual(waited.issues[1]?.error, 'Linear asks Althar to wait before trying again.', retryAt)
+      }
+      // One whose time has come is tried again at once, and applies.
+      tracker.failNext('update', 'rate_limited', isoAfter(0))
+      const applied = yield* changes.apply(both, instance.personId)
+      assert.strictEqual(applied.state, 'applied')
+      assert.strictEqual((yield* tracker.issue('MER-232')).priority?.level, 'urgent')
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+
+  it.live('comment on several at once, saying what was posted, what wasn’t, and each it couldn’t read', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { access } = yield* project()
+      const both = yield* callTool(access, 'comment_on_issue', { issues: ['MER-231', 'MER-232'], body: 'Fixed in #12.' })
+      assert.strictEqual(both, 'Commented on MER-231, MER-232. The thread shows it as a line.')
+      assert.deepStrictEqual(tracker.issueComments('MER-232'), ['Fixed in #12.'])
+      // One the tracker refuses, and one it hasn't: each said.
+      tracker.failNext('comment', 'forbidden', undefined, undefined, { message: 'Comments are locked', after: 1 })
+      const some = yield* callTool(access, 'comment_on_issue', { issues: ['MER-231', 'MER-232', 'MER-999'], body: 'Again.' })
+      const lines = some.split('\n')
+      assert.strictEqual(lines[0], 'Commented on MER-231. The thread shows it as a line.')
+      assert.strictEqual(lines[1], 'MER-232: not posted: Linear says this account may not change it: Comments are locked')
+      assert.include(lines[2] ?? '', 'MER-999')
+      assert.lengthOf(lines, 3)
+      // None it can read: nothing is posted, and each is said.
+      assert.include(yield* callTool(access, 'comment_on_issue', { issues: ['MER-998'], body: 'Hello.' }), 'MER-998')
+      // Each named once, and a comment with words.
+      assert.include(
+        yield* callTool(access, 'comment_on_issue', { issues: ['MER-231', 'mer-231'], body: 'Twice.' }),
+        'Name each issue once.',
+      )
+      assert.include(yield* callTool(access, 'comment_on_issue', { issues: ['MER-231', 'MER-232'], body: ' ' }), 'Write the comment')
+      assert.deepStrictEqual(tracker.issueComments('MER-231'), ['Fixed in #12.', 'Again.'])
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+})
+
+describe('a lead’s issue tools at their edges', () => {
+  it.live('refuse too many issues, one no tracker has, and its own issue once its tracker is gone', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, access } = yield* project()
+      const { task, lead } = yield* led(projectId, access, 'Rate-limit refunds', 'MER-231')
+      // At most a batch at once.
+      const many = Array.from({ length: 51 }, (_, index) => `MER-${index + 300}`)
+      assert.strictEqual(
+        yield* callTool(lead, 'change_issue', { issues: many, priority: 'low' }),
+        'That is 51 issues: name at most 50 at once.',
+      )
+      assert.strictEqual(
+        yield* callTool(lead, 'comment_on_issue', { issues: many, body: 'Hi.' }),
+        'That is 51 issues: name at most 50 at once.',
+      )
+      // One named alone that no tracker has is refused; among others, it is said and the rest go ahead.
+      assert.strictEqual(
+        yield* callTool(lead, 'comment_on_issue', { issues: ['MER-999'], body: 'Hi.' }),
+        'Althar can’t find MER-999 on a connected tracker.',
+      )
+      const some = yield* callTool(lead, 'comment_on_issue', { issues: ['MER-232', 'MER-999'], body: 'Hi.' })
+      assert.deepStrictEqual(some.split('\n'), [
+        'Commented on MER-232. The thread shows it as a line.',
+        'Althar can’t find MER-999 on a connected tracker.',
+      ])
+      // Each its own change, on one card, with one no tracker has said.
+      const each = yield* callTool(lead, 'change_issue', {
+        changes: [
+          { issue: 'MER-232', priority: 'low' },
+          { issue: 'MER-998', priority: 'high' },
+        ],
+      })
+      assert.match(each, /^Proposed MER-232: priority to Low\./)
+      assert.match(each, /\nAlthar can’t find MER-998 on a connected tracker\.$/)
+      assert.lengthOf(tracker.issueChanges, 0)
+      // Its pull request, linked before it has one, is refused.
+      assert.match(yield* callTool(lead, 'link_pull_request', {}), /^This task has no pull request yet\. Althar links it to MER-231/)
+      // One kept with no title is linked by its key; a link the tracker refuses says why.
+      const at = '2026-11-06T14:03:00.000Z'
+      yield* sql`INSERT INTO external_links ${sql.insert({
+        id: yield* newId(Ids.externalLink),
+        projectId,
+        taskId: task.id,
+        product: 'github',
+        kind: 'change',
+        externalId: 'pr-12',
+        ref: 'meridian/api#12',
+        key: '#12',
+        url: 'https://github.com/meridian/api/pull/12',
+        snapshot: '{}',
+        createdAt: at,
+        updatedAt: at,
+      })}`
+      tracker.failNext('link', 'rejected', undefined, undefined, { message: 'Links are off' })
+      assert.strictEqual(yield* callTool(lead, 'link_pull_request', {}), "Couldn't link #12 to MER-231: Links are off")
+      assert.strictEqual(yield* callTool(lead, 'link_pull_request', {}), 'Linked #12 to MER-231.')
+      assert.deepStrictEqual(tracker.linksOn('MER-231'), [{ url: 'https://github.com/meridian/api/pull/12', title: '#12: #12' }])
+      // Its tracker no longer connected: its own issue can't be reached, and its pull request moves nothing.
+      yield* sql`UPDATE external_links SET connection_id = NULL WHERE task_id = ${task.id} AND kind = 'issue'`
+      assert.strictEqual(
+        yield* callTool(lead, 'change_issue', { status: 'Done' }),
+        'The tracker MER-231 is on isn’t connected to Althar any more.',
+      )
+      yield* (yield* IssueChanges).followPullRequest(task.id, 'merged', { key: 'PR #12', url: 'https://github.com/meridian/api/pull/12' })
+      assert.lengthOf(tracker.issueChanges, 0)
+      assert.notStrictEqual((yield* tracker.issue('MER-231')).status.category, 'done')
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+})
+
+describe('a task’s issue its pull request can’t move', () => {
+  const pr = { key: 'PR #12', url: 'https://github.com/meridian/api/pull/12' }
+
+  it.live('is left as it is on a tracker that changes neither its status nor closes it', () => {
+    const tracker = makeFakeService({ product: 'linear', changes: ['priority'] })
+    tracker.addIssue({ ref: 'MER-231', title: 'Rate-limit refunds like charges' })
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { projectId, threadId, access } = yield* project()
+      const changes = yield* IssueChanges
+      const { task } = yield* led(projectId, access, 'Rate-limit refunds', 'MER-231')
+      yield* changes.followPullRequest(task.id, 'opened', pr)
+      yield* changes.followPullRequest(task.id, 'merged', pr)
+      assert.lengthOf(yield* cardsIn(task.threadId), 0)
+      assert.lengthOf(yield* cardsIn(threadId), 0)
+      assert.lengthOf(tracker.issueChanges, 0)
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+
+  it.live('is left in review, or where its tracker has no review status, as its pull request opens', () => {
+    const tracker = linear()
+    tracker.addIssue({ ref: 'MER-235', title: 'In review already', status: { name: 'In Review', category: 'started' } })
+    const github = makeFakeService({ product: 'github' })
+    github.addRepository(['meridian', 'api'])
+    github.addIssue({ ref: 'meridian/api#12', title: 'Docs are stale', status: { name: 'Open', category: 'todo' } })
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      yield* connect('github')
+      const { projectId, access } = yield* project()
+      const changes = yield* IssueChanges
+      const { task } = yield* led(projectId, access, 'Review it', 'MER-235')
+      yield* changes.followPullRequest(task.id, 'opened', pr)
+      const { task: onGitHub } = yield* led(projectId, access, 'Docs', 'https://github.com/meridian/api/issues/12')
+      yield* changes.followPullRequest(onGitHub.id, 'opened', pr)
+      assert.lengthOf(yield* cardsIn(task.threadId), 0)
+      assert.lengthOf(yield* cardsIn(onGitHub.threadId), 0)
+      assert.lengthOf(tracker.issueChanges, 0)
+      assert.lengthOf(github.issueChanges, 0)
+      assert.strictEqual((yield* github.issue('meridian/api#12')).status.name, 'Open')
+    }).pipe(Effect.provide(withQueries({ linear: tracker, github })))
+  })
+})
+
+describe('applying issue changes on a connection that moved on', () => {
+  it.live('asks for a sign-in again, and says the connection is gone once it is removed, asking the tracker nothing', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      const connected = yield* connect('linear')
+      const sql = yield* SqlClient.SqlClient
+      const { access } = yield* project()
+      const changes = yield* IssueChanges
+      const instance = yield* Instance
+      yield* callTool(access, 'change_issues', { changes: [{ issue: 'MER-231', priority: 'low' }] })
+      const [row] = yield* sql<{ id: string }>`SELECT id FROM issue_changes ORDER BY created_at DESC, rowid DESC LIMIT 1`
+      const id = row?.id ?? ''
+      yield* sql`UPDATE connections SET state = 'reauth_required' WHERE id = ${connected.id}`
+      const signIn = yield* changes.apply(id, instance.personId)
+      assert.strictEqual(signIn.state, 'failed')
+      assert.strictEqual(signIn.issues[0]?.error, 'Linear didn’t take Althar’s sign-in. Sign in again in Settings, then try again.')
+      yield* sql`UPDATE connections SET state = 'removed' WHERE id = ${connected.id}`
+      const gone = yield* changes.apply(id, instance.personId)
+      assert.strictEqual(gone.issues[0]?.error, 'The connection to Linear is gone. Connect it again, then try again.')
+      assert.lengthOf(tracker.issueChanges, 0)
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
   })
 })

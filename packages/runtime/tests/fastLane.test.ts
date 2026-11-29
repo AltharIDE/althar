@@ -679,6 +679,126 @@ describe('the fast lane at its edges', () => {
     }).pipe(Effect.provide(layer)),
   )
 
+  it.effect('asks its reviewer to start, before or after the merge, and says why where the review can’t', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const plans = yield* Plans
+      const instance = yield* Instance
+      const fastLane = yield* FastLane
+      const sql = yield* SqlClient.SqlClient
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const when = '2026-11-06T14:03:00.000Z'
+      const make = (title: string, snapshot: string, effort?: 'high') =>
+        Effect.gen(function* () {
+          const created = yield* projects.createTask({
+            envelope: yield* Runtime.envelope('task.create', {}),
+            projectId: project.projectId,
+            title,
+            draft: true,
+          })
+          yield* plans.propose({
+            projectId: project.projectId as ProjectId,
+            taskId: created.taskId,
+            steps: smallChangeSteps({
+              lead: { agentId: 'claude-code', model: null },
+              review: { agentId: 'codex', model: 'gpt-6-sol', ...(effort === undefined ? {} : { effort }) },
+            }),
+            reason: null,
+            actorId: instance.personId,
+            reviewAfterMerge: true,
+            smallChange: true,
+            startsIn: Duration.hours(1),
+          })
+          // A link to a host Althar isn't connected to: the review is refused, in the fast lane's words.
+          yield* sql`
+            INSERT INTO external_links ${sql.insert({
+              id: yield* newId(Ids.externalLink),
+              projectId: project.projectId,
+              taskId: created.taskId,
+              product: 'github',
+              kind: 'change',
+              externalId: '7',
+              ref: 'PR #7',
+              key: '7',
+              url: `https://github.test/meridian/api/pull/${title.length}`,
+              snapshot,
+              listening: 0,
+              createdAt: when,
+              updatedAt: when,
+            })}`
+          return created
+        })
+      const refusal = (taskId: string) =>
+        Effect.map(Effect.flip(fastLane.makeFullTask(taskId)), (error) => [
+          typeof error === 'object' && error !== null && '_tag' in error ? error._tag : undefined,
+          reasonOf(error),
+        ])
+      // A snapshot that isn't an object is an open change; one with no state, too; a merged one is reviewed after its merge.
+      for (const [title, snapshot, effort] of [
+        ['Not an object', JSON.stringify(['merged']), 'high'],
+        ['Stateless', JSON.stringify({ number: 7 }), 'high'],
+        ['Merged one', JSON.stringify({ state: 'merged' }), undefined],
+      ] as const) {
+        const created = yield* make(title, snapshot, effort)
+        const [tag, reason] = yield* refusal(created.taskId)
+        assert.strictEqual(tag, 'FastLaneRefused')
+        assert.include(reason, 'isn’t connected to where that link points')
+      }
+      // Nothing started a review of any of them.
+      const [none] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM external_links WHERE kind = 'review'`
+      assert.strictEqual(none?.n, 0)
+    }).pipe(Effect.provide(layer)),
+  )
+
+  it.effect('keeps the model for the next turn where no lead runs, or a different agent does', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const fastLane = yield* FastLane
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const why = { percent: 92, plan: 'Claude', window: 'the week', resetsAt: null }
+      const line = (title: string, agentId: string) =>
+        Effect.gen(function* () {
+          const created = yield* projects.createTask({
+            envelope: yield* Runtime.envelope('task.create', {}),
+            projectId: project.projectId,
+            title,
+            draft: true,
+          })
+          const itemId = yield* addItem({ projectId: project.projectId as ProjectId, threadId: created.threadId }, 'model_move', {
+            taskId: created.taskId,
+            from: { agentId, model: 'large' },
+            to: { agentId, model: 'small' },
+            why,
+            kept: false,
+          })
+          return { ...created, itemId }
+        })
+      const keptOf = (taskId: string) =>
+        Effect.map(
+          sql<{ agentId: string; model: string }>`
+            SELECT agent_id AS agentId, model FROM task_model_keeps WHERE task_id = ${taskId}`,
+          ([row]) => row,
+        )
+      // No lead runs: the keep is recorded and the task's next lead is the heavier model.
+      const idle = yield* line('Idle', 'claude-code')
+      yield* fastLane.keepTheModel(idle.itemId)
+      assert.deepStrictEqual(yield* keptOf(idle.taskId), { agentId: 'claude-code', model: 'large' })
+      // A lead of another agent runs: it isn't told mid-turn, the next turn takes the kept one.
+      const other = yield* line('Other agent', 'codex')
+      yield* sessions.start({ threadId: other.threadId, agentId: 'claude-code', model: 'small' })
+      yield* fastLane.keepTheModel(other.itemId)
+      assert.deepStrictEqual(yield* keptOf(other.taskId), { agentId: 'codex', model: 'large' })
+      const item = yield* (yield* Queries).item(other.threadId, other.itemId)
+      assert.isTrue(item.kind === 'model_move' && item.content.kept)
+      // Keeping again replaces the keep rather than adding one.
+      yield* fastLane.keepTheModel(other.itemId)
+      const [count] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM task_model_keeps WHERE task_id = ${other.taskId}`
+      assert.strictEqual(count?.n, 1)
+    }).pipe(Effect.provide(layer)),
+  )
+
   it('reads only a plan that implements something, and leaves a review out where none names one', () => {
     const lead = { key: 'implement', agentId: 'claude-code', model: null, skipped: false }
     const noReview = JSON.stringify({ steps: [lead], reviewAfterMerge: true })
