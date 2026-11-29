@@ -31,7 +31,7 @@ const workerId = 'wrk_' + '1'.repeat(32)
 const projectId = 'proj_' + '2'.repeat(32)
 
 /** Waits until what is asked holds. */
-const waitFor = (check: () => boolean) => until(Effect.sync(check), (holds) => holds, check.toString())
+const waitFor = (check: () => boolean) => until(Effect.sync(check), (holds) => holds)
 
 /** A newer worker: each start a run of its own, side by side; what the home asks of it, recorded. */
 const newerWorker = () => {

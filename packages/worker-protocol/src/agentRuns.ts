@@ -476,6 +476,8 @@ interface Run {
   readonly folderFiles: boolean
   /** A kept run taken up on this stream: it is ready once the worker says it resumed it. */
   readonly resumed: boolean
+  /** What its send carried into the worker's copy of the project's history, once it is ready there. */
+  readonly sent?: { readonly projectId: string; readonly commits: ReadonlyArray<string> }
   readonly tunnels: Set<() => void>
   stopping?: NodeJS.Timeout
   snapshot?: PendingSnapshot
@@ -587,6 +589,17 @@ export const makeAgentWorkerPool = (
   }
   /** What takes up the runs workers kept going after their streams ended. */
   let kept: AgentKeptRuns | undefined
+  /**
+   * The commits each worker took into its copy of each project's history since its streams last said so: a stream that
+   * waits beside one at work said its history before that one's send, so the next send leaves out what that one sent too.
+   */
+  const sentTo = new Map<string, Map<string, ReadonlyArray<string>>>()
+  const MAX_SENT_KNOWN = 16
+  const noteSent = (workerId: string, projectId: string, commits: ReadonlyArray<string>) => {
+    const byProject = sentTo.get(workerId) ?? new Map<string, ReadonlyArray<string>>()
+    byProject.set(projectId, [...new Set([...commits, ...(byProject.get(projectId) ?? [])])].slice(0, MAX_SENT_KNOWN))
+    sentTo.set(workerId, byProject)
+  }
   /** The runs each worker kept going, as its latest stream said them, and whether it keeps more than it said. */
   const keptBy = new Map<string, ReadonlySet<string>>()
   const keepsMore = new Set<string>()
@@ -881,7 +894,6 @@ export const makeAgentWorkerPool = (
         accept?.resolve(false)
       }
       const capability = capabilitiesFor(slot, placement.projectId, placement.providerId)[0]
-      const workerId = slot.workerId
       const current = newRun(id, capability, {
         starting,
         output,
@@ -893,6 +905,12 @@ export const makeAgentWorkerPool = (
         setupRepositories: new Set(group?.map((entry) => entry.workspaceId)),
         repositories: new Set(repositories?.map((entry) => entry.workspaceId)),
         resumed: false,
+        sent: {
+          projectId: placement.projectId,
+          commits: [checkout, ...(repositories ?? []).map((one) => one.checkout)].flatMap((sent) =>
+            sent === undefined ? [] : [sent.head, ...(sent.basis === undefined ? [] : [sent.basis])],
+          ),
+        },
         ...(accept === undefined ? {} : { accept }),
       })
       run = current
@@ -954,6 +972,7 @@ export const makeAgentWorkerPool = (
         | 'repositories'
         | 'resumed'
         | 'accept'
+        | 'sent'
       >,
     ): Run => {
       if (slot === undefined) throw new Error('The worker stream has no hello yet.')
@@ -1462,6 +1481,8 @@ export const makeAgentWorkerPool = (
           clearTimeout(current.starting)
           current.cleanup()
           current.phase = 'running'
+          // Taken into its copy of the history: the next send to it leaves that out, whatever its waiting stream said.
+          if (current.sent !== undefined && slot !== undefined) noteSent(slot.workerId, current.sent.projectId, current.sent.commits)
           current.ready.resolve(processOf(current, payload.value))
           return
         }
@@ -1691,9 +1712,11 @@ export const makeAgentWorkerPool = (
     history: (workerId: string, projectId: string): WorkerHistory | undefined => {
       const slot = latest(workerId)
       if (slot === undefined) return undefined
+      const said = slot.history.commits.get(projectId) ?? []
+      const sent = slot.history.keeps ? (sentTo.get(workerId)?.get(projectId) ?? []) : []
       return {
         keeps: slot.history.keeps,
-        commits: slot.history.commits.get(projectId) ?? [],
+        commits: [...new Set([...said, ...sent])],
         maxBytes: sendLimitOf(slot.history.keeps),
       }
     },

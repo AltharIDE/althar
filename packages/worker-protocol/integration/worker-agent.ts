@@ -1936,7 +1936,7 @@ void test('lists a folder of the run, and says where it has none to list', { tim
 
 void test(
   'the native worker runs two tasks side by side, as many commands as asked, a terminal, and keeps a folder through its home’s absence',
-  { timeout: 60_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  { timeout: 150_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
   async (t) => {
     const { root, pool, home, path, revoke, restore, runs } = await fixture(t, homeId, { many: true })
     const workspaces = join(root, 'workspaces')
@@ -2001,6 +2001,14 @@ void test(
     )
     let stderr = ''
     child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-8192)))
+    /** Each step, bounded: one that doesn't come says which, with what the worker said. */
+    const within = <T>(what: string, promise: Promise<T>, ms = 15_000): Promise<T> =>
+      Promise.race([
+        promise,
+        delay(ms).then(() => {
+          throw new Error(`${what} didn't happen within ${ms} ms. The worker said:\n${stderr}`)
+        }),
+      ])
     t.after(async () => {
       if (child.exitCode !== null || child.signalCode !== null) return
       const done = once(child, 'exit')
@@ -2014,10 +2022,13 @@ void test(
     equal(pool.list(projectId)[0]?.sideBySide, true, stderr)
     // Two tasks' folders, each with no agent of its own, opened at once on the one worker.
     const other = 'ws_' + '8'.repeat(32)
-    const [kept, beside] = await Promise.all([
-      pool.start(workerId, { ...placement, providerId: '' }, { checkout, keep: true, toolPort }),
-      pool.start(workerId, { projectId, workspaceId: other, providerId: '' }, { checkout, keep: true, toolPort }),
-    ])
+    const [kept, beside] = await within(
+      'two folders opening side by side',
+      Promise.all([
+        pool.start(workerId, { ...placement, providerId: '' }, { checkout, keep: true, toolPort }),
+        pool.start(workerId, { projectId, workspaceId: other, providerId: '' }, { checkout, keep: true, toolPort }),
+      ]),
+    )
     ok(kept.workspacePath !== beside.workspacePath, stderr)
     // Staged there as it was here.
     equal(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: kept.workspacePath }).toString().trim(), 'staged.txt')
@@ -2028,28 +2039,34 @@ void test(
     const running = []
     for (let index = 0; index < 12; index += 1)
       running.push(
-        await kept.startCommand({
-          id: 'proc_' + index.toString(16).repeat(32),
-          directory: '',
-          command: `echo ${index} > command-${index}.txt; sleep 30`,
-          output: () => undefined,
-        }),
+        await within(
+          `command ${index} starting`,
+          kept.startCommand({
+            id: 'proc_' + index.toString(16).repeat(32),
+            directory: '',
+            command: `echo ${index} > command-${index}.txt; sleep 30`,
+            output: () => undefined,
+          }),
+        ),
       )
     for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) }))
       if (existsSync(join(kept.workspacePath, 'command-11.txt'))) break
-    for (const one of running) await one.stop()
+    for (const one of running) await within('a command stopping', one.stop())
     // A terminal in its folder: the shell answers what it is typed, at its size, and says what runs in front of it.
     ok(kept.startTerminal !== undefined)
     let printed = ''
     const fronts: string[] = []
-    const terminal = await kept.startTerminal({
-      id: 'proc_' + 'e'.repeat(32),
-      directory: '',
-      cols: 100,
-      rows: 30,
-      output: (bytes) => (printed += Buffer.from(bytes).toString()),
-      front: (name) => fronts.push(name),
-    })
+    const terminal = await within(
+      'the terminal opening',
+      kept.startTerminal({
+        id: 'proc_' + 'e'.repeat(32),
+        directory: '',
+        cols: 100,
+        rows: 30,
+        output: (bytes) => (printed += Buffer.from(bytes).toString()),
+        front: (name) => fronts.push(name),
+      }),
+    )
     await terminal.write(Buffer.from('stty size; echo "from the $TERM terminal"\n'))
     for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) }))
       if (printed.includes('from the xterm-256color terminal')) break
@@ -2061,12 +2078,12 @@ void test(
     for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) })) if (fronts.includes('sleep')) break
     ok(fronts.length > 0, stderr)
     await terminal.write(Buffer.from('\u0003exit 0\n'))
-    equal((await terminal.exit).exitCode, 0, printed)
+    equal((await within(`the terminal ending (it printed ${JSON.stringify(printed)})`, terminal.exit)).exitCode, 0, printed)
     // Its folder's files are listed, and what it did there is kept with it.
     writeFileSync(join(kept.workspacePath, 'kept.txt'), 'still here\n')
     ok(kept.listFiles !== undefined && kept.writeFile !== undefined)
-    await kept.writeFile('.althar/canvases/flow/index.html', Buffer.from('<p>v1</p>'))
-    deepEqual(await kept.listFiles('.althar/canvases'), [{ path: 'flow/index.html', size: 9 }])
+    await within('a canvas written', kept.writeFile('.althar/canvases/flow/index.html', Buffer.from('<p>v1</p>')))
+    deepEqual(await within('the canvases listed', kept.listFiles('.althar/canvases')), [{ path: 'flow/index.html', size: 9 }])
     // The home's streams end, as when it restarts: the worker keeps both folders going for it.
     const taken = new Promise<WorkerAgentProcess>((resolve) => {
       pool.keepRuns({
@@ -2076,20 +2093,26 @@ void test(
       })
     })
     revoke()
-    await kept.exit.catch(() => undefined)
-    await beside.exit.catch(() => undefined)
+    await within(
+      'the kept stream ending',
+      kept.exit.catch(() => undefined),
+    )
+    await within(
+      'the other stream ending',
+      beside.exit.catch(() => undefined),
+    )
     restore()
     // Back: the one the home wants is taken up as it was, and the other, which it doesn't, is stopped.
-    const again = await taken
+    const again = await within('the kept folder taken up again', taken, 25_000)
     equal(again.workspacePath, kept.workspacePath)
-    equal(Buffer.from((await again.readFile!('kept.txt')).bytes).toString(), 'still here\n')
+    equal(Buffer.from((await within('a file read again', again.readFile!('kept.txt'))).bytes).toString(), 'still here\n')
     for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(15000) })) if (!runs.has(beside.runId)) break
     ok(!runs.has(beside.runId), stderr)
-    const changed = await again.readPatch(tree, head)
+    const changed = await within('its changes read again', again.readPatch(tree, head))
     ok(readBytes(changed.patch).toString().includes('kept.txt'))
     changed.release?.()
     const echo = await again.startCommand({ id: 'proc_' + 'f'.repeat(32), directory: '', command: 'cat kept.txt', output: () => undefined })
-    equal((await echo.exit).exitCode, 0)
-    equal((await again.stop()).outcome, AgentRunOutcome.STOPPED)
+    equal((await within('a command after taking up', echo.exit)).exitCode, 0)
+    equal((await within('the kept folder stopping', again.stop())).outcome, AgentRunOutcome.STOPPED)
   },
 )

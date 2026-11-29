@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { dirname, posix } from 'node:path'
+import { dirname, isAbsolute, posix } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import {
@@ -91,7 +91,7 @@ const recordOf = (text: string | undefined): FolderRecord | undefined => {
       entries.some(
         (entry) =>
           typeof entry?.worktree !== 'string' ||
-          !entry.worktree.startsWith('/') ||
+          !isAbsolute(entry.worktree) ||
           typeof entry.directory !== 'string' ||
           (entry.workspaceId !== undefined && typeof entry.workspaceId !== 'string') ||
           !OBJECT.test(entry.base?.head ?? '') ||
