@@ -50,11 +50,20 @@ export const savingOf = (
   },
 })
 
-export function SaveCanvas({ summary, version }: { summary: CanvasSummary; version: number }) {
+export function SaveCanvas({
+  summary,
+  version,
+  startOpen = false,
+}: {
+  summary: CanvasSummary
+  version: number
+  /** Open as it shows: the artifact was opened to be saved. */
+  startOpen?: boolean
+}) {
   const { client } = useServices()
   const cache = useQueryClient()
   const navigate = useNavigate()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(startOpen)
   const [tree, setTree] = useState<string | null>(null)
   const saved = summary.saved ?? null
   const projectId = summary.projectId

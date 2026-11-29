@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import {
   BOARDS_ENTRY,
+  BOARDS_LIMITS,
   CANVAS_LIMITS,
   CANVASES_FOLDER,
   type CanvasAnchor,
@@ -36,6 +37,7 @@ import {
   readVersionFiles,
   writeCopy,
 } from './canvasFiles'
+import { drawnOf, LOOK_FIT, serving, shotFor } from './canvasLook'
 import { CanvasSaves } from './CanvasSaves'
 import { RuntimeConfig } from './Config'
 import { taskWorker } from './workerExecution'
@@ -44,7 +46,7 @@ import { Instance } from './Instance'
 import { timestamp } from './records'
 import { agentFolderOf } from './sentFiles'
 import { addItem } from './threads'
-import { POOL, type Tool, type ToolAccess, ToolRefused, type ToolRole, ToolServer } from './ToolServer'
+import { POOL, type Tool, type ToolAccess, type ToolPicture, ToolRefused, type ToolRole, ToolServer } from './ToolServer'
 
 /*
  * A project's canvases (ADR-104): what its agents draw for the person to
@@ -65,6 +67,10 @@ import { POOL, type Tool, type ToolAccess, ToolRefused, type ToolRole, ToolServe
 /** What a lead's and the coordinator's brief says of canvases: when to draw one, and to look before saying it's done. */
 export const CANVAS_BRIEF =
   'The project keeps canvases: what you draw for the person to look at again, iterate on, compare or pass on, such as a mockup, a set of directions to choose between, a chart of results, a diagram to come back to or a page that explains a flow. Write its files in .althar/canvases/<name>/ in your folder with your own tools and publish them with canvas_publish; it opens beside the conversation as a new version every lead and the coordinator can get. What the person reads once belongs in your reply, and a diagram that only explains it in a mermaid block there. Before you change a canvas, canvas_list, then canvas_get it and canvas_read its comments; resolve those your version answers. An HTML canvas is a page of its own: link its files relatively (style.css, never /style.css). Designs to compare side by side (screens, states, sizes, directions) go on one canvas of boards, its entry canvas.json, each board a page of the canvas at its own size; when the person points at a part of a board and says what to change, change that board and publish again.'
+
+/** How an agent looks at what it draws: Althar's own headless drawing, never a browser or a server of its own. */
+export const CANVAS_LOOK =
+  'Look at what you draw with canvas_look before you say it is done: it draws a board at its own size, or a page, SVG or picture of the canvas, from your copy as it stands, published or not, headless, and gives it back as a picture. It doesn’t draw Markdown or Mermaid yet: for those, read the words you wrote. That is the way to look: never start a server of your own (python -m http.server and the like) or open a browser to see a canvas, your own or a Playwright MCP’s, which opens a window on the person’s screen. To see a page served on this computer, a dev server’s say, use the screenshot tool, which Althar draws headless too.'
 
 type Input = Readonly<Record<string, unknown>>
 
@@ -90,6 +96,14 @@ const wholeIn = (input: Input, key: string): number | null => {
   if (value === undefined || value === null) return null
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1)
     throw new Unclear(`${key} should be a version’s number, such as 3.`)
+  return value
+}
+
+const pixelsIn = (input: Input, key: string): number | null => {
+  const value = input[key]
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < BOARDS_LIMITS.smallest || value > BOARDS_LIMITS.largest)
+    throw new Unclear(`${key} should be whole pixels, from ${BOARDS_LIMITS.smallest} to ${BOARDS_LIMITS.largest}, such as 390.`)
   return value
 }
 
@@ -180,12 +194,13 @@ const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(CanvasMa
 const decodeAnchor = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
 
 /** The canvases of a project's tools: reading ones go to reviewers too. */
-const READING: ReadonlyArray<string> = ['canvas_list', 'canvas_get', 'canvas_read']
+const READING: ReadonlyArray<string> = ['canvas_list', 'canvas_get', 'canvas_read', 'canvas_look']
 
 export const CANVAS_TOOLS = [
   'canvas_list',
   'canvas_get',
   'canvas_publish',
+  'canvas_look',
   'canvas_read',
   'canvas_open',
   'canvas_resolve',
@@ -399,8 +414,9 @@ export class Canvases extends Context.Service<
       const summaryOf = (canvas: CanvasRow) =>
         Effect.gen(function* () {
           const latest = yield* latestOf(canvas.id)
-          const [counts] = yield* sql<{ versions: number; open: number }>`
+          const [counts] = yield* sql<{ versions: number; open: number; seen: number | null }>`
               SELECT (SELECT count(*) FROM canvas_versions WHERE canvas_id = ${canvas.id}) AS versions,
+                (SELECT version FROM canvas_seen WHERE canvas_id = ${canvas.id}) AS seen,
                 (SELECT count(*) FROM canvas_comments c WHERE c.canvas_id = ${canvas.id}
                   AND coalesce((SELECT r.resolved FROM canvas_resolutions r WHERE r.comment_id = c.id ORDER BY r.sequence DESC LIMIT 1), 0) = 0) AS open`
           const summary: CanvasSummary | null =
@@ -417,6 +433,7 @@ export class Canvases extends Context.Service<
                   archived: canvas.archivedAt !== null,
                   saved: yield* saves.saved(canvas.id),
                   chat: yield* chatOf(canvas.id),
+                  seen: counts?.seen ?? null,
                 }
           return summary
         })
@@ -593,7 +610,8 @@ export class Canvases extends Context.Service<
           const open = flagIn(input, 'open', true)
           const { folder, root } = yield* folderFor(access)
           const read = readCopy(join(root, from))
-          if (!read.ok) return yield* refuse(`${CANVASES_FOLDER}/${from}/ can’t be published: ${read.why}`)
+          if (!read.ok)
+            return yield* refuse(`${CANVASES_FOLDER}/${from}/ in your folder (${join(root, from)}) can’t be published: ${read.why}`)
           const canvas = yield* canvasNamed(access.projectId, name)
           const latest = canvas === null ? null : yield* latestOf(canvas.id)
           const entry = given ?? entryAmong(read.files, latest?.entry ?? null)
@@ -710,6 +728,70 @@ export class Canvases extends Context.Service<
           ].join(' ')
         })
 
+      // canvas_look
+      const lookTool = (input: Input, access: ToolAccess) =>
+        Effect.gen(function* () {
+          const config = yield* RuntimeConfig
+          const take = config.screenshot
+          if (take === undefined) return yield* refuse('This Althar can’t draw a canvas: only the desktop app draws pages.')
+          const name = nameIn(input)
+          const number = wholeIn(input, 'version')
+          const from = textIn(input, 'from', 200) ?? name
+          if (!isCopyPath(from) || !(from === name || from.startsWith(`${name}@`)))
+            throw new Unclear(`from names a copy of ${name}: ${name} itself, or one set aside beside it, such as ${name}@4.`)
+          const canvas = yield* canvasNamed(access.projectId, name)
+          // A version published, from the store; else the copy in the caller's folder, as it stands, published or not.
+          const source =
+            number !== null
+              ? yield* Effect.gen(function* () {
+                  if (canvas === null) return yield* refuse(`No canvas is called ${name} in this project. canvas_list lists them.`)
+                  const version = yield* versionFor(canvas, number)
+                  const read = yield* filesOf(version)
+                  if (read === null)
+                    return yield* refuse(`v${version.number} of ${name}’s files aren’t in Althar’s store on this computer.`)
+                  return { files: read.files, entry: version.entry, words: `v${version.number} of ${name}` }
+                })
+              : yield* Effect.gen(function* () {
+                  const { root } = yield* folderFor(access)
+                  const read = readCopy(join(root, from))
+                  if (!read.ok)
+                    return yield* refuse(
+                      `${CANVASES_FOLDER}/${from}/ in your folder (${join(root, from)}) can’t be drawn: ${read.why}${canvas === null ? '' : ' Give version to draw one published, or canvas_get it.'}`,
+                    )
+                  const latest = canvas === null ? null : yield* latestOf(canvas.id)
+                  const given = textIn(input, 'entry', 500)
+                  return {
+                    files: read.files,
+                    entry: given ?? entryAmong(read.files, latest?.entry ?? null),
+                    words: `your copy in ${CANVASES_FOLDER}/${from}/`,
+                  }
+                })
+          const width = pixelsIn(input, 'width')
+          const height = pixelsIn(input, 'height')
+          const drawn = drawnOf(source.files, source.entry, {
+            page: textIn(input, 'page', 200),
+            board: textIn(input, 'board', 200),
+            file: textIn(input, 'file', 500)?.replace(/^\.?\//, '') ?? null,
+            width,
+            height,
+            fullPage: flagIn(input, 'full_page', false),
+          })
+          if (typeof drawn === 'string') return yield* refuse(drawn)
+          const taken = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { base } = yield* serving(source.files, source.entry, config.canvasTokens ?? null)
+              return yield* take(shotFor(base, drawn))
+            }),
+          ).pipe(Effect.mapError((why) => new ToolRefused({ message: `Althar couldn’t draw it: ${why}` })))
+          const text = [
+            `${source.words}, ${drawn.board === null ? drawn.file : `the board ${drawn.board.name} on ${drawn.board.page} (${drawn.file})`}, drawn headless at ${drawn.width}×${drawn.height}${drawn.fullPage ? ', the whole page' : ''}: ${taken.width}×${taken.height} pixels${taken.width < drawn.width ? `, scaled down to fit (at most ${LOOK_FIT.width}×${LOOK_FIT.height})` : ', at 1×'}.`,
+            drawn.others === null ? null : `Its pages and boards: ${drawn.others}.`,
+          ]
+            .filter((line) => line !== null)
+            .join(' ')
+          return { text, image: { data: taken.png, mimeType: 'image/png' } } satisfies ToolPicture
+        })
+
       // canvas_read
       const readTool = (input: Input, access: ToolAccess) =>
         Effect.gen(function* () {
@@ -816,9 +898,9 @@ export class Canvases extends Context.Service<
           body: (
             input: Input,
             access: ToolAccess,
-          ) => Effect.Effect<string, unknown, SqlClient.SqlClient | Ledger | RuntimeConfig | Instance | Crypto.Crypto>,
+          ) => Effect.Effect<string | ToolPicture, unknown, SqlClient.SqlClient | Ledger | RuntimeConfig | Instance | Crypto.Crypto>,
         ) =>
-        (input: unknown, access: ToolAccess): Effect.Effect<string, ToolRefused> =>
+        (input: unknown, access: ToolAccess): Effect.Effect<string | ToolPicture, ToolRefused> =>
           Effect.suspend(() => body(recordOf(input), access)).pipe(
             Effect.provideContext(context),
             Effect.catchCause((cause) => {
@@ -878,6 +960,27 @@ export class Canvases extends Context.Service<
             required: ['name'],
           },
           call: wrap(publishTool),
+        },
+        {
+          name: 'canvas_look',
+          description: `Shows you a canvas as the person sees it, as a picture: a board of a canvas of boards at the board’s own width and height, or an HTML canvas’s page, an SVG or a picture. Althar draws it itself, headless, from your copy in ${CANVASES_FOLDER}/<name>/ as it stands, published or not (or from, a copy set aside), or from a published version where you give version. It serves the files for that one picture and stops, so there is no server for you to start and no browser or window opens: this is how you look at what you draw, never a browser of your own. board names the board (page too where two pages have one by that name; the first board where you give none), and the answer lists the others; file draws any page or picture of the canvas instead, at width and height (1280×800 where you give none); full_page takes the whole page. A board or page larger than a picture should be is laid out at its own size and its picture scaled down to fit. It doesn’t draw Markdown or Mermaid yet: read their words. Each picture stays in your context, so take only what you need to see.`,
+          input: {
+            type: 'object',
+            properties: {
+              name: NAME,
+              board: { type: 'string', description: 'A board’s name, as canvas.json gives it, such as Phone.' },
+              page: { type: 'string', description: 'The page the board is on, where two pages have a board by that name.' },
+              file: { type: 'string', description: 'A page or picture of the canvas to draw instead of a board, such as index.html.' },
+              entry: { type: 'string', description: 'The file drawn first in your copy, where it isn’t the usual one.' },
+              version: VERSION,
+              from: { type: 'string', description: 'A copy set aside to draw, such as login-flow@4.' },
+              width: { type: 'integer', minimum: BOARDS_LIMITS.smallest, maximum: BOARDS_LIMITS.largest },
+              height: { type: 'integer', minimum: BOARDS_LIMITS.smallest, maximum: BOARDS_LIMITS.largest },
+              full_page: { type: 'boolean' },
+            },
+            required: ['name'],
+          },
+          call: wrap(lookTool),
         },
         {
           name: 'canvas_read',
@@ -957,4 +1060,41 @@ export const keepComments = (input: {
         aggregateId: canvasId,
         aggregateRevision: 1,
       })
+  })
+
+/**
+ * The person opened a canvas at a version: seen up to it, never back, and
+ * never past its latest. Each window and device showing the project reads it
+ * again, so the artifact is no longer new anywhere.
+ */
+export const seeCanvas = (canvasId: string, version: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [canvas] = yield* sql<{ projectId: string; latest: number | null }>`
+      SELECT c.project_id, (SELECT max(v.number) FROM canvas_versions v WHERE v.canvas_id = c.id) AS latest
+      FROM canvases c WHERE c.id = ${canvasId}`
+    if (canvas === undefined) return yield* new NotFound({ kind: 'canvas', id: canvasId })
+    if (canvas.latest === null) return
+    const seen = Math.max(1, Math.min(Math.floor(version), canvas.latest))
+    const at = yield* timestamp
+    yield* sql`INSERT INTO canvas_seen (canvas_id, version, seen_at) VALUES (${canvasId}, ${seen}, ${at})
+      ON CONFLICT (canvas_id) DO UPDATE SET version = max(version, excluded.version), seen_at = excluded.seen_at`
+    const ledger = yield* Ledger
+    yield* ledger.notify({ projectId: canvas.projectId as ProjectId, aggregateType: 'canvas', aggregateId: canvasId, aggregateRevision: 1 })
+  })
+
+/**
+ * The person deletes a canvas for good (ADR-104: agents never do). Its
+ * versions, comments, copies' records and save go with its row; its chats are
+ * the caller's to abandon first. Files committed to a repository stay in it.
+ * Deleted already, nothing happens.
+ */
+export const deleteCanvas = (canvasId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [canvas] = yield* sql<{ projectId: string }>`SELECT project_id FROM canvases WHERE id = ${canvasId}`
+    if (canvas === undefined) return
+    yield* sql`DELETE FROM canvases WHERE id = ${canvasId}`
+    const ledger = yield* Ledger
+    yield* ledger.notify({ projectId: canvas.projectId as ProjectId, aggregateType: 'canvas', aggregateId: canvasId, aggregateRevision: 1 })
   })

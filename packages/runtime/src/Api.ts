@@ -203,7 +203,7 @@ import { makeBranch } from './newBranch'
 import { agentTools, forgetSkillRoles, setSkillRoles, setToolInProject, setToolRoles, syncIo } from './agentTools'
 import { addServer, removeServer, serverDetail } from './mcpAdd'
 import { checkHealth } from './mcpHealth'
-import { Canvases } from './Canvases'
+import { Canvases, deleteCanvas, seeCanvas } from './Canvases'
 import { CanvasSaves } from './CanvasSaves'
 import { Elsewhere } from './Elsewhere'
 import { openWords } from './elsewhere/open'
@@ -1445,15 +1445,27 @@ export const handlers = apiLayer(
       // the project's artifacts from the moment it starts, until its first canvas.
       ListArtifactsDrawing: ({ projectId }) =>
         api(
-          Effect.map(
-            sql<{ taskId: string; threadId: string; projectId: string; title: string; startedAt: string }>`
-              SELECT k.id AS task_id, t.id AS thread_id, k.project_id, k.title, k.created_at AS started_at
+          Effect.gen(function* () {
+            // At work: mid-turn, a session starting, or first words that no session has taken up yet.
+            const turning = new Set((yield* sessions.onTasks).flatMap((one) => (one.turnRunning ? [one.taskId] : [])))
+            const rows = yield* sql<{
+              taskId: string
+              threadId: string
+              projectId: string
+              title: string
+              startedAt: string
+              starting: number
+            }>`
+              SELECT k.id AS task_id, t.id AS thread_id, k.project_id, k.title, k.created_at AS started_at,
+                (EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id AND s.state = 'starting')
+                  OR (NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+                    AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state = 'queued'))) AS starting
               FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
               WHERE k.project_id = ${projectId} AND k.artifact_chat = 1 AND k.artifact_canvas_id IS NULL
                 AND k.state IN ('open', 'draft')
-              ORDER BY k.created_at DESC, k.id DESC`,
-            (rows) => rows.map((row) => ({ ...row })),
-          ),
+              ORDER BY k.created_at DESC, k.id DESC`
+            return rows.map(({ starting, ...row }) => ({ ...row, working: starting === 1 || turning.has(row.taskId) }))
+          }),
         ),
       GetCanvas: ({ canvasId }) => api(canvases.get(canvasId)),
       GetArtifactsPlace: ({ projectId }) => api(canvasSaves.place(projectId)),
@@ -2342,6 +2354,24 @@ export const handlers = apiLayer(
       SetArtifactsHome: ({ commandId, projectId, home }) => once(commandId, api(canvasSaves.setHome(projectId, home))),
       SaveCanvas: ({ commandId, ...asked }) => once(commandId, api(canvasSaves.save(asked))),
       StopSavingCanvas: ({ commandId, canvasId }) => once(commandId, api(canvasSaves.stop(canvasId))),
+      DeleteCanvas: ({ commandId, canvasId }) =>
+        once(
+          commandId,
+          api(
+            Effect.gen(function* () {
+              // Its own chat stops first, so it can't publish it again, and doesn't linger as one still drawing.
+              const chats = yield* sql<{ id: string }>`
+                SELECT id FROM tasks WHERE artifact_chat = 1 AND artifact_canvas_id = ${canvasId} AND state IN ('open', 'draft')`
+              for (const chat of chats) {
+                const said = yield* envelope('task.abandon', { taskId: chat.id }, commandId)
+                yield* tasks.abandon({ envelope: said, taskId: chat.id })
+              }
+              yield* Effect.provideService(deleteCanvas(canvasId), Ledger, ledger)
+            }),
+          ),
+        ),
+      SeeCanvas: ({ commandId, canvasId, version }) =>
+        once(commandId, api(Effect.provideService(seeCanvas(canvasId, version), Ledger, ledger))),
       ShelveTask: ({ commandId, taskId, shelf }) =>
         once(
           commandId,

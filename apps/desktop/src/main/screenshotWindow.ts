@@ -1,6 +1,6 @@
 import { BrowserWindow, type Session, session } from 'electron'
 
-import type { Allowed, PageWindow } from './screenshots'
+import type { Allowed, Blocked, PageWindow } from './screenshots'
 
 /*
  * The window a screenshot is drawn in (screenshots.ts): offscreen, so no one
@@ -11,19 +11,33 @@ import type { Allowed, PageWindow } from './screenshots'
  */
 
 let shots: Session | undefined
+let canvasShots: Session | undefined
+/* The latest check of Althar's own listeners, which the canvas session's guard reads on every request. */
+let blockedNow: Blocked = () => false
 /* Windows drawing a shot now: once none is, what the pages kept goes, so no page's storage is kept from one shot to the next. */
 let drawing = 0
-const sessionOf = () => {
-  if (shots !== undefined) return shots
-  const made = session.fromPartition('althar-screenshots', { cache: false })
-  made.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
-  made.setPermissionCheckHandler(() => false)
-  made.on('will-download', (event) => event.preventDefault())
-  shots = made
-  return made
+const made = (partition: string) => {
+  const one = session.fromPartition(partition, { cache: false })
+  one.setPermissionRequestHandler((_contents, _permission, answer) => answer(false))
+  one.setPermissionCheckHandler(() => false)
+  one.on('will-download', (event) => event.preventDefault())
+  return one
+}
+/**
+ * The session a shot is drawn in: a canvas's page (canvas_look) in one of its own, where every request, a frame's, a
+ * picture's, a fetch or a socket, is cancelled where it would reach one of Althar's own listeners, as in the canvas view
+ * (canvases/views.ts); any other page in the screenshots' own.
+ */
+const sessionOf = (blocked: Blocked | null) => {
+  if (blocked === null) return (shots ??= made('althar-screenshots'))
+  blockedNow = blocked
+  if (canvasShots !== undefined) return canvasShots
+  canvasShots = made('althar-canvas-looks')
+  canvasShots.webRequest.onBeforeRequest((details, answer) => answer({ cancel: blockedNow(details.url) }))
+  return canvasShots
 }
 
-export const pageWindow = (width: number, height: number, allowed: Allowed): PageWindow => {
+export const pageWindow = (width: number, height: number, allowed: Allowed, blocked: Blocked | null = null): PageWindow => {
   const window = new BrowserWindow({
     show: false,
     width,
@@ -33,7 +47,7 @@ export const pageWindow = (width: number, height: number, allowed: Allowed): Pag
     enableLargerThanScreen: true,
     webPreferences: {
       offscreen: true,
-      session: sessionOf(),
+      session: sessionOf(blocked),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -74,7 +88,10 @@ export const pageWindow = (width: number, height: number, allowed: Allowed): Pag
       closed = true
       drawing -= 1
       // Every localhost page shot would otherwise keep its cookies, storage and service workers for as long as Althar runs.
-      if (drawing === 0) void shots?.clearStorageData().catch(() => undefined)
+      if (drawing === 0) {
+        void shots?.clearStorageData().catch(() => undefined)
+        void canvasShots?.clearStorageData().catch(() => undefined)
+      }
     },
   }
 }

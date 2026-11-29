@@ -336,7 +336,7 @@ describe('dictation, once its composer goes from the screen while the view stays
     await userEvent.click(within(views).getByRole('radio', { name: 'Settings' }))
     await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Tell the coordinator something' })).toBeNull())
     expect(speech.dictation.transcribe).not.toHaveBeenCalled()
-    await userEvent.click(within(views).getByRole('radio', { name: 'Home' }))
+    await userEvent.click(within(views).getByRole('radio', { name: 'Tasks' }))
     await userEvent.click(await screen.findByRole('button', { name: /^Stop dictating/ }))
     await speech.heard('Why is checkout slow?')
     expect((await coordinatorBox()).value).toBe('Why is checkout slow?')

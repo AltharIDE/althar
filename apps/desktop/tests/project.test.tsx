@@ -322,7 +322,7 @@ describe('the project’s bar', () => {
     await userEvent.keyboard('c')
     expect(await layout()).toEqual(['off', 'on, fixed', 'off, fixed'])
     // Home stays on whichever panes show.
-    expect(screen.getByRole('radio', { name: 'Home' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Tasks' }).getAttribute('aria-checked')).toBe('true')
     // Hidden, the conversation leaves its composer under the board, where a c is only a letter.
     await userEvent.type(screen.getByRole('textbox', { name: /Tell the coordinator/ }), 'c')
     expect(await layout()).toEqual(['off', 'on, fixed', 'off, fixed'])
@@ -415,18 +415,81 @@ describe('the project’s bar', () => {
     const views = await screen.findByRole('radiogroup', { name: 'View' })
     await userEvent.click(within(views).getByRole('radio', { name: 'Settings' }))
     expect(await layout()).toEqual(['off', 'off', 'off, fixed'])
-    await userEvent.click(within(views).getByRole('radio', { name: 'Home' }))
+    await userEvent.click(within(views).getByRole('radio', { name: 'Tasks' }))
     expect(await layout()).toEqual(['off', 'on, fixed', 'off, fixed'])
     await userEvent.click(within(views).getByRole('radio', { name: 'Settings' }))
     await pickLayout('Conversation')
     expect(await layout()).toEqual(['on', 'on', 'off'])
   })
 
-  it('opens on Home where no view was named or kept', async () => {
+  it('opens on Tasks where no view was named or kept', async () => {
     const { client } = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()) })
     withServices(<Project />, client)
     const views = await screen.findByRole('radiogroup', { name: 'View' })
-    expect(within(views).getByRole('radio', { checked: true }).textContent).toMatch(/^Home/)
+    expect(within(views).getByRole('radio', { checked: true }).textContent).toMatch(/^Tasks/)
+  })
+
+  it('dots Artifacts violet where one is new to you and cobalt while one is drawn, gone on Artifacts itself, the bar kept', async () => {
+    const canvas = {
+      id: 'cnv1',
+      projectId: 'p1',
+      name: 'flow',
+      group: null,
+      latest: {
+        number: 2,
+        base: 1,
+        title: 'Flow',
+        kind: 'mermaid' as const,
+        entry: 'flow.mmd',
+        manifest: 'm',
+        entrySha256: 'e',
+        note: null,
+        files: 1,
+        bytes: 9,
+        by: { role: 'coordinator' as const, taskId: null, taskTitle: null },
+        at: '2026-10-05T09:00:00.000Z',
+      },
+      versions: 2,
+      openComments: 0,
+      archived: false,
+    }
+    let seen = 1
+    let drawing = false
+    let working = true
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot()),
+      listCanvases: vi.fn(async () => [{ ...canvas, seen }]),
+      listArtifactsDrawing: vi.fn(async () =>
+        drawing
+          ? [{ taskId: 't9', threadId: 'th9', projectId: 'p1', title: 'Widgets', startedAt: '2026-10-05T09:00:00.000Z', working }]
+          : [],
+      ),
+    })
+    const first = withServices(<Project room={Room.Both} />, client)
+    const views = await screen.findByRole('radiogroup', { name: 'View' })
+    expect(await within(views).findByRole('radio', { name: 'Artifacts, new to you' })).toBeTruthy()
+    const bar = views.closest('header') ?? views
+
+    // On Artifacts, its cards say it; the bar is the same one, not drawn again.
+    await userEvent.click(within(views).getByRole('radio', { name: /^Artifacts/ }))
+    await waitFor(() => expect(within(views).getByRole('radio', { name: 'Artifacts' }).getAttribute('aria-checked')).toBe('true'))
+    expect(bar.isConnected).toBe(true)
+
+    // Seen, with another being drawn: cobalt.
+    first.unmount()
+    seen = 2
+    drawing = true
+    withServices(<Project room={Room.Both} />, client)
+    expect(await screen.findByRole('radio', { name: 'Artifacts, being drawn' })).toBeTruthy()
+
+    // Its chat stopped before publishing: still among the artifacts, and no dot for it.
+    document.body.replaceChildren()
+    working = false
+    const reads = vi.mocked(client.listArtifactsDrawing).mock.calls.length
+    withServices(<Project room={Room.Both} />, client)
+    expect(await screen.findByRole('radio', { name: 'Artifacts' })).toBeTruthy()
+    await waitFor(() => expect(vi.mocked(client.listArtifactsDrawing).mock.calls.length).toBeGreaterThan(reads))
+    expect(screen.queryByRole('radio', { name: /being drawn/ })).toBeNull()
   })
 
   it('says which view it is on, to open on it again, and has only its views, its automations, its artifacts and its settings to choose from', async () => {
@@ -439,7 +502,7 @@ describe('the project’s bar', () => {
       within(views)
         .getAllByRole('radio')
         .map((radio) => radio.textContent),
-    ).toEqual(['Home', 'Automations', 'Artifacts', 'Settings'])
+    ).toEqual(['Tasks', 'Artifacts', 'Automations', 'Settings'])
     // The conversation hidden, the board alone is the home's layout, kept too.
     await pickLayout('Conversation')
     expect(onRoomChange).toHaveBeenLastCalledWith(Room.Board)

@@ -449,7 +449,7 @@ test('from the coordinator, the project’s run opens beside its conversation, t
     await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1440, 900))
     await openFirstProject(electronApp, page, repo)
     // The board is beside the conversation as the project opens, on its Home view.
-    await expect(page.getByRole('radio', { name: 'Home', checked: true })).toBeVisible()
+    await expect(page.getByRole('radio', { name: 'Tasks', checked: true })).toBeVisible()
     await page.getByRole('button', { name: 'Run', exact: true }).click()
     await page.getByRole('dialog', { name: 'What it runs' }).getByRole('button', { name: 'Run npm run dev' }).click()
     await page.keyboard.press('Escape')

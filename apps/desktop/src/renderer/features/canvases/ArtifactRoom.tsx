@@ -45,6 +45,7 @@ export const artifactRoomText = {
   sendFailed: (why: string) => `Couldn’t send it. ${why}`,
   again: 'Try again',
   drawing: 'Drawing the first version',
+  undrawn: 'Not drawn yet',
   width: 'Width of its chat',
   lead: 'Lead',
 }
@@ -62,6 +63,8 @@ const starting = new Map<string, Promise<ArtifactChat | null>>()
 export interface OpenArtifact {
   readonly id: string
   readonly version: number | null
+  /** Opened to be saved to a repository or downloaded, from its card's ⋯. */
+  readonly then?: 'save' | 'download'
 }
 
 /** Who made a canvas's latest version, as its room and its card say it; '' for its own chat, which goes without saying. */
@@ -191,7 +194,7 @@ export function ArtifactRoom({
   const title = summary?.latest.title ?? drawn?.title ?? ''
   const artifacts: ReadonlyArray<ArtifactHeadArtifact> = useMemo(
     () => [
-      ...drawing.map((one) => ({ id: one.taskId, title: one.title, drawing: true })),
+      ...drawing.map((one) => ({ id: one.taskId, title: one.title, drawing: true, stalled: one.working === false })),
       ...canvases.map((one) => ({ id: one.id, title: one.latest.title })),
     ],
     [canvases, drawing],
@@ -251,15 +254,21 @@ export function ArtifactRoom({
             <CanvasHost
               key={summary.id}
               threadId={shownBy}
-              open={{ canvasId: summary.id, version: open.version, follow: open.version === null }}
+              open={{
+                canvasId: summary.id,
+                version: open.version,
+                follow: open.version === null,
+                ...(open.then === undefined ? {} : { then: open.then }),
+              }}
               draft={draft}
               onVersion={(version) => onOpen({ id: summary.id, version })}
               onClose={onBack}
               actionsIn={actions}
             />
           ) : (
-            <div className={s.drawing} aria-busy="true">
-              <span>{artifactRoomText.drawing}</span>
+            // One whose chat stopped before publishing isn't busy, and says so.
+            <div className={s.drawing} aria-busy={drawn?.working !== false}>
+              <span>{drawn?.working === false ? artifactRoomText.undrawn : artifactRoomText.drawing}</span>
             </div>
           )}
         </div>

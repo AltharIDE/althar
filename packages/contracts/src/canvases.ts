@@ -467,6 +467,11 @@ export const ArtifactDrawing = Schema.Struct({
   /** What it is, as whoever started it named it. */
   title: Schema.String,
   startedAt: Schema.String,
+  /**
+   * Its chat is at it now: a turn under way, one starting, or the first words not yet taken up. False where it stopped,
+   * failed or finished its turn without publishing, which still lists it here.
+   */
+  working: Schema.optional(Schema.Boolean),
 })
 export type ArtifactDrawing = typeof ArtifactDrawing.Type
 
@@ -483,6 +488,11 @@ export const CanvasSummary = Schema.Struct({
   saved: Schema.optional(Schema.NullOr(CanvasSaved)),
   /** Its own conversation, once someone has talked to it; null or absent before. */
   chat: Schema.optional(Schema.NullOr(ArtifactChat)),
+  /**
+   * The version the person last opened; null or absent where they never have. Its latest version past this one is new
+   * to them, which the window marks until they open it (SeeCanvas).
+   */
+  seen: Schema.optional(Schema.NullOr(Schema.Number)),
 })
 export type CanvasSummary = typeof CanvasSummary.Type
 

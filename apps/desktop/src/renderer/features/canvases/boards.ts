@@ -84,6 +84,9 @@ export const useGround = (
             return handlers.current.pin(news.n)
           case 'key':
             return handlers.current.key(news.key)
+          case 'shown':
+            // Whether it is on screen is the canvas's host's (CanvasHost).
+            return
         }
       }),
     [views, threadId, canvasId],

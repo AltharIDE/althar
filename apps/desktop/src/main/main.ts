@@ -51,7 +51,7 @@ import { displayInputProblem } from './computer/display'
 import { computerSessions } from './computer/sessions'
 import { computerWorker } from './computer/worker'
 import { testComputerWorker } from './computer/testNative'
-import { type Canvases, startCanvases } from './canvases/views'
+import { type Canvases, reachesAlthar, startCanvases } from './canvases/views'
 import { type Resize, servePicture } from './pictures'
 import type { Shot } from '@althar/runtime'
 import { pageWindow } from './screenshotWindow'
@@ -748,7 +748,7 @@ const seal = (child: UtilityProcess, message: RuntimeMessage) => {
 const screenshot = (child: UtilityProcess, message: RuntimeMessage) => {
   const { requestId, shot } = message
   if (requestId === undefined || shot === undefined) return
-  void takeScreenshot(shot, pageWindow).then(
+  void takeScreenshot(shot, pageWindow, undefined, (url) => reachesAlthar(url, listening)).then(
     (value) => child.postMessage({ type: 'screenshot-taken', requestId, value }),
     (error: unknown) =>
       child.postMessage({ type: 'screenshot-taken', requestId, error: error instanceof Error ? error.message : String(error) }),
@@ -766,8 +766,11 @@ if (__ALTHAR_TEST_HOOKS__)
     bridge === undefined ? Promise.resolve({ error: 'Althar’s pages aren’t ready yet.' }) : bridge.request(owner, call)
 /* The end-to-end tests take one as an agent would, straight from the main process (e2e/screenshots.spec.ts). Packaged builds leave this out. */
 if (__ALTHAR_TEST_HOOKS__)
-  (globalThis as unknown as { takeScreenshot: (shot: Shot) => Promise<unknown> }).takeScreenshot = (shot) =>
-    takeScreenshot(shot, pageWindow)
+  Object.assign(globalThis, {
+    takeScreenshot: (shot: Shot) => takeScreenshot(shot, pageWindow, undefined, (url) => reachesAlthar(url, listening)),
+    // A port Althar's runtime listens on, as it says once ready, for a spec without the runtime (e2e/screenshots.spec.ts).
+    listenAs: (port: number) => void listening.add(port),
+  })
 
 /** Tells the runtime whether the meter is on (`showLoad`), so it reads the computer in the background for its trace only then. */
 const meterLoad = (child: UtilityProcess | undefined) => child?.postMessage({ type: 'load', on: preferences.showLoad })

@@ -84,7 +84,7 @@
   color: var(--t-3);
   background: var(--sunk);
 }
-.drawing span {
+.drawing[aria-busy='true'] span {
   animation: breathe 1.8s ease-in-out infinite alternate;
 }
 @keyframes breathe {
