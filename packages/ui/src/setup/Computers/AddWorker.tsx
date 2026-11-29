@@ -307,6 +307,11 @@ export function AddWorkerDialog({
       description={setup === null ? t.note : undefined}
       onClose={onClose}
       holding={going}
+      // What it found of its way back runs long: higher, its buttons kept in sight.
+      tall={
+        (chosen === 'ssh' && setup?.phase === 'done' && setup.connect?.reach !== undefined) ||
+        (chosen === 'code' && code?.waited !== undefined)
+      }
       {...(chosen === 'ssh' && setup === null && !blocked ? { onSubmit: onAdd } : {})}
       actions={actions}
       width={520}
