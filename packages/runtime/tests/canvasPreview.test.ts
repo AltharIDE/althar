@@ -1,6 +1,7 @@
 import { assert, describe, it } from '@effect/vitest'
 
 import { drawnOf, pathAsked } from '../src/canvasPreview'
+import { canvasesFolderOf } from '../src/sessionBriefs'
 
 /*
  * What canvas_preview draws of a canvas (canvasPreview.ts): which file, at
@@ -68,5 +69,15 @@ describe('a canvas preview', () => {
     assert.isNull(pathAsked('/abc/../secret', 'abc'))
     assert.isNull(pathAsked('/abc/%2e%2e/secret', 'abc'))
     assert.isNull(pathAsked('/abc/%E0%A4%A', 'abc'))
+  })
+})
+
+describe('where an artifact’s chat writes its canvases', () => {
+  const copy = (worktree: string, within: string | null = null) => ({ worktree, within }) as never
+
+  it('is the folder canvas_publish reads: its one copy’s, or the one holding several, never a copy inside it', () => {
+    assert.strictEqual(canvasesFolderOf({ cwd: '/t/app/web', repositories: [copy('/t/app', 'web')] }), '/t/app/.althar/canvases')
+    assert.strictEqual(canvasesFolderOf({ cwd: '/t', repositories: [copy('/t/althar'), copy('/t/althar-mobile')] }), '/t/.althar/canvases')
+    assert.strictEqual(canvasesFolderOf({ cwd: '/t', repositories: [] }), '/t/.althar/canvases')
   })
 })

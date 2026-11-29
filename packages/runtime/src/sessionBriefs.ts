@@ -50,6 +50,19 @@ interface SessionBriefsDependencies {
   readonly threads: Map<string, Running>
 }
 
+/**
+ * Where a task's agent writes its canvases' files, as canvas_publish and canvas_preview read them (sentFiles.ts,
+ * agentFolderOf): in its one repository's copy, whatever folder in it the project is about; with several, in the folder
+ * that holds them, never in one of them.
+ */
+export const canvasesFolderOf = (thread: Pick<TaskThread, 'cwd' | 'repositories'>) => {
+  const [first] = thread.repositories
+  return join(
+    first === undefined ? thread.cwd : thread.repositories.length === 1 ? first.worktree : dirname(first.worktree),
+    CANVASES_FOLDER,
+  )
+}
+
 export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
   const { instance, policies, threads } = dependencies
 
@@ -244,10 +257,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
               JOIN canvas_versions v ON v.canvas_id = c.id AND v.number = (SELECT max(number) FROM canvas_versions WHERE canvas_id = c.id)
               WHERE c.id = ${canvasId}`
       const [first] = thread.repositories
-      const canvases = join(
-        first === undefined ? thread.cwd : thread.repositories.length === 1 ? first.worktree : dirname(first.worktree),
-        CANVASES_FOLDER,
-      )
+      const canvases = canvasesFolderOf(thread)
       const about =
         canvas === undefined
           ? 'The person asked for a new artifact, in the words below: draw it, then publish it with canvas_publish. For design work, lay its designs out as a canvas of boards (canvas.json), as canvas_publish describes; for anything else, the kind that shows it best. Its first version makes it the artifact this conversation is about.'
