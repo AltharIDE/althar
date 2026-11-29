@@ -126,6 +126,61 @@ describe('the fleet’s update, said', () => {
     expect(shortUpdate({ state: 'done', version: '0.3.0' }, 'x')).toBe('Updated to 0.3.0')
     expect(shortUpdate(undefined, 'x')).toBeNull()
   })
+
+  it('keeps self-updating workers out of the requested update and identifies an offline worker that can cancel', () => {
+    const offer = { state: 'offer', to: '0.3.0' } as const
+    const automatic = { ...hermes({ state: 'byItself', to: '0.3.0' }), id: 'wrk_auto', name: 'automatic-box' }
+    const another = { ...automatic, id: 'wrk_another', name: 'another-box' }
+    const offline = { ...hermes({ state: 'whenOnline', to: '0.3.0' }), id: 'wrk_offline', name: 'offline-box' }
+    const done = hermes({ state: 'done', version: '0.3.0' })
+
+    expect(fleetUpdate([hermes(offer, refresh), automatic, another])).toMatchObject({
+      line: 'It’s at work on Repair token refresh. It updates once that’s done, before its next task. 2 more update on their own within the hour.',
+      press: 'Update',
+      ids: ['wrk_hermes'],
+    })
+    expect(fleetUpdate([automatic, done])).toMatchObject({ state: 'byItself', one: automatic, ids: [], byHand: true })
+    expect(fleetUpdate([automatic, another])).toMatchObject({
+      state: 'byItself',
+      one: null,
+      title: '2 workers can update to 0.3.0',
+      ids: [],
+    })
+    expect(fleetUpdate([offline, done])).toMatchObject({
+      title: 'offline-box updates when it connects',
+      line: '1 on 0.3.0',
+      cancel: 'wrk_offline',
+    })
+    const waiting = fleetUpdate([offline, { ...offline, id: 'wrk_offline2' }])
+    expect(waiting).toMatchObject({ state: 'waiting', title: '2 workers update when they connect', ids: [] })
+    expect(waiting).not.toHaveProperty('cancel')
+  })
+
+  it('offers retry only for failed workers and keeps the counters for other updates', () => {
+    const failed = hermes({ state: 'failed', to: '0.3.0', message: 'No space left' })
+    const failedAlso = { ...failed, id: 'wrk_second', name: 'second-box' }
+    const waiting = { ...hermes({ state: 'whenOnline', to: '0.3.0' }), id: 'wrk_offline' }
+    const waitingAlso = { ...waiting, id: 'wrk_other' }
+    expect(fleetUpdate([failed, failedAlso, waiting, waitingAlso])).toMatchObject({
+      state: 'failed',
+      one: null,
+      line: 'Each takes tasks on its release as before. 2 when they connect',
+      ids: ['wrk_hermes', 'wrk_second'],
+      press: 'Try again',
+    })
+    const update = { state: 'running', to: '0.3.0', step: 'getting', note: 'Verifying the bundle' } as const
+    expect(fleetUpdate([hermes(update)])).toMatchObject({
+      line: 'Verifying the bundle',
+      step: { at: 0, names: ['Getting 0.3.0', 'Restarting hermes-box'] },
+    })
+    expect(fleetUpdate([hermes(update), waiting])).toMatchObject({
+      state: 'running',
+      line: '1 when it connects',
+      done: 0,
+      of: 2,
+      ids: [],
+    })
+  })
 })
 
 describe('the strip', () => {
