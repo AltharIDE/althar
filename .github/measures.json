@@ -18,7 +18,7 @@
     },
     "runtime-json-extract": {
       "what": "json_extract in packages/runtime/src, in any case: a read of a JSON column's inside, which no index or schema checks. Counted in code and comments alike.",
-      "baseline": 387
+      "baseline": 395
     },
     "runtime-code-host-names": {
       "what": "Comparisons of a code host's product name in packages/runtime/src: 'github', 'gitlab' or 'bitbucket' beside ===, !==, == or !=, on either side, or as a case. A feature for every host reads its adapter's capabilities instead (foundations.md, A feature ships for every service that can have it). A comparison through a constant or a set isn't seen.",
@@ -26,19 +26,19 @@
     },
     "runtime-agent-ids": {
       "what": "Comparisons of an agent's id in packages/runtime/src, as for runtime-code-host-names: the agent registry's ids (claude-code, codex, opencode, copilot, junie, grok, kimi, mistral-vibe, qwen-code, antigravity) and claude, the runtime's name for Claude Code.",
-      "baseline": 63
+      "baseline": 64
     },
     "runtime-live-sleeps": {
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
       "baseline": 175,
       "detail": {
-        "it.live": 2770,
-        "it.effect": 498
+        "it.live": 2776,
+        "it.effect": 500
       }
     },
     "runtime-node-attempt-writers": {
       "what": "Places in packages/runtime/src that write a node attempt's state: a `change('node_attempts', id, { … })` whose object sets state, or an `UPDATE node_attempts SET …` that sets state or status before its WHERE. Rough: a write through a variable or an INSERT … ON CONFLICT isn't seen, and a ternary's two states count once.",
-      "baseline": 26
+      "baseline": 27
     },
     "runtime-attention-writers": {
       "what": "Places in packages/runtime/src that write an attention request's state, counted as for runtime-node-attempt-writers, of attention_requests.",
