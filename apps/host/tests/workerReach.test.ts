@@ -1,9 +1,24 @@
-import { createServer } from 'node:net'
-import type { NetworkInterfaceInfo } from 'node:os'
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs'
+import { createSecureServer, type Http2SecureServer } from 'node:http2'
+import { type AddressInfo, createServer, type Server } from 'node:net'
+import { tmpdir, type NetworkInterfaceInfo } from 'node:os'
+import { join } from 'node:path'
 
-import { describe, expect, it } from 'vitest'
+import { removeTreeSync } from '@althar/testing'
+import { describe, expect, it, onTestFinished } from 'vitest'
 
-import { addressParts, inTailnet, ownNetwork, reachHome, resultOf, tcpDial, unreachableWords, type Dial } from '../src/workerReach'
+import { workerCertificates } from '../../../packages/worker-protocol/integration/worker-certificates'
+import {
+  addressParts,
+  homeDial,
+  inTailnet,
+  ownNetwork,
+  reachHome,
+  resultOf,
+  tcpDial,
+  unreachableWords,
+  type Dial,
+} from '../src/workerReach'
 
 /*
  * Whether a worker reaches its home (apps/host/src/workerReach.ts): each address tried, what came back said by kind,
@@ -160,5 +175,59 @@ describe('why, in words', () => {
     expect(words).toContain('192.168.1.24:6770 refused the connection, 192.168.1.25:6770 answered and nonsense couldn’t be tried.')
     expect(words).toContain('This machine is on 192.168.1.30 and 192.168.1.31,')
     expect(words).toContain('check Althar is running there')
+  })
+})
+
+describe('the worker’s own connection, as far as its home taking it', () => {
+  it('says how far a connection got: something else there, or its home refusing this worker', () => {
+    const at = (code: string, stage: 'tcp' | 'tls' | 'h2') => resultOf(Object.assign(new Error(code), { code, stage }))
+    expect(at('ECONNREFUSED', 'tcp')).toBe('refused')
+    expect(at('UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'tls')).toBe('not-home')
+    expect(at('ERR_TLS_CERT_ALTNAME_INVALID', 'tls')).toBe('not-home')
+    expect(at('ETIMEDOUT', 'tls')).toBe('not-home')
+    expect(at('ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE', 'tls')).toBe('rejected')
+    expect(at('ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED', 'h2')).toBe('rejected')
+    expect(at('ECONNRESET', 'h2')).toBe('rejected')
+  })
+
+  it('answers only where its home takes it, over real connections on this computer', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-reach-')))
+    onTestFinished(() => removeTreeSync(root))
+    const file = workerCertificates(root, true)
+    const read = (name: string) => readFileSync(file(name), 'utf8')
+    const identity = { ca: read('home-ca.pem'), cert: read('enrolled.pem'), key: read('enrolled.key'), serverName: 'localhost' }
+    const listening = async (server: Server | Http2SecureServer) => {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+      onTestFinished(() => void server.close())
+      return `localhost:${(server.address() as AddressInfo).port}`
+    }
+    // Its home: TLS by its authority, taking only workers it signed, then HTTP/2's first settings.
+    const home = await listening(
+      createSecureServer({
+        cert: read('home.pem'),
+        key: read('home.key'),
+        ca: read('home-ca.pem'),
+        requestCert: true,
+        rejectUnauthorized: true,
+      }),
+    )
+    // Another computer at the same address on another network: a port open, saying nothing a worker's TLS takes.
+    const silent = createServer((socket) => socket.on('error', () => undefined))
+    const elsewhere = await listening(silent)
+    // A server of another authority: not its home.
+    const other = await listening(createSecureServer({ cert: read('relay.pem'), key: read('relay.key') }))
+    // Its home's certificate, refusing workers it didn't sign: as a home that took this one out would.
+    const refusing = await listening(
+      createSecureServer({
+        cert: read('home.pem'),
+        key: read('home.key'),
+        ca: read('other-ca.pem'),
+        requestCert: true,
+        rejectUnauthorized: true,
+      }),
+    )
+    const tried = await reachHome([home, elsewhere, other, refusing], { dial: homeDial(identity), timeout: 1_500 })
+    expect(tried.map((one) => one.result)).toEqual(['answered', 'not-home', 'not-home', 'rejected'])
+    expect(tried[3]?.detail).toMatch(/ALERT|ECONNRESET/u)
   })
 })
