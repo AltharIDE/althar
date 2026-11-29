@@ -290,7 +290,7 @@ describe('a project’s canvases', () => {
   it.live('go to the lead’s folder on its worker as they come to the home, with what keeps them out of its commits', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const put: Array<{ worktree: string; paths: ReadonlyArray<string> }> = []
+        const put: Array<{ worktree: string; paths: ReadonlyArray<string>; root?: true }> = []
         let refuses = false
         const setup = yield* connectedWith(undefined, {
           list: () => [],
@@ -298,7 +298,14 @@ describe('a project’s canvases', () => {
           putFiles: (input) =>
             refuses
               ? Effect.fail(new AgentRequestFailed({ method: 'workspace/file', failure: 'transient', message: 'Update hermes-box.' }))
-              : Effect.sync(() => void put.push({ worktree: input.worktree, paths: input.files.map((file) => file.path) })),
+              : Effect.sync(
+                  () =>
+                    void put.push({
+                      worktree: input.worktree,
+                      paths: input.files.map((file) => file.path),
+                      ...(input.root === true ? { root: true as const } : {}),
+                    }),
+                ),
         })
         const { first, second } = yield* project(setup)
         draw(first.folder, 'notes', { 'README.md': '# Notes', 'more/plan.md': 'Plan' })
@@ -336,6 +343,14 @@ describe('a project’s canvases', () => {
           yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }),
           'not in your folder on the worker: Update hermes-box.',
         )
+        // A task of several repositories there: its version goes above them, to its lead's own folder there.
+        refuses = false
+        yield* setup.sql`CREATE TEMP TABLE another AS SELECT * FROM workspaces WHERE task_id = ${second.task.id} AND access = 'write'`
+        yield* setup.sql`UPDATE another SET id = ${'ws_' + hex()}, path = path || '-web', branch = branch || '-web'`
+        yield* setup.sql`INSERT INTO workspaces SELECT * FROM another`
+        yield* ask(setup, second.access, 'canvas_get', { name: 'notes' })
+        assert.strictEqual(put.at(-1)?.root, true)
+        assert.strictEqual(put.at(-1)?.worktree, second.folder)
       }),
     ),
   )

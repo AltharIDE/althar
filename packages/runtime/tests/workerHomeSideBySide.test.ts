@@ -42,6 +42,7 @@ const newerWorker = () => {
     terminals: [] as Array<{ directory: string; cols: number; rows: number }>,
     terminalsStopped: 0,
     commandsStopped: 0,
+    helpers: [] as Array<{ providerId: string; directory: string }>,
     written: [] as Array<{ path: string; workspaceId: string; text: string }>,
   }
   let kept: AgentKeptRuns | undefined
@@ -50,6 +51,8 @@ const newerWorker = () => {
   const failing = { patches: false, reads: new Set<string>(), stops: false }
   /** The worker's canvases above a set's repositories, by path. */
   const rootFiles = new Map<string, string>()
+  /** How each run ends without its home asking, as when the worker drops out. */
+  const ends = new Map<string, () => void>()
   const agentOf = (runId: string, workspacePath: string): WorkerAgentProcess => {
     let ended!: (exit: AgentRunExit) => void
     const exit = new Promise<AgentRunExit>((resolve) => {
@@ -63,6 +66,10 @@ const newerWorker = () => {
       runId,
       outcome: AgentRunOutcome.STOPPED,
     }
+    ends.set(runId, () => {
+      owns = false
+      ended({ ...stopped, outcome: AgentRunOutcome.UNCONFIRMED })
+    })
     return {
       runId,
       workspacePath,
@@ -110,6 +117,18 @@ const newerWorker = () => {
           },
         }
       },
+      startHelper: async ({ providerId, directory }) => {
+        asked.helpers.push({ providerId, directory })
+        let done!: (exit: AgentManagedExit) => void
+        const exited = new Promise<AgentManagedExit>((resolve) => {
+          done = resolve
+        })
+        return {
+          exit: exited,
+          write: async () => undefined,
+          stop: async () => done({ $typeName: 'althar.worker.v1.AgentManagedExit', outcome: AgentRunOutcome.STOPPED }),
+        }
+      },
       startTerminal: async (request: WorkerTerminalRequest) => {
         asked.terminals.push({ directory: request.directory, cols: request.cols, rows: request.rows })
         request.front('bash')
@@ -147,14 +166,22 @@ const newerWorker = () => {
     updateOf: () => undefined,
     retryUpdate: () => undefined,
     stopRun: () => false,
-    list: () => [{ workerId, busy: false, sideBySide: true, capabilities }],
+    list: () => [
+      {
+        workerId,
+        busy: false,
+        sideBySide: true,
+        capabilities,
+        readiness: { sandbox: { starts: true }, tools: [], models: [], agents: [{ providerId: 'codex', starts: true }] },
+      },
+    ],
     start: async (_id, placement, start) => {
       asked.runs.push({ providerId: placement.providerId, workspaceId: placement.workspaceId, keep: start?.keep === true })
       counter += 1
       return agentOf('war_' + counter.toString().repeat(32).slice(0, 32), `/worker/${placement.workspaceId}`)
     },
   }
-  return { pool, asked, rootFiles, agentOf, failing, kept: () => kept }
+  return { pool, asked, rootFiles, agentOf, failing, ends, kept: () => kept }
 }
 
 /** The home's ledger as the worker port keeps it, the folders it keeps of each run included. */
@@ -822,5 +849,187 @@ it.live('says a worker that runs tasks side by side is free while it works, and 
         assert.deepStrictEqual(worker.asked.written.at(-1), { path: '.althar/canvases/a/i.html', workspaceId: '', text: 'x' })
       }),
     )
+  }),
+)
+
+it.live('opens a lead in a folder of its own beside a command’s, joins it again, and says where the work is as the worker drops out', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger } = ledgerOf()
+    const worktree = repository()
+    const workspaceId = 'ws_' + 'e'.repeat(32)
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+    )
+    const lead = { workerId, projectId, workspaceId, providerId: 'codex', worktree, toolPort: 3200 }
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const first = yield* service.open(lead)
+        // The folder opens with no agent of its own: its lead is one beside it, at its root.
+        assert.deepStrictEqual(
+          worker.asked.runs.map(({ providerId, keep }) => ({ providerId, keep })),
+          [{ providerId: '', keep: true }],
+        )
+        assert.deepStrictEqual(worker.asked.helpers, [{ providerId: 'codex', directory: '' }])
+        assert.isUndefined(first.joined)
+        // A command and a terminal join it as it is.
+        yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + 'c'.repeat(32)))
+        yield* service.openTerminal!({
+          workerId,
+          projectId,
+          worktree,
+          directory: '',
+          cols: 80,
+          rows: 24,
+          output: () => undefined,
+          front: () => undefined,
+        })
+        const again = yield* service.open(lead)
+        assert.isTrue(again.joined)
+        assert.strictEqual(worker.asked.runs.length, 1)
+        // A file of it read there.
+        worker.rootFiles.set('notes.txt', 'from the worker')
+        assert.strictEqual(
+          Buffer.from((yield* service.readFile!({ workerId, projectId, worktree, path: 'notes.txt' })).bytes).toString(),
+          'from the worker',
+        )
+        // Settling what holds nothing lingering changes nothing.
+        service.settleFolders!([worktree, repository()])
+        assert.isTrue(service.holds!({ workerId, projectId, worktree }))
+        // The worker drops out: the folder it keeps there is said, as is that its work comes once it's back.
+        const [runId] = [...worker.ends.keys()]
+        worker.ends.get(runId!)?.()
+        yield* waitFor(() => service.behind!(worktree) !== undefined)
+        assert.isFalse(service.holds!({ workerId, projectId, worktree }))
+        assert.include(service.behind!(worktree), 'keeps the task’s folder there')
+      }),
+    )
+  }),
+)
+
+it.live('doesn’t take up a folder before the home’s tools are known, and stops its run', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const runId = 'war_' + '6'.repeat(32)
+    folders.set(
+      runId,
+      JSON.stringify({
+        projectId,
+        workspaceId: 'ws',
+        entries: [{ worktree, directory: '', base: { head: 'a'.repeat(40), tree: 'b'.repeat(40) } }],
+      }),
+    )
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+    )
+    service.kept!.taken(workerId, { runId, projectId, workspaceId: 'ws', providerId: '' }, worker.agentOf(runId, '/worker/kept'))
+    yield* waitFor(() => worker.asked.stopped.includes(runId))
+    assert.isFalse(service.holds!({ workerId, projectId, worktree }))
+  }),
+)
+
+it.live(
+  'won’t take out or update a worker at work, reads a task’s file at home where the worker sends none, and says what it can’t put',
+  () =>
+    Effect.gen(function* () {
+      const worker = newerWorker()
+      const { ledger } = ledgerOf()
+      const worktree = repository()
+      const workspaceId = 'ws_' + 'd'.repeat(32)
+      writeFileSync(join(worktree, 'here.txt'), 'on the home\n')
+      // A worker of a release that sends no single files, and takes none.
+      const older = {
+        ...worker.pool,
+        start: async (...args: Parameters<AgentWorkerPool['start']>) => {
+          const { readFile: _read, writeFile: _write, ...agent } = await worker.pool.start(...args)
+          return agent as WorkerAgentProcess
+        },
+      } satisfies AgentWorkerPool
+      const service = workerExecution(
+        () => older,
+        () => ledger,
+        undefined,
+        Duration.hours(1),
+      )
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + 'e'.repeat(32)))
+          // At work on a task: it isn't taken out, or asked to update, from under it.
+          assert.include(yield* Effect.flip(service.revoke!(workerId)), 'It runs a task')
+          assert.include(yield* Effect.flip(service.update!(workerId)), 'can’t be asked to update')
+          assert.include(yield* Effect.flip(service.update!('wrk_' + '9'.repeat(32))), 'no such worker')
+          assert.include(yield* Effect.flip(service.cancelUpdate!(workerId)), 'wasn’t asked for')
+          // Its files come home first, and are read there.
+          assert.strictEqual(
+            Buffer.from((yield* service.readFile!({ workerId, projectId, worktree, path: 'here.txt' })).bytes).toString(),
+            'on the home\n',
+          )
+          assert.include(
+            (yield* Effect.flip(service.readFile!({ workerId, projectId, worktree, path: 'missing.txt' }))).message,
+            'no file at missing.txt',
+          )
+          // A canvas's files it can't take: said, with what to do.
+          assert.include(
+            (yield* Effect.flip(
+              service.putFiles!({ workerId, projectId, worktree, files: [{ path: '.althar/canvases/a/i.html', bytes: Buffer.from('x') }] }),
+            )).message,
+            'Update',
+          )
+        }),
+      )
+      // None of its tasks at work there now, nor any outstanding: taken out, once its folder there has closed.
+      yield* waitFor(() => worker.asked.stopped.length === 1)
+      yield* service.revoke!(workerId)
+    }),
+)
+
+it.live('keeps a folder’s last landed state where a restart came before its sync landed anything', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const workspaceId = 'ws_' + '2'.repeat(32)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktree }).toString().trim()
+    const head = git('rev-parse', 'HEAD')
+    const base = git('rev-parse', 'HEAD^{tree}')
+    const runId = 'war_' + '2'.repeat(32)
+    folders.set(
+      runId,
+      JSON.stringify({
+        projectId,
+        workspaceId,
+        entries: [{ worktree, directory: '', base: { head, tree: base }, pending: { head: 'c'.repeat(40), tree: 'd'.repeat(40) } }],
+      }),
+    )
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+      Duration.hours(1),
+    )
+    service.homeTools!(3200)
+    const asked: Array<string> = []
+    const agent = worker.agentOf(runId, '/worker/kept')
+    service.kept!.taken(
+      workerId,
+      { runId, projectId, workspaceId, providerId: '' },
+      {
+        ...agent,
+        readPatch: async (tree, from) => {
+          asked.push(tree)
+          return agent.readPatch(tree, from)
+        },
+      },
+    )
+    yield* waitFor(() => asked.length > 0)
+    // Nothing of it landed: taken up from before it, the worker sends it all again.
+    assert.strictEqual(asked[0], base)
   }),
 )

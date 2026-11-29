@@ -1195,6 +1195,8 @@ pub async fn watch_agent_slot(
     took: &Cell<bool>,
 ) -> Result<SlotEnd, Failure> {
     let journal_id = journal.agent_identity()?;
+    // What its hello names of the runs kept: one kept after it, it says again.
+    let named = slots.kept_so_far();
     let Some(mut slot) = timeout(REPLY_TIMEOUT, async {
         let endpoint = endpoint(address, enrollment)?;
         let channel = match relay {
@@ -1285,7 +1287,12 @@ pub async fn watch_agent_slot(
     };
 
     let reply = loop {
-        break match slot.message().await? {
+        let message = tokio::select! {
+            message = slot.message() => message?,
+            // A run kept since its hello, as when another stream of it ended: it says its hello again, naming that one.
+            () = slots.kept_since(named) => return Ok(SlotEnd::Served),
+        };
+        break match message {
             // Only ever sent between runs, to a worker whose hello says it can: then the next instruction, on this stream.
             HomeMessage::Update(_) => {
                 update_now(&mut slot).await?;

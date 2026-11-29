@@ -111,6 +111,9 @@ pub struct AgentSlots {
     detached: RefCell<BTreeMap<String, Detached>>,
     /// The runs a stream serves now: none is taken up, reconciled or stopped from another.
     serving: RefCell<BTreeSet<String>>,
+    /// Counts the runs kept, for a stream that waits to tell its hello no longer names them all.
+    kept_count: Cell<u64>,
+    kept_more: Notify,
 }
 
 /// A run served on a stream, for as long as it is.
@@ -154,6 +157,9 @@ impl AgentSlots {
             "Keeping run {} going for its home to take up again.",
             run.run_id
         );
+        // A stream that waits said its hello before this: it says it again, naming this one too, for its home to take it up.
+        self.kept_count.set(self.kept_count.get() + 1);
+        self.kept_more.notify_waiters();
         self.detached.borrow_mut().insert(
             run.run_id.clone(),
             Detached {
@@ -179,6 +185,24 @@ impl AgentSlots {
             .take(MAX_NAMED)
             .cloned()
             .collect()
+    }
+
+    /// How many runs it has kept so far: what a stream's hello named.
+    pub(crate) fn kept_so_far(&self) -> u64 {
+        self.kept_count.get()
+    }
+
+    /// Settles once it keeps a run since `named`: a waiting stream's hello no longer names all it keeps.
+    pub(crate) async fn kept_since(&self, named: u64) {
+        loop {
+            let notified = self.kept_more.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.kept_count.get() != named {
+                return;
+            }
+            notified.await;
+        }
     }
 
     /// Whether it keeps more runs than a hello names: a run its home doesn't see named may be kept all the same.
