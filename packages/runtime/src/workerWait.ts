@@ -1,6 +1,6 @@
 import { Data, Duration } from 'effect'
 
-import type { WorkerExecutionPlatform } from './workerExecution'
+import type { WorkerExecutionPlatform, WorkerHeld } from './workerExecution'
 
 /**
  * What keeps a worker from taking a lead's run now, where something does. A worker runs one agent at a time: another
@@ -44,12 +44,23 @@ export const holdWords = (
   worker: string,
   hold: WorkerHold,
   holder: WorkerHolder | undefined,
+  /** What of the task holding it runs there now, where the home has its folder open. */
+  uses?: WorkerHeld,
 ): { readonly title: string; readonly description: string | null } => {
   if (hold.kind === 'away') return { title: `Waiting for ${worker} to connect again.`, description: null }
   if (holder?.own === true) return { title: `Waiting for ${worker} to stop this task’s last run there.`, description: null }
+  // Held only by what the person ran there, it holds it until they stop that: no lead's turn ends it.
+  if (uses !== undefined && uses.agents === 0 && uses.commands > 0)
+    return {
+      title:
+        holder === undefined
+          ? `Waiting for ${worker}: a run of another task holds it.`
+          : `Waiting for ${worker}: a run of “${holder.title}” holds it.`,
+      description: 'The lead starts there once that run is stopped. A worker works on one task at a time.',
+    }
   return {
     title: holder === undefined ? `Waiting for ${worker}: another run holds it.` : `Waiting for ${worker}: “${holder.title}” runs there.`,
-    description: 'The lead starts there once that one is done. A worker runs one agent at a time.',
+    description: 'The lead starts there once that one is done. A worker works on one task at a time.',
   }
 }
 

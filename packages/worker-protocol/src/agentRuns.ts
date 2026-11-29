@@ -47,7 +47,7 @@ import { makePreviewTunnels } from './agentPreviews.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { deferred, type Deferred } from './deferred.ts'
 
-export type { WorkerFile } from './agentFiles.ts'
+export { MAX_WORKER_FILE_BYTES, validWorkerFilePath, type WorkerFile } from './agentFiles.ts'
 export { readBytes, sizeOfBytes, type ReceivedFile, type WorkerBytes } from './agentReceived.ts'
 export type { WorkerManagedCommand, WorkerManagedProcess } from './agentManaged.ts'
 export { MAX_WORKER_SKILL_BYTES, MAX_WORKER_SKILL_FILES, type WorkerSkillFile } from './agentSkillFiles.ts'

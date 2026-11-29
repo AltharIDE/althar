@@ -95,7 +95,12 @@ export class WorkerSnapshots extends Context.Service<
                   const workerId = yield* taskWorker(input.taskId)
                   if (workerId === null) return yield* noSnapshot()
                   let captures: ReadonlyMap<string, CapturedWorkerCheckout> | undefined
-                  if (input.source === 'worker') {
+                  // Nothing of the task open on its worker: the home's copy is all of its work, unless its folder there closed
+                  // before its last changes came home.
+                  const open = workers?.holds?.({ projectId: input.projectId, workerId, worktree: first.path }) ?? true
+                  const behind = open ? undefined : workspaces.map(({ path }) => workers?.behind?.(path)).find((one) => one !== undefined)
+                  if (behind !== undefined) return yield* blocked(behind)
+                  if (input.source === 'worker' && open) {
                     const capture = workers?.captureCheckouts
                     if (capture === undefined)
                       return yield* blocked('The worker is unavailable. You can still make a snapshot of the home’s copy.')

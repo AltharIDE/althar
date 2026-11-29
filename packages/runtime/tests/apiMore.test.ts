@@ -26,7 +26,7 @@ import { git as gitOf, treeOf, untouched } from '../src/git'
 import { Helpers } from '../src/Helpers'
 import { Secrets } from '../src/Secrets'
 import type { ToolAccess } from '../src/ToolServer'
-import type { WorkerExecution } from '../src/workerExecution'
+import type { WorkerExecution, WorkerOpening } from '../src/workerExecution'
 import { WorkerTaken } from '../src/workerWait'
 
 import { callTool, fakeAgents, fakeConnectors, repository, ROOMY } from './support'
@@ -1119,6 +1119,7 @@ describe('a normal task assigned to a worker', () => {
         let expectedProject: string | undefined
         const placed: Array<{ workspace: string; site: string }> = []
         const managed: string[] = []
+        const openings: Array<WorkerOpening> = []
         let managedStopped = 0
         let homeSandboxProbes = 0
         let workerAvailable = true
@@ -1192,6 +1193,8 @@ describe('a normal task assigned to a worker', () => {
                 assert.strictEqual(command.projectId, expectedProject)
                 assert.strictEqual(command.worktree, placed[0]?.site)
                 assert.strictEqual(command.directory, '')
+                // How its folder would open there were nothing of the task open, as with its lead stopped.
+                if (command.opening !== undefined) openings.push(yield* command.opening)
                 managed.push(command.command)
                 command.output(Buffer.from('From the worker only.\n'))
                 if (announcesPort) command.output(Buffer.from('Local: http://127.0.0.1:5173/\n'))
@@ -1291,6 +1294,11 @@ describe('a normal task assigned to a worker', () => {
         assert.strictEqual((yield* startRun()).id, launch.id)
         assert.lengthOf(managed, 1)
         assert.include(managed[0], 'touch home-leak')
+        // Its folder opens there as its lead's start opens it: the task's own, beside its lead's agent.
+        assert.deepStrictEqual(
+          [openings[0]?.workspaceId, openings[0]?.worktree, openings[0]?.providerId],
+          [placed[0]?.workspace, placed[0]?.site, 'codex'],
+        )
         assert.include((yield* client.ReadLaunchOutput({ id: launch.id })).text, 'From the worker only.')
         assert.isFalse(existsSync(join(placed[0]!.site, 'home-leak')))
         const runView = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (view) =>

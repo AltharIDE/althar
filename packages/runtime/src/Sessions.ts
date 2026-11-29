@@ -1801,7 +1801,12 @@ export class Sessions extends Context.Service<
                     : yield* sql<{ taskId: string; title: string }>`
                         SELECT t.id AS task_id, t.title FROM workspaces w JOIN tasks t ON t.id = w.task_id WHERE w.id = ${hold.workspaceId}`
                 const own = held !== undefined && held.taskId === row.taskId
-                if (own && threads.has(threadId)) return undefined
+                // Its own task's folder, open there for its live session or a command the person ran: the start joins it.
+                if (
+                  own &&
+                  (threads.has(threadId) || platform.holds?.({ workerId, projectId: row.projectId, worktree: thread.worktree }) === true)
+                )
+                  return undefined
                 if (waiting !== undefined) yield* Deferred.succeed(waiting, undefined)
                 // Held by a run no lead here holds any more: the worker is asked to stop it, and confirms it, or reconciles it.
                 if (hold.kind === 'busy' && platform.settle?.(workerId) === true)
@@ -1814,6 +1819,7 @@ export class Sessions extends Context.Service<
                     worker === undefined ? workerNameOf(workerId) : workerName(worker),
                     hold,
                     held === undefined ? undefined : own ? { own: true } : { own: false, title: held.title },
+                    platform.held?.(workerId),
                   )
                   if (words.title !== said) {
                     said = words.title

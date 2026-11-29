@@ -3,7 +3,9 @@ import { create } from '@bufbuild/protobuf'
 import { AgentFileRequestSchema, type AgentHomeFrame, type AgentWorkerFrame } from './gen/althar/worker/v1/control_pb.ts'
 import { deferred, type Deferred } from './deferred.ts'
 
-const MAX_FILE = 16 * 1024 * 1024
+/** The largest file a worker sends of its folder, or the home reads of its copy in its place. */
+export const MAX_WORKER_FILE_BYTES = 16 * 1024 * 1024
+const MAX_FILE = MAX_WORKER_FILE_BYTES
 const MAX_CHUNK = 2048
 const FILE_TIMEOUT = 60_000
 

@@ -43,6 +43,7 @@ import { Setups } from './Setups'
 import { POOL, type Tool, type ToolAccess, ToolRefused, ToolServer } from './ToolServer'
 import { toolRefusalOf } from './toolRefusal'
 import { taskWorker } from './workerExecution'
+import { workerCalled, workerRunOpening, workerRunRefusal } from './workerRun'
 import { readWorkerPreview, workerPreviewPort } from './workerPreviewHttp'
 
 /*
@@ -756,8 +757,20 @@ export class Launches extends Context.Service<
             if (worker !== undefined && startCommand === undefined)
               return yield* new LaunchRefused({
                 why: 'elsewhere',
-                message: `Update ${workerNameOf(worker.id)} to run this task’s commands on it.`,
+                message: `This home can’t run commands on ${workerNameOf(worker.id)}: update Althar here.`,
               })
+            // On a worker, what really keeps it from running there now: away, or at work on another task.
+            const refusal =
+              worker === undefined || input.taskId === null
+                ? undefined
+                : yield* workerRunRefusal({
+                    platform: config.workers,
+                    projectId: input.projectId,
+                    taskId: input.taskId,
+                    workerId: worker.id,
+                    worktree: worker.worktree,
+                  })
+            if (refusal !== undefined) return yield* new LaunchRefused({ why: 'elsewhere', message: refusal })
             const directory = yield* Effect.tryPromise(() => stat(folder))
             const copy = input.copy
             const copyDirectory = copy === null || copy === folder ? directory : yield* Effect.tryPromise(() => stat(copy))
@@ -813,7 +826,31 @@ export class Launches extends Context.Service<
                       directory: (binding.within ?? '').split(sep).join('/'),
                       command: line,
                       output: (bytes) => print(decoder.decode(bytes, { stream: true })),
-                    }).pipe(Scope.provide(scope))
+                      // Nothing of the task open there, as with its lead stopped: it opens as its lead's start would open it.
+                      ...(input.taskId === null
+                        ? {}
+                        : {
+                            opening: workerRunOpening({
+                              setups,
+                              platform: config.workers,
+                              projectId: input.projectId,
+                              taskId: input.taskId,
+                              workerId: worker.id,
+                              toolPort: toolServer.port,
+                              deviceId: instance.deviceId,
+                            }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+                          }),
+                    }).pipe(
+                      Scope.provide(scope),
+                      Effect.mapError((error) =>
+                        error._tag === 'WorkerTaken'
+                          ? new LaunchRefused({
+                              why: 'elsewhere',
+                              message: `${workerCalled(config.workers, input.projectId, worker.id)} took another task just now. A worker works on one task at a time: run this once that’s done.`,
+                            })
+                          : new LaunchRefused({ why: 'elsewhere', message: error.reason }),
+                      ),
+                    )
               if (owned !== null)
                 yield* change('processes', id, {
                   pid: owned.pid,

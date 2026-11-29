@@ -43,6 +43,15 @@ describe('what the thread says while its lead waits', () => {
     expect(holdWords('hermes', { kind: 'busy' }, undefined).title).toBe('Waiting for hermes: another run holds it.')
     const other = holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' })
     expect(other.title).toBe('Waiting for hermes: “Retry uploads” runs there.')
-    expect(other.description).toContain('one agent at a time')
+    expect(other.description).toContain('one task at a time')
+    // Held only by a run the person started there, no lead's turn frees it: stopping that run does.
+    const run = holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' }, { workspaceId: 'ws', agents: 0, commands: 1 })
+    expect(run).toEqual({
+      title: 'Waiting for hermes: a run of “Retry uploads” holds it.',
+      description: 'The lead starts there once that run is stopped. A worker works on one task at a time.',
+    })
+    expect(
+      holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' }, { workspaceId: 'ws', agents: 1, commands: 1 }).title,
+    ).toBe('Waiting for hermes: “Retry uploads” runs there.')
   })
 })

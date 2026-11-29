@@ -1,8 +1,7 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, join, posix, relative, sep } from 'node:path'
+import { join, posix, relative, sep } from 'node:path'
 import { type ProjectWorker, type WorkerUnfit, workerName, workerNameOf, workerUnfitWords } from '@althar/contracts'
-import { WORKER_REPOSITORY_FOLDER } from '@althar/worker-protocol/agent-runs'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import {
@@ -74,7 +73,7 @@ import { workerSkillFiles } from './workerSkills'
 import { workerStdioMcp } from './workerMcp'
 import { sentWords } from './workerWorkspace'
 import { startsAgain } from './startAgain'
-import { needsAcross, needsOn, toolsToInstall } from './toolNeeds'
+import { workerOpeningOf } from './workerOpening'
 import { folderGoneWords, modelGoneWords, modelMissingWords, signInEndedWords, summarize } from './words'
 
 export interface SessionConnectionsDependencies {
@@ -730,58 +729,28 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
               homeWorktree = thread.worktree
               agentCwd = posix.join(remote.path, directory)
             } else {
-              const rows = yield* sql<{
-                id: string
-                path: string
-              }>`SELECT id, path FROM workspaces WHERE task_id = ${thread.taskId} AND access = 'write'`
-              const workspace = rows.find((row) => row.path === thread.worktree)
-              if (workspace === undefined) return yield* refuse(`Its folder on ${workerNameOf(selectedWorker)} isn’t ready yet.`)
-              const grouped = thread.repositories.length > 1
-              const root = grouped ? dirname(thread.worktree) : thread.worktree
-              const repositories = []
-              if (grouped) {
-                for (const repository of thread.repositories) {
-                  const bound = rows.find((row) => row.path === repository.worktree)
-                  const directory = basename(repository.worktree)
-                  if (bound === undefined || dirname(repository.worktree) !== root || !WORKER_REPOSITORY_FOLDER.test(directory))
-                    return yield* refuse(`Its repositories on ${workerNameOf(selectedWorker)} aren’t ready yet.`)
-                  repositories.push({ workspaceId: bound.id, worktree: bound.path, directory })
-                }
-              }
-              const plans = yield* Effect.forEach(
-                grouped ? repositories.map((entry) => entry.workspaceId) : [workspace.id],
-                (workspaceId) => setups.workerPlan(thread.taskId, workspaceId).pipe(Effect.map((plan) => ({ workspaceId, plan }))),
-              ).pipe(Effect.mapError(() => refuse(`Althar couldn’t work out the setup for its folder on ${workerNameOf(selectedWorker)}.`)))
-              const layouts = plans.flatMap(({ workspaceId, plan }) => (plan?.spec === undefined ? [] : [{ workspaceId, ...plan.spec }]))
-              // What the task's files need that the worker lacks and installs itself, into its own folder, before the setup: read
-              // in each repository's folder, as its setup runs there.
-              const across = yield* Effect.promise(() =>
-                needsAcross(
-                  thread.repositories.map((one) => ({
-                    name: one.name,
-                    folder: one.within === null ? one.worktree : join(one.worktree, one.within),
-                  })),
-                ),
-              )
-              // Two repositories pinning versions of a tool that can't be one install: it doesn't go to a worker, which has one.
-              if ('conflict' in across) return yield* refuse(across.conflict)
-              const tools = toolsToInstall(needsOn(across.needs, placedOn?.readiness))
-              const commands = grouped && layouts.length > 0 ? { repositories: layouts } : plans[0]?.plan?.spec
-              const setup = tools.length === 0 ? commands : { ...(commands ?? { directory: '', commands: [] }), tools }
+              const opening = yield* workerOpeningOf({
+                setups,
+                taskId: thread.taskId,
+                worktree: thread.worktree,
+                repositories: thread.repositories,
+                readiness: placedOn?.readiness,
+                worker: placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn),
+              }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.mapError(refuse))
+              const { root } = opening
               remote = yield* platform.open({
                 workerId: selectedWorker,
                 projectId: thread.projectId,
-                workspaceId: workspace.id,
+                workspaceId: opening.workspaceId,
                 providerId: definition.id,
                 worktree: thread.worktree,
                 toolPort: toolServer.port,
-                ...(setup === undefined ? {} : { setup }),
-                ...(grouped ? { repositories } : {}),
+                ...(opening.setup === undefined ? {} : { setup: opening.setup }),
+                ...(opening.repositories === undefined ? {} : { repositories: opening.repositories }),
                 ...(assets.length === 0 ? {} : { skills: assets }),
               })
-              for (const { workspaceId, plan } of plans) {
-                if (plan !== undefined) yield* plan.record(grouped ? remote.repositorySetup?.[workspaceId] : remote.setup)
-              }
+              // Joined a folder open there already, as beside a command the person ran: its setup ran as that opened.
+              if (remote.joined !== true) yield* opening.record(remote)
               homeWorktree = root
               agentCwd = posix.join(remote.path, ...relative(root, agentCwd).split(sep))
             }
