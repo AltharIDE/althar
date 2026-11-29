@@ -1597,7 +1597,15 @@ export class Coordinator extends Context.Service<
             aside: true,
           })
           yield* plans.start(planId, instance.coordinatorId)
-          return `Started the artifact ${title}: its own chat draws it now, and it shows in the project's Artifacts, where the person opens it and talks to it there. It is not a task or an aside. Say so in a sentence; don't draw it yourself.`
+          // The thread that started it shows it, as its chat draws it and once it is drawn (ADR-104).
+          yield* addItem({ projectId: access.projectId as ProjectId, threadId: access.threadId }, 'artifact', {
+            taskId: created.taskId,
+            threadId: created.threadId,
+            projectId: access.projectId,
+            title,
+            version: null,
+          })
+          return `Started the artifact ${title}: its own chat draws it now. It shows in this thread as a picture, under what you say, and in the project's Artifacts, where the person opens it and talks to it. It is not a task or an aside. Say so in a sentence, without repeating its title or what it will show at length; don't draw it yourself.`
         })
 
       /**

@@ -1,0 +1,154 @@
+/* the artifact itself, as large as the conversation: no sheet round it */
+.picture {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 0;
+}
+.arrived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+/* the picture's well: its latest version, contained, on Althar's ground */
+.well {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  max-height: 340px;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--well);
+  overflow: hidden;
+  cursor: zoom-in;
+}
+/* while its chat draws the first, a third as tall as it is wide: the drawing fills it */
+.well[data-first] {
+  aspect-ratio: 3 / 1;
+  min-height: 140px;
+  max-height: 240px;
+  padding: 0;
+  cursor: pointer;
+}
+.well:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+.image {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.glyph {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: var(--tile);
+  color: var(--t-3);
+}
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.caption > svg {
+  flex: none;
+  color: var(--t-2);
+}
+.title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.live {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--live);
+}
+.version {
+  flex: none;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.note {
+  margin: -4px 0 0 21px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+}
+
+/* an earlier version, a later one below: a line, pointing on */
+.folded {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: 4px 0;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.foldedTile {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--tile);
+  color: var(--t-2);
+}
+.foldedName {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: inherit;
+  text-align: left;
+  color: var(--t-3);
+  cursor: pointer;
+}
+.foldedName:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+.foldedTitle {
+  font-weight: 550;
+  color: var(--t-1);
+}
+.foldedOn {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+}
