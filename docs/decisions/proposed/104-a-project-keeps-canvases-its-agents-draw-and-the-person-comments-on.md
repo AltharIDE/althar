@@ -782,8 +782,8 @@ partition, and writes where the person picks.
 
 One board of a canvas of boards downloads on its own too: the board under
 the pointer has a small download button over its top right, beside its
-name and never on the board, so pointing and moving around go on as
-before. Its menu picks a PNG or a JPG at the board's own size, twice or
+name (or beside the board where its name has no room) and never on a
+board, so pointing, using the boards and moving around go on as before. Its menu picks a PNG or a JPG at the board's own size, twice or
 three times it (each with the pixels it gives, a 440 × 956 screen at 3×
 the store's 1320 × 2868), a PDF a page at its own size, and an SVG board's
 own file. The ground asks; the main process checks the ask against the
