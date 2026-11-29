@@ -109,7 +109,7 @@ import { ToolServer } from './ToolServer'
 import { canUndoTask, recoverTurnUndo, undoConversation, undoTarget } from './turnUndo'
 import { agentSaid, lostWords, startedAfreshWords, summarize, words } from './words'
 import { taskWorker } from './workerExecution'
-import { holdOn, holdWords, WORKER_WAIT, WorkerTaken } from './workerWait'
+import { awayWords, holdOn, holdWords, WORKER_WAIT, WorkerTaken } from './workerWait'
 
 export { COMPACT } from './compact'
 export {
@@ -1784,6 +1784,13 @@ export class Sessions extends Context.Service<
           const waits = workerWaits.get(threadId) ?? new Set()
           waits.add(calledOff)
           workerWaits.set(threadId, waits)
+          // By the name the person gave it: the home's own list has one away too, which the project's (connected only) doesn't.
+          const nameOfWorker = () => {
+            const enrolled = platform.enrolled?.()?.find((one) => one.workerId === workerId)
+            const listed = platform.list(row.projectId).find((one) => one.workerId === workerId)
+            const name = enrolled?.name ?? listed?.name
+            return name ?? (listed === undefined ? workerNameOf(workerId) : workerName(listed))
+          }
           return yield* Effect.gen(function* () {
             let said: string | undefined
             for (;;) {
@@ -1801,8 +1808,11 @@ export class Sessions extends Context.Service<
                 const release = platform.reserve(workerId, workspace.id)
                 if (release !== undefined) return release
               } else {
-                // Not connected for longer than a reconnect takes: it starts, and its refusal says the worker is gone.
-                if (hold.kind === 'away' && waited >= Duration.toMillis(away)) return undefined
+                // Not connected for longer than a reconnect takes: the start gives up, saying why and where to see more.
+                if (hold.kind === 'away' && waited >= Duration.toMillis(away)) {
+                  const words = awayWords(nameOfWorker(), hold)
+                  return yield* new SessionFailed({ agentId, reason: words, summary: words })
+                }
                 const [held] =
                   hold.workspaceId === undefined
                     ? []
@@ -1817,9 +1827,8 @@ export class Sessions extends Context.Service<
                     Effect.annotateLogs({ thread: threadId, worker: workerId }),
                   )
                 if (waited >= Duration.toMillis(sayAfter)) {
-                  const worker = platform.list(row.projectId).find((one) => one.workerId === workerId)
                   const words = holdWords(
-                    worker === undefined ? workerNameOf(workerId) : workerName(worker),
+                    nameOfWorker(),
                     hold,
                     held === undefined ? undefined : own ? { own: true } : { own: false, title: held.title },
                   )

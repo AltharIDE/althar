@@ -8,14 +8,17 @@ import type { WorkerExecutionPlatform } from './workerExecution'
  * connection, until it reconnects and reconciles) holds it; so does one that isn't connected now, for a while, as
  * between two runs or while it reconnects. Nothing where it is free to take the run.
  */
-export type WorkerHold = { readonly kind: 'away'; readonly workspaceId?: string } | { readonly kind: 'busy'; readonly workspaceId?: string }
+export type WorkerHold =
+  /** Not connected now; `never` where it has never connected to this home, as one that can't reach it hasn't. */
+  | { readonly kind: 'away'; readonly workspaceId?: string; readonly never?: boolean }
+  | { readonly kind: 'busy'; readonly workspaceId?: string }
 
 /** The worker as the home has it now, by its own list of the workers it enrolled where it has one, else the project's. */
 export const holdOn = (platform: WorkerExecutionPlatform, projectId: string, workerId: string): WorkerHold | undefined => {
   const enrolled = platform.enrolled?.()?.find((one) => one.workerId === workerId)
   if (enrolled !== undefined) {
     const holding = enrolled.workspaceId === undefined ? {} : { workspaceId: enrolled.workspaceId }
-    if (!enrolled.connected) return { kind: 'away', ...holding }
+    if (!enrolled.connected) return { kind: 'away', ...holding, ...(enrolled.seen === null ? { never: true } : {}) }
     return enrolled.busy ? { kind: 'busy', ...holding } : undefined
   }
   const listed = platform.list(projectId).find((one) => one.workerId === workerId)
@@ -45,6 +48,11 @@ export const holdWords = (
   hold: WorkerHold,
   holder: WorkerHolder | undefined,
 ): { readonly title: string; readonly description: string | null } => {
+  if (hold.kind === 'away' && hold.never === true)
+    return {
+      title: `Waiting for ${worker}: it hasn’t connected to this home yet.`,
+      description: 'Where it can’t reach this home, Settings › Computers says why and what to do.',
+    }
   if (hold.kind === 'away') return { title: `Waiting for ${worker} to connect again.`, description: null }
   if (holder?.own === true) return { title: `Waiting for ${worker} to stop this task’s last run there.`, description: null }
   return {
@@ -52,6 +60,15 @@ export const holdWords = (
     description: 'The lead starts there once that one is done. A worker runs one agent at a time.',
   }
 }
+
+/**
+ * Why a lead's start gives up on a worker that stayed away longer than a reconnect takes: one that has never connected
+ * most often can't reach this home, which Computers says why of; one that has, may be off or have lost its way back.
+ */
+export const awayWords = (worker: string, hold: Extract<WorkerHold, { kind: 'away' }>): string =>
+  hold.never === true
+    ? `${worker} has never connected to this home, so the lead can’t start there. Settings › Computers says why and what to do; or run this task on the home.`
+    : `${worker} isn’t connected to this home, so the lead can’t start there. It may be off, or unable to reach this home: Settings › Computers says why.`
 
 /**
  * A lead's start its worker turned away only because another run took it first, between looking and asking: the start
