@@ -145,7 +145,7 @@ export function MergeButton({
     )
   const leave =
     onLeave === undefined || (standing !== 'waiting' && standing !== 'queued') ? null : (
-      <Button size={button.size} variant="quiet" onClick={onLeave} disabled={button.disabled}>
+      <Button size={button.size} variant="default" onClick={onLeave} disabled={button.disabled}>
         {t.leave}
       </Button>
     )
@@ -162,11 +162,12 @@ export function MergeButton({
       </span>
     )
     if ((standing !== 'queued' || onBypassQueue === undefined) && leave === null) return said
+    // Waiting for its checks: as wide as Merge was, where it stands across it and Don't merge, smaller, at its end.
     if (standing !== 'queued' || onBypassQueue === undefined)
       return (
-        <span className={s.pair}>
-          {leave}
+        <span className={s.waits}>
           {said}
+          {leave}
         </span>
       )
     return (

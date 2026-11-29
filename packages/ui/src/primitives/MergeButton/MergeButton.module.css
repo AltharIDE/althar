@@ -36,6 +36,20 @@
   align-items: center;
   gap: 6px;
 }
+/* Waiting for its checks: across Merge's width, where it stands taking the room, Don't merge at its own size beside it. */
+.waits {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.waits > .standing {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.waits > :last-child {
+  flex: none;
+}
 @keyframes arrive {
   from {
     transform: scale(0.96);
