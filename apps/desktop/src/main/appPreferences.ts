@@ -63,6 +63,17 @@ const links: Kind<LinksOpen> = {
 
 const cookies: Kind<CookieKeep> = { starts: 'task', holds: isCookieKeep }
 
+/** A folder by its full path, on macOS and Linux or Windows; null for where the platform keeps them. */
+const isFullPath = (value: unknown): value is string =>
+  typeof value === 'string' && value.length < 4096 && /^(\/|[A-Za-z]:[\\/]|\\\\)/.test(value)
+const folder: Kind<string | null> = { starts: null, holds: (value): value is string | null => value === null || isFullPath(value) }
+
+/** Folders, by full path, newest first. */
+const folders: Kind<ReadonlyArray<string>> = {
+  starts: [],
+  holds: (value): value is ReadonlyArray<string> => Array.isArray(value) && value.length <= 5 && value.every(isFullPath),
+}
+
 export const PREFERENCES = {
   /** Keeps the Mac from sleeping while any work runs or waits; the display may still sleep. */
   keepAwake: onOff(true),
@@ -100,6 +111,10 @@ export const PREFERENCES = {
   browserLinks: links,
   /** How long pages beside a conversation keep cookies and storage; the main process clears them at that moment (browser/cookies.ts). */
   browserCookies: cookies,
+  /** Where new tasks' folders go, chosen in Settings; null for where the platform keeps them. Changed only through its own picker (taskFolders.ts). */
+  taskFolders: folder,
+  /** Where they went before, which may still hold tasks' folders: the row says how many are left in each. */
+  taskFoldersEarlier: folders,
   /** Homes are still experimental, said once, the first time a home is connected or managed, in whichever window: every window's (Experimental.tsx). */
   homesExperimentalSaid: onOff(false),
 } as const
@@ -125,3 +140,35 @@ export const preferencesIn = (kept: Readonly<Record<string, unknown>>): AppPrefe
 /** Whether the person asked every tool on this computer to send nothing, as consoledonottrack.com has it: usage data and crash reports are off, whatever their switches say. */
 export const doNotTrack = (env: Readonly<Record<string, string | undefined>>): boolean =>
   ['1', 'true', 'yes'].includes((env.DO_NOT_TRACK ?? '').trim().toLowerCase())
+
+/** The keys only their own controls change, never Settings' generic set (taskFolders.ts checks a folder before it is kept). */
+export const OWN_CONTROL: ReadonlyArray<PreferenceKey> = ['taskFolders', 'taskFoldersEarlier']
+
+/** Where new tasks' folders go, as the window shows it (main's taskFolders.ts). Paths shown are from ~ under home off Windows. */
+export interface TaskFolders {
+  /** The folder the person chose, else where they go: its full path, which opens it. */
+  readonly folder: string
+  /** The same, as the person knows the place. */
+  readonly shown: string
+  /** What the row's control says: the folder above it, then its own name (Home › Althar, Studio SSD › Althar, D: › Althar). */
+  readonly crumbs: readonly [string, string]
+  /** Where new tasks' folders go now, which is the default where the chosen one can't be used. */
+  readonly inUse: string
+  /** Where the platform keeps them: what Use the default goes back to. */
+  readonly defaultFolder: string
+  /** Its crumbs, so the row shows it at once as the person goes back to it. */
+  readonly defaultCrumbs: readonly [string, string]
+  /** Who decided: ALTHAR_WORKTREES, the person, the platform; sandboxed in the Flatpak, where only its own folder can be used. */
+  readonly from: 'environment' | 'setting' | 'default' | 'sandboxed'
+  /** Why the chosen folder can't be used now: new tasks' folders go to the default meanwhile. */
+  readonly problem: 'missing' | 'unwritable' | null
+  /** The free space and size of its disk; null where it couldn't be read. */
+  readonly disk: { readonly free: number; readonly total: number } | null
+  /** Earlier places that still hold tasks' folders, each with how many. */
+  readonly earlier: ReadonlyArray<{ readonly folder: string; readonly count: number }>
+}
+
+/** A pick Althar won't use, with why, in a line. */
+export interface TaskFoldersRefusal {
+  readonly refused: string
+}

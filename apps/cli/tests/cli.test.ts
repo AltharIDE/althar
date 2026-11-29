@@ -27,6 +27,19 @@ describe('the command line', () => {
     })
   })
 
+  it('finds where task folders go for the profile chosen, once it is chosen, and takes --worktrees over it', () => {
+    const forProfile = (profile: string) => `${profile}/its-chosen-folder`
+    const by = { profile: '/default-profile', worktrees: forProfile }
+    const optionsOf = (args: ReadonlyArray<string>) => {
+      const parsed = parseOptions(args, by)
+      if ('error' in parsed) throw new Error(parsed.error)
+      return parsed.options
+    }
+    assert.strictEqual(optionsOf(['.', '--task', 'x']).worktrees, '/default-profile/its-chosen-folder')
+    assert.strictEqual(optionsOf(['.', '--task', 'x', '--profile', '/other']).worktrees, '/other/its-chosen-folder')
+    assert.strictEqual(optionsOf(['.', '--task', 'x', '--profile', '/other', '--worktrees', '/w']).worktrees, '/w')
+  })
+
   it.each([
     [[], 'Name the folder to open.'],
     [['.'], 'Give the task a title with --task.'],
