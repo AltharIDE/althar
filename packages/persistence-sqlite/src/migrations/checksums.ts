@@ -111,4 +111,5 @@ export const checksums: Readonly<Record<string, string>> = {
   '0105_worker_setups': 'f51d1d5b21c13b17ae051c446a023b9558f2baefa0d8828926342a2eb21264ba',
   '0106_issue_draft_waits': 'e0ed364009dda617f0973e319c50c2a47076183ef18946cb29e4d3316d26044d',
   '0107_pressed_errands': '18a08ce85118626f55eb65496f46c206841abb9a5ee87debcb2b0a2272f50c0f',
+  '0108_canvas_seen': '67d5d4753a44fbb4b58d3daabf125e2c14c2a8f7e7140e522caf1c61291bb91b',
 }

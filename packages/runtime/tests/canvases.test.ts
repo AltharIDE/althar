@@ -573,6 +573,35 @@ describe('a project’s canvases', () => {
       }),
     ),
   )
+
+  it.live('are new to the person until opened at their latest, and again once a newer version comes', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, project: opened } = yield* project(setup)
+        const listed = () => Effect.map(setup.client.ListCanvases({ projectId: opened.id }), ([one]) => one ?? assert.fail('No canvas'))
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const v1 = yield* listed()
+        assert.isNull(v1.seen ?? null)
+
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 1 })
+        assert.strictEqual((yield* listed()).seen, 1)
+
+        rmSync(join(first.folder, CANVASES_FOLDER, 'chart', 'chart.svg'))
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="2"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const v2 = yield* listed()
+        assert.deepStrictEqual([v2.latest.number, v2.seen], [2, 1])
+
+        // Never back, and never past its latest.
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 9 })
+        assert.strictEqual((yield* listed()).seen, 2)
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 1 })
+        assert.strictEqual((yield* listed()).seen, 2)
+      }),
+    ),
+  )
 })
 
 const atOrigin = Effect.gen(function* () {

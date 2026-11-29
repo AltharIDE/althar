@@ -717,6 +717,7 @@ describe('the API', () => {
               SetArtifactsHome: () => Effect.void,
               SaveCanvas: () => Effect.void,
               StopSavingCanvas: () => Effect.void,
+              SeeCanvas: () => Effect.void,
               // What was sent, said back in the error, so the test reads what crossed the port.
               SetThreadGoal: () => Effect.die('unused'),
               Send: ({ body, images }) =>

@@ -399,8 +399,9 @@ export class Canvases extends Context.Service<
       const summaryOf = (canvas: CanvasRow) =>
         Effect.gen(function* () {
           const latest = yield* latestOf(canvas.id)
-          const [counts] = yield* sql<{ versions: number; open: number }>`
+          const [counts] = yield* sql<{ versions: number; open: number; seen: number | null }>`
               SELECT (SELECT count(*) FROM canvas_versions WHERE canvas_id = ${canvas.id}) AS versions,
+                (SELECT version FROM canvas_seen WHERE canvas_id = ${canvas.id}) AS seen,
                 (SELECT count(*) FROM canvas_comments c WHERE c.canvas_id = ${canvas.id}
                   AND coalesce((SELECT r.resolved FROM canvas_resolutions r WHERE r.comment_id = c.id ORDER BY r.sequence DESC LIMIT 1), 0) = 0) AS open`
           const summary: CanvasSummary | null =
@@ -417,6 +418,7 @@ export class Canvases extends Context.Service<
                   archived: canvas.archivedAt !== null,
                   saved: yield* saves.saved(canvas.id),
                   chat: yield* chatOf(canvas.id),
+                  seen: counts?.seen ?? null,
                 }
           return summary
         })
@@ -957,4 +959,25 @@ export const keepComments = (input: {
         aggregateId: canvasId,
         aggregateRevision: 1,
       })
+  })
+
+/**
+ * The person opened a canvas at a version: seen up to it, never back, and
+ * never past its latest. Each window and device showing the project reads it
+ * again, so the artifact is no longer new anywhere.
+ */
+export const seeCanvas = (canvasId: string, version: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [canvas] = yield* sql<{ projectId: string; latest: number | null }>`
+      SELECT c.project_id, (SELECT max(v.number) FROM canvas_versions v WHERE v.canvas_id = c.id) AS latest
+      FROM canvases c WHERE c.id = ${canvasId}`
+    if (canvas === undefined) return yield* new NotFound({ kind: 'canvas', id: canvasId })
+    if (canvas.latest === null) return
+    const seen = Math.max(1, Math.min(Math.floor(version), canvas.latest))
+    const at = yield* timestamp
+    yield* sql`INSERT INTO canvas_seen (canvas_id, version, seen_at) VALUES (${canvasId}, ${seen}, ${at})
+      ON CONFLICT (canvas_id) DO UPDATE SET version = max(version, excluded.version), seen_at = excluded.seen_at`
+    const ledger = yield* Ledger
+    yield* ledger.notify({ projectId: canvas.projectId as ProjectId, aggregateType: 'canvas', aggregateId: canvasId, aggregateRevision: 1 })
   })

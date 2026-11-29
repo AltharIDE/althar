@@ -432,6 +432,7 @@ export const callAccess = {
   MergeNote: task('changes.merge'),
   SaveCanvas: on('canvas')('changes.ship'),
   StopSavingCanvas: on('canvas')('changes.ship'),
+  SeeCanvas: on('canvas')('project.view'),
 
   // Issues and reviews on the code host and tracker.
   ChangeIssueDraft: on('issue_draft')('issues.manage'),

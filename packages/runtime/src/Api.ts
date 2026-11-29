@@ -203,7 +203,7 @@ import { makeBranch } from './newBranch'
 import { agentTools, forgetSkillRoles, setSkillRoles, setToolInProject, setToolRoles, syncIo } from './agentTools'
 import { addServer, removeServer, serverDetail } from './mcpAdd'
 import { checkHealth } from './mcpHealth'
-import { Canvases } from './Canvases'
+import { Canvases, seeCanvas } from './Canvases'
 import { CanvasSaves } from './CanvasSaves'
 import { Elsewhere } from './Elsewhere'
 import { openWords } from './elsewhere/open'
@@ -2342,6 +2342,8 @@ export const handlers = apiLayer(
       SetArtifactsHome: ({ commandId, projectId, home }) => once(commandId, api(canvasSaves.setHome(projectId, home))),
       SaveCanvas: ({ commandId, ...asked }) => once(commandId, api(canvasSaves.save(asked))),
       StopSavingCanvas: ({ commandId, canvasId }) => once(commandId, api(canvasSaves.stop(canvasId))),
+      SeeCanvas: ({ commandId, canvasId, version }) =>
+        once(commandId, api(Effect.provideService(seeCanvas(canvasId, version), Ledger, ledger))),
       ShelveTask: ({ commandId, taskId, shelf }) =>
         once(
           commandId,

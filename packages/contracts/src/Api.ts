@@ -6704,6 +6704,8 @@ const WorkApi = RpcGroup.make(
   ),
   /** Stops saving a canvas to its repository: what was committed stays there, and new versions stay in Althar. */
   command('StopSavingCanvas', { canvasId: Schema.String }, Schema.Void),
+  /** The person opened a canvas at a version: it is seen, up to that version, and no longer new to them. */
+  command('SeeCanvas', { canvasId: Schema.String, version: Schema.Number }, Schema.Void),
   /**
    * Points a running task at another branch to work toward, or its default with null (a task is a conversation plus parts):
    * rebased where nothing is pushed, else onto a fresh branch whose pull request opens into it. What it did, in words.
