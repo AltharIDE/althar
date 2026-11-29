@@ -4,7 +4,15 @@ import { dirname, join } from 'node:path'
 
 import { afterEach, assert, describe, it } from '@effect/vitest'
 
-import { bundledProblem, claudeProgram, codexProgram, type Resolver } from '../src/bundledPrograms'
+import {
+  bundledProblem,
+  claudeFits,
+  claudeProgram,
+  codexProgram,
+  codexFits,
+  installedVersion,
+  type Resolver,
+} from '../src/bundledPrograms'
 import { agents } from '../src/registry'
 import { startFailureOf } from '../src/startFailure'
 
@@ -136,6 +144,78 @@ describe('the program Althar brings for an agent', () => {
 
   it('says nothing where the adapter itself isn’t there: it fails to start in its own words', () => {
     assert.isUndefined(bundledProblem(claude, '/althar', layout({})))
+  })
+
+  it('falls through to the next build where the first has no program, and finds it', () => {
+    const resolve = layout({
+      '@agentclientprotocol/claude-agent-acp': ADAPTER,
+      '@anthropic-ai/claude-agent-sdk': { version: '0.3.330', files: ['sdk.mjs'] },
+      // The musl build is there, but its download left no program; the glibc one beside it is complete.
+      '@anthropic-ai/claude-agent-sdk-linux-x64-musl': { version: '0.3.330' },
+      '@anthropic-ai/claude-agent-sdk-linux-x64': { version: '0.3.330', files: ['claude'] },
+    })
+    assert.isUndefined(bundledProblem(claudeProgram('linux', 'x64', true), '/althar', resolve))
+  })
+
+  it('says nothing where the SDK’s own manifest gives no version to compare', () => {
+    const resolve = layout({
+      '@agentclientprotocol/claude-agent-acp': ADAPTER,
+      // A package manager can leave a manifest it wrote but couldn't finish without one.
+      '@anthropic-ai/claude-agent-sdk': { version: undefined as unknown as string, files: ['sdk.mjs'] },
+      '@anthropic-ai/claude-agent-sdk-darwin-arm64': { version: '0.3.330', files: ['claude'] },
+    })
+    assert.isUndefined(bundledProblem(claude, '/althar', resolve))
+  })
+
+  it('takes a platform package with no version as usable where its program is there', () => {
+    const resolve = layout({
+      '@agentclientprotocol/claude-agent-acp': ADAPTER,
+      '@anthropic-ai/claude-agent-sdk': { version: '0.3.330', files: ['sdk.mjs'] },
+      '@anthropic-ai/claude-agent-sdk-darwin-arm64': { version: undefined as unknown as string, files: ['claude'] },
+    })
+    assert.isUndefined(bundledProblem(claude, '/althar', resolve))
+  })
+
+  it('names a build that is not a release by the version it gives', () => {
+    const resolve = layout({
+      '@agentclientprotocol/claude-agent-acp': ADAPTER,
+      '@anthropic-ai/claude-agent-sdk': { version: '0.3.330', files: ['sdk.mjs'] },
+      '@anthropic-ai/claude-agent-sdk-darwin-arm64': { version: 'nightly', files: ['claude'] },
+    })
+    assert.strictEqual(bundledProblem(claude, '/althar', resolve), "Claude Code's own program is version nightly, and its adapter needs 0.3.330.")
+  })
+
+  it('reads no version from a package whose manifest left it out, and nothing past the root', () => {
+    const resolve = layout({
+      '@agentclientprotocol/claude-agent-acp': ADAPTER,
+      '@anthropic-ai/claude-agent-sdk': { version: '0.3.330', files: ['sdk.mjs'] },
+      '@anthropic-ai/claude-code': { version: undefined as unknown as string, files: ['cli.js'] },
+    })
+    const cli = resolve('/althar', '@anthropic-ai/claude-code/cli.js')
+    assert.isUndefined(installedVersion(cli, ['@anthropic-ai/claude-code'], ['claude']))
+    // A file outside any package stops at the root the walk reaches.
+    assert.isUndefined(installedVersion('/bin/sh', ['@anthropic-ai/claude-code'], ['claude']))
+  })
+
+  it('refuses a person’s copy where the adapter names no version, or a dependency that isn’t a version', () => {
+    const resolve = layout({
+      '@agentclientprotocol/claude-agent-acp': ADAPTER,
+      '@anthropic-ai/claude-agent-sdk': { version: '0.3.330', files: ['sdk.mjs'] },
+    })
+    const sdk = join(dirname(resolve('/althar', '@anthropic-ai/claude-agent-sdk/sdk.mjs')), 'package.json')
+    writeFileSync(sdk, JSON.stringify({ name: '@anthropic-ai/claude-agent-sdk', claudeCodeVersion: 5 }))
+    assert.isFalse(claudeFits('/nowhere/claude', resolve, '/althar'))
+
+    const codex = layout({
+      '@agentclientprotocol/codex-acp': { version: '2.10.0' },
+      '@openai/codex': { version: '0.171.0', files: ['bin/codex'] },
+    })
+    const adapter = join(dirname(codex('/althar', '@agentclientprotocol/codex-acp/package.json')), 'package.json')
+    writeFileSync(adapter, JSON.stringify({ name: '@agentclientprotocol/codex-acp', dependencies: { '@openai/codex': 5 } }))
+    assert.isFalse(codexFits('/nowhere/codex', codex, '/althar'))
+    // Its dependency is a version, but the person's copy is nowhere to read.
+    writeFileSync(adapter, JSON.stringify({ name: '@agentclientprotocol/codex-acp', dependencies: { '@openai/codex': '^0.171.0' } }))
+    assert.isFalse(codexFits('/nowhere/codex', codex, '/althar'))
   })
 
   it('looks for the build for the computer’s C library first on Linux', () => {

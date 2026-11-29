@@ -10,7 +10,7 @@ import { Deferred, Effect, Exit, Scope } from 'effect'
 import { AgentStartFailed } from '../src/errors'
 import { compilerOf, KEEPER_SOURCE, keeperName } from '../src/keeper'
 import { spawnOwned, stopProcessGroup } from '../src/process'
-import { platformTrees, stopTree, unixTrees, type WindowsDependencies, windowsTrees } from '../src/processTrees'
+import { platformTrees, scheduledUnixTrees, stopTree, unixTrees, type WindowsDependencies, windowsTrees } from '../src/processTrees'
 
 const isAlive = (pid: number) => {
   try {
@@ -51,6 +51,63 @@ const fakeWindows = (
   return { trees: windowsTrees(dependencies), running, killed, asked }
 }
 
+describe('a process tree on Unix', () => {
+  it.live('says a group still runs, stops it, and finds it gone, with a second stop doing nothing', () =>
+    Effect.gen(function* () {
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })
+      try {
+        const pid = child.pid!
+        assert.isTrue(yield* unixTrees.alive(pid))
+        yield* unixTrees.signal(pid, 'SIGTERM')
+        yield* Effect.promise(() => new Promise((resolve) => child.once('exit', resolve)))
+        assert.isFalse(yield* unixTrees.alive(pid))
+        // The group has already gone: stopping it again is fine.
+        yield* unixTrees.signal(pid, 'SIGTERM')
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      }
+    }),
+  )
+
+  it.live('looks in its own default places where the computer sets no folder list', () =>
+    Effect.gen(function* () {
+      const before = { SystemRoot: process.env.SystemRoot, PATH: process.env.PATH, Path: process.env.Path }
+      try {
+        delete process.env.SystemRoot
+        delete process.env.PATH
+        delete process.env.Path
+        // Windows' own folders stand in for its settings, and the command is still not there.
+        assert.match(yield* Effect.flip(platformTrees('win32').launch('cmd.exe', [])), /ENOENT/)
+        // Unix's own folders stand in for PATH, and a background command not found there is handed through unchanged.
+        const plain = yield* scheduledUnixTrees('darwin').launch('definitely-not-here', [], { background: true })
+        assert.isTrue(plain.command === 'definitely-not-here' || plain.args.includes('definitely-not-here'))
+      } finally {
+        for (const [name, value] of Object.entries(before)) {
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+        }
+      }
+    }),
+  )
+
+  it.live('says when a process started, and nothing where the operating system cannot say', () =>
+    Effect.gen(function* () {
+      const started = yield* unixTrees.startedAt(process.pid)
+      assert.match(started ?? '', /^\d{4}-\d{2}-\d{2}T/)
+      assert.isUndefined(yield* unixTrees.startedAt(2_147_483_647))
+      // With no PATH to pass on, asking for the start is still safe, whether or not `ps` can be found.
+      const path = process.env.PATH
+      try {
+        delete process.env.PATH
+        const withoutPath = yield* unixTrees.startedAt(process.pid)
+        assert.isTrue(withoutPath === undefined || /^\d{4}-\d{2}-\d{2}T/.test(withoutPath))
+      } finally {
+        if (path !== undefined) process.env.PATH = path
+      }
+    }),
+  )
+})
+
 describe('a process tree on Windows', () => {
   it.live('is spawned under the keeper, with the command and its arguments as Node would quote them, and no console', () =>
     Effect.gen(function* () {
@@ -68,6 +125,17 @@ describe('a process tree on Windows', () => {
         '/c',
         'bun dev',
       ])
+      assert.deepStrictEqual((yield* trees.launch('cmd.exe', [], { background: true, owner: 'worker-1' })).args, [
+        'background-worker-1',
+        'cmd.exe',
+      ])
+      assert.deepStrictEqual((yield* trees.launch('cmd.exe', [], { background: true, owner: '../escape' })).args[0], 'background-anonymous')
+      assert.deepStrictEqual((yield* trees.launch('cmd.exe', [], { background: true })).args[0], 'background-anonymous')
+      // A relative path is CreateProcess's to find. A name that already has an extension keeps it:
+      // one the search finds starts, and one it doesn't fails as spawn would, without a second extension.
+      assert.deepStrictEqual((yield* trees.launch('tools\\agent.exe', ['--acp'])).args, ['run', 'tools\\agent.exe', '--acp'])
+      assert.deepStrictEqual((yield* trees.launch('gone.bat', [])).args, ['run', 'gone.bat'])
+      assert.strictEqual(yield* Effect.flip(trees.launch('gone.exe', [])), 'spawn gone.exe ENOENT')
     }),
   )
 
@@ -237,6 +305,11 @@ describe('a process tree on macOS and Linux', () => {
       })
       assert.isTrue(unixTrees.asks)
       assert.isTrue(unixTrees.outlivesRoot)
+      // Anything that isn't Windows, macOS or Linux is still a Unix group.
+      assert.isTrue(platformTrees('freebsd').asks)
+      // A process that isn't there was never started, and has no start time to report.
+      assert.deepStrictEqual(yield* stopTree(unixTrees, 2_000_000_000, '10 millis'), { signal: 'none', survivors: false })
+      assert.isUndefined(yield* unixTrees.startedAt(2_000_000_000))
     }),
   )
 })
