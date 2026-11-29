@@ -584,6 +584,8 @@ export class Sessions extends Context.Service<
       )
       const setups = yield* Setups
       const runtimeConfig = yield* RuntimeConfig
+      // A task's folder a worker kept while the home was away reaches the home's tools again by their port here.
+      runtimeConfig.workers?.homeTools?.(toolServer.port)
       // Told each look for where what an agent left running answers, where a test watches them.
       const looked = runtimeConfig.serving ?? (() => undefined)
       const skillsConfig = runtimeConfig.skills
@@ -1843,6 +1845,8 @@ export class Sessions extends Context.Service<
           worker === undefined ? workerNameOf(workerId) : workerName(worker),
           hold,
           held === undefined ? undefined : own ? { own: true } : { own: false, title: held.title },
+          // What of the task holding it runs there now, where the home has its folder open: a Run alone is said as one.
+          runtimeConfig.workers?.held?.(workerId),
         )
       }
 
@@ -1953,7 +1957,12 @@ export class Sessions extends Context.Service<
                     : yield* sql<{ taskId: string; title: string }>`
                         SELECT t.id AS task_id, t.title FROM workspaces w JOIN tasks t ON t.id = w.task_id WHERE w.id = ${hold.workspaceId}`
                 const own = held !== undefined && held.taskId === row.taskId
-                if (own && threads.has(threadId)) return undefined
+                // Its own task's folder, open there for its live session or a command the person ran: the start joins it.
+                if (
+                  own &&
+                  (threads.has(threadId) || platform.holds?.({ workerId, projectId: row.projectId, worktree: thread.worktree }) === true)
+                )
+                  return undefined
                 // Another task's run, where Busy gates starts: the lead waits for it in Up next (`gateStarts`), not here.
                 if (toGate && startsGated && hold.kind === 'busy' && held !== undefined && !own) return undefined
                 if (waiting !== undefined) yield* Deferred.succeed(waiting, undefined)

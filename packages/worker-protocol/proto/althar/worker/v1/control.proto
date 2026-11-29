@@ -34,6 +34,15 @@ message AgentWorkerFrame {
     // worker restarting: on success it restarts, and its next hello says its
     // new release.
     AgentWorkerUpdateState update_state = 16;
+    // Whether a file the home put in the run's checkout was written.
+    AgentFileResult file_put_result = 17;
+    // Its answer to a resume: the run it kept going after its home's last stream for it ended, taken up on this stream,
+    // as its ready said it at its start, with the port of its tools connection on this stream.
+    AgentRunReady resumed = 18;
+    // What runs in front of a terminal's shell now, by name, each time it changes.
+    AgentTerminalFront terminal_front = 19;
+    // The files beneath a folder of the run's checkout, as file_list asked.
+    AgentFileListing file_listing = 20;
   }
 }
 
@@ -65,6 +74,22 @@ message AgentHomeFrame {
     // its hourly timer would. Sent between runs, and only to a worker whose
     // hello says it updates on request.
     AgentWorkerUpdate update = 20;
+    // A file the home puts in the run's checkout, under its .althar folder, such as a canvas's: its bytes follow in file_put_chunk
+    // frames, and the worker says whether it was written (file_put_result). Sent only to one whose capability says file_writes.
+    AgentFilePut file_put = 21;
+    AgentFileChunk file_put_chunk = 22;
+    // Takes up, on this stream, a run the worker kept going after its home's last stream for it ended: sent first, in
+    // place of a start, and only for one its hello says it kept (detached_runs).
+    AgentRunResume resume = 23;
+    // A terminal in the run's folder: a login shell in a pseudo-terminal of the given size, as a managed command. What it
+    // prints comes as managed_output and how it ended as managed_exit; what is typed goes as helper_input. Sent only to a
+    // worker whose capability says terminals.
+    AgentTerminalStart terminal_start = 24;
+    AgentTerminalSize terminal_size = 25;
+    // Holds what a terminal prints while the home's window can't keep up, and lets it go again.
+    AgentTerminalFlow terminal_flow = 26;
+    // Lists the files beneath a folder of the run's checkout. Sent only to a worker whose capability says folder_files.
+    AgentFileList file_list = 27;
   }
 }
 
@@ -95,6 +120,14 @@ message AgentWorkerHello {
   bool keeps_history = 13;
   // The commits its copies hold, with all their history, for each project.
   repeated AgentWorkerHistory histories = 14;
+  // It runs several tasks at once, each on a stream of its own: it keeps one stream waiting beside those at work, and
+  // opens another as one takes a run. An older worker runs one at a time, on one stream.
+  bool side_by_side = 15;
+  // Runs it kept going after their home's last stream for them ended (AgentRunStart.keep), each waiting for its home to
+  // take it up again (resume).
+  repeated string detached_runs = 16;
+  // It keeps more runs than `detached_runs` names, for a later hello to: one it doesn't name may be kept all the same.
+  bool more_detached = 17;
 }
 
 // The newest commits a worker's copy of a project's history holds.
@@ -165,6 +198,19 @@ message AgentWorkerCapability {
   bool helper_checkouts = 10;
   bool file_reads = 11;
   bool workspace_index = 12;
+  // It takes files the home puts under a run checkout's .althar folder (file_put), such as a canvas's version.
+  bool file_writes = 13;
+  // It runs as many commands, helpers and terminals in a run's folder at once as its computer has room for. An older
+  // worker runs at most eight.
+  bool many_commands = 14;
+  // It opens terminals in a run's folder (terminal_start).
+  bool terminals = 15;
+  // It lists a folder's files (file_list), and reads, writes and lists at a repository set's own folder, above its
+  // repositories, by an empty workspace_id.
+  bool folder_files = 16;
+  // It opens a run's folder with no agent of its own (an empty provider_id), and keeps one going through its home's
+  // restart, or a connection that drops, for its home to take up again (AgentRunStart.keep).
+  bool folder_runs = 17;
 }
 
 message AgentHomeHello {
@@ -192,6 +238,13 @@ message AgentRunStart {
   // repository's ID is workspace_id. A single source and a set are exclusive.
   repeated AgentWorkspaceRepository repositories = 8;
   AgentWorkspaceSetupSource skills = 9;
+  // Kept going, with its folder, for a while after its home's last stream for it ends, for the home to take up again
+  // (AgentRunResume): its commands, helpers and terminals stop then. Only for a run with no agent of its own.
+  bool keep = 10;
+}
+
+message AgentRunResume {
+  string run_id = 1;
 }
 
 message AgentWorkspaceRepository {
@@ -238,6 +291,9 @@ message AgentWorkspaceSource {
   uint32 size = 1;
   bytes sha256 = 2;
   string head = 3;
+  // The commit, in the bundle as refs/althar/worker-index, whose tree is what the home has staged: the checkout's index
+  // is made that, so what was staged stays staged. Empty where the home sends none.
+  string index = 4;
 }
 
 message AgentRunAccepted {
@@ -300,6 +356,29 @@ message AgentHelperStart {
   string provider_id = 3;
   AgentWorkspaceSetupSource skills = 4;
   AgentWorkspaceSource checkout = 5;
+}
+
+message AgentTerminalStart {
+  AgentManagedRef managed = 1;
+  string directory = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+}
+
+message AgentTerminalSize {
+  AgentManagedRef managed = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
+}
+
+message AgentTerminalFlow {
+  AgentManagedRef managed = 1;
+  bool paused = 2;
+}
+
+message AgentTerminalFront {
+  AgentManagedRef managed = 1;
+  string name = 2;
 }
 
 message AgentManagedInput {
@@ -383,6 +462,34 @@ message AgentFileRequest {
   AgentFileRef file = 1;
   string workspace_id = 2;
   string relative_path = 3;
+}
+
+message AgentFileList {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  // A folder beneath the checkout, as .althar/canvases/login-flow.
+  string relative_path = 3;
+}
+
+// Each regular file beneath the folder, by its path from it, at most 512 of them; links and .git folders are left out.
+message AgentFileListing {
+  AgentFileRef file = 1;
+  bool unavailable = 2;
+  repeated AgentListedFile files = 3;
+}
+
+message AgentListedFile {
+  string path = 1;
+  uint32 size = 2;
+}
+
+message AgentFilePut {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  // Beneath the checkout's .althar folder, as .althar/canvases/login-flow/index.html: never anywhere else.
+  string relative_path = 3;
+  uint32 size = 4;
+  bytes sha256 = 5;
 }
 
 message AgentFileResult {

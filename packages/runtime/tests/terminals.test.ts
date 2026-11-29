@@ -4,10 +4,14 @@ import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Layer, Stream } from 'effect'
 
+import { AgentRunOutcome, type AgentManagedExit } from '@althar/worker-protocol'
+
+import { RuntimeConfig } from '../src/Config'
 import { Launches } from '../src/Launches'
 import { Live, type LiveEvent } from '../src/Live'
 import { NotFound } from '../src/errors'
 import { envOf, isShell, keptOf, type Pty, type PtyOptions, PtySpawner, shellOf, Terminals } from '../src/Terminals'
+import type { WorkerExecutionPlatform } from '../src/workerExecution'
 
 /*
  * The person's own terminals: one opens in the folder asked for, what it
@@ -433,5 +437,88 @@ describe('a terminal’s shell and what it keeps', () => {
     assert.strictEqual(keptOf(one, 10, 4), 0)
     assert.deepStrictEqual(one, [''])
     assert.deepStrictEqual(many, ['zz'])
+  })
+})
+
+describe('a terminal in a task’s folder on its worker', () => {
+  it.live('opens there, prints what its shell prints, takes its keys and size, names what runs, and closes there', () => {
+    const asked: Array<{ cols: number; rows: number; directory: string }> = []
+    const typed: Array<string> = []
+    const sizes: Array<readonly [number, number]> = []
+    const held: Array<boolean> = []
+    let stopped = 0
+    let say: { readonly output: (bytes: Uint8Array) => void; readonly front: (name: string) => void } | undefined
+    let ended!: (exit: AgentManagedExit) => void
+    const workers = {
+      list: () => [],
+      open: () => Effect.die('Not in this test'),
+      openTerminal: (input) =>
+        Effect.gen(function* () {
+          asked.push({ cols: input.cols, rows: input.rows, directory: input.directory })
+          say = input
+          // What it prints before a window attaches is kept for it.
+          input.output(Buffer.from('worker$ '))
+          const exit = new Promise<AgentManagedExit>((resolve) => {
+            ended = resolve
+          })
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              stopped += 1
+            }),
+          )
+          return {
+            path: '/worker/task',
+            process: {
+              exit,
+              stop: async () => undefined,
+              write: async (bytes: Uint8Array) => void typed.push(Buffer.from(bytes).toString()),
+              resize: (cols: number, rows: number) => void sizes.push([cols, rows]),
+              hold: (on: boolean) => void held.push(on),
+            },
+          }
+        }),
+    } satisfies WorkerExecutionPlatform
+    const launches = Layer.succeed(
+      Launches,
+      Launches.of({
+        terminalFolder: () =>
+          Effect.succeed({
+            path: '/worktrees/t',
+            where: 'A task on hermes',
+            worker: { workerId: 'w', projectId: 'p', worktree: '/worktrees/t', directory: 'web' },
+          }),
+      } as unknown as Launches['Service']),
+    )
+    const spawner = Layer.succeed(PtySpawner, PtySpawner.of({ spawn: () => assert.fail('No shell starts here') }))
+    const config = Layer.succeed(RuntimeConfig, { workers } as unknown as RuntimeConfig['Service'])
+    const layer = Terminals.layer.pipe(Layer.provideMerge(Layer.mergeAll(launches, spawner, Live.layer, config)))
+    return Effect.gen(function* () {
+      const terminals = yield* Terminals
+      const shown = yield* terminals.open({ id: 'term_worker01', projectId: 'p', taskId: 't', cols: 120, rows: 40 })
+      assert.deepStrictEqual(asked, [{ cols: 120, rows: 40, directory: 'web' }])
+      assert.strictEqual(shown.where, 'A task on hermes')
+      const { seen } = yield* reading(terminals, 'term_worker01')
+      say?.output(Buffer.from('done\r\n'))
+      yield* until(
+        Effect.sync(() => seen.join('')),
+        (text) => text.includes('worker$ done'),
+      )
+      yield* terminals.write('term_worker01', 'ls\r')
+      yield* terminals.resize('term_worker01', 100, 30)
+      assert.deepStrictEqual(typed, ['ls\r'])
+      assert.deepStrictEqual(sizes, [[100, 30]])
+      // Its shell's name first, then what runs in front of it: busy while something does.
+      say?.front('bash')
+      say?.front('vim')
+      yield* until(terminals.ofProject('p'), (list) => list[0]?.title === 'vim' && list[0].busy)
+      ended({ $typeName: 'althar.worker.v1.AgentManagedExit', outcome: AgentRunOutcome.EXITED, exitCode: 3 })
+      yield* until(terminals.ofProject('p'), (list) => list[0]?.exited?.code === 3)
+      yield* terminals.close('term_worker01')
+      yield* until(
+        Effect.sync(() => stopped),
+        (count) => count === 1,
+      )
+      assert.deepStrictEqual(held, [])
+    }).pipe(Effect.provide(layer))
   })
 })

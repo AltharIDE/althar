@@ -15,6 +15,7 @@ import { NotFound, UnknownAgent } from './errors'
 import { Instance } from './Instance'
 import { change, fact, timestamp } from './records'
 import { warnedKey } from './signInEnding'
+import { makeKeyedLock } from './keyedLock'
 
 /*
  * Several accounts per agent (ADR-012, docs/architecture/03): each one sign-in
@@ -203,7 +204,11 @@ export class Accounts extends Context.Service<
           return account
         })
 
-      const of = (agentId: string) =>
+      // An agent's accounts read, and its usual one made where it has none yet, one at a time per agent: two first reads at
+      // once (the plan usage reader's and a session's, as the runtime starts) would each make it, and the second fail.
+      const firsts = makeKeyedLock()
+      const of = (agentId: string) => firsts.withLock(agentId, ofNow(agentId))
+      const ofNow = (agentId: string) =>
         Effect.gen(function* () {
           const known = yield* rows(agentId)
           const definition = definitionOf(agentId)

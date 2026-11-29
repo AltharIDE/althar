@@ -28,6 +28,9 @@ const journalId = `wjn_${'3'.repeat(32)}`
 
 const hello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  sideBySide: false,
+  detachedRuns: [],
+  moreDetached: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -54,6 +57,11 @@ const hello = (workerId: string): AgentWorkerHello => ({
       helperCheckouts: false,
       fileReads: false,
       workspaceIndex: false,
+      fileWrites: false,
+      manyCommands: false,
+      terminals: false,
+      folderFiles: false,
+      folderRuns: false,
     },
   ],
 })
@@ -87,6 +95,8 @@ it.live('keeps a worker that dropped mid-run until it says that run stopped, the
         () => listener.agentWorkers,
         () => listener,
       )
+      // As the home gives it, once its listener is its own: what takes up runs its workers kept.
+      listener.agentWorkers.keepRuns(home.kept!)
       const connect = () =>
         Effect.acquireRelease(
           Effect.sync(() => testAgentWorker(listener.port, certificate)),
@@ -186,6 +196,8 @@ it.live('tells a worker connected at Remove that it was removed, and one at work
         () => listener.agentWorkers,
         () => listener,
       )
+      // As the home gives it, once its listener is its own: what takes up runs its workers kept.
+      listener.agentWorkers.keepRuns(home.kept!)
       const worker = yield* Effect.acquireRelease(
         Effect.sync(() => testAgentWorker(listener.port, certificate)),
         (connected) => Effect.sync(() => connected.close()),

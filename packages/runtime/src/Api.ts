@@ -1,6 +1,7 @@
 import { controlGoal, goalLine, goalThread, pauseGoal, readGoal } from './threadGoals'
 import { DevicePairings } from './DevicePairings'
 import { taskWorker } from './workerExecution'
+import { homeCopyFile } from './homeCopyFile'
 import { WorkerSnapshots } from './WorkerSnapshots'
 import { workerPreviewSockets } from './workerPreviewSockets'
 import { agentCatalogHandlers } from './AgentCatalog'
@@ -58,6 +59,7 @@ import { Artifacts } from './Artifacts'
 import { pictureType } from './artifactFiles'
 import { Automations } from './Automations'
 import { Changes } from './Changes'
+import { MergeLine } from './MergeLine'
 import {
   approve,
   checkUpdates,
@@ -456,6 +458,7 @@ export const handlers = apiLayer(
     const connections = yield* Connections
     const issues = yield* Issues
     const pullRequests = yield* Changes
+    const mergeLine = yield* MergeLine
     const screenshots = yield* PullRequestScreenshots
     const busy = yield* Busy
     const automations = yield* Automations
@@ -2776,6 +2779,32 @@ export const handlers = apiLayer(
         ),
       ClosePullRequest: ({ commandId, taskId, url, deleteBranch }) =>
         once(commandId, api(Effect.map(pullRequests.close(taskId, url, { deleteBranch }), ({ branch }) => ({ branch })))),
+      MergeWhenGreen: ({ commandId, taskId, url, head, press }) =>
+        once(
+          commandId,
+          api(
+            Effect.gen(function* () {
+              const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
+              if (task === undefined) return yield* new ChangeRefused({ message: 'That task is gone.' })
+              yield* mergeLine
+                .press({ projectId: task.projectId, taskId, url, head, pressId: press })
+                .pipe(Effect.mapError((refusal) => new ChangeRefused({ message: refusal.message })))
+            }),
+          ),
+        ),
+      LeaveMergeLine: ({ commandId, taskId, url, press }) =>
+        once(
+          commandId,
+          api(
+            Effect.gen(function* () {
+              const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
+              if (task === undefined) return
+              yield* mergeLine
+                .unpress({ projectId: task.projectId, taskId, url, pressId: press })
+                .pipe(Effect.mapError((refusal) => new ChangeRefused({ message: refusal.message })))
+            }),
+          ),
+        ),
       MergeHere: ({ commandId, taskId, heads }) => once(commandId, api(Effect.asVoid(pullRequests.mergeHere(taskId, heads)))),
       Push: ({ commandId, taskId, head, url }) => once(commandId, api(Effect.asVoid(pullRequests.push(taskId, head, url)))),
       ReplacePullRequest: ({ commandId, taskId, head, replaces, url }) =>
@@ -3089,9 +3118,19 @@ export const handlers = apiLayer(
             const read = config.workers?.readFile
             if (site === undefined || workerId === null || read === undefined)
               return yield* new ApiError({ reason: 'NotFound', message: 'This worker file is unavailable.' })
-            const file = yield* read({ workerId, projectId, worktree: site.path, path: relativePath }).pipe(
-              Effect.mapError((error) => new ApiError({ reason: 'NotFound', message: error.message })),
-            )
+            // Nothing of the task open on its worker: the home's copy is all of its work, read as the worker would read its own.
+            const open = config.workers?.holds?.({ workerId, projectId, worktree: site.path }) ?? true
+            const file = open
+              ? yield* read({ workerId, projectId, worktree: site.path, path: relativePath }).pipe(
+                  Effect.mapError((error) => new ApiError({ reason: 'NotFound', message: error.message })),
+                )
+              : yield* Effect.promise(() => homeCopyFile(site.path, relativePath)).pipe(
+                  Effect.flatMap((found) =>
+                    found === null
+                      ? Effect.fail(new ApiError({ reason: 'NotFound', message: `The task has no file at ${relativePath}.` }))
+                      : Effect.succeed(found),
+                  ),
+                )
             return { sha256: file.sha256, size: file.bytes.byteLength, bodyBase64: Buffer.from(file.bytes).toString('base64') }
           }),
         ),
