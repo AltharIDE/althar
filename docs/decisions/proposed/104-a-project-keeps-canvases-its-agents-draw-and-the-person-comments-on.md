@@ -780,6 +780,16 @@ a board, for a canvas of boards), a PDF (a page a board), or a diagram's
 SVG. The main process draws what it needs in a hidden view in the canvas's
 partition, and writes where the person picks.
 
+One board of a canvas of boards downloads on its own too: the board under
+the pointer has a small download button over its top right, beside its
+name and never on the board, so pointing and moving around go on as
+before. Its menu picks a PNG or a JPG at the board's own size, twice or
+three times it (each with the pixels it gives, a 440 × 956 screen at 3×
+the store's 1320 × 2868), a PDF a page at its own size, and an SVG board's
+own file. The ground asks; the main process checks the ask against the
+version's boards, draws that board alone from the same page of boards at
+exactly those pixels, and tells the ground how it went.
+
 ### A person's word back: comments and picks
 
 **Comments on a canvas are Point and comment's,** gathered by the same code
@@ -1134,7 +1144,7 @@ The second slice, on 22 November 2026, for design work:
 | Boards | The `boards` kind from `canvas.json`, checked at publish; the ground in the canvas's view; every board, every page and one at a time, with the panel's bar; pointing at a part to comment, with its crop; numbered pins; the brief and the publish tool say when and how |
 | The Artifacts view | Cards with a picture of each (a page's and a canvas of boards' as last drawn), or the table; Filter by saved and by open comments; one opened as itself with its own chat beside it, under the artifact's top row; those still drawing their first version among them |
 | Saving to a repository | The project's place for artifacts, as a setting the first save makes; Save to repo with the tree for somewhere else; commits in a pull request of its own or to the default branch, each version or the one saved; stopping |
-| Downloads | Source, files, PNG, PDF and a diagram's SVG |
+| Downloads | Source, files, PNG, PDF and a diagram's SVG; one board as a PNG or JPG at 1×, 2× or 3×, a PDF, or its SVG |
 | Proof | `apps/desktop/e2e/boards.spec.ts`, which lays out boards, shows them every way, and comments on a part, light and dark |
 
 **Not built yet:**
