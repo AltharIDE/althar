@@ -427,6 +427,8 @@ export const callAccess = {
   ClosePullRequest: task('changes.ship'),
   Merge: task('changes.merge'),
   MergeHere: task('changes.merge'),
+  MergeWhenGreen: task('changes.merge'),
+  LeaveMergeLine: task('changes.merge'),
   MergeNote: task('changes.merge'),
   SaveCanvas: on('canvas')('changes.ship'),
   StopSavingCanvas: on('canvas')('changes.ship'),
