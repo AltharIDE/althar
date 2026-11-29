@@ -91,6 +91,64 @@ export const Cloning: Story = {
   },
 }
 
+/* More than the list's height holds, so it scrolls. */
+const LONG = [
+  ...CLONE_REPOSITORIES,
+  ...CLONE_REPOSITORIES.map((one) => ({ ...one, id: `${one.id}-docs`, name: `${one.name}-docs`, like: false, here: null })),
+]
+
+/* GitLab connected too, and its list not read. */
+const failing = (repositories: typeof CLONE_REPOSITORIES) => (
+  <RepositoryClone
+    hosts={CLONE_HOSTS.map((host) => (host.id === 'gitlab' ? { ...host, connected: true } : host))}
+    repositories={repositories}
+    failed={['gitlab']}
+    onRetry={fn()}
+    query=""
+    onQuery={fn()}
+    chosen="gh:meridian/web"
+    onChoose={fn()}
+    onConnect={fn()}
+    where="~/code"
+    onWhere={fn()}
+    onClone={fn()}
+    onCancel={fn()}
+  />
+)
+
+/** One host's repositories couldn't be read: said beside Cancel and Clone, with Try again. */
+export const CloningFailed: Story = {
+  args: { cloning: failing(LONG) },
+  play: async ({ canvasElement }) => {
+    const panel = within(within(canvasElement).getByRole('region', { name: 'Clone a repository' }))
+    await expect(panel.getByRole('alert')).toHaveTextContent('GitLab’s repositories couldn’t be read. Try again')
+  },
+}
+
+/** The same with a short list: the list keeps its height. */
+export const CloningFailedShort: Story = { args: { cloning: failing(CLONE_REPOSITORIES.slice(0, 2)) } }
+
+/** A short list, every one read. */
+export const CloningShort: Story = {
+  args: {
+    cloning: (
+      <RepositoryClone
+        hosts={CLONE_HOSTS}
+        repositories={CLONE_REPOSITORIES.slice(0, 2)}
+        query=""
+        onQuery={fn()}
+        chosen="gh:meridian/web"
+        onChoose={fn()}
+        onConnect={fn()}
+        where="~/code"
+        onWhere={fn()}
+        onClone={fn()}
+        onCancel={fn()}
+      />
+    ),
+  },
+}
+
 /** All of it, to try: Clone a repository opens the panel, a row chosen says where it lands, Clone folds it away and the clone settles onto the map, then joins. */
 function Live(args: Parameters<typeof ProjectRepositories>[0]) {
   const [open, setOpen] = useState(false)

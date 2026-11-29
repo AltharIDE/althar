@@ -78,6 +78,11 @@ export const ProjectWorker = Schema.Struct({
   readiness: Schema.optionalKey(WorkerReadiness),
   /** What the project's files need that it lacks, where they need anything it lacks. */
   needs: Schema.optionalKey(Schema.Array(ToolNeed)),
+  /**
+   * It runs tasks side by side, as many at once as the home starts there, and keeps a task's folder through the home's
+   * absence; `busy` is then only while it updates. An older release runs one task at a time.
+   */
+  sideBySide: Schema.optionalKey(Schema.Boolean),
 })
 export type ProjectWorker = typeof ProjectWorker.Type
 

@@ -163,58 +163,61 @@ describe('placing a task on a worker at every stage', () => {
     ),
   )
 
-  it.live('moves a plan counting down or held with change_part, a held one staying held, and holds one a worker can’t take', () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        let hermesBusy = false
-        const { client, call, coordinator, card, planned } = yield* connected({
-          list: () => [worker(HERMES, 'hermes-box', hermesBusy), worker(OTHER, 'runner-2')],
-          open: () => Effect.die('Nothing starts here'),
-        })
-        const counting = yield* planned('Counting down')
-        // Counting down: placed, and it still counts down.
-        assert.strictEqual(
-          yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: 'hermes-box', why: 'Asked.' }),
-          'counting-down runs on hermes-box when its countdown ends.',
-        )
-        const placed = yield* card('Counting down')
-        assert.strictEqual(placed?.plan?.runsOn, HERMES)
-        assert.strictEqual(placed?.phase, 'planned')
-        assert.isNotNull(placed?.plan?.startsAt)
-        // Held: placed by id, and still held; only where it runs changed.
-        yield* client.HoldPlan({ commandId: commandId(), planId: counting.planId })
-        assert.strictEqual(
-          yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: OTHER }),
-          'counting-down runs on runner-2 once it starts; it stays held until the person starts it.',
-        )
-        const held = yield* card('Counting down')
-        assert.strictEqual(held?.phase, 'held')
-        assert.strictEqual(held?.plan?.runsOn, OTHER)
-        assert.strictEqual(held?.plan?.id, counting.planId)
-        // Back to the home, held still.
-        assert.include(yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: 'home' }), 'the home')
-        assert.isUndefined((yield* card('Counting down'))?.plan?.runsOn)
-        assert.strictEqual((yield* card('Counting down'))?.phase, 'held')
-        // Held on a worker at work on another task: placed, held still, and the answer says why it can't start there.
-        hermesBusy = true
-        assert.strictEqual(
-          yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: 'hermes-box' }),
-          'counting-down runs on hermes-box once it starts; it stays held until the person starts it. It can’t start there as it stands: hermes-box is at work on another task.',
-        )
-        // Counting down onto that busy worker: held for the person rather than started elsewhere, with why.
-        const other = yield* planned('Goes busy')
-        assert.strictEqual(
-          yield* call(coordinator, 'change_part', { task: other.slug, part: 'workspace', runs_on: 'hermes-box' }),
-          'goes-busy is placed on hermes-box, which can’t take it now, so it is held for the person rather than starting: hermes-box is at work on another task.',
-        )
-        assert.strictEqual((yield* card('Goes busy'))?.phase, 'held')
-        // Proposed onto it: held at once, and said so.
-        const third = yield* planned('Busy from the start', { runs_on: 'hermes-box' })
-        assert.include(third.said, "It is placed on hermes-box, which can't take it as it stands: hermes-box is at work on another task.")
-        assert.include(third.said, 'So it is held for the person rather than starting')
-        assert.strictEqual((yield* card('Busy from the start'))?.phase, 'held')
-      }),
-    ),
+  it.live(
+    'moves a plan counting down or held with change_part, a held one staying held, and places one on a busy worker picked by name',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          let hermesBusy = false
+          const { client, call, coordinator, card, planned } = yield* connected({
+            list: () => [worker(HERMES, 'hermes-box', hermesBusy), worker(OTHER, 'runner-2')],
+            open: () => Effect.die('Nothing starts here'),
+          })
+          const counting = yield* planned('Counting down')
+          // Counting down: placed, and it still counts down.
+          assert.strictEqual(
+            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: 'hermes-box', why: 'Asked.' }),
+            'counting-down runs on hermes-box when its countdown ends.',
+          )
+          const placed = yield* card('Counting down')
+          assert.strictEqual(placed?.plan?.runsOn, HERMES)
+          assert.strictEqual(placed?.phase, 'planned')
+          assert.isNotNull(placed?.plan?.startsAt)
+          // Held: placed by id, and still held; only where it runs changed.
+          yield* client.HoldPlan({ commandId: commandId(), planId: counting.planId })
+          assert.strictEqual(
+            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: OTHER }),
+            'counting-down runs on runner-2 once it starts; it stays held until the person starts it.',
+          )
+          const held = yield* card('Counting down')
+          assert.strictEqual(held?.phase, 'held')
+          assert.strictEqual(held?.plan?.runsOn, OTHER)
+          assert.strictEqual(held?.plan?.id, counting.planId)
+          // Back to the home, held still.
+          assert.include(yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: 'home' }), 'the home')
+          assert.isUndefined((yield* card('Counting down'))?.plan?.runsOn)
+          assert.strictEqual((yield* card('Counting down'))?.phase, 'held')
+          // Held on a worker at work on another task, picked by name: placed, held still, and nothing keeps it from starting
+          // there: once started it waits in Up next for the worker, which runs one task at a time.
+          hermesBusy = true
+          assert.strictEqual(
+            yield* call(coordinator, 'change_part', { task: counting.slug, part: 'workspace', runs_on: 'hermes-box' }),
+            'counting-down runs on hermes-box once it starts; it stays held until the person starts it.',
+          )
+          // Counting down onto that busy worker, picked by name: it still counts down, and waits for the worker once due.
+          const other = yield* planned('Goes busy')
+          assert.strictEqual(
+            yield* call(coordinator, 'change_part', { task: other.slug, part: 'workspace', runs_on: 'hermes-box' }),
+            'goes-busy runs on hermes-box when its countdown ends.',
+          )
+          assert.strictEqual((yield* card('Goes busy'))?.phase, 'planned')
+          // Proposed onto it by name: placed there as any, not held.
+          const third = yield* planned('Busy from the start', { runs_on: 'hermes-box' })
+          assert.notInclude(third.said, "can't take it")
+          assert.strictEqual((yield* card('Busy from the start'))?.plan?.runsOn, HERMES)
+          assert.strictEqual((yield* card('Busy from the start'))?.phase, 'planned')
+        }),
+      ),
   )
 
   it.live('lets a lead place a planned task, keeps where a held plan runs as it is planned again, and says what a draft lacks', () =>

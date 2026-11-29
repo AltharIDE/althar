@@ -37,6 +37,9 @@ const known = 'c'.repeat(40)
 
 const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' | 'histories'>): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  sideBySide: false,
+  detachedRuns: [],
+  moreDetached: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -62,6 +65,11 @@ const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' 
       helperCheckouts: false,
       fileReads: false,
       workspaceIndex: false,
+      fileWrites: false,
+      manyCommands: false,
+      terminals: false,
+      folderFiles: false,
+      folderRuns: false,
     },
   ],
 })
@@ -169,6 +177,7 @@ const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>
   updateOf: () => undefined,
   retryUpdate: () => undefined,
   stopRun: () => false,
+  keepRuns: () => undefined,
   list: () => [
     {
       workerId: 'wrk_' + '1'.repeat(32),
@@ -182,6 +191,7 @@ const onePool = (history: WorkerHistory | undefined, sent: Array<WorkerCheckout>
   start: async (_id, _placement, options) => {
     if (options?.checkout !== undefined) sent.push(options.checkout)
     return {
+      runId: 'war_' + '7'.repeat(32),
       workspacePath: '/worker/task',
       toolPort: 4517,
       output: new PassThrough(),

@@ -4530,6 +4530,16 @@
               "type": "null"
             }
           ]
+        },
+        "workerId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -5639,6 +5649,54 @@
         },
         "url": {
           "type": "string"
+        },
+        "whenGreen": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "head": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "press": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "reason": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "state": {
+                  "enum": ["waiting", "sent_back"],
+                  "type": "string"
+                }
+              },
+              "required": ["state"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -11315,6 +11373,16 @@
               "type": "null"
             }
           ]
+        },
+        "workerId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -15902,6 +15970,9 @@
         "readiness": {
           "$ref": "#/$defs/WorkerReadiness"
         },
+        "sideBySide": {
+          "type": "boolean"
+        },
         "signedIn": {
           "items": {
             "type": "string"
@@ -16311,6 +16382,16 @@
           "anyOf": [
             {
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "worker": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"
@@ -21128,6 +21209,16 @@
             },
             {
               "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workerId": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"
@@ -28935,6 +29026,36 @@
         "type": "null"
       }
     },
+    "LeaveMergeLine": {
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "press": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "taskId", "url", "press"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "LeaveOutCommits": {
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
@@ -29789,6 +29910,39 @@
         },
         "required": ["note"],
         "type": "object"
+      }
+    },
+    "MergeWhenGreen": {
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "head": {
+            "type": "string"
+          },
+          "press": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "taskId", "url", "head", "press"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
       }
     },
     "MoveInLine": {

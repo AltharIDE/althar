@@ -2,6 +2,7 @@ import { readGoal } from './threadGoals'
 import { standInOf } from './standIn'
 import { Limits } from './Limits'
 import { errandRecords } from './Errands'
+import { whenGreenOf } from './whenGreen'
 import { errandCardLines } from './errandWords'
 import { externalWaitOf } from './externalWaits'
 import { placingOf } from './taskPlaces'
@@ -69,7 +70,9 @@ import {
   plainTitle,
   shipsToOpen,
   toolPhrase,
+  type Queued,
   type WorkPlaces,
+  workerName,
 } from '@althar/contracts'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
@@ -1026,13 +1029,16 @@ interface Shown {
   readonly json: string
 }
 
+/** The places as cards read them, with the home's worker each holder runs on, by its place in `holders`; none for here. */
+type PlacesRead = WorkPlaces & { readonly away: ReadonlyArray<string | undefined> }
+
 /**
  * Where the read under way stands in the change feed, as it first asked: the cards it gives out are as of then, at least.
  * And what its kept cards' looks said (standsOn.ts), each looked at once however many cards stood on it.
  */
 const ReadAt = Context.Reference<{
   at?: number
-  places?: Deferred.Deferred<WorkPlaces, SqlError.SqlError>
+  places?: Deferred.Deferred<PlacesRead, SqlError.SqlError>
   readonly looked: Map<string, Promise<string>>
 } | null>('@althar/runtime/Queries/ReadAt', {
   defaultValue: () => null,
@@ -2095,8 +2101,10 @@ export class Queries extends Context.Service<
                     (SELECT coalesce(o.name, o.branch) FROM workspaces o WHERE o.id = w.waits_for) AS waits_for,
                     (SELECT json_extract(l.snapshot, '$.words.short') || ' ' || json_extract(l.snapshot, '$.words.prefix') ||
                         json_extract(l.snapshot, '$.number')
-                      FROM external_links l
-                      WHERE l.task_id = w.task_id AND l.kind = 'change' AND json_extract(l.snapshot, '$.source') = w.toward
+                      FROM workspaces o JOIN repository_changes oc ON oc.workspace_id = o.id
+                      JOIN external_links l ON l.url = oc.pull_request_url AND l.kind = 'change' AND l.task_id = w.task_id
+                      -- Its change below in the same repository, as Merge finds it: a branch of that name elsewhere isn't.
+                      WHERE o.task_id = w.task_id AND o.binding_id = w.binding_id AND o.branch = w.toward AND o.id <> w.id
                         AND json_extract(l.snapshot, '$.state') = 'open'
                       ORDER BY l.created_at DESC LIMIT 1) AS below
                   FROM repository_changes c JOIN repository_bindings b ON b.id = c.binding_id
@@ -2139,10 +2147,12 @@ export class Queries extends Context.Service<
                       LIMIT 1`
                         const held = pushing?.get(change.url)
                         const pictures = screenshots.get(change.url)
+                        const green = yield* whenGreenOf(change.url)
                         const shown = {
                           ...change,
                           ...(held === undefined ? {} : { pushing: held }),
                           ...(pictures === undefined ? {} : { screenshots: pictures }),
+                          ...(green === undefined ? {} : { whenGreen: green }),
                         }
                         if (here === undefined || !(yield* there(here.path))) return withPushed(shown)
                         return withPushed({ ...shown, ...(yield* againstPullRequest(here, change.head, here.headCommit, here.base)) })
@@ -2261,6 +2271,7 @@ export class Queries extends Context.Service<
         const titles = new Map(tasks.map((task) => [task.id, task.title]))
         return {
           ...now,
+          away: now.holders.map((holder) => holder.workerId),
           holders: yield* Effect.forEach(now.holders, (holder) =>
             Effect.gen(function* () {
               const live = holder.threadId !== null ? yield* sessions.running(holder.threadId) : Option.none()
@@ -2285,17 +2296,36 @@ export class Queries extends Context.Service<
         const read = yield* ReadAt
         if (read === null) return yield* readWorkPlaces
         if (read.places !== undefined) return yield* Deferred.await(read.places)
-        const places = Deferred.makeUnsafe<WorkPlaces, SqlError.SqlError>()
+        const places = Deferred.makeUnsafe<PlacesRead, SqlError.SqlError>()
         read.places = places
         return yield* readWorkPlaces.pipe(Effect.onExit((exit) => Deferred.done(places, exit)))
       })
 
-      /** A task never waits behind itself: its own places aren't among those it waits for. Held back for now, it says why. */
+      /** A worker as the window names it: as the person added it, else by its system and the end of its id. */
+      const workerNamed = (workerId: string) => {
+        const worker = config.workers?.enrolled?.()?.find((one) => one.workerId === workerId)
+        return workerName({
+          workerId,
+          ...(worker?.name === undefined ? {} : { name: worker.name }),
+          ...(worker?.capacity === undefined ? {} : { capacity: worker.capacity }),
+        })
+      }
+
+      /**
+       * A task never waits behind itself: its own places aren't among those it waits for. Held back for now, it says why.
+       * Waiting for the home's worker its plan placed it on, what holds it is that worker's task, by the worker's name; else
+       * the agents at work here, those on workers left out.
+       */
       const queuedNow = (taskId: string) =>
         Effect.gen(function* () {
-          const [now, held] = [yield* workPlaces, (yield* (yield* Busy).held).get(taskId)]
-          const holders = now.holders.filter((holder) => holder.taskId !== taskId)
-          return { ...now, busy: holders.length, holders, ...(held === undefined ? {} : { held }) }
+          const busy = yield* Busy
+          const { away, ...now } = yield* workPlaces
+          const held = (yield* busy.held).get(taskId)
+          const worker = (yield* busy.waitsForWorker).get(taskId)
+          const holders = now.holders.filter((holder, i) => holder.taskId !== taskId && away[i] === worker)
+          if (worker !== undefined)
+            return { ...now, busy: holders.length, atOnce: 1, holders, worker: workerNamed(worker) } satisfies Queued
+          return { ...now, busy: holders.length, holders, ...(held === undefined ? {} : { held }) } satisfies Queued
         })
 
       /** A project's line, read once in a read: the cards that read it at once share it. */
@@ -2957,6 +2987,10 @@ export class Queries extends Context.Service<
             ...(task.parentId === null || task.parentSlug === null || task.parentTitle === null || task.parentThread === null
               ? {}
               : { startedBy: { taskId: task.parentId, slug: task.parentSlug, title: task.parentTitle, threadId: task.parentThread } }),
+            // The worker it runs on now, as its plan places it once started: the board names it on the card.
+            ...((one) => (task.planState === 'accepted' && typeof one === 'string' && one !== '' ? { workerId: one } : {}))(
+              field(parameters, 'workerId'),
+            ),
             // What a plain task handed back, small on its card while it waits for the person.
             handed: kind === 'plain' ? yield* handedFor(task.threadId, latest?.content ?? null, task.runAt) : null,
             reviewing,

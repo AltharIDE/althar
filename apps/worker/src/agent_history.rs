@@ -91,7 +91,7 @@ fn path_text(path: &Path) -> io::Result<&str> {
         .ok_or_else(|| invalid("The worker's workspace folder must be UTF-8"))
 }
 
-fn object_id(value: &str) -> bool {
+pub(crate) fn object_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
         && value
             .bytes()
@@ -119,7 +119,12 @@ pub(crate) struct History {
 /// A send the copy took in, under a ref of its own until the checkout is made from it.
 pub(crate) struct Taken {
     reference: String,
+    /// What the home had staged, where its send carried that (`INDEX_REF`).
+    index: Option<String>,
 }
+
+/// Where a send carries what its home had staged, as a commit whose tree that is.
+const INDEX_REF: &str = "refs/althar/worker-index";
 
 impl History {
     /// The project's copy, made the first time: made aside and moved into place, so two sends at once both find one.
@@ -157,8 +162,19 @@ impl History {
     }
 
     /// Takes in a bundle the home sent: the history the copy lacked and the task's changes.
+    #[cfg(test)]
     pub(crate) async fn take(&self, bundle: &Path) -> io::Result<Taken> {
+        self.take_with(bundle, false).await
+    }
+
+    /// Takes a send in, and what it carries of its home's staged files where `staged` says it carries that.
+    pub(crate) async fn take_with(&self, bundle: &Path, staged: bool) -> io::Result<Taken> {
         let reference = format!("{INCOMING}{}", unique());
+        let index = staged.then(|| format!("{reference}-index"));
+        let mut refspecs = vec![format!("+{SNAPSHOT_REF}:{reference}")];
+        if let Some(index) = &index {
+            refspecs.push(format!("+{INDEX_REF}:{index}"));
+        }
         let fetched = git_command(&self.path)
             .args([
                 "fetch",
@@ -167,8 +183,8 @@ impl History {
                 "--no-write-fetch-head",
                 "--no-recurse-submodules",
                 path_text(bundle)?,
-                &format!("+{SNAPSHOT_REF}:{reference}"),
             ])
+            .args(&refspecs)
             .status()
             .await?;
         if !fetched.success() {
@@ -176,7 +192,7 @@ impl History {
                 "The worker's copy of the project's history lacks what the home's send builds on. Start the task again: the home then sends what it lacks.",
             ));
         }
-        Ok(Taken { reference })
+        Ok(Taken { reference, index })
     }
 
     /// Fetches a send the copy took into a new, empty checkout, as `FETCH_HEAD`.
@@ -196,6 +212,43 @@ impl History {
         .map(drop)
     }
 
+    /// Makes a checkout's index what its home had staged, where the send carried that: its files stay as they are.
+    pub(crate) async fn stage_into(
+        &self,
+        checkout: &Path,
+        taken: &Taken,
+        expected: &str,
+    ) -> io::Result<()> {
+        let Some(index) = &taken.index else {
+            return Ok(());
+        };
+        let local = "refs/althar/staged";
+        run_git(
+            checkout,
+            &[
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                path_text(&self.path)?,
+                &format!("+{index}:{local}"),
+            ],
+        )
+        .await?;
+        let commit = run_git(checkout, &["rev-parse", "--verify", local]).await?;
+        if commit.trim() != expected {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "The staged files sent don't match what the home said it staged",
+            ));
+        }
+        run_git(checkout, &["read-tree", expected]).await?;
+        run_git(checkout, &["update-ref", "-d", local])
+            .await
+            .map(drop)
+    }
+
     /// Done with a send: where its checkout was made, the commit it started from and the basis of the files it carried
     /// are kept as known, for the next send to leave out. The oldest known go, past as many as it keeps.
     pub(crate) async fn settle(&self, taken: Taken, made_from: Option<&str>) {
@@ -207,8 +260,10 @@ impl History {
                 }
             }
         }
-        if let Err(error) = run_git(&self.path, &["update-ref", "-d", &taken.reference]).await {
-            eprintln!("Could not let a received send go: {error}");
+        for reference in std::iter::once(&taken.reference).chain(taken.index.as_ref()) {
+            if let Err(error) = run_git(&self.path, &["update-ref", "-d", reference]).await {
+                eprintln!("Could not let a received send go: {error}");
+            }
         }
         for (reference, _) in self.known_refs().await.into_iter().skip(KEPT) {
             let _ = run_git(&self.path, &["update-ref", "-d", &reference]).await;

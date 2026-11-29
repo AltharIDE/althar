@@ -3,6 +3,7 @@ import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { taskWorker } from '../workerExecution'
+import { homeCopyFile } from '../homeCopyFile'
 import { WorkerSnapshots } from '../WorkerSnapshots'
 import { workerPreviewSockets } from '../workerPreviewSockets'
 import { RuntimeConfig } from '../Config'
@@ -103,9 +104,19 @@ export const workersHandlers = ({ identity, api, connectionAdmin }: ApiKit) =>
             const read = config.workers?.readFile
             if (site === undefined || workerId === null || read === undefined)
               return yield* new ApiError({ reason: 'NotFound', message: 'This worker file is unavailable.' })
-            const file = yield* read({ workerId, projectId, worktree: site.path, path: relativePath }).pipe(
-              Effect.mapError((error) => new ApiError({ reason: 'NotFound', message: error.message })),
-            )
+            // Nothing of the task open on its worker: the home's copy is all of its work, read as the worker would read its own.
+            const open = config.workers?.holds?.({ workerId, projectId, worktree: site.path }) ?? true
+            const file = open
+              ? yield* read({ workerId, projectId, worktree: site.path, path: relativePath }).pipe(
+                  Effect.mapError((error) => new ApiError({ reason: 'NotFound', message: error.message })),
+                )
+              : yield* Effect.promise(() => homeCopyFile(site.path, relativePath)).pipe(
+                  Effect.flatMap((found) =>
+                    found === null
+                      ? Effect.fail(new ApiError({ reason: 'NotFound', message: `The task has no file at ${relativePath}.` }))
+                      : Effect.succeed(found),
+                  ),
+                )
             return { sha256: file.sha256, size: file.bytes.byteLength, bodyBase64: Buffer.from(file.bytes).toString('base64') }
           }),
         ),

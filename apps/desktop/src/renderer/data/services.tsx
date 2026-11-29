@@ -7,7 +7,7 @@ import { createContext, type ReactNode, useContext, useEffect, useEffectEvent } 
 import type { CanvasDownload, CanvasDownloaded, WatchEvent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
-import type { AppPreferences, PreferenceKey } from '../../main/appPreferences'
+import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../../main/appPreferences'
 import type { Viewport } from '../../main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageState, Pointed } from '../../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../../main/canvases/boards'
@@ -187,6 +187,16 @@ export interface StorageHost {
   readonly show: (place: StoragePlace) => Promise<void>
 }
 
+/** Where new tasks' folders go (main's taskFolders.ts): as it is now, another folder from the system's picker, the default again, and shown. */
+export interface TaskFoldersHost {
+  readonly read: () => Promise<TaskFolders>
+  /** The state once a folder is chosen, why it was refused, or null where the person cancelled the picker. */
+  readonly choose: () => Promise<TaskFolders | TaskFoldersRefusal | null>
+  readonly useDefault: () => Promise<TaskFolders>
+  /** Opens it in the system's file manager; fails with what the system said. */
+  readonly show: () => Promise<void>
+}
+
 /** The welcome's own milestones passed to main. */
 export type WelcomeMilestone =
   | [action: 'step', step: import('@althar/ui/screens').WelcomeStep]
@@ -275,6 +285,8 @@ export interface Host {
   readonly showBackup: () => Promise<void>
   /** Where Althar keeps its data and where each is and a way to open it (About › Storage); the sizes are the runtime's (`getStorageSize`). */
   readonly storage: StorageHost
+  /** Where new tasks' folders go, on this computer; left out where a window can't choose it, as a test's. */
+  readonly taskFolders?: TaskFoldersHost
   /** Starts the runtime again on a profile that was open elsewhere, once the person has closed that; the window reloads. */
   readonly tryAgain: () => Promise<void>
   /**

@@ -138,7 +138,13 @@ impl WorkspaceTransfer {
         // The project's copy of the history takes the send in, whole or only what it lacked, and the checkout is
         // fetched from the copy.
         let history = History::open(&self.project, sha256).await?;
-        let taken = history.take(&self.staging.join("source.bundle")).await?;
+        let staged = !source.index.is_empty();
+        if staged && !crate::agent_history::object_id(&source.index) {
+            return Err(invalid("The home sent an invalid staged commit"));
+        }
+        let taken = history
+            .take_with(&self.staging.join("source.bundle"), staged)
+            .await?;
         let installed = self.check_out(&checkout, &history, &taken, source).await;
         history
             .settle(taken, installed.is_ok().then_some(source.head.as_str()))
@@ -179,6 +185,8 @@ impl WorkspaceTransfer {
         }
         run_git(checkout, &["checkout", "--quiet", "--detach", "FETCH_HEAD"]).await?;
         run_git(checkout, &["reset", "--quiet", "--mixed", &source.head]).await?;
+        // What the home had staged is staged here too.
+        history.stage_into(checkout, taken, &source.index).await?;
         install_git_guard(checkout).await?;
         renameat_with(
             CWD,
@@ -348,6 +356,20 @@ pub(crate) async fn workspace_patch(
         return Err(invalid(
             "Could not record the files in the worker's workspace checkpoint",
         ));
+    }
+    // A task's canvases, which its own .gitignore keeps out of the lead's commits as it does on the home, go home all the
+    // same: the home publishes them from there.
+    let canvases = directory.join(".althar").join("canvases");
+    if fs::symlink_metadata(&canvases).is_ok_and(|found| found.is_dir())
+        && fs::symlink_metadata(directory.join(".althar")).is_ok_and(|found| found.is_dir())
+    {
+        let mut git = checkpoint_git();
+        git.args(["add", "-A", "-f", "--", ".althar/canvases"]);
+        if !git.status().await?.success() {
+            return Err(invalid(
+                "Could not record the task's canvases in the worker's workspace checkpoint",
+            ));
+        }
     }
     let tree = checkpoint_git().args(["write-tree"]).output().await?;
     if !tree.status.success() || tree.stdout.len() > 66 {
@@ -538,6 +560,7 @@ mod tests {
             size: bytes.len() as u32,
             head: head.clone(),
             sha256: ring::digest::digest(&SHA256, &bytes).as_ref().to_vec(),
+            index: String::new(),
         };
         let primary = format!("ws_{}", "1".repeat(32));
         let second = format!("ws_{}", "2".repeat(32));

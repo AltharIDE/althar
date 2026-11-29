@@ -1,8 +1,10 @@
 import type { ApiHandlers, Attachment } from '@althar/contracts'
 import { Effect } from 'effect'
+import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../Changes'
 import { ChangeRefused } from '../errors'
+import { MergeLine } from '../MergeLine'
 import { PullRequestScreenshots } from '../PullRequestScreenshots'
 import { Runs } from '../Runs'
 import { Tasks } from '../Tasks'
@@ -17,6 +19,8 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
     const runs = yield* Runs
     const tasks = yield* Tasks
     const pullRequests = yield* Changes
+    const mergeLine = yield* MergeLine
+    const sql = yield* SqlClient.SqlClient
     const screenshots = yield* PullRequestScreenshots
     return {
       SetTaskResolveConflicts: ({ commandId, taskId, resolveConflicts }) =>
@@ -64,6 +68,26 @@ export const changesHandlers = ({ actorId, api, envelope }: ApiKit) =>
         ),
       ClosePullRequest: ({ taskId, url, deleteBranch }) =>
         api(Effect.map(pullRequests.close(taskId, url, { deleteBranch }), ({ branch }) => ({ branch }))),
+      MergeWhenGreen: ({ taskId, url, head, press }) =>
+        api(
+          Effect.gen(function* () {
+            const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
+            if (task === undefined) return yield* new ChangeRefused({ message: 'That task is gone.' })
+            yield* mergeLine
+              .press({ projectId: task.projectId, taskId, url, head, pressId: press })
+              .pipe(Effect.mapError((refusal) => new ChangeRefused({ message: refusal.message })))
+          }),
+        ),
+      LeaveMergeLine: ({ taskId, url, press }) =>
+        api(
+          Effect.gen(function* () {
+            const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
+            if (task === undefined) return
+            yield* mergeLine
+              .unpress({ projectId: task.projectId, taskId, url, pressId: press })
+              .pipe(Effect.mapError((refusal) => new ChangeRefused({ message: refusal.message })))
+          }),
+        ),
       MergeHere: ({ taskId, heads }) => api(Effect.asVoid(pullRequests.mergeHere(taskId, heads))),
       Push: ({ taskId, head, url }) => api(Effect.asVoid(pullRequests.push(taskId, head, url))),
       ReplacePullRequest: ({ taskId, head, replaces, url }) => api(Effect.asVoid(pullRequests.replace(taskId, head, replaces, url))),

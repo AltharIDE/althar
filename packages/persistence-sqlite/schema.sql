@@ -579,7 +579,7 @@ CREATE TABLE errand_steps (
 
 CREATE INDEX errand_steps_task ON errand_steps(task_id);
 
-CREATE TABLE errands (
+CREATE TABLE "errands" (
   id TEXT PRIMARY KEY NOT NULL,
   project_id TEXT NOT NULL REFERENCES projects(id),
   thread_id TEXT NOT NULL,
@@ -595,7 +595,6 @@ CREATE TABLE errands (
   reminded_at TEXT,
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   FOREIGN KEY (thread_id, project_id) REFERENCES threads(id, project_id),
-  FOREIGN KEY (message_id, project_id) REFERENCES user_inputs(id, project_id),
   FOREIGN KEY (resume_message_id, project_id) REFERENCES user_inputs(id, project_id),
   UNIQUE(id, project_id)
 ) STRICT;

@@ -1032,6 +1032,8 @@ export class Projects extends Context.Service<
               // A worktree for each repository it changes, side by side in the task's folder (ADR-006); Local, its checkout,
               // waiting to be taken (ADR-091).
               const workspaces: Array<{ id: string; worktree: string; branch: string }> = []
+              // One place for all of the task's repositories, read once: a change of place while this runs can't split them.
+              const root = config.worktreeRoot
               for (const binding of chosen) {
                 yield* sql`INSERT INTO task_repository_requirements ${sql.insert({
                   id: yield* newId(Ids.taskRequirement),
@@ -1042,7 +1044,7 @@ export class Projects extends Context.Service<
                   baseRef: binding.base,
                 })}`
                 const workspaceId = yield* newId(Ids.workspace)
-                const worktree = local ? binding.repository : join(config.worktreeRoot, first.projectSlug, slug, binding.slug)
+                const worktree = local ? binding.repository : join(root, first.projectSlug, slug, binding.slug)
                 yield* sql`INSERT INTO workspaces ${sql.insert({
                   id: workspaceId,
                   projectId: first.projectId,

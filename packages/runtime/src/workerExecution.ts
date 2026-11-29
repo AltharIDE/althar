@@ -1,12 +1,14 @@
 import type { ProjectWorker, WorkerGrant, WorkerReadiness, WorkerUpdate } from '@althar/contracts'
 import type { AgentRequestFailed, AgentStartFailed, Transport } from '@althar/provider-adapters'
 import type {
+  AgentKeptRuns,
   WorkerFile,
   WorkerLocalMcpCommand,
   WorkerManagedCommand,
   WorkerManagedProcess,
   WorkerSetup,
   WorkerSkillFile,
+  WorkerTerminalProcess,
 } from '@althar/worker-protocol/agent-runs'
 import { Effect, type Scope } from 'effect'
 import type { WorkerTaken } from './workerWait'
@@ -43,6 +45,8 @@ export interface WorkerExecution {
    * worker's copy of the history lacked (`thin`) or the history too. None where it sent no checkout.
    */
   readonly sent?: WorkerSent
+  /** It joined the task's folder open on the worker already, as beside a command run there: no setup ran for it. */
+  readonly joined?: boolean
 }
 
 export interface WorkerSent {
@@ -56,6 +60,48 @@ export interface AssignedCommand extends WorkerManagedCommand {
   readonly workerId: string
   readonly projectId: string
   readonly worktree: string
+  /**
+   * How the task's folder opens on the worker where nothing of the task holds it there now, as its lead's start would open
+   * it: a command runs whether or not its lead does.
+   */
+  readonly opening?: Effect.Effect<WorkerOpening, AgentStartFailed>
+}
+
+/** A terminal in a task's folder on its worker: its shell, in a folder of a repository's there, at the size given. */
+export interface AssignedTerminal extends Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree' | 'opening'> {
+  /** Within the repository's folder there: empty for its root. */
+  readonly directory: string
+  readonly cols: number
+  readonly rows: number
+  readonly output: (bytes: Uint8Array) => void
+  /** What runs in front of its shell, by name, each time it changes. */
+  readonly front: (name: string) => void
+}
+
+export interface WorkerTerminal {
+  readonly process: WorkerTerminalProcess
+  /** Where it opened on the worker. */
+  readonly path: string
+}
+
+/** What a task's folder on a worker opens with: the folder, its repositories and setup, and the agent it is opened for. */
+export interface WorkerOpening {
+  readonly workspaceId: string
+  /** The task's own folder, the first repository's where it has several. */
+  readonly worktree: string
+  readonly providerId: string
+  readonly toolPort: number
+  readonly setup?: WorkerSetup
+  readonly repositories?: ReadonlyArray<AssignedRepository>
+  /** Keeps what opening it found, as a lead's start keeps it: its setup's outcome. */
+  readonly record?: (opened: Pick<WorkerExecution, 'setup' | 'repositorySetup' | 'sent'>) => Effect.Effect<void>
+}
+
+/** What holds a task's folder on a worker now: its leads and helpers, and the commands and terminals run there, each counted. */
+export interface WorkerHeld {
+  readonly workspaceId: string
+  readonly agents: number
+  readonly commands: number
 }
 
 export interface AssignedRepository {
@@ -86,8 +132,10 @@ export interface CapturedWorkerCheckout {
 export interface EnrolledWorkerState {
   readonly workerId: string
   readonly connected: boolean
-  /** Running a task, or holding one's workspace after dropping out mid-run: a worker runs one at a time. */
+  /** Running a task, or holding one's workspace after dropping out mid-run. */
   readonly busy: boolean
+  /** It runs tasks side by side: busy with one, it takes another. An older release runs one at a time. */
+  readonly sideBySide?: boolean
   /** What it reported last, while that is current. */
   readonly capacity?: ProjectWorker['capacity']
   /** The agents it can run, by id, for any project. */
@@ -141,7 +189,51 @@ export interface WorkerExecutionPlatform {
   readonly admin?: WorkerAdmin
   /** Whether it adds workers itself now: it listens as its own authority, or doesn't listen yet. */
   readonly adds?: () => boolean
-  readonly startCommand?: (input: AssignedCommand) => Effect.Effect<WorkerManagedProcess, AgentStartFailed, Scope.Scope>
+  readonly startCommand?: (input: AssignedCommand) => Effect.Effect<WorkerManagedProcess, AgentStartFailed | WorkerTaken, Scope.Scope>
+  /** A terminal in a task's folder on its worker, the folder opened for it where nothing of the task holds it there now. */
+  readonly openTerminal?: (input: AssignedTerminal) => Effect.Effect<WorkerTerminal, AgentStartFailed | WorkerTaken, Scope.Scope>
+  /**
+   * What takes up the runs a worker kept going after its home's stream for them ended, as when the home restarts: the
+   * task folders it had open there, taken up again with what they hold, for its worker pool to be given as it opens.
+   */
+  readonly kept?: AgentKeptRuns
+  /** The home's own tools' port, which a task's folder taken up again after a restart reaches its tools by. */
+  readonly homeTools?: (port: number) => void
+  /**
+   * What holds the task folder a worker has open for this home now, where it has one: none where nothing of a task holds
+   * it there, when the home's copy is all of its work (`behind` says where its last changes didn't come home).
+   */
+  readonly held?: (workerId: string) => WorkerHeld | undefined
+  /** Whether the task folder of a worktree is open on its worker now: where it isn't, the home's copy is its work. */
+  readonly holds?: (input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'>) => boolean
+  /**
+   * Puts files beneath the task's folder's .althar folder on its worker, where it is open there (as a canvas's version, for
+   * its lead to change): nothing to do where it isn't, as the worker then has nothing of the task. Fails with words to show.
+   */
+  readonly putFiles?: (
+    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
+      readonly files: ReadonlyArray<{ readonly path: string; readonly bytes: Uint8Array }>
+      /** In the folder above a repository set's repositories, where its lead works, rather than the worktree's. */
+      readonly root?: boolean
+    },
+  ) => Effect.Effect<void, AgentRequestFailed>
+  /**
+   * Closes a task's folder on a worker as the task moves off it: what runs there stops, its last work comes home as best it
+   * can, and nothing opens it there again until `unbar`. How many commands it stopped.
+   */
+  readonly closeFolder?: (
+    input: Pick<AssignedCommand, 'workerId' | 'worktree'> & {
+      /** The person said to move from what its last checkpoint brought home: it closes even where its last work can't come. */
+      readonly fromLastCheckpoint?: boolean
+    },
+  ) => Effect.Effect<{ readonly stopped: number }, AgentRequestFailed>
+  /** A task settled: its folders there taken up after a restart, held for a lead to join, are let go now. */
+  readonly settleFolders?: (worktrees: ReadonlyArray<string>) => void
+  readonly unbar?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => void
+  /** A move placed a task's worktrees on a worker, or on the home (none): a start that read its place before then doesn't open it there. */
+  readonly placed?: (input: { readonly worktrees: ReadonlyArray<string>; readonly workerId: string | null }) => void
+  /** Where a worker's folder closed before its last changes came home: the home's copy is behind it. */
+  readonly behind?: (worktree: string) => string | undefined
   readonly readFile?: (
     input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & { readonly path: string },
   ) => Effect.Effect<WorkerFile, AgentRequestFailed>

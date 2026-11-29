@@ -400,6 +400,13 @@ contextBridge.exposeInMainWorld('althar', {
     places: (): Promise<Record<string, string>> => ipcRenderer.invoke('althar:storage-places'),
     show: (place: string): Promise<void> => ipcRenderer.invoke('althar:storage-show', place),
   },
+  // Where new tasks' folders go (DEV-145): read, another from the system's picker, back to the default, and shown in the file manager.
+  taskFolders: {
+    read: (): Promise<unknown> => ipcRenderer.invoke('althar:task-folders'),
+    choose: (): Promise<unknown> => ipcRenderer.invoke('althar:choose-task-folders'),
+    useDefault: (): Promise<unknown> => ipcRenderer.invoke('althar:default-task-folders'),
+    show: (): Promise<void> => ipcRenderer.invoke('althar:show-task-folders'),
+  },
   tryAgain: (): Promise<void> => ipcRenderer.invoke('althar:try-again'),
   // Report a problem (DEV-61): the page's dialog opens, about what it was asked from; main takes the screenshot as it opens, gathers the rest, and sends or saves it.
   reportProblem: (about: unknown): void => reportAsked(about),

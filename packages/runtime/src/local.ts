@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import type { CheckoutAnswer, CheckoutAsk, OtherTask, WorksIn } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
@@ -248,15 +248,33 @@ const record = (spot: Spot, set: Readonly<Record<string, unknown>>, type: string
   })
 
 /**
+ * A task's own folder, its repositories' worktrees side by side in it: where
+ * its first worktree here already is, so one made later sits beside it even
+ * where the person has since chosen another place for task folders; else
+ * under where task folders go now.
+ */
+const taskFolderOf = (spot: Spot) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const instance = yield* Instance
+    const config = yield* RuntimeConfig
+    const [made] = yield* sql<{ path: string }>`
+      SELECT path FROM workspaces
+      WHERE task_id = ${spot.taskId} AND device_id = ${instance.deviceId} AND id <> ${spot.id}
+        AND kind IS NULL AND made_by IS NULL AND state <> 'cleaned'
+      ORDER BY created_at, rowid LIMIT 1`
+    return made === undefined ? join(config.worktreeRoot, spot.projectSlug, spot.taskSlug) : dirname(made.path)
+  })
+
+/**
  * A planned Local workspace becomes a worktree of its own, made now from
  * where the task starts, as one made with the task would be. Set up before
  * its lead's first turn, as any worktree is (Setups.ready).
  */
 export const toWorktree = (spot: Spot) =>
   Effect.gen(function* () {
-    const config = yield* RuntimeConfig
     const { remote, base } = yield* startOf(spot)
-    const worktree = join(config.worktreeRoot, spot.projectSlug, spot.taskSlug, spot.bindingSlug)
+    const worktree = join(yield* taskFolderOf(spot), spot.bindingSlug)
     const made = yield* prepareWorktree(spot.repository, base, { worktree, branch: spot.branch }, remote, spot.branched === 0)
     if (spot.toward !== null) yield* towardHere(spot.repository, spot.toward, remote)
     yield* record(
@@ -547,10 +565,9 @@ export const settledHolding = Effect.gen(function* () {
 export const reopenedSpot = (spot: Spot) =>
   Effect.gen(function* () {
     if (spot.kind !== 'checkout' || spot.returnedAt === null) return
-    const config = yield* RuntimeConfig
-    let worktree = join(config.worktreeRoot, spot.projectSlug, spot.taskSlug, spot.bindingSlug)
-    for (let n = 2; existsSync(worktree); n += 1)
-      worktree = `${join(config.worktreeRoot, spot.projectSlug, spot.taskSlug, spot.bindingSlug)}-${n}`
+    const folder = yield* taskFolderOf(spot)
+    let worktree = join(folder, spot.bindingSlug)
+    for (let n = 2; existsSync(worktree); n += 1) worktree = `${join(folder, spot.bindingSlug)}-${n}`
     yield* git(spot.repository, 'worktree', 'prune')
     yield* git(spot.repository, 'worktree', 'add', worktree, spot.branch)
     yield* record(spot, { kind: null, path: worktree, returnsTo: null, returnedAt: null, setup: null }, 'workspace.restored', {
@@ -713,7 +730,6 @@ export const moveToWorktree = (taskId: string, change: string | null = null) =>
       Effect.gen(function* () {
         // Read again once the checkouts are held, as a move to Local is.
         const spots = yield* changeSpots(taskId, change)
-        const config = yield* RuntimeConfig
         const moving = spots.filter((spot) => spot.kind === 'checkout' && spot.state === 'ready' && spot.returnedAt === null)
         for (const spot of moving) {
           const now = yield* readCheckout(spot.repository)
@@ -734,7 +750,7 @@ export const moveToWorktree = (taskId: string, change: string | null = null) =>
             yield* holdMove(spot, 'worktree', why)
             return { kind: 'waits', why } as Moved
           }
-          const root = join(config.worktreeRoot, spot.projectSlug, spot.taskSlug, spot.bindingSlug)
+          const root = join(yield* taskFolderOf(spot), spot.bindingSlug)
           let worktree = spot.change === null ? root : `${root}-${spot.branch.replaceAll('/', '-')}`
           for (let n = 2; existsSync(worktree); n += 1) worktree = `${root}-${n}`
           yield* git(spot.repository, 'worktree', 'prune')

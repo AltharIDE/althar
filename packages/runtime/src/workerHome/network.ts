@@ -142,8 +142,10 @@ export interface WorkerListener {
    * hears so and takes itself off its computer; away, it hears so once it connects again.
    */
   readonly revoke: (workerId: string) => void
-  /** The run a worker's reservation still holds, through a dropped connection, until it says the run ended. */
-  readonly outstanding: (workerId: string) => { readonly workspaceId: string } | undefined
+  /** The runs a worker may still be at, through a dropped connection, until it says each ended. */
+  readonly outstanding: (workerId: string) => ReadonlyArray<{ readonly runId: string; readonly workspaceId: string }>
+  /** What the home keeps of each task folder a worker holds for it, to take it up again after a restart. */
+  readonly folders: Awaited<ReturnType<typeof openWorkerStore>>['folders']
   /** The home keeps its own authority: it enrolls workers itself (`managed`), rather than an operator's certificates. */
   readonly managed?: WorkerEnrollment
   readonly close: () => void
@@ -180,7 +182,8 @@ const startListener = async (
     try {
       const address = config.version === 1 ? config.address : '::'
       const ip = address.includes(':') ? `[${address}]` : address
-      const agentWorkers = makeAgentWorkerPool(store.agents, connectionChanged)
+      // Its kept runs are taken up by what the home gives once this listener is its own (`keepRuns`): none reconciled before.
+      const agentWorkers = makeAgentWorkerPool(store.agents, connectionChanged, { takesKeptRuns: true })
       const bound = await bindWorkerHandshake(`${ip}:${config.port}`, {
         homeId,
         ...tls,
@@ -229,6 +232,7 @@ const startListener = async (
           agentWorkers.remove(workerId)
         },
         outstanding: (workerId: string) => store.agents.outstanding(workerId),
+        folders: store.folders,
         ...(codes === undefined
           ? {}
           : {

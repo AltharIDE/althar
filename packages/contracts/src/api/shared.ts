@@ -544,6 +544,20 @@ export const ChangeSummary = Schema.Struct({
   needs: Schema.optional(Schema.Array(MergeNeed)),
   /** The host explicitly allows this viewer to merge without its queue; the action rechecks it. */
   canBypassQueue: Schema.optional(Schema.Boolean),
+  /**
+   * Merge when checks pass, for an open one: `waiting` while Althar's merge line has it, to merge at `head` once its checks
+   * pass (through its host's queue, train or auto-merge where it has one), however it was asked for, or while a press of it
+   * is on its way there; `sent_back` where the last press came back without merging, with why, until it is pressed again.
+   * `press` names the press it answers (`MergeWhenGreen`'s `press`), where a press asked for it. Absent where neither.
+   */
+  whenGreen: Schema.optional(
+    Schema.Struct({
+      state: Schema.Literals(['waiting', 'sent_back']),
+      head: Schema.optional(Schema.String),
+      reason: Schema.optional(Schema.String),
+      press: Schema.optional(Schema.String),
+    }),
+  ),
 })
 export type ChangeSummary = typeof ChangeSummary.Type
 
@@ -1261,6 +1275,11 @@ export const Queued = Schema.Struct({
    * fewer agents work (`atOnce` < `configured`). It starts as that frees up, or at once where the person starts it anyway.
    */
   held: Schema.optional(PlacesWhy),
+  /**
+   * Waits for the home's worker its accepted plan placed it on, by name: the worker runs one task at a time, and runs
+   * another now. Nothing of this computer's holds it, so `busy` and `holders` are that worker's.
+   */
+  worker: Schema.optional(Schema.String),
 })
 
 export type Queued = typeof Queued.Type
@@ -1522,6 +1541,11 @@ export const TaskCard = Schema.Struct({
   kind: TaskKind,
   /** The task whose lead started it (ADR-097: leads start tasks), which its card names; absent for one the person or the coordinator started. */
   startedBy: Schema.optional(Schema.Struct({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String })),
+  /**
+   * The worker it runs on now, by id, as its plan places it once started (ADR-103); absent on the home, before it starts,
+   * or from an older home. A move to the home drops it, whatever the worker still holds.
+   */
+  workerId: Schema.optional(Schema.String),
   /** A plain task's pictures and files, while it has some; null or absent otherwise. */
   handed: Schema.optional(Schema.NullOr(Handed)),
   /** The pull request a review task reads, and how its review stands; null or absent for any other task. */

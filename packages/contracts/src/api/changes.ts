@@ -109,6 +109,33 @@ export const ChangesApi = RpcGroup.make(
     Schema.Void,
   ),
   /**
+   * Merge when checks pass: puts the task's pull request at `url` in Althar's merge line at the head the person saw, to merge
+   * once its checks pass, through its host's merge queue, merge train or auto-merge where it has one. A failed check, a push
+   * or a conflict sends it back, saying why (`whenGreen`). Refused where it moved on since `head`.
+   */
+  command(
+    'MergeWhenGreen',
+    {
+      taskId: Schema.String,
+      url: Schema.String,
+      head: Schema.String,
+      /** The press's own id, which the pull request's `whenGreen.press` names once it answers it. */
+      press: Schema.String,
+    },
+    Schema.Void,
+  ),
+  /** Don't merge: takes the pull request at `url` out of the merge line, and out of its host's queue, train or auto-merge. */
+  command(
+    'LeaveMergeLine',
+    {
+      taskId: Schema.String,
+      url: Schema.String,
+      /** Its own id, which `whenGreen.press` names where the host didn't let go of it. */
+      press: Schema.String,
+    },
+    Schema.Void,
+  ),
+  /**
    * Merges a task without a pull request into each of its repositories'
    * default branches on this Mac, up to the commit the person saw in each:
    * all or none, and nothing pushed. Its task settles.
