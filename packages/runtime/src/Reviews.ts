@@ -256,6 +256,7 @@ export const reviewBriefOf = (taskId: string) =>
       ORDER BY created_at DESC, rowid DESC LIMIT 1`
     const [waiting] = yield* sql<{ id: string }>`
       SELECT id FROM review_drafts WHERE task_id = ${taskId} AND state IN ('pending', 'posting', 'failed', 'uncertain') LIMIT 1`
+    const [ever] = yield* sql<{ id: string }>`SELECT id FROM review_drafts WHERE task_id = ${taskId} LIMIT 1`
     const [posted] = yield* sql<{ reviewUrl: string; decidedAt: string }>`
       SELECT review_url, decided_at FROM review_drafts WHERE task_id = ${taskId} AND state = 'posted'
       ORDER BY decided_at DESC, rowid DESC LIMIT 1`
@@ -280,6 +281,7 @@ export const reviewBriefOf = (taskId: string) =>
       verdict: latest?.verdict ?? null,
       posted: posted === undefined ? null : { url: posted.reviewUrl, at: posted.decidedAt },
       waiting: waiting !== undefined,
+      drafted: ever !== undefined,
       ...(trusted?.trust == null ? {} : { trust: trusted.trust }),
     } satisfies ReviewBrief
   })

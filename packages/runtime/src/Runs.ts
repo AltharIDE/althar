@@ -27,6 +27,7 @@ import { LeftBehind } from './LeftBehind'
 import { Limits, noReportWords } from './Limits'
 import { Live, type LiveEvent } from './Live'
 import { type MoveConsent, type Moved, dropMove } from './local'
+import { lastDone } from './lastDone'
 import { carryOnLost } from './lostLead'
 import { type AfterMergeChoice, MergeReviews } from './MergeReviews'
 import { NO_REPORT } from './missedReports'
@@ -1599,6 +1600,7 @@ export class Runs extends Context.Service<
             from: yield* limits.named(agentId ?? next.agentId, model),
             to: yield* limits.named(next.agentId, next.model),
             ...(step === undefined ? {} : { step }),
+            did: detail,
           })
           const handing = yield* envelope('thread.send', { threadId: on.run.threadId, noReport: on.attemptId })
           const carried = yield* Effect.exit(
@@ -1919,7 +1921,13 @@ export class Runs extends Context.Service<
           // An aside answered in its turn: no report is asked of it, nor any reminder to give one.
           if (event.state === 'completed' && event.errorClass === undefined && (yield* asideAnswered(on, event.turnId))) return
           // Reminded already, it ended again without its report: the step goes to another model, or needs the person.
-          if (output.reminded === true) return yield* noReport(on, event.turnId, output, info, event.errorClass ?? null)
+          if (output.reminded === true) {
+            // What it last did, said on the card and in the task's thread: its own thread, a review's, is out of sight (DEV-311).
+            const did = yield* lastDone(event.threadId, { attemptId: on.attemptId, turnId: event.turnId }, event).pipe(
+              Effect.orElseSucceed(() => null),
+            )
+            return yield* noReport(on, event.turnId, output, info, did ?? event.failure ?? null)
+          }
           yield* change('node_attempts', on.attemptId, { output: JSON.stringify({ ...output, reminded: true }) })
           yield* sessions
             .send({

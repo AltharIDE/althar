@@ -90,6 +90,12 @@ describe('why a review needed the person', () => {
     ])
   })
 
+  it('says what a reviewer that ended without its report last did, where Althar could tell', () => {
+    const did =
+      "Althar refused its call althar: report_review: Althar can't tell what this does, and this role only reads. It last said: “Althar refused my call to report_review.”"
+    expect(review('no_report', did)).toBe(`Codex stopped without saying whether the step is done. ${did}`)
+  })
+
   it('says what it can where its agent didn’t say what it ran, or for how long', () => {
     expect(stuckWords.what(stuck({ why: 'looping' }), 'Codex')).toBe('Codex keeps getting the same result.')
     expect(stuckWords.what(stuck({ why: 'over_budget' }), 'Codex')).toBe('Codex has worked on this step for a long time.')

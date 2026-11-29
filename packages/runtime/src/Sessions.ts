@@ -66,6 +66,7 @@ import { holding, portFor, type PortsPart, portsSeenBelow } from './ports'
 import { Questions } from './Questions'
 import { outputText } from './reading'
 import { change, fact, timestamp } from './records'
+import { reviewBaseOf, targetRefOf } from './diffs'
 import { MERGE_REVIEW, mergeCopyOf, reviewCopyOf } from './reviewCopy'
 import { type InputFile, keptId, requestFilesForTurn } from './sentFiles'
 import type { InputImage } from './sentImages'
@@ -956,7 +957,14 @@ export class Sessions extends Context.Service<
             return yield* new NotFound({ kind: 'task thread with a ready worktree', id: threadId })
           // A reviewer reads a throwaway copy of each of the lead's worktrees, not the worktrees themselves.
           if (kind?.kind === 'step') {
-            const copies = repositories.map((repository) => ({ ...repository, worktree: reviewCopyOf(repository.worktree) }))
+            // Its change starts where the copy meets the branch the work goes into now, as its pull request's diff does (DEV-311).
+            const copies = yield* Effect.forEach(repositories, (repository) =>
+              Effect.gen(function* () {
+                const worktree = reviewCopyOf(repository.worktree)
+                const target = yield* targetRefOf(worktree, repository)
+                return { ...repository, worktree, baseCommit: yield* reviewBaseOf(worktree, target, repository.baseCommit) }
+              }),
+            )
             return {
               role: 'reviewer',
               threadId,

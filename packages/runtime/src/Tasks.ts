@@ -21,7 +21,7 @@ import { NotFound, TaskRefused } from './errors'
 import { bringBack as bringFoldersBack } from './bringBack'
 import { Instance } from './Instance'
 import { makeKeyedLock } from './keyedLock'
-import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn } from './kinds'
+import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn, undraftedIn } from './kinds'
 import { Launches } from './Launches'
 import { Plans } from './Plans'
 import { touchQuestion } from './Questions'
@@ -600,7 +600,7 @@ export class Tasks extends Context.Service<
       /**
        * Whether it can be settled as Done now: open, finished or its lead at work on it as the person told it, nothing waiting on
        * the person, and not a change that built something. A quick task, a review whose review was posted and that its lead
-       * answered since, or a change whose lead built nothing.
+       * answered since, a review whose lead finished with nothing drafted to post (DEV-315), or a change whose lead built nothing.
        */
       const doneable = (taskId: string) =>
         Effect.gen(function* () {
@@ -614,23 +614,36 @@ export class Tasks extends Context.Service<
             state: string
             run: string | null
             answered: number
+            undrafted: number
+            working: number
             empty: number
             open: number
           }>`
             SELECT k.project_id, k.state,
               (SELECT state FROM runs WHERE task_id = k.id ORDER BY created_at DESC, rowid DESC LIMIT 1) AS run,
               ${sql.unsafe(answeredIn('k'))} AS answered,
+              ${sql.unsafe(undraftedIn('k'))} AS undrafted,
+              -- Its lead at a turn, one waiting to go to it, or none had yet: a review with nothing drafted may yet draft.
+              (EXISTS (SELECT 1 FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+                WHERE t.task_id = k.id AND t.kind = 'task' AND d.state IN ('pending', 'delivered'))
+              OR NOT EXISTS (SELECT 1 FROM turn_deliveries d JOIN threads t ON t.id = d.thread_id
+                WHERE t.task_id = k.id AND t.kind = 'task')) AS working,
               ${sql.unsafe(empty)} AS empty,
               (SELECT count(*) FROM attention_requests a WHERE a.task_id = k.id AND a.state = 'open')
               + ${sql.unsafe(issueCardsWaiting('k'))}
               + (SELECT count(*) FROM task_plans p WHERE p.task_id = k.id AND p.state = 'proposed')
               + (CASE WHEN ${sql.unsafe(empty)} THEN 0 ELSE (SELECT count(*) FROM external_links l WHERE l.task_id = k.id AND l.kind = 'change') END)
               -- A change, or made one since, or a review with a draft to post: not one to settle as Done.
-              + (CASE WHEN ${sql.unsafe(empty)} OR ${sql.unsafe(quickIn('k'))} OR ${sql.unsafe(answeredIn('k'))} THEN 0 ELSE 1 END) AS open
+              + (CASE WHEN ${sql.unsafe(empty)} OR ${sql.unsafe(quickIn('k'))} OR ${sql.unsafe(answeredIn('k'))} OR ${sql.unsafe(undraftedIn('k'))}
+                THEN 0 ELSE 1 END) AS open
             FROM tasks k WHERE k.id = ${taskId}`
           // Its round under way is its lead's, told by the person: it ends where it settled. A review has no round.
           // A change that built nothing is settled once its lead is done, not while its round runs: it may yet build something.
-          const finished = task?.run === 'succeeded' || (task?.run === 'running' && task.empty === 0) || task?.answered === 1
+          const finished =
+            task?.run === 'succeeded' ||
+            (task?.run === 'running' && task.empty === 0) ||
+            task?.answered === 1 ||
+            (task?.undrafted === 1 && task.working === 0)
           return task !== undefined && task.state === 'open' && finished && task.open === 0 ? task : undefined
         })
 

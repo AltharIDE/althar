@@ -2984,6 +2984,11 @@ export const ReviewBrief = Schema.Struct({
    */
   waiting: Schema.optional(Schema.Boolean),
   /**
+   * Whether it ever had a draft saved, whatever became of it. Without one, as where its lead's draft couldn't be saved
+   * (DEV-315), a review whose lead finished has nothing ever to post: Done settles it.
+   */
+  drafted: Schema.optional(Schema.Boolean),
+  /**
    * How far its code is trusted, once the person said Run it (a task is a conversation plus parts): `safe`, it runs offline
    * with its install scripts off; `full`, as the team's code. Absent while its lead only reads.
    */
