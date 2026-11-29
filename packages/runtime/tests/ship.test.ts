@@ -818,6 +818,56 @@ describe('a Ship', () => {
     }).pipe(Effect.provide(runtimeWithHolds(github, review)))
   })
 
+  it.live('its lead asked for, once under way, takes a correction as the Ship under way does, and another ask is another Ship', () => {
+    const { working, bare, github } = onGitHub()
+    let reading = false
+    const review: Holds = {
+      has: (marker) => marker === '[review:slowly]',
+      open: () => {
+        reading = false
+      },
+      opened: () => !reading,
+    }
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const task = yield* opened(working, '[review:pass] [review:slowly]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      yield* say(task.threadId, 'Push it now. push pls [lead:push] [lead:slowly]')
+      yield* until(sessions.busy(task.threadId), (busy) => busy)
+      reading = true
+      assert.match(yield* callTool(yield* leadOf(task), 'ship_task', { far: 'ready' }), /^Althar ships this task once your turn ends: /)
+      yield* until(sessions.busy(task.threadId), (busy) => !busy)
+      // Its turn over, the kept Ship is under way: its run admitted, its review reading.
+      const ships = sql<{ far: string | null; state: string }>`
+        SELECT json_extract(parameters, '$.ships.route.far') AS far, state FROM runs WHERE task_id = ${task.taskId} AND plan_id IS NULL
+        ORDER BY created_at, rowid`
+      yield* until(ships, (rows) => rows.length === 1 && rows[0]?.state === 'running')
+      // The person says to leave it a draft: the Ship under way takes it, as their own change of its route does.
+      assert.match(yield* callTool(yield* leadOf(task), 'ship_task', { far: 'push' }), /’s Ship: it now goes as far as /)
+      // Asked again without a route, it is another Ship, kept for after this one: not refused.
+      assert.match(yield* callTool(yield* leadOf(task), 'ship_task', {}), /^Althar ships this task once your turn ends: /)
+      review.open('[review:slowly]')
+      yield* until(
+        Effect.sync(() => [git(bare, 'rev-parse', BRANCH), git(task.path, 'rev-parse', 'HEAD')] as const),
+        ([there, here]) => there === here && there !== pushed,
+      )
+      yield* until(ships, (rows) => rows.every((row) => row.state !== 'running'))
+      assert.strictEqual((yield* ships)[0]?.far, 'push')
+      // Nothing more waited for the second: it says so, and nothing failed.
+      yield* until(
+        sql<{ title: string }>`
+          SELECT json_extract(content, '$.title') AS title FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'notice'`,
+        (rows) => rows.some((row) => row.title === 'Nothing was waiting to ship.'),
+      )
+      assert.lengthOf(
+        yield* sql`SELECT id FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'notice'
+          AND json_extract(content, '$.severity') = 'warning'`,
+        0,
+      )
+    }).pipe(Effect.provide(runtimeWithHolds(github, review)))
+  })
+
   it.live('its lead asked for in its turn is let go by the person’s Stop after that turn, and never starts', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {
@@ -1173,6 +1223,26 @@ const wentUp = (bare: string, path: string, pushed: string) =>
   )
 
 describe('a merge of main into the task’s branch after its pull request opened', () => {
+  it.live('that only brings main in pushes nothing for a Ship let go once it has read what goes', () => {
+    const { working, bare, github } = onGitHub()
+    return Effect.gen(function* () {
+      const changes = yield* Changes
+      const task = yield* opened(working, '[review:pass]')
+      const pushed = git(bare, 'rev-parse', BRANCH)
+      mainMovesOn(bare, task.path)
+      // Merged here, outside a turn: nothing pushes it but a Ship.
+      git(task.path, '-c', 'user.name=Lead', '-c', 'user.email=lead@althar.test', 'merge', '-q', '--no-edit', 'origin/main')
+      assert.isTrue(yield* changes.onlyBaseWaits(task.taskId))
+      // Let go between its first look and its push (the person's Stop): asked again there, it pushes nothing.
+      const refused = yield* Effect.flip(changes.sendBaseOnly(task.taskId, Effect.succeed(false)))
+      assert.instanceOf(refused, ShipRefused)
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), pushed)
+      // Still wanted there, it goes up.
+      yield* changes.sendBaseOnly(task.taskId, Effect.succeed(true))
+      assert.strictEqual(git(bare, 'rev-parse', BRANCH), git(task.path, 'rev-parse', 'HEAD'))
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('with no conflict starts no review and no round: it goes up to the pull request, and the task stays where it was', () => {
     const { working, bare, github } = onGitHub()
     return Effect.gen(function* () {

@@ -818,8 +818,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
           !(yield* changes.keptOpen(taskId)) &&
           (yield* changes.onlyBaseWaits(taskId))
         ) {
-          if (options.wanted !== undefined && !(yield* options.wanted)) return yield* new ShipRefused({ taskId, why: 'working' })
-          yield* changes.sendBaseOnly(taskId)
+          yield* changes.sendBaseOnly(taskId, options.wanted)
           if (route !== undefined && route.far !== 'push')
             for (const one of yield* changes.ofTask(taskId)) {
               if (one.state !== 'open') continue

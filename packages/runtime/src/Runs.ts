@@ -5,7 +5,7 @@ import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, ShipRoute }
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId, taskLifecycle, transition } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
-import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Layer, Option, Queue, Schema, Stream } from 'effect'
+import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema, Stream } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { Busy, type Order } from './Busy'
 import { touchCard } from './cards'
@@ -3077,9 +3077,18 @@ export class Runs extends Context.Service<
 
       /**
        * The Ships kept for after their lead's turn, by task, then by change ('' for all of it): asked again meanwhile, it is
-       * the same Ship, going by the route asked last. Let go (`dropped`) by the person's Stop.
+       * the same Ship, going by the route asked last (`asked` counts the asks), until it is under way (`claimed`): its run
+       * admitted, or what only brings its base in pushing. Let go (`dropped`) by the person's Stop until then.
        */
-      const keptShips = new Map<string, Map<string, { route: ShipRoute | undefined; readonly dropped: Deferred.Deferred<void> }>>()
+      interface KeptShip {
+        route: ShipRoute | undefined
+        asked: number
+        claimed: boolean
+        /** Said once the run it claimed is admitted: from then it is the Ship under way, and an ask after it is another. */
+        admitted: Deferred.Deferred<void, unknown> | undefined
+        readonly dropped: Deferred.Deferred<void>
+      }
+      const keptShips = new Map<string, Map<string, KeptShip>>()
 
       /** Whether the person stopped the task: its latest run suspended, or its lead's latest turn interrupted, not failed. */
       const stoppedNow = (taskId: string) =>
@@ -3125,12 +3134,27 @@ export class Runs extends Context.Service<
           const ofTask = keptShips.get(input.taskId) ?? new Map()
           keptShips.set(input.taskId, ofTask)
           const already = ofTask.get(change)
-          // Asked again before it starts: the same Ship, as far and with the review the lead said last.
-          if (already !== undefined) {
+          // Asked again before it starts: the same Ship, as far and with the review the lead said last. Once under way, its
+          // route is the Ship's own, changed as one under way is.
+          const under =
+            already !== undefined && already.claimed && already.admitted !== undefined && Deferred.isDoneUnsafe(already.admitted)
+          if (already !== undefined && !under) {
+            if (already.claimed)
+              return yield* new ToolRefused({
+                message:
+                  'Its Ship is starting just now, as it was asked before. Ask again in a moment: ship_task with review or far then changes the route of the Ship under way.',
+              })
             already.route = input.route
+            already.asked += 1
             return
           }
-          const entry = { route: input.route, dropped: yield* Deferred.make<void>() }
+          const entry: KeptShip = {
+            route: input.route,
+            asked: 0,
+            claimed: false,
+            admitted: undefined,
+            dropped: yield* Deferred.make<void>(),
+          }
           ofTask.set(change, entry)
           const unlessDropped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
             Effect.raceFirst(effect, Effect.andThen(Deferred.await(entry.dropped), Effect.interrupt))
@@ -3139,15 +3163,28 @@ export class Runs extends Context.Service<
             const over = (yield* Clock.currentTimeMillis) + Duration.toMillis(KEPT_SHIP_WAIT)
             for (let every = KEPT_SHIP_FIRST; ; every = Duration.min(Duration.times(every, 2), KEPT_SHIP_MOST)) {
               if (yield* Deferred.isDone(entry.dropped)) return yield* Effect.interrupt
+              const { route, asked } = entry
+              const admitted = yield* Deferred.make<void, unknown>()
+              entry.admitted = admitted
+              // Claimed where its work is admitted, at once: not where it was let go, or asked again since this try read its
+              // route (it tries again, with the route asked last).
+              const wanted = Effect.sync(() => {
+                if (Deferred.isDoneUnsafe(entry.dropped) || entry.asked !== asked) return false
+                entry.claimed = true
+                return true
+              })
               const sent = yield* Effect.exit(
                 ship(input.taskId, input.envelope.actorId, {
                   onlyChange: input.change,
-                  ...(entry.route === undefined ? {} : { route: entry.route }),
-                  wanted: Effect.map(Deferred.isDone(entry.dropped), (done) => !done),
+                  ...(route === undefined ? {} : { route }),
+                  wanted,
+                  admitted,
                 }),
               )
               if (sent._tag === 'Success') return
               if (yield* Deferred.isDone(entry.dropped)) return yield* Effect.interrupt
+              // Refused before anything went up (a write that admitted it rolled back with the refusal): not under way.
+              entry.claimed = false
               const error = Cause.findErrorOption(sent.cause)
               const working = Option.isSome(error) && error.value instanceof ShipRefused && error.value.why === 'working'
               // Still at work after the turn: it waits for that too, rather than being dropped as the lead's turn ends. Not
@@ -3172,15 +3209,17 @@ export class Runs extends Context.Service<
           )
         })
 
-      /** The person's Stop lets go of the Ships its lead asked for: none is admitted after this (`ShipOptions.wanted`). */
+      /**
+       * The person's Stop lets go of the Ships its lead asked for that aren't under way: none is admitted after this
+       * (`ShipOptions.wanted`). One under way goes on as the person's own Ship does, its run stopping with the task.
+       */
       const dropKept = (taskId: string) =>
         Effect.gen(function* () {
           const ofTask = keptShips.get(taskId)
           if (ofTask === undefined) return false
-          keptShips.delete(taskId)
-          // Each ends as it is let go, leaving its place: counted first.
-          const dropping = [...ofTask.values()]
-          for (const entry of dropping) yield* Deferred.succeed(entry.dropped, undefined)
+          // Each ends as it is let go, leaving its place: counted first. In one step with the claims, so each is one or other.
+          const dropping = [...ofTask.values()].filter((entry) => !entry.claimed)
+          for (const entry of dropping) Deferred.doneUnsafe(entry.dropped, Exit.void)
           if (dropping.length === 0) return false
           const sql = yield* SqlClient.SqlClient
           const [thread] = yield* sql<{ id: string; projectId: ProjectId }>`

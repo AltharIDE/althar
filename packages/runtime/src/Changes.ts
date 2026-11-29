@@ -229,7 +229,11 @@ export class Changes extends Context.Service<
      * requests, with no review, past the hold, and says so in the task's
      * thread: the task stays where it was. What went where.
      */
-    sendBaseOnly(taskId: string): Effect.Effect<ReadonlyArray<{ readonly where: string; readonly count: number }>, unknown>
+    sendBaseOnly(
+      taskId: string,
+      /** Asked once it has read what goes, just before it pushes: a Ship let go meanwhile pushes nothing (`ShipOptions.wanted`). */
+      wanted?: Effect.Effect<boolean>,
+    ): Effect.Effect<ReadonlyArray<{ readonly where: string; readonly count: number }>, unknown>
     /** Lets go of the task's holds for Ship: what waited went up (`shipped`), or the person left it on the branch (`left`). */
     releaseHolds(
       taskId: string,
@@ -1754,7 +1758,7 @@ export class Changes extends Context.Service<
         aheadOfOpen: (taskId) => provide(shipToOpen(taskId, false)),
         onlyBaseWaits: (taskId) => provide(onlyBaseWaitsOf(taskId)),
         keptOpen: (taskId) => provide(keptOpenOf(taskId)),
-        sendBaseOnly: (taskId) => provide(locked(taskId)(sendBaseOnly(taskId))),
+        sendBaseOnly: (taskId, wanted) => provide(locked(taskId)(sendBaseOnly(taskId, wanted))),
         releaseHolds: (taskId, why, only, heads) => provide(locked(taskId)(releaseHolds(taskId, why, only, heads))),
         replace: (taskId, head, replaces, url) =>
           provide(locked(taskId)(Effect.andThen(taken(taskId, 'pushed'), replace(taskId, head, replaces, url)))),
