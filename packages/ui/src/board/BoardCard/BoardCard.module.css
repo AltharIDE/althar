@@ -55,6 +55,21 @@
   color: var(--t-3);
 }
 
+/* what a permission asks to run, in one line */
+.asks {
+  margin: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asks code {
+  font: 11.5px var(--mono);
+  color: var(--t-1);
+}
+
 .why {
   margin: 0;
   font-size: 12.5px;

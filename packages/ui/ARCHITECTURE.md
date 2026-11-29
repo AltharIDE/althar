@@ -15,7 +15,7 @@ This package holds Althar's interface components: the primitives (buttons, menus
 | `thread` | What appears in a conversation: turns, tool calls, steps, StepGraph (a task's steps as a graph: a lane for each agent, its steps as cards joined by lines, a marker where each round of work starts, on a canvas that pans and zooms), permissions (a card, a stack with Allow all, their answers in small for a call on the home, and what a rule allowed), questions, Stuck, documents, Evidence (what the task built, what a lead showed of its change working, and what it couldn't), Finished (the task's closing card, which holds them), and ReviewDraft (a review the lead drafted of someone else's pull request, posted only from the card). |
 | `composer` | What writes into a conversation: Composer, DictationTray, ModelPick, ContextRing, Listening, Running, and CommentChip and CommentCard (a comment made beside the conversation, waiting to go, and what it is on). |
 | `coordinator` | What the coordinator shows about tasks: Issue, IssueDraft (an issue it drafted on a tracker, filed only from the card), TaskLaunch, TaskCard, TaskMark; and about automations: AutomationCard (the plan card's frame and rows, with the automation's mark: proposed, changed with what it was struck through, or kept on its page), AutomationNote (the line it folds to once on, paused or deleted) and AutomationAsk (resume it, or run it now). |
-| `board` | The project's work in lanes: Board, BoardColumn, and a card or row for each lane: BoardCard (any task's card, with nothing to press) and its chips (PullChip, BranchChip, FileChips, Thumbs, CommandChip, Fact, Findings). |
+| `board` | The project's work in lanes: Board, BoardColumn, and a card or row for each lane: BoardCard (any task's card, with nothing to press) and its chips (PullChip, BranchChip, FileChips, Thumbs, Fact, Findings). |
 | `dock` | What opens beside the board: Dock and a peek for each kind of card. |
 | `home` | Work across every project, as the home shows it: NeedLine, ProjectList, WorkTicks, SinceRow, HomeRest, ProjectWord; and what needs you at the edge of the screen: Island, EdgeSheet. |
 | `outputs` | What a task made: ChangeSet (the change, in a column), WhatItMade (what it is, its pictures, what it checked, beside it), ChangeView, and NoOutputs (where its lead has looked, before it has made anything). |
@@ -162,7 +162,7 @@ A pattern that appears in two components becomes one part, so the two cannot dri
 | StepRow | A step's row, its track and its thread link | Step, Review |
 | StepTrack | A task's steps as a row of bars | TaskCard, WorkCard, BoardCard, TaskHeader |
 | GraphMark | A step's mark, by where it stands | GraphStrip, StepGraph |
-| Chips (PullChip, BranchChip, FileChips, Thumbs, CommandChip, Fact, Findings) | What a board card holds under its title: a card in the card, and one fact | BoardCard, AcceptCard |
+| Chips (PullChip, BranchChip, FileChips, Thumbs, Fact, Findings) | What a board card holds under its title: a card in the card, and one fact | BoardCard, AcceptCard |
 | Heading | A heading at the level the consumer gives | everything with a title |
 | Markdown | Markdown drawn as our own elements, never as HTML; its tables are the kit's Table | Document, DocPanel, FileArtifact |
 | ImageView | A picture at its src or its smaller copy, decoded lazily in a box that keeps its shape, saying when it couldn't be shown | Shots, Lightbox |
