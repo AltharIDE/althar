@@ -285,9 +285,9 @@ const PARTS: Part[] = [
           <li>
             <strong>Your phone, as your home knows it:</strong> remove it on the home. On a computer, use Pair a phone…; on a server, find
             its id with <code>althar-host devices --profile &lt;path&gt;</code>, then run{' '}
-            <code>althar-host revoke-device --profile &lt;path&gt; --device-id &lt;id&gt;</code>. It can no longer connect, and the phone
-            deletes its copy of what you read when it next tries. Its key, the saved home and your drafts stay until you press Forget. The
-            home keeps a record of the removed device, on your own machine.
+            <code>althar-host revoke-device --profile &lt;path&gt; --device-id &lt;id&gt;</code>. It can no longer connect. Once the phone
+            reaches the home and is refused, it tries to clear its copy of what you read; press Forget on the phone to remove what remains.
+            The home keeps a record of the removed device, on your own machine.
           </li>
           <li>
             <strong>Permissions:</strong> turn the camera or local network off in your phone’s settings at any time.
