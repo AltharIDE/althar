@@ -47,8 +47,9 @@ export const saveWorkerSnapshot = (connect: (window: BrowserWindow, signal: Abor
                 dialog.showMessageBox(window, {
                   type: 'question',
                   title: 'Copy the home’s files instead?',
-                  message: 'The worker can’t send its files now.',
-                  detail: 'The home keeps a copy from the lead’s last checkpoint, which may miss its newest changes.',
+                  // What the home said: the worker away with the task's folder open, or gone before its last changes came home.
+                  message: failed.value.message,
+                  detail: 'The home has the task’s files as its last checkpoint brought them home.',
                   buttons: ['Copy the home’s files', 'Cancel'],
                   defaultId: 1,
                   cancelId: 1,

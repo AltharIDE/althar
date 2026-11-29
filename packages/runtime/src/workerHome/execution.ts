@@ -24,13 +24,22 @@ import {
   type WorkerSkillFile,
   WORKER_UPDATE_UNSUPPORTED,
 } from '@althar/worker-protocol/agent-runs'
-import { Effect, Exit, Scope, Semaphore } from 'effect'
+import { Duration, Effect, Exit, Schedule, Scope, Semaphore } from 'effect'
 
 import type { GitFailed } from '../errors'
+import { homeCopyFile } from '../homeCopyFile'
 import { WorkerTaken } from '../workerWait'
 import { WorkerHomeError } from './errors'
 import type { WorkerEnrollment } from './network'
 import type { EnrolledWorker } from './store'
+
+/** What a helper may say on a worker that the home hasn't read yet, before it is stopped for saying too much. */
+const HELPER_BUFFER_BYTES = 128 * 1024
+/** A lead's, beside its run's idle agent: as much as a busy home may leave unread of a long turn's output for a while. */
+const LEAD_BUFFER_BYTES = 8 * 1024 * 1024
+
+/** How often a task's folder open on a worker brings its work home while it is open. */
+export const SYNC_EVERY = Duration.seconds(15)
 
 const unavailable = (error: unknown): string => {
   if (error instanceof Error) return error.message
@@ -68,6 +77,8 @@ export const workerExecution = (
   ledger?: () => WorkerLedger | undefined,
   /** Opens the home's worker port, now, where it isn't open: where given, the home adds workers itself. */
   open?: () => Effect.Effect<WorkerLedger, string>,
+  /** How often an open folder's work comes home while it is open, so the task's changes read as they are there. */
+  syncEvery: Duration.Duration = SYNC_EVERY,
 ): WorkerExecutionPlatform => {
   /**
    * A task's folder open on a worker: the run the home started there for it, and everything of the task that works in it.
@@ -393,6 +404,8 @@ export const workerExecution = (
           void Effect.runPromise(Scope.close(scope, Exit.void))
         }
         void hold.agent.exit.then(gone, gone)
+        // Its work comes home as it goes, as a local task's is on its disk: what it changed reads there within moments.
+        yield* Effect.forkIn(Effect.ignore(hold.checkpoint).pipe(Effect.repeat(Schedule.spaced(syncEvery)), Effect.delay(syncEvery)), scope)
         yield* use(hold, input.kind)
         return { hold, joined: false }
       }),
@@ -406,7 +419,10 @@ export const workerExecution = (
       readonly directory: string
       readonly copy?: string
       readonly skills?: ReadonlyArray<WorkerSkillFile>
-      /** At the root of the run's folder, as its lead is, rather than in its repository's. */
+      /**
+       * At the root of the run's folder, as its lead is, rather than in its repository's; and with room for what it says
+       * while the home is busy, as the run's own agent has, rather than a helper's.
+       */
       readonly root?: boolean
     },
   ) =>
@@ -415,7 +431,7 @@ export const workerExecution = (
       const failed = (reason: string) => new AgentStartFailed({ command: input.providerId, reason })
       const start = hold.agent.startHelper
       if (start === undefined) return yield* failed('Update this worker to start helper agents.')
-      const limit = 128 * 1024
+      const limit = input.root === true ? LEAD_BUFFER_BYTES : HELPER_BUFFER_BYTES
       const output = new PassThrough({ highWaterMark: limit })
       output.on('error', () => undefined)
       let process: WorkerManagedProcess | undefined
@@ -718,7 +734,13 @@ export const workerExecution = (
         const refused = (message: string) => new AgentRequestFailed({ method: 'workspace/file', failure: 'transient', message })
         if (found === undefined) return Effect.fail(refused('This task has nothing open on its worker now.'))
         const read = found.hold.agent.readFile
-        if (read === undefined) return Effect.fail(refused('Update this worker to retrieve its workspace files.'))
+        // A worker that doesn't send single files: its folder comes home, and the file is read there.
+        if (read === undefined)
+          return Effect.gen(function* () {
+            yield* found.hold.checkpoint
+            const file = yield* Effect.promise(() => homeCopyFile(input.worktree, input.path))
+            return file ?? (yield* Effect.fail(refused(`The task has no file at ${input.path}.`)))
+          })
         return Effect.tryPromise({ try: () => read(input.path, found.workspaceId), catch: (error) => refused(unavailable(error)) })
       }),
     captureCheckouts: (input) =>

@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
 import type { AgentWorkerPool, WorkerAgentProcess, WorkerManagedProcess } from '@althar/worker-protocol/agent-runs'
 import { assert, it } from '@effect/vitest'
-import { Effect, Exit, Scope } from 'effect'
+import { Duration, Effect, Exit, Scope } from 'effect'
 
 import { workerExecution } from '../src/workerHome/execution'
 import type { WorkerOpening } from '../src/workerExecution'
@@ -296,5 +296,23 @@ it.live('says the worker’s release is what keeps a command from running there 
       }),
     )
     assert.strictEqual(worker.asked.stopped, 1)
+  }),
+)
+
+it.live('brings an open folder’s work home as it goes, so the task’s changes read as they are on the worker', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = fakeWorker({ shares: true })
+    const service = workerExecution(() => worker.pool, undefined, undefined, Duration.millis(20))
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* service.startCommand!(command(worktree, opening(worktree)))
+        // Nothing asked for it: the folder's work comes home by itself while it is open.
+        yield* until(
+          Effect.sync(() => worker.asked.checkpoints),
+          (checkpoints) => checkpoints >= 2,
+        )
+      }),
+    )
   }),
 )
