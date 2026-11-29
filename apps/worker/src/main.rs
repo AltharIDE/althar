@@ -6,13 +6,14 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Se
             AgentConfig, SlotEnd, run_agent_unit, run_agent_unit_with_repository_setup,
             run_agent_unit_with_setup, watch_agent_slot,
         },
+        agent_slots::{AgentSlots, serve_streams},
         cleanup::sweep,
         diagnostic::{DiagnosticJournal, read_credentials, run_worker_once},
         grpc::WorkerEnrollment,
         project::{ProjectConfig, run_unit},
         relay::WorkerRelay,
     };
-    use std::{env, io, path::Path, process::ExitCode, time::Duration};
+    use std::{cell::Cell, env, io, path::Path, process::ExitCode, time::Duration};
 
     const USAGE: &str = "Usage: althar-worker serve <worker-folder>\n       althar-worker uninstall [<worker-folder>]\n       althar-worker <https-home:port> <home-id> <worker-id> <home-ca.pem> <worker-cert.pem> <worker-key.pem> <journal-dir> [--relay <wss-url> <relay-token-file> <relay-ca.pem>] [--project-config <private-file> | --agent-config <private-file>] [--watch]";
     let raw = env::args_os().skip(1).collect::<Vec<_>>();
@@ -25,6 +26,28 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Se
         && flag == "--agent-unit"
     {
         return Ok(run_agent_unit(Path::new(executable), args).await?);
+    }
+    if let [flag, cols, rows, shell] = raw.as_slice()
+        && flag == "--terminal-unit"
+    {
+        let side = |value: &std::ffi::OsString| {
+            value
+                .to_str()
+                .and_then(|value| value.parse::<u16>().ok())
+                .filter(|value| *value > 0)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Invalid terminal size"))
+        };
+        return Ok(althar_worker::agent_terminal::run_terminal_unit(
+            side(cols)?,
+            side(rows)?,
+            Path::new(shell),
+        )
+        .await?);
+    }
+    if let [flag, shell] = raw.as_slice()
+        && flag == "--terminal-shell"
+    {
+        return Ok(althar_worker::agent_terminal::become_terminal_shell(shell)?);
     }
     if let [flag, args @ ..] = raw.as_slice()
         && flag == "--agent-unit-with-repository-setup"
@@ -170,30 +193,55 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Se
         return Ok(ExitCode::SUCCESS);
     }
 
-    // One journal and one exchange at a time. Dropping an in-flight exchange
-    // closes its unit's grant pipe, so service shutdown also stops the command.
+    // One journal; a project command's exchanges one at a time, an agent's side by side. Dropping an in-flight
+    // exchange closes its unit's grant pipe, so service shutdown also stops the command.
     use tokio::signal::unix::{SignalKind, signal};
     let mut stop = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     let work = async {
+        if let Some(config) = &agents {
+            let slots = AgentSlots::default();
+            let failures = Cell::new(0u32);
+            let end = serve_streams(
+                &slots,
+                |delay, took| {
+                    let (enrollment, relay, journal, slots, failures) =
+                        (&enrollment, relay.as_ref(), &journal, &slots, &failures);
+                    async move {
+                        tokio::time::sleep(delay).await;
+                        let result = watch_agent_slot(
+                            address, enrollment, relay, config, journal, slots, &took,
+                        )
+                        .await;
+                        if took.get() {
+                            failures.set(0);
+                        }
+                        result
+                    }
+                },
+                |result| {
+                    let Err(error) = result else {
+                        failures.set(0);
+                        return Duration::ZERO;
+                    };
+                    if failures.get() == 0 {
+                        eprintln!("Worker connection failed: {error}. Retrying.");
+                    }
+                    let seconds = 2u64.pow(failures.get().min(5)).min(30);
+                    failures.set(failures.get().saturating_add(1));
+                    Duration::from_secs(seconds)
+                },
+            )
+            .await;
+            // Set up by hand, it is its operator's to take away: it only stops.
+            if end == SlotEnd::Removed {
+                eprintln!("The home removed this worker. It stops.");
+            }
+            return;
+        }
         let mut failures = 0u32;
         loop {
-            let result = match &agents {
-                Some(config) => {
-                    match watch_agent_slot(address, &enrollment, relay.as_ref(), config, &journal)
-                        .await
-                    {
-                        // Set up by hand, it is its operator's to take away: it only stops.
-                        Ok(SlotEnd::Removed) => {
-                            eprintln!("The home removed this worker. It stops.");
-                            return;
-                        }
-                        Ok(SlotEnd::Served) => Ok(None),
-                        Err(error) => Err(error),
-                    }
-                }
-                None => run().await,
-            };
+            let result = run().await;
             let delay = match result {
                 Ok(Some(result)) => {
                     failures = 0;
@@ -202,11 +250,7 @@ async fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error + Se
                 }
                 Ok(None) => {
                     failures = 0;
-                    if agents.is_some() {
-                        Duration::ZERO
-                    } else {
-                        Duration::from_secs(1)
-                    }
+                    Duration::from_secs(1)
                 }
                 Err(error) => {
                     let seconds = 2u64.pow(failures.min(5)).min(30);
@@ -245,12 +289,13 @@ async fn serve(
 ) -> Result<std::process::ExitCode, Box<dyn std::error::Error + Send + Sync>> {
     use althar_worker::{
         agent::{AgentConfig, SlotEnd, watch_agent_slot},
+        agent_slots::{AgentSlots, serve_streams},
         cleanup::sweep,
         diagnostic::{DiagnosticJournal, read_credentials},
         grpc::WorkerEnrollment,
         uninstall,
     };
-    use std::{fs, io, process::ExitCode, time::Duration};
+    use std::{cell::Cell, fs, io, process::ExitCode, time::Duration};
     use tokio::signal::unix::{SignalKind, signal};
 
     let bad = |what: &str| {
@@ -301,47 +346,77 @@ async fn serve(
     let mut interrupt = signal(SignalKind::interrupt())?;
     // The address that answered last time first: a restart doesn't wait on one that never answers.
     let reached = folder.join("reached");
-    let mut at = fs::read_to_string(&reached)
-        .ok()
-        .and_then(|last| addresses.iter().position(|address| *address == last.trim()))
-        .unwrap_or(0);
+    let at = Cell::new(
+        fs::read_to_string(&reached)
+            .ok()
+            .and_then(|last| addresses.iter().position(|address| *address == last.trim()))
+            .unwrap_or(0),
+    );
+    let kept = Cell::new(at.get());
+    let failures = Cell::new(0u32);
+    // Its streams side by side, each run on one of its own, one waiting beside them for the next.
+    let slots = AgentSlots::default();
     let work = async {
-        let mut failures = 0u32;
-        let mut kept = at;
         loop {
-            let address = &addresses[at % addresses.len()];
-            match watch_agent_slot(address, &enrollment, None, &config, &journal).await {
-                Ok(SlotEnd::Removed) => {
-                    // Its uninstall stops this service; until it does, nothing more to do. Where it couldn't start,
-                    // the home says so again at the next connection.
-                    match uninstall::begin(folder).await {
-                        Ok(()) => std::future::pending::<()>().await,
-                        Err(error) => {
-                            eprintln!(
-                                "The home removed this worker, but it couldn't uninstall itself: {error}"
-                            );
-                            tokio::time::sleep(Duration::from_secs(60)).await;
+            let end = serve_streams(
+                &slots,
+                |delay, took| {
+                    let (addresses, enrollment, config, journal, slots) =
+                        (&addresses, &enrollment, &config, &journal, &slots);
+                    let (at, kept, failures, reached) = (&at, &kept, &failures, &reached);
+                    async move {
+                        tokio::time::sleep(delay).await;
+                        let index = at.get() % addresses.len();
+                        let address = &addresses[index];
+                        let result = watch_agent_slot(
+                            address, enrollment, None, config, journal, slots, &took,
+                        )
+                        .await;
+                        // It answered: the address to try first next time.
+                        if took.get() || result.is_ok() {
+                            failures.set(0);
+                            if kept.get() != index {
+                                kept.set(index);
+                                let _ = fs::write(reached, address);
+                            }
                         }
+                        if let Err(error) = &result
+                            && !took.get()
+                            && failures.get() == 0
+                        {
+                            eprintln!(
+                                "Couldn't reach the home at {address}: {error}. Trying again."
+                            );
+                        }
+                        result
                     }
-                }
-                Ok(SlotEnd::Served) => {
-                    failures = 0;
-                    if kept != at % addresses.len() {
-                        kept = at % addresses.len();
-                        let _ = fs::write(&reached, address);
+                },
+                |result| {
+                    if result.is_ok() {
+                        return Duration::ZERO;
                     }
-                }
-                Err(error) => {
-                    if failures == 0 {
-                        eprintln!("Couldn't reach the home at {address}: {error}. Trying again.");
-                    }
-                    failures = failures.saturating_add(1);
-                    at = at.wrapping_add(1);
+                    failures.set(failures.get().saturating_add(1));
+                    at.set(at.get().wrapping_add(1));
                     // Each address once in a row; then wait, a little longer each round, up to 30 seconds.
-                    if at.is_multiple_of(addresses.len()) {
-                        let round = failures / addresses.len() as u32;
-                        tokio::time::sleep(Duration::from_secs(2u64.pow(round.min(5)).min(30)))
-                            .await;
+                    if at.get().is_multiple_of(addresses.len()) {
+                        let round = failures.get() / addresses.len() as u32;
+                        Duration::from_secs(2u64.pow(round.min(5)).min(30))
+                    } else {
+                        Duration::ZERO
+                    }
+                },
+            )
+            .await;
+            if end == SlotEnd::Removed {
+                // Its uninstall stops this service; until it does, nothing more to do. Where it couldn't start,
+                // the home says so again at the next connection.
+                match uninstall::begin(folder).await {
+                    Ok(()) => std::future::pending::<()>().await,
+                    Err(error) => {
+                        eprintln!(
+                            "The home removed this worker, but it couldn't uninstall itself: {error}"
+                        );
+                        tokio::time::sleep(Duration::from_secs(60)).await;
                     }
                 }
             }
