@@ -123,3 +123,45 @@ export const groundPartOf = (value: unknown): { readonly page: string; readonly 
   if (typeof value.selector !== 'string' || value.selector === '' || value.selector.length > 4_000) return null
   return { page: value.page, board: value.board, selector: value.selector }
 }
+
+/** What is done with a mouse event of a canvas of boards: kept from its pages or not, and what its ground is told. */
+export interface MiddlePan {
+  readonly take: boolean
+  /** How far the middle button has dragged, in the view's pixels; null as it is let go; none where nothing changed. */
+  readonly hold?: { readonly x: number; readonly y: number } | null
+}
+
+/**
+ * The middle button on a canvas of boards moves around, from wherever it is
+ * pressed. It is heard here, before any page in the view: a board, a page
+ * inside one, or one a board went to on the web never hears the press, so
+ * nothing there is clicked or opened and the browser starts no scrolling. Its
+ * moves go on to the view, which shows the hand over them. How far it has gone
+ * is told by where it is on the screen, which says the same whichever page of
+ * the view the pointer is over.
+ */
+export const middlePan = () => {
+  let from: { readonly x: number; readonly y: number } | null = null
+  return (mouse: Electron.MouseInputEvent, zoom: number): MiddlePan => {
+    const at = { x: mouse.globalX ?? mouse.x, y: mouse.globalY ?? mouse.y }
+    if (mouse.type === 'mouseDown' && mouse.button === 'middle') {
+      from = at
+      return { take: true, hold: { x: 0, y: 0 } }
+    }
+    if (from === null) return { take: false }
+    if (mouse.type === 'mouseMove') {
+      // Let go where it wasn't heard.
+      if (mouse.button !== 'middle') {
+        from = null
+        return { take: false, hold: null }
+      }
+      return { take: false, hold: { x: (at.x - from.x) / zoom, y: (at.y - from.y) / zoom } }
+    }
+    if (mouse.type === 'mouseUp' && mouse.button === 'middle') {
+      from = null
+      return { take: true, hold: null }
+    }
+    // Another button pressed while it drags presses nothing.
+    return { take: mouse.type === 'mouseDown' || mouse.type === 'mouseUp' }
+  }
+}

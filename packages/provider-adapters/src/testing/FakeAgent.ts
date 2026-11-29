@@ -1226,6 +1226,12 @@ const playRole = async (
           await told('canvas_publish', { name: 'gift-a-class', title: 'Gift a class', note: 'Three directions, and the receipt' })
           return said.join('\n\n')
         }
+        // Asked for tall ones (`[lead:canvas-tall]`), three boards taller than the panel shows, two pages and a picture.
+        if (text.includes('[lead:canvas-tall]')) {
+          draw('gift-screens', CANVAS_TALL)
+          await told('canvas_publish', { name: 'gift-screens', title: 'Gift screens', note: 'The three screens, full height' })
+          return said.join('\n\n')
+        }
         if (text.includes('[lead:canvas-open]')) {
           const answer = await told('canvas_open', { name: 'sign-in' })
           return `${answer} The repository also has a \`README.md\`.`
@@ -3009,6 +3015,29 @@ const CANVAS_BOARDS: Readonly<Record<string, string | Uint8Array>> = {
     '<div class="receipt"><h1>Sam gave you a class</h1><p>An evening on the wheel at kiln, two hours, clay and firing included.</p><dl><dt>From</dt><dd>Sam</dd><dt>Valid</dt><dd>A year</dd></dl><button class="go">Pick a date</button></div>',
     true,
   ),
+}
+
+const tall = (title: string) =>
+  board(
+    `<h1 data-part="title">${title}</h1><p><a href="https://example.com/terms" data-part="terms">How gifts work</a></p><input aria-label="Name" data-part="name">${AMOUNTS}${CLASSES}${CLASSES}${CLASSES}<button class="go" data-part="go">Send the gift</button>`,
+  )
+const CANVAS_TALL: Readonly<Record<string, string | Uint8Array>> = {
+  'canvas.json': JSON.stringify({
+    pages: [
+      {
+        name: 'Screens',
+        boards: [
+          { name: 'Choose', file: 'screens/choose.html', width: 1440, height: 1800 },
+          { name: 'Pay', file: 'screens/pay.html', width: 1440, height: 1800 },
+          { name: 'Sent', file: 'screens/sent.png', width: 1440, height: 1800 },
+        ],
+      },
+    ],
+  }),
+  'kiln.css': BOARD_CSS,
+  'screens/choose.html': tall('Choose the gift'),
+  'screens/pay.html': tall('Pay for it'),
+  'screens/sent.png': Buffer.from(SCREENSHOT_PNG, 'base64'),
 }
 
 const CANVAS_PAGE_CSS = `body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f2ec; color: #141417; font: 14px/1.45 Inter, -apple-system, system-ui, sans-serif }
