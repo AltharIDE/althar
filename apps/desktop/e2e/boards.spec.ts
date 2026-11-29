@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -319,14 +320,20 @@ const drags = async (electronApp: ElectronApplication, from: At, button: 'middle
   await input(electronApp, [
     ...(button === 'left' ? [{ type: 'keyDown', keyCode: 'Space' }] : []),
     { type: 'mouseMove', x, y },
-    { type: 'mouseDown', x, y, button, clickCount: 1 },
-    { type: 'mouseMove', x: x + by.x / 2, y: y + by.y / 2, button, modifiers: held },
-    { type: 'mouseMove', ...to, button, modifiers: held },
+    { type: 'mouseDown', x, y, globalX: x, globalY: y, button, clickCount: 1 },
+    ...[{ x: x + by.x / 2, y: y + by.y / 2 }, to].map((at) => ({
+      type: 'mouseMove',
+      ...at,
+      globalX: at.x,
+      globalY: at.y,
+      button,
+      modifiers: held,
+    })),
   ])
   await expect.poll(moved).toEqual({ ...by, zoom: before.zoom })
   await expect.poll(() => cursor(electronApp)).toBe('grabbing')
   await input(electronApp, [
-    { type: 'mouseUp', ...to, button, clickCount: 1 },
+    { type: 'mouseUp', ...to, globalX: to.x, globalY: to.y, button, clickCount: 1 },
     ...(button === 'left' ? [{ type: 'keyUp', keyCode: 'Space' }] : []),
     // Moved on with nothing held, the boards stay.
     { type: 'mouseMove', x, y },
@@ -358,12 +365,13 @@ test('on tall boards, a drag with the middle button or with Space held moves aro
     await expect
       .poll(() => inCanvas<boolean>(electronApp, `document.querySelector('.althar-controls [role="toolbar"]') !== null`))
       .toBe(true)
-    // Every board's page listens for the pointer, as a design's own scripts would.
+    // Every board's page listens for the pointer, on its window and its document, as a design's own scripts would.
     await inCanvas(
       electronApp,
       `(window.__heard = [], [...document.querySelectorAll('iframe')].forEach((frame) =>
         ['pointerdown', 'mousedown', 'mouseup', 'click', 'auxclick'].forEach((kind) =>
-          frame.contentDocument.addEventListener(kind, () => window.__heard.push(kind)))), true)`,
+          [frame.contentWindow, frame.contentDocument].forEach((target) =>
+            target.addEventListener(kind, () => window.__heard.push(kind), true)))), true)`,
     )
     // At their own size, a board is taller and wider than the panel shows.
     await inCanvas(electronApp, `document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ')', bubbles: true })), true`)
@@ -404,9 +412,18 @@ test('on tall boards, a drag with the middle button or with Space held moves aro
       )
     for (const button of ['middle', 'left'] as const) await drags(electronApp, await pin(), button, { x: -30, y: 50 })
 
+    // Starting on the floating controls, either drag moves around and presses none of them, let go over the same one too.
+    const tool = () => inCanvas<string>(electronApp, `document.querySelector('.althar-catch').dataset.tool`)
+    const use = await controlAt(electronApp, '^Use the boards')
+    if (use === null) throw new Error('No tools.')
+    for (const button of ['middle', 'left'] as const) {
+      await drags(electronApp, use, button, { x: 4, y: -4 })
+      expect(await tool()).toBe('point')
+    }
+
     // Using the boards as pages, the same: the link neither opens nor hears of it.
     await pressControl(electronApp, '^Use the boards')
-    await expect.poll(() => inCanvas<string>(electronApp, `document.querySelector('.althar-catch').dataset.tool`)).toBe('use')
+    await expect.poll(tool).toBe('use')
     for (const button of ['middle', 'left'] as const) {
       await drags(electronApp, await link(), button, { x: -50, y: 90 })
       expect(await heard(electronApp)).toEqual({ boards: [], outside: [] })
@@ -438,11 +455,54 @@ test('on tall boards, a drag with the middle button or with Space held moves aro
       .poll(() => inCanvas<string>(electronApp, `document.querySelector('iframe').contentDocument.querySelector('input').value`))
       .toBe(' ')
 
-    // Starting on the floating controls, the middle button moves around and presses none of them.
-    const point = await controlAt(electronApp, '^Point at a part')
-    if (point === null) throw new Error('No tools.')
-    await drags(electronApp, point, 'middle', { x: 40, y: -60 })
-    expect(await inCanvas<string>(electronApp, `document.querySelector('.althar-catch').dataset.tool`)).toBe('use')
+    // A board that went to a page on the web, which nothing of Althar's reaches into: it is moved around from too, and
+    // hears no press of it; a plain click there is still its own.
+    const server = createServer((_request, response) => {
+      response.setHeader('content-type', 'text/html')
+      response.end(
+        `<body style="height:100vh;margin:0">Elsewhere<script>for (const kind of ['pointerdown', 'mousedown', 'click', 'auxclick']) addEventListener(kind, () => parent.postMessage(kind, '*'), true); parent.postMessage('loaded', '*')</script>`,
+      )
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    try {
+      const { port } = server.address() as { port: number }
+      await inCanvas(
+        electronApp,
+        `(window.__away = [], addEventListener('message', (event) => window.__away.push(event.data)),
+          document.querySelector('iframe').src = 'http://127.0.0.1:${port}/', true)`,
+      )
+      const away = () => inCanvas<ReadonlyArray<string>>(electronApp, 'window.__away.splice(0)')
+      await expect.poll(away).toContain('loaded')
+      // The pointer of a browser's own tools, which finds the page under it as the person's does.
+      const canvas = electronApp.windows().find((one) => one.url().startsWith('althar-canvas://'))
+      if (canvas === undefined) throw new Error('No canvas page.')
+      const over = () =>
+        inCanvas<At>(
+          electronApp,
+          `(() => {
+            const box = document.querySelector('iframe').getBoundingClientRect()
+            return { x: Math.round((Math.max(0, box.left) + Math.min(innerWidth, box.right)) / 2),
+              y: Math.round((Math.max(0, box.top) + Math.min(innerHeight, box.bottom)) / 2) }
+          })()`,
+        )
+      for (const button of ['middle', 'left'] as const) {
+        const at = await over()
+        const before = await where(electronApp)
+        if (button === 'left') await canvas.keyboard.down(' ')
+        await canvas.mouse.move(at.x, at.y)
+        await canvas.mouse.down({ button })
+        await canvas.mouse.move(at.x + 30, at.y + 20)
+        await expect.poll(async () => (await where(electronApp)).x).toBeGreaterThan(before.x)
+        await canvas.mouse.up({ button })
+        if (button === 'left') await canvas.keyboard.up(' ')
+        expect(await away()).toEqual([])
+      }
+      const at = await over()
+      await canvas.mouse.click(at.x, at.y)
+      await expect.poll(away).toContain('click')
+    } finally {
+      server.close()
+    }
   } finally {
     await electronApp.close()
   }
