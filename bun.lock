@@ -89,7 +89,7 @@
     },
     "apps/host": {
       "name": "@althar/host",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "bin": {
         "althar-host": "./dist/althar-host.js",
       },
