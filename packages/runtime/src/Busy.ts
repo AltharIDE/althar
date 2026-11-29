@@ -14,7 +14,7 @@ import { Live } from './Live'
 import { treeMembers, workedBetween } from './processTree'
 import { plannedSmall, QUICK_LANE } from './quickLane'
 import { timestamp } from './records'
-import { Sessions } from './Sessions'
+import { Sessions, type WorkerHeld } from './Sessions'
 import { readPressure } from './machine'
 import { PressureAdmission } from './resourcePressure'
 
@@ -456,6 +456,21 @@ export class Busy extends Context.Service<
         if (!held.has(workerId)) return false
         const holds = held.get(workerId)
         return holds === null ? claimed !== taskId && !there.some((one) => one.taskId === taskId) : holds !== taskId
+      }
+      /** The other task a worker taken from this one runs (`workerTaken`), as far as it is known: null where it says none. */
+      const takenBy = (
+        workerId: string,
+        taskId: string,
+        at: ReadonlySet<string>,
+        placed: ReadonlyMap<string, string>,
+        held: ReadonlyMap<string, string | null>,
+      ) => {
+        const claimed = claims.get(workerId)
+        if (claimed !== undefined && claimed !== taskId) return claimed
+        const there = [...at].map(agentOf).find((one) => workerOf(one, placed) === workerId && one.taskId !== taskId)
+        if (there !== undefined) return there.taskId
+        const holds = held.get(workerId)
+        return holds === undefined || holds === taskId ? null : holds
       }
       /** The tasks automations' runs started that are under way; none where they can't be read, so nothing waits for that. */
       const automated = provide(automatedTasks).pipe(
@@ -1369,7 +1384,8 @@ export class Busy extends Context.Service<
               const placed = yield* placedWith(work, [{ taskId }])
               const worker = workerOf({ taskId }, placed)
               if (worker === undefined) return Effect.void
-              if (!workerTaken(worker, taskId, work.at, placed, yield* occupied)) {
+              const onWorker = yield* occupied
+              if (!workerTaken(worker, taskId, work.at, placed, onWorker)) {
                 claims.set(worker, taskId)
                 return Effect.suspend(() => {
                   if (claims.get(worker) === taskId) claims.delete(worker)
@@ -1379,14 +1395,17 @@ export class Busy extends Context.Service<
               yield* sql`UPDATE threads SET waits_for_place = coalesce(waits_for_place, ${yield* timestamp}) WHERE id = ${threadId}`
               yield* Effect.ignore(provide(touchTask(taskId)))
               yield* wake
-              return null
+              return { heldBy: takenBy(worker, taskId, work.at, placed, onWorker) } satisfies WorkerHeld
             }),
           )
           .pipe(
             Effect.catchCause((cause) =>
-              Effect.as(Effect.logWarning('Could not ask whether a lead’s worker is free', cause), Effect.void as Effect.Effect<void>),
+              Effect.as(
+                Effect.logWarning('Could not ask whether a lead’s worker is free', cause),
+                Effect.void as Effect.Effect<void> | WorkerHeld,
+              ),
             ),
-            Effect.tap((let_) => (options.gated === undefined ? Effect.void : options.gated(taskId, let_ !== null))),
+            Effect.tap((let_) => (options.gated === undefined ? Effect.void : options.gated(taskId, Effect.isEffect(let_)))),
           ),
       )
 
