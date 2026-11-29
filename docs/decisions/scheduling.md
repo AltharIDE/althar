@@ -63,11 +63,12 @@ its installs, builds and tests easily takes several GB and many cores.
   30 seconds with no work (`busy.quiet`), so a pause in a test run doesn't
   flip it back and forth. Where the CPU can't be read, as on Windows, it
   counts, because when in doubt Althar protects the computer.
-- **A finished task keeps no place through background commands.** Once its
-  latest run succeeds, fails, is cancelled or is suspended, or the task is
-  done or abandoned, anything it left running takes no place. A preview stays
+- **Only a run under way keeps a place through background commands.** Once a
+  task's latest run succeeds, fails, is cancelled or is suspended, or the task
+  is done or abandoned, anything it left running takes no place, and nor does
+  anything left by a task with no run, such as a chat. A preview stays
   available to click around without reserving an agent. CPU accounting above
-  still applies to unfinished work. A live turn always counts, including on
+  still applies to a run under way. A live turn always counts, including on
   a done or suspended task and on a helper whose lead has finished its turn.
   Stale step and starting records on a done, abandoned or suspended task do
   not count; the helper's own session decides whether it is working.
@@ -116,8 +117,11 @@ A waiting step is written in the store as held for a busy computer, and a
 waiting round keeps what it will ask its lead. After a restart they wait on in
 the same order. A waiting task can be stopped, and resumed it waits again.
 While its first step waits, its plan can still be changed. Its card and view
-say what it waits for, such as "Waiting: 4 of 4 agents busy on this Mac". A
-waiting task is left out of its own count, so it never waits behind itself.
+say what it waits for, such as "Waiting: 4 of 4 agents busy on this Mac". The
+count and the tasks named on hover are every agent at work on this computer,
+the task's own among them, so every card and the load meter say the same
+number. A task with an agent of its own in a turn doesn't say it waits: it is
+at work, and what else of it waits, such as a helper, goes on beside that.
 Up next keeps no line of the computer's places: the load meter's popover shows
 Agents beside CPU and memory, how many are at work of the number and how many
 tasks wait, and it and the Agents at once slider say when host pressure lets

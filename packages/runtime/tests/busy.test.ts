@@ -778,7 +778,7 @@ describe('Agents at once', () => {
     }).pipe(Effect.provide(machine(1))),
   )
 
-  it.live('leave a waiting task out of the count and the holders it is shown', () =>
+  it.live('say no wait on a task with an agent of its own in a turn, whatever else of it waits', () =>
     Effect.gen(function* () {
       const { projectId } = yield* opened
       const task = yield* reviewed(projectId, 'Reviewed', 'Work on it. [lead:finish] [review:wait]')
@@ -786,10 +786,19 @@ describe('Agents at once', () => {
       yield* idle(task.threadId)
       // Althar tells the lead something while the task's reviewer holds the place: the lead's turn waits.
       yield* tell(task.threadId, 'The checks failed.')
-      const [queued] = yield* queuedOn(projectId, task.taskId)
-      assert.deepStrictEqual(countsOf(queued), { busy: 0, atOnce: 1 })
-      assert.deepStrictEqual(queued?.holders, [])
+      yield* until(waitsOn(task.threadId), (since) => since !== null)
       assert.strictEqual((yield* (yield* Busy).now).busy, 1)
+      const card = yield* cardOf(projectId, task.taskId)
+      assert.deepStrictEqual([card?.queued, card?.phase, card?.continues], [null, 'running', undefined])
+      // Another task that waits says the same number as the load peek, and names what is at work.
+      const other = yield* started(projectId, 'Other', 'Do it. [lead:finish]')
+      yield* waiting(other.taskId)
+      const [queued] = yield* queuedOn(projectId, other.taskId)
+      assert.strictEqual(queued?.busy, (yield* (yield* Busy).places).busy)
+      assert.deepStrictEqual(
+        queued?.holders?.map((holder) => [holder.title, holder.role, holder.reason]),
+        [['Reviewed', 'reviewer', 'turn']],
+      )
     }).pipe(Effect.provide(machine(1))),
   )
 
@@ -989,7 +998,24 @@ const withCpu = <A, E, R>(n: number, body: (cpu: ReturnType<typeof fakeCpu>['cpu
 }
 
 /** Unfinished work with a background command, outside a plan: CPU activity keeps its place. */
+/** A lead that left its server running between turns, on a run still under way. */
 const served = (projectId: ProjectId, title: string) =>
+  Effect.gen(function* () {
+    const task = yield* started(projectId, title, 'Serve it. [lead:serve]', 'claude-code')
+    return { ...task, serverId: (yield* leftRunning(task.threadId))[0]?.id ?? '' }
+  })
+
+/** What an agent left running, once the turn that started it is over. */
+const leftRunning = (threadId: string) =>
+  Effect.flatMap(Sessions, (sessions) =>
+    until(
+      Effect.map(sessions.running(threadId), (live) => (Option.isSome(live) && !live.value.turnRunning ? live.value.background : [])),
+      (left) => left.length === 1,
+    ),
+  )
+
+/** A chat, a task with no run, whose agent left a server running. */
+const chatted = (projectId: ProjectId, title: string) =>
   Effect.gen(function* () {
     const task = yield* (yield* Projects).createTask({
       envelope: yield* Runtime.envelope('task.create', { title }),
@@ -998,16 +1024,10 @@ const served = (projectId: ProjectId, title: string) =>
       description: 'Background work.',
       draft: true,
     })
-    const sessions = yield* Sessions
-    yield* sessions.start({ threadId: task.threadId, agentId: 'claude-code' })
+    yield* (yield* Sessions).start({ threadId: task.threadId, agentId: 'claude-code' })
     yield* say(task.threadId, 'Serve it. [lead:serve]')
-    // Its server started and the turn that started it over: the server is there before the turn ends, and between the
-    // first turn and this one the lead is between turns too, so neither alone says the lead is done.
-    const running = yield* until(
-      Effect.map(sessions.running(task.threadId), (live) => (Option.isSome(live) && !live.value.turnRunning ? live.value.background : [])),
-      (left) => left.length === 1,
-    )
-    return { ...task, serverId: running[0]?.id ?? '' }
+    yield* leftRunning(task.threadId)
+    return task
   })
 
 describe('Agents at once, and what they left running', () => {
@@ -1022,6 +1042,22 @@ describe('Agents at once, and what they left running', () => {
         const left = yield* sessions.running(first.threadId)
         assert.strictEqual(Option.isSome(left) ? left.value.background.length : 0, 1)
         // The next task starts at once, and finishes, though the cap is one.
+        const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
+        assert.strictEqual(second.outcome, 'running')
+        yield* until(attempts(second.taskId), (rows) => rows[0]?.state === 'succeeded')
+      }),
+    ),
+  )
+
+  it.live('take no place for what a chat left running, however hard it works: no run is under way', () =>
+    withCpu(1, (cpu) =>
+      Effect.gen(function* () {
+        cpu.burning = true
+        const { projectId } = yield* opened
+        yield* chatted(projectId, 'Chat')
+        const busy = yield* Busy
+        const now = yield* busy.now
+        assert.deepStrictEqual([now.busy, now.holders, (yield* busy.places).busy], [0, [], 0])
         const second = yield* started(projectId, 'Second', 'Do it. [lead:finish]')
         assert.strictEqual(second.outcome, 'running')
         yield* until(attempts(second.taskId), (rows) => rows[0]?.state === 'succeeded')
@@ -1105,6 +1141,7 @@ describe('Agents at once, and what they left running', () => {
         yield* waiting(third.taskId)
         const holders = (taskId: string) =>
           Effect.map(cardOf(projectId, taskId), (card) => card?.queued?.holders?.map((holder) => [holder.title, holder.kept]) ?? [])
+        yield* until(holders(third.taskId), (rows) => rows[0]?.[1] === true)
         assert.deepStrictEqual(yield* holders(third.taskId), [['First', true]])
         // The server goes quiet: the second takes the place, and the third, still waiting, is told, on its own thread too.
         const at = yield* queries.cursor
