@@ -18,7 +18,7 @@ import * as Runtime from '../src/Runtime'
 import { timestamp } from '../src/records'
 import { agentFolderOf } from '../src/sentFiles'
 import type { ToolAccess } from '../src/ToolServer'
-import { callTool, fakeConnectors, repository, runtime, turnsFor } from './support'
+import { callTool, callToolWhole, fakeConnectors, repository, runtime, turnsFor } from './support'
 
 interface Call {
   readonly url: string
@@ -412,5 +412,163 @@ describe('the lead and coordinator’s integrations over MCP', () => {
       assert.include(denied, 'working folder')
       assert.lengthOf(h.sent, 0)
     }).pipe(Effect.provide(h.layer), Effect.ensuring(Effect.sync(() => removeTreeSync(outside))))
+  })
+
+  it.live('posts a card’s verdict as asked, and says how the host refused or lost it', () => {
+    const h = harness()
+    const own = h.github.addPullRequest({ path: ['meridian', 'api'], title: 'Own change', author: 'you', headSha: 'c'.repeat(40) })
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      const projects = yield* Projects
+      const connection = (yield* (yield* Connections).list).find((one) => one.product === 'github')
+      // A review task with its card, at the commit given, on the pull request given.
+      const card = (pull: { readonly number: number; readonly url: string; readonly title: string }, head: string) =>
+        Effect.gen(function* () {
+          const task = yield* projects.createTask({
+            envelope: yield* Runtime.envelope('task.create', {}),
+            projectId: access.projectId,
+            title: `Review ${pull.title}`,
+            draft: true,
+          })
+          yield* sql`UPDATE tasks SET state = 'open' WHERE id = ${task.taskId}`
+          yield* sql`UPDATE workspaces SET access = 'read' WHERE task_id = ${task.taskId}`
+          const draft = yield* newId(Ids.reviewDraft)
+          const at = yield* timestamp
+          yield* sql`INSERT INTO review_drafts ${sql.insert({ id: draft, projectId: access.projectId, taskId: task.taskId, threadId: task.threadId, connectionId: connection?.id ?? '', product: 'github', repository: 'meridian/api', number: pull.number, url: pull.url, title: pull.title, author: 'colleague', outside: 0, headCommit: head, drafter: null, account: null, suggested: 'comment', verdict: null, summary: 'Reviewed', comments: '[]', state: 'pending', draftedByActorId: instance.systemId, createdAt: at, updatedAt: at })}`
+          return { draft, taskId: task.taskId }
+        })
+      const stateOf = (draft: string) =>
+        Effect.map(sql<{ state: string }>`SELECT state FROM review_drafts WHERE id = ${draft}`, (rows) => rows[0]?.state)
+      const message = yield* turn('Post the review cards')
+      const first = yield* card(h.pull, 'a'.repeat(40))
+      // A new review of a pull request with a card waiting is refused: the card is the one to post.
+      assert.match(
+        yield* callTool(access, 'post_review', {
+          pull_request: h.pull.url,
+          verdict: 'comment',
+          body: 'Again',
+          commit: h.pull.headSha,
+          message,
+        }),
+        new RegExp(`review draft ${first.draft}`),
+      )
+      // On a review task, the card is its own, found without its ID; the verdict asked for is the one posted.
+      const task = { ...access, taskId: first.taskId }
+      assert.include(yield* callTool(task, 'post_review', { verdict: 'request_changes', message }), '"state":"posted"')
+      assert.strictEqual(h.github.reviewsPosted.length, 1)
+      assert.match(yield* callTool({ ...access, taskId: 'task_none' }, 'post_review', { message }), /No review draft/)
+      // Its own pull request can't be approved; one whose head moved isn't posted.
+      const mine = yield* card(own, 'c'.repeat(40))
+      assert.match(yield* callTool(access, 'post_review', { draft: mine.draft, verdict: 'approve', message }), /cannot approve/)
+      const moved = yield* card(h.pull, 'b'.repeat(40))
+      assert.match(yield* callTool(access, 'post_review', { draft: moved.draft, message }), /head moved/)
+      assert.strictEqual(yield* stateOf(moved.draft), 'pending')
+      // The host refusing the review fails it; its answer lost leaves it uncertain.
+      const refusedCard = yield* card(h.pull, 'a'.repeat(40))
+      h.github.failNext('postReview', 'rejected', undefined, 422, { message: 'Review comments are invalid' })
+      assert.include(yield* callTool(access, 'post_review', { draft: refusedCard.draft, message }), 'Review comments are invalid')
+      assert.strictEqual(yield* stateOf(refusedCard.draft), 'failed')
+      const lostCard = yield* card(h.pull, 'a'.repeat(40))
+      h.github.failNext('postReview', 'unreachable')
+      yield* callTool(access, 'post_review', { draft: lostCard.draft, message })
+      assert.strictEqual(yield* stateOf(lostCard.draft), 'uncertain')
+      assert.strictEqual(h.github.reviewsPosted.length, 1)
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('keeps each Linear tool to what it was asked, and refuses a comment of another issue', () => {
+    const h = harness((call) => {
+      const query = String(call.body['query'])
+      if (query.includes('comment(id:')) return { data: { comment: { id: 'c1', issue: { id: 'issue-other' }, parent: null } } }
+      if (query.includes('mutation')) return { data: { result: { success: true } } }
+      return { data: { viewer: { id: 'me' }, issue: { attachments: { nodes: [], pageInfo: { hasNextPage: false } } } } }
+    })
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const message = yield* turn('Remove that relation and fix the comment')
+      assert.match(yield* callTool(access, 'save_linear_resource', { entity: 'document', data: {}, message }), /Give data/)
+      assert.match(
+        yield* callTool(access, 'edit_issue_comment', { issue: 'MER-1', comment: 'c1', body: 'Changed', message }),
+        /another issue/,
+      )
+      // An issue that isn't there fails the call, whatever its words.
+      assert.isTrue((yield* callToolWhole(access, 'read_issue_comments', { issue: 'MER-404' })).isError)
+      assert.isFalse(h.sent.some((one) => String(one.body['query']).includes('mutation')))
+      yield* callTool(access, 'list_linear_resource', { entity: 'project', filter: { name: { eq: 'Uploads' } } })
+      assert.deepInclude(JSON.stringify(h.sent.at(-1)?.body), '"Uploads"')
+      yield* callTool(access, 'read_issue_relations', { issue: 'MER-1' })
+      assert.include(JSON.stringify(h.sent.at(-1)?.body), 'relations')
+      // Attachments a page at a time: fifty unless told, from the start unless told.
+      yield* callTool(access, 'read_issue_attachments', { issue: 'MER-1' })
+      assert.deepInclude(h.sent.at(-1)?.body['variables'], { first: 50, after: null })
+      yield* callTool(access, 'read_issue_attachments', { issue: 'MER-1', limit: 500, cursor: 'next' })
+      assert.deepInclude(h.sent.at(-1)?.body['variables'], { first: 100, after: 'next' })
+      assert.include(yield* callTool(access, 'change_issue_relation', { issue: 'MER-1', remove: 'relation-1', message }), 'success')
+      assert.include(JSON.stringify(h.sent.at(-1)?.body), 'relation-1')
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('tells a write the service didn’t apply from one that went through', () => {
+    const h = harness((call) => {
+      if (call.url.endsWith('/user')) return { id: 'me' }
+      if (String(call.body['query']).includes('mutation')) return { data: { result: { success: false } } }
+      return 'done'
+    })
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const message = yield* turn('Rename MER-1 and file the issues')
+      assert.match(
+        yield* callTool(access, 'tracker_api', {
+          connection: 'linear',
+          query: 'mutation { result: issueUpdate(id: "MER-1", input: { title: "New" }) { success } }',
+          message,
+        }),
+        /did not apply/,
+      )
+      // An answer that isn't an object is the answer as it is.
+      assert.include(
+        yield* callTool(access, 'code_host_api', {
+          connection: 'github',
+          method: 'POST',
+          path: '/repos/meridian/api/issues',
+          body: { title: 'New' },
+          message,
+        }),
+        'done',
+      )
+      // An errand and step name the write too: one that isn't is refused, before anything is sent.
+      const before = h.sent.length
+      assert.isNotEmpty(
+        yield* callTool(access, 'code_host_api', {
+          connection: 'github',
+          method: 'POST',
+          path: '/repos/meridian/api/issues',
+          body: { title: 'Errand' },
+          errand: 'errand_none',
+          step: 'file',
+        }),
+      )
+      assert.isFalse(h.sent.slice(before).some((one) => one.body['title'] === 'Errand'))
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('refuses to edit a GitHub comment that belongs to another issue', () => {
+    const h = harness((call) =>
+      call.method === 'GET' && call.url.includes('/issues/comments/')
+        ? { id: 42, issue_url: 'https://api.github.com/repos/meridian/api/issues/13' }
+        : { id: 42, body: 'Corrected' },
+    )
+    const issue = h.github.addIssue({ ref: 'meridian/api#12', title: 'Retry once' })
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const message = yield* turn('Correct that GitHub issue comment')
+      assert.match(
+        yield* callTool(access, 'edit_issue_comment', { issue: issue.url, comment: '42', body: 'Corrected', message }),
+        /another issue/,
+      )
+      assert.isFalse(h.sent.some((one) => one.method === 'PATCH'))
+    }).pipe(Effect.provide(h.layer))
   })
 })
