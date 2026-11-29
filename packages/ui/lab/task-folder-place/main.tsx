@@ -424,22 +424,43 @@ function Lines({ scenario, f, change = false }: { scenario: Scenario; f: Folder;
 }
 
 /** The folder as a menu, the way a Mac's own settings choose one: the folder, the default, another, and Show. */
-function FolderMenu({ scenario, f, quiet = false }: { scenario: Scenario; f: Folder; quiet?: boolean }) {
+function FolderMenu({
+  scenario,
+  f,
+  quiet = false,
+  face,
+  fix,
+  tone,
+}: {
+  scenario: Scenario
+  f: Folder
+  quiet?: boolean
+  /** What the button shows in place of the folder's name. */
+  face?: ReactNode
+  /** The way out of a problem, first in the menu. */
+  fix?: ReactNode
+  tone?: 'warm'
+}) {
   const name = f.place.path.split('/').filter(Boolean).at(-2) ?? f.place.path
   const options: PlaceId[] = [...new Set([f.chosen, f.fallback])]
   return (
     <Menu
       label="Task folders"
       align="end"
-      width={300}
+      width={320}
       trigger={
-        <button type="button" className={quiet ? l.menuQuiet : l.menuButton} disabled={scenario.env}>
-          <Icon name="folder" size={14} />
-          <span className={l.menuName}>{quiet ? 'Change' : f.chosen === f.fallback ? '~/Althar' : `${name} › Althar`}</span>
+        <button type="button" className={quiet ? l.menuQuiet : l.menuButton} data-tone={tone} disabled={scenario.env} title={f.place.path}>
+          {face ?? (
+            <>
+              <Icon name="folder" size={14} />
+              <span className={l.menuName}>{quiet ? 'Change' : f.chosen === f.fallback ? '~/Althar' : `${name} › Althar`}</span>
+            </>
+          )}
           <Icon name="chevronD" size={12} className={l.quiet} />
         </button>
       }
     >
+      {fix}
       <MenuRadioGroup label="New tasks’ folders go in" value={f.chosen} onChange={(v) => f.pick(v as PlaceId)}>
         {options.map((id) => (
           <MenuRadioItem key={id} value={id} hint={id === f.fallback ? 'Default' : undefined}>
@@ -480,62 +501,188 @@ function TakeMenu({ scenario }: { scenario: Scenario }) {
   )
 }
 
-/** A2 · The path well: the folder written out in a field-like well across the row, Change at its end. */
-function TakeWell({ scenario }: { scenario: Scenario }) {
+/** A problem in a sentence, for the takes that keep the control quiet: what happens meanwhile, no buttons. */
+function shortProblem(f: Folder): string | null {
+  const back = PLACES[f.fallback].path
+  switch (f.live.problem) {
+    case 'missing':
+      return `${f.place.disk} isn’t connected, so new tasks go in ${back} for now.`
+    case 'full':
+      return `${f.place.disk} has ${gb(f.place.free)} left, so new tasks go in ${back} for now.`
+    case 'slow':
+      return `${f.place.disk} is a network share: tasks there are slower to start and to work in.`
+    default:
+      return null
+  }
+}
+
+/** Folders made before, said briefly: where they stay. */
+function leftWords(f: Folder, words: (held: Held, place: Place) => ReactNode) {
+  return f.left.map(([id, held]) => (
+    <p key={id} className={l.line}>
+      {words(held, PLACES[id])}
+    </p>
+  ))
+}
+
+/** A4 · Plain words: no path at rest. The disk and its space in the line; the folder's name on the button; the path on hover and in the menu. */
+function TakeWords({ scenario }: { scenario: Scenario }) {
   const f = useFolder(scenario)
-  const missing = f.live.problem === 'missing'
+  const problem = shortProblem(f)
+  const on = scenario.home === undefined ? f.place.disk : `${scenario.home}’s disk`
   return (
     <>
       <SettingRow
         title="Task folders"
         glyph={<Icon name="folder" size={15} />}
-        note="Each task’s own copy of its repositories, where its agents work."
+        note={f.live.problem === 'missing' ? `On ${f.place.disk}, which isn’t connected` : `On ${on}, ${gb(f.place.free)} free`}
         under={
-          <div className={l.unders}>
-            <div className={l.well} data-missing={missing}>
-              <Icon name="folder" size={14} className={l.quiet} />
-              <span className={l.wellPath}>{f.place.path}</span>
-              <span className={l.wellFree}>{missing ? 'Not connected' : `${gb(f.place.free)} free`}</span>
-              {!scenario.env && (
-                <Button size="small" variant="quiet" onClick={f.choose}>
-                  Change…
-                </Button>
+          problem !== null || f.left.length > 0 || scenario.env ? (
+            <div className={l.unders}>
+              {scenario.env && (
+                <p className={l.line}>
+                  Set by <code className={l.code}>ALTHAR_WORKTREES</code>.
+                </p>
               )}
+              {problem !== null && <Warn>{problem}</Warn>}
+              {leftWords(f, (held, place) => `${plural(held.count, 'earlier folder')} stay on ${place.disk} till their tasks finish.`)}
             </div>
-            <Lines scenario={scenario} f={f} />
-            {!f.isDefault && !scenario.env && f.live.problem === undefined && (
-              <p className={l.line}>
-                <LinkButton onClick={() => f.pick(f.fallback)}>Use {PLACES[f.fallback].path} again</LinkButton>
-              </p>
-            )}
-          </div>
+          ) : undefined
         }
       >
-        {() => null}
+        {() => (
+          <FolderMenu
+            scenario={scenario}
+            f={f}
+            face={
+              <>
+                <Icon name="folder" size={14} />
+                <span className={l.menuName}>Althar</span>
+              </>
+            }
+          />
+        )}
       </SettingRow>
       {f.picker}
     </>
   )
 }
 
-/** A3 · A heading over the clean-up: Task folders, where they are, and when they go, as one part of the page. */
-function TakeHeading({ scenario, rest }: { scenario: Scenario; rest: ReactNode }) {
+/** A5 · The disk in the control: its name and how full it is, as a small bar, on the button; the path in the line. */
+function TakeDisk({ scenario }: { scenario: Scenario }) {
   const f = useFolder(scenario)
+  const problem = shortProblem(f)
+  const missing = f.live.problem === 'missing'
+  const used = missing ? 0 : 1 - f.place.free / f.place.total
   return (
     <>
-      <SettingGroup
+      <SettingRow
         title="Task folders"
-        headingLevel={scenario.home === undefined ? 2 : 3}
+        glyph={<Icon name="folder" size={15} />}
+        note={<span className={l.mono}>{f.place.path}</span>}
+        under={
+          problem !== null || f.left.length > 0 || scenario.env ? (
+            <div className={l.unders}>
+              {scenario.env && (
+                <p className={l.line}>
+                  Set by <code className={l.code}>ALTHAR_WORKTREES</code>.
+                </p>
+              )}
+              {problem !== null && <Warn>{problem}</Warn>}
+              {leftWords(f, (held, place) => (
+                <>
+                  {plural(held.count, 'earlier folder')} stay in <span className={l.mono}>{place.path}</span> till their tasks finish.
+                </>
+              ))}
+            </div>
+          ) : undefined
+        }
+      >
+        {() => (
+          <FolderMenu
+            scenario={scenario}
+            f={f}
+            {...(f.live.problem === undefined ? {} : { tone: 'warm' as const })}
+            face={
+              <>
+                <span className={l.diskName}>{scenario.home === undefined ? f.place.disk : scenario.home}</span>
+                <span className={l.meter} data-missing={missing} aria-hidden="true">
+                  <span style={{ width: `${used * 100}%` }} data-low={!missing && f.place.free < 3 * A_FOLDER} />
+                </span>
+                <span className={l.diskFree}>{missing ? 'Not connected' : `${gb(f.place.free)} free`}</span>
+              </>
+            }
+          />
+        )}
+      </SettingRow>
+      {f.picker}
+    </>
+  )
+}
+
+/** A6 · Trouble on the control: at rest A1, quieter; a problem marks the button itself, and its fix leads the menu. */
+function TakeTrouble({ scenario }: { scenario: Scenario }) {
+  const f = useFolder(scenario)
+  const problem = shortProblem(f)
+  const name = f.place.path.split('/').filter(Boolean).at(-2) ?? f.place.path
+  const label = f.chosen === f.fallback ? '~/Althar' : `${name} › Althar`
+  const state =
+    f.live.problem === 'missing' ? 'Not connected' : f.live.problem === 'full' ? 'Almost full' : f.live.problem === 'slow' ? 'Slow' : null
+  const back = PLACES[f.fallback].path
+  return (
+    <>
+      <SettingRow
+        title="Task folders"
+        glyph={<Icon name="folder" size={15} />}
         note={
           <>
-            In <span className={l.mono}>{f.place.path}</span> · {f.free}
+            {problem ?? (
+              <>
+                <span className={l.mono}>{f.place.path}</span> · {f.free}
+              </>
+            )}
+            {f.left.map(([id, held]) => (
+              <span key={id} className={l.noteLine}>
+                {plural(held.count, 'earlier folder')} stay in <span className={l.mono}>{PLACES[id].path}</span> till their tasks finish.
+              </span>
+            ))}
+            {scenario.env && (
+              <span className={l.noteLine}>
+                Set by <code className={l.code}>ALTHAR_WORKTREES</code>.
+              </span>
+            )}
           </>
         }
-        action={scenario.env ? undefined : <FolderMenu scenario={scenario} f={f} quiet />}
       >
-        <Lines scenario={scenario} f={f} />
-        <SettingList>{rest}</SettingList>
-      </SettingGroup>
+        {() => (
+          <FolderMenu
+            scenario={scenario}
+            f={f}
+            {...(state === null ? {} : { tone: 'warm' as const })}
+            face={
+              <>
+                <Icon name={state === null ? 'folder' : 'problem'} size={14} className={state === null ? undefined : l.warnMark} />
+                <span className={l.menuName}>{state === null ? label : `${label} · ${state}`}</span>
+              </>
+            }
+            fix={
+              f.live.problem === 'missing' || f.live.problem === 'full' ? (
+                <>
+                  <MenuItem icon="arrow" onSelect={() => f.pick(f.fallback)}>
+                    Use {back} instead
+                  </MenuItem>
+                  {f.live.problem === 'full' && (
+                    <MenuItem icon="remove" onSelect={() => {}}>
+                      Clean up finished tasks’ folders
+                    </MenuItem>
+                  )}
+                  <MenuSeparator />
+                </>
+              ) : undefined
+            }
+          />
+        )}
+      </SettingRow>
       {f.picker}
     </>
   )
@@ -543,13 +690,23 @@ function TakeHeading({ scenario, rest }: { scenario: Scenario; rest: ReactNode }
 
 /* ── The page and its switcher ──────────────────────────────────────────── */
 
-type Dir = 'a' | 'b' | 'c'
+type Dir = 'a' | 'b' | 'c' | 'd'
 const DIRS: Record<Dir, { name: string; line: string }> = {
-  a: { name: 'A1 Folder menu', line: 'One row; its control is the folder itself, a menu: the default, another folder, Show in Finder.' },
-  b: { name: 'A2 Path well', line: 'The path written out in a well across the row, Change at its end.' },
-  c: { name: 'A3 Heading', line: 'Task folders becomes a heading over the clean-up row: where they are, then when they go.' },
+  a: { name: 'A1 Folder menu', line: 'Last round’s pick, for comparison: the path and space in the line, the folder as a menu.' },
+  b: {
+    name: 'A4 Plain words',
+    line: 'No path at rest: the disk and its space in words, the folder’s name on the button, the path on hover and in the menu.',
+  },
+  c: {
+    name: 'A5 Disk on the button',
+    line: 'The button is the disk: its name, a small bar of how full it is, its free space. The path in the line.',
+  },
+  d: {
+    name: 'A6 Trouble on the button',
+    line: 'A1 at rest; a problem marks the button and takes the line, and its fix leads the menu. Nothing else under the row.',
+  },
 }
-const PICKED: Dir = 'a'
+const PICKED: Dir = 'd'
 
 function Lab() {
   const [dir, setDir] = useState<Dir>((params.get('d') as Dir) ?? 'a')
@@ -562,7 +719,7 @@ function Lab() {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest('input, textarea, [role=dialog]')) return
       const k = e.key.toLowerCase()
-      if (k === 'a' || k === 'b' || k === 'c') setDir(k)
+      if (k === 'a' || k === 'b' || k === 'c' || k === 'd') setDir(k)
       else if (k === 't') setDark((d) => !d)
       else if (/^[1-7]$/.test(k)) setState(STATE_IDS[Number(k) - 1] ?? 'today')
     }
@@ -574,14 +731,16 @@ function Lab() {
   return (
     <div className={l.page}>
       <div className={l.stage}>
-        <Frame scenario={scenario} key={key} inline={dir !== 'c'}>
-          {(rest) =>
+        <Frame scenario={scenario} key={key} inline>
+          {() =>
             dir === 'a' ? (
               <TakeMenu scenario={scenario} />
             ) : dir === 'b' ? (
-              <TakeWell scenario={scenario} />
+              <TakeWords scenario={scenario} />
+            ) : dir === 'c' ? (
+              <TakeDisk scenario={scenario} />
             ) : (
-              <TakeHeading scenario={scenario} rest={rest} />
+              <TakeTrouble scenario={scenario} />
             )
           }
         </Frame>
