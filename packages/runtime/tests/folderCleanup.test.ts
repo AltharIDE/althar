@@ -1,6 +1,18 @@
 import { removeTreeSync } from '@althar/testing'
 import { execFileSync } from 'node:child_process'
-import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -10,12 +22,13 @@ import { SqlClient } from 'effect/sql'
 
 import { attachmentsIn } from '../src/attachments'
 import { bringBack, folderOf, KEPT } from '../src/bringBack'
-import { FolderCleanup, goneWords, ownedBytes, sizeWords, waitDays } from '../src/FolderCleanup'
+import { deviceOf, diskOf, FolderCleanup, goneWords, ownedBytes, sizeWords, waitDays } from '../src/FolderCleanup'
 import { RuntimeConfig } from '../src/Config'
 import { Instance } from '../src/Instance'
 import { Launches } from '../src/Launches'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
+import { reviewCopyOf } from '../src/reviewCopy'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
 import { Setups } from '../src/Setups'
@@ -185,7 +198,13 @@ describe('finished tasks’ folders', () => {
       // A clone from the store edited after: it holds its new block, not the ones it still shares with the store.
       if (process.platform === 'darwin') {
         execFileSync('cp', ['-c', join(store, 'edited.node'), join(modules, 'edited.node')])
-        appendFileSync(join(modules, 'edited.node'), 'patched')
+        // Overwrite an existing block so this tests copy-on-write, without allocation past the end of the file.
+        const file = openSync(join(modules, 'edited.node'), 'r+')
+        try {
+          writeSync(file, 'patched', 0)
+        } finally {
+          closeSync(file)
+        }
       }
       const listed = yield* measured
       const bytes = listed.folders[0]?.bytes ?? null
@@ -331,6 +350,97 @@ describe('finished tasks’ folders', () => {
       }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { disk, device: changing })))))
     })
   })
+
+  it.live('leaves recent folders alone when it cannot identify the low disk', () =>
+    Effect.gen(function* () {
+      const older = yield* finished('done', 60, 'Old enough to remove')
+      const newer = yield* finished('done', 1, 'Still recent')
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isFalse(existsSync(older.worktree))
+      assert.isTrue(existsSync(newer.worktree))
+      assert.deepStrictEqual(
+        (yield* cleanup.list).folders.map((folder) => folder.taskId),
+        [newer.taskId],
+      )
+      assert.deepStrictEqual(yield* cleanup.remove(older.taskId, null, yield* person), { freed: 0, failed: 0 })
+    }).pipe(
+      Effect.provide(
+        runtime(':memory:', {}, { disk: () => Effect.succeed({ total: 1000, free: 10, used: 990 }), device: () => Effect.succeed(null) }),
+      ),
+    ),
+  )
+
+  it.live('cleans a finished task’s review worktree and retains both commits', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 5)
+      const copy = reviewCopyOf(task.worktree)
+      mkdirSync(dirname(copy), { recursive: true })
+      git(task.root, 'worktree', 'add', '--detach', copy, task.head)
+      const reviewHead = commit(copy, 'review.md', 'Reviewer notes')
+      const result = yield* (yield* FolderCleanup).cleanUp(yield* person)
+      assert.strictEqual(result.failed, 0)
+      assert.isFalse(existsSync(copy))
+      assert.isFalse(existsSync(task.worktree))
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.workspaceId}`), task.head)
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.workspaceId}-review`), reviewHead)
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('lists a manually deleted checkout at zero bytes and cleans its remaining record', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 1)
+      git(task.root, 'worktree', 'remove', task.worktree)
+      assert.isNull(yield* diskOf(task.worktree))
+      assert.isNull(yield* deviceOf(task.worktree))
+      const cleanup = yield* FolderCleanup
+      const [folder] = (yield* measured).folders
+      assert.deepInclude(folder, { taskId: task.taskId, bytes: 0, held: null })
+      assert.deepStrictEqual(yield* cleanup.remove(task.taskId, null, yield* person), { freed: 0, failed: 0 })
+      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
+      assert.deepStrictEqual(
+        (yield* folderLines(task.threadId)).map((line) => line.title),
+        ['You removed its folder'],
+      )
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live.skipIf(windows || process.getuid?.() === 0)(
+    'uses the disk’s change in free space when it removes a folder whose size it cannot read',
+    () => {
+      let worktree: string | undefined
+      const disk = () =>
+        Effect.sync(() => {
+          const free = worktree !== undefined && !existsSync(worktree) ? 500 : 100
+          return { total: 1000, free, used: 1000 - free }
+        })
+      return Effect.gen(function* () {
+        const task = yield* finished('done', 1, 'A private cache', (root) => {
+          writeFileSync(join(root, '.gitignore'), 'cache\n')
+          git(root, 'add', '.')
+          git(root, 'commit', '-q', '-m', 'Ignore cache')
+        })
+        worktree = task.worktree
+        const locked = join(task.worktree, 'cache')
+        mkdirSync(locked, { mode: 0o700 })
+        chmodSync(locked, 0o300)
+        const cleanup = yield* FolderCleanup
+        const result = yield* cleanup.remove(task.taskId, null, yield* person).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (existsSync(locked)) chmodSync(locked, 0o700)
+            }),
+          ),
+        )
+        assert.deepStrictEqual(result, { freed: 400, failed: 0 })
+        assert.isFalse(existsSync(task.worktree))
+        assert.deepStrictEqual(
+          (yield* folderLines(task.threadId)).map((line) => line.title),
+          ['You removed its folder'],
+        )
+      }).pipe(Effect.provide(runtime(':memory:', {}, { disk })))
+    },
+  )
 
   it.live('keeps the person’s choice of wait, and with Only when I clean up removes nothing by itself', () =>
     Effect.gen(function* () {

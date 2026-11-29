@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -774,4 +774,200 @@ describe('a release errand', () => {
       }).pipe(Effect.provide(withHost(host, database)))
     }),
   )
+})
+
+describe('the coordinator preparing release branches', () => {
+  it.live('makes branches from a commit or tag, and preserves the branch already on the host', () => {
+    const { working, bare } = hosted(PATH)
+    const host = makeFakeService({ pushUrl: () => bare })
+    host.addRepository(PATH)
+    const git = (...args: Array<string>) => execFileSync('git', args, { cwd: working, encoding: 'utf8' }).trim()
+    const initial = git('rev-parse', 'HEAD')
+    git('tag', 'v0.7.0', initial)
+    git('push', bare, 'v0.7.0')
+    writeFileSync(join(working, 'release.txt'), 'Release')
+    git('add', 'release.txt')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'Prepare the release')
+    const later = git('rev-parse', 'HEAD')
+    git('push', bare, 'main')
+    const at = (branch: string) => git('--git-dir', bare, 'rev-parse', `refs/heads/${branch}`)
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(working)
+      const message = yield* turn(coordinator, 'Prepare the release branches')
+      const create = (branch: string, from?: string) => callTool(coordinator, 'create_branch', { branch, from, message })
+      for (const invalid of ['  ', '-force', 'release/*', 'release..old', 'release/']) {
+        assert.include(yield* create(invalid), "isn't a name git takes")
+      }
+      assert.include(yield* create('release/0.7', '-main'), "isn't a branch, a tag or a commit")
+      assert.include(yield* create('release/0.7', 'no-such-ref'), 'has no branch, tag or commit no-such-ref')
+      assert.include(yield* create('release/0.7', 'f'.repeat(40)), 'has no branch, tag or commit')
+      assert.include(yield* create('refs/heads/release/0.7', 'v0.7.0'), 'Made release/0.7')
+      assert.strictEqual(at('release/0.7'), initial)
+      assert.include(yield* create('release/0.8', later), 'Made release/0.8')
+      assert.strictEqual(at('release/0.8'), later)
+      assert.include(yield* create('release/0.7', initial), 'already')
+      assert.include(yield* create('release/0.7'), 'never moves a branch that is there')
+      assert.strictEqual(at('release/0.7'), initial)
+    }).pipe(Effect.provide(withHost(host)))
+  })
+
+  it.live('opens a release pull request once with its requested draft status and reports when the branch cannot be read', () => {
+    const { host, working } = github()
+    const failing: FakeService = {
+      ...host,
+      branchHead: (repo, branch) =>
+        branch === 'release/missing' || branch === 'release/offline'
+          ? Effect.fail(
+              new ConnectorFailed({
+                product: 'github',
+                reason: branch === 'release/missing' ? 'not_found' : 'unreachable',
+                message: 'The release host is offline',
+              }),
+            )
+          : host.branchHead(repo, branch),
+    }
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(working)
+      const message = yield* turn(coordinator, 'Open a draft to bring the release fixes back to main')
+      const open = (from: string, title = 'Bring back fixes', draft = true) =>
+        callTool(coordinator, 'open_pull_request', {
+          from,
+          title,
+          draft,
+          body: '  Fix the installer.  ',
+          message,
+        })
+      assert.include(yield* open('main'), 'main is both')
+      assert.include(yield* open('release/0.7', '  '), 'Give it a title')
+      assert.include(yield* open('release/missing'), 'has no branch release/missing')
+      assert.include(yield* open('release/offline'), 'The release host is offline')
+      assert.match(yield* open('release/0.7'), /Opened .* as a draft: release\/0\.7 into main/)
+      assert.include(yield* open('release/0.7', 'Alternative title'), 'is open from release/0.7 already, into main')
+      assert.match(yield* open('release/0.8', 'Merge the installer fix', false), /Opened PR #\d+ \([^)]+\): release\/0\.8 into main/)
+      const repo = yield* host.repository(PATH)
+      const drafted = yield* host.findChange(repo, 'release/0.7')
+      assert.strictEqual(drafted?.draft, true)
+      assert.strictEqual(drafted?.body, 'Fix the installer.')
+    }).pipe(Effect.provide(withHost(failing)))
+  })
+})
+
+describe('the coordinator’s release fallbacks', () => {
+  it.live('distinguishes a refused tag from an uncertain move and can delete a tag on the person’s word', () => {
+    const { host, repository, working } = github()
+    const tag = 'v0.7.0'
+    const replies: ReadonlyArray<ConnectorFailed['reason']> = ['forbidden', 'unreachable', 'rejected']
+    let attempts = 0
+    const refusing: FakeService = {
+      ...host,
+      pushTag: (_repo, _wanted) =>
+        Effect.suspend(() =>
+          Effect.fail(
+            new ConnectorFailed({
+              product: 'github',
+              reason: replies[attempts++] ?? 'forbidden',
+              message: 'The release tag is protected.',
+            }),
+          ),
+        ),
+    }
+    return Effect.gen(function* () {
+      const { coordinator, sql } = yield* project(working)
+      const message = yield* turn(coordinator, 'Make the release tags')
+      const push = (input: Record<string, unknown>) => callTool(coordinator, 'push_tag', { tag, message, ...input })
+      assert.include(yield* push({ tag: 'v0.7.lock' }), "isn't a name git takes")
+      assert.include(yield* push({}), 'The code host said: The release tag is protected.')
+      assert.include(yield* push({ tag: 'v0.7.1' }), 'The release tag is protected.')
+      host.tagByHand(PATH, tag, OTHER)
+      assert.include(yield* push({ move: true }), 'The release tag is protected.')
+      const receipts = yield* sql<{ state: string }>`SELECT state FROM mutation_receipts WHERE operation = 'push_tag' ORDER BY rowid`
+      assert.deepStrictEqual(
+        receipts.map(({ state }) => state),
+        ['failed', 'uncertain', 'uncertain'],
+      )
+      assert.strictEqual((yield* host.tag(repository, tag))?.commit, OTHER)
+      const remove = yield* turn(coordinator, 'Delete the old release tag')
+      assert.include(yield* push({ delete: true, message: remove }), `Deleted the tag ${tag}`)
+      assert.isNull(yield* host.tag(repository, tag))
+      assert.deepStrictEqual(host.tagsDeleted, [tag])
+    }).pipe(Effect.provide(withHost(refusing)))
+  })
+
+  it.live('shows a gate, run and draft without web links and says when the host declined to rerun CI', () => {
+    const { host, working } = github()
+    const withoutLinks: FakeService = {
+      ...host,
+      release: (repo, tag) =>
+        Effect.map(host.release(repo, tag), (release) => (release === null ? null : { ...release, name: null, url: null })),
+      runs: (repo, tag) =>
+        Effect.map(host.runs(repo, tag), (runs) =>
+          runs.map((run) => ({
+            ...run,
+            url: run.name === 'rerun with a button' ? run.url : null,
+            gates: run.gates.map((gate) => ({ ...gate, url: null })),
+          })),
+        ),
+      rerunFailed: () => Effect.succeed(false),
+      approveRun: (repo, run, gate) => Effect.map(host.approveRun(repo, run, gate), (after) => ({ ...after, url: null })),
+      publishRelease: (repo, tag, input) => Effect.map(host.publishRelease(repo, tag, input), (out) => ({ ...out, url: null })),
+    }
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(working)
+      const tag = 'v0.7.0'
+      const unlinked = host.startRun(PATH, { ref: tag, name: 'rerun without a button', state: 'failed' })
+      const linked = host.startRun(PATH, { ref: tag, name: 'rerun with a button', state: 'failed' })
+      host.tagByHand(PATH, tag, OTHER)
+      host.draftRelease(PATH, tag)
+      host.startRun(PATH, { ref: tag, name: 'signed installer', gates: [{ name: 'sign' }] })
+      host.startRun(PATH, { ref: tag, name: 'protected deploy', gates: [{ name: 'production', approvable: false }] })
+      const read = yield* callTool(coordinator, 'read_release', { tag })
+      assert.include(read, `A draft release of ${tag}`)
+      assert.include(read, '(environment): approve_release_run gives it')
+      assert.include(read, 'another of its reviewers approves it. Where')
+      assert.include(read.split('\n'), `- rerun without a button (run ${unlinked.id}): failed`)
+      const rerun = (workflow: string) => callTool(coordinator, 'rerun_failed_jobs', { tag, workflow })
+      assert.strictEqual(yield* rerun('rerun without a button'), "GitHub didn't run rerun without a button again.")
+      assert.include(yield* rerun('rerun with a button'), linked.url ?? 'no link')
+      const message = yield* turn(coordinator, 'Approve signing and publish the release')
+      assert.include(yield* callTool(coordinator, 'approve_release_run', { tag, workflow: 'signed installer', message }), 'it goes on now.')
+      assert.include(yield* callTool(coordinator, 'publish_release', { tag, message }), `Published ${tag}. Everyone`)
+      const again = yield* turn(coordinator, 'Is the release published now?')
+      assert.include(yield* callTool(coordinator, 'publish_release', { tag, message: again }), 'is published already.')
+      assert.include(yield* callTool(coordinator, 'read_release', { tag }), `${tag} is published:`)
+    }).pipe(Effect.provide(withHost(withoutLinks)))
+  })
+
+  it.live('only puts regular files within the size limit in Bitbucket Downloads', () => {
+    const host = makeFakeService({ product: 'bitbucket_cloud' })
+    host.addRepository(PATH)
+    const { working } = hosted(PATH)
+    const oversized = join(working, 'large.zip')
+    writeFileSync(oversized, '')
+    truncateSync(oversized, 512 * 1024 * 1024 + 1)
+    writeFileSync(join(working, 'installer.bin'), 'installer')
+    const mediaTypes: Array<string> = []
+    const inspect: FakeService = {
+      ...host,
+      publishRelease: (repo, tag, input) =>
+        Effect.tap(host.publishRelease(repo, tag, input), () =>
+          Effect.sync(() => {
+            mediaTypes.push(...(input.files ?? []).map((one) => one.mediaType))
+          }),
+        ).pipe(Effect.map((out) => ({ ...out, url: null }))),
+    }
+    return Effect.gen(function* () {
+      const { coordinator } = yield* project(working)
+      const tag = 'v0.7.0'
+      const message = yield* turn(coordinator, 'Put the installer in Downloads')
+      const publish = (file: string) => callTool(coordinator, 'publish_release', { tag, files: [file], message })
+      assert.include(yield* publish('installer.bin'), 'push_tag makes it first')
+      host.tagByHand(PATH, tag, OTHER)
+      assert.include(yield* publish('missing.bin'), "isn't a file")
+      assert.include(yield* publish('.'), "isn't a file")
+      assert.include(yield* publish('large.zip'), 'over 512 MiB')
+      assert.lengthOf(host.published, 0)
+      assert.strictEqual(yield* publish('installer.bin'), "Put installer.bin in meridian/api's Downloads, for v0.7.0.")
+      assert.deepStrictEqual(mediaTypes, ['application/octet-stream'])
+    }).pipe(Effect.provide(withHost(inspect)), Effect.ensuring(Effect.sync(() => truncateSync(oversized, 0))))
+  })
 })

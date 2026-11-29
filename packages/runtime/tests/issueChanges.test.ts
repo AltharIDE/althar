@@ -4,12 +4,13 @@ import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { migrations } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { coordinatorNews, modelNamer } from '../src/coordinatorNews'
+import { NotFound } from '../src/errors'
 import { Instance } from '../src/Instance'
 import { ChangesClosed, IssueChanges } from '../src/IssueChanges'
 import { Issues } from '../src/Issues'
@@ -790,5 +791,245 @@ describe('changes to issues', () => {
         assert.strictEqual((yield* tracker.issue('MER-234')).status.name, 'Canceled')
       }).pipe(Effect.provide(withQueries({ linear: tracker })))
     })
+  })
+})
+
+describe('issue changes that can only partly apply', () => {
+  it.live('shows a card as applying on a second press and sends one tracker update', () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>()
+      const proceed = yield* Deferred.make<void>()
+      const tracker = makeFakeService({
+        product: 'linear',
+        waitsFor: (method) =>
+          method === 'update' ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(proceed))) : Effect.void,
+      })
+      tracker.addIssue({ ref: 'MER-231', title: 'Rate-limit refunds like charges' })
+      yield* Effect.gen(function* () {
+        yield* connect('linear')
+        const { threadId, access } = yield* project()
+        assert.match(yield* callTool(access, 'change_issues', { changes: [{ issue: 'MER-231', priority: 'low' }] }), /^Proposed /)
+        const [card] = yield* cardsIn(threadId)
+        const { personId } = yield* Instance
+        const changes = yield* IssueChanges
+        const first = yield* Effect.forkChild(changes.apply(card?.changesId ?? '', personId))
+        yield* Deferred.await(entered)
+        assert.strictEqual((yield* changes.apply(card?.changesId ?? '', personId)).state, 'applying')
+        assert.instanceOf(yield* Effect.flip(changes.discard(card?.changesId ?? '', personId)), ChangesClosed)
+        yield* Deferred.succeed(proceed, undefined)
+        assert.strictEqual((yield* Fiber.join(first)).state, 'applied')
+        assert.lengthOf(tracker.issueChanges, 1)
+      }).pipe(Effect.provide(withQueries({ linear: tracker })))
+    }),
+  )
+
+  it.live('keeps successful issues applied and retries only the issue the tracker refused', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { threadId, access } = yield* project()
+      const changes = yield* IssueChanges
+      const { personId } = yield* Instance
+      tracker.failNext('update', 'forbidden', undefined, undefined, { message: 'Only a maintainer can change priority' })
+      const said = yield* callTool(access, 'change_issues', {
+        changes: [
+          { issue: 'MER-231', priority: 'low' },
+          { issue: 'MER-232', priority: 'medium' },
+        ],
+        note: '  ',
+        at_once: true,
+      })
+      assert.include(said, 'MER-231: Linear says this account may not change it: Only a maintainer can change priority')
+      assert.notInclude(said, 'MER-232: Linear says')
+      const [card] = yield* cardsIn(threadId)
+      assert.strictEqual(card?.state, 'failed')
+      assert.isNull(card?.note)
+      assert.strictEqual(card?.error, 'MER-231 didn’t change.')
+      assert.deepStrictEqual(
+        card?.issues.map((issue) => [issue.key, issue.applied]),
+        [
+          ['MER-231', false],
+          ['MER-232', true],
+        ],
+      )
+      const after = yield* changes.apply(card?.changesId ?? '', personId)
+      assert.strictEqual(after.state, 'applied')
+      assert.deepStrictEqual(
+        tracker.issueChanges.map(({ ref }) => ref),
+        ['MER-232', 'MER-231'],
+      )
+      assert.instanceOf(yield* Effect.flip(changes.discard(after.changesId, personId)), ChangesClosed)
+      assert.instanceOf(yield* Effect.flip(changes.apply('missing', personId)), NotFound)
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+
+  it.live('retries a short tracker slowdown and leaves a long or unreadable wait for the person', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { threadId, access } = yield* project()
+      const change = () =>
+        callTool(access, 'change_issues', {
+          changes: [{ issue: 'MER-231', remove_labels: ['bug'], priority: 'low' }],
+          at_once: true,
+        })
+      for (const retryAt of ['tomorrow-ish', new Date(Date.now() + 60 * 60_000).toISOString()]) {
+        tracker.failNext('update', 'rate_limited', retryAt)
+        assert.include(yield* change(), 'Linear asks Althar to wait before trying again.')
+        assert.lengthOf(tracker.issueChanges, 0)
+      }
+      tracker.failNext('update', 'rate_limited', new Date(Date.now() - 1000).toISOString())
+      assert.include(yield* change(), 'Done: MER-231:')
+      assert.deepStrictEqual(
+        (yield* cardsIn(threadId)).map(({ state }) => state),
+        ['failed', 'failed', 'applied'],
+      )
+      assert.lengthOf(tracker.issueChanges, 1)
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+
+  it.live('records why a pending change could not apply after its tracker lost sign-in', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      const connection = yield* connect('linear')
+      const { threadId, access } = yield* project()
+      const sql = yield* SqlClient.SqlClient
+      const changes = yield* IssueChanges
+      const { personId } = yield* Instance
+      assert.match(yield* callTool(access, 'change_issues', { changes: [{ issue: 'MER-231', priority: 'low' }] }), /^Proposed /)
+      const [card] = yield* cardsIn(threadId)
+      yield* sql`UPDATE connections SET state = 'reauth_required' WHERE id = ${connection.id}`
+      const result = yield* changes.apply(card?.changesId ?? '', personId)
+      assert.strictEqual(result.state, 'failed')
+      assert.include(result.issues[0]?.error, 'Sign in again in Settings')
+      assert.lengthOf(tracker.issueChanges, 0)
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+
+  it.live('posts a batch comment where it can and names each issue it could not comment on', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { threadId, access } = yield* project()
+      const comment = (issues: ReadonlyArray<string>, body: string) => callTool(access, 'comment_on_issue', { issues, body })
+      assert.include(yield* comment(['MER-231', 'MER-232'], '  '), 'comment: it is empty')
+      assert.include(yield* comment(['MISSING-1', 'MISSING-2'], 'Ready.'), 'can’t find MISSING-2')
+      assert.include(yield* comment(['MER-231', 'https://linear.app/meridian/issue/MER-231'], 'Ready.'), 'Name each issue once')
+      assert.lengthOf(yield* cardsIn(threadId), 0)
+      tracker.failNext('comment', 'forbidden', undefined, undefined, { message: '' })
+      const said = yield* comment(['MER-231', 'MER-232', 'MISSING-1'], '  Ready.  ')
+      assert.include(said, 'Commented on MER-232.')
+      assert.include(said, 'MER-231: not posted: Linear says this account may not change it.')
+      assert.include(said, 'can’t find MISSING-1')
+      assert.deepStrictEqual(tracker.issueComments('MER-231'), [])
+      assert.deepStrictEqual(tracker.issueComments('MER-232'), ['Ready.'])
+      tracker.failNext('comment', 'rejected', undefined, undefined, { message: '' })
+      assert.include(yield* callTool(access, 'comment_on_issue', { issue: 'MER-231', body: 'Retry' }), "wasn't posted: Linear refused it.")
+      assert.deepStrictEqual(
+        (yield* cardsIn(threadId)).map(({ state }) => state),
+        ['failed', 'failed'],
+      )
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+
+  it.live('keeps a proposed batch comment off the tracker until the person applies it', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      const connection = yield* connect('linear')
+      const { projectId, threadId } = yield* project()
+      const changes = yield* IssueChanges
+      const { personId } = yield* Instance
+      const made = yield* changes.commentOnEach({
+        projectId,
+        threadId,
+        targets: [
+          { connectionId: connection.id, ref: 'MER-231' },
+          { connectionId: 'gone', ref: 'MER-232' },
+        ],
+        body: 'Ready to review.',
+        direct: false,
+        by: 'coordinator',
+        actorId: personId,
+      })
+      assert.include(made.left[0], 'isn’t connected to Althar any more')
+      assert.strictEqual(made.card?.state, 'pending')
+      assert.deepStrictEqual(tracker.issueComments('MER-231'), [])
+      yield* changes.apply(made.card?.changesId ?? '', personId)
+      assert.deepStrictEqual(tracker.issueComments('MER-231'), ['Ready to review.'])
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+})
+
+describe('issue changes from a lead', () => {
+  it.live('tells a lead which names in its batch could be changed and refuses an oversized batch', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { projectId, access } = yield* project()
+      const { task, lead } = yield* led(projectId, access, 'Review multiple issue updates', 'MER-231')
+      const unknown = { issues: ['MISSING-1', 'MISSING-2'] }
+      assert.include(yield* callTool(lead, 'change_issue', { ...unknown, priority: 'low' }), 'can’t find MISSING-2')
+      assert.include(yield* callTool(lead, 'comment_on_issue', { ...unknown, body: 'Update' }), 'can’t find MISSING-1')
+      assert.include(yield* callTool(lead, 'comment_on_issue', { issues: ['MISSING-1'], body: 'Update' }), 'can’t find MISSING-1')
+      assert.include(
+        yield* callTool(lead, 'change_issue', {
+          issues: Array.from({ length: 51 }, (_, i) => `MER-${i + 1}`),
+          priority: 'low',
+        }),
+        'name at most 50',
+      )
+      assert.lengthOf(yield* cardsIn(task.threadId), 0)
+      const said = yield* callTool(lead, 'change_issue', {
+        changes: [
+          { issue: 'MISSING-1', priority: 'low' },
+          { issue: 'MER-232', priority: 'medium' },
+        ],
+      })
+      assert.include(said, 'Proposed MER-232: priority to Medium.')
+      assert.include(said, 'can’t find MISSING-1')
+      assert.deepStrictEqual(
+        (yield* cardsIn(task.threadId))[0]?.issues.map(({ key }) => key),
+        ['MER-232'],
+      )
+      assert.lengthOf(tracker.issueChanges, 0)
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE external_links SET connection_id = NULL WHERE task_id = ${task.id} AND kind = 'issue'`
+      assert.include(yield* callTool(lead, 'change_issue', { priority: 'low' }), 'The tracker MER-231 is on isn’t connected')
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+
+  it.live('explains a link refusal and preserves the issue without a link', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      const connection = yield* connect('linear')
+      const { projectId, access } = yield* project()
+      const { task, lead } = yield* led(projectId, access, 'Link the open pull request', 'MER-231')
+      const sql = yield* SqlClient.SqlClient
+      const at = new Date().toISOString()
+      yield* sql`INSERT INTO external_links ${sql.insert({
+        id: yield* newId(Ids.externalLink),
+        projectId,
+        taskId: task.id,
+        connectionId: connection.id,
+        product: 'linear',
+        kind: 'change',
+        externalId: 'pr-12',
+        ref: 'meridian/api#12',
+        key: '#12',
+        url: 'https://github.com/meridian/api/pull/12',
+        snapshot: '{}',
+        createdAt: at,
+        updatedAt: at,
+      })}`
+      tracker.failNext('link', 'not_found')
+      assert.include(yield* callTool(lead, 'link_pull_request'), "Couldn't link #12 to MER-231: Linear doesn’t have it any more")
+      assert.deepStrictEqual(tracker.linksOn('MER-231'), [])
+      const [card] = yield* cardsIn(task.threadId)
+      assert.strictEqual(card?.state, 'failed')
+      assert.deepStrictEqual(card?.issues[0]?.changes, [{ field: 'link', to: 'https://github.com/meridian/api/pull/12' }])
+      const [stored] = yield* sql<{ title: string }>`
+        SELECT json_extract(changes, '$[0].link.title') AS title FROM issue_changes WHERE id = ${card?.changesId ?? ''}`
+      assert.strictEqual(stored?.title, '#12: #12')
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
   })
 })
