@@ -59,6 +59,8 @@ export const SYNC_EVERY = Duration.seconds(15)
  * command run again, joins it as it was, setup and builds and all, rather than a folder opened afresh.
  */
 export const TAKEN_UP_FOR = Duration.minutes(10)
+/** How long the task waits for a folder its worker kept to be taken up as the worker's stream comes back, before it opens one. */
+const TAKING_UP_FOR = Duration.seconds(20)
 
 const OBJECT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 /** What the home keeps of a task's folder open on a worker, to take it up again after a restart (`WorkerLedger.folders`). */
@@ -750,6 +752,24 @@ export const workerExecution = (
         // Its own folder closing there goes first: its last work comes home before it opens again.
         const before = closing.get(input.worktree)
         if (before !== undefined) yield* Effect.promise(() => before)
+        // One the worker kept while the home was away, not yet taken up as its stream comes back: joined once it is.
+        const keptThere = ledger?.()
+          ?.outstanding?.(input.workerId)
+          .some((run) => run.workspaceId === input.workspaceId && ledger()?.folders?.of(input.workerId, run.runId) !== undefined)
+        if (keptThere === true) {
+          const taken = yield* Effect.gen(function* () {
+            for (let waited = 0; waited < Duration.toMillis(TAKING_UP_FOR); waited += 100) {
+              const found = holdAt(input)
+              if (found?.hold.shared === true) return found
+              yield* Effect.sleep(Duration.millis(100))
+            }
+            return undefined
+          })
+          if (taken !== undefined) {
+            yield* use(taken.hold, input.kind)
+            return { hold: taken.hold, joined: true }
+          }
+        }
         const scope = yield* Scope.make()
         const opened = yield* Effect.exit(
           openRun({

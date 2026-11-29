@@ -13,7 +13,15 @@ import { setInterval, setTimeout as delay } from 'node:timers/promises'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Client, credentials, status } from '@grpc/grpc-js'
-import { isWorkerBusy, makeAgentWorkerPool, readBytes, runAgentMethod, sizeOfBytes, type AgentRunAssignment } from '../src/agentRuns.ts'
+import {
+  isWorkerBusy,
+  makeAgentWorkerPool,
+  readBytes,
+  runAgentMethod,
+  sizeOfBytes,
+  type AgentRunAssignment,
+  type WorkerAgentProcess,
+} from '../src/agentRuns.ts'
 import { agentToolsMethod } from '../src/agentTools.ts'
 import { agentPreviewMethod } from '../src/agentPreviews.ts'
 import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc.ts'
@@ -160,6 +168,8 @@ const fixture = async (t: TestContext, id = homeId, { removed = false, many = fa
     root,
     path,
     revoke: () => enrolled.delete(fingerprint),
+    /** Enrolled again, as before it was revoked. */
+    restore: () => enrolled.set(fingerprint, workerId),
     unassign: () => {
       const run = outstanding.get(workerId)
       if (run !== undefined) withdrawn.add(run.runId)
@@ -1307,7 +1317,8 @@ void test(
           if (second.child.exitCode !== null) throw new Error(second.stderr())
           if (competing.pool.list(projectId).length > 0) break
         }
-        equal(competing.pool.list(projectId)[0]?.busy, true)
+        // Another home's run goes beside this one, in a folder of its own: neither holds the account for itself.
+        equal(competing.pool.list(projectId)[0]?.busy, false)
         let sentWorkspace = false
         const competed = {
           ...checkout,
@@ -1316,9 +1327,11 @@ void test(
             yield bundle
           },
         }
-        await rejects(competing.pool.start(workerId, placement, { checkout: competed, toolPort }), /worker account is busy/i)
-        equal(sentWorkspace, false)
+        const beside = await competing.pool.start(workerId, placement, { checkout: competed, toolPort })
+        ok(sentWorkspace)
+        ok(beside.workspacePath !== agent.workspacePath)
         ok(agent.ownsRun())
+        equal((await beside.stop()).outcome, AgentRunOutcome.STOPPED)
       }
       ok(agent.startHelper !== undefined)
       let echoedHelper!: (bytes: Uint8Array) => void
@@ -1890,3 +1903,153 @@ void test('lists a folder of the run, and says where it has none to list', { tim
   await rejects(refused, /isn’t there on the worker/)
   worker.call.end()
 })
+
+void test(
+  'the native worker runs two tasks side by side, as many commands as asked, a terminal, and keeps a folder through its home’s absence',
+  { timeout: 60_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path, revoke, restore, runs } = await fixture(t, homeId, { many: true })
+    const workspaces = join(root, 'workspaces')
+    mkdirSync(workspaces, { mode: 0o700 })
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    const git = (...args: string[]) =>
+      execFileSync('/usr/bin/git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: repo })
+        .toString()
+        .trim()
+    git('init', '--quiet', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'Home source\n')
+    git('add', 'README.md')
+    git('commit', '--quiet', '-m', 'Base')
+    const head = git('rev-parse', 'HEAD')
+    const tree = git('rev-parse', 'HEAD^{tree}')
+    git('update-ref', 'refs/althar/worker-snapshot', git('commit-tree', tree, '-p', head, '-m', 'Snapshot'))
+    const archive = join(root, 'checkout.bundle')
+    git('bundle', 'create', archive, 'refs/althar/worker-snapshot')
+    const bundle = readFileSync(archive)
+    const checkout = {
+      size: bundle.length,
+      head,
+      sha256: createHash('sha256').update(bundle).digest(),
+      contents: async function* () {
+        yield bundle
+      },
+    }
+    const tools = createServer((_request, response) => response.end('home tools'))
+    tools.listen(0, '127.0.0.1')
+    await once(tools, 'listening')
+    const toolPort = (tools.address() as AddressInfo).port
+    t.after(() => {
+      tools.close()
+      tools.closeAllConnections()
+    })
+    const config = join(root, 'agent-config')
+    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + home.port,
+        homeId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-8192)))
+    t.after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const done = once(child, 'exit')
+      child.kill('SIGTERM')
+      await done
+    })
+    for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(8000) })) {
+      if (child.exitCode !== null) throw new Error(stderr)
+      if (pool.list(projectId).length > 0) break
+    }
+    equal(pool.list(projectId)[0]?.sideBySide, true, stderr)
+    // Two tasks' folders, each with no agent of its own, opened at once on the one worker.
+    const other = 'ws_' + '8'.repeat(32)
+    const [kept, beside] = await Promise.all([
+      pool.start(workerId, { ...placement, providerId: '' }, { checkout, keep: true, toolPort }),
+      pool.start(workerId, { projectId, workspaceId: other, providerId: '' }, { checkout, keep: true, toolPort }),
+    ])
+    ok(kept.workspacePath !== beside.workspacePath, stderr)
+    equal(pool.list(projectId)[0]?.running, 2)
+    kept.output.resume()
+    beside.output.resume()
+    // As many commands in one folder as asked, more than an older release's eight.
+    const running = []
+    for (let index = 0; index < 12; index += 1)
+      running.push(
+        await kept.startCommand({
+          id: 'proc_' + index.toString(16).repeat(32),
+          directory: '',
+          command: `echo ${index} > command-${index}.txt; sleep 30`,
+          output: () => undefined,
+        }),
+      )
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) }))
+      if (existsSync(join(kept.workspacePath, 'command-11.txt'))) break
+    for (const one of running) await one.stop()
+    // A terminal in its folder: the shell answers what it is typed, at its size, and says what runs in front of it.
+    ok(kept.startTerminal !== undefined)
+    let printed = ''
+    const fronts: string[] = []
+    const terminal = await kept.startTerminal({
+      id: 'proc_' + 'e'.repeat(32),
+      directory: '',
+      cols: 100,
+      rows: 30,
+      output: (bytes) => (printed += Buffer.from(bytes).toString()),
+      front: (name) => fronts.push(name),
+    })
+    await terminal.write(Buffer.from('stty size; echo "from the $TERM terminal"\n'))
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) }))
+      if (printed.includes('from the xterm-256color terminal')) break
+    ok(printed.includes('30 100'), printed)
+    terminal.resize(120, 40)
+    await terminal.write(Buffer.from('stty size\n'))
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) })) if (printed.includes('40 120')) break
+    await terminal.write(Buffer.from('sleep 3\n'))
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(8000) })) if (fronts.includes('sleep')) break
+    ok(fronts.length > 0, stderr)
+    await terminal.write(Buffer.from('\u0003exit 0\n'))
+    equal((await terminal.exit).exitCode, 0, printed)
+    // Its folder's files are listed, and what it did there is kept with it.
+    writeFileSync(join(kept.workspacePath, 'kept.txt'), 'still here\n')
+    ok(kept.listFiles !== undefined && kept.writeFile !== undefined)
+    await kept.writeFile('.althar/canvases/flow/index.html', Buffer.from('<p>v1</p>'))
+    deepEqual(await kept.listFiles('.althar/canvases'), [{ path: 'flow/index.html', size: 9 }])
+    // The home's streams end, as when it restarts: the worker keeps both folders going for it.
+    const taken = new Promise<WorkerAgentProcess>((resolve) => {
+      pool.keepRuns({
+        wants: (_worker, run) => (run.runId === kept.runId ? { toolPort } : undefined),
+        taken: (_worker, _run, process) => resolve(process),
+        lost: (_worker, runId) => ok(runId !== kept.runId, `${runId} was lost: ${stderr}`),
+      })
+    })
+    revoke()
+    await kept.exit.catch(() => undefined)
+    await beside.exit.catch(() => undefined)
+    restore()
+    // Back: the one the home wants is taken up as it was, and the other, which it doesn't, is stopped.
+    const again = await taken
+    equal(again.workspacePath, kept.workspacePath)
+    equal(Buffer.from((await again.readFile!('kept.txt')).bytes).toString(), 'still here\n')
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(15000) })) if (!runs.has(beside.runId)) break
+    ok(!runs.has(beside.runId), stderr)
+    const changed = await again.readPatch(tree, head)
+    ok(readBytes(changed.patch).toString().includes('kept.txt'))
+    changed.release?.()
+    const echo = await again.startCommand({ id: 'proc_' + 'f'.repeat(32), directory: '', command: 'cat kept.txt', output: () => undefined })
+    equal((await echo.exit).exitCode, 0)
+    equal((await again.stop()).outcome, AgentRunOutcome.STOPPED)
+  },
+)
