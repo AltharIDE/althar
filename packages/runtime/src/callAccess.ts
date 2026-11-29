@@ -33,6 +33,8 @@ export type Locator =
   | 'launch'
   | 'preview_socket'
   | 'worker_snapshot'
+  /** A picture by its digest, from the artifact store, which a member is refused until a digest is traced to its project. */
+  | 'picture'
 
 export type CallAccess =
   /** Anyone connected: the connection's own state, or the home's harmless descriptions. */
@@ -63,6 +65,7 @@ export const locatorField: Record<Locator, string> = {
   launch: 'id',
   preview_socket: 'socket',
   worker_snapshot: 'id',
+  picture: 'digest',
 }
 
 /** The table each stored locator's id is a row of. Every project-scoped row carries its project (architecture 07). */
@@ -155,6 +158,8 @@ export const callAccess = {
   RemoveWorker: org('pools.manage'),
   CreateWorkerCode: org('pools.manage'),
   SetWorkerProjects: org('pools.manage'),
+  UpdateWorker: org('pools.manage'),
+  CancelWorkerUpdate: org('pools.manage'),
 
   // Code hosts and trackers the home is connected to.
   StartSignIn: org('integrations.manage'),
@@ -176,6 +181,7 @@ export const callAccess = {
   PublishRepository: org('projects.create'),
   ListHostRepositories: org('projects.create'),
   ListRepositoryOwners: org('projects.create'),
+  ReadHostReach: org('projects.create'),
 
   // The person's own setup.
   AddAccount: personal,
@@ -311,6 +317,7 @@ export const callAccess = {
   HoldPlan: plan('coordinator.talk'),
   ChangePlan: plan('coordinator.talk'),
   ApplyPreset: plan('coordinator.talk'),
+  PlacePlan: plan('tasks.run'),
 
   // Reading a task and its threads.
   SeeTask: task('project.view'),
@@ -331,6 +338,7 @@ export const callAccess = {
   OpenCode: thread('project.view'),
   ShowEarlier: thread('project.view'),
   GetCanvas: on('canvas')('project.view'),
+  ReadPicture: on('picture')('project.view'),
   ReadCanvasText: on('canvas')('project.view'),
 
   // Talking to agents and steering tasks: one's own, or with Maintain anyone's.
@@ -374,6 +382,7 @@ export const callAccess = {
   ReopenTask: task('tasks.steer'),
   HandOverHeld: task('tasks.steer'),
   MoveTask: task('tasks.steer'),
+  MoveTaskTo: task('tasks.steer'),
   DropMove: task('tasks.steer'),
   JoinChanges: task('tasks.steer'),
   DropChange: task('tasks.steer'),
@@ -397,6 +406,7 @@ export const callAccess = {
   AnswerQuestion: attention('asks.answer'),
   AnswerCheckout: attention('asks.answer'),
   SettledWithOnePress: task('asks.answer'),
+  FixWithCoordinator: attention('coordinator.talk'),
 
   // Loosening what agents may do.
   SetTaskAllowEverything: task('rules.loosen'),
