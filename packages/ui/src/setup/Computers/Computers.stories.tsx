@@ -3,7 +3,16 @@ import { type ReactNode, useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { Brand } from '../../foundations/brands/brands'
-import { CLOUD_USE, WORKER_AT_WORK, WORKER_FREE, WORKER_FULL, WORKER_OFFLINE, WORKERS } from '../../fixtures/computers'
+import {
+  CLOUD_USE,
+  REACH_OTHER_NETWORK,
+  WORKER_AT_WORK,
+  WORKER_FREE,
+  WORKER_FULL,
+  WORKER_NEVER,
+  WORKER_OFFLINE,
+  WORKERS,
+} from '../../fixtures/computers'
 import { AGENTS_BUSY, AGENTS_FEWER, LOAD_BUSY, LOAD_MEMORY_SHORT, LOAD_SLOTS } from '../../fixtures/load'
 import { AgentsAtOnce, SettingList } from '../Preferences/Preferences'
 import { AddWorkerByHandDialog, Computers, type ComputersProps, type ComputerWorker, HOME } from './Computers'
@@ -73,6 +82,75 @@ export const WorkerAtWork: Story = { args: { opened: WORKER_AT_WORK.id } }
 
 /** Offline, it says so in red, with nothing it has reported. */
 export const WorkerOffline: Story = { args: { opened: WORKER_OFFLINE.id } }
+
+/** One added that has never connected, told apart from one gone offline: in red, with why in a line. */
+export const NeverConnected: Story = {
+  args: { workers: { enabled: true, list: [WORKER_NEVER, WORKER_AT_WORK, { ...WORKER_OFFLINE, away: { line: 'Since Fri 09:41' } }] } },
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement)
+    await expect(page.getByText('Never connected')).toBeVisible()
+    await expect(page.getByText('Can’t reach This Mac')).toBeVisible()
+    await expect(page.getByText('Since Fri 09:41')).toBeVisible()
+  },
+}
+
+/**
+ * Opened out: what it found of its way back over SSH, at the head of its view: why, the likelier fix first with its
+ * line, the other, what it tried folded away, and Check again.
+ */
+export const NeverConnectedOpened: Story = {
+  args: { opened: WORKER_NEVER.id, workers: { enabled: true, list: [WORKER_NEVER] }, onReach: fn() },
+  play: async ({ canvasElement, args }) => {
+    const page = within(canvasElement)
+    await userEvent.click(page.getByRole('button', { name: 'What it tried' }))
+    await expect(page.getByText('hermes-box isn’t on Tailscale')).toBeVisible()
+    await userEvent.click(page.getByRole('button', { name: 'Check again' }))
+    await expect(args.onReach).toHaveBeenCalledWith(WORKER_NEVER.id)
+  },
+}
+export const NeverConnectedOpenedDark: Story = { ...NeverConnectedOpened, play: undefined, globals: { theme: 'dark' } }
+
+/** Its check of the way back running again. */
+export const NeverConnectedChecking: Story = {
+  args: {
+    opened: WORKER_NEVER.id,
+    workers: {
+      enabled: true,
+      list: [{ ...WORKER_NEVER, away: { ...WORKER_NEVER.away, reach: { ...REACH_OTHER_NETWORK, checking: true } } }],
+    },
+    onReach: fn(),
+  },
+}
+
+/**
+ * Added with a code, it reached its home once, so it isn't this: one the window can't ask over SSH, gone offline, with
+ * since when and the ways back, quiet rather than red, as nothing has been found wrong.
+ */
+export const OfflineAskedNothing: Story = {
+  args: {
+    opened: WORKER_OFFLINE.id,
+    workers: {
+      enabled: true,
+      list: [
+        {
+          ...WORKER_OFFLINE,
+          away: {
+            line: 'Since Fri 09:41',
+            reach: {
+              title: 'Linux worker 0fc47e has been offline since Fri 09:41',
+              line: 'It may be off, or unable to reach This Mac.',
+              tone: 'waiting',
+              ways: [
+                { title: 'Check it’s on, and its service running', body: 'On it, systemctl --user status althar-worker says.' },
+                { title: 'Run Tailscale on both', body: 'Then it reaches This Mac wherever either is.' },
+              ],
+            },
+          },
+        },
+      ],
+    },
+  },
+}
 
 /** The home opened out: its readings beside its memory and its workers, then its Agents at once. */
 export const HomeOpened: Story = { args: { opened: HOME, home: { name: 'This Mac', load: LOAD_MEMORY_SHORT, agents: AGENTS_FEWER } } }

@@ -823,7 +823,7 @@ export interface Client {
   /** Has the home sign a worker's own key, as the worker set up over SSH made it: what the worker needs, to hand to it. */
   readonly addWorker: (input: { readonly publicKey: string; readonly name: string; readonly ssh?: string }) => Promise<WorkerGrant>
   /** A one-time code for a machine without SSH to add itself with. */
-  readonly createWorkerCode: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number }>
+  readonly createWorkerCode: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number; readonly id?: string }>
   /** The projects a worker works on, as the person picks them. */
   readonly setWorkerProjects: (workerId: string, projectIds: ReadonlyArray<string>) => Promise<void>
   /** Every account's plan usage; with `refresh`, each account is read again first rather than as kept. */

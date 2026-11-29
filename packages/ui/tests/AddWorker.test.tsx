@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { WORKER_FREE } from '../src/fixtures/computers'
 import { Brand } from '../src/foundations/brands/brands'
 import { AddWorkerDialog, type AddWorkerDialogProps, type WorkerSetupView } from '../src/setup/Computers/AddWorker'
+import type { WorkerReachView } from '../src/setup/Computers/WorkerReachStrip'
 import { AddWorkerByHandDialog, Computers, type ComputersProps, type ComputerWorker, UNINSTALL } from '../src/setup/Computers/Computers'
 
 /*
@@ -45,6 +46,23 @@ const dialog = (props: Partial<AddWorkerDialogProps> = {}) => {
   return handlers
 }
 const running = (change: Partial<WorkerSetupView>): WorkerSetupView => ({ name: 'build-box', phase: 'running', at: 0, ...change })
+/** What a worker that can't reach its home found, as the window words it. */
+const UNREACHED: WorkerReachView = {
+  title: 'build-box can’t reach This Mac',
+  line: 'It’s on another network, 10.0.4.x, without Tailscale.',
+  ways: [
+    {
+      title: 'Install Tailscale on build-box',
+      body: 'Signed in to the same tailnet as This Mac.',
+      command: 'curl -fsSL https://tailscale.com/install.sh | sh',
+    },
+    { title: 'Or put it on This Mac’s network', body: '192.168.1.x, where This Mac is at 192.168.1.24.' },
+  ],
+  tried: [
+    { address: '192.168.1.24:6770', via: 'Local network', said: 'No answer', answered: false },
+    { address: '100.88.12.7:6770', via: 'Tailscale', said: 'build-box isn’t on Tailscale', answered: false },
+  ],
+}
 
 describe('adding a worker', () => {
   it('takes an SSH address, as for a home, and adds it on Enter', async () => {
@@ -117,13 +135,51 @@ describe('adding a worker', () => {
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
   })
 
-  it('once started and checked, waits for it to connect', () => {
+  it('once started and checked, waits for it to connect, its last step', () => {
     dialog({ setup: running({ phase: 'done', at: 6, version: '0.11.0', checked: 'Its sandbox starts, and Codex started.' }) })
     expect(screen.getByText('0.11.0, signature checked')).toBeTruthy()
     expect(screen.getByText('Signed by This Mac')).toBeTruthy()
     expect(screen.getByText('Starts with the machine, updates itself')).toBeTruthy()
     expect(screen.getByText('Its sandbox starts, and Codex started.')).toBeTruthy()
-    expect(screen.getByText('Waiting for it to connect…')).toBeTruthy()
+    const step = screen.getByText('Connect to This Mac').closest('li')
+    expect(step?.dataset.state).toBe('now')
+    expect(within(step!).getByText('Waiting for it to connect')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy()
+  })
+
+  it('says it is finding out whether it reaches its home, where it hasn’t connected yet', () => {
+    dialog({ setup: running({ phase: 'done', at: 6, connect: { reaching: true } }) })
+    expect(screen.getByText('Not connected yet: checking whether it reaches This Mac')).toBeTruthy()
+  })
+
+  it('fails its last step where it can’t reach its home: why, what to do, what it tried, and Check again', async () => {
+    const onReach = vi.fn()
+    dialog({
+      setup: running({
+        phase: 'done',
+        at: 6,
+        checked: 'Its sandbox starts.',
+        connect: { reach: UNREACHED, failed: 'It can’t reach This Mac.' },
+      }),
+      onReach,
+    })
+    expect(screen.getByText('Connect to This Mac').closest('li')?.dataset.state).toBe('failed')
+    expect(screen.getByText('It can’t reach This Mac.')).toBeTruthy()
+    // What the other steps did gives way to what this one found.
+    expect(screen.queryByText('Its sandbox starts.')).toBeNull()
+    expect(screen.getByRole('region', { name: 'build-box can’t reach This Mac' })).toBeTruthy()
+    expect(screen.getByText('It’s on another network, 10.0.4.x, without Tailscale.')).toBeTruthy()
+    expect(screen.getByText('curl -fsSL https://tailscale.com/install.sh | sh')).toBeTruthy()
+    expect(screen.getByText('It stays added, and connects by itself once it can.')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'What it tried' }))
+    expect(screen.getByText('build-box isn’t on Tailscale')).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(onReach).toHaveBeenCalledOnce()
+  })
+
+  it('keeps its last step to come where its check stopped it', () => {
+    dialog({ setup: running({ phase: 'done', at: 5, problem: { title: 'Its agents’ sandbox can’t start on box.', retry: true } }) })
+    expect(screen.getByText('Connect to This Mac').closest('li')?.dataset.state).toBe('later')
   })
 
   it('stops at its check where it found what stops a task, with what lets it, Check again and Allow with sudo', async () => {
@@ -146,7 +202,7 @@ describe('adding a worker', () => {
     })
     expect(screen.getByText('Its agents’ sandbox can’t start on box.')).toBeTruthy()
     expect(screen.getByText('sudo sh -c x')).toBeTruthy()
-    expect(screen.queryByText('Waiting for it to connect…')).toBeNull()
+    expect(screen.queryByText('Waiting for it to connect')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Allow with sudo' }))
     expect(onAllow).toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
@@ -176,6 +232,26 @@ describe('adding a worker', () => {
     expect(screen.getByText("curl … | sh -s -- join 'althar-worker1.x'")).toBeTruthy()
     // Only what the person needs: the line, not how long it lasts or where the worker will show.
     expect(screen.queryByText(/Works for|once it connects/)).toBeNull()
+    expect(screen.getByText('Waiting for it to connect…')).toBeTruthy()
+  })
+
+  it('says the ways a machine reaches its home once nothing has used the code in a while', () => {
+    dialog({
+      way: 'code',
+      code: {
+        command: "curl … | sh -s -- join 'althar-worker1.x'",
+        waited: {
+          title: 'Nothing has used the code yet',
+          line: 'If the line says it can’t reach This Mac:',
+          tone: 'waiting',
+          ways: UNREACHED.ways,
+        },
+      },
+    })
+    expect(screen.getByRole('region', { name: 'Nothing has used the code yet' })).toBeTruthy()
+    expect(screen.getByText('Install Tailscale on build-box')).toBeTruthy()
+    // Nothing to check again from here: the machine says why itself.
+    expect(screen.queryByRole('button', { name: 'Check again' })).toBeNull()
   })
 
   it('without SSH here, offers only the code', () => {
@@ -222,6 +298,35 @@ const sheet = (props: Partial<ComputersProps> = {}) =>
   )
 
 describe('a worker’s sheet', () => {
+  it('says one that never connected apart from one gone offline, and why at the head of its view, with Check again', async () => {
+    const onReach = vi.fn()
+    const never: ComputerWorker = {
+      ...ADDED,
+      state: 'offline',
+      memoryFree: null,
+      diskFree: null,
+      away: { never: true, line: 'Can’t reach This Mac', reach: UNREACHED },
+    }
+    const { unmount } = sheet({ workers: { enabled: true, list: [never] }, opened: null })
+    expect(screen.getByText('Never connected')).toBeTruthy()
+    expect(screen.getByText('Can’t reach This Mac')).toBeTruthy()
+    unmount()
+    sheet({ workers: { enabled: true, list: [never] }, onReach })
+    expect(screen.getByRole('region', { name: 'build-box can’t reach This Mac' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Check again' }))
+    expect(onReach).toHaveBeenCalledWith(ADDED.id)
+  })
+
+  it('says Offline, and since when, for one that went offline; and no strip once it is back', () => {
+    const gone: ComputerWorker = { ...ADDED, state: 'offline', away: { line: 'Since 09:41' } }
+    const { unmount } = sheet({ workers: { enabled: true, list: [gone] }, opened: null })
+    expect(screen.getByText('Offline')).toBeTruthy()
+    expect(screen.getByText('Since 09:41')).toBeTruthy()
+    unmount()
+    sheet({ workers: { enabled: true, list: [{ ...ADDED, away: { never: true, reach: UNREACHED } }] } })
+    expect(screen.queryByRole('region', { name: 'build-box can’t reach This Mac' })).toBeNull()
+  })
+
   it('picks its projects, and signs an agent in that isn’t', async () => {
     const onProjects = vi.fn()
     const onSignIn = vi.fn()

@@ -13,7 +13,7 @@ const admin: WorkerAdmin = {
 }
 const platform = (
   enrolled: NonNullable<WorkerExecutionPlatform['enrolled']>,
-  more: Pick<WorkerExecutionPlatform, 'admin' | 'adds'> = {},
+  more: Pick<WorkerExecutionPlatform, 'admin' | 'adds' | 'addresses'> = {},
 ): WorkerExecutionPlatform => ({
   list: () => [],
   enrolled,
@@ -32,6 +32,39 @@ describe('the home’s workers as Settings › Computers lists them', () => {
         workers: [],
         adds: true,
       })
+    }).pipe(Effect.provide(runtime(':memory:'))),
+  )
+
+  it.effect('says when each was last connected, and where the home asks its workers to reach it', () =>
+    Effect.gen(function* () {
+      const listed = yield* homeWorkers(
+        platform(
+          () => [
+            { workerId: 'worker-never', connected: false, busy: false, providers: [], projectIds: [], seen: null, joinedWith: ['c0de'] },
+            {
+              workerId: 'worker-gone',
+              connected: false,
+              busy: false,
+              providers: [],
+              projectIds: [],
+              seen: { connectedAt: Date.UTC(2026, 10, 27, 8, 0), leftAt: Date.UTC(2026, 10, 27, 9, 41) },
+            },
+            { workerId: 'worker-older', connected: false, busy: false, providers: [], projectIds: [] },
+          ],
+          { addresses: () => ['192.168.1.24:6770', 'mac.local:6770'] },
+        ),
+      )
+      assert.deepStrictEqual('addresses' in listed ? listed.addresses : undefined, ['192.168.1.24:6770', 'mac.local:6770'])
+      assert.deepStrictEqual(
+        listed.workers.map((one) => one.seen),
+        [null, { connectedAt: '2026-11-27T08:00:00.000Z', leftAt: '2026-11-27T09:41:00.000Z' }, undefined],
+      )
+      assert.isFalse(Object.hasOwn(listed.workers[2] ?? {}, 'seen'))
+      // The code each joined with, where one did: the window that made it tells its worker by it.
+      assert.deepStrictEqual(
+        listed.workers.map((one) => one.joinedWith),
+        [['c0de'], undefined, undefined],
+      )
     }).pipe(Effect.provide(runtime(':memory:'))),
   )
 

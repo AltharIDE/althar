@@ -370,3 +370,58 @@ describe('the private worker ledger', () => {
     await expect(openWorkerStore(other, homeId)).rejects.toThrow('private file')
   })
 })
+
+describe('when the ledger last saw each worker', () => {
+  it('tells one that has never connected from one that left, and since when', async () => {
+    let clock = 20_000
+    const store = await openWorkerStore(temporary(), homeId, () => clock)
+    try {
+      const added = store.enrollNamed(fingerprint, 'hermes-box', 'hermes-box')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toBeNull()
+      clock = 21_000
+      store.seen(added, 'connected')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toEqual({ connectedAt: 21_000 })
+      clock = 25_000
+      store.seen(added, 'disconnected')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toEqual({ connectedAt: 21_000, leftAt: 25_000 })
+      // Leaving again keeps when it first left; connecting again starts over.
+      clock = 26_000
+      store.seen(added, 'disconnected')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toEqual({ connectedAt: 21_000, leftAt: 25_000 })
+      clock = 30_000
+      store.seen(added, 'connected')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toEqual({ connectedAt: 30_000 })
+    } finally {
+      store.close()
+    }
+  })
+
+  it('says nothing of a worker enrolled before it kept this, or by command, until it connects', async () => {
+    const profile = temporary()
+    const before = await openWorkerStore(profile, homeId, () => 20_000)
+    const byCommand = before.enroll(fingerprint)
+    before.close()
+    // The ledger kept these from the first open on; a worker enrolled by command has no profile to date it by.
+    const store = await openWorkerStore(profile, homeId, () => 40_000)
+    try {
+      expect(store.workers().find((one) => one.workerId === byCommand)).not.toHaveProperty('seen')
+      store.seen(byCommand, 'connected')
+      expect(store.workers().find((one) => one.workerId === byCommand)?.seen).toEqual({ connectedAt: 40_000 })
+    } finally {
+      store.close()
+    }
+  })
+
+  it('keeps nothing for a worker it doesn’t know or removed', async () => {
+    const store = await openWorkerStore(temporary(), homeId)
+    try {
+      const added = store.enrollNamed(fingerprint, 'hermes-box', null)
+      store.revoke(added)
+      store.seen(added, 'connected')
+      store.seen(`wrk_${'f'.repeat(32)}`, 'connected')
+      expect(store.workers()).toEqual([])
+    } finally {
+      store.close()
+    }
+  })
+})

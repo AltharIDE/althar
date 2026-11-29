@@ -563,10 +563,13 @@ export const workerBusyError = (message: string): Error => Object.assign(new Err
 export const isWorkerBusy = (error: unknown): boolean =>
   error instanceof Error && (error as Error & { readonly workerBusy?: boolean }).workerBusy === true
 
+/** A worker's streams first opened or all closed, by the worker: what the home keeps of when each was last connected. */
+export type AgentWorkerConnectionChanged = (outcome: AgentWorkerConnection, workerId: string) => void
+
 /** The home routes by a verified certificate and the worker's operator-granted project and provider. */
 export const makeAgentWorkerPool = (
   ledger: AgentRunLedger,
-  connectionChanged?: (outcome: AgentWorkerConnection) => void,
+  connectionChanged?: AgentWorkerConnectionChanged,
   /**
    * A home that takes up the runs its workers kept (`keepRuns`): it reconciles nothing a worker may still be at until what
    * takes them up is given, as it starts.
@@ -663,9 +666,9 @@ export const makeAgentWorkerPool = (
         ?.update()
   }
   const previews = makePreviewTunnels()
-  const reportConnection = (outcome: AgentWorkerConnection): void => {
+  const reportConnection = (outcome: AgentWorkerConnection, workerId: string): void => {
     try {
-      connectionChanged?.(outcome)
+      connectionChanged?.(outcome, workerId)
     } catch {
       // Reporting must never interrupt worker execution or cleanup.
     }
@@ -723,7 +726,7 @@ export const makeAgentWorkerPool = (
         if (updatingHere) updating.delete(slot.workerId)
         if (streams?.size === 0) {
           slots.delete(slot.workerId)
-          reportConnection('disconnected')
+          reportConnection('disconnected', slot.workerId)
         }
       }
       if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting')
@@ -1302,7 +1305,7 @@ export const makeAgentWorkerPool = (
           streams.add(slot)
           slots.set(workerId, streams)
           renew(AGENT_WORKER_LEASE_MS)
-          if (streams.size === 1) reportConnection('connected')
+          if (streams.size === 1) reportConnection('connected', workerId)
           sendControl({
             case: 'hello',
             value: create(AgentHomeHelloSchema, {

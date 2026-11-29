@@ -49,6 +49,7 @@ const bridgeOf = (agents: WorkersHost['agents'] = vi.fn(async () => []), check: 
     onSetup: vi.fn(() => () => undefined),
     agents,
     check,
+    reach: vi.fn(async () => ({ kind: 'unknown' as const })),
     signIn: vi.fn(async () => undefined),
     signInAct: vi.fn(async () => undefined),
     onSignIn: vi.fn((heard) => {
