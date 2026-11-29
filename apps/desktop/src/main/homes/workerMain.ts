@@ -100,6 +100,11 @@ export const startWorkerSetups = ({
       throw new Error('Give the worker’s SSH address.')
     return value
   }
+  /** Where the home asks workers to reach it, as a window passes them on: `host:port` each, a few, nothing else. */
+  const homeAddressesOf = (given: unknown): ReadonlyArray<string> =>
+    Array.isArray(given)
+      ? given.filter((one): one is string => typeof one === 'string' && /^[A-Za-z0-9.:[\]_-]{1,270}$/u.test(one)).slice(0, 16)
+      : []
   ipcMain.handle('althar:workers-release', async (event, fresh: unknown) => {
     owner(event)
     try {
@@ -129,6 +134,7 @@ export const startWorkerSetups = ({
       const said = (action as { said?: unknown }).said
       return setups.act({ kind, ...(typeof said === 'string' ? { said: said.slice(0, 2_000) } : {}) })
     }
+    if (kind === 'reach') return setups.act({ kind, addresses: homeAddressesOf((action as { addresses?: unknown }).addresses) })
     if (
       kind !== 'trust' &&
       kind !== 'stop' &&
@@ -149,9 +155,9 @@ export const startWorkerSetups = ({
     operator(event)
     return setups.check(address(at))
   })
-  ipcMain.handle('althar:workers-reach', (event, at: unknown) => {
+  ipcMain.handle('althar:workers-reach', (event, at: unknown, given: unknown) => {
     operator(event)
-    return setups.reach(address(at))
+    return setups.reach(address(at), homeAddressesOf(given))
   })
   ipcMain.handle('althar:workers-sign-in', (event, at: unknown, agent: unknown, way: unknown) => {
     operator(event)

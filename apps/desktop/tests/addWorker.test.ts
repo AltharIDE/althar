@@ -293,6 +293,17 @@ describe('the last step of adding a worker, its connection', () => {
     expect(connect?.reach?.ways[0]?.title).toBe('Install Tailscale on hermes-box')
   })
 
+  it('fails where it reaches its home yet hasn’t connected by its deadline', () => {
+    const reached = {
+      ...base,
+      reach: { kind: 'reach' as const, reach: { ...unreached, tried: [{ address: '100.88.12.7:6770', result: 'answered' as const }] } },
+    }
+    expect(connectOf(reached, words, true)).toMatchObject({
+      failed: 'It reaches This Mac, but hasn’t connected.',
+      reach: { title: 'hermes-box reaches This Mac, but hasn’t connected' },
+    })
+  })
+
   it('doesn’t fail where it reaches its home: it connects in a moment', () => {
     const connect = connectOf(
       { ...base, reach: { kind: 'reach', reach: { ...unreached, tried: [{ address: '100.88.12.7:6770', result: 'answered' }] } } },

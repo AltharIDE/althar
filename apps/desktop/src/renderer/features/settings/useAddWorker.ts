@@ -6,7 +6,16 @@ import type { WorkerCodeView, WorkerSetupView } from '@althar/ui'
 import type { SshHomeTarget } from '../../../homes'
 import { WORKER_STEPS, type WorkerCheck, type WorkerReleaseState, type WorkerSetup } from '../../../workers'
 import { useServices } from '../../data/services'
-import { awayViewOf, codeWaitedOf, reaches, reachViewOf, type ReachWords } from '../../shared/workerReach'
+import {
+  awayViewOf,
+  codeWaitedOf,
+  hostOf,
+  joinedViewOf,
+  reaches,
+  reachViewOf,
+  type ReachWords,
+  unconnectedViewOf,
+} from '../../shared/workerReach'
 
 /*
  * Add a worker, from Settings › Computers (ADR-103): an SSH address, and main installs the worker there
@@ -26,6 +35,11 @@ import { awayViewOf, codeWaitedOf, reaches, reachViewOf, type ReachWords } from 
 export const CONNECT_GRACE = 10_000
 /** Asked and reaching its home, how long before it is asked again, where it still hasn't connected. */
 export const REACH_AGAIN = 20_000
+/**
+ * Found reaching its home, how long it has to connect before the step fails saying it hasn't: its home takes its
+ * certificate there, so only its own service keeps it from connecting.
+ */
+export const CONNECT_DEADLINE = 60_000
 /** How long a code waits unused before the dialog says the ways a machine reaches its home. */
 export const CODE_GRACE = 60_000
 
@@ -202,7 +216,7 @@ export const checkPassed = (setup: Pick<WorkerSetup, 'phase' | 'at'>) => setup.p
  * Its last step, once checked: waiting for it to connect, finding out why not, or what it found. One that can't reach
  * its home fails the step; one that reaches it, connects in a moment.
  */
-export const connectOf = (setup: WorkerSetup, words: Omit<ReachWords, 'name'>): WorkerSetupView['connect'] => {
+export const connectOf = (setup: WorkerSetup, words: Omit<ReachWords, 'name'>, overdue = false): WorkerSetupView['connect'] => {
   if (!checkPassed(setup)) return undefined
   const reaching = setup.reaching === true
   const found = setup.reach
@@ -210,7 +224,9 @@ export const connectOf = (setup: WorkerSetup, words: Omit<ReachWords, 'name'>): 
   if (found === undefined) return { reaching }
   if (found.kind === 'reach')
     return reaches(found.reach)
-      ? { reaching, reach: reachViewOf(found.reach, named) }
+      ? overdue
+        ? { reaching, reach: unconnectedViewOf(named), failed: `It reaches ${words.home}, but hasn’t connected.` }
+        : { reaching, reach: reachViewOf(found.reach, named) }
       : { reaching, reach: reachViewOf(found.reach, named), failed: `It can’t reach ${words.home}.` }
   return {
     reaching,
@@ -220,7 +236,12 @@ export const connectOf = (setup: WorkerSetup, words: Omit<ReachWords, 'name'>): 
 }
 
 /** A setup as the kit's dialog draws it; `words`, the home it joins, for its last step's. */
-export const setupView = (setup: WorkerSetup, words: Omit<ReachWords, 'name'> = { home: 'its home' }): WorkerSetupView => ({
+export const setupView = (
+  setup: WorkerSetup,
+  words: Omit<ReachWords, 'name'> = { home: 'its home' },
+  /** Found reaching its home, it hasn't connected by its deadline (`CONNECT_DEADLINE`). */
+  overdue = false,
+): WorkerSetupView => ({
   name: setup.name,
   phase: setup.phase,
   at: setup.at,
@@ -246,7 +267,7 @@ export const setupView = (setup: WorkerSetup, words: Omit<ReachWords, 'name'> = 
   // One press over SSH: sudo, where the login may; once it couldn't, the command stays to copy.
   canAllow:
     setup.check !== undefined && !setup.check.sandbox.starts && setup.check.sandbox.fix !== undefined && setup.check.allowed === undefined,
-  connect: connectOf(setup, words),
+  connect: connectOf(setup, words, overdue),
 })
 
 /** The code's way as the dialog draws it: its line, being made, or why the home made none. */
@@ -334,9 +355,13 @@ export const useAddWorker = ({
   const [codeAsking, setCodeAsking] = useState(false)
   const codeAsked = useRef(0)
   const enrolled = useRef<string | null>(null)
-  // The workers the home had as the code was made: one more, connected, is the one the code added.
-  const before = useRef<ReadonlySet<string> | null>(null)
+  // The codes this dialog made, by their ids: the worker that joins with one of them is the one it added.
+  const [codeIds, setCodeIds] = useState<ReadonlySet<string>>(new Set())
   const [codeMadeAt, setCodeMadeAt] = useState<number | null>(null)
+  // The home's hosts as the code was made: a code made before they changed sends a worker to where it isn't.
+  const [codeHosts, setCodeHosts] = useState<string | null>(null)
+  // Found reaching its home, and past its deadline to connect.
+  const [overdue, setOverdue] = useState(false)
 
   useEffect(() => {
     if (bridge === undefined) return
@@ -408,41 +433,49 @@ export const useAddWorker = ({
   const reachFound = setup?.reach
   const reachingNow = setup?.reaching === true
   const unconnected = workerId !== undefined && !connected && setup?.phase === 'done'
+  const homeAddresses = workers?.addresses
+  const reachesNow = reachFound?.kind === 'reach' && reaches(reachFound.reach)
   useEffect(() => {
-    if (!unconnected || bridge === undefined || reachingNow) return
-    if (reachFound !== undefined && !(reachFound.kind === 'reach' && reaches(reachFound.reach))) return
+    if (!unconnected || bridge === undefined || reachingNow || overdue) return
+    if (reachFound !== undefined && !reachesNow) return
     // oxlint-disable-next-line althar/one-clock -- the window's own wait for a worker it added, not the runtime's.
     const timer = setTimeout(
       () => {
         setSetup((was) => (was === null ? was : { ...was, reaching: true }))
-        void bridge.act({ kind: 'reach' })
+        void bridge.act({ kind: 'reach', ...(homeAddresses === undefined ? {} : { addresses: homeAddresses }) })
       },
       reachFound === undefined ? CONNECT_GRACE : REACH_AGAIN,
     )
     return () => clearTimeout(timer)
-  }, [bridge, reachFound, reachingNow, unconnected])
-
-  // A worker the code added, once it connects: the dialog gives way to its sheet, as one added over SSH does. The workers
-  // the home had as the code way opened tell it from the rest.
+  }, [bridge, homeAddresses, overdue, reachFound, reachesNow, reachingNow, unconnected])
+  // Its home takes it, yet it hasn't connected by its deadline: the step fails saying so, rather than waiting for ever.
   useEffect(() => {
-    if (!open || way !== 'code' || workers === null) return
-    const had = before.current
-    if (had === null) {
-      before.current = new Set(workers.workers.map((one) => one.workerId))
-      return
-    }
-    const fresh = workers.workers.find((one) => one.connected && !had.has(one.workerId))
-    if (fresh === undefined || shown.current === fresh.workerId) return
-    shown.current = fresh.workerId
-    before.current = null
+    if (!unconnected || !reachesNow || overdue) return
+    // oxlint-disable-next-line althar/one-clock -- the window's own wait for a worker it added, not the runtime's.
+    const timer = setTimeout(() => setOverdue(true), CONNECT_DEADLINE)
+    return () => clearTimeout(timer)
+  }, [overdue, reachesNow, unconnected])
+
+  // The worker that joined with a code this dialog made, by the code's id as its home says it: never another worker added
+  // meanwhile from elsewhere. Once it connects, the dialog gives way to its sheet, as one added over SSH does.
+  const joiner = way === 'code' ? workers?.workers.find((one) => one.joinedWith !== undefined && codeIds.has(one.joinedWith)) : undefined
+  const joinerConnected = joiner?.connected === true ? joiner.workerId : undefined
+  useEffect(() => {
+    if (!open || joinerConnected === undefined || shown.current === joinerConnected) return
+    shown.current = joinerConnected
     // Its code is used: the next dialog makes a new one.
     setCode(null)
     setCodeMadeAt(null)
-    added(fresh.workerId)
-  }, [added, open, way, workers])
+    setCodeIds(new Set())
+    added(joinerConnected)
+  }, [added, joinerConnected, open])
+  // The home's addresses changed since the code was made (another network, Tailscale): a new code, which gives the new ones.
+  const hostsNow = homeAddresses === undefined ? null : homeAddresses.map(hostOf).join(' ')
+  const staleCode = code !== null && codeHosts !== null && hostsNow !== null && hostsNow !== codeHosts && joiner === undefined
 
   // A code, once that way is chosen, and a new one once it has expired.
-  const expired = code !== null && code.expiresAt <= now
+  // A code made before the home's addresses changed is over too: a new one gives the new ones.
+  const expired = code !== null && (code.expiresAt <= now || staleCode)
   useEffect(() => {
     if (!open || way !== 'code' || (code !== null && !expired) || codeFailed !== null) return
     let live = true
@@ -450,6 +483,9 @@ export const useAddWorker = ({
       (made) => {
         if (!live) return
         setCode(made)
+        const { id } = made
+        if (id !== undefined) setCodeIds((ids) => new Set(ids).add(id))
+        setCodeHosts(hostsNow)
         // A code made again as one expires keeps the wait the first one started.
         // oxlint-disable-next-line althar/one-clock -- the window's own wait for a code to be used, not the runtime's.
         setCodeMadeAt((at) => at ?? Date.now())
@@ -459,7 +495,7 @@ export const useAddWorker = ({
     return () => {
       live = false
     }
-  }, [client, code, codeFailed, expired, open, way])
+  }, [client, code, codeFailed, expired, hostsNow, open, way])
   useEffect(() => {
     if (!open || way !== 'code') return
     // How long it still works, as the person reads it: a quarter-minute is close enough.
@@ -475,6 +511,7 @@ export const useAddWorker = ({
     if (target === null) return setAddressError(text.badAddress)
     setAddressError(null)
     enrolled.current = null
+    setOverdue(false)
     // Its first step shows in this frame; main's word follows.
     const name = target.target.split('@').at(-1) ?? target.target
     setSetup({ target, name, phase: 'running', at: 0, log: [] })
@@ -492,7 +529,8 @@ export const useAddWorker = ({
     setCode(null)
     setCodeFailed(null)
     setCodeMadeAt(null)
-    before.current = null
+    setCodeIds(new Set())
+    setCodeHosts(null)
     // A code asked again and not yet answered is dropped with the dialog.
     codeAsked.current++
     setCodeAsking(false)
@@ -515,7 +553,7 @@ export const useAddWorker = ({
     },
     addressError,
     add,
-    setup: setup === null ? null : setupView(setup, { home, addresses: workers?.addresses }),
+    setup: setup === null ? null : setupView(setup, { home, addresses: workers?.addresses }, overdue),
     trust: () => {
       setSetup((was) => (was === null ? was : { ...was, phase: 'running' }))
       void bridge?.act({ kind: 'trust' })
@@ -539,19 +577,24 @@ export const useAddWorker = ({
     },
     reach: () => {
       setSetup((was) => (was === null ? was : { ...was, reaching: true }))
-      void bridge?.act({ kind: 'reach' })
+      void bridge?.act({ kind: 'reach', ...(homeAddresses === undefined ? {} : { addresses: homeAddresses }) })
     },
     code:
       way === 'code'
         ? withWaited(
             codeView(
-              code,
+              staleCode ? null : code,
               codeFailed ?? (releaseFailed && release === null ? text.releaseUnknown : null),
               now,
               // Outside Althar's own window, no release is asked: the line can't be given.
               release?.kind === 'ready' ? release.base : null,
             ),
-            codeMadeAt !== null && now - codeMadeAt >= CODE_GRACE ? codeWaitedOf(home, workers?.addresses ?? []) : undefined,
+            // Joined and not connected: its worker port is what's blocked. Else, a while unused: the ways back.
+            joiner !== undefined && !joiner.connected
+              ? joinedViewOf({ name: joiner.name ?? 'The machine', home, addresses: workers?.addresses })
+              : codeMadeAt !== null && now - codeMadeAt >= CODE_GRACE
+                ? codeWaitedOf(home, workers?.addresses ?? [])
+                : undefined,
           )
         : null,
     unavailable: unavailableOf(release),

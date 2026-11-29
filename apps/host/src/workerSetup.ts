@@ -601,7 +601,7 @@ export const join_ = async (code: string, name: string, out: (text: string) => v
   if (answered !== undefined)
     throw failed(
       'Unreachable',
-      `The home answered at ${answered}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run this line again.`,
+      `The home answered at ${answered}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run its line.`,
     )
   throw failed('Unreachable', unreachableWords(tried, (system.network ?? ownNetwork)()))
 }

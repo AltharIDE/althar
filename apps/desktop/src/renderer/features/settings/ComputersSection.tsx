@@ -144,9 +144,10 @@ export function ComputersSection({
   const askable = signsIn && openedWorker !== undefined && !openedWorker.connected && openedWorker.ssh !== undefined
   const ask = reaching.ask
   const askedAlready = openedWorker !== undefined && reaching.asked.has(openedWorker.workerId)
+  const homeAddresses = workers?.addresses
   useEffect(() => {
-    if (askable && !askedAlready && openedWorker !== undefined) ask(openedWorker)
-  }, [ask, askable, askedAlready, openedWorker])
+    if (askable && !askedAlready && openedWorker !== undefined) ask(openedWorker, homeAddresses)
+  }, [ask, askable, askedAlready, homeAddresses, openedWorker])
   const reachWords = { home: here.name, addresses: workers?.addresses }
   return (
     <>
@@ -195,7 +196,7 @@ export function ComputersSection({
         }
         opened={opened}
         onOpen={onOpen}
-        {...(askable ? { onReach: () => openedWorker !== undefined && reaching.ask(openedWorker) } : {})}
+        {...(askable ? { onReach: () => openedWorker !== undefined && reaching.ask(openedWorker, homeAddresses) } : {})}
         onAdd={() => setAdding(true)}
         onRemove={(id) => {
           onOpen(null)

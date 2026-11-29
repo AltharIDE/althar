@@ -147,7 +147,7 @@ describe('why, in words', () => {
     expect(unreachableWords(tried, { addresses: ['10.0.4.17'], tailscale: false })).toBe(
       'Can’t reach the home: 192.168.1.24:6770 didn’t answer, 100.88.12.7:6770 isn’t reachable from here and mac.local isn’t a name here. ' +
         'This machine is on 10.0.4.17, and isn’t on Tailscale. ' +
-        'Run Tailscale on this machine, signed in to the home’s tailnet, or put it on the home’s network, then run this line again.',
+        'Run Tailscale on this machine, signed in to the home’s tailnet, or put it on the home’s network, then run the line Settings › Computers shows now.',
     )
   })
 

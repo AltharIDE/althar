@@ -6,9 +6,11 @@ import {
   awayLineOf,
   awayViewOf,
   codeWaitedOf,
+  joinedViewOf,
   reachViewOf,
   TAILSCALE,
   triedOf,
+  unconnectedViewOf,
   viaOf,
 } from '../src/renderer/shared/workerReach'
 
@@ -96,6 +98,33 @@ describe('what a worker found of its way back, as the strip says it', () => {
     expect(view.line).toBe('This Mac is there, but Althar there isn’t taking workers.')
   })
 
+  it('where its home refused this worker, to add it again for a new certificate', () => {
+    const view = reachViewOf(
+      found({ tried: [{ address: '192.168.1.24:6770', result: 'rejected', detail: 'ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED' }] }),
+      words,
+    )
+    expect(view.line).toBe('This Mac answered at 192.168.1.24, but didn’t take hermes-box (ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED).')
+    expect(view.ways.map((one) => one.title)).toEqual(['Remove hermes-box, then add it again'])
+    expect(view.tried?.[0]?.said).toBe('Refused hermes-box')
+  })
+
+  it('where something other than its home answers at its address, that it is another computer there', () => {
+    const view = reachViewOf(
+      found({
+        tried: [
+          { address: '192.168.1.24:6770', result: 'not-home' },
+          { address: '100.88.12.7:6770', result: 'no-route' },
+        ],
+      }),
+      words,
+    )
+    expect(view.line).toBe(
+      'Something other than This Mac answers at 192.168.1.24: another computer at that address, on hermes-box’s network.',
+    )
+    expect(view.ways[0]?.title).toBe('Install Tailscale on hermes-box')
+    expect(view.tried?.[0]?.said).toBe('Something else answers')
+  })
+
   it('where an address answered, that it connects in a moment, quietly', () => {
     const view = reachViewOf(found({ tried: [{ address: '100.88.12.7:6770', result: 'answered' }] }), words)
     expect(view).toMatchObject({ title: 'hermes-box reaches This Mac', tone: 'waiting', ways: [] })
@@ -158,5 +187,23 @@ describe('the code’s way, once nothing has used it', () => {
     expect(codeWaitedOf('This Mac', []).ways[0]?.body).toBe(
       'On This Mac and on the machine, signed in to the same tailnet. On the machine:',
     )
+  })
+})
+
+describe('one that reaches its home and still hasn’t connected, or joined and hasn’t', () => {
+  it('says to look at its service, with the lines that do', () => {
+    const view = unconnectedViewOf(words)
+    expect(view.title).toBe('hermes-box reaches This Mac, but hasn’t connected')
+    expect(view.ways.map((one) => one.command)).toEqual([
+      'journalctl --user -u althar-worker.service -n 30 --no-pager',
+      'systemctl --user restart althar-worker.service',
+    ])
+  })
+
+  it('says one a code added is blocked at the worker port, by its number', () => {
+    const view = joinedViewOf({ ...words, name: 'spare-box' })
+    expect(view.title).toBe('spare-box joined This Mac, but hasn’t connected')
+    expect(view.ways[0]?.body).toContain('workers connect on port 6770')
+    expect(joinedViewOf({ name: 'x', home: 'This Mac' }).ways[0]?.body).not.toContain('port')
   })
 })

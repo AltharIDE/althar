@@ -318,8 +318,11 @@ export interface WorkerReachAsked {
 export interface WorkerReachModel {
   /** Each worker asked from here, by its id, while it isn't connected. */
   readonly asked: ReadonlyMap<string, WorkerReachAsked>
-  /** Asks it now, over the SSH address it was set up at; what it found before stays shown meanwhile. */
-  readonly ask: (worker: HomeWorker) => void
+  /**
+   * Asks it now, over the SSH address it was set up at, giving it `addresses`, where its home asks workers to reach it
+   * now; what it found before stays shown meanwhile.
+   */
+  readonly ask: (worker: HomeWorker, addresses?: ReadonlyArray<string>) => void
   /** Lets go of each that has connected since: what it found is of no use then. */
   readonly confirmed: (workers: ReadonlyArray<HomeWorker>) => void
 }
@@ -334,7 +337,7 @@ export const useWorkerReach = (): WorkerReachModel => {
   const bridge = host.workers
   const [asked, setAsked] = useState<ReadonlyMap<string, WorkerReachAsked>>(new Map())
   const ask = useCallback(
-    (worker: HomeWorker) => {
+    (worker: HomeWorker, addresses?: ReadonlyArray<string>) => {
       const ssh = worker.ssh
       if (bridge === undefined || ssh === undefined) return
       const id = worker.workerId
@@ -349,7 +352,7 @@ export const useWorkerReach = (): WorkerReachModel => {
               })
             : before,
         )
-      bridge.reach(ssh).then(settle, () => settle({ kind: 'off' }))
+      bridge.reach(ssh, addresses).then(settle, () => settle({ kind: 'off' }))
     },
     [bridge],
   )

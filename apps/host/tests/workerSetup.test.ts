@@ -872,7 +872,7 @@ describe('a home that answers a code oddly', () => {
       // It answered, with nothing a worker can join with: said as that, not as a home it couldn't reach.
       await expect(join_(code, 'box', out)).rejects.toMatchObject({
         code: 'Unreachable',
-        message: `The home answered at 127.0.0.1:${port}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run this line again.`,
+        message: `The home answered at 127.0.0.1:${port}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run its line.`,
       })
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))

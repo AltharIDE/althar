@@ -74,6 +74,10 @@ const saidOf = (result: WorkerReachResult, host: string, name: string, own: Work
       return onTailscale(host) && !own.tailscale ? `${name} isn’t on Tailscale` : 'No way there'
     case 'no-name':
       return 'Name not found'
+    case 'not-home':
+      return 'Something else answers'
+    case 'rejected':
+      return `Refused ${name}`
     case 'failed':
       return 'Couldn’t try'
   }
@@ -120,6 +124,30 @@ export interface ReachWords {
   readonly addresses?: ReadonlyArray<string> | undefined
 }
 
+/** The way through on Tailscale that fits the two computers as they are: on it, or not, each. */
+const tailscaleWay = (reach: WorkerReach, { name, home, addresses }: ReachWords): WorkerReachWay => {
+  const homeTailscale =
+    homeOf(reach.tried.map((one) => one.address)).tailscale ?? (addresses === undefined ? undefined : homeOf(addresses).tailscale)
+  return reach.own.tailscale && homeTailscale !== undefined
+    ? {
+        title: 'Check both are in the same tailnet',
+        body: `Both are on Tailscale, but ${name} can’t reach ${home} at ${homeTailscale}: Tailscale’s admin console should list both, and its access rules let ${name} reach ${home}.`,
+      }
+    : reach.own.tailscale
+      ? { title: `Run Tailscale on ${home} too`, body: `Signed in to the tailnet ${name} is on.` }
+      : homeTailscale !== undefined
+        ? {
+            title: `Install Tailscale on ${name}`,
+            body: `Signed in to the same tailnet as ${home}, which is on it already, at ${homeTailscale}.`,
+            command: TAILSCALE,
+          }
+        : {
+            title: 'Run Tailscale on both',
+            body: `On ${home} and on ${name}, signed in to the same tailnet. On ${name}:`,
+            command: TAILSCALE,
+          }
+}
+
 /** Whether what it found has it reaching its home: one address answered, so it connects in a moment. */
 export const reaches = (reach: WorkerReach) => reach.tried.some((one) => one.result === 'answered')
 
@@ -127,13 +155,41 @@ export const reaches = (reach: WorkerReach) => reach.tried.some((one) => one.res
  * What a worker found of its way back, as the strip says it: why, and the likelier fix first. `never`: it has never
  * connected, said in its title; else it can't reach its home now.
  */
-export const reachViewOf = (reach: WorkerReach, { name, home, addresses }: ReachWords, never = false): WorkerReachView => {
+export const reachViewOf = (reach: WorkerReach, words: ReachWords, never = false): WorkerReachView => {
+  const { name, home, addresses } = words
   const tried = triedOf(reach, name)
   if (reaches(reach)) return { title: `${name} reaches ${home}`, line: 'It connects in a moment.', tone: 'waiting', ways: [], tried }
   const title = never ? `${name} has never reached ${home}` : `${name} can’t reach ${home}`
   // The home as the worker was given it, and as it is now.
   const given = homeOf(reach.tried.map((one) => one.address))
   const now = addresses === undefined ? undefined : homeOf(addresses)
+  const rejected = reach.tried.find((one) => one.result === 'rejected')
+  if (rejected !== undefined)
+    return {
+      title,
+      line: `${home} answered at ${hostOf(rejected.address)}, but didn’t take ${name}${rejected.detail === undefined ? '' : ` (${rejected.detail})`}.`,
+      ways: [
+        {
+          title: `Remove ${name}, then add it again`,
+          body: `${home} no longer takes the certificate it gave ${name}, as after it was removed: adding it again gives it a new one.`,
+        },
+      ],
+      tried,
+    }
+  const elsewhere = reach.tried.find((one) => one.result === 'not-home')
+  if (elsewhere !== undefined && !reach.tried.some((one) => one.result === 'refused'))
+    return {
+      title,
+      line: `Something other than ${home} answers at ${hostOf(elsewhere.address)}: another computer at that address, on ${name}’s network.`,
+      ways: [
+        tailscaleWay(reach, words),
+        {
+          title: `Or put it on ${home}’s own network`,
+          body: `${home}’s address there means another computer on ${name}’s.`,
+        },
+      ],
+      tried,
+    }
   if (reach.tried.some((one) => one.result === 'refused'))
     return {
       title,
@@ -141,30 +197,11 @@ export const reachViewOf = (reach: WorkerReach, { name, home, addresses }: Reach
       ways: [{ title: `Check Althar is running on ${home}`, body: 'A home takes workers while it runs, on the port it gave them.' }],
       tried,
     }
-  const homeTailscale = given.tailscale ?? now?.tailscale
   const ownLocal = reach.own.addresses.find((host) => local(host) && !onTailscale(host))
   const sameNetwork = ownLocal !== undefined && given.local !== undefined && networkOf(ownLocal) === networkOf(given.local)
   // Moved: the home isn't at the local address it gave the worker any more, as a laptop that changed networks isn't.
   const moved = given.local !== undefined && now?.local !== undefined && now.local !== given.local ? now.local : undefined
-  const tailscale: WorkerReachWay =
-    reach.own.tailscale && homeTailscale !== undefined
-      ? {
-          title: 'Check both are in the same tailnet',
-          body: `Both are on Tailscale, but ${name} can’t reach ${home} at ${homeTailscale}: Tailscale’s admin console should list both, and its access rules let ${name} reach ${home}.`,
-        }
-      : reach.own.tailscale
-        ? { title: `Run Tailscale on ${home} too`, body: `Signed in to the tailnet ${name} is on.` }
-        : homeTailscale !== undefined
-          ? {
-              title: `Install Tailscale on ${name}`,
-              body: `Signed in to the same tailnet as ${home}, which is on it already, at ${homeTailscale}.`,
-              command: TAILSCALE,
-            }
-          : {
-              title: 'Run Tailscale on both',
-              body: `On ${home} and on ${name}, signed in to the same tailnet. On ${name}:`,
-              command: TAILSCALE,
-            }
+  const tailscale = tailscaleWay(reach, words)
   const where = ownLocal === undefined ? '' : networkOf(ownLocal)
   const onIt = reach.own.tailscale ? 'on Tailscale' : 'without Tailscale'
   if (moved !== undefined)
@@ -277,3 +314,32 @@ export const codeWaitedOf = (home: string, addresses: ReadonlyArray<string>): Wo
   tone: 'waiting',
   ways: waysBack(home, addresses),
 })
+
+/**
+ * One that reaches its home, its home taking its certificate, yet hasn't connected a while after: its service, most
+ * likely, isn't running, or can't start. What it says there, and starting it again.
+ */
+export const unconnectedViewOf = ({ name, home }: ReachWords): WorkerReachView => ({
+  title: `${name} reaches ${home}, but hasn’t connected`,
+  line: `${home} takes it, so its own service isn’t connecting: it may not be running there.`,
+  ways: [
+    { title: 'See what its service says', body: `On ${name}:`, command: 'journalctl --user -u althar-worker.service -n 30 --no-pager' },
+    { title: 'Start its service again', body: `On ${name}:`, command: 'systemctl --user restart althar-worker.service' },
+  ],
+})
+
+/** A worker a code added that joined its home but hasn't connected: its worker port, not its enrollment's, is blocked. */
+export const joinedViewOf = ({ name, home, addresses }: ReachWords): WorkerReachView => {
+  const port = addresses?.[0] === undefined ? undefined : addresses[0].slice(addresses[0].lastIndexOf(':') + 1)
+  return {
+    title: `${name} joined ${home}, but hasn’t connected`,
+    line: 'The line on the machine says what it tried.',
+    ways: [
+      {
+        title: `Let Althar take connections on ${home}’s worker port`,
+        body: `Where ${home}’s firewall asks whether Althar may take incoming connections, allow it${port === undefined ? '' : `: workers connect on port ${port}`}.`,
+      },
+      ...waysBack(home, addresses ?? [], name).slice(0, 1),
+    ],
+  }
+}

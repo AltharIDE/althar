@@ -141,10 +141,12 @@ it('takes the newest host release with the worker’s bootstrap, once its manife
 /** A worker's machine, by the operation ssh.sh is given; and what went to main.log. */
 const machine = (answers: Record<string, Partial<Ran>>) => {
   const asked: string[] = []
+  const commands: string[] = []
   const system: SetupSystem = {
     run: async (program: string, args: ReadonlyArray<string>, _options: RunOptions) => {
       const operation = program !== 'ssh' ? program : (/^sh -s -- '([a-z-]+)'/.exec(args.at(-1) ?? '')?.[1] ?? 'resolve')
       asked.push(operation)
+      commands.push(args.at(-1) ?? '')
       return { code: 0, stdout: '', stderr: '', ...answers[operation] }
     },
     release: vi.fn(),
@@ -162,7 +164,7 @@ const machine = (answers: Record<string, Partial<Ran>>) => {
     warn: (message, fields) => lines.push({ level: 'WARN', message, ...(fields === undefined ? {} : { fields }) }),
     error: (message, fields) => lines.push({ level: 'ERROR', message, ...(fields === undefined ? {} : { fields }) }),
   }
-  return { system, asked, lines, log }
+  return { system, asked, commands, lines, log }
 }
 const ended = async (told: Array<WorkerSetup | null>) => {
   await vi.waitFor(() => expect(told.at(-1)?.phase).toBe('failed'))
@@ -537,8 +539,10 @@ it('asks a worker over SSH whether it reaches its home: what it found, that an o
   }
   const reached = machine({ 'worker-reach': { stdout: event('reach', 'done', found) } })
   const setups = workerSetups(reached.system, vi.fn(), vi.fn(), vi.fn(), { log: reached.log, release: vi.fn() })
-  expect(await setups.reach('build@box')).toEqual({ kind: 'reach', reach: found })
+  expect(await setups.reach('build@box', ['100.88.12.7:6770'])).toEqual({ kind: 'reach', reach: found })
   expect(reached.asked).toEqual(['worker-reach'])
+  // The home's addresses now go to the worker with it.
+  expect(reached.commands.at(-1)).toBe("sh -s -- 'worker-reach' '100.88.12.7:6770'")
   expect(reached.lines).toContainEqual(
     expect.objectContaining({ message: 'A worker’s way back', fields: expect.objectContaining({ tried: '192.168.1.24:6770 no-answer' }) }),
   )

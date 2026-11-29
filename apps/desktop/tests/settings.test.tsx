@@ -7,7 +7,7 @@ import { type AgentStatus, ApiError, type HomeWorker } from '@althar/contracts'
 import { EdgeSpot } from '@althar/ui'
 
 import { DEFAULT_PREFERENCES } from '../src/main/appPreferences'
-import { CODE_GRACE, CONNECT_GRACE } from '../src/renderer/features/settings/useAddWorker'
+import { CODE_GRACE, CONNECT_DEADLINE, CONNECT_GRACE } from '../src/renderer/features/settings/useAddWorker'
 import type { WorkersHost, WorkerSetup } from '../src/workers'
 import { SYSTEM_SOUND } from '../src/main/notify'
 import { soundToPutBack } from '../src/renderer/features/settings/QuickCards'
@@ -1230,10 +1230,10 @@ describe('the Settings tab', () => {
     await userEvent.click(await within(page).findByRole('button', { name: /^Add a worker/ }))
     const adding = await screen.findByRole('dialog', { name: 'Add a worker to This Mac' })
     expect(await within(adding).findByText('Waiting for it to connect')).toBeTruthy()
-    expect(bridge.act).not.toHaveBeenCalledWith({ kind: 'reach' })
-    // A while after its check, still not connected: the worker is asked why, over SSH.
+    expect(vi.mocked(bridge.act).mock.calls.some(([one]) => one.kind === 'reach')).toBe(false)
+    // A while after its check, still not connected: the worker is asked why, over SSH, given the home's addresses now.
     act(() => vi.advanceTimersByTime(CONNECT_GRACE))
-    expect(bridge.act).toHaveBeenCalledWith({ kind: 'reach' })
+    expect(bridge.act).toHaveBeenCalledWith({ kind: 'reach', addresses: ['192.168.1.24:6770', '100.88.12.7:6770'] })
     expect(within(adding).getByText('Not connected yet: checking whether it reaches This Mac')).toBeTruthy()
     act(() =>
       listening?.({
@@ -1257,6 +1257,21 @@ describe('the Settings tab', () => {
     expect(within(adding).getByText('It stays added, and connects by itself once it can.')).toBeTruthy()
     await userEvent.click(within(adding).getByRole('button', { name: 'Check again' }))
     expect(vi.mocked(bridge.act).mock.calls.filter(([one]) => one.kind === 'reach')).toHaveLength(2)
+    // Its home takes it, yet it doesn't connect: asked again a while later, then, past its deadline, the step fails.
+    act(() =>
+      listening?.({
+        ...added,
+        reaching: false,
+        reach: {
+          kind: 'reach',
+          reach: { tried: [{ address: '100.88.12.7:6770', result: 'answered' }], own: { addresses: [], tailscale: true } },
+        },
+      }),
+    )
+    expect(await within(adding).findByText('Waiting for it to connect')).toBeTruthy()
+    act(() => vi.advanceTimersByTime(CONNECT_DEADLINE))
+    expect(await within(adding).findByText('It reaches This Mac, but hasn’t connected.')).toBeTruthy()
+    expect(within(adding).getByText('journalctl --user -u althar-worker.service -n 30 --no-pager')).toBeTruthy()
   })
 
   it('opens a worker that never connected on why, asking it over SSH, and says it apart from one gone offline', async () => {
@@ -1313,7 +1328,7 @@ describe('the Settings tab', () => {
     expect(within(page).getByText(/^Since .*9:41/u)).toBeTruthy()
     await userEvent.click(within(page).getByRole('button', { name: /hermes-box/u }))
     expect(await within(page).findByRole('region', { name: 'hermes-box has never reached This Mac' })).toBeTruthy()
-    expect(bridge.reach).toHaveBeenCalledWith('althar@hermes-box')
+    expect(bridge.reach).toHaveBeenCalledWith('althar@hermes-box', ['192.168.1.24:6770'])
     expect(within(page).getByText('It’s on another network, 10.0.4.x, without Tailscale.')).toBeTruthy()
     await userEvent.click(within(page).getByRole('button', { name: 'Check again' }))
     await waitFor(() => expect(bridge.reach).toHaveBeenCalledTimes(2))
@@ -1451,9 +1466,15 @@ describe('the Settings tab', () => {
     }
     const workerId = `wrk_${'9'.repeat(32)}`
     let workers: HomeWorker[] = []
+    let addresses = ['192.168.1.24:6770', '100.88.12.7:6770']
+    let made = 0
+    const createWorkerCode = vi.fn(async () => {
+      made += 1
+      return { code: `althar-worker1.x${made}`, expiresAt: Date.now() + 600_000, id: `c0de${made}` }
+    })
     const { client } = fakeClient({
-      getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers, addresses: ['192.168.1.24:6770', '100.88.12.7:6770'] })),
-      createWorkerCode: vi.fn(async () => ({ code: 'althar-worker1.x', expiresAt: Date.now() + 600_000 })),
+      getWorkers: vi.fn(async () => ({ enabled: true, adds: true, workers, addresses })),
+      createWorkerCode,
     })
     // The window's own wait for the code, on the test's clock.
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], shouldAdvanceTime: true })
@@ -1463,14 +1484,37 @@ describe('the Settings tab', () => {
     await userEvent.click(await within(page).findByRole('button', { name: /^Add a worker/ }))
     const adding = () => screen.getByRole('dialog', { name: 'Add a worker to This Mac' })
     await userEvent.click(within(adding()).getByRole('radio', { name: 'With a code' }))
-    expect(await within(adding()).findByText(/join 'althar-worker1\.x'/)).toBeTruthy()
+    expect(await within(adding()).findByText(/join 'althar-worker1\.x1'/)).toBeTruthy()
     expect(within(adding()).getByText('Waiting for it to connect…')).toBeTruthy()
     expect(within(adding()).queryByRole('region', { name: 'Nothing has used the code yet' })).toBeNull()
     act(() => vi.advanceTimersByTime(CODE_GRACE + 15_000))
     expect(await within(adding()).findByRole('region', { name: 'Nothing has used the code yet' })).toBeTruthy()
     expect(within(adding()).getByText('Signed in to the same tailnet as This Mac, which is on it already, at 100.88.12.7.')).toBeTruthy()
-    // The machine ran it, and its worker connected: the dialog gives way to its sheet.
-    workers = [{ workerId, name: 'spare-box', anyProject: true, connected: true, busy: false, providers: [], projects: [], task: null }]
+    // Another worker, added from elsewhere meanwhile: not this code's, so the dialog stays.
+    const other = {
+      workerId: `wrk_${'8'.repeat(32)}`,
+      name: 'other-box',
+      connected: true,
+      busy: false,
+      providers: [],
+      projects: [],
+      task: null,
+    }
+    workers = [other]
+    act(() => vi.advanceTimersByTime(3_000))
+    await waitFor(() => expect(client.getWorkers).toHaveBeenCalledTimes(3))
+    expect(adding()).toBeTruthy()
+    // This Mac moved network: the line it shows makes way for a new code, with the new addresses.
+    addresses = ['172.20.10.3:6770', '100.88.12.7:6770']
+    act(() => vi.advanceTimersByTime(3_000))
+    expect(await within(adding()).findByText(/join 'althar-worker1\.x2'/)).toBeTruthy()
+    // The machine ran it and joined, but can't connect on the worker port: said, rather than nothing using the code.
+    const joined = { workerId, name: 'spare-box', anyProject: true, connected: false, busy: false, providers: [], projects: [], task: null }
+    workers = [other, { ...joined, joinedWith: 'c0de2' }]
+    act(() => vi.advanceTimersByTime(3_000))
+    expect(await within(adding()).findByRole('region', { name: 'spare-box joined This Mac, but hasn’t connected' })).toBeTruthy()
+    // Then it connects: the dialog gives way to its sheet.
+    workers = [other, { ...joined, joinedWith: 'c0de2', connected: true }]
     act(() => vi.advanceTimersByTime(3_000))
     expect(await within(page).findByRole('heading', { name: 'spare-box' })).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: 'Add a worker to This Mac' })).toBeNull()

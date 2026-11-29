@@ -223,14 +223,14 @@ export const unreachableWords = (tried: ReadonlyArray<Tried>, own: OwnNetwork): 
   const todo = rejected
     ? 'The home didn’t take this worker’s certificate: remove it in Settings › Computers, then add it again.'
     : refused
-      ? 'The home’s computer is there but Althar isn’t taking workers on it: check Althar is running there, then run this line again.'
+      ? 'The home’s computer is there but Althar isn’t taking workers on it: check Althar is running there, then run the line Settings › Computers shows now.'
       : own.tailscale && homeOnTailscale
-        ? 'Both are on Tailscale: check they’re signed in to the same tailnet, and that the home’s firewall lets Althar take connections, then run this line again.'
+        ? 'Both are on Tailscale: check they’re signed in to the same tailnet, and that the home’s firewall lets Althar take connections, then run the line Settings › Computers shows now.'
         : own.tailscale
-          ? 'Run Tailscale on the home too, or put this machine on the home’s network, then run this line again.'
+          ? 'Run Tailscale on the home too, or put this machine on the home’s network, then run the line Settings › Computers shows now.'
           : homeOnTailscale
-            ? 'Run Tailscale on this machine, signed in to the home’s tailnet, or put it on the home’s network, then run this line again.'
-            : 'Run Tailscale on both, or put this machine on the home’s network, then run this line again.'
+            ? 'Run Tailscale on this machine, signed in to the home’s tailnet, or put it on the home’s network, then run the line Settings › Computers shows now.'
+            : 'Run Tailscale on both, or put this machine on the home’s network, then run the line Settings › Computers shows now.'
   return `${results} ${where} ${todo}`
 }
 

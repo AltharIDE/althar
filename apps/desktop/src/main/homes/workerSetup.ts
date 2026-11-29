@@ -88,16 +88,26 @@ export const checkOf = (event: Readonly<Record<string, unknown>> | undefined): W
   }
 }
 
-const RESULTS = new Set(['answered', 'no-answer', 'refused', 'no-route', 'no-name', 'failed'])
+const RESULTS = new Set(['answered', 'no-answer', 'refused', 'no-route', 'no-name', 'not-home', 'rejected', 'failed'])
 
 /** Whether the worker reaches its home, from its `reach done` event: kept to what the window shows, and checked. */
 export const reachOf = (event: Readonly<Record<string, unknown>> | undefined): WorkerReach | undefined => {
   if (event === undefined || !Array.isArray(event.tried) || typeof event.own !== 'object' || event.own === null) return undefined
   const own = event.own as { addresses?: unknown; tailscale?: unknown }
   const tried = (event.tried as ReadonlyArray<unknown>).slice(0, 16).flatMap((one) => {
-    const { address, result } = (typeof one === 'object' && one !== null ? one : {}) as { address?: unknown; result?: unknown }
+    const { address, result, detail } = (typeof one === 'object' && one !== null ? one : {}) as {
+      address?: unknown
+      result?: unknown
+      detail?: unknown
+    }
     return typeof address === 'string' && address.length <= 270 && typeof result === 'string' && RESULTS.has(result)
-      ? [{ address, result: result as WorkerReach['tried'][number]['result'] }]
+      ? [
+          {
+            address,
+            result: result as WorkerReach['tried'][number]['result'],
+            ...(typeof detail === 'string' && /^[A-Za-z0-9_ .-]{1,120}$/u.test(detail) ? { detail } : {}),
+          },
+        ]
       : []
   })
   const addresses = Array.isArray(own.addresses)
@@ -563,9 +573,14 @@ export const workerSetups = (
    * Whether the worker at its SSH address reaches its home, by its own `reach` there: a release from before it had one
    * can't say; SSH failing to reach it says it may be off, or off this network.
    */
-  const reachOver = async (target: SshHomeTarget, signal: AbortSignal): Promise<WorkerReachFound> => {
+  const reachOver = async (
+    target: SshHomeTarget,
+    signal: AbortSignal,
+    addresses: ReadonlyArray<string> = [],
+  ): Promise<WorkerReachFound> => {
     try {
-      const ran = await bootstrap(target, 'worker-reach', [], signal, { timeout: 60_000 })
+      // The home's addresses now go first, so one it gained since (Tailscale's, a new network's) is tried too.
+      const ran = await bootstrap(target, 'worker-reach', addresses, signal, { timeout: 60_000 })
       const reach = reachOf(ran.events.findLast((one) => one.step === 'reach' && one.state === 'done'))
       if (reach === undefined) return { kind: 'unknown' }
       log.info('A worker’s way back', {
@@ -660,7 +675,7 @@ export const workerSetups = (
           return go(async (signal) => {
             say(`Checking whether ${setup!.name} reaches its home`)
             try {
-              set({ reach: await reachOver(setup!.target, signal), reaching: false })
+              set({ reach: await reachOver(setup!.target, signal, action.addresses), reaching: false })
             } catch (error) {
               set({ reaching: false })
               throw error
@@ -729,7 +744,7 @@ export const workerSetups = (
           },
         )
       }),
-    reach: (ssh: string) => reachOver(sshTargetOf(ssh), new AbortController().signal),
+    reach: (ssh: string, addresses?: ReadonlyArray<string>) => reachOver(sshTargetOf(ssh), new AbortController().signal, addresses),
     signIn: (ssh: string, agent: string, way: 'browser' | 'device') => {
       signingIn?.controller.abort()
       const controller = new AbortController()
