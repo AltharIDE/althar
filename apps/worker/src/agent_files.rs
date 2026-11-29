@@ -7,19 +7,26 @@ use std::{
 
 use rustix::{
     fd::OwnedFd,
-    fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, mkdirat, openat2, renameat, unlinkat},
+    fs::{
+        AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, mkdirat, openat2, renameat,
+        statat, unlinkat,
+    },
     io::Errno,
 };
 
 use crate::{
     agent::{CHUNK_BYTES, Sender, send},
     wire::{
-        AgentFileChunk, AgentFilePut, AgentFileRef, AgentFileRequest, AgentFileResult,
+        AgentFileChunk, AgentFileList, AgentFileListing, AgentFilePut, AgentFileRef,
+        AgentFileRequest, AgentFileResult, AgentListedFile,
         agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// The most files a listing says, and how deep it goes: a canvas's folder, not a repository's.
+const MAX_LISTED: usize = 512;
+const MAX_DEPTH: usize = 16;
 
 fn invalid() -> io::Error {
     io::Error::new(
@@ -220,6 +227,120 @@ pub(crate) fn read_in_checkout(root: &Path, path: &str) -> io::Result<Vec<u8>> {
     Ok(contents)
 }
 
+fn open_beneath(at: &OwnedFd, path: &str) -> io::Result<OwnedFd> {
+    Ok(openat2(
+        at,
+        path,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_XDEV | ResolveFlags::NO_SYMLINKS,
+    )?)
+}
+
+/// Each regular file beneath a folder of the checkout, by its path from that folder, in order; never through a link,
+/// and never into a .git folder. More than a listing says is refused, not cut short.
+fn list_files(root: &Path, path: &str) -> io::Result<Vec<AgentListedFile>> {
+    checked_path(path)?;
+    let checkout = openat2(
+        CWD,
+        root,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )?;
+    let mut found = Vec::new();
+    walk(open_beneath(&checkout, path)?, "", 0, &mut found)?;
+    Ok(found)
+}
+
+fn walk(
+    folder: OwnedFd,
+    prefix: &str,
+    depth: usize,
+    found: &mut Vec<AgentListedFile>,
+) -> io::Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(invalid());
+    }
+    let mut names = Vec::new();
+    for entry in Dir::read_from(&folder)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().to_str() else {
+            continue;
+        };
+        if matches!(name, "." | "..") || name.eq_ignore_ascii_case(".git") {
+            continue;
+        }
+        names.push((name.to_owned(), entry.file_type()));
+    }
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, kind) in names {
+        let path = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if checked_path(&path).is_err() {
+            continue;
+        }
+        let kind = match kind {
+            FileType::Unknown => FileType::from_raw_mode(
+                statat(&folder, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)?.st_mode,
+            ),
+            known => known,
+        };
+        match kind {
+            FileType::Directory => walk(open_beneath(&folder, &name)?, &path, depth + 1, found)?,
+            FileType::RegularFile => {
+                let stat = statat(&folder, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)?;
+                if found.len() == MAX_LISTED {
+                    return Err(io::Error::new(
+                        io::ErrorKind::FileTooLarge,
+                        "The folder holds too many files",
+                    ));
+                }
+                found.push(AgentListedFile {
+                    path,
+                    size: u32::try_from(stat.st_size).unwrap_or(u32::MAX),
+                });
+            }
+            // Links, and anything not a file, are left out.
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn send_listing(
+    outgoing: Sender,
+    root: Option<PathBuf>,
+    request: AgentFileList,
+) -> io::Result<()> {
+    let file = request.file;
+    let listed = tokio::task::spawn_blocking(move || {
+        let root = root.ok_or_else(invalid)?;
+        list_files(&root, &request.relative_path)
+    })
+    .await
+    .map_err(io::Error::other)?;
+    send(
+        &outgoing,
+        WorkerMessage::FileListing(match listed {
+            Ok(files) => AgentFileListing {
+                file,
+                unavailable: false,
+                files,
+            },
+            Err(_) => AgentFileListing {
+                file,
+                unavailable: true,
+                files: Vec::new(),
+            },
+        }),
+    )
+    .await
+}
+
 pub(crate) async fn send_file(
     outgoing: Sender,
     root: Option<PathBuf>,
@@ -301,6 +422,35 @@ mod tests {
             assert!(write_file(&root, path, b"x").is_err(), "{path}");
         }
         assert!(fs::read_dir(&outside)?.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn lists_a_folders_files_and_never_follows_links() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?.join("set");
+        fs::create_dir(&root)?;
+        write_file(&root, ".althar/canvases/flow/index.html", b"<p>v1</p>")?;
+        write_file(&root, ".althar/canvases/flow/parts/style.css", b"p{}")?;
+        let outside = temp.path().join("outside");
+        fs::create_dir(&outside)?;
+        fs::write(outside.join("secret"), "s")?;
+        symlink(&outside, root.join(".althar/canvases/flow/linked"))?;
+        symlink(
+            outside.join("secret"),
+            root.join(".althar/canvases/flow/file-link"),
+        )?;
+        let listed = list_files(&root, ".althar/canvases/flow")?;
+        assert_eq!(
+            listed
+                .iter()
+                .map(|one| (one.path.as_str(), one.size))
+                .collect::<Vec<_>>(),
+            [("index.html", 9), ("parts/style.css", 3)]
+        );
+        assert!(list_files(&root, ".althar/canvases/flow/linked").is_err());
+        assert!(list_files(&root, "../outside").is_err());
+        assert!(list_files(&root, ".althar/canvases/missing").is_err());
         Ok(())
     }
 

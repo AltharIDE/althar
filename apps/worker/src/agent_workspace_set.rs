@@ -48,6 +48,15 @@ impl AgentWorkspace {
         }
         self.repositories.get(workspace).map(PathBuf::as_path)
     }
+
+    /// Where a file of the run is read, written or listed: a repository's checkout, or a set's own folder, above its
+    /// repositories, by an empty workspace ID.
+    pub(crate) fn folder(&self, workspace: &str) -> Option<&Path> {
+        if workspace.is_empty() {
+            return Some(&self.root);
+        }
+        self.checkout(workspace)
+    }
 }
 
 pub(crate) struct WorkspaceSet {

@@ -15,7 +15,11 @@
 
 use std::{fs, io, os::unix::fs::PermissionsExt, path::Path};
 
-use crate::{agent_reservation::quiet_for_sweep, diagnostic::DiagnosticJournal, valid_id};
+use crate::{
+    agent_reservation::{others_live, release},
+    diagnostic::DiagnosticJournal,
+    valid_id,
+};
 
 const RUN_ID: usize = "war_".len() + 32;
 
@@ -136,26 +140,28 @@ pub(crate) fn forget_run(root: &Path, run_id: &str) -> io::Result<()> {
         ));
     }
     remove_runs(root, |run| run == run_id);
+    release(run_id);
     Ok(())
 }
 
 /// At start, before any run: what a crash left of runs the home has nothing more to ask of. A run whose control group
 /// the journal still records keeps its files until the home reconciles it. Another worker process on this login (a
-/// second home's) may be at work in the same folders, with a journal of its own: the sweep holds the login's
-/// reservation, so none starts meanwhile, waits for the next start where one holds it now, and keeps the run last
-/// reserved while its unit may still be going.
+/// second home's) may be at work in the same folders, with a journal of its own: a run it serves holds its record
+/// locked (agent_reservation.rs), and what it made is kept, as is an older worker's run while its unit may be going.
 pub async fn sweep(root: &Path, journal: &DiagnosticJournal) {
-    let Some((_held, live)) = quiet_for_sweep().await else {
-        eprintln!("A run is going on this login: what runs left is cleaned up at the next start.");
+    let Some(live) = others_live().await else {
+        eprintln!(
+            "Couldn't tell which runs go on this login: what runs left is cleaned up at the next start."
+        );
         return;
     };
-    sweep_except(root, journal, live.as_deref());
+    sweep_except(root, journal, live);
 }
 
-fn sweep_except(root: &Path, journal: &DiagnosticJournal, live: Option<&str>) {
+fn sweep_except(root: &Path, journal: &DiagnosticJournal, live: impl Fn(&str) -> bool) {
     remove_runs(root, |run| {
         // Unsure, keep it: the home may still ask.
-        Some(run) != live && matches!(journal.agent_group(run), Ok(None))
+        matches!(journal.agent_group(run), Ok(None)) && !live(run)
     });
 }
 
@@ -273,14 +279,14 @@ mod tests {
         }
         // A file where a project's folder would be is no project, and stops nothing.
         fs::write(root.join(id("proj_", 'f')), b"not a folder")?;
-        sweep_except(&root, &journal, Some(&elsewhere));
+        sweep_except(&root, &journal, |run| run == elsewhere);
         assert!(project.join(format!("{workspace}-{unfinished}")).is_dir());
         assert!(project.join(format!("{workspace}-{elsewhere}")).is_dir());
         assert!(project.join(format!(".{unfinished}.import")).is_dir());
         assert!(!project.join(format!("{workspace}-{crashed}")).exists());
         assert!(!project.join(format!(".{crashed}.import")).exists());
         // No workspaces yet: nothing to sweep.
-        sweep_except(&temp.path().join("none"), &journal, None);
+        sweep_except(&temp.path().join("none"), &journal, |_| false);
         Ok(())
     }
 }

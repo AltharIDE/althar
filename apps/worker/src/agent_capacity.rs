@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use crate::{agent_reservation::account_reserved, wire::AgentWorkerCapacity};
+use crate::wire::AgentWorkerCapacity;
 
 const MIB: u64 = 1024 * 1024;
 
@@ -64,7 +64,8 @@ pub(crate) fn worker_capacity(root: &Path) -> Option<AgentWorkerCapacity> {
         cpu_cores,
         free_memory_mib: mib(usable_memory),
         free_disk_mib: mib(free_disk),
-        account_reserved: account_reserved(),
+        // Runs go side by side, a home's beside another's: no login is held for one.
+        account_reserved: false,
     })
 }
 
