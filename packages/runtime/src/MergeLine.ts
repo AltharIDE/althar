@@ -1028,6 +1028,25 @@ export class MergeLine extends Context.Service<
           }),
         )
 
+      /**
+       * Whether a pull request of the task's is stacked on another of its own still open (its target is that one's branch):
+       * Merge merges the one below first and retargets it; a press held to this head alone would merge it into that branch.
+       */
+      const stacked = (projectId: string, taskId: string, target: string | undefined) =>
+        target === undefined
+          ? Effect.succeed(false)
+          : provide(
+              Effect.gen(function* () {
+                const sql = yield* SqlClient.SqlClient
+                const below = yield* sql<{ n: number }>`
+                  SELECT count(*) AS n FROM external_links WHERE project_id = ${projectId} AND task_id = ${taskId}
+                    AND kind = 'change' AND json_extract(snapshot, '$.source') = ${target}
+                    AND json_extract(snapshot, '$.state') = 'open'`
+                return (below[0]?.n ?? 0) > 0
+              }),
+            )
+      const STACKED = 'It’s stacked on another open pull request: merge that one first, or press Merge once its checks pass.'
+
       /** Notes where the person's last press of a pull request stands, which its card reads (`pressOf`): asked, sent back with why, or left. */
       const pressNote = (
         projectId: string,
@@ -1115,6 +1134,7 @@ export class MergeLine extends Context.Service<
             if (change.state === 'closed') return yield* refused(`Not merged: ${name} was closed.`)
             if (change.draft) return yield* refused(`Not merged: ${name} is a draft.`)
             if (change.headSha !== input.head) return yield* refused(sentBack.pushed)
+            if (yield* stacked(input.projectId, input.taskId, change.target)) return yield* refused(STACKED)
             // Waiting already, however it was asked for: the one errand goes on, and this press follows it to its end, which
             // its card reads under this press (`whenGreen`), whoever kept it.
             const joined = (yield* provide(entriesOf(input.projectId))).find(
@@ -1183,20 +1203,29 @@ export class MergeLine extends Context.Service<
           const link = yield* linkOf(input.projectId, input.taskId, input.url)
           if (link.product === 'bitbucket_cloud')
             return yield* refused('Bitbucket Cloud can’t hold a merge to the head you saw, so merge it once its checks pass.')
-          const kept = JSON.parse(link.snapshot) as { state?: string; draft?: boolean; headSha?: string | null }
+          const kept = JSON.parse(link.snapshot) as { state?: string; draft?: boolean; headSha?: string | null; target?: string }
           if (kept.state !== 'open') return yield* refused('It isn’t open.')
           if (kept.draft === true) return yield* refused('It’s a draft: mark it ready first.')
           if (kept.headSha != null && kept.headSha !== input.head) return yield* refused('It moved on since you saw it. Look again.')
+          if (yield* stacked(input.projectId, input.taskId, kept.target)) return yield* refused(STACKED)
           yield* pressNote(input.projectId, link.url, { press: input.pressId, state: 'asked' })
           yield* touchTask(input.taskId).pipe(provide)
           yield* Effect.forkIn(
             keepPress({ ...input, url: link.url }).pipe(
+              // Said to this press only while it is still the person's last word: a newer press, or Don't merge, isn't overwritten.
               Effect.catch((error: unknown) =>
-                pressNote(input.projectId, link.url, {
-                  press: input.pressId,
-                  state: 'sent_back',
-                  reason: asRefused(error).message,
-                }).pipe(Effect.andThen(touchTask(input.taskId).pipe(provide))),
+                locks.withLock(
+                  input.projectId,
+                  Effect.gen(function* () {
+                    if (!(yield* stillPressed(link.url, input.pressId))) return
+                    yield* pressNote(input.projectId, link.url, {
+                      press: input.pressId,
+                      state: 'sent_back',
+                      reason: asRefused(error).message,
+                    })
+                    yield* touchTask(input.taskId).pipe(provide)
+                  }),
+                ),
               ),
               Effect.ensuring(Queue.offer(poke, true)),
               Effect.catchCause((cause) => Effect.logWarning('Could not keep a press’s merge', cause)),
@@ -1216,10 +1245,14 @@ export class MergeLine extends Context.Service<
           const link = yield* linkOf(input.projectId, input.taskId, input.url)
           yield* pressNote(input.projectId, link.url, { press: input.pressId, state: 'left' })
           // What the host does after is said to this Don't merge, where it didn't let go: it may still merge.
+          // Only while this Don't merge is still the person's last word: a press since it isn't overwritten, nor dropped.
           const stillSet = (reason: string) =>
-            pressNote(input.projectId, link.url, { press: input.pressId, state: 'sent_back', reason }).pipe(
-              Effect.andThen(touchTask(input.taskId).pipe(provide)),
-            )
+            Effect.gen(function* () {
+              const last = yield* lastPress(link.url)
+              if (last?.press !== input.pressId || last.state !== 'left') return
+              yield* pressNote(input.projectId, link.url, { press: input.pressId, state: 'sent_back', reason })
+              yield* touchTask(input.taskId).pipe(provide)
+            })
           for (const entry of yield* provide(entriesOf(input.projectId)))
             if (entry.target.toLowerCase() === link.url.toLowerCase()) yield* errands.callOff(entry.errandId, '', true)
           yield* touchTask(input.taskId).pipe(provide)
@@ -1257,7 +1290,10 @@ export class MergeLine extends Context.Service<
                 Effect.catchCause((cause) =>
                   Effect.andThen(
                     Effect.logWarning('Could not take a pull request out of its queue', cause),
-                    stillSet('Althar couldn’t reach its host to take it out: if it was set to merge there, it may still merge.'),
+                    locks.withLock(
+                      input.projectId,
+                      stillSet('Althar couldn’t reach its host to take it out: if it was set to merge there, it may still merge.'),
+                    ),
                   ).pipe(Effect.catchCause(() => Effect.void)),
                 ),
               ),

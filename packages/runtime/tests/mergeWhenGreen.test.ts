@@ -26,7 +26,13 @@ import { fakeConnectors, HOST, hosted, runtime, until } from './support'
  * swept here by hand.
  */
 
-const host = (options: { readonly autoMerge?: boolean; readonly product?: 'github' | 'bitbucket_dc' } = {}) => {
+const host = (
+  options: {
+    readonly autoMerge?: boolean
+    readonly product?: 'github' | 'bitbucket_dc'
+    readonly waitsFor?: (method: string) => Effect.Effect<void>
+  } = {},
+) => {
   const checks = new Map<string, CheckState>()
   const service = makeFakeService({
     ...options,
@@ -453,6 +459,59 @@ describe('Merge when checks pass', () => {
       // Ended outside the press's own path, as an agent's errand is: no note of the press's says so.
       yield* sql`UPDATE errands SET state = 'cancelled', reason = 'It was closed on GitHub.' WHERE message_id = 'press:cmd_1'`
       assert.deepStrictEqual(yield* shown(task), { state: 'sent_back', reason: 'It was closed on GitHub.', press: 'cmd_2' })
+    }).pipe(Effect.provide(layer(service)))
+  })
+  it.live('an older Don’t merge the host refused, answered after a newer press, leaves that press waiting', () => {
+    let held = false
+    const gate = Effect.runSync(Deferred.make<void>())
+    const { service, checks, number } = host({
+      waitsFor: (method) => (held && method === 'leaveQueue' ? Deferred.await(gate) : Effect.void),
+    })
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      service.mergeQueue()
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      checks.set(`head-${number}`, 'passed')
+      yield* sweep(task)
+      // Don't merge: the host takes its time over letting go, and then refuses.
+      held = true
+      service.failNext('leaveQueue', 'rejected')
+      yield* leave(task)
+      yield* until(
+        Effect.sync(() => service.calls),
+        (calls) => calls.includes('leaveQueue'),
+      )
+      // Pressed again meanwhile: its errand waits for the project's lock, behind the older Don't merge.
+      yield* Effect.flatMap(MergeLine, (line) =>
+        line.press({ projectId: task.projectId, taskId: task.taskId, url: task.url, head: `head-${number}`, pressId: 'cmd_2' }),
+      )
+      yield* Deferred.succeed(gate, undefined)
+      const now = yield* until(shown(task), (one) => one?.press === 'cmd_2' && one.head !== undefined)
+      assert.strictEqual(now?.state, 'waiting')
+      assert.strictEqual((yield* errandOf(task))?.state, 'open')
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('a pull request stacked on another of its task’s still open isn’t taken: Merge merges the one below first', () => {
+    const { service, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* taskOf(working, number)
+      // The one below: its branch is what this one goes into.
+      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.target', 'retry-base') WHERE id = ${task.linkId}`
+      const below = yield* timestamp
+      const belowId = yield* newId(Ids.externalLink)
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: belowId, projectId: task.projectId, taskId: task.taskId, connectionId: null, product: 'github', kind: 'change', externalId: '7', ref: '7', key: '7', url: `${HOST}/meridian/api/pull/7`, snapshot: JSON.stringify({ number: 7, state: 'open', source: 'retry-base', target: 'main' }), listening: 1, createdAt: below, updatedAt: below })}`
+      const refused = yield* Effect.flip(
+        Effect.flatMap(MergeLine, (line) =>
+          line.press({ projectId: task.projectId, taskId: task.taskId, url: task.url, head: `head-${number}`, pressId: 'cmd_1' }),
+        ),
+      )
+      assert.match(refused.message, /stacked on another open pull request/)
+      assert.isUndefined(yield* errandOf(task))
     }).pipe(Effect.provide(layer(service)))
   })
 })

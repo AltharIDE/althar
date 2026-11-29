@@ -208,6 +208,9 @@ export const mergesWhenGreen = (change: ChangeSummary, standing: ChangeStanding 
   change.state === 'open' &&
   // Bitbucket Cloud's merge can't be held to a head, so a merge scheduled there could take a push nobody saw.
   change.product !== 'bitbucket_cloud' &&
+  // Stacked on another open pull request: Merge merges that one first and retargets this; a press held to this head alone
+  // would merge it into that one's branch.
+  change.change?.below === undefined &&
   !change.draft &&
   change.queued !== true &&
   standing.blockers.length === 1 &&

@@ -240,6 +240,12 @@ describe('a task’s parts where it has little or several kinds of work', () => 
     expect(offered?.act).toMatchObject({ label: 'Merge when checks pass', standing: null, whenGreen: true })
     offered?.act?.onClick?.()
     expect(green.onPress).toHaveBeenCalledWith(running.url, running.head)
+    // Stacked on another open pull request: Merge merges that one first, so nothing held to this head alone is offered.
+    const stacked = { ...running, change: { id: 'w2', name: 'Retry', below: 'PR #7' } }
+    expect(
+      partsOf(thread({ worktree: null, changes: [stacked] }), { ...actions(), whenGreen: green }).find((one) => one.id.startsWith('pr:'))
+        ?.act,
+    ).toBeUndefined()
     // Without it, nothing to press while checks run, as before.
     expect(partsOf(thread({ worktree: null, changes: [running] }), actions()).find((one) => one.id.startsWith('pr:'))?.act).toBeUndefined()
     green.waiting.mockReturnValue(true)
