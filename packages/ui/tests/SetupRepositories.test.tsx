@@ -63,7 +63,11 @@ describe('the repositories a clone is chosen from', () => {
     })
     const field = screen.getByRole('searchbox')
     const choices = within(screen.getByRole('list')).getAllByRole('button')
-    expect(choices.map((row) => row.getAttribute('aria-label'))).toEqual(['Add meridian/api', 'Clone meridian/web', 'Clone meridian/archive'])
+    expect(choices.map((row) => row.getAttribute('aria-label'))).toEqual([
+      'Add meridian/api',
+      'Clone meridian/web',
+      'Clone meridian/archive',
+    ])
     const [api, web, archive] = choices
     expect(api).toHaveTextContent('At ~/code/api')
     expect(web).toHaveTextContent('Office Linux')

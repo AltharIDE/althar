@@ -19,9 +19,7 @@ describe('what merging needs says', () => {
       '2 required checks failed: build, lint',
     )
     expect(said({ kind: 'checks', state: 'waiting', who: ['build', 'lint'] })).toBe('Waiting on build and lint')
-    expect(said({ kind: 'checks', state: 'waiting', have: 1, need: 2, required: ['build', 'lint'] })).toBe(
-      '1 of 2 required checks passed',
-    )
+    expect(said({ kind: 'checks', state: 'waiting', have: 1, need: 2, required: ['build', 'lint'] })).toBe('1 of 2 required checks passed')
     expect(said({ kind: 'checks', state: 'met', need: 0, required: [] })).toBe('No checks required')
     expect(said({ kind: 'checks', state: 'met', need: 1 })).toBe('1 check passed')
     expect(said({ kind: 'checks', state: 'met', need: 1, required: ['build'] })).toBe('The required check passed')
@@ -32,9 +30,7 @@ describe('what merging needs says', () => {
     expect(said({ kind: 'approvals', state: 'met', who: ['ben'] })).toBe('Approved by ben')
     expect(said({ kind: 'approvals', state: 'met' })).toBe('Approved')
     expect(said({ kind: 'approvals', state: 'waiting', who: ['ann', 'ben'] })).toBe('Waiting on a review from ann and ben')
-    expect(said({ kind: 'approvals', state: 'unknown', who: ['ben'] })).toBe(
-      'Approved by ben; how many it needs, GitHub doesn’t say',
-    )
+    expect(said({ kind: 'approvals', state: 'unknown', who: ['ben'] })).toBe('Approved by ben; how many it needs, GitHub doesn’t say')
     expect(said({ kind: 'approvals', state: 'unknown' })).toBe('Approvals: GitHub doesn’t say')
     expect(said({ kind: 'approvals', state: 'unmet' })).toBe('Needs an approval')
     expect(said({ kind: 'approvals', state: 'unmet', have: 0, need: 2 })).toBe('Needs 2 approvals')
@@ -50,9 +46,7 @@ describe('what merging needs says', () => {
 
     expect(said({ kind: 'changes_requested', state: 'met' })).toBe('No changes requested')
     expect(said({ kind: 'changes_requested', state: 'unknown' })).toBe('Changes requested: GitHub doesn’t say')
-    expect(said({ kind: 'changes_requested', state: 'unmet', who: ['ben', 'ann'] })).toBe(
-      'Changes requested by ben and ann',
-    )
+    expect(said({ kind: 'changes_requested', state: 'unmet', who: ['ben', 'ann'] })).toBe('Changes requested by ben and ann')
     expect(said({ kind: 'changes_requested', state: 'unmet' })).toBe('Changes requested')
 
     expect(said({ kind: 'conversations', state: 'met' })).toBe('Conversations resolved')

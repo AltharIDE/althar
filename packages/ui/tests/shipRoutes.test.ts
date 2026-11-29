@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { ShipFar, ShipStop } from '../src/foundations/vocabulary'
-import {
-  type ShipAbout,
-  type ShipRoute,
-  sameRoute,
-  shipButtonText,
-  takes,
-  toggled,
-} from '../src/outputs/ShipButton/ShipButton'
+import { type ShipAbout, type ShipRoute, sameRoute, shipButtonText, takes, toggled } from '../src/outputs/ShipButton/ShipButton'
 
 /*
  * What a Ship's route says and does at each of its six shapes: whether its
@@ -47,9 +40,7 @@ describe('a Ship’s route', () => {
   })
 
   it('says what it will do, whether its review comes first and how far it goes', () => {
-    expect(shipButtonText.says(route(true, ShipFar.Push), ABOUT, false)).toBe(
-      'Ship reviews the 2 commits, then pushes them to PR #820.',
-    )
+    expect(shipButtonText.says(route(true, ShipFar.Push), ABOUT, false)).toBe('Ship reviews the 2 commits, then pushes them to PR #820.')
     expect(shipButtonText.says(route(true, ShipFar.Merge), ABOUT, false)).toBe(
       'Ship reviews the 2 commits, pushes them to PR #820, marks it ready for review, then merges it once the checks main requires pass.',
     )
@@ -87,17 +78,13 @@ describe('a Ship’s route', () => {
     expect(guide(ShipStop.Merge, route(false, ShipFar.Ready), { ...ABOUT, theirs: true })).toBe(
       'Off here: main needs someone else’s approval, so merging is up to them.',
     )
-    expect(guide(ShipStop.Merge, route(false, ShipFar.Ready))).toBe(
-      'Off for this Ship: merging stays yours, one press when you’re ready.',
-    )
+    expect(guide(ShipStop.Merge, route(false, ShipFar.Ready))).toBe('Off for this Ship: merging stays yours, one press when you’re ready.')
     expect(shipButtonText.guideNoReviewer(ABOUT)).toBe('This task has no reviewer, so the 2 commits go up as they are.')
   })
 
   it('says what each far stop does, and names the reviewer or its absence', () => {
     expect(shipButtonText.farNote(ShipFar.Push, ABOUT)).toBe('Pushed to PR #820, still a draft.')
-    expect(shipButtonText.farNote(ShipFar.Ready, { ...ABOUT, theirs: true })).toBe(
-      'Marked ready for review: someone else merges it.',
-    )
+    expect(shipButtonText.farNote(ShipFar.Ready, { ...ABOUT, theirs: true })).toBe('Marked ready for review: someone else merges it.')
     expect(shipButtonText.farNote(ShipFar.Ready, ABOUT)).toBe('Marked ready for review.')
     expect(shipButtonText.farNote(ShipFar.Merge, ABOUT)).toBe('Merged once the checks main requires pass.')
     expect(shipButtonText.reviewOn(ABOUT)).toBe('Sol reads the 2 commits first')

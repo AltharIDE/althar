@@ -31,7 +31,10 @@ describe('the welcome’s page transition', () => {
     place(oldTitle, oldBox)
     place(newTitle, newBox)
     const range = document.createRange()
-    const bounds = vi.fn().mockReturnValueOnce(new DOMRect(30, 30, 80, 20)).mockReturnValueOnce(new DOMRect())
+    const bounds = vi
+      .fn()
+      .mockReturnValueOnce(new DOMRect(30, 30, 80, 20))
+      .mockReturnValueOnce(new DOMRect())
     Object.defineProperty(range, 'getBoundingClientRect', { value: bounds })
     vi.spyOn(document, 'createRange').mockReturnValue(range)
     const animate = vi.fn(() => ({}) as Animation)
@@ -50,10 +53,11 @@ describe('the welcome’s page transition', () => {
       expect(laid[0]?.inert).toBe(true)
       expect(laid[0]?.querySelector('[id]')).toBeNull()
       expect(laid[0]?.style.left).toBe('10px')
-      expect(animate).toHaveBeenNthCalledWith(
-        1, [{ transform: 'none' }, { transform: 'translate(195px, 120px) scale(1.5, 1.5)' }],
-        { duration: 400, easing: 'ease-out', fill: 'both' },
-      )
+      expect(animate).toHaveBeenNthCalledWith(1, [{ transform: 'none' }, { transform: 'translate(195px, 120px) scale(1.5, 1.5)' }], {
+        duration: 400,
+        easing: 'ease-out',
+        fill: 'both',
+      })
     } finally {
       Reflect.deleteProperty(HTMLElement.prototype, 'animate')
     }
@@ -76,11 +80,13 @@ describe('the welcome’s page transition', () => {
       expect(moves).toHaveLength(4)
       expect(laid.map((copy) => copy.textContent)).toEqual(['', '', 'Old contents', 'New contents'])
       expect(animate).toHaveBeenNthCalledWith(
-        1, [{ transform: 'none' }, { transform: 'translate(40px, 80px) scale(2, 3)' }],
+        1,
+        [{ transform: 'none' }, { transform: 'translate(40px, 80px) scale(2, 3)' }],
         expect.anything(),
       )
       expect(animate).toHaveBeenNthCalledWith(
-        5, [{ transform: 'none' }, { transform: 'translate(40px, 80px) scale(2, 2)' }],
+        5,
+        [{ transform: 'none' }, { transform: 'translate(40px, 80px) scale(2, 2)' }],
         expect.anything(),
       )
     } finally {

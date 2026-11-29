@@ -229,7 +229,7 @@ describe('Codex’s own log', () => {
 
 describe('a cause still in the way', () => {
   it('reads a folder, a file, a disk and a coloured line, and drops the punctuation after a path', () => {
-    expect(localCauseOf('\u001b[31mEISDIR: is a directory, open \'/repo/notes\'\u001b[0m')).toMatchObject({
+    expect(localCauseOf("\u001b[31mEISDIR: is a directory, open '/repo/notes'\u001b[0m")).toMatchObject({
       kind: 'is_a_folder',
       path: '/repo/notes',
     })

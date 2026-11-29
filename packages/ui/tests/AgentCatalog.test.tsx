@@ -96,15 +96,25 @@ describe('the agent catalog', () => {
     expect(p.onGuide).toHaveBeenCalledExactlyOnceWith(item.guide)
     fireEvent.click(screen.getByRole('button', { name: 'Use a custom command' }))
     expect(screen.getByRole('dialog', { name: 'Add an agent command' })).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('checks a saved connection, offers cancellation while it checks, and edits it in place after a failure', () => {
     const p = props()
     const connection: AcpConnectionDraft = {
-      id: 'acp-goose', name: 'Goose', command: 'goose', args: ['acp'], mode: 'approve', readerMode: 'read',
-      modeOption: 'mode', modelOption: 'model', effortOption: 'effort', held: {}, registryId: 'goose', registryVersion: '1.2.3',
+      id: 'acp-goose',
+      name: 'Goose',
+      command: 'goose',
+      args: ['acp'],
+      mode: 'approve',
+      readerMode: 'read',
+      modeOption: 'mode',
+      modelOption: 'model',
+      effortOption: 'effort',
+      held: {},
+      registryId: 'goose',
+      registryVersion: '1.2.3',
     }
     const { rerender } = render(<AgentCatalog {...p} connections={[{ connection, state: 'unchecked', reason: null, version: null }]} />)
     fireEvent.click(screen.getByRole('button', { name: 'Check compatibility' }))
@@ -123,7 +133,10 @@ describe('the agent catalog', () => {
     fireEvent.change(command, { target: { value: ' /opt/goose ' } })
     fireEvent.change(screen.getByLabelText('Mode for reading'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save connection' }))
-    expect(p.onSave).toHaveBeenCalledExactlyOnceWith({ ...connection, command: '/opt/goose', readerMode: null, env: {} }, expect.any(Function))
+    expect(p.onSave).toHaveBeenCalledExactlyOnceWith(
+      { ...connection, command: '/opt/goose', readerMode: null, env: {} },
+      expect.any(Function),
+    )
     act(() => vi.mocked(p.onSave).mock.calls[0]?.[1]?.())
     expect(screen.queryByRole('dialog')).toBeNull()
   })

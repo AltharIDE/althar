@@ -49,8 +49,8 @@ describe('ACP registry discovery', () => {
       args: ['--yes', 'example@1.2.3'],
       env: { npm_config_cache: '/tmp/npm' },
     })
-    const other = read({ binary: { 'freebsd-sparc': { cmd: '/opt/bin/example', args: ['--acp'], env: { X: '1' } } } })
-    expect(registryCommand(other, 'freebsd', 'sparc')).toEqual({ command: 'example', args: ['--acp'], env: { X: '1' } })
+    const other = read({ binary: { 'freebsd-riscv64': { cmd: '/opt/bin/example', args: ['--acp'], env: { X: '1' } } } })
+    expect(registryCommand(other, 'freebsd', 'riscv64')).toEqual({ command: 'example', args: ['--acp'], env: { X: '1' } })
     expect(() => registryCommand(read({ binary: { 'darwin-aarch64': { cmd: 'bin/has space' } } }), 'darwin', 'arm64')).toThrow(
       'executable is invalid',
     )
@@ -97,7 +97,7 @@ describe('external ACP connections', () => {
     expect(agent.commands).toBe('althar')
     expect(externalDefinition({ ...connection, effortOption: null }).options.effort).toBeUndefined()
     expect(externalDefinition({ ...connection, env: { TOKEN: 'kept' } }).launch('node')).toMatchObject({ env: { TOKEN: 'kept' } })
-    expect(externalDefinition({ ...connection, registryId: 'goose' }).cli.guide).toContain('goose')
+    expect(externalDefinition({ ...connection, registryId: 'goose' }).cli?.guide).toContain('goose')
   })
 
   it('has setup profiles for every harness in the two requested groups', () => {

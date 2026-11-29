@@ -204,14 +204,18 @@ describe('the way out a Codex sign-in takes on a Mac', () => {
   })
 
   it('returns a bad gateway when the plain HTTP destination cannot be resolved', async () => {
-    const proxy = await openResolvingProxy(async () => { throw new Error('No such host') })
+    const proxy = await openResolvingProxy(async () => {
+      throw new Error('No such host')
+    })
     try {
       const { port } = new URL(proxy.url)
       const status = await new Promise<number | undefined>((resolve, reject) => {
-        http.get({ host: '127.0.0.1', port: Number(port), path: 'http://nowhere.invalid/' }, (response) => {
-          response.resume()
-          response.on('end', () => resolve(response.statusCode))
-        }).on('error', reject)
+        http
+          .get({ host: '127.0.0.1', port: Number(port), path: 'http://nowhere.invalid/' }, (response) => {
+            response.resume()
+            response.on('end', () => resolve(response.statusCode))
+          })
+          .on('error', reject)
       })
       expect(status).toBe(502)
     } finally {

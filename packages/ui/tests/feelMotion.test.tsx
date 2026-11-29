@@ -1,17 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  answerPress,
-  arrive,
-  flyIn,
-  holdBack,
-  holdHeight,
-  inView,
-  land,
-  letGo,
-  ringCard,
-  type Box,
-} from '../src/primitives/MergeFeel/feel'
+import { answerPress, arrive, flyIn, holdBack, holdHeight, inView, land, letGo, ringCard, type Box } from '../src/primitives/MergeFeel/feel'
 
 const media = (matches: boolean) => {
   window.matchMedia = () => ({ matches }) as MediaQueryList
@@ -76,8 +65,20 @@ describe('what a merge feels like', () => {
     land(card, layer, target, true, 0, 'spark')
     ringCard(card, layer, 'ring')
     const from: Box = { x: 0, y: 0, w: 100, h: 40 }
-    await flyIn(layer, from, { background: 'black', color: 'white', radius: '4px' }, { x: 0, y: 10, size: 6 }, { ghost: 'ghost', dot: 'dot' })
-    await flyIn(layer, from, { background: 'black', color: 'white', radius: '4px' }, { x: 200, y: 10, size: 6 }, { ghost: 'ghost', dot: 'dot' })
+    await flyIn(
+      layer,
+      from,
+      { background: 'black', color: 'white', radius: '4px' },
+      { x: 0, y: 10, size: 6 },
+      { ghost: 'ghost', dot: 'dot' },
+    )
+    await flyIn(
+      layer,
+      from,
+      { background: 'black', color: 'white', radius: '4px' },
+      { x: 200, y: 10, size: 6 },
+      { ghost: 'ghost', dot: 'dot' },
+    )
     expect(animated).toHaveBeenCalled()
     expect(layer.querySelectorAll('.spark, .ring, .ghost, .dot').length).toBe(0)
   })
@@ -94,7 +95,13 @@ describe('what a merge feels like', () => {
     land(card, layer, target, true, 0, 'spark')
     arrive(target, null)
     ringCard(card, layer, 'ring')
-    await flyIn(layer, { x: 0, y: 0, w: 20, h: 10 }, { background: 'black', color: 'white', radius: '4px' }, { x: 4, y: 4, size: 4 }, { ghost: 'ghost', dot: 'dot' })
+    await flyIn(
+      layer,
+      { x: 0, y: 0, w: 20, h: 10 },
+      { background: 'black', color: 'white', radius: '4px' },
+      { x: 4, y: 4, size: 4 },
+      { ghost: 'ghost', dot: 'dot' },
+    )
     expect(layer.querySelector('.spark')).toBeNull()
   })
 
@@ -114,7 +121,7 @@ describe('what a merge feels like', () => {
     expect(inView(card)).toBe(true)
 
     Object.defineProperty(card, 'offsetHeight', { value: 20 })
-    card.matches = (selector) => selector === ':hover'
+    Object.defineProperty(card, 'matches', { configurable: true, value: (selector: string) => selector === ':hover' })
     holdHeight(card, 10)
     expect(card.style.minHeight).toBe('')
     holdHeight(card, 48)
@@ -122,7 +129,7 @@ describe('what a merge feels like', () => {
     card.dispatchEvent(new Event('pointerleave'))
     expect(card.style.minHeight).toBe('')
     letGo(card)
-    card.matches = () => false
+    Object.defineProperty(card, 'matches', { configurable: true, value: () => false })
     holdHeight(card, 80)
     expect(card.style.minHeight).toBe('')
   })

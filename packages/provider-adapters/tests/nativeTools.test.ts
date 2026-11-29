@@ -185,9 +185,15 @@ describe('Althar’s native tools', () => {
       }
       let result: unknown = mcpAnswer(value.method)
       if (value.method === 'tools/list') {
-        result = value.params?.cursor === 'next'
-          ? { tools: [{ name: 'publish', inputSchema: { type: 'object' } }, { name: 'oversize', inputSchema: { type: 'object' } }] }
-          : { ...mcpAnswer('tools/list'), nextCursor: 'next' }
+        result =
+          value.params?.cursor === 'next'
+            ? {
+                tools: [
+                  { name: 'publish', inputSchema: { type: 'object' } },
+                  { name: 'oversize', inputSchema: { type: 'object' } },
+                ],
+              }
+            : { ...mcpAnswer('tools/list'), nextCursor: 'next' }
       }
       if (value.params?.name === 'publish') {
         result = { isError: true, content: [{ type: 'text', text: 'Publication refused.' }], structuredContent: { state: 'held' } }

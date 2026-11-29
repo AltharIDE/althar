@@ -44,7 +44,14 @@ describe('OpenCode’s displayed providers', () => {
   it('sorts connection IDs, preserves provider names and marks a provider expired only when all connections need sign-in', () => {
     const expired = { status: 'needs_auth' }
     const listing = [
-      { id: 'opencode-go', name: 'Console', connections: [{ id: 'b', status: expired }, { id: 'a', status: expired }] },
+      {
+        id: 'opencode-go',
+        name: 'Console',
+        connections: [
+          { id: 'b', status: expired },
+          { id: 'a', status: expired },
+        ],
+      },
       { id: 'opencode', name: 'Console', connections: [{ id: 'zen', status: expired }, { id: 'active' }] },
       { id: 'openai', name: 'OpenAI', connections: [{ id: 'default', method: 'ChatGPT OAuth' }] },
       { id: 'unclassified', name: '', connections: [{ method: 'unknown' }] },
@@ -672,12 +679,14 @@ describe('the providers’ answers', () => {
       percent: 75,
       ...rest,
     })
-    expect(claudeUsageWindows({
-      five_hour: { used_percentage: '-5', resets_at: '' },
-      seven_day_sonnet: { utilization: '125' },
-      limits: [null, scoped(''), scoped('opus', { is_active: false }), scoped('sonnet'), scoped('haiku')],
-      extra_usage: { is_enabled: true, utilization: 'unknown' },
-    })).toEqual([
+    expect(
+      claudeUsageWindows({
+        five_hour: { used_percentage: '-5', resets_at: '' },
+        seven_day_sonnet: { utilization: '125' },
+        limits: [null, scoped(''), scoped('opus', { is_active: false }), scoped('sonnet'), scoped('haiku')],
+        extra_usage: { is_enabled: true, utilization: 'unknown' },
+      }),
+    ).toEqual([
       { kind: 'five_hour', usedPercent: 0 },
       { kind: 'weekly', label: 'Sonnet', model: 'sonnet', usedPercent: 100 },
       { kind: 'weekly', label: 'Haiku', model: 'haiku', usedPercent: 75 },
@@ -729,18 +738,20 @@ describe('the providers’ answers', () => {
 
   it('reads Kimi intervals in seconds, hours and days and drops unusable quota entries', () => {
     const window = (duration: number, timeUnit: string, detail: object) => ({ window: { duration, timeUnit }, detail })
-    expect(kimiUsageWindows({
-      usage: { remaining: 40 },
-      limits: [
-        window(120, 'SECOND', { limit: 120, remaining: 90 }),
-        window(5, 'hour', { limit: 5, used: 1, resetAt: 1_760_540_400 }),
-        window(7, 'DAY', { limit: 10, used: 3 }),
-        window(10, 'other', { limit: 10, used: 1 }),
-        { detail: { limit: 20, used: 2 } },
-        window(1, 'MINUTE', { limit: 10 }),
-        {},
-      ],
-    })).toEqual([
+    expect(
+      kimiUsageWindows({
+        usage: { remaining: 40 },
+        limits: [
+          window(120, 'SECOND', { limit: 120, remaining: 90 }),
+          window(5, 'hour', { limit: 5, used: 1, resetAt: 1_760_540_400 }),
+          window(7, 'DAY', { limit: 10, used: 3 }),
+          window(10, 'other', { limit: 10, used: 1 }),
+          { detail: { limit: 20, used: 2 } },
+          window(1, 'MINUTE', { limit: 10 }),
+          {},
+        ],
+      }),
+    ).toEqual([
       { kind: 'other', minutes: 2, usedPercent: 25 },
       { kind: 'five_hour', minutes: 300, usedPercent: 20, resetsAt: new Date(1_760_540_400_000).toISOString() },
       { kind: 'weekly', minutes: 10_080, usedPercent: 30 },
@@ -750,13 +761,15 @@ describe('the providers’ answers', () => {
   })
 
   it('reports Grok’s monthly spend alone when a confirmed week has no measured credits', () => {
-    expect(grokUsageWindows({
-      config: {
-        monthlyLimit: { val: '20' },
-        used: { val: 6 },
-        currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY' },
-      },
-    })).toEqual([{ kind: 'monthly', usedPercent: 30 }])
+    expect(
+      grokUsageWindows({
+        config: {
+          monthlyLimit: { val: '20' },
+          used: { val: 6 },
+          currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY' },
+        },
+      }),
+    ).toEqual([{ kind: 'monthly', usedPercent: 30 }])
     expect(grokUsageWindows({ creditUsagePercent: 15 })).toEqual([{ kind: 'weekly', usedPercent: 15 }])
     expect(() => grokUsageWindows(null)).toThrow('no billing')
   })

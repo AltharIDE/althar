@@ -36,7 +36,10 @@ describe('a fleet’s update, said once', () => {
     expect(fleetUpdate([worker('ada', { state: 'afterTask', to: '2' })])).toMatchObject({
       line: 'Before its next task.',
     })
-    expect(fleetUpdate([worker('ada', { state: 'whenOnline', to: '2' })])).toMatchObject({ state: 'waiting', title: 'ada updates when it connects' })
+    expect(fleetUpdate([worker('ada', { state: 'whenOnline', to: '2' })])).toMatchObject({
+      state: 'waiting',
+      title: 'ada updates when it connects',
+    })
     expect(fleetUpdate([worker('ada', { state: 'running', to: '2', step: 'getting', note: 'Cancel was too late' })])).toMatchObject({
       line: 'Cancel was too late',
       step: { at: 0 },
@@ -89,7 +92,11 @@ describe('a fleet’s update, said once', () => {
       line: 'Each restarts once, between its tasks.',
     })
     expect(
-      fleetUpdate([worker('ada', { state: 'offer', to: '2' }, 'poll'), worker('bea', { state: 'byItself', to: '2' }), worker('cy', { state: 'byItself', to: '2' })]),
+      fleetUpdate([
+        worker('ada', { state: 'offer', to: '2' }, 'poll'),
+        worker('bea', { state: 'byItself', to: '2' }),
+        worker('cy', { state: 'byItself', to: '2' }),
+      ]),
     ).toMatchObject({ title: 'ada can update to 2', line: expect.stringContaining('2 more update on their own') })
     expect(fleetUpdate([worker('ada', { state: 'byItself', to: '2' }), worker('bea', { state: 'byItself', to: '2' })])).toMatchObject({
       state: 'byItself',
@@ -103,9 +110,9 @@ describe('a fleet’s update, said once', () => {
     expect(fleetUpdate([worker('ada', { state: 'whenOnline', to: '2' }), worker('bea', { state: 'done', version: '2' })])).toMatchObject({
       title: 'ada updates when it connects',
     })
-    expect(
-      fleetUpdate([worker('ada', { state: 'afterTask', to: '2' }), worker('bea', { state: 'whenOnline', to: '2' })]),
-    ).toMatchObject({ title: '2 workers update after their tasks' })
+    expect(fleetUpdate([worker('ada', { state: 'afterTask', to: '2' }), worker('bea', { state: 'whenOnline', to: '2' })])).toMatchObject({
+      title: '2 workers update after their tasks',
+    })
     expect(fleetUpdate([worker('ada', { state: 'whenOnline', to: '2' }), worker('bea', { state: 'whenOnline', to: '2' })])).toMatchObject({
       title: '2 workers update when they connect',
     })

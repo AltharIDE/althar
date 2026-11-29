@@ -4,15 +4,7 @@ import { dirname, join } from 'node:path'
 
 import { afterEach, assert, describe, it } from '@effect/vitest'
 
-import {
-  bundledProblem,
-  claudeFits,
-  claudeProgram,
-  codexProgram,
-  codexFits,
-  installedVersion,
-  type Resolver,
-} from '../src/bundledPrograms'
+import { bundledProblem, claudeFits, claudeProgram, codexProgram, codexFits, installedVersion, type Resolver } from '../src/bundledPrograms'
 import { agents } from '../src/registry'
 import { startFailureOf } from '../src/startFailure'
 
@@ -182,7 +174,10 @@ describe('the program Althar brings for an agent', () => {
       '@anthropic-ai/claude-agent-sdk': { version: '0.3.330', files: ['sdk.mjs'] },
       '@anthropic-ai/claude-agent-sdk-darwin-arm64': { version: 'nightly', files: ['claude'] },
     })
-    assert.strictEqual(bundledProblem(claude, '/althar', resolve), "Claude Code's own program is version nightly, and its adapter needs 0.3.330.")
+    assert.strictEqual(
+      bundledProblem(claude, '/althar', resolve),
+      "Claude Code's own program is version nightly, and its adapter needs 0.3.330.",
+    )
   })
 
   it('reads no version from a package whose manifest left it out, and nothing past the root', () => {

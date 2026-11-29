@@ -50,7 +50,7 @@ describe('what a home’s welcome says', () => {
     expect(olderLine(text, 'runner-1', { ...update, release: 'unreleased' })).toBe(
       'runner-1 runs an Althar host from before projects could be made from here.',
     )
-    expect(olderLine(text, 'runner-1', { ...update, release: '0.3.2' })).toBe(
+    expect(olderLine(text, 'runner-1', update)).toBe(
       'runner-1 runs an older Althar. Once it’s updated, you can bring it projects from here.',
     )
   })
