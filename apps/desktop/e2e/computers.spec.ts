@@ -147,6 +147,8 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     const name = `Linux worker ${workerId.slice(-6)}`
     const hello: Parameters<ReturnType<typeof testAgentWorker>['hello']>[0] = {
       $typeName: 'althar.worker.v1.AgentWorkerHello',
+      sideBySide: false,
+      detachedRuns: [],
       anyProject: false,
       reportsSignIn: false,
       signedIn: [],
@@ -161,6 +163,10 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       capabilities: [
         {
           $typeName: 'althar.worker.v1.AgentWorkerCapability',
+          manyCommands: false,
+          terminals: false,
+          folderFiles: false,
+          folderRuns: false,
           projectId,
           providerId: 'codex',
           workspaceSetup: false,
@@ -173,6 +179,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
           helperCheckouts: false,
           fileReads: false,
           workspaceIndex: false,
+          fileWrites: false,
         },
       ],
     }

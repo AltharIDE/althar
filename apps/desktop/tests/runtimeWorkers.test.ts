@@ -60,6 +60,8 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
               const hello = yield* Effect.promise(() =>
                 worker.hello({
                   $typeName: 'althar.worker.v1.AgentWorkerHello',
+                  sideBySide: false,
+                  detachedRuns: [],
                   anyProject: false,
                   reportsSignIn: false,
                   signedIn: [],
@@ -74,6 +76,10 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
                   capabilities: [
                     {
                       $typeName: 'althar.worker.v1.AgentWorkerCapability',
+                      manyCommands: false,
+                      terminals: false,
+                      folderFiles: false,
+                      folderRuns: false,
                       projectId,
                       providerId: 'codex',
                       workspaceSetup: false,
