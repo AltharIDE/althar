@@ -211,6 +211,7 @@ function TileCard({ props, st }: { props: KitProps; st: LabState }) {
         text={{ kind: { ...boardCardText.kind, [TaskKind.Change]: 'Artifact' } }}
         at={now.when}
         title={TITLE}
+        className={s.drawingCard}
         onOpen={open}
       />
     )
