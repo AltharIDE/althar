@@ -30,6 +30,7 @@ import { stepIndex, stepNames, stepNow, stepText, stoppedWords } from '../../sha
 import { useTaskTitle } from '../../shared/taskTitle'
 import { ago, clock } from '../../shared/time'
 import type { TaskCardContent } from '../../shared/thread'
+import type { ProjectWorkers } from '../../shared/useProjectWorkers'
 import { useHomeState } from '../homes/useHomes'
 import { ANY, HOME, placementOf, runsOnText } from './runsOn'
 import s from './Card.module.css'
@@ -81,6 +82,8 @@ export interface CardActions {
   readonly agents: ReadonlyArray<AgentStatus>
   readonly agentName: (id: string | null) => string
   readonly workers?: ReadonlyArray<ProjectWorker>
+  /** How far the workers are known: none read yet, as kept from before, or as the home said them now. As `workers` where absent. */
+  readonly workersRead?: ProjectWorkers
   /** Where it runs: a worker, any free one, or null for the home; absent, where it was placed before. */
   readonly onStart: (planId: string, workerId?: string | null) => void | Promise<boolean>
   readonly onHold: (planId: string) => void
@@ -286,7 +289,9 @@ function PlanCard({
   const selected = !placeable ? HOME : place?.planId === plan.id ? place.workerId : (plan.runsOn ?? HOME)
   const placementAt = (where: string, inWhere: Where | undefined = worksIn) =>
     placementOf({
-      workers: actions.workers ?? [],
+      workers: actions.workersRead === undefined ? (actions.workers ?? []) : actions.workersRead.workers,
+      confirmed: actions.workersRead?.confirmed ?? true,
+      failed: actions.workersRead?.failed ?? false,
       selected: where,
       steps,
       requirements: plan.workerRequirements,

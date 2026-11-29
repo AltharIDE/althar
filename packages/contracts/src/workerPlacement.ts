@@ -85,7 +85,7 @@ export const workerUnfit = (
   repositories = 1,
   chosen = false,
 ): WorkerUnfit | undefined => {
-  if (worker === undefined) return { kind: 'gone' }
+  if (worker === undefined || worker.offline === true) return { kind: 'gone' }
   if (worker.busy && !chosen) return { kind: 'busy' }
   if (worker.capacity?.freeDiskMib === 0 || worker.capacity?.freeMemoryMib === 0) return { kind: 'full' }
   // What its own check found: work goes only where it found the sandbox starts, which every agent there runs in.

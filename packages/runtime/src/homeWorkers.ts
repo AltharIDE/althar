@@ -1,4 +1,4 @@
-import type { HomeWorker, HomeWorkers } from '@althar/contracts'
+import type { HomeWorker, HomeWorkers, ProjectWorker } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -85,3 +85,27 @@ export const homeWorkers = (platform: WorkerExecutionPlatform | undefined) =>
     const addresses = platform?.addresses?.() ?? null
     return { enabled: true, workers, ...adds, ...(addresses === null ? {} : { addresses: [...addresses] }) } satisfies HomeWorkers
   })
+
+/**
+ * The workers allowed on a project that aren't connected now, as the project's list gives them beside those that are: each
+ * named, marked offline, with no agents, so Runs on lists it as Not connected and nothing is placed on it. Placement reads
+ * only the connected (`list`), so these never take a task.
+ */
+export const offlineWorkers = (
+  platform: WorkerExecutionPlatform | undefined,
+  projectId: string,
+  connected: ReadonlyArray<Pick<ProjectWorker, 'workerId'>>,
+): ReadonlyArray<ProjectWorker> =>
+  (platform?.enrolled?.() ?? []).flatMap((worker): ReadonlyArray<ProjectWorker> =>
+    worker.connected || !worker.projectIds.includes(projectId) || connected.some((one) => one.workerId === worker.workerId)
+      ? []
+      : [
+          {
+            workerId: worker.workerId,
+            ...(worker.name === undefined ? {} : { name: worker.name }),
+            providers: [],
+            busy: worker.busy,
+            offline: true,
+          },
+        ],
+  )
