@@ -20,6 +20,9 @@ import s from './Privacy.module.css'
 /** When this page last changed. */
 const UPDATED = '29 Nov 2026'
 
+/** Where privacy questions and deletion requests go. */
+const MAIL = 'mailto:hello@althar.ai'
+
 interface Part {
   id: string
   title: string
@@ -291,7 +294,7 @@ const PARTS: Part[] = [
           </li>
         </ul>
         <p>
-          To ask us to delete anything we hold, or to stop using it, <a href={LINKS.issues}>open an issue on GitHub</a>.
+          To ask us to delete anything we hold, or to stop using it, email <a href={MAIL}>hello@althar.ai</a>.
         </p>
       </>
     ),
@@ -302,13 +305,12 @@ const PARTS: Part[] = [
     body: (
       <>
         <p>
-          Althar is an open-source project, not a company yet. There is no legal entity behind it and nothing is sold. When that changes,
-          this page will say who is responsible for your data, and how.
+          Althar is an open-source project, not a company yet, and nothing is sold. Until there is a company, Balazs Otakomaiya publishes
+          the Althar apps and althar.ai, and is responsible for the data this page describes.
         </p>
         <p>
-          This is the privacy policy for the Althar apps and althar.ai. For a question or a request about your data,{' '}
-          <a href={LINKS.issues}>open an issue on GitHub</a>; issues are public, so leave out anything private. The code of the app on your
-          computer is in the <a href={LINKS.repo}>repository</a>, to read for yourself.
+          This is the privacy policy for all of them. For a question or a request about your data, email <a href={MAIL}>hello@althar.ai</a>.
+          The code of the app on your computer is in the <a href={LINKS.repo}>repository</a>, to read for yourself.
         </p>
       </>
     ),
