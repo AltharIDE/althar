@@ -113,6 +113,11 @@ export interface EnrolledWorkerState {
   readonly readiness?: WorkerReadiness
   /** It works on whatever project it is given: the home's grants say which. */
   readonly anyProject?: boolean
+  /**
+   * When it was last connected, by the home's clock: since `connectedAt`, until `leftAt` where it left since. Null for one
+   * that has never connected; none where the home can't say.
+   */
+  readonly seen?: { readonly connectedAt: number; readonly leftAt?: number } | null
 }
 
 /**
@@ -134,6 +139,8 @@ export interface WorkerExecutionPlatform {
   readonly list: (projectId: string) => ReadonlyArray<ProjectWorker>
   /** Every worker the home enrolled, connected or not, in the order they were; null while it isn't listening for workers. */
   readonly enrolled?: () => ReadonlyArray<EnrolledWorkerState> | null
+  /** Where a worker may reach the home now, `host:port`, best first; null where it takes no workers yet. */
+  readonly addresses?: () => ReadonlyArray<string> | null
   /** Takes a worker out of this home for good: its certificate is no longer accepted. Fails with words to show. */
   readonly revoke?: (workerId: string) => Effect.Effect<void, string>
   /** Asks a worker to update now, or takes that back while it hasn't started. Fails with words to show. */

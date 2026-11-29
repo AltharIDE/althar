@@ -40,6 +40,8 @@ const setupOutcome = (report: { exitCode: number; timedOut: boolean; outputTail:
 export interface WorkerLedger {
   readonly workers: () => ReadonlyArray<EnrolledWorker>
   readonly revoke: (workerId: string) => void
+  /** Where a worker may reach the home now, `host:port`, best first. */
+  readonly addresses?: () => ReadonlyArray<string>
   /**
    * The run a worker's reservation still holds, by the workspace it holds: kept from its start until the worker says it
    * ended, through a dropped connection, so it holds the workspace while it may still be at work there.
@@ -128,6 +130,7 @@ export const workerExecution = (
       if (readying(workerId) !== undefined || live.has(workerId)) return false
       return active()?.stopRun(workerId) ?? false
     },
+    addresses: () => ledger?.()?.addresses?.() ?? null,
     adds: () => {
       const listening = ledger?.()
       return admin !== undefined && (listening === undefined || listening.managed !== undefined)
@@ -153,7 +156,7 @@ export const workerExecution = (
       const listing = ledger?.()
       if (listing === undefined) return null
       const live = new Map((active()?.connected() ?? []).map((worker) => [worker.workerId, worker]))
-      return listing.workers().map(({ workerId, projectIds, name, ssh }) => {
+      return listing.workers().map(({ workerId, projectIds, name, ssh, seen }) => {
         const worker = live.get(workerId)
         // The workspace its run holds, connected or not: one that dropped mid-run still holds it until it says it stopped.
         const workspaceId = listing.outstanding?.(workerId)?.workspaceId ?? readying(workerId)
@@ -163,6 +166,7 @@ export const workerExecution = (
           ...(name === undefined ? {} : { name }),
           ...(ssh === undefined ? {} : { ssh }),
           ...(update === undefined ? {} : { update }),
+          ...(seen === undefined ? {} : { seen }),
         }
         if (worker === undefined)
           return { workerId, ...known, connected: false, busy: workspaceId !== undefined, providers: [], projectIds, ...holding }

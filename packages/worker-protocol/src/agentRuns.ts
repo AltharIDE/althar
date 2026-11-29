@@ -462,8 +462,11 @@ export const workerBusyError = (message: string): Error => Object.assign(new Err
 export const isWorkerBusy = (error: unknown): boolean =>
   error instanceof Error && (error as Error & { readonly workerBusy?: boolean }).workerBusy === true
 
+/** A worker's stream opened or closed, by the worker: what the home keeps of when each was last connected. */
+export type AgentWorkerConnectionChanged = (outcome: AgentWorkerConnection, workerId: string) => void
+
 /** The home routes by a verified certificate and the worker's operator-granted project and provider. */
-export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: (outcome: AgentWorkerConnection) => void) => {
+export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: AgentWorkerConnectionChanged) => {
   const slots = new Map<string, Slot>()
   /**
    * Updates asked for, by worker, outliving its streams (one a run, and the restart an update makes): what it ran when
@@ -489,9 +492,9 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
     if (state === 'asked' || state === 'waiting') slots.get(workerId)?.update()
   }
   const previews = makePreviewTunnels()
-  const reportConnection = (outcome: AgentWorkerConnection): void => {
+  const reportConnection = (outcome: AgentWorkerConnection, workerId: string): void => {
     try {
-      connectionChanged?.(outcome)
+      connectionChanged?.(outcome, workerId)
     } catch {
       // Reporting must never interrupt worker execution or cleanup.
     }
@@ -542,7 +545,7 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
       clearTimeout(timer)
       if (slot !== undefined && slots.get(slot.workerId) === slot) {
         slots.delete(slot.workerId)
-        reportConnection('disconnected')
+        reportConnection('disconnected', slot.workerId)
       }
       if (run !== undefined) {
         clearTimeout(run.starting)
@@ -945,7 +948,7 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           }
           slots.set(workerId, slot)
           renew(AGENT_WORKER_LEASE_MS)
-          reportConnection('connected')
+          reportConnection('connected', workerId)
           sendControl({
             case: 'hello',
             value: create(AgentHomeHelloSchema, {

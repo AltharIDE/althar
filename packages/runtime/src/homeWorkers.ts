@@ -15,6 +15,15 @@ import type { WorkerExecutionPlatform } from './workerExecution'
  * with none.
  */
 
+/** When a worker was last connected, as the window reads it: ISO 8601 times; null for one that never has. */
+const seenOf = (seen: { readonly connectedAt: number; readonly leftAt?: number } | null) =>
+  seen === null
+    ? null
+    : {
+        connectedAt: new Date(seen.connectedAt).toISOString(),
+        ...(seen.leftAt === undefined ? {} : { leftAt: new Date(seen.leftAt).toISOString() }),
+      }
+
 export const homeWorkers = (platform: WorkerExecutionPlatform | undefined) =>
   Effect.gen(function* () {
     const enrolled = platform?.enrolled?.() ?? null
@@ -70,6 +79,8 @@ export const homeWorkers = (platform: WorkerExecutionPlatform | undefined) =>
         return name === undefined ? [] : [{ id, name }]
       }),
       task: worker.busy ? taskOf(worker) : null,
+      ...(worker.seen === undefined ? {} : { seen: seenOf(worker.seen) }),
     }))
-    return { enabled: true, workers, ...adds } satisfies HomeWorkers
+    const addresses = platform?.addresses?.() ?? null
+    return { enabled: true, workers, ...adds, ...(addresses === null ? {} : { addresses: [...addresses] }) } satisfies HomeWorkers
   })
