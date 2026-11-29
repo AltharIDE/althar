@@ -54,8 +54,6 @@ export interface CoordinatorFolder {
   readonly reads: { readonly allowed: ReadonlyArray<string>; readonly denied: ReadonlyArray<string> }
 }
 
-export { TOOLCHAINS }
-
 /**
  * Git's files in its config folder a command may read, named one by one:
  * never the folder, where git's credential store keeps passwords in plain
