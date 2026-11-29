@@ -105,7 +105,7 @@ const SAID = {
 
 export const TALKED = 'Make B’s headlines a size bigger, and try D on the dark screens.'
 
-export const nowOf = (s: Pick<LabState, 'm' | 'sent' | 'd'>): ArtifactNow => {
+export const nowOf = (s: Pick<LabState, 'm' | 'sent'>): ArtifactNow => {
   // What the person sent its chat, from the thread or its room: moment 4 starts with it sent.
   const you = s.sent ?? (s.m === 3 ? TALKED : null)
   switch (s.m) {
@@ -244,8 +244,8 @@ const COORDINATOR_SAID = `I’ve started an artifact, **${TITLE}**. Claude Opus 
 - **What it’s built from:** the phone app’s real screens, colours and type, with placeholder headlines until you work on the copy together. It also says which direction it would pick.
 - **What it leaves out:** the first beta is mostly for reading, so the story doesn’t depend on answering asks from the phone.`
 
-/** B: each version arrives in the thread that started it, as a picture of its own. */
-const arrives = (s: LabState) => s.d === 'b' && s.m >= 2
+/** Each version arrives in the thread that started it, as a picture of its own. */
+const arrives = (s: LabState) => s.m >= 2
 
 const coordinatorItems = (s: LabState): ReadonlyArray<ThreadItem> => {
   sequence = 0
@@ -258,7 +258,7 @@ const coordinatorItems = (s: LabState): ReadonlyArray<ThreadItem> => {
     tool('list_models', 14, 'other'),
     tool(`start_artifact ${TITLE}`, 14, 'other'),
     says(COORDINATOR_SAID, 13),
-    // B keeps v1 where it started; A, C and D keep one item current, at its latest.
+    // v1 stays where it started, folded to a line once v2 arrives at the thread's end.
     artifact(arrives(s) ? 1 : latest, 13),
     ...(s.m >= 2
       ? [

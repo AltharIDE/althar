@@ -15,18 +15,20 @@ import { askToOpen } from '../../src/renderer/features/canvases/opening'
 import { makeRouter } from '../../src/renderer/router'
 import { fakeHost } from '../../tests/fixtures'
 import { CANVAS, CHAT_TASK, LEAD_THREAD, makeClient, PROJECT, TABS } from './data'
-import { DIRECTIONS, lab, type LabState, LOOKS, MOMENTS, useLab, WHERE } from './state'
+import { lab, type LabState, MOMENTS, PRINTS, SIZES, useLab, WHERE } from './state'
 import { beside } from './wrapped'
 import s from './lab.module.css'
 
 /*
  * The artifact-in-chat lab (README.md): the desktop app's window, whole, in
- * the browser, on made-up data, with the lab's bar under it. The bar swaps
- * the card's direction in place (A–D), steps through the artifact's life
- * (1–4), moves the window between the coordinator's thread, a lead's and the
- * artifact's room (P, L, R), and picks the drawing look its first minutes
- * share between the card and the room (X–Z). T turns it dark, N narrows it to
- * the app's narrowest window, M stills every motion, as reduced motion does.
+ * the browser, on made-up data, with the lab's bar under it. The thread shows
+ * the artifact as B has it, a picture. The bar picks the print its first
+ * minutes take, in the room and small in the thread (A–E), steps through the
+ * artifact's life (1–4), moves the window between the coordinator's thread,
+ * a lead's and the artifact's room (P, L, R), and sets the window's width
+ * (N steps through them; Fit follows the browser, so dragging its edge or
+ * the room's chat column shows the print laying itself out again). T turns
+ * it dark, M stills every motion, as reduced motion does.
  */
 
 window.localStorage.setItem('althar.tabs', JSON.stringify(TABS))
@@ -57,68 +59,61 @@ let was = lab.get()
 lab.subscribe(() => {
   const now = lab.get()
   void cache.invalidateQueries({ predicate: (query) => read.has(String(query.queryKey[0])) })
-  // A new direction or moment starts with nothing open beside the conversation.
-  if (now.d !== was.d || now.m !== was.m) beside.close?.()
+  // A new moment starts with nothing open beside the conversation.
+  if (now.m !== was.m) beside.close?.()
   if (now.where !== was.where || (now.where === 'room' && now.m !== was.m)) go(now)
   was = now
 })
 
-/** A: talking to it is in its room. Moment 4 of A opens there. */
-const settle = (change: Partial<LabState>): Partial<LabState> => {
-  const next = { ...lab.get(), ...change }
-  return next.d === 'a' && next.m === 3 && change.where === undefined ? { ...change, where: 'room' } : change
-}
-
 function Bar() {
-  const { d, m, where, look, dark, narrow, still } = useLab()
+  const { m, where, print, size, dark, still } = useLab()
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       if (event.metaKey || event.ctrlKey || event.altKey) return
       if (target !== null && (target.isContentEditable || target.closest('input, textarea, [contenteditable="true"]') !== null)) return
       const key = event.key.toLowerCase()
-      const direction = DIRECTIONS.find((one) => one.kbd.toLowerCase() === key)
+      const printed = PRINTS.find((one) => one.kbd.toLowerCase() === key)
       const place = WHERE.find((one) => one.kbd.toLowerCase() === key)
-      const drawn = LOOKS.find((one) => one.kbd.toLowerCase() === key)
+      const at = SIZES.findIndex((one) => one.key === lab.get().size)
       const change: Partial<LabState> | null =
-        direction !== undefined
-          ? { d: direction.key }
+        printed !== undefined
+          ? { print: printed.key }
           : place !== undefined
             ? { where: place.key }
-            : drawn !== undefined
-              ? { look: drawn.key }
-              : /^[1-4]$/.test(key)
-                ? { m: Number(key) - 1 }
-                : key === 'arrowright'
-                  ? { m: lab.get().m + 1 }
-                  : key === 'arrowleft'
-                    ? { m: lab.get().m - 1 }
+            : /^[1-4]$/.test(key)
+              ? { m: Number(key) - 1 }
+              : key === 'arrowright'
+                ? { m: lab.get().m + 1 }
+                : key === 'arrowleft'
+                  ? { m: lab.get().m - 1 }
+                  : key === 'n'
+                    ? { size: SIZES[(at + 1) % SIZES.length]!.key }
                     : key === 't'
                       ? { dark: !lab.get().dark }
-                      : key === 'n'
-                        ? { narrow: !lab.get().narrow }
-                        : key === 'm'
-                          ? { still: !lab.get().still }
-                          : null
+                      : key === 'm'
+                        ? { still: !lab.get().still }
+                        : null
       if (change === null) return
       // The bar's keys are its own: the app's never hear them.
       event.preventDefault()
       event.stopImmediatePropagation()
-      lab.set(settle(change))
+      lab.set(change)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
   return (
-    <div className={s.bar} role="toolbar" aria-label="The lab’s directions">
-      <span className={s.group}>
-        {DIRECTIONS.map((one) => (
+    <div className={s.bar} role="toolbar" aria-label="The lab’s choices">
+      <span className={s.group} title="How its first minutes print, in the room and small in the thread">
+        <span className={s.label}>Print</span>
+        {PRINTS.map((one) => (
           <button
             key={one.key}
             type="button"
-            aria-pressed={d === one.key}
+            aria-pressed={print === one.key}
             title={one.story}
-            onClick={() => lab.set(settle({ d: one.key }))}
+            onClick={() => lab.set({ print: one.key })}
           >
             <kbd>{one.kbd}</kbd> {one.label}
           </button>
@@ -126,7 +121,7 @@ function Bar() {
       </span>
       <span className={s.group}>
         {MOMENTS.map((one, i) => (
-          <button key={one.kbd} type="button" aria-pressed={m === i} onClick={() => lab.set(settle({ m: i }))}>
+          <button key={one.kbd} type="button" aria-pressed={m === i} onClick={() => lab.set({ m: i })}>
             <kbd>{one.kbd}</kbd> {one.label}
           </button>
         ))}
@@ -138,17 +133,17 @@ function Bar() {
           </button>
         ))}
       </span>
-      <span className={s.group} title="How its first minutes look, before anything is published: in the room, and small in the thread">
-        {LOOKS.map((one) => (
-          <button key={one.key} type="button" aria-pressed={look === one.key} title={one.story} onClick={() => lab.set({ look: one.key })}>
-            <kbd>{one.kbd}</kbd> {one.label}
+      <span className={s.group} title="The window’s width: Fit follows the browser">
+        <span className={s.label}>
+          <kbd>N</kbd>
+        </span>
+        {SIZES.map((one) => (
+          <button key={one.key} type="button" aria-pressed={size === one.key} onClick={() => lab.set({ size: one.key })}>
+            {one.label}
           </button>
         ))}
       </span>
       <span className={s.gap} />
-      <button type="button" aria-pressed={narrow} onClick={() => lab.set({ narrow: !narrow })}>
-        <kbd>N</kbd> Narrow
-      </button>
       <button type="button" aria-pressed={dark} onClick={() => lab.set({ dark: !dark })}>
         <kbd>T</kbd> Dark
       </button>
@@ -160,12 +155,12 @@ function Bar() {
 }
 
 function Lab() {
-  const { narrow } = useLab()
+  const { size } = useLab()
   useEffect(() => go(lab.get()), [])
   return (
     <div className={s.lab}>
       <div className={s.desk}>
-        <div className={s.window} data-narrow={narrow || undefined} data-lab-window>
+        <div className={s.window} data-size={size === 'fit' ? undefined : size} data-lab-window>
           <ServicesProvider value={services}>
             <RouterProvider router={router} />
           </ServicesProvider>

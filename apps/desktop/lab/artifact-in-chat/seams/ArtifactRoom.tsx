@@ -9,9 +9,9 @@ import { moving, useLab } from '../state'
 export * from '../../../src/renderer/features/canvases/ArtifactRoom'
 
 /*
- * The app's own room, with the lab's drawing look in its empty canvas while
+ * The app's own room, with the lab's print in its empty canvas while
  * the artifact's chat draws the first version: the room finds its pane
- * (".drawing", "Drawing the first version") and the look is drawn into it,
+ * (".drawing", "Drawing the first version") and the print is drawn into it,
  * the pane's own line hidden. Everything else is the app's.
  */
 export function ArtifactRoom(props: ComponentProps<typeof AppArtifactRoom>) {
@@ -36,7 +36,7 @@ export function ArtifactRoom(props: ComponentProps<typeof AppArtifactRoom>) {
       <AppArtifactRoom {...props} />
       {pane !== null &&
         createPortal(
-          <Drawing key={`${s.look}${s.dark}${s.narrow}`} look={s.look} scale="room" still={!moving(s)} title={TITLE} now={nowOf(s).now} />,
+          <Drawing key={`${s.print}${s.dark}`} print={s.print} scale="room" still={!moving(s)} title={TITLE} now={nowOf(s).now} />,
           pane,
         )}
     </div>

@@ -26,13 +26,21 @@
   flex: 1;
   min-height: 0;
 }
-/* the app's narrowest window */
-.window[data-narrow] {
+/* a window of a fixed width: 880 is the app's narrowest */
+.window[data-size] {
   flex: none;
-  width: 880px;
   box-shadow:
     0 0 0 1px var(--line-2),
     var(--lift-2);
+}
+.window[data-size='1440'] {
+  width: 1440px;
+}
+.window[data-size='1024'] {
+  width: 1024px;
+}
+.window[data-size='880'] {
+  width: 880px;
 }
 
 .bar {
@@ -82,6 +90,15 @@
 }
 .gap {
   flex: 1;
+}
+.label {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 4px 0 6px;
+  font: 500 10.5px/1 var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--t-3);
 }
 
 /* the lab's Still: every animation in the window as reduced motion leaves it */

@@ -1,35 +1,35 @@
-/* an artifact's first minutes: a look filling its place, the words over it in the room */
+/* an artifact's first minutes: the print filling its place, the words under its boards in the room */
 .drawing {
   position: relative;
   width: 100%;
   height: 100%;
+  min-height: 0;
   overflow: hidden;
   background: var(--n-2);
-  isolation: isolate;
 }
-/* small, in the thread, it lies in its card's well */
-.drawing[data-scale='card'],
-.drawing[data-scale='thumb'] {
+/* small, in the thread's picture, it lies in its well */
+.drawing[data-scale='card'] {
   background: none;
 }
+.print {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
 
-/* the words, in the room: low in the middle, under the art */
+/* the words, under the boards, wherever they were laid */
 .words {
   position: absolute;
   left: 50%;
-  bottom: 14%;
-  z-index: 2;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  width: min(420px, 80%);
+  width: min(420px, calc(100% - 40px));
   transform: translateX(-50%);
   text-align: center;
-}
-.drawing[data-look='x'] .words {
-  bottom: auto;
-  top: calc(50% + 40px);
 }
 .kicker {
   font: 500 10.5px/1 var(--mono);
@@ -48,7 +48,24 @@
   font-size: 13px;
   color: var(--t-3);
 }
-/* what its chat is at: a light passes along its words, as the thread's thinking line */
+/* a small place: the title and what its chat is at, on a line each, no kicker */
+.words[data-small] {
+  gap: 3px;
+}
+.words[data-small] .kicker {
+  display: none;
+}
+.words[data-small] .title {
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.words[data-small] .now {
+  font-size: 12px;
+}
+/* what its chat is at: a light passes along its words, as the thread's own thinking line */
 .now[data-moving] {
   background: linear-gradient(90deg, var(--t-3) 0%, var(--t-3) 40%, var(--t-1) 50%, var(--t-3) 60%, var(--t-3) 100%);
   background-size: 300% 100%;
@@ -65,108 +82,6 @@
     background-position: 0% 0;
   }
 }
-
-/* ---- X · Light ---- */
-.lightLook {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-}
-.markPlace {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  transform: translate(-50%, -62%);
-}
-.drawing[data-scale='card'] .markPlace {
-  transform: translate(-50%, -58%);
-}
-.drawing[data-scale='thumb'] .markPlace {
-  transform: translate(-50%, -54%);
-}
-
-/* ---- Y · Drafting ---- */
-/* a drafting sheet: a fine rule every 8 px, a heavier one every 40, in the page's own lines */
-.sheet {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(var(--line-2) 1px, transparent 1px), linear-gradient(90deg, var(--line-2) 1px, transparent 1px),
-    linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
-  background-size:
-    48px 48px,
-    48px 48px,
-    12px 12px,
-    12px 12px;
-  background-position: center;
-  /* a sheet on the ground: it thins out toward the edges */
-  mask-image: radial-gradient(ellipse 70% 70% at 50% 46%, #000 40%, transparent 100%);
-}
-.drawing[data-scale='card'] .sheet {
-  background-size:
-    24px 24px,
-    24px 24px,
-    6px 6px,
-    6px 6px;
-}
-.drawing[data-scale='thumb'] .sheet {
-  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
-  background-size: 6px 6px;
-}
-.draft {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-}
-.outline {
-  fill: color-mix(in srgb, var(--paper) 70%, transparent);
-  stroke: var(--t-2);
-  stroke-width: 1.25;
-  stroke-linejoin: round;
-}
-.drawing[data-scale='thumb'] .outline {
-  stroke-width: 1;
-}
-.scribble {
-  fill: var(--t-3);
-  opacity: 0.5;
-  transform-box: fill-box;
-  transform-origin: 0 50%;
-}
-.block {
-  fill: var(--live-dim);
-  stroke: color-mix(in srgb, var(--live) 40%, transparent);
-  stroke-width: 1;
-  stroke-dasharray: 3 3;
-  transform-box: fill-box;
-  transform-origin: 0 50%;
-}
-.pen {
-  fill: var(--live);
-}
-.ruler rect {
-  fill: var(--n-4);
-  stroke: var(--line-3);
-  stroke-width: 1;
-}
-.ruler line {
-  stroke: var(--t-3);
-  stroke-width: 1;
-}
-
-/* ---- Z · Print ---- */
-.print {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .now[data-moving] {
     animation: none;

@@ -43,14 +43,15 @@ export function CanvasPagePlace({
   const s = useLab()
   const now = nowOf(s)
   if (canvas === '') return <KitCanvasPagePlace canvas={canvas}>{children}</KitCanvasPagePlace>
-  // Beside a conversation, in B: a field on the canvas itself, to tell its chat what to change from here.
-  const asking = s.where !== 'room' && s.d === 'b'
+  // Beside a conversation: a field on the canvas itself, to tell its chat what to change from here.
+  const asking = s.where !== 'room'
   return (
     <div ref={ref} className={w.page} data-canvas-page={canvas}>
       <div className={w.ground}>
         <Boards written={now.written} pick={now.pick} focus={s.beside} />
       </div>
-      {now.drawing && now.version > 0 && (
+      {/* Beside a conversation, the field's own exchange says it is drawing the next; in the room, a pill on the canvas. */}
+      {now.drawing && now.version > 0 && !asking && (
         <span className={w.redrawing}>
           <LiveDot />
           Its chat is drawing v{now.version + 1}
