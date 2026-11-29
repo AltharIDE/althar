@@ -14,7 +14,9 @@ import { addItem } from './threads'
  * commit a new id and prunes the old: the recorded commit is no longer in
  * the repository, and every `base..HEAD` git is asked for fails. Its base is
  * then found again, as the branch's merge base with the branch it works
- * toward, and the thread says so (DEV-312).
+ * toward, and the thread says so (DEV-312). On the person's word it is found
+ * again so even where the old commit is still here, kept by a reflog or
+ * another ref; the branch is left as it is either way.
  */
 
 /** A worktree whose recorded base is read. */
@@ -32,50 +34,68 @@ interface Recorded {
   readonly repositories: number
 }
 
-/** The refs a worktree's branch toward is known by here: as Althar fetched it, as it started, the local branch, and each remote's. */
-const towardRefs = (path: string, recorded: Pick<Recorded, 'baseRef' | 'toward'>) =>
-  Effect.gen(function* () {
-    const name = recorded.toward ?? (recorded.baseRef ?? '').replace(/^[^/]+\//, '')
-    const named = name === '' ? [] : [`refs/althar/base/${name}`, `refs/heads/${name}`]
-    const remotes =
-      name === ''
-        ? []
-        : (yield* gitOutcome(path, 'for-each-ref', '--format=%(refname)', 'refs/remotes/')).stdout
-            .split('\n')
-            .filter((ref) => ref !== '' && ref.split('/').slice(3).join('/') === name)
-    const all = [...new Set([...named, ...(recorded.baseRef === null ? [] : [recorded.baseRef]), ...remotes])]
-    const found: Array<string> = []
-    for (const ref of all) if ((yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${ref}^{commit}`)).code === 0) found.push(ref)
-    return { name, refs: found }
-  })
+/**
+ * The refs the branch a worktree works toward is known by here, most like
+ * where its work goes first: on the remote it started from (`origin/main`,
+ * as its recorded base ref names it), as Althar last fetched it for a next
+ * pull request, then the branch here. Never another remote's of the same
+ * name, such as a fork's, which may hold the task's own commits already.
+ */
+const towardRefs = (recorded: Pick<Recorded, 'baseRef' | 'toward'>) => {
+  const started = recorded.baseRef ?? ''
+  const slash = started.indexOf('/')
+  const name = recorded.toward ?? (slash === -1 ? started : started.slice(slash + 1))
+  if (name === '') return { name, refs: [] }
+  const remote = slash === -1 ? null : started.slice(0, slash)
+  const refs = [...(remote === null ? [] : [`refs/remotes/${remote}/${name}`]), `refs/althar/base/${name}`, `refs/heads/${name}`]
+  return { name, refs }
+}
 
 /**
- * Where a worktree's branch starts now, where its recorded base is gone:
- * its merge base with the branch it works toward, as any of its refs here
- * has it (the newest they meet at). Undefined where the base is still
- * there, or git can't say (it shares no history with it, or failed).
+ * Where a worktree's branch starts now: its merge base with the branch it
+ * works toward, as the first of its refs (`towardRefs`) here that shares
+ * history with it has it. Only where its recorded base is gone, unless
+ * `always`. Undefined where it needn't move, or git can't say (it shares
+ * no history with any, or failed).
  */
-export const baseFoundAgain = (path: string, recorded: Pick<Recorded, 'baseCommit' | 'baseRef' | 'toward'>) =>
+export const baseFoundAgain = (path: string, recorded: Pick<Recorded, 'baseCommit' | 'baseRef' | 'toward'>, always = false) =>
   Effect.gen(function* () {
     // Gone says so by 1; more is git failing, which isn't taken for gone.
-    if ((yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${recorded.baseCommit}^{commit}`)).code !== 1) return undefined
-    const { name, refs } = yield* towardRefs(path, recorded)
-    if (refs.length === 0) return undefined
-    // With several, git's merge base of HEAD with them all merged: the newest commit HEAD shares with any.
-    const met = yield* gitOutcome(path, 'merge-base', 'HEAD', ...refs)
-    if (met.code !== 0 || !/^[0-9a-f]{40,64}$/.test(met.stdout)) return undefined
-    return { base: met.stdout, toward: name }
+    const found = (yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${recorded.baseCommit}^{commit}`)).code
+    if (found !== 1 && !(always && found === 0)) return undefined
+    const { name, refs } = towardRefs(recorded)
+    for (const ref of refs) {
+      if ((yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${ref}^{commit}`)).code !== 0) continue
+      const met = yield* gitOutcome(path, 'merge-base', 'HEAD', ref)
+      if (met.code !== 0 || !/^[0-9a-f]{40,64}$/.test(met.stdout)) continue
+      return met.stdout === recorded.baseCommit ? undefined : { base: met.stdout, toward: name, gone: found === 1 }
+    }
+    return undefined
   })
 
 const short = (commit: string) => commit.slice(0, 7)
 
+/** What finding a worktree's base again did: its repository's name, where it was and is now, toward what. */
+export interface FoundAgain {
+  readonly workspaceId: string
+  readonly name: string
+  readonly was: string
+  readonly base: string
+  readonly toward: string
+}
+
 /**
  * Finds again the base of each of a task's worktrees here (or, with no
- * task, of every one on this device) whose recorded base is gone: records
- * it and says so in the task's thread. What a worktree's branch holds is
- * left as it is. The worktrees it moved.
+ * task, of every one on this device) whose recorded base is gone, or with
+ * `always`, on the person's word, wherever its branch meets the branch it
+ * works toward elsewhere: records it and says so in the task's thread. What
+ * a worktree's branch holds is left as it is. The worktrees it moved.
  */
-export const findBasesAgain = (where: { readonly deviceId: DeviceId; readonly taskId?: string }, actorId: ActorId) =>
+export const findBasesAgain = (
+  where: { readonly deviceId: DeviceId; readonly taskId?: string },
+  actorId: ActorId,
+  options: { readonly always?: boolean } = {},
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const rows = yield* sql<Recorded>`
@@ -85,11 +105,11 @@ export const findBasesAgain = (where: { readonly deviceId: DeviceId; readonly ta
       FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id
       LEFT JOIN threads t ON t.task_id = w.task_id AND t.kind = 'task'
       WHERE w.device_id = ${where.deviceId} AND w.access = 'write' AND w.state = 'ready' AND w.base_commit IS NOT NULL
-        AND w.reviewing IS NULL AND (${where.taskId ?? null} IS NULL OR w.task_id = ${where.taskId ?? null})`
-    const moved: Array<string> = []
+        AND w.branched_at IS NOT NULL AND w.reviewing IS NULL AND (${where.taskId ?? null} IS NULL OR w.task_id = ${where.taskId ?? null})`
+    const moved: Array<FoundAgain> = []
     for (const row of rows) {
       if (!(yield* there(row.path))) continue
-      const found = yield* baseFoundAgain(row.path, row)
+      const found = yield* baseFoundAgain(row.path, row, options.always === true)
       if (found === undefined) continue
       const revision = yield* change('workspaces', row.id, { baseCommit: found.base })
       yield* fact({
@@ -98,16 +118,19 @@ export const findBasesAgain = (where: { readonly deviceId: DeviceId; readonly ta
         aggregateId: row.id,
         revision,
         type: 'workspace.base_found_again',
-        payload: { was: row.baseCommit, base: found.base, toward: found.toward },
+        payload: { was: row.baseCommit, base: found.base, toward: found.toward, gone: found.gone },
         actorId,
       })
+      const which = row.repositories > 1 ? `${row.name}: ` : ''
       if (row.threadId !== null)
         yield* addItem({ projectId: row.projectId, threadId: row.threadId }, 'notice', {
           source: 'runtime',
           severity: 'info',
-          title: `${row.repositories > 1 ? `${row.name}: ` : ''}The commit this task started from, ${short(row.baseCommit)}, is gone from the repository, as after a history rewrite: it starts from ${short(found.base)} now, where its branch meets ${found.toward}.`,
+          title: found.gone
+            ? `${which}The commit this task started from, ${short(row.baseCommit)}, is gone from the repository, as after a history rewrite: it starts from ${short(found.base)} now, where its branch meets ${found.toward}.`
+            : `${which}This task starts from ${short(found.base)} now, where its branch meets ${found.toward}, in place of ${short(row.baseCommit)}; its branch is as it was.`,
         })
-      moved.push(row.id)
+      moved.push({ workspaceId: row.id, name: row.name, was: row.baseCommit, base: found.base, toward: found.toward })
     }
     return moved
   })

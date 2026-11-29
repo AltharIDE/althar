@@ -1,20 +1,27 @@
 import { execFileSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
+import type { ProjectId } from '@althar/domain'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Changes } from '../src/Changes'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { Instance } from '../src/Instance'
+import { Plans } from '../src/Plans'
 import { Policies } from '../src/Policies'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import { Runs } from '../src/Runs'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
-import { fakeConnectors, HOST, hosted, notices, repository, runtime, until } from './support'
+import type { ToolAccess } from '../src/ToolServer'
+import { callTool, fakeConnectors, HOST, hosted, notices, repository, runtime, until } from './support'
 import { identify } from '@althar/testing'
 
 /*
@@ -46,8 +53,10 @@ const has = (cwd: string, commit: string) => {
  * the new history. Then every ref of Althar's own and every reflog that still reaches the old commits goes, and they are pruned.
  * Its old tip, which the task recorded as its base.
  */
-const rewrite = (root: string, worktree: string, onto: 'rebase' | 'reset') => {
+const rewrite = (root: string, worktree: string, onto: 'rebase' | 'reset', kept = false) => {
   const old = git(root, 'rev-parse', 'main')
+  // Kept, a ref of the person's still reaches it, as a backup a rewrite leaves.
+  if (kept) git(root, 'update-ref', 'refs/backup/main', old)
   git(root, 'commit', '-q', '--amend', '-m', 'Start, without what leaked')
   if (onto === 'rebase') git(worktree, 'rebase', '-q', '--onto', 'main', old)
   else git(worktree, 'reset', '-q', '--hard', 'main')
@@ -56,7 +65,7 @@ const rewrite = (root: string, worktree: string, onto: 'rebase' | 'reset') => {
   git(worktree, 'update-ref', '-d', 'ORIG_HEAD')
   git(root, 'reflog', 'expire', '--expire=now', '--all')
   git(root, 'gc', '-q', '--prune=now')
-  assert.isFalse(has(root, old), 'the old base is pruned')
+  assert.strictEqual(has(root, old), kept, kept ? 'the old base is kept' : 'the old base is pruned')
   return old
 }
 
@@ -120,6 +129,8 @@ describe('a task after a history rewrite of its base', () => {
       git(working, 'push', '-q', '--force', bare, 'main')
       git(task.path, 'push', '-q', '--force', bare, `HEAD:refs/heads/${BRANCH}`)
       assert.strictEqual(yield* baseOf(task.taskId), old)
+      // A fork's main has the task's commit already: never what the task works toward, so never where its base is found.
+      git(working, 'update-ref', 'refs/remotes/fork/main', git(task.path, 'rev-parse', 'HEAD'))
 
       // The person opens its pull request: it opens, from the branch as rewritten.
       yield* (yield* Runs).publish(task.taskId)
@@ -160,6 +171,61 @@ describe('a task after a history rewrite of its base', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('finds its base again as the person says to try publishing again', () => {
+    const { working, bare, github } = onGitHub()
+    github.failNext('openChange', 'rejected', undefined, 422)
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      yield* (yield* Connections).connectToken({ product: 'github', token: 't', actorId: instance.personId, webUrl: HOST })
+      const projects = yield* Projects
+      const plans = yield* Plans
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Add a retry',
+        description: 'Add a retry. [lead:finish] [lead:edit]',
+        draft: true,
+      })
+      const planId = yield* plans.propose({
+        projectId: project.projectId as ProjectId,
+        taskId: task.taskId,
+        steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        reason: null,
+        actorId: instance.personId,
+        end: 'draft',
+        held: true,
+      })
+      yield* plans.start(planId, instance.personId)
+      // The host refuses to open it: its publish step waits on the person.
+      const [call] = yield* until(
+        sql<{ id: string }>`SELECT id FROM attention_requests WHERE task_id = ${task.taskId} AND kind = 'stuck' AND state = 'open'`,
+        (rows) => rows.length === 1,
+      )
+      assert.lengthOf(github.changes, 0)
+      // Meanwhile the history is rewritten and force-pushed, the task's branch with it.
+      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+      const path = workspace?.path ?? ''
+      const old = rewrite(working, path, 'rebase')
+      git(working, 'push', '-q', '--force', bare, 'main')
+      git(path, 'push', '-q', '--force', bare, `HEAD:refs/heads/${BRANCH}`)
+      // Try again opens it.
+      yield* (yield* Runs).answerStuck({
+        envelope: yield* Runtime.envelope('attention.answer_stuck', {}),
+        attentionId: call?.id ?? '',
+        answer: { kind: 'retry', agentId: 'codex' },
+      })
+      yield* until(
+        Effect.sync(() => github.changes.length),
+        (opened) => opened === 1,
+      )
+      assert.strictEqual(github.changes[0]?.source, BRANCH)
+      assert.strictEqual(yield* baseOf(task.taskId), git(working, 'rev-parse', 'main'))
+      assert.isTrue((yield* notices(task.threadId)).some((notice) => notice.title?.includes(`${old.slice(0, 7)}, is gone`)))
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('never takes an empty branch moved onto the new history for merged here', () => {
     const root = repository()
     identify(root, 'Fake', 'fake@althar.test')
@@ -181,4 +247,89 @@ describe('a task after a history rewrite of its base', () => {
       assert.deepStrictEqual(yield* mergedOf, [])
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime()))))
   })
+
+  /** A repository whose main follows a remote, opened as a project, with a task in it: the task, its worktree and its slug. */
+  const followed = () =>
+    Effect.gen(function* () {
+      const root = repository()
+      identify(root, 'Fake', 'fake@althar.test')
+      const remote = mkdtempSync(join(tmpdir(), 'althar-remote-'))
+      git(remote, 'init', '-q', '--bare', '-b', 'main')
+      git(root, 'remote', 'add', 'origin', remote)
+      git(root, 'push', '-q', '-u', 'origin', 'main')
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: root })
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Add a retry',
+      })
+      const sql = yield* SqlClient.SqlClient
+      const [row] = yield* sql<{ path: string; slug: string; repository: string }>`
+        SELECT w.path, k.slug, b.slug AS repository FROM workspaces w JOIN tasks k ON k.id = w.task_id
+        JOIN repository_bindings b ON b.id = w.binding_id WHERE w.task_id = ${task.taskId}`
+      return {
+        root,
+        remote,
+        projectId: project.projectId,
+        task,
+        path: row?.path ?? '',
+        slug: row?.slug ?? '',
+        repository: row?.repository ?? '',
+      }
+    })
+
+  /** Commits a file in the worktree: its head. */
+  const commit = (cwd: string) => {
+    writeFileSync(join(cwd, 'retry.ts'), 'retry\n')
+    git(cwd, 'add', '.')
+    git(cwd, 'commit', '-q', '-m', 'Add a retry')
+    return git(cwd, 'rev-parse', 'HEAD')
+  }
+
+  it.live('finds its base again before merging here, so what merged is still its own to push', () =>
+    Effect.gen(function* () {
+      const { root, remote, task, path, repository: slug } = yield* followed()
+      commit(path)
+      rewrite(root, path, 'rebase')
+      git(root, 'push', '-q', '--force', 'origin', 'main')
+      const changes = yield* Changes
+      yield* changes.mergeHere(task.taskId, [{ repository: slug, head: git(path, 'rev-parse', 'HEAD') }])
+      // Its base was found again before main moved: merged here, with its commit for the remote, which Push sends.
+      assert.strictEqual(yield* baseOf(task.taskId), git(remote, 'rev-parse', 'main'))
+      const merged = (yield* (yield* Queries).thread(task.threadId, {})).task.merged
+      assert.deepStrictEqual(
+        merged.map((one) => [one.branch, one.remote, one.ahead]),
+        [['main', 'origin/main', 1]],
+      )
+      assert.deepStrictEqual(yield* changes.pushHere(task.taskId), [{ branch: 'main', remote: 'origin/main' }])
+      assert.strictEqual(git(remote, 'rev-parse', 'main'), git(root, 'rev-parse', 'main'))
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+
+  it.live('finds its base again on the person’s word where the old commit is still kept, its branch as it was', () =>
+    Effect.gen(function* () {
+      const { root, projectId, task, path, slug } = yield* followed()
+      commit(path)
+      const old = rewrite(root, path, 'rebase', true)
+      const head = git(path, 'rev-parse', 'HEAD')
+      // Still here, the old commit is never taken for gone: Ship and publishing leave it.
+      assert.strictEqual(yield* baseOf(task.taskId), old)
+      const coordinatorThread = yield* (yield* Coordinator).thread(projectId)
+      const coordinator: ToolAccess = { role: 'coordinator', projectId, threadId: coordinatorThread, taskId: null, sessionId: 'none' }
+      const found = git(root, 'rev-parse', 'main')
+      assert.strictEqual(
+        yield* callTool(coordinator, 'find_base_again', { task: slug, why: 'the person asked' }),
+        `${slug} starts from ${found.slice(0, 7)} in ${git(root, 'rev-parse', '--show-toplevel').split('/').at(-1)} (where it meets main, in place of ${old.slice(0, 7)}) now; its branch is as it was, and its thread says so.`,
+      )
+      assert.strictEqual(yield* baseOf(task.taskId), found)
+      assert.strictEqual(git(path, 'rev-parse', 'HEAD'), head)
+      assert.include(
+        (yield* notices(task.threadId)).map((notice) => notice.title),
+        `This task starts from ${found.slice(0, 7)} now, where its branch meets main, in place of ${old.slice(0, 7)}; its branch is as it was.`,
+      )
+      // Asked again, it starts there already.
+      assert.match(yield* callTool(coordinator, 'find_base_again', { task: slug }), /^Nothing changed:/)
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
 })

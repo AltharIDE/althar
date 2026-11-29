@@ -1217,6 +1217,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const cant = (why: CantMerge['why'], detail = '', said: { into?: string; files?: ReadonlyArray<string> } = {}) =>
         new CantMerge({ taskId, why, detail, ...said })
       if (task.state !== 'open') return yield* cant('settled')
+      // A base a history rewrite pruned is found again while the branch it goes into is still as it was: once the merge moves
+      // it, its tip has the task's head, which would be taken for its base, and what merged for nothing of its own to push.
+      yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
       const all = yield* repositoriesHere(taskId)
       // A plain task with no branch yet has nothing the person could have seen to merge.
       if (all.length === 0) return yield* cant('changed')
