@@ -562,7 +562,15 @@ export const isWorkerBusy = (error: unknown): boolean =>
   error instanceof Error && (error as Error & { readonly workerBusy?: boolean }).workerBusy === true
 
 /** The home routes by a verified certificate and the worker's operator-granted project and provider. */
-export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: (outcome: AgentWorkerConnection) => void) => {
+export const makeAgentWorkerPool = (
+  ledger: AgentRunLedger,
+  connectionChanged?: (outcome: AgentWorkerConnection) => void,
+  /**
+   * A home that takes up the runs its workers kept (`keepRuns`): it reconciles nothing a worker may still be at until what
+   * takes them up is given, as it starts.
+   */
+  options: { readonly takesKeptRuns?: boolean } = {},
+) => {
   /** Each worker's streams: one, on an older release; side by side, one waiting beside each at work. */
   const slots = new Map<string, Set<Slot>>()
   const streamsOf = (workerId: string): ReadonlyArray<Slot> => [...(slots.get(workerId) ?? [])]
@@ -590,6 +598,7 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
     const streams = streamsOf(workerId)
     const theirs = new Set(streams.map((one) => one.holding()))
     const keptThere = keptBy.get(workerId) ?? new Set()
+    if (kept === undefined && options.takesKeptRuns === true) return
     for (const owed of ledger.outstanding(workerId)) {
       if (theirs.has(owed.runId)) continue
       const waiting = streams.find((one) => one.idle())
@@ -606,7 +615,8 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
       } else {
         // It keeps more than it named: one it didn't may be kept, for a later hello to name.
         if (keepsMore.has(workerId)) continue
-        // Not kept there, and its folder with it: what the home's copy lacks of it is said, as it stops.
+        // Not before the home can say what its copy lacks of it, where it kept anything of it: then said, as it stops.
+        if (kept?.wants(workerId, owed) === 'wait') continue
         kept?.lost(workerId, owed.runId)
       }
       waiting.reconcile(owed)

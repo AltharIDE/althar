@@ -47,7 +47,7 @@ const newerWorker = () => {
   let kept: AgentKeptRuns | undefined
   let counter = 0
   /** Its checkpoints fail, as where it dropped out; a canvas file it lists, it can't send. */
-  const failing = { patches: false, reads: new Set<string>() }
+  const failing = { patches: false, reads: new Set<string>(), stops: false }
   /** The worker's canvases above a set's repositories, by path. */
   const rootFiles = new Map<string, string>()
   const agentOf = (runId: string, workspacePath: string): WorkerAgentProcess => {
@@ -104,6 +104,7 @@ const newerWorker = () => {
         return {
           exit: exited,
           stop: async () => {
+            if (failing.stops) throw new Error('The worker could not confirm that the command stopped.')
             asked.commandsStopped += 1
             done({ $typeName: 'althar.worker.v1.AgentManagedExit', outcome: AgentRunOutcome.STOPPED })
           },
@@ -448,6 +449,11 @@ it.live('stops what runs in a folder before a move brings its work home, and kee
     assert.include(refused.message, 'its folder stays there')
     assert.strictEqual(worker.asked.commandsStopped, 1)
     assert.deepStrictEqual(worker.asked.stopped, [])
+    // While it moves, nothing more starts there.
+    assert.include(
+      (yield* Effect.flip(Effect.scoped(service.startCommand!(run(worktree, workspaceId, 'proc_' + '9'.repeat(32)))))).reason,
+      'moving off',
+    )
     service.unbar!({ workerId, worktree })
     assert.isTrue(service.holds!({ workerId, projectId, worktree }))
     // The person said to move from the last checkpoint: it closes all the same.
@@ -607,5 +613,90 @@ it.live('lands a sync a restart cut short as it lands, and lets a settled task�
     // Its task settles: held for nothing now, it closes at once.
     service.settleFolders!([worktree])
     yield* waitFor(() => worker.asked.stopped.includes(runId))
+  }),
+)
+
+it.live('refuses a move while what runs in the folder isn’t confirmed stopped, and a start that read the task’s old place', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger } = ledgerOf()
+    const worktree = repository()
+    const workspaceId = 'ws_' + '8'.repeat(32)
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+    )
+    const scope = yield* Scope.make()
+    yield* service.startCommand!(run(worktree, workspaceId, 'proc_' + '8'.repeat(32))).pipe(Scope.provide(scope))
+    worker.failing.stops = true
+    assert.include((yield* Effect.flip(service.closeFolder!({ workerId, worktree }))).message, 'couldn’t confirm')
+    assert.deepStrictEqual(worker.asked.stopped, [])
+    worker.failing.stops = false
+    service.unbar!({ workerId, worktree })
+    yield* Scope.close(scope, Exit.void)
+    yield* waitFor(() => worker.asked.stopped.length === 1)
+    // Moved to the home: a start that read its old place doesn't open it on the worker.
+    service.placed!({ worktrees: [worktree], workerId: null })
+    assert.include(
+      (yield* Effect.flip(Effect.scoped(service.startCommand!(run(worktree, workspaceId, 'proc_' + 'a'.repeat(32)))))).reason,
+      'moved off',
+    )
+    assert.strictEqual(worker.asked.runs.length, 1)
+    // Moved back: it opens there again.
+    service.placed!({ worktrees: [worktree], workerId })
+    yield* Effect.scoped(service.startCommand!(run(worktree, workspaceId, 'proc_' + 'b'.repeat(32))))
+    assert.strictEqual(worker.asked.runs.length, 2)
+  }),
+)
+
+it.live('takes up a sync a restart cut short after its files and before its commits from where it got to', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const workspaceId = 'ws_' + '7'.repeat(32)
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktree }).toString().trim()
+    const head = git('rev-parse', 'HEAD')
+    const base = git('rev-parse', 'HEAD^{tree}')
+    // Its files landed; its commit, which would have moved HEAD, hadn't.
+    writeFileSync(join(worktree, 'committed.txt'), 'from a worker commit\n')
+    git('add', '-A')
+    const landed = git('write-tree')
+    git('reset', '--quiet')
+    const runId = 'war_' + 'e'.repeat(32)
+    folders.set(
+      runId,
+      JSON.stringify({
+        projectId,
+        workspaceId,
+        entries: [{ worktree, directory: '', base: { head, tree: base }, pending: { head: 'c'.repeat(40), tree: landed } }],
+      }),
+    )
+    const service = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+      Duration.hours(1),
+    )
+    service.homeTools!(3200)
+    const asked: Array<{ tree: string; head: string }> = []
+    const agent = worker.agentOf(runId, '/worker/kept')
+    service.kept!.taken(
+      workerId,
+      { runId, projectId, workspaceId, providerId: '' },
+      {
+        ...agent,
+        readPatch: async (tree, from) => {
+          asked.push({ tree, head: from })
+          return agent.readPatch(tree, from)
+        },
+      },
+    )
+    yield* waitFor(() => asked.length > 0)
+    // Its files as landed, from the commit the checkout is still at: the worker sends the commit again.
+    assert.deepStrictEqual(asked[0], { tree: landed, head })
   }),
 )

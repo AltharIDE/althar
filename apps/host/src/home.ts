@@ -95,10 +95,12 @@ export const serveHome = (
       let worker: Effect.Success<ReturnType<typeof listenWorkers>>
       let homeId: string | undefined
       const scope = yield* Effect.scope
-      /** The runs its workers kept going while it was away go to what takes them up, as each worker port opens. */
-      const keepRuns = (opened: typeof worker) => {
-        if (opened !== undefined && workers.kept !== undefined) opened.agentWorkers.keepRuns(workers.kept)
-        return opened
+      /**
+       * The runs its workers kept going while it was away go to what takes them up, once each worker port is the home's, with
+       * its ledger: what takes them up reads that ledger as it does.
+       */
+      const keepRuns = () => {
+        if (worker !== undefined && workers.kept !== undefined) worker.agentWorkers.keepRuns(workers.kept)
       }
       const workers =
         dependencies.workers ??
@@ -114,7 +116,8 @@ export const serveHome = (
                 Scope.provide(scope),
                 Effect.mapError((error) => error.message),
               )
-              worker = keepRuns(opened)
+              worker = opened
+              keepRuns()
               return opened
             }),
         )
@@ -145,7 +148,8 @@ export const serveHome = (
       homeId = instance.homeId
       // The home's own worker port falls back to a free one where it is taken; an operator's configured listener that
       // can't start stops the home, as it always has, rather than leave it serving without the workers it was set up for.
-      worker = keepRuns(yield* listenWorkers(options, instance.homeId))
+      worker = yield* listenWorkers(options, instance.homeId)
+      keepRuns()
       const endpoint = yield* listenLocalApi(options.profile, networkFingerprint).pipe(Effect.provideContext(context))
       yield* ready({
         homeId: endpoint.homeId,

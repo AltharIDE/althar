@@ -54,7 +54,7 @@ const journalId = 'wjn_' + '5'.repeat(32)
 const providerId = 'codex'
 const placement = { projectId, workspaceId, providerId }
 
-const fixture = async (t: TestContext, id = homeId, { removed = false, many = false } = {}) => {
+const fixture = async (t: TestContext, id = homeId, { removed = false, many = false, takesKeptRuns = false } = {}) => {
   const root = mkdtempSync(join(tmpdir(), 'althar-agent-worker-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const path = workerCertificates(root, true)
@@ -104,6 +104,8 @@ const fixture = async (t: TestContext, id = homeId, { removed = false, many = fa
           },
           finish: (id, result) => outstanding.get(id)?.runId === result.runId && outstanding.delete(id),
         },
+    undefined,
+    { takesKeptRuns },
   )
   const home = await bindWorkerHandshake('127.0.0.1:0', {
     homeId: id,
@@ -1825,7 +1827,7 @@ void test('a kept run the home doesn’t want is reconciled: stopped, and its en
 })
 
 void test('a kept run waits, neither taken up nor stopped, until the home has what takes kept runs up', { timeout: 15_000 }, async (t) => {
-  const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+  const { pool, connect, runs } = await fixture(t, homeId, { many: true, takesKeptRuns: true })
   const worker = connect()
   worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
   equal((await worker.read())?.case, 'hello')

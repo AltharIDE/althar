@@ -95,6 +95,8 @@ it.live('keeps a worker that dropped mid-run until it says that run stopped, the
         () => listener.agentWorkers,
         () => listener,
       )
+      // As the home gives it, once its listener is its own: what takes up runs its workers kept.
+      listener.agentWorkers.keepRuns(home.kept!)
       const connect = () =>
         Effect.acquireRelease(
           Effect.sync(() => testAgentWorker(listener.port, certificate)),
@@ -194,6 +196,8 @@ it.live('tells a worker connected at Remove that it was removed, and one at work
         () => listener.agentWorkers,
         () => listener,
       )
+      // As the home gives it, once its listener is its own: what takes up runs its workers kept.
+      listener.agentWorkers.keepRuns(home.kept!)
       const worker = yield* Effect.acquireRelease(
         Effect.sync(() => testAgentWorker(listener.port, certificate)),
         (connected) => Effect.sync(() => connected.close()),

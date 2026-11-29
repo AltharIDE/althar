@@ -182,7 +182,8 @@ const startListener = async (
     try {
       const address = config.version === 1 ? config.address : '::'
       const ip = address.includes(':') ? `[${address}]` : address
-      const agentWorkers = makeAgentWorkerPool(store.agents, connectionChanged)
+      // Its kept runs are taken up by what the home gives once this listener is its own (`keepRuns`): none reconciled before.
+      const agentWorkers = makeAgentWorkerPool(store.agents, connectionChanged, { takesKeptRuns: true })
       const bound = await bindWorkerHandshake(`${ip}:${config.port}`, {
         homeId,
         ...tls,

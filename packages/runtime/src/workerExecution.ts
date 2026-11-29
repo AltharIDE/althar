@@ -232,6 +232,8 @@ export interface WorkerExecutionPlatform {
   /** A task settled: its folders there taken up after a restart, held for a lead to join, are let go now. */
   readonly settleFolders?: (worktrees: ReadonlyArray<string>) => void
   readonly unbar?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => void
+  /** A move placed a task's worktrees on a worker, or on the home (none): a start that read its place before then doesn't open it there. */
+  readonly placed?: (input: { readonly worktrees: ReadonlyArray<string>; readonly workerId: string | null }) => void
   /** Where a worker's folder closed before its last changes came home: the home's copy is behind it. */
   readonly behind?: (worktree: string) => string | undefined
   readonly readFile?: (

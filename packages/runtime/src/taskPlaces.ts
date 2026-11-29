@@ -283,8 +283,17 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
             input.actorId,
           ),
         )
-        // Placed elsewhere or not, its folder there may open again: on a later move back, or as it stays.
+        // Where it works now, said before its old folder may open again: a start that read its old place doesn't open it there.
         .pipe(
+          Effect.tap(() =>
+            Effect.sync(() =>
+              config.workers?.placed?.({
+                worktrees: placeFolders.map((folder) => folder.path),
+                workerId: input.to === 'home' ? null : input.to,
+              }),
+            ),
+          ),
+          // Placed elsewhere or not, its folder there may open again: on a later move back, or as it stays.
           Effect.ensuring(
             Effect.sync(() => {
               if (from !== 'home') for (const folder of placeFolders) config.workers?.unbar?.({ workerId: from, worktree: folder.path })
