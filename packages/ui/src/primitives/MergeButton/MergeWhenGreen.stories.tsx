@@ -11,7 +11,7 @@ import { MergeButton, mergeButtonText } from './MergeButton'
  * Merge when checks pass, on a task's Change card in its Outputs only: the
  * board and Needs you don't offer it. While only its checks,
  * still running, stand in the way, it offers Merge when checks pass in
- * Merge's place, quiet, as nothing is ready to merge yet. Pressed, it says
+ * Merge's place, looking as Merge does. Pressed, it says
  * at once that it waits, with Don't merge beside it. A failed check or a
  * push sends it back, saying why; green, it merges.
  */
@@ -67,7 +67,7 @@ const placesAt = (stage: Stage, args: Story['args']) => (
   <States size="thread" cells={[{ state: `Change card, ${stage}`, node: changeCard(stage, args) }]} />
 )
 
-/** Its checks still running: Merge when checks pass in Merge's place, quiet. */
+/** Its checks still running: Merge when checks pass in Merge's place, as Merge looks. */
 export const Running: Story = {
   render: (args) => placesAt('running', args),
   play: async ({ args, canvasElement }) => {

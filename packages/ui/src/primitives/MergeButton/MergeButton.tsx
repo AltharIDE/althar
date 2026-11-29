@@ -61,8 +61,8 @@ export interface MergeButtonProps extends Omit<ButtonProps, 'onClick' | 'variant
   /** A board card's action strip, with the same menu and keyboard behavior. */
   strip?: boolean
   /**
-   * Its checks still run: it reads Merge when checks pass, and pressed, Althar merges it once they pass. Quiet by default,
-   * as nothing is ready to merge yet.
+   * Its checks still run: it reads Merge when checks pass, and pressed, Althar merges it once they pass. Merge itself, in
+   * its place and its look.
    */
   whenGreen?: boolean
   /** Takes a merge that waits for its checks, or its queue, out again: Don't merge beside where it stands. */
@@ -80,7 +80,7 @@ export function MergeButton({
   strip = false,
   whenGreen = false,
   onLeave,
-  variant = whenGreen ? 'default' : 'signal',
+  variant = 'signal',
   text,
   ...button
 }: MergeButtonProps) {
