@@ -162,7 +162,8 @@ export function ProjectRepositories({
         {/* Always there where one can be cloned, so it opens as everything does, rather than appearing. */}
         {onClone !== undefined && (
           <Disclosure open={open}>
-            <Fold bleed={false}>
+            {/* Bled, so the outer borders of what is in it aren't cut off at its sides. */}
+            <Fold>
               {/* Put away, it stops at once; what folds away is only a picture of it. */}
               <Afterimage open={open} lasts={FOLDED}>
                 {cloning}
