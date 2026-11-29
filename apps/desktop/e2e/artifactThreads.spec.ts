@@ -36,7 +36,7 @@ test('shows an artifact in the coordinator’s thread and a lead’s, drawing an
     await expect(page.getByText('First version')).toBeVisible()
     await page.screenshot({ path: 'test-results/artifact-room-drawing.png', scale: 'css' })
     await page.getByRole('button', { name: 'Back to Artifacts' }).click()
-    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Home' }).click()
+    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Tasks' }).click()
 
     // Published: its chat draws boards, and the thread's picture says which version.
     await say(page, 'Sketch the gift boards. [coordinator:artifact] [lead:canvas-boards]')
