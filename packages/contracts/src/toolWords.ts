@@ -122,6 +122,7 @@ const ALTHAR: Readonly<Record<string, string>> = {
   canvas_get: 'Get the canvas',
   canvas_list: 'List the canvases',
   canvas_open: 'Open the canvas',
+  canvas_preview: 'Look at the canvas',
   canvas_publish: 'Publish the canvas',
   canvas_read: 'Read the canvas',
   canvas_resolve: 'Resolve a canvas comment',

@@ -45,6 +45,7 @@ import { profileInUse } from './profileInUse'
 import { pagesWith } from './pages'
 import { computerWith } from './computer'
 import type { ComputerDone, ComputerOwner } from '@althar/runtime/computerBridge'
+import { canvasTokens } from '../main/canvases/tokens'
 import { screenshotsWith, type Taken } from './screenshots'
 import { sealingWith } from './sealing'
 import { openInBrowser, openInTerminal } from './terminal'
@@ -201,6 +202,8 @@ const options = {
   openTerminal: openInTerminal,
   openUrl: openInBrowser,
   screenshot: screenshots.ask,
+  // What canvas_preview serves beside a canvas's files, as the canvas view does (main/canvases/serve.ts).
+  canvasTokens: canvasTokens(),
   page: pages.ask,
   computer: computer.ask,
   computerEnded: (owner: ComputerOwner) => parent.postMessage({ type: 'computer-turn-ended', owner }),

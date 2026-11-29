@@ -16,6 +16,7 @@ import { until } from '@althar/testing/effect'
 
 import { connection, services } from '../src/Api'
 import type { Artifacts } from '../src/Artifacts'
+import type { RuntimeOptions, Shot } from '../src/Config'
 import { asideFor, canvasesIn, holdsOnly, isCopyPath, manifestOf, readCopy, readVersionFiles } from '../src/canvasFiles'
 import { entryAmong, titleFromName } from '../src/Canvases'
 import { Connections } from '../src/Connections'
@@ -25,7 +26,7 @@ import { Instance } from '../src/Instance'
 import { Secrets } from '../src/Secrets'
 import type { ToolAccess } from '../src/ToolServer'
 import type { WorkerExecutionPlatform } from '../src/workerExecution'
-import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, repository } from './support'
+import { callTool, callToolWhole, fakeAgents, fakeConnectors, HOST, hosted, listTools, repository } from './support'
 
 /*
  * A project's canvases (ADR-104): drawn by its agents, each a version for
@@ -39,7 +40,7 @@ import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, reposito
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 
-const connectedWith = (github?: FakeService, workers?: WorkerExecutionPlatform) =>
+const connectedWith = (github?: FakeService, workers?: WorkerExecutionPlatform, more: Partial<RuntimeOptions> = {}) =>
   Effect.gen(function* () {
     const channel = new MessageChannel()
     yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
@@ -55,6 +56,7 @@ const connectedWith = (github?: FakeService, workers?: WorkerExecutionPlatform) 
         accountsRoot: mkdtempSync(join(tmpdir(), 'althar-accounts-')),
         artifactsRoot: mkdtempSync(join(tmpdir(), 'althar-artifacts-')),
         ...(workers === undefined ? {} : { workers }),
+        ...more,
       }),
     )
     yield* Effect.forkScoped(
@@ -467,12 +469,21 @@ describe('a project’s canvases', () => {
         const setup = yield* connected
         const { first, coordinator } = yield* project(setup)
         const canvasTools = (names: ReadonlyArray<string>) => names.filter((name) => name.startsWith('canvas_'))
-        const all = ['canvas_archive', 'canvas_get', 'canvas_list', 'canvas_open', 'canvas_publish', 'canvas_read', 'canvas_resolve']
+        const all = [
+          'canvas_archive',
+          'canvas_get',
+          'canvas_list',
+          'canvas_open',
+          'canvas_preview',
+          'canvas_publish',
+          'canvas_read',
+          'canvas_resolve',
+        ]
         assert.deepStrictEqual(canvasTools(yield* listTools(first.access).pipe(Effect.provideContext(setup.context))), all)
         assert.deepStrictEqual(canvasTools(yield* listTools(coordinator).pipe(Effect.provideContext(setup.context))), all)
         assert.deepStrictEqual(
           canvasTools(yield* listTools({ ...first.access, role: 'reviewer' }).pipe(Effect.provideContext(setup.context))),
-          ['canvas_get', 'canvas_list', 'canvas_read'],
+          ['canvas_get', 'canvas_list', 'canvas_preview', 'canvas_read'],
         )
       }),
     ),
@@ -1109,11 +1120,14 @@ describe('an artifact’s own chat', () => {
           (rows) => rows.length > 0,
         )
         assert.include(prompt[0]?.prompt ?? '', "You are an artifact's own chat")
-        assert.include(prompt[0]?.prompt ?? '', `.althar/canvases/sign-in/`)
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${chat.id}`
+        // Where its files go, exactly as canvas_publish reads them, and how it looks at them: headless, never a browser of its own.
+        assert.include(prompt[0]?.prompt ?? '', `${join(folder?.path ?? '', CANVASES_FOLDER)}/sign-in/`)
+        assert.include(prompt[0]?.prompt ?? '', 'canvas_preview')
+        assert.include(prompt[0]?.prompt ?? '', 'never start a server of your own')
         assert.notInclude(prompt[0]?.prompt ?? '', 'an aside of this project')
 
         // What it publishes on its canvas is the chat's, and the canvas stays its own.
-        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${chat.id}`
         const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: chat.threadId, sessionId: 'session', taskId: chat.id }
         yield* ask(setup, access, 'canvas_get', { name: 'sign-in' })
         writeFileSync(join(folder?.path ?? '', CANVASES_FOLDER, 'sign-in', 'README.md'), '# Sign-in\n\nShorter.\n')
@@ -1162,6 +1176,77 @@ describe('an artifact’s own chat', () => {
         const spring = (yield* client.ListCanvases({ projectId: opened.id })).find((canvas) => canvas.name === 'spring')
         assert.deepStrictEqual(spring?.chat, { taskId: one.taskId, threadId: one.threadId })
         assert.strictEqual(spring?.latest.by.role, 'chat')
+      }),
+    ),
+  )
+
+  it.live('looks at a board of its canvas at the board’s size, headless, from files served for that one picture', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const shots: Array<{ shot: Shot; page: string; tokens: number; style: string }> = []
+        // Althar's own screenshot window, as the desktop app gives it: here it reads what it is pointed at, as a browser would.
+        const screenshot = (shot: Shot) =>
+          Effect.promise(async () => {
+            const page = await (await fetch(shot.url)).text()
+            const tokens = (await fetch(new URL('.althar/tokens.css', shot.url))).status
+            const style = await (await fetch(new URL('style.css', shot.url))).text()
+            shots.push({ shot, page, tokens, style })
+            return { png: 'iVBORw0KGgo=', width: shot.width, height: shot.height, title: '' }
+          })
+        const setup = yield* connectedWith(undefined, undefined, { screenshot, canvasTokens: ':root { --tone: 1; }' })
+        const { first } = yield* project(setup)
+        draw(first.folder, 'checkout', {
+          'canvas.json': JSON.stringify({
+            pages: [
+              {
+                name: 'Checkout',
+                boards: [
+                  { name: 'Desktop', file: 'desktop.html', width: 1440, height: 900 },
+                  { name: 'Phone', file: 'phone.html', width: 390, height: 844 },
+                ],
+              },
+            ],
+          }),
+          'desktop.html': '<link rel="stylesheet" href="style.css"><h1>Desktop</h1>',
+          'phone.html': '<link rel="stylesheet" href=".althar/tokens.css"><h1>Phone</h1>',
+          'style.css': 'h1 { color: red }',
+        })
+
+        // Unpublished, the copy as it stands: the board asked for, at its own size.
+        const seen = yield* callToolWhole(first.access, 'canvas_preview', { name: 'checkout', board: 'Phone' }).pipe(
+          Effect.provideContext(setup.context),
+        )
+        assert.strictEqual(shots.length, 1)
+        assert.strictEqual(shots[0]?.shot.width, 390)
+        assert.strictEqual(shots[0]?.shot.height, 844)
+        assert.match(shots[0]?.shot.url ?? '', /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/phone\.html$/)
+        assert.include(shots[0]?.page ?? '', '<h1>Phone</h1>')
+        assert.strictEqual(shots[0]?.tokens, 200)
+        assert.strictEqual(shots[0]?.style, 'h1 { color: red }')
+        assert.include(JSON.stringify(seen), 'the board Phone on Checkout')
+        assert.include(JSON.stringify(seen), 'image/png')
+        // Served for that one picture: nothing answers there after.
+        const gone = yield* Effect.promise(() =>
+          fetch(shots[0]?.shot.url ?? '').then(
+            () => 'answered',
+            () => 'closed',
+          ),
+        )
+        assert.strictEqual(gone, 'closed')
+
+        // The first board where it names none; a board it hasn't is refused with the ones it has.
+        yield* ask(setup, first.access, 'canvas_preview', { name: 'checkout' })
+        assert.strictEqual(shots[1]?.shot.width, 1440)
+        assert.include(shots[1]?.page ?? '', '<h1>Desktop</h1>')
+        assert.include(yield* ask(setup, first.access, 'canvas_preview', { name: 'checkout', board: 'Tablet' }), 'Phone (390×844)')
+
+        // Published, a version is drawn from the store, whatever the copy holds since.
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'checkout' })
+        writeFileSync(join(first.folder, CANVASES_FOLDER, 'checkout', 'phone.html'), '<h1>Phone, later</h1>')
+        yield* ask(setup, first.access, 'canvas_preview', { name: 'checkout', board: 'Phone', version: 1 })
+        assert.include(shots[2]?.page ?? '', '<h1>Phone</h1>')
+        yield* ask(setup, first.access, 'canvas_preview', { name: 'checkout', board: 'Phone' })
+        assert.include(shots[3]?.page ?? '', 'Phone, later')
       }),
     ),
   )

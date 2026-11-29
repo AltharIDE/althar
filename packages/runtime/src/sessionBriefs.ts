@@ -1,7 +1,10 @@
+import { dirname, join } from 'node:path'
+
+import { CANVASES_FOLDER } from '@althar/contracts'
 import type { ProjectId, WorksIn } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
-import { CANVAS_BRIEF } from './Canvases'
+import { CANVAS_BRIEF, CANVAS_LOOK } from './Canvases'
 import { type ModelNamer, modelNamer } from './coordinatorNews'
 import { thisDevice } from './device'
 import { errandLines } from './Errands'
@@ -241,10 +244,14 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
               JOIN canvas_versions v ON v.canvas_id = c.id AND v.number = (SELECT max(number) FROM canvas_versions WHERE canvas_id = c.id)
               WHERE c.id = ${canvasId}`
       const [first] = thread.repositories
+      const canvases = join(
+        first === undefined ? thread.cwd : thread.repositories.length === 1 ? first.worktree : dirname(first.worktree),
+        CANVASES_FOLDER,
+      )
       const about =
         canvas === undefined
           ? 'The person asked for a new artifact, in the words below: draw it, then publish it with canvas_publish. For design work, lay its designs out as a canvas of boards (canvas.json), as canvas_publish describes; for anything else, the kind that shows it best. Its first version makes it the artifact this conversation is about.'
-          : `The artifact is ${canvas.title} (${canvas.name}, ${canvasId}), a ${canvas.kind === 'boards' ? 'canvas of boards' : canvas.kind} at v${canvas.version}. To change it, get it with canvas_get, which puts its files in .althar/canvases/${canvas.name}/ in your folder, change them there, and publish a new version of the same canvas with canvas_publish, based on the version you got. Read its comments with canvas_read; the person's pointed comments come with their messages, each on a part of a board.`
+          : `The artifact is ${canvas.title} (${canvas.name}, ${canvasId}), a ${canvas.kind === 'boards' ? 'canvas of boards' : canvas.kind} at v${canvas.version}. To change it, get it with canvas_get, which puts its files in ${canvases}/${canvas.name}/, change them there, and publish a new version of the same canvas with canvas_publish, based on the version you got. Read its comments with canvas_read; the person's pointed comments come with their messages, each on a part of a board.`
       return [
         why.kind === 'start'
           ? "You are an artifact's own chat in Althar: the person opened an artifact, a design, a diagram or a page the project's agents drew, and talks to it here, beside it, to ask about it or have it changed. Answer in your reply, briefly. When they ask for a change, make it and publish the artifact again: they see the new version beside the conversation as you publish it. There is no step to finish, no report, no finish_step or evidence to give, and nothing waits on the person: ask in your reply where you must."
@@ -253,8 +260,12 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         ...askedFor(thread),
         first === undefined
           ? `Your folder is ${thread.cwd}.`
-          : `Your folder is ${first.worktree}: a copy of ${withRole(first.name, first.role)} at ${first.baseRef}, with no branch and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it.`,
-        'Change nothing outside .althar/canvases/ in your folder: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.',
+          : thread.repositories.length === 1
+            ? `Your folder is ${first.worktree}: a copy of ${withRole(first.name, first.role)} at ${first.baseRef}, with no branch and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it.`
+            : `Your folder is ${dirname(first.worktree)}, which holds copies of the project's repositories side by side, with no branches and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it:\n${thread.repositories.map((repository) => `- ${withRole(repository.name, repository.role)}: ${repository.worktree}, at ${repository.baseRef}`).join('\n')}`,
+        // canvas_publish and canvas_preview read the folder Althar starts the chat in (sentFiles.ts, agentFolderOf), above the copies where there are several.
+        `Write the artifact's files in ${canvases}/<name>/, that folder exactly, never in a repository's copy inside it: canvas_publish and canvas_preview read them only there. Change nothing outside it: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.`,
+        CANVAS_LOOK,
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
         STANDING_DICTATED,
         ...(why.kind === 'start' ? [] : yield* threadSoFar(thread.threadId)),

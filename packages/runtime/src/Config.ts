@@ -106,6 +106,8 @@ export interface RuntimeOptions {
    * for the agent. Without it, the screenshot tool says this Althar can't.
    */
   readonly screenshot?: (shot: Shot) => Effect.Effect<Screenshot, string>
+  /** Althar's tokens as a canvas reads them at `.althar/tokens.css`, for canvas_preview to serve beside its files; without them it serves none. */
+  readonly canvasTokens?: string
   /**
    * Carries what a lead or the coordinator asks of the page beside its conversation to where the page is: the desktop app's main
    * process, with Chromium (ADR-100). `owner` is the session's own task or project, never the agent's say. It answers in words
