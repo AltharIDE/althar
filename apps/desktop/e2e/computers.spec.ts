@@ -206,6 +206,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     await expect(main).toContainText(/Since \d/u)
     await expect(main).not.toContainText('Never connected')
     await expect(main.getByRole('region', { name: /has been offline since/u })).toBeVisible()
+    await shoot(page, 'worker-offline')
 
     // Removed: off the list, after a reload too, and its certificate refused.
     await main.getByRole('button', { name: `Remove ${name}` }).click()
