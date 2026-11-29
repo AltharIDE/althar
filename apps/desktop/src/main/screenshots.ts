@@ -33,6 +33,9 @@ export interface PageWindow {
 /** Where a window may let a frame of the page go: an address with nothing to fetch, or one the shot may be of. */
 export type Allowed = (url: string) => boolean
 
+/** Whether a request of the page goes to one of Althar's own listeners, which a canvas's page may never reach. */
+export type Blocked = (url: string) => boolean
+
 const NOTHING_TO_FETCH = /^(about|data|blob):/i
 
 /** A captured picture, as Electron's NativeImage has it. */
@@ -83,10 +86,18 @@ const timedOut = <T>(promise: Promise<T>, ms: number, why: string) =>
 /** Takes a screenshot in a window `open` makes at the viewport's size; it rejects with why, in words for the agent. */
 export const takeScreenshot = async (
   shot: Shot,
-  open: (width: number, height: number, allowed: Allowed) => PageWindow,
+  open: (width: number, height: number, allowed: Allowed, blocked: Blocked | null) => PageWindow,
   within = WITHIN_MS,
+  reachesAlthar: Blocked = () => false,
 ): Promise<Screenshot> => {
-  const window = open(shot.width, shot.height, (url) => NOTHING_TO_FETCH.test(url) || mayDraw(url, shot.origins))
+  // A canvas's page (canvas_look) is held as the canvas view holds it: no request or navigation of it reaches Althar's own listeners.
+  const blocked = shot.canvas === true ? reachesAlthar : null
+  const window = open(
+    shot.width,
+    shot.height,
+    (url) => NOTHING_TO_FETCH.test(url) || (mayDraw(url, shot.origins) && blocked?.(url) !== true),
+    blocked,
+  )
   try {
     const drawn = async () => {
       try {
@@ -120,11 +131,18 @@ export const takeScreenshot = async (
     ).catch((error: unknown) => {
       const strayed = window.strayed()
       if (strayed === null) throw error
+      if (blocked?.(strayed) === true)
+        throw new Error(`the page went on to ${strayed}, one of Althar's own listeners, which a canvas never reaches`)
       throw new Error(`the page went on to ${strayed}, which isn't an HTTP web page, so Althar didn't follow it`)
     })
     if (picture.isEmpty()) throw new Error('the page drew nothing')
     // At 1×: a screen at 2× draws twice as many pixels, which the agent would read for nothing.
-    const sized = picture.getSize().width > wanted ? picture.resize({ width: wanted }) : picture
+    const at1 = picture.getSize().width > wanted ? picture.resize({ width: wanted }) : picture
+    // Larger than the shot may give back, it is scaled down whole: the page was laid out at its own size all the same.
+    const fit = shot.fit
+    const { width: w, height: h } = at1.getSize()
+    const scale = fit === undefined ? 1 : Math.min(1, fit.width / w, fit.height / h)
+    const sized = scale < 1 ? at1.resize({ width: Math.max(1, Math.floor(w * scale)) }) : at1
     const { width, height } = sized.getSize()
     return { png: Buffer.from(sized.toPNG()).toString('base64'), width, height, title: window.title() }
   } finally {
