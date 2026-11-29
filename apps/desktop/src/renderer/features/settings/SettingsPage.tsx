@@ -38,6 +38,7 @@ import {
   SettingSwitch,
   HelpImprove,
   Storage,
+  TaskFolderPlace,
   TaskFolders,
   taskFoldersText,
   UpdateReady,
@@ -94,6 +95,7 @@ import { PresetsSection, presetsText } from './PresetsSection'
 import { usePostTeamReviews } from './usePostTeamReviews'
 import { PLACES, useStorage } from './useStorage'
 import { type RunOutside, useRunOutside } from './useRunOutside'
+import { useTaskFolderPlace } from './useTaskFolderPlace'
 import { useTaskFolders } from './useTaskFolders'
 import { ServersSection, SkillsSection } from './ToolSections'
 import { AgentCatalogSection } from './AgentCatalogSection'
@@ -478,6 +480,7 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
   const places = usePlaces(!home.remote)
   const paused = useAutomationsPaused()
   const folders = useTaskFolders(onTask)
+  const place = useTaskFolderPlace()
   const own = !home.remote
   const words = text.atOnce(home.name)
   return (
@@ -524,6 +527,23 @@ function ThisMacSection({ home, lit, onTask }: { home: SettingsHome; lit: boolea
             glyph={<Icon name="hold" size={15} />}
             checked={paused.on}
             onChange={paused.set}
+          />
+        )}
+        {/* Where new tasks' folders go on this computer (DEV-145): a home's are on its disk, chosen there. */}
+        {own && place?.state != null && (
+          <TaskFolderPlace
+            crumbs={place.state.crumbs}
+            path={place.state.shown}
+            defaultPath={place.state.defaultFolder}
+            inUse={place.state.inUse}
+            from={place.state.from}
+            problem={place.state.problem}
+            free={place.state.disk?.free ?? null}
+            earlier={place.state.earlier}
+            onChoose={place.choose}
+            onDefault={place.useDefault}
+            onShow={place.show}
+            error={place.error}
           />
         )}
         {/* When finished tasks' folders go, and what of this computer's disk they take (ADR-056). */}

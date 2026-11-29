@@ -8,7 +8,7 @@ import { backupsIn, databaseIn, type Instance, Live, Permissions, Projects, Runt
 import { Cause, type Crypto, Effect, Exit, Option, Queue, References, Stream } from 'effect'
 
 import { type Action, HELP, parseLine } from './input'
-import { defaultProfile, defaultWorktrees, parseOptions, USAGE } from './options'
+import { defaultProfile, defaultTaskFolders, parseOptions, USAGE } from './options'
 import { printer } from './printer'
 import { attachmentFailure, runAttachment } from './attachment'
 import { ATTACH_USAGE, parseAttachmentOptions } from './attachmentOptions'
@@ -23,7 +23,7 @@ if (process.argv[2] === 'workers') {
   try {
     const command = runWorkers(process.argv.slice(3), {
       profile: defaultProfile(process.env, process.platform),
-      worktrees: defaultWorktrees(process.env),
+      worktrees: defaultTaskFolders(process.env, process.platform),
     })
     const exit = await Effect.runPromiseExit(command, { signal: stop.signal })
     if (Exit.isSuccess(exit)) process.stdout.write(exit.value + '\n')
@@ -82,7 +82,7 @@ const write = (text: string) => {
 
 const parsed = parseOptions(process.argv.slice(2), {
   profile: defaultProfile(process.env, process.platform),
-  worktrees: defaultWorktrees(process.env),
+  worktrees: defaultTaskFolders(process.env, process.platform),
 })
 if ('error' in parsed) {
   process.stderr.write(`${parsed.error}\n\n${USAGE}\n`)

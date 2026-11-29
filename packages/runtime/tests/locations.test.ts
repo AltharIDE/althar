@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { databaseIn, defaultProfile, defaultWorktrees } from '../src/locations'
+import { chosenWorktrees, databaseIn, defaultProfile, defaultWorktrees, worktreesFrom } from '../src/locations'
 
 /** Windows, where what some tests stand on isn't (each says what). */
 const windows = process.platform === 'win32'
@@ -48,5 +48,33 @@ describe.skipIf(windows)('where Althar keeps things', () => {
     )
     assert.strictEqual(defaultProfile({}, 'darwin', '/Users/ada', both), '/Users/ada/Library/Application Support/Althar')
     assert.strictEqual(databaseIn('/p', both), '/p/althar.sqlite')
+  })
+})
+
+describe('where new tasks’ folders go, as the app and the command line both read it', () => {
+  it('reads the folder chosen in the app’s Settings from the profile, and nothing from a file it can’t', () => {
+    const kept = (text: string) => () => text
+    assert.strictEqual(chosenWorktrees('/p', kept('{"taskFolders":"/Volumes/SSD/Althar"}')), '/Volumes/SSD/Althar')
+    assert.strictEqual(chosenWorktrees('/p', kept('{"taskFolders":"D:\\\\Althar"}')), windows ? 'D:\\Althar' : null)
+    assert.strictEqual(chosenWorktrees('/p', kept('{"taskFolders":null}')), null)
+    assert.strictEqual(chosenWorktrees('/p', kept('not json')), null)
+    assert.strictEqual(
+      chosenWorktrees('/p', () => {
+        throw new Error('ENOENT')
+      }),
+      null,
+    )
+  })
+
+  it('goes by ALTHAR_WORKTREES, then the chosen folder where it is there, then the default', () => {
+    const there = only('/Volumes/SSD/Althar')
+    assert.deepStrictEqual(worktreesFrom({ ALTHAR_WORKTREES: '/w' }, '/Volumes/SSD/Althar', '/d', there), {
+      folder: '/w',
+      from: 'environment',
+    })
+    assert.deepStrictEqual(worktreesFrom({}, '/Volumes/SSD/Althar', '/d', there), { folder: '/Volumes/SSD/Althar', from: 'setting' })
+    // A drive not connected is never made: new tasks' folders go to the default until it is back.
+    assert.deepStrictEqual(worktreesFrom({}, '/Volumes/Gone/Althar', '/d', there), { folder: '/d', from: 'default' })
+    assert.deepStrictEqual(worktreesFrom({ ALTHAR_WORKTREES: '' }, null, '/d', there), { folder: '/d', from: 'default' })
   })
 })

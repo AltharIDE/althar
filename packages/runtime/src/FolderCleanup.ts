@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { rmdir, statfs } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, isAbsolute } from 'node:path'
 
 import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
@@ -100,6 +100,12 @@ interface Workspace {
   readonly repository: string
   /** Put back from removal, and not set up again yet. */
   readonly comingBack: number
+}
+
+/** Whether a path is in a folder or is it, on every platform: a relative path that doesn't climb out. */
+const under = (path: string, folder: string) => {
+  const rel = relative(folder, path)
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
 interface Candidate {
@@ -693,8 +699,12 @@ export class FolderCleanup extends Context.Service<
           const disk = yield* diskAt(config.worktreeRoot)
           if (disk === null || disk.free / disk.total >= LOW) return
           const tried = new Set(up.map((candidate) => candidate.taskId))
+          // Only folders on the disk that runs low: those under where task folders go now. A folder made before the person
+          // chose another place may sit on another disk, and removing it there frees nothing here.
+          const root = config.worktreeRoot
+          const here = (candidate: Candidate) => candidate.workspaces.every((workspace) => under(workspace.path, root))
           const rest = yield* free(
-            oldest.filter((candidate) => !tried.has(candidate.taskId)),
+            oldest.filter((candidate) => !tried.has(candidate.taskId) && here(candidate)),
             'low',
             chosen,
           )

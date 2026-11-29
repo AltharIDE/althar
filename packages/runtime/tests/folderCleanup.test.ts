@@ -11,6 +11,7 @@ import { SqlClient } from 'effect/sql'
 import { attachmentsIn } from '../src/attachments'
 import { bringBack, folderOf, KEPT } from '../src/bringBack'
 import { FolderCleanup, goneWords, ownedBytes, sizeWords, waitDays } from '../src/FolderCleanup'
+import { RuntimeConfig } from '../src/Config'
 import { Instance } from '../src/Instance'
 import { Launches } from '../src/Launches'
 import { Projects } from '../src/Projects'
@@ -280,6 +281,18 @@ describe('finished tasks’ folders', () => {
       assert.isFalse(existsSync(older.worktree))
       assert.isTrue(existsSync(newer.worktree))
       assert.match((yield* folderLines(older.threadId))[0]?.title ?? '', /^Folder removed when this computer ran low on space/)
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { disk })))))
+  })
+
+  it.live('makes room only from folders on the disk that runs low, never from those made before another place was chosen', () => {
+    const disk = () => Effect.sync(() => ({ total: 1000, free: 50, used: 950 }))
+    return Effect.gen(function* () {
+      const before = yield* finished('done', 2, 'Made before the move')
+      // The person chose another place: where new tasks' folders go now, on another disk.
+      const config = (yield* RuntimeConfig) as { worktreeRoot: string }
+      config.worktreeRoot = mkdtempSync(join(tmpdir(), 'althar-elsewhere-'))
+      yield* (yield* FolderCleanup).sweep
+      assert.isTrue(existsSync(before.worktree))
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { disk })))))
   })
 

@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 /*
  * Where Althar keeps a person's profile and their tasks' worktrees, unless
@@ -34,6 +34,65 @@ export const defaultProfile = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform
 /** Where task worktrees go (ADR-006), unless told otherwise. */
 export const defaultWorktrees = (env: NodeJS.ProcessEnv, home = homedir(), exists: Exists = existsSync) =>
   given(env, 'ALTHAR_WORKTREES') ?? either(join(home, 'Althar'), join(home, 'Charrette'), exists)
+
+/** The key the app keeps the person's choice of where task folders go under, in the profile's desktop.json beside its other preferences. */
+export const TASK_FOLDERS_KEY = 'taskFolders'
+
+/**
+ * Where the person chose for new tasks' folders in the app's Settings, as the app keeps it; null where none is chosen, or the file
+ * can't be read. The command line shares the profile, so it goes by the same choice.
+ */
+export const chosenWorktrees = (profile: string, read: (path: string) => string = (path) => readFileSync(path, 'utf8')): string | null => {
+  try {
+    const kept: unknown = JSON.parse(read(join(profile, 'desktop.json')))
+    const chosen = typeof kept === 'object' && kept !== null ? (kept as Record<string, unknown>)[TASK_FOLDERS_KEY] : undefined
+    return typeof chosen === 'string' && isAbsolute(chosen) ? chosen : null
+  } catch {
+    return null
+  }
+}
+
+/** Who decided where new tasks' folders go: ALTHAR_WORKTREES, the person in Settings, or the platform. */
+export type WorktreesFrom = 'environment' | 'setting' | 'default'
+
+/**
+ * Where new tasks' folders go, and who decided, in order: ALTHAR_WORKTREES where the environment sets it, the folder the person chose
+ * where it is there, else `fallback`, where the platform keeps them. A chosen folder not there now, as on a drive not connected, is
+ * never made: new tasks' folders go to the fallback until it is back. Folders already made stay where they are.
+ */
+export const worktreesFrom = (
+  env: NodeJS.ProcessEnv,
+  chosen: string | null,
+  fallback: string,
+  exists: Exists = existsSync,
+): { readonly folder: string; readonly from: WorktreesFrom } => {
+  const told = given(env, 'ALTHAR_WORKTREES')
+  if (told !== undefined) return { folder: told, from: 'environment' }
+  if (chosen !== null && exists(chosen)) return { folder: chosen, from: 'setting' }
+  return { folder: fallback, from: 'default' }
+}
+
+/**
+ * Where programs a command runs on are kept in the home folder, which a
+ * sandboxed command may read: bun, Node's version managers, Deno, Rust's,
+ * Python's, and git's config file. Never a folder that holds a key: only
+ * `~/.cargo/bin` of `~/.cargo`, whose credentials are beside it.
+ */
+export const TOOLCHAINS = [
+  '.bun',
+  '.nvm',
+  '.volta',
+  '.fnm',
+  '.local/share/fnm',
+  '.local/share/mise',
+  '.asdf',
+  '.deno',
+  '.cargo/bin',
+  '.rustup',
+  '.pyenv',
+  '.local/bin',
+  '.gitconfig',
+]
 
 /** The profile's database, under the name Charrette gave it in a profile it left. */
 export const databaseIn = (profile: string, exists: Exists = existsSync) =>

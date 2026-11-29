@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 import type { Fetch } from '@althar/connectors'
 import { emitterPort } from '@althar/contracts'
@@ -167,6 +167,15 @@ const failingUpdate =
     ? { extraMigrations: [{ key: '9999_fails_on_purpose', statements: ['INSERT INTO no_such_table VALUES (1)'] }] }
     : {}
 
+/*
+ * Where new tasks' folders go: as the main process started the runtime, then as it says once the person chooses another place in
+ * Settings, or the one chosen can't be used (a drive not connected) or can again. Folders already made stay where they are: the store
+ * holds their paths. Read through `liveRoot` on the config the services are given, never copied out of it.
+ */
+let taskRoot = required('ALTHAR_WORKTREES')
+const liveRoot = <T extends object>(config: T): T =>
+  Object.defineProperty(config, 'worktreeRoot', { get: () => taskRoot, enumerable: true, configurable: true })
+
 const options = {
   database: databaseIn(profile),
   // A copy of the store before an update migrates it, the newest three.
@@ -332,18 +341,20 @@ const program = Effect.gen(function* () {
     'services',
     Layer.build(
       services(
-        fake === undefined
-          ? {
-              ...(device === undefined ? options : { ...options, onDevice: device.onDevice, probeRoot: join(profile, 'probe') }),
-              ...workerOptions,
-              ...signIns,
-              secrets,
-              fetch: appFetch,
-              // What is known of models, for the coordinator to weigh (ADR-015): fetched as the runtime starts, kept in the profile.
-              modelFacts: { url: MODEL_LIST, cache: join(profile, 'model-facts.json'), fetch: appFetch },
-              ...fakeHost,
-            }
-          : { ...options, ...fake, ...workerOptions },
+        liveRoot(
+          fake === undefined
+            ? {
+                ...(device === undefined ? options : { ...options, onDevice: device.onDevice, probeRoot: join(profile, 'probe') }),
+                ...workerOptions,
+                ...signIns,
+                secrets,
+                fetch: appFetch,
+                // What is known of models, for the coordinator to weigh (ADR-015): fetched as the runtime starts, kept in the profile.
+                modelFacts: { url: MODEL_LIST, cache: join(profile, 'model-facts.json'), fetch: appFetch },
+                ...fakeHost,
+              }
+            : { ...options, ...fake, ...workerOptions },
+        ),
       ),
     ).pipe(
       Effect.catchTags({
@@ -502,6 +513,7 @@ parent.on('message', (message) => {
     readonly online?: boolean
     readonly on?: boolean
     readonly owners?: unknown
+    readonly folder?: unknown
   } | null
   const port = message.ports[0]
   if (data?.type === 'sealed' && data.requestId !== undefined) {
@@ -523,6 +535,8 @@ parent.on('message', (message) => {
     )
   if (data?.type === 'online' && typeof data.online === 'boolean') tellOnline(data.online)
   if (data?.type === 'load' && typeof data.on === 'boolean') tellLoad(data.on)
+  // Where new tasks' folders go from now on; only an absolute path, as the main process checked it.
+  if (data?.type === 'task-root' && typeof data.folder === 'string' && isAbsolute(data.folder)) taskRoot = data.folder
   // Interrupting the program closes its scope: every session is stopped and recorded first.
   if (data?.type === 'shutdown') {
     Effect.runFork(Effect.logInfo('Runtime stopping').pipe(Effect.provide(Logger.layer([stdoutLogger]))))

@@ -18,7 +18,13 @@ export const USAGE = `Usage: althar <folder> --task "<title>" [--agent claude-co
 Opens <folder> as a project, starts the task in a worktree of its own, and
 starts its agent. Then type to talk to the agent; /help lists the commands.`
 
-export { defaultProfile, defaultWorktrees } from '@althar/runtime/locations'
+import { chosenWorktrees, defaultProfile, defaultWorktrees, worktreesFrom } from '@althar/runtime/locations'
+
+export { defaultProfile, defaultWorktrees }
+
+/** Where new tasks' folders go, as the app has it: ALTHAR_WORKTREES, else the folder chosen in its Settings where it is there, else the default. */
+export const defaultTaskFolders = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
+  worktreesFrom(env, chosenWorktrees(defaultProfile(env, platform)), defaultWorktrees({})).folder
 
 /** Reads the arguments, or says what is wrong with them. */
 export const parseOptions = (
