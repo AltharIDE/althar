@@ -243,6 +243,6 @@ export const joinedWords = (tried: ReadonlyArray<Tried>, own: OwnNetwork): strin
   const rejected = tried.some(({ result }) => result === 'rejected')
   const todo = rejected
     ? 'The home didn’t take this worker’s certificate: remove it in Settings › Computers, then add it again.'
-    : `Let Althar take incoming connections on port ${addressParts(tried[0]?.address ?? '')?.port ?? 6770} in the home’s firewall${own.tailscale ? '' : ', or run Tailscale on both'}. The worker keeps trying, and connects by itself once it can.`
+    : `Let Althar take incoming connections on port ${addressParts(tried[0]?.address ?? '')?.port ?? 6770} in the home’s firewall${own.tailscale ? '' : ', or run Tailscale on both'}. The worker keeps trying, and connects by itself once it can; where the home’s network changed since, run the line Settings › Computers shows now.`
   return `${results} ${todo}`
 }

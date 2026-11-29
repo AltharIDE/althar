@@ -352,7 +352,7 @@ export const useWorkerReach = (): WorkerReachModel => {
               })
             : before,
         )
-      bridge.reach(ssh, addresses).then(settle, () => settle({ kind: 'off' }))
+      bridge.reach(ssh, worker.workerId, addresses).then(settle, () => settle({ kind: 'off' }))
     },
     [bridge],
   )

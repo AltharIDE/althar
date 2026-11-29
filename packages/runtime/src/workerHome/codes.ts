@@ -226,8 +226,11 @@ export const workerCodes = (options: {
       }
       return { code: `${PREFIX}${Buffer.from(JSON.stringify(code)).toString('base64url')}`, expiresAt, id }
     },
-    /** The id of the code a worker joined with, while that code is kept. */
-    joinedWith: (workerId: string) => [...joined].find(([, joiner]) => joiner === workerId)?.[0],
+    /**
+     * The ids of the codes a worker joined with, while each is kept: every one, as the same worker may join with a second
+     * code while its first is kept, and the window that made either knows it by that one.
+     */
+    joinedWith: (workerId: string) => [...joined].flatMap(([id, joiner]) => (joiner === workerId ? [id] : [])),
     close,
     /** For tests: what a request to the enrollment port gets. */
     answer,

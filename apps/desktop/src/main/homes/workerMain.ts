@@ -155,9 +155,10 @@ export const startWorkerSetups = ({
     operator(event)
     return setups.check(address(at))
   })
-  ipcMain.handle('althar:workers-reach', (event, at: unknown, given: unknown) => {
+  ipcMain.handle('althar:workers-reach', (event, at: unknown, workerId: unknown, given: unknown) => {
     operator(event)
-    return setups.reach(address(at), homeAddressesOf(given))
+    if (typeof workerId !== 'string' || !/^wrk_[a-f0-9]{32}$/u.test(workerId)) throw new Error('Choose one of the home’s workers.')
+    return setups.reach(address(at), workerId, homeAddressesOf(given))
   })
   ipcMain.handle('althar:workers-sign-in', (event, at: unknown, agent: unknown, way: unknown) => {
     operator(event)

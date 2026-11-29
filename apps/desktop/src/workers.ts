@@ -48,12 +48,15 @@ export interface WorkerReach {
 
 /**
  * What asking a worker over SSH whether it reaches its home came to: what it found; `unknown`, its release can't say
- * (one from before it could); `off`, SSH can't reach it from here either, so it may be off or off this network.
+ * (one from before it could); `off`, SSH can't reach it from here either, so it may be off or off this network;
+ * `elsewhere`, the computer there is enrolled as another worker now, so nothing it finds is this worker's.
  */
 export type WorkerReachFound =
   | { readonly kind: 'reach'; readonly reach: WorkerReach }
   | { readonly kind: 'unknown' }
   | { readonly kind: 'off' }
+  /** The computer there is enrolled as another worker now, as with another home: nothing there is this worker's. */
+  | { readonly kind: 'elsewhere' }
 
 export interface WorkerSetup {
   /** Where it is reached: as the person gave it, then as the worker's own user where Althar made one. */
@@ -158,7 +161,7 @@ export interface WorkersHost {
    * Whether the worker at `ssh` reaches its home, as it finds now: each address its home gave it, and its own network.
    * `addresses`: where the home asks workers to reach it now, given it first, as a home that moved since needs.
    */
-  readonly reach: (ssh: string, addresses?: ReadonlyArray<string>) => Promise<WorkerReachFound>
+  readonly reach: (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) => Promise<WorkerReachFound>
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null

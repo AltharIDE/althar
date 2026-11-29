@@ -141,6 +141,13 @@ describe('why a worker isn’t connected, where it can’t be asked', () => {
     expect(awayFactsOf({})).toEqual({ never: false })
   })
 
+  it('says one whose computer was added to another home since belongs to it now, and to remove it here', () => {
+    const view = awayViewOf(words, { never: false, found: { kind: 'elsewhere' } }, NOON)
+    expect(view.title).toBe('hermes-box belongs to another home now')
+    expect(view.ways.map((one) => one.title)).toEqual(['Remove hermes-box here'])
+    expect(awayLineOf('This Mac', { never: false, found: { kind: 'elsewhere' } }, NOON)).toBe('Added to another home')
+  })
+
   it('says one SSH can’t reach either may be off, with the ways back', () => {
     const view = awayViewOf(words, { never: true, found: { kind: 'off' } }, NOON)
     expect(view.title).toBe('hermes-box doesn’t answer over SSH either')

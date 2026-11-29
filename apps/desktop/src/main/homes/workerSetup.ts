@@ -576,11 +576,13 @@ export const workerSetups = (
   const reachOver = async (
     target: SshHomeTarget,
     signal: AbortSignal,
+    workerId: string,
     addresses: ReadonlyArray<string> = [],
   ): Promise<WorkerReachFound> => {
     try {
-      // The home's addresses now go first, so one it gained since (Tailscale's, a new network's) is tried too.
-      const ran = await bootstrap(target, 'worker-reach', addresses, signal, { timeout: 60_000 })
+      // The worker asked about, which the computer there must still be enrolled as; then the home's addresses now, first,
+      // so one it gained since (Tailscale's, a new network's) is tried too.
+      const ran = await bootstrap(target, 'worker-reach', [workerId, ...addresses], signal, { timeout: 60_000 })
       const reach = reachOf(ran.events.findLast((one) => one.step === 'reach' && one.state === 'done'))
       if (reach === undefined) return { kind: 'unknown' }
       log.info('A worker’s way back', {
@@ -592,6 +594,8 @@ export const workerSetups = (
     } catch (error) {
       if (signal.aborted) throw error
       if (error instanceof Stopped && (error.code === 'Unreachable' || error.code === 'AuthFailed')) return { kind: 'off' }
+      // Enrolled as another worker now, with another home: nothing there is this worker's.
+      if (error instanceof Stopped && error.code === 'OtherEnrollment') return { kind: 'elsewhere' }
       // An older release doesn't know the command, or the worker isn't enrolled there: it can't say.
       if (error instanceof Stopped) return { kind: 'unknown' }
       throw error
@@ -675,7 +679,9 @@ export const workerSetups = (
           return go(async (signal) => {
             say(`Checking whether ${setup!.name} reaches its home`)
             try {
-              set({ reach: await reachOver(setup!.target, signal, action.addresses), reaching: false })
+              const workerId = setup!.workerId
+              if (workerId === undefined) return set({ reaching: false })
+              set({ reach: await reachOver(setup!.target, signal, workerId, action.addresses), reaching: false })
             } catch (error) {
               set({ reaching: false })
               throw error
@@ -744,7 +750,8 @@ export const workerSetups = (
           },
         )
       }),
-    reach: (ssh: string, addresses?: ReadonlyArray<string>) => reachOver(sshTargetOf(ssh), new AbortController().signal, addresses),
+    reach: (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) =>
+      reachOver(sshTargetOf(ssh), new AbortController().signal, workerId, addresses),
     signIn: (ssh: string, agent: string, way: 'browser' | 'device') => {
       signingIn?.controller.abort()
       const controller = new AbortController()

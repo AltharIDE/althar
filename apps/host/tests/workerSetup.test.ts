@@ -1428,6 +1428,28 @@ describe('whether it reaches its home', () => {
     expect(calls).toEqual([])
   })
 
+  it('tries, writes and restarts nothing where it is enrolled as another worker now, as with another home', async () => {
+    enrolledAt(['10.9.9.9:6770'])
+    const stop = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: [], tailscale: false }) })
+    try {
+      const other = `wrk_${'e'.repeat(32)}`
+      expect(await workerMain(['reach', '--worker', other, '--add', '192.168.1.24:6770'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({ step: 'reach', state: 'failed', code: 'OtherEnrollment' })
+      expect(
+        readFileSync(join(data, 'althar-worker', 'enrollment'), 'utf8')
+          .split('\n')
+          .slice(3, 4),
+      ).toEqual(['10.9.9.9:6770'])
+      expect(calls).toEqual([])
+      // Asked about the worker it is, it goes on.
+      expect(await workerMain(['reach', '--worker', workerId], out)).toBe(0)
+      expect(await workerMain(['reach', '--worker', 'not-a-worker'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({ code: 'InvalidRequest' })
+    } finally {
+      stop()
+    }
+  })
+
   it('says it isn’t enrolled where it has no home to reach', async () => {
     expect(await workerMain(['reach'], out)).toBe(1)
     expect(said.at(-1)).toMatchObject({ step: 'reach', state: 'failed', code: 'NotEnrolled' })

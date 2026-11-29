@@ -254,6 +254,14 @@ export const awayViewOf = (
   const asked = checking === true ? { checking: true } : {}
   if (found?.kind === 'reach') return { ...reachViewOf(found.reach, words, never), ...note, ...asked }
   const ways = waysBack(words.home, words.addresses ?? [], words.name)
+  if (found?.kind === 'elsewhere')
+    return {
+      title: `${words.name} belongs to another home now`,
+      line: `The computer at its SSH address was added to another home since, so it no longer connects to ${words.home}.`,
+      ways: [{ title: `Remove ${words.name} here`, body: `${words.home} keeps it until you do.` }],
+      ...note,
+      ...asked,
+    }
   if (found?.kind === 'off')
     return {
       title: `${words.name} doesn’t answer over SSH either`,
@@ -301,6 +309,7 @@ export const awayFactsOf = (worker: Pick<HomeWorker, 'seen'>): Pick<AwayFacts, '
 
 /** The line under Never connected or Offline, on its row: why in a few words, or since when. */
 export const awayLineOf = (home: string, { never, since, found }: AwayFacts, now: Date = new Date()): string | undefined => {
+  if (found?.kind === 'elsewhere') return 'Added to another home'
   const cant = found?.kind === 'reach' && !reaches(found.reach)
   if (never) return cant ? `Can’t reach ${home}` : `Hasn’t connected to ${home}`
   if (since === undefined) return cant ? `Can’t reach ${home}` : undefined
@@ -340,6 +349,10 @@ export const joinedViewOf = ({ name, home, addresses }: ReachWords): WorkerReach
         body: `Where ${home}’s firewall asks whether Althar may take incoming connections, allow it${port === undefined ? '' : `: workers connect on port ${port}`}.`,
       },
       ...waysBack(home, addresses ?? [], name).slice(0, 1),
+      {
+        title: 'Then run the line above again on the machine',
+        body: `It joins as the same worker, given ${home}’s addresses as they are now, and tries again.`,
+      },
     ],
   }
 }

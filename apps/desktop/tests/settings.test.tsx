@@ -1328,7 +1328,7 @@ describe('the Settings tab', () => {
     expect(within(page).getByText(/^Since .*9:41/u)).toBeTruthy()
     await userEvent.click(within(page).getByRole('button', { name: /hermes-box/u }))
     expect(await within(page).findByRole('region', { name: 'hermes-box has never reached This Mac' })).toBeTruthy()
-    expect(bridge.reach).toHaveBeenCalledWith('althar@hermes-box', ['192.168.1.24:6770'])
+    expect(bridge.reach).toHaveBeenCalledWith('althar@hermes-box', never, ['192.168.1.24:6770'])
     expect(within(page).getByText('It’s on another network, 10.0.4.x, without Tailscale.')).toBeTruthy()
     await userEvent.click(within(page).getByRole('button', { name: 'Check again' }))
     await waitFor(() => expect(bridge.reach).toHaveBeenCalledTimes(2))
@@ -1510,11 +1510,16 @@ describe('the Settings tab', () => {
     expect(await within(adding()).findByText(/join 'althar-worker1\.x2'/)).toBeTruthy()
     // The machine ran it and joined, but can't connect on the worker port: said, rather than nothing using the code.
     const joined = { workerId, name: 'spare-box', anyProject: true, connected: false, busy: false, providers: [], projects: [], task: null }
-    workers = [other, { ...joined, joinedWith: 'c0de2' }]
+    workers = [other, { ...joined, joinedWith: ['c0de2'] }]
     act(() => vi.advanceTimersByTime(3_000))
     expect(await within(adding()).findByRole('region', { name: 'spare-box joined This Mac, but hasn’t connected' })).toBeTruthy()
-    // Then it connects: the dialog gives way to its sheet.
-    workers = [other, { ...joined, joinedWith: 'c0de2', connected: true }]
+    // Tailscale on both now: the home's addresses change, and its line is made again, to run again on the machine.
+    addresses = ['172.20.10.3:6770', '100.99.1.2:6770']
+    act(() => vi.advanceTimersByTime(3_000))
+    expect(await within(adding()).findByText(/join 'althar-worker1\.x3'/)).toBeTruthy()
+    expect(within(adding()).getByText('Then run the line above again on the machine')).toBeTruthy()
+    // Run again, it joins as the same worker with the new code, and connects: the dialog gives way to its sheet.
+    workers = [other, { ...joined, joinedWith: ['c0de2', 'c0de3'], connected: true }]
     act(() => vi.advanceTimersByTime(3_000))
     expect(await within(page).findByRole('heading', { name: 'spare-box' })).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: 'Add a worker to This Mac' })).toBeNull()

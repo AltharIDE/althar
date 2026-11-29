@@ -91,13 +91,16 @@ describe('a one-time code', () => {
     expect(made.id).not.toBe(other.id)
     // Not the token, which only the line carries.
     expect(made.code).not.toContain(made.id)
-    expect(codes.joinedWith(grant.workerId)).toBeUndefined()
+    expect(codes.joinedWith(grant.workerId)).toEqual([])
     expect(ask(made.code).status).toBe(200)
-    expect(codes.joinedWith(grant.workerId)).toBe(made.id)
+    expect(codes.joinedWith(grant.workerId)).toEqual([made.id])
+    // The same worker, joining again with the second while the first is kept, as a dialog opened again asks it to: both.
+    expect(ask(other.code).status).toBe(200)
+    expect(codes.joinedWith(grant.workerId)).toEqual([made.id, other.id])
     // Forgotten with the code, once it is over.
     clock.at = made.expiresAt + 11 * 60_000
     await codes.make('laptop')
-    expect(codes.joinedWith(grant.workerId)).toBeUndefined()
+    expect(codes.joinedWith(grant.workerId)).toEqual([])
   })
 
   it('ends with its time, and the port closes once none waits', async () => {

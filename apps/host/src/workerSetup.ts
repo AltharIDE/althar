@@ -57,10 +57,11 @@ import {
  * - `check`: whether its agents' sandbox starts, its tools, and each signed-in agent started once, which says its
  *   models (workerCheck.ts); kept where the worker reads it with its heartbeats. Setup ends with it, each start of the
  *   worker's service runs it (`althar-worker-check.service`), and the window's Check again runs it over SSH.
- * - `reach [--add <host:port>…]`: whether its home takes it at each address its enrollment names, each tried at once as
+ * - `reach [--worker <id>] [--add <host:port>…]`: whether its home takes it at each address its enrollment names, each tried at once as
  *   its own connection is made, and its own network with whether it is on Tailscale (workerReach.ts): for the window's
  *   SSH setup, where the worker doesn't connect. `--add` gives it the addresses its home has now first, as a home that
- *   moved or took up Tailscale since has; where that changes them, its service starts again on them.
+ *   moved or took up Tailscale since has; where that changes them, its service starts again on them. `--worker`: the
+ *   worker the window asks about; where this computer is enrolled as another now, nothing is tried, written or restarted.
  * - `sandbox`: what only root may do to let the sandbox start (newer Ubuntu's AppArmor rule for bubblewrap), with
  *   `sudo -n` where this login may without a password; then the check again. Without, it only says the command.
  * - `tools <name@version>…`: what a project needs that the worker installs itself (workerTools.ts), before its setup.
@@ -634,9 +635,12 @@ const ADDRESS = /^[A-Za-z0-9.:[\]_-]{1,270}$/u
  * Whether its home takes it at each address its enrollment names, and its own network (workerReach.ts). `add`: the
  * addresses its home has now, put first where it lacks them; its service starts again on them where that changed them.
  */
-export const reach = async (out: (text: string) => void, add: ReadonlyArray<string> = []) => {
+export const reach = async (out: (text: string) => void, add: ReadonlyArray<string> = [], expected?: string) => {
   const enrolled = await enrolledAs()
   if (enrolled.addresses.length === 0) throw failed('NotEnrolled', 'This worker isn’t enrolled with a home yet.', 'reach')
+  // Asked about one worker, and enrolled as another since, as with another home: nothing tried, written or restarted.
+  if (expected !== undefined && enrolled.lines[1] !== expected)
+    throw failed('OtherEnrollment', 'This computer is enrolled as another worker now, as with another home.', 'reach')
   const given = add.filter((one) => ADDRESS.test(one))
   const addresses = [...new Set([...given, ...enrolled.addresses])].slice(0, MAX_ADDRESSES)
   const refreshed = addresses.some((one) => !enrolled.addresses.includes(one))
@@ -937,9 +941,11 @@ export const workerMain = async (
         await check(out)
         return 0
       case 'reach': {
-        // Each address after --add, up to the next flag.
+        // Each address after --add, up to the next flag; --worker, the worker the window asks about.
         const at = rest.indexOf('--add')
-        await reach(out, at === -1 ? [] : rest.slice(at + 1).filter((one) => !one.startsWith('--')))
+        const worker = flag('--worker')
+        if (worker !== undefined && !/^wrk_[a-f0-9]{32}$/u.test(worker)) throw failed('InvalidRequest', 'That isn’t a worker.', 'reach')
+        await reach(out, at === -1 ? [] : rest.slice(at + 1).filter((one) => !one.startsWith('--')), worker)
         return 0
       }
       case 'prepare':

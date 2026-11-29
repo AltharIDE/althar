@@ -163,13 +163,13 @@ export const workerExecution = (
         const workspaceId = listing.outstanding?.(workerId)?.workspaceId ?? readying(workerId)
         const holding = workspaceId === undefined ? {} : { workspaceId }
         const update = active()?.updateOf(workerId)
-        const code = joinedWith(workerId)
+        const codes = joinedWith(workerId) ?? []
         const known = {
           ...(name === undefined ? {} : { name }),
           ...(ssh === undefined ? {} : { ssh }),
           ...(update === undefined ? {} : { update }),
           ...(seen === undefined ? {} : { seen }),
-          ...(code === undefined ? {} : { joinedWith: code }),
+          ...(codes.length === 0 ? {} : { joinedWith: codes }),
         }
         if (worker === undefined)
           return { workerId, ...known, connected: false, busy: workspaceId !== undefined, providers: [], projectIds, ...holding }

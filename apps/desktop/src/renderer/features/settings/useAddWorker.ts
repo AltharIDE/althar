@@ -231,7 +231,12 @@ export const connectOf = (setup: WorkerSetup, words: Omit<ReachWords, 'name'>, o
   return {
     reaching,
     reach: awayViewOf(named, { never: true, found }),
-    failed: found.kind === 'off' ? 'It doesn’t answer over SSH any more.' : `It hasn’t connected to ${words.home}.`,
+    failed:
+      found.kind === 'off'
+        ? 'It doesn’t answer over SSH any more.'
+        : found.kind === 'elsewhere'
+          ? 'Its computer belongs to another home now.'
+          : `It hasn’t connected to ${words.home}.`,
   }
 }
 
@@ -458,7 +463,7 @@ export const useAddWorker = ({
 
   // The worker that joined with a code this dialog made, by the code's id as its home says it: never another worker added
   // meanwhile from elsewhere. Once it connects, the dialog gives way to its sheet, as one added over SSH does.
-  const joiner = way === 'code' ? workers?.workers.find((one) => one.joinedWith !== undefined && codeIds.has(one.joinedWith)) : undefined
+  const joiner = way === 'code' ? workers?.workers.find((one) => one.joinedWith?.some((id) => codeIds.has(id)) === true) : undefined
   const joinerConnected = joiner?.connected === true ? joiner.workerId : undefined
   useEffect(() => {
     if (!open || joinerConnected === undefined || shown.current === joinerConnected) return
@@ -471,7 +476,8 @@ export const useAddWorker = ({
   }, [added, joinerConnected, open])
   // The home's addresses changed since the code was made (another network, Tailscale): a new code, which gives the new ones.
   const hostsNow = homeAddresses === undefined ? null : homeAddresses.map(hostOf).join(' ')
-  const staleCode = code !== null && codeHosts !== null && hostsNow !== null && hostsNow !== codeHosts && joiner === undefined
+  // Joined and not connected too: run again on the machine, the new code joins it as the same worker, with the new ones.
+  const staleCode = code !== null && codeHosts !== null && hostsNow !== null && hostsNow !== codeHosts && joiner?.connected !== true
 
   // A code, once that way is chosen, and a new one once it has expired.
   // A code made before the home's addresses changed is over too: a new one gives the new ones.

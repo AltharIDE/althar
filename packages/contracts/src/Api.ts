@@ -2739,8 +2739,11 @@ export const HomeWorker = Schema.Struct({
    * has never connected to this home; none where the home can't say (one enrolled before it kept this, or an older home).
    */
   seen: Schema.optionalKey(Schema.NullOr(Schema.Struct({ connectedAt: Schema.String, leftAt: Schema.optionalKey(Schema.String) }))),
-  /** The id of the one-time code it joined with (`CreateWorkerCode`'s `id`), while that code is kept. */
-  joinedWith: Schema.optionalKey(Schema.String),
+  /**
+   * The ids of the one-time codes it joined with (`CreateWorkerCode`'s `id`), while each is kept: the same worker may join
+   * with a second while its first is kept.
+   */
+  joinedWith: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type HomeWorker = typeof HomeWorker.Type
 

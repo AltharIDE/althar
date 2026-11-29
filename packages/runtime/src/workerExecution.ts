@@ -118,8 +118,8 @@ export interface EnrolledWorkerState {
    * that has never connected; none where the home can't say.
    */
   readonly seen?: { readonly connectedAt: number; readonly leftAt?: number } | null
-  /** The id of the one-time code it joined with, while that code is kept. */
-  readonly joinedWith?: string
+  /** The ids of the one-time codes it joined with, while each is kept. */
+  readonly joinedWith?: ReadonlyArray<string>
 }
 
 /**

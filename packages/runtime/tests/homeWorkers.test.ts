@@ -40,7 +40,7 @@ describe('the home’s workers as Settings › Computers lists them', () => {
       const listed = yield* homeWorkers(
         platform(
           () => [
-            { workerId: 'worker-never', connected: false, busy: false, providers: [], projectIds: [], seen: null, joinedWith: 'c0de' },
+            { workerId: 'worker-never', connected: false, busy: false, providers: [], projectIds: [], seen: null, joinedWith: ['c0de'] },
             {
               workerId: 'worker-gone',
               connected: false,
@@ -63,7 +63,7 @@ describe('the home’s workers as Settings › Computers lists them', () => {
       // The code each joined with, where one did: the window that made it tells its worker by it.
       assert.deepStrictEqual(
         listed.workers.map((one) => one.joinedWith),
-        ['c0de', undefined, undefined],
+        [['c0de'], undefined, undefined],
       )
     }).pipe(Effect.provide(runtime(':memory:'))),
   )

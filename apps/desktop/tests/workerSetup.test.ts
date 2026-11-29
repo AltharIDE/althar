@@ -539,10 +539,18 @@ it('asks a worker over SSH whether it reaches its home: what it found, that an o
   }
   const reached = machine({ 'worker-reach': { stdout: event('reach', 'done', found) } })
   const setups = workerSetups(reached.system, vi.fn(), vi.fn(), vi.fn(), { log: reached.log, release: vi.fn() })
-  expect(await setups.reach('build@box', ['100.88.12.7:6770'])).toEqual({ kind: 'reach', reach: found })
+  const workerId = `wrk_${'7'.repeat(32)}`
+  expect(await setups.reach('build@box', workerId, ['100.88.12.7:6770'])).toEqual({ kind: 'reach', reach: found })
   expect(reached.asked).toEqual(['worker-reach'])
-  // The home's addresses now go to the worker with it.
-  expect(reached.commands.at(-1)).toBe("sh -s -- 'worker-reach' '100.88.12.7:6770'")
+  // The worker it asks about, then the home's addresses now, go to the worker with it.
+  expect(reached.commands.at(-1)).toBe(`sh -s -- 'worker-reach' '${workerId}' '100.88.12.7:6770'`)
+  // Enrolled as another worker now: nothing there is this one's.
+  const elsewhere = machine({
+    'worker-reach': { code: 1, stdout: event('reach', 'failed', { code: 'OtherEnrollment', message: 'Another worker.' }) },
+  })
+  expect(
+    await workerSetups(elsewhere.system, vi.fn(), vi.fn(), vi.fn(), { log: elsewhere.log, release: vi.fn() }).reach('build@box', workerId),
+  ).toEqual({ kind: 'elsewhere' })
   expect(reached.lines).toContainEqual(
     expect.objectContaining({ message: 'A worker’s way back', fields: expect.objectContaining({ tried: '192.168.1.24:6770 no-answer' }) }),
   )
@@ -550,11 +558,15 @@ it('asks a worker over SSH whether it reaches its home: what it found, that an o
   const older = machine({
     'worker-reach': { code: 64, stdout: event('worker', 'failed', { code: 'InvalidRequest', message: 'Unknown worker command.' }) },
   })
-  expect(await workerSetups(older.system, vi.fn(), vi.fn(), vi.fn(), { log: older.log, release: vi.fn() }).reach('build@box')).toEqual({
+  expect(
+    await workerSetups(older.system, vi.fn(), vi.fn(), vi.fn(), { log: older.log, release: vi.fn() }).reach('build@box', workerId),
+  ).toEqual({
     kind: 'unknown',
   })
   const off = machine({ 'worker-reach': { code: 255, stderr: 'ssh: connect to host box port 22: Operation timed out' } })
-  expect(await workerSetups(off.system, vi.fn(), vi.fn(), vi.fn(), { log: off.log, release: vi.fn() }).reach('build@box')).toEqual({
+  expect(
+    await workerSetups(off.system, vi.fn(), vi.fn(), vi.fn(), { log: off.log, release: vi.fn() }).reach('build@box', workerId),
+  ).toEqual({
     kind: 'off',
   })
 })

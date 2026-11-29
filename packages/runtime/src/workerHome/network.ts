@@ -155,8 +155,8 @@ export interface WorkerListener {
 export interface WorkerEnrollment {
   readonly enroll: (input: { readonly publicKey: Uint8Array; readonly name: string; readonly ssh: string | null }) => WorkerGrant
   readonly code: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number; readonly id?: string }>
-  /** The id of the code a worker joined with, while that code is kept: a window tells the worker its code added by it. */
-  readonly joinedWith?: (workerId: string) => string | undefined
+  /** The ids of the codes a worker joined with, while each is kept: a window tells the worker its code added by them. */
+  readonly joinedWith?: (workerId: string) => ReadonlyArray<string>
   readonly assign: (workerId: string, projectIds: ReadonlyArray<string>) => void
 }
 
