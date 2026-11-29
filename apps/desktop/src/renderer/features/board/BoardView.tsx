@@ -80,6 +80,7 @@ import {
 import { afterSteps, isAutomatedStep, isFolded, stepNow, stepText, stoppedWords } from '../../shared/steps'
 import { useTaskTitle } from '../../shared/taskTitle'
 import { ago, clock, runningCalmly } from '../../shared/time'
+import { runsOnOf, useWorkers } from '../../shared/useWorkers'
 import { text as stuckText } from '../task/StuckCall'
 import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
 import { arrivesQuietly, markArrived, watch } from './arrived'
@@ -432,9 +433,13 @@ const findingsOf = (reviewing: ReviewBrief) => {
 }
 
 /** The card's own props, without how it opens. */
-/** The kit's card, its title typed in where an agent renames the task (the person's own rename shows at once). */
+/**
+ * The kit's card, its title typed in where an agent renames the task (the person's own rename shows at once), and the
+ * worker it runs on named on hover, where one holds it (ADR-103).
+ */
 function BoardCard({ taskId, ...props }: BoardCardProps & { taskId: string }) {
-  return <KitBoardCard {...props} title={useTaskTitle(taskId, props.title)} />
+  const runsOn = runsOnOf(useWorkers(true), taskId)
+  return <KitBoardCard {...props} title={useTaskTitle(taskId, props.title)} runsOn={runsOn} />
 }
 
 /** The kit's settled and kept rows, typed in the same way. */

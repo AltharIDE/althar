@@ -787,3 +787,41 @@ describe('a card of a task that handed back pictures', () => {
     expect(view.getByText('althar/notes')).toBeTruthy()
   })
 })
+
+describe('a card whose task runs on a worker', () => {
+  const worker = (workerId: string, name: string, connected: boolean, taskId: string | null) => ({
+    workerId,
+    name,
+    connected,
+    busy: taskId !== null,
+    providers: [],
+    projects: [],
+    task: taskId === null ? null : { taskId, threadId: `th-${taskId}`, title: taskId, project: 'meridian' },
+  })
+
+  it('names the worker that holds it, says where that worker went offline, and says nothing of one on the home', async () => {
+    const running = (taskId: string, title: string) =>
+      task({ taskId, threadId: `th-${taskId}`, title, phase: 'running', step: 'implement', change: change({ checks: null }) })
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({
+        enabled: true,
+        workers: [worker('w1', 'hermes-box', true, 'c1'), worker('w2', 'atlas', false, 'c2'), worker('w3', 'orion', true, null)],
+      })),
+    })
+    withServices(
+      <BoardView
+        lanes={lanesOf(board([running('c1', 'On hermes'), running('c2', 'On atlas'), running('c3', 'On the home')]))}
+        agents={agents}
+        now={NOW}
+        onOpen={vi.fn()}
+      />,
+      client,
+    )
+    expect(await screen.findByText('Runs on hermes-box')).toBeTruthy()
+    expect(cardOf('On hermes').getByText('Runs on hermes-box')).toBeTruthy()
+    expect(cardOf('On atlas').getByText('Runs on atlas, offline')).toBeTruthy()
+    expect(cardOf('On the home').queryByText(/^Runs on/)).toBeNull()
+    // A free worker holds nothing: no card names it.
+    expect(screen.queryByText(/orion/)).toBeNull()
+  })
+})

@@ -60,6 +60,10 @@ export interface BoardCardText {
   toward: (branch: string) => string
   /** How many changes it holds, where it holds several (a task is a conversation plus parts). */
   changes: (count: number) => string
+  /** The worker its task runs on (ADR-103), for a screen reader: the tag shows its name alone. */
+  runsOn: (worker: string) => string
+  /** That worker gone offline, after its name. */
+  offline: string
 }
 
 export const boardCardText: BoardCardText = {
@@ -75,6 +79,14 @@ export const boardCardText: BoardCardText = {
   startedByLead: 'Started by',
   toward: (branch) => `Toward ${branch}`,
   changes: (count) => `${count} changes`,
+  runsOn: (worker) => `Runs on ${worker}`,
+  offline: 'Offline',
+}
+
+/** The worker a card's task runs on, where it isn't the home: its name, and whether it is offline now. */
+export interface BoardRunsOn {
+  name: string
+  offline?: boolean
 }
 
 export type BoardCardProps = RootProps<
@@ -132,6 +144,12 @@ export type BoardCardProps = RootProps<
     changes?: number
     /** A mark for each of its several changes, beside the count, in the task's order. */
     marks?: ReadonlyArray<BoardChangeMark>
+    /**
+     * The worker its task runs on (ADR-103), where it isn't the home: a small tag on the card's top edge, in the gap above
+     * it, shown as the card is hovered or has the focus (always where nothing hovers), so a board at rest looks the same
+     * wherever its tasks run. Offline, a warm glyph and the word say so. Nothing in the card moves as it shows.
+     */
+    runsOn?: BoardRunsOn | null
     /** Where its merge stands, where its strip is Merge: pressed, a ring spreads from the whole card, its strip the button. */
     merge?: MergeFeelStage | null
     /** Open beside the board. */
@@ -201,6 +219,26 @@ export function StartedBy({
   )
 }
 
+/** The worker a card's task runs on, in its tag: said whole to a screen reader, its name alone on screen. */
+function RunsOn({ runsOn, text }: { runsOn: BoardRunsOn; text: BoardCardText }) {
+  const offline = runsOn.offline === true
+  const said = offline ? `${text.runsOn(runsOn.name)}, ${text.offline.toLowerCase()}` : text.runsOn(runsOn.name)
+  return (
+    <p className={cx(s.runsOn, offline && s.runsOnOffline)}>
+      <Icon name={offline ? 'offline' : 'worker'} size={11} />
+      <span className={s.runsOnName} aria-hidden="true">
+        {runsOn.name}
+      </span>
+      {offline && (
+        <span className={s.runsOnState} aria-hidden="true">
+          · {text.offline}
+        </span>
+      )}
+      <VisuallyHidden>{said}</VisuallyHidden>
+    </p>
+  )
+}
+
 export function BoardCard({
   status = TaskStatus.Running,
   word,
@@ -223,6 +261,7 @@ export function BoardCard({
   changes,
   marks,
   merge,
+  runsOn,
   current,
   onOpen,
   text,
@@ -234,6 +273,7 @@ export function BoardCard({
   const named = local ? t.local(own) : own
   return (
     <article className={cx(b.card, s.card, s[status], className)} aria-current={current || undefined} {...rest}>
+      {runsOn !== undefined && runsOn !== null && <RunsOn runsOn={runsOn} text={t} />}
       {/* One line however narrow the lane: its kind gives way first, then its word; how long stays whole. */}
       <div className={cx(b.top, s.top)}>
         <span className={s.word}>

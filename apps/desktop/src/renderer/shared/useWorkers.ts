@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useState } from 'react'
 
 import { type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
-import type { ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
+import type { BoardRunsOn, ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
 
 import type { WorkerSignInEvent } from '../../workers'
 
@@ -82,6 +82,17 @@ export const useRemoveWorker = (): RemoveWorkerModel => {
     [cache, client],
   )
   return { remove, failed }
+}
+
+/**
+ * The worker a task runs on, or went offline during, as its board card's tag names it (ADR-103): none where it runs on
+ * the home, or before the first reading. Read from the home's workers, which the load meter reads too: each holds one
+ * task at a time, and says which.
+ */
+export const runsOnOf = (workers: HomeWorkers | null, taskId: string): BoardRunsOn | null => {
+  const worker = workers?.workers.find((one) => one.task?.taskId === taskId)
+  if (worker === undefined) return null
+  return worker.connected ? { name: workerName(worker) } : { name: workerName(worker), offline: true }
 }
 
 /** Where a worker stands: offline; at work on a task; out of memory or disk; or free. */

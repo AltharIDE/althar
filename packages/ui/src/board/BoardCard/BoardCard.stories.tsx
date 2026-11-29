@@ -99,6 +99,45 @@ export const ChangeRunningLocal: Story = {
   },
 }
 export const ChangeRunningLocalDark: Story = { ...ChangeRunningLocal, globals: { theme: 'dark' } }
+/**
+ * On one of the home's workers (ADR-103): at rest it looks as one on the home does; hovered, a tag on its top edge names
+ * the worker. Shown hovered here; a screen reader hears where it runs either way.
+ */
+export const RunsOnAWorker: Story = {
+  args: { ...CHANGE_RUNNING, runsOn: { name: 'hermes-box' } },
+  decorators: [(Story) => <div style={{ paddingTop: 14 }}>{Story()}</div>],
+  parameters: { pseudo: { hover: ['article'] } },
+  play: async ({ canvasElement }) => {
+    const card = within(canvasElement)
+    await expect(card.getByText('Runs on hermes-box')).toBeInTheDocument()
+    await expect(card.queryByText('Offline')).toBeNull()
+    // The tag presses nothing: the card is still one button.
+    await expect(card.getAllByRole('button')).toHaveLength(1)
+  },
+}
+export const RunsOnAWorkerDark: Story = { ...RunsOnAWorker, globals: { theme: 'dark' } }
+/** Its worker gone offline: a warm glyph and the word, not red, since nothing of its work is lost. */
+export const RunsOnAWorkerOffline: Story = {
+  args: { ...CHANGE_RUNNING, runsOn: { name: 'hermes-box', offline: true } },
+  decorators: [(Story) => <div style={{ paddingTop: 14 }}>{Story()}</div>],
+  parameters: { pseudo: { hover: ['article'] } },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText('Runs on hermes-box, offline')).toBeInTheDocument()
+  },
+}
+/** A long worker name in a lane as narrow as beside the conversation: the tag stays inside the card's width, its name cut with "…". */
+export const RunsOnAWorkerNarrow: Story = {
+  args: { ...CHANGE_RUNNING, runsOn: { name: 'gpu-runner-frankfurt-02.internal.example', offline: true } },
+  decorators: [(Story) => <div style={{ width: 186, paddingTop: 14 }}>{Story()}</div>],
+  parameters: { pseudo: { hover: ['article'] } },
+  play: async ({ canvasElement }) => {
+    const tag = canvasElement.querySelector('article > p')!
+    const card = canvasElement.querySelector('article')!
+    // Where there is layout to measure (a browser, not jsdom): inside the card's width.
+    if (card.getBoundingClientRect().width === 0) return
+    await expect(tag.getBoundingClientRect().right).toBeLessThanOrEqual(card.getBoundingClientRect().right)
+  },
+}
 /** Working toward a release branch rather than the default (ADR-093): the branch, quietly, at its foot. */
 export const ChangeTowardARelease: Story = {
   args: { ...CHANGE_RUNNING, toward: 'release/0.8.0' },
