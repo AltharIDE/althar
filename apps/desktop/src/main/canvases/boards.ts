@@ -55,6 +55,8 @@ export type CanvasGroundNews =
   | { readonly kind: 'pointed'; readonly pointed: CanvasPointed }
   | { readonly kind: 'pin'; readonly n: number }
   | { readonly kind: 'key'; readonly key: 'escape' | 'older' | 'newer' | 'open' | 'close' | 'comment' }
+  /** Its view has loaded a version: it is on screen to be seen. Never said for a load that failed. */
+  | { readonly kind: 'shown'; readonly canvasId: string; readonly version: number }
 
 const VIEWS: ReadonlyArray<GroundView> = ['every', 'one']
 const TOOLS: ReadonlyArray<GroundTool> = ['point', 'hand', 'use']

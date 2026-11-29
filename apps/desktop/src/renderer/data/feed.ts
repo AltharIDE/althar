@@ -188,6 +188,10 @@ const wholeReads = (cache: QueryClient, event: Changed): ReadonlyArray<Due> => [
         { key: keys.canvases(event.projectId), offScreen: false },
       ]
     : []),
+  // Whether a drawing chat is at work follows its sessions and what it asks, not only the task.
+  ...(event.projectId !== null && CARDS.has(event.aggregateType)
+    ? [{ key: keys.artifactsDrawing(event.projectId), offScreen: false }]
+    : []),
   // Finished tasks' folders, which go and come back with their worktrees and with tasks settling, only while they show (ADR-056).
   ...(event.aggregateType === 'workspace' || event.aggregateType === 'task' ? [{ key: keys.folders, offScreen: false }] : []),
 ]

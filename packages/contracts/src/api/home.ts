@@ -103,6 +103,7 @@ export const Places = Schema.Struct({
   atOnce: Schema.Int,
   /** Null while as many may work as the number says. */
   why: Schema.NullOr(PlacesWhy),
+  /** How many tasks wait for a place with no agent of their own at work. */
   waiting: Schema.Int,
   /** Besides `busy`, the agents at work on the home's workers; none where an older home doesn't say (it counted them in `busy`). */
   onWorkers: Schema.optionalKey(Schema.Int),

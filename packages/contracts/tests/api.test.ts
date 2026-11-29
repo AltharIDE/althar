@@ -570,6 +570,8 @@ describe('the API', () => {
               SetArtifactsHome: () => Effect.void,
               SaveCanvas: () => Effect.void,
               StopSavingCanvas: () => Effect.void,
+              SeeCanvas: () => Effect.void,
+              DeleteCanvas: () => Effect.void,
               // What was sent, said back in the error, so the test reads what crossed the port.
               Send: ({ body, images }) =>
                 images === undefined

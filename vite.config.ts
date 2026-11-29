@@ -102,7 +102,7 @@ export default defineConfig({
       },
       /* But the specs that drive real agents or a machine of the person's own, run by hand, which take as long as those do. */
       {
-        files: ['apps/desktop/e2e/{real,real-tools,workerLab}.spec.ts'],
+        files: ['apps/desktop/e2e/{real,real-tools,real-artifact,workerLab}.spec.ts'],
         rules: { 'althar/spec-time': 'off', 'althar/system-keys': 'off' },
       },
       /* No test or fixture rests on a date still to come (lint/dates.js). */

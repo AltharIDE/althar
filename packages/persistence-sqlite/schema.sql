@@ -55,7 +55,7 @@
 -- sensitivity: normal, may_contain_secrets
 -- snapshot_reason: node_started, node_ended, switch, interrupt
 -- task_state: draft, open, done, abandoned
--- thread_item_kind: user_message, agent_message, agent_thought, tool_call, plan, step_result, notice, task, arrival, question, run, issue_draft, setup, push_request, review_draft, issue_changes, automation, pictures, task_ask, setting, small_change, model_move, canvas, merge_line
+-- thread_item_kind: user_message, agent_message, agent_thought, tool_call, plan, step_result, notice, task, arrival, question, run, issue_draft, setup, push_request, review_draft, issue_changes, automation, pictures, task_ask, setting, small_change, model_move, canvas, merge_line, artifact
 -- thread_kind: coordinator, task, step
 -- tool_kind: read, edit, delete, move, search, execute, think, fetch, switch_mode, other
 -- turn_delivery_state: pending, delivered, completed, interrupted, interruption_uncertain, failed
@@ -343,6 +343,12 @@ CREATE TABLE canvas_saves (
   published TEXT CHECK (published IS NULL OR json_valid(published)),
   state TEXT NOT NULL CHECK (state IN ('saving', 'saved', 'failed')),
   problem TEXT
+) STRICT;
+
+CREATE TABLE canvas_seen (
+  canvas_id TEXT PRIMARY KEY NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL CHECK (version >= 1),
+  seen_at TEXT NOT NULL
 ) STRICT;
 
 CREATE TABLE "canvas_versions" (

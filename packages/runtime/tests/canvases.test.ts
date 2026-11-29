@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,6 +17,7 @@ import { until } from '@althar/testing/effect'
 
 import { connection, services } from '../src/Api'
 import type { Artifacts } from '../src/Artifacts'
+import type { RuntimeOptions, Shot } from '../src/Config'
 import { asideFor, canvasesIn, holdsOnly, isCopyPath, manifestOf, readCopy, readVersionFiles } from '../src/canvasFiles'
 import { entryAmong, titleFromName } from '../src/Canvases'
 import { Connections } from '../src/Connections'
@@ -25,7 +27,7 @@ import { Instance } from '../src/Instance'
 import { Secrets } from '../src/Secrets'
 import type { ToolAccess } from '../src/ToolServer'
 import type { WorkerExecutionPlatform } from '../src/workerExecution'
-import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, repository } from './support'
+import { callTool, callToolWhole, fakeAgents, fakeConnectors, HOST, hosted, listTools, repository } from './support'
 
 /*
  * A project's canvases (ADR-104): drawn by its agents, each a version for
@@ -39,7 +41,7 @@ import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, reposito
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 
-const connectedWith = (github?: FakeService, workers?: WorkerExecutionPlatform) =>
+const connectedWith = (github?: FakeService, workers?: WorkerExecutionPlatform, more: Partial<RuntimeOptions> = {}) =>
   Effect.gen(function* () {
     const channel = new MessageChannel()
     yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
@@ -55,6 +57,7 @@ const connectedWith = (github?: FakeService, workers?: WorkerExecutionPlatform) 
         accountsRoot: mkdtempSync(join(tmpdir(), 'althar-accounts-')),
         artifactsRoot: mkdtempSync(join(tmpdir(), 'althar-artifacts-')),
         ...(workers === undefined ? {} : { workers }),
+        ...more,
       }),
     )
     yield* Effect.forkScoped(
@@ -467,12 +470,21 @@ describe('a project’s canvases', () => {
         const setup = yield* connected
         const { first, coordinator } = yield* project(setup)
         const canvasTools = (names: ReadonlyArray<string>) => names.filter((name) => name.startsWith('canvas_'))
-        const all = ['canvas_archive', 'canvas_get', 'canvas_list', 'canvas_open', 'canvas_publish', 'canvas_read', 'canvas_resolve']
+        const all = [
+          'canvas_archive',
+          'canvas_get',
+          'canvas_list',
+          'canvas_look',
+          'canvas_open',
+          'canvas_publish',
+          'canvas_read',
+          'canvas_resolve',
+        ]
         assert.deepStrictEqual(canvasTools(yield* listTools(first.access).pipe(Effect.provideContext(setup.context))), all)
         assert.deepStrictEqual(canvasTools(yield* listTools(coordinator).pipe(Effect.provideContext(setup.context))), all)
         assert.deepStrictEqual(
           canvasTools(yield* listTools({ ...first.access, role: 'reviewer' }).pipe(Effect.provideContext(setup.context))),
-          ['canvas_get', 'canvas_list', 'canvas_read'],
+          ['canvas_get', 'canvas_list', 'canvas_look', 'canvas_read'],
         )
       }),
     ),
@@ -570,6 +582,58 @@ describe('a project’s canvases', () => {
         draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="2"/>' })
         assert.include(yield* ask(setup, first.access, 'canvas_publish', { name: 'chart' }), 'Published chart v2 on v1')
         assert.lengthOf(yield* setup.client.ListCanvases({ projectId: opened.id }), 1)
+      }),
+    ),
+  )
+
+  it.live('are deleted by the person for good, with what was seen and its comments, never by an agent', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, project: opened } = yield* project(setup)
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const [one] = yield* setup.client.ListCanvases({ projectId: opened.id })
+        const canvasId = one?.id ?? assert.fail('No canvas')
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId, version: 1 })
+
+        yield* setup.client.DeleteCanvas({ commandId: commandId(), canvasId })
+        assert.deepStrictEqual(yield* setup.client.ListCanvases({ projectId: opened.id, archived: true }), [])
+        for (const table of ['canvas_versions', 'canvas_seen', 'canvas_copies']) {
+          const rows = yield* setup.sql`SELECT canvas_id FROM ${setup.sql(table)} WHERE canvas_id = ${canvasId}`
+          assert.deepStrictEqual([table, rows.length], [table, 0])
+        }
+        // Deleted already, nothing happens.
+        yield* setup.client.DeleteCanvas({ commandId: commandId(), canvasId })
+      }),
+    ),
+  )
+
+  it.live('are new to the person until opened at their latest, and again once a newer version comes', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, project: opened } = yield* project(setup)
+        const listed = () => Effect.map(setup.client.ListCanvases({ projectId: opened.id }), ([one]) => one ?? assert.fail('No canvas'))
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const v1 = yield* listed()
+        assert.isNull(v1.seen ?? null)
+
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 1 })
+        assert.strictEqual((yield* listed()).seen, 1)
+
+        rmSync(join(first.folder, CANVASES_FOLDER, 'chart', 'chart.svg'))
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="2"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const v2 = yield* listed()
+        assert.deepStrictEqual([v2.latest.number, v2.seen], [2, 1])
+
+        // Never back, and never past its latest.
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 9 })
+        assert.strictEqual((yield* listed()).seen, 2)
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 1 })
+        assert.strictEqual((yield* listed()).seen, 2)
       }),
     ),
   )
@@ -1065,7 +1129,7 @@ describe('saving a canvas to its repository', () => {
 describe('an artifact’s own chat', () => {
   const LEAD = { key: 'implement' as const, agentId: 'codex', model: null, skipped: false }
 
-  it.live('is one per canvas, never on the board or among the asides, briefed as the artifact’s, and what it publishes says so', () =>
+  it.live('is one per canvas, on the board as the artifact’s while open, briefed as the artifact’s, and what it publishes says so', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const setup = yield* connected
@@ -1096,9 +1160,9 @@ describe('an artifact’s own chat', () => {
         const thread = yield* client.GetThread({ threadId: chat.threadId })
         assert.deepStrictEqual(thread.task?.artifact, { canvasId: drawn.id })
 
-        // Never a task on the board, nor an aside's pill.
+        // On the board as the artifact's own chat, which the window shows while it draws or asks, never as an aside's pill.
         const board = yield* client.GetBoard({ projectId: opened.id })
-        assert.isFalse(board.tasks.some((task) => task.taskId === chat.id))
+        assert.deepStrictEqual(board.tasks.find((task) => task.taskId === chat.id)?.artifact, { canvasId: drawn.id })
         assert.isTrue(board.tasks.some((task) => task.taskId === first.task.id))
         assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
 
@@ -1109,11 +1173,14 @@ describe('an artifact’s own chat', () => {
           (rows) => rows.length > 0,
         )
         assert.include(prompt[0]?.prompt ?? '', "You are an artifact's own chat")
-        assert.include(prompt[0]?.prompt ?? '', `.althar/canvases/sign-in/`)
+        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${chat.id}`
+        // Where its files go, exactly as canvas_publish reads them, and how it looks at them: headless, never a browser of its own.
+        assert.include(prompt[0]?.prompt ?? '', `${join(folder?.path ?? '', CANVASES_FOLDER)}/sign-in/`)
+        assert.include(prompt[0]?.prompt ?? '', 'canvas_look')
+        assert.include(prompt[0]?.prompt ?? '', 'never start a server of your own')
         assert.notInclude(prompt[0]?.prompt ?? '', 'an aside of this project')
 
         // What it publishes on its canvas is the chat's, and the canvas stays its own.
-        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${chat.id}`
         const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: chat.threadId, sessionId: 'session', taskId: chat.id }
         yield* ask(setup, access, 'canvas_get', { name: 'sign-in' })
         writeFileSync(join(folder?.path ?? '', CANVASES_FOLDER, 'sign-in', 'README.md'), '# Sign-in\n\nShorter.\n')
@@ -1144,41 +1211,300 @@ describe('an artifact’s own chat', () => {
     ),
   )
 
-  it.live('started by the coordinator, is drawing among the artifacts until its first canvas, which is then its own', () =>
+  it.live(
+    'started by the coordinator, is drawing among the artifacts until its first canvas, which is then its own; its thread shows it',
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const setup = yield* connected
+          const { client, sql } = setup
+          const { project: opened, coordinator: tools } = yield* project(setup)
+          // The coordinator's session as the store has it, as a call's is: its item is of it, and so of its turn.
+          const sessionId = `sess_${'a1'.repeat(16)}`
+          yield* sql`INSERT INTO provider_sessions ${sql.insert({
+            id: sessionId,
+            projectId: opened.id,
+            threadId: tools.threadId,
+            agentId: 'codex',
+            state: 'active',
+            startedAt: '2026-01-01T00:00:00.000Z',
+          })}`
+          const coordinator: ToolAccess = { ...tools, sessionId }
+          const said = yield* ask(setup, coordinator, 'start_artifact', {
+            title: 'Spring mood board',
+            request: 'A mood board for the spring classes. [lead:wait]',
+            lead: { agent: 'codex' },
+          })
+          assert.include(said, 'Started the artifact Spring mood board')
+          assert.include(
+            yield* ask(setup, coordinator, 'start_artifact', { title: 'Spring mood board', request: 'Again', lead: { agent: 'codex' } }),
+            'already',
+          )
+          const drawing = yield* client.ListArtifactsDrawing({ projectId: opened.id })
+          assert.deepStrictEqual(
+            drawing.map((one) => one.title),
+            ['Spring mood board'],
+          )
+          // At work while its lead's turn waits.
+          assert.isTrue(
+            (yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === true))[0]?.working,
+          )
+          const [one] = drawing
+          if (one === undefined) return
+          // Its chat is on the board while it is open, said to be an artifact's, with no canvas yet.
+          const board = yield* client.GetBoard({ projectId: opened.id })
+          assert.deepStrictEqual(board.tasks.find((task) => task.taskId === one.taskId)?.artifact, { canvasId: null })
+
+          // The coordinator's thread shows it, once, by its chat: what it shows is read from there.
+          const shown = (yield* client.GetCoordinator({ projectId: opened.id })).items.filter((item) => item.kind === 'artifact')
+          assert.deepStrictEqual(
+            shown.map((item) => item.content),
+            [{ taskId: one.taskId, threadId: one.threadId, projectId: opened.id, title: 'Spring mood board', version: null }],
+          )
+          // Of the agent that started it, so it stands in that agent's turn, under what it says.
+          assert.deepStrictEqual(
+            shown.map((item) => item.agentId),
+            ['codex'],
+          )
+
+          // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.
+          const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId}`
+          // Stopped before publishing, it is still listed, and no longer at work.
+          yield* client.StopTask({ commandId: commandId(), taskId: one.taskId })
+          const stopped = yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === false)
+          assert.strictEqual(stopped[0]?.working, false)
+          draw(folder?.path ?? '', 'spring', { 'README.md': '# Spring\n' })
+          const access: ToolAccess = {
+            role: 'lead',
+            projectId: opened.id,
+            threadId: one.threadId,
+            sessionId: 'session',
+            taskId: one.taskId,
+          }
+          yield* ask(setup, access, 'canvas_publish', { name: 'spring' })
+          assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
+          const spring = (yield* client.ListCanvases({ projectId: opened.id })).find((canvas) => canvas.name === 'spring')
+          assert.deepStrictEqual(spring?.chat, { taskId: one.taskId, threadId: one.threadId })
+          assert.strictEqual(spring?.latest.by.role, 'chat')
+          const after = yield* client.GetBoard({ projectId: opened.id })
+          assert.deepStrictEqual(after.tasks.find((task) => task.taskId === one.taskId)?.artifact, { canvasId: spring?.id ?? '' })
+          // Its first version is the started item's to show: nothing new arrives in the coordinator's thread for it.
+          const items = () =>
+            Effect.map(client.GetCoordinator({ projectId: opened.id }), (thread) => thread.items.filter((item) => item.kind === 'artifact'))
+          assert.lengthOf(yield* items(), 1)
+
+          // A later version arrives there as an item of its own, saying which.
+          writeFileSync(join(folder?.path ?? '', CANVASES_FOLDER, 'spring', 'README.md'), '# Spring\n\nBlossom and clay.\n')
+          assert.include(yield* ask(setup, access, 'canvas_publish', { name: 'spring' }), 'Published spring v2 on v1')
+          const arrived = yield* items()
+          assert.deepStrictEqual(
+            arrived.map((item) => (item.kind === 'artifact' ? item.content.version : undefined)),
+            [null, 2],
+          )
+
+          // Deleted, its chat is abandoned with it: nothing is left drawing it, and it leaves the board.
+          yield* client.DeleteCanvas({ commandId: commandId(), canvasId: spring?.id ?? '' })
+          assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
+          const [abandoned] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${one.taskId}`
+          assert.strictEqual(abandoned?.state, 'abandoned')
+          const closed = yield* client.GetBoard({ projectId: opened.id })
+          assert.isFalse(closed.tasks.some((task) => task.taskId === one.taskId))
+        }),
+      ),
+  )
+
+  it.live('looks at a board of its canvas at the board’s size, headless, from files served for that one picture', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const shots: Array<{ shot: Shot; page: string; tokens: number; style: string; folder: string }> = []
+        // Althar's own screenshot window, as the desktop app gives it: here it reads what it is pointed at, as a browser would.
+        const screenshot = (shot: Shot) =>
+          Effect.promise(async () => {
+            const page = await (await fetch(shot.url)).text()
+            const tokens = (await fetch(new URL('.althar/tokens.css', shot.url))).status
+            const style = await (await fetch(new URL('style.css', shot.url))).text()
+            const folder = await (await fetch(new URL('more', shot.url))).text()
+            shots.push({ shot, page, tokens, style, folder })
+            return { png: 'iVBORw0KGgo=', width: shot.width, height: shot.height, title: '' }
+          })
+        const setup = yield* connectedWith(undefined, undefined, { screenshot, canvasTokens: ':root { --tone: 1; }' })
+        const { first } = yield* project(setup)
+        draw(first.folder, 'checkout', {
+          'canvas.json': JSON.stringify({
+            pages: [
+              {
+                name: 'Checkout',
+                boards: [
+                  { name: 'Desktop', file: 'desktop.html', width: 1440, height: 900 },
+                  { name: 'Phone', file: 'phone.html', width: 390, height: 844 },
+                ],
+              },
+            ],
+          }),
+          'desktop.html': '<link rel="stylesheet" href="style.css"><h1>Desktop</h1>',
+          'phone.html': '<link rel="stylesheet" href=".althar/tokens.css"><h1>Phone</h1>',
+          'style.css': 'h1 { color: red }',
+          'more/index.html': '<h1>More</h1>',
+        })
+
+        // Unpublished, the copy as it stands: the board asked for, at its own size.
+        const seen = yield* callToolWhole(first.access, 'canvas_look', { name: 'checkout', board: 'Phone' }).pipe(
+          Effect.provideContext(setup.context),
+        )
+        assert.strictEqual(shots.length, 1)
+        assert.strictEqual(shots[0]?.shot.width, 390)
+        assert.strictEqual(shots[0]?.shot.height, 844)
+        // Drawn as a canvas, under the canvas view's guard, and fitted to a picture's size.
+        assert.isTrue(shots[0]?.shot.canvas)
+        assert.deepStrictEqual(shots[0]?.shot.fit, { width: 3840, height: 8000 })
+        assert.match(shots[0]?.shot.url ?? '', /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/phone\.html$/)
+        assert.include(shots[0]?.page ?? '', '<h1>Phone</h1>')
+        assert.strictEqual(shots[0]?.tokens, 200)
+        assert.strictEqual(shots[0]?.style, 'h1 { color: red }')
+        // A folder without its slash is its index, as the canvas view serves it.
+        assert.strictEqual(shots[0]?.folder, '<h1>More</h1>')
+        assert.include(JSON.stringify(seen), 'the board Phone on Checkout')
+        assert.include(JSON.stringify(seen), 'image/png')
+        // Served for that one picture: nothing answers there after.
+        const gone = yield* Effect.promise(() =>
+          fetch(shots[0]?.shot.url ?? '').then(
+            () => 'answered',
+            () => 'closed',
+          ),
+        )
+        assert.strictEqual(gone, 'closed')
+
+        // The first board where it names none; a board it hasn't is refused with the ones it has.
+        yield* ask(setup, first.access, 'canvas_look', { name: 'checkout' })
+        assert.strictEqual(shots[1]?.shot.width, 1440)
+        assert.include(shots[1]?.page ?? '', '<h1>Desktop</h1>')
+        assert.include(yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Tablet' }), 'Phone (390×844)')
+
+        // Published, a version is drawn from the store, whatever the copy holds since.
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'checkout' })
+        writeFileSync(join(first.folder, CANVASES_FOLDER, 'checkout', 'phone.html'), '<h1>Phone, later</h1>')
+        yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Phone', version: 1 })
+        assert.include(shots[2]?.page ?? '', '<h1>Phone</h1>')
+        yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Phone' })
+        assert.include(shots[3]?.page ?? '', 'Phone, later')
+      }),
+    ),
+  )
+
+  it.live('says what it can’t draw, and why, and draws a page or picture at the size asked, scaled where too large', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let failing = false
+        const shots: Array<Shot> = []
+        // The screenshot window, fitting as it does (apps/desktop, screenshots.ts), or failing where told to.
+        const screenshot = (shot: Shot) =>
+          failing
+            ? Effect.fail('the page took longer than 30 seconds to draw')
+            : Effect.sync(() => {
+                shots.push(shot)
+                const scale = Math.min(1, (shot.fit?.width ?? shot.width) / shot.width, (shot.fit?.height ?? shot.height) / shot.height)
+                return { png: 'iVBORw0KGgo=', width: Math.floor(shot.width * scale), height: Math.floor(shot.height * scale), title: '' }
+              })
+        const setup = yield* connectedWith(undefined, undefined, { screenshot })
+        const { first } = yield* project(setup)
+        const look = (args: Record<string, unknown>) => ask(setup, first.access, 'canvas_look', args)
+        draw(first.folder, 'site', {
+          'index.html': '<h1>Site</h1>',
+          'wall.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+          'notes.md': '# Notes',
+        })
+
+        // A page or picture of the canvas, at the size asked, the whole page where asked.
+        assert.include(
+          yield* look({ name: 'site', file: './wall.svg', width: 800, height: 600, full_page: true }),
+          'wall.svg, drawn headless at 800×600, the whole page: 800×600 pixels, at 1×.',
+        )
+        assert.deepInclude(shots.at(-1), { width: 800, height: 600, fullPage: true, canvas: true })
+        // The entry by default, or the one given; one larger than a picture should be is laid out whole and scaled.
+        assert.include(
+          yield* look({ name: 'site', entry: 'index.html', width: 6000, height: 900 }),
+          'scaled down to fit (at most 3840×8000)',
+        )
+        assert.deepInclude(shots.at(-1), { width: 6000, height: 900 })
+        // What it doesn't draw, and what it can't read, said whole.
+        assert.include(yield* look({ name: 'site', entry: 'notes.md' }), "which Althar's window draws itself; read its words instead")
+        assert.include(yield* look({ name: 'site', file: 'gone.html' }), 'gone.html isn’t in the canvas.')
+        assert.include(yield* look({ name: 'site', width: 20 }), 'width should be whole pixels, from 120 to 10000')
+        assert.include(yield* look({ name: 'site', from: 'other' }), 'from names a copy of site')
+        assert.include(yield* look({ name: 'nothing' }), `${CANVASES_FOLDER}/nothing/ in your folder`)
+        assert.notInclude(yield* look({ name: 'nothing' }), 'Give version')
+        assert.include(yield* look({ name: 'nothing', version: 1 }), 'No canvas is called nothing in this project.')
+        // Published: a version it hasn't is said, and a copy gone can still be drawn from a version.
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'site', entry: 'index.html' })
+        assert.include(yield* look({ name: 'site', version: 4 }), 'site has no v4: its latest is v1.')
+        rmSync(join(first.folder, CANVASES_FOLDER, 'site'), { recursive: true })
+        assert.include(yield* look({ name: 'site' }), 'Give version to draw one published, or canvas_get it.')
+        assert.include(yield* look({ name: 'site', version: 1 }), 'v1 of site, index.html, drawn headless at 1280×800')
+        // Where the window can't draw it, why.
+        failing = true
+        assert.include(yield* look({ name: 'site', version: 1 }), 'Althar couldn’t draw it: the page took longer than 30 seconds to draw')
+      }),
+    ),
+  )
+
+  it.live('says where no window can draw a canvas, as on a home without the desktop app', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const setup = yield* connected
-        const { client, sql } = setup
-        const { project: opened, coordinator } = yield* project(setup)
-        const said = yield* ask(setup, coordinator, 'start_artifact', {
-          title: 'Spring mood board',
-          request: 'A mood board for the spring classes. [lead:wait]',
+        const { first } = yield* project(setup)
+        draw(first.folder, 'site', { 'index.html': '<h1>Site</h1>' })
+        assert.include(yield* ask(setup, first.access, 'canvas_look', { name: 'site' }), 'only the desktop app draws pages')
+      }),
+    ),
+  )
+
+  it.live('in a project of several repositories, is told the folder that holds their copies, where its first publish finds its files', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { client, grant, sql } = setup
+        // A folder holding two repositories, as the person's althar and althar-mobile.
+        const folder = mkdtempSync(join(tmpdir(), 'althar-several-'))
+        for (const name of ['app', 'mobile']) {
+          const path = join(folder, name)
+          mkdirSync(path)
+          execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path })
+          writeFileSync(join(path, 'README.md'), `# ${name}\n`)
+          execFileSync('git', ['add', '.'], { cwd: path })
+          execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'Start'], { cwd: path })
+        }
+        const opened = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })
+        const coordinator = yield* client.GetCoordinator({ projectId: opened.id })
+        const own: ToolAccess = {
+          role: 'coordinator',
+          projectId: opened.id,
+          threadId: coordinator.threadId,
+          sessionId: 'session',
+          taskId: null,
+        }
+        yield* ask(setup, own, 'start_artifact', {
+          title: 'Store screenshots',
+          request: 'Store screenshots. [lead:wait]',
           lead: { agent: 'codex' },
         })
-        assert.include(said, 'Started the artifact Spring mood board')
-        assert.include(
-          yield* ask(setup, coordinator, 'start_artifact', { title: 'Spring mood board', request: 'Again', lead: { agent: 'codex' } }),
-          'already',
+        const [one] = yield* client.ListArtifactsDrawing({ projectId: opened.id })
+        if (one === undefined) return assert.fail('no artifact is drawing')
+        const prompt = yield* until(
+          sql<{ prompt: string }>`SELECT prompt FROM turn_deliveries WHERE thread_id = ${one.threadId}`,
+          (rows) => rows.length > 0,
         )
-        const drawing = yield* client.ListArtifactsDrawing({ projectId: opened.id })
-        assert.deepStrictEqual(
-          drawing.map((one) => one.title),
-          ['Spring mood board'],
-        )
-        const [one] = drawing
-        if (one === undefined) return
-        const board = yield* client.GetBoard({ projectId: opened.id })
-        assert.isFalse(board.tasks.some((task) => task.taskId === one.taskId))
-
-        // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.
-        const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId}`
-        draw(folder?.path ?? '', 'spring', { 'README.md': '# Spring\n' })
+        const worktrees = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId} ORDER BY rowid`
+        assert.lengthOf(worktrees, 2)
+        const holding = dirname(worktrees[0]?.path ?? '')
+        const brief = prompt[0]?.prompt ?? ''
+        // Its folder is the one holding the copies, each named, and its canvases go there, not in a copy inside it.
+        assert.include(brief, `Your folder is ${holding}, which holds copies of the project's repositories side by side`)
+        for (const worktree of worktrees) assert.include(brief, worktree.path)
+        assert.include(brief, `${join(holding, CANVASES_FOLDER)}/<name>/, that folder exactly, never in a repository's copy inside it`)
+        // Written there, its first publish finds them.
+        draw(holding, 'store-shots', { 'index.html': '<h1>Store</h1>' })
         const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: one.threadId, sessionId: 'session', taskId: one.taskId }
-        yield* ask(setup, access, 'canvas_publish', { name: 'spring' })
-        assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
-        const spring = (yield* client.ListCanvases({ projectId: opened.id })).find((canvas) => canvas.name === 'spring')
-        assert.deepStrictEqual(spring?.chat, { taskId: one.taskId, threadId: one.threadId })
-        assert.strictEqual(spring?.latest.by.role, 'chat')
+        assert.include(yield* ask(setup, access, 'canvas_publish', { name: 'store-shots' }), 'Published store-shots v1')
       }),
     ),
   )

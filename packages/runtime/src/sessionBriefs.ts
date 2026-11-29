@@ -1,3 +1,6 @@
+import { dirname, join } from 'node:path'
+
+import { CANVASES_FOLDER } from '@althar/contracts'
 import type { ProjectId, WorksIn } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
@@ -44,10 +47,27 @@ import { transcript } from './threads'
 const CANVAS_BRIEF =
   'The project keeps canvases: what you draw for the person to look at again, iterate on, compare or pass on, such as a mockup, a set of directions to choose between, a chart of results, a diagram to come back to or a page that explains a flow. Write its files in .althar/canvases/<name>/ in your folder with your own tools and publish them with canvas_publish; it opens beside the conversation as a new version every lead and the coordinator can get. What the person reads once belongs in your reply, and a diagram that only explains it in a mermaid block there. Before you change a canvas, canvas_list, then canvas_get it and canvas_read its comments; resolve those your version answers. An HTML canvas is a page of its own: link its files relatively (style.css, never /style.css). Designs to compare side by side (screens, states, sizes, directions) go on one canvas of boards, its entry canvas.json, each board a page of the canvas at its own size; when the person points at a part of a board and says what to change, change that board and publish again.'
 
+/** How an agent looks at what it draws: Althar's own headless drawing, never a browser or a server of its own. */
+const CANVAS_LOOK =
+  'Look at what you draw with canvas_look before you say it is done: it draws a board at its own size, or a page, SVG or picture of the canvas, from your copy as it stands, published or not, headless, and gives it back as a picture. It doesn’t draw Markdown or Mermaid yet: for those, read the words you wrote. That is the way to look: never start a server of your own (python -m http.server and the like) or open a browser to see a canvas, your own or a Playwright MCP’s, which opens a window on the person’s screen. To see a page served on this computer, a dev server’s say, use the screenshot tool, which Althar draws headless too.'
+
 interface SessionBriefsDependencies {
   readonly instance: InstanceInfo
   readonly policies: Policies['Service']
   readonly threads: Map<string, Running>
+}
+
+/**
+ * Where a task's agent writes its canvases' files, as canvas_publish and canvas_look read them (sentFiles.ts,
+ * agentFolderOf): in its one repository's copy, whatever folder in it the project is about; with several, in the folder
+ * that holds them, never in one of them.
+ */
+export const canvasesFolderOf = (thread: Pick<TaskThread, 'cwd' | 'repositories'>) => {
+  const [first] = thread.repositories
+  return join(
+    first === undefined ? thread.cwd : thread.repositories.length === 1 ? first.worktree : dirname(first.worktree),
+    CANVASES_FOLDER,
+  )
 }
 
 export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
@@ -244,10 +264,11 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
               JOIN canvas_versions v ON v.canvas_id = c.id AND v.number = (SELECT max(number) FROM canvas_versions WHERE canvas_id = c.id)
               WHERE c.id = ${canvasId}`
       const [first] = thread.repositories
+      const canvases = canvasesFolderOf(thread)
       const about =
         canvas === undefined
           ? 'The person asked for a new artifact, in the words below: draw it, then publish it with canvas_publish. For design work, lay its designs out as a canvas of boards (canvas.json), as canvas_publish describes; for anything else, the kind that shows it best. Its first version makes it the artifact this conversation is about.'
-          : `The artifact is ${canvas.title} (${canvas.name}, ${canvasId}), a ${canvas.kind === 'boards' ? 'canvas of boards' : canvas.kind} at v${canvas.version}. To change it, get it with canvas_get, which puts its files in .althar/canvases/${canvas.name}/ in your folder, change them there, and publish a new version of the same canvas with canvas_publish, based on the version you got. Read its comments with canvas_read; the person's pointed comments come with their messages, each on a part of a board.`
+          : `The artifact is ${canvas.title} (${canvas.name}, ${canvasId}), a ${canvas.kind === 'boards' ? 'canvas of boards' : canvas.kind} at v${canvas.version}. To change it, get it with canvas_get, which puts its files in ${canvases}/${canvas.name}/, change them there, and publish a new version of the same canvas with canvas_publish, based on the version you got. Read its comments with canvas_read; the person's pointed comments come with their messages, each on a part of a board.`
       return [
         why.kind === 'start'
           ? "You are an artifact's own chat in Althar: the person opened an artifact, a design, a diagram or a page the project's agents drew, and talks to it here, beside it, to ask about it or have it changed. Answer in your reply, briefly. When they ask for a change, make it and publish the artifact again: they see the new version beside the conversation as you publish it. There is no step to finish, no report, no finish_step or evidence to give, and nothing waits on the person: ask in your reply where you must."
@@ -256,8 +277,12 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         ...askedFor(thread),
         first === undefined
           ? `Your folder is ${thread.cwd}.`
-          : `Your folder is ${first.worktree}: a copy of ${withRole(first.name, first.role)} at ${first.baseRef}, with no branch and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it.`,
-        'Change nothing outside .althar/canvases/ in your folder: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.',
+          : thread.repositories.length === 1
+            ? `Your folder is ${first.worktree}: a copy of ${withRole(first.name, first.role)} at ${first.baseRef}, with no branch and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it.`
+            : `Your folder is ${dirname(first.worktree)}, which holds copies of the project's repositories side by side, with no branches and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it:\n${thread.repositories.map((repository) => `- ${withRole(repository.name, repository.role)}: ${repository.worktree}, at ${repository.baseRef}`).join('\n')}`,
+        // canvas_publish and canvas_look read the folder Althar starts the chat in (sentFiles.ts, agentFolderOf), above the copies where there are several.
+        `Write the artifact's files in ${canvases}/<name>/, that folder exactly, never in a repository's copy inside it: canvas_publish and canvas_look read them only there. Change nothing outside it: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.`,
+        CANVAS_LOOK,
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
         STANDING_DICTATED,
         ...(why.kind === 'start' ? [] : yield* threadSoFar(thread.threadId)),
@@ -462,8 +487,9 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         "Show each screenshot once. Don't hand over again, or take again, one you have already handed over, unless the screen has changed since. Never list your screenshots in a table or a list in a message: each one shows with its caption already.",
         // Althar draws a mermaid block as a diagram, in the thread and in a Markdown file the thread opens (packages/ui, Diagram).
         'When you explain something architectural or otherwise complicated, such as how parts of the code fit together or how a flow runs, include a diagram without being asked: a ```mermaid block, in a message or in a Markdown file you link, is drawn as a diagram in Althar.',
-        // The project's canvases, which every lead and the coordinator reach (ADR-104).
+        // The project's canvases, which every lead and the coordinator reach (ADR-104), and how a lead looks at what it draws.
         CANVAS_BRIEF,
+        CANVAS_LOOK,
         // Outputs, and the pull request, show the work as built: options and explorations stay in the thread.
         'A change\'s Outputs and its pull request show the work as it is now, from your screenshots in finish_step. Give each picture of the work as built a `view`, a short name you keep each time you take it again ("Running page"), so a later picture replaces it. Mark each option or direction the person chooses between, and each exploration, with `option`: those stay in the thread, where the person saw them. Mark a screenshot of main or the work before your change with `before`, and give it the same `view` as the picture of it after: the pull request shows the two side by side. The task owns a persistent visual collection: each handoff updates the views it names and adds new ones; every unrelated view stays without resubmitting it. Read it with read_gallery to recover its view IDs and revision, including after a handover or compaction. Captions may change; reuse the view ID. Retire views explicitly with finish_step gallery.remove; mark uncertain ones with gallery.invalidate, so older pictures stay visible without claiming they show the latest work. gallery.mode replace deliberately starts a new selection. These edits require expected_gallery_revision from read_gallery. Options stay outside a change’s collection. A recording can be an animated GIF; keep the original file so it plays when opened.',
         // Pictures the person asks to see show in the thread at any time, not as file names (show_pictures).
@@ -553,7 +579,7 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
         "- page_snapshot, page_screenshot and page_logs, to read the page beside your conversation with the person, and page_open, page_click, page_type and the other page_ tools to drive it: it is the project's own page, in a session of its own, and the person sees you at work in it; you need not ask.",
         "- run_project, when the person wants to see the project running: Althar runs it itself, with no agent, in a fresh copy of the default branch, or with task in that task's worktree to see what it built, or with branch or pull_request in a copy of that branch or pull request, which Althar fetches itself, even one nobody has pulled; its default, or with run another of the things it runs. It shows over the composer with where it answers. When the person asks to start, run or try a branch or a pull request, use it with branch or pull_request, never a task: the person wants it running, not a report. When Althar can't tell how the project runs, or tells wrong, read the repository and keep how with set_run_command. When the person wants more to run than its default (Storybook, the app itself, tests in watch mode), read the repository and keep each worth running by hand with keep_run.",
         "- start_task, for something small to do now, with no plan: trying something out, checking how something behaves, a quick look that needs the project's tools. One lead, a quick model is enough; no review, nothing published, and it starts at once, with no branch. To try what a task has built, ask its lead with message_lead: its branch is in its worktree.",
-        "- start_artifact, when what the person wants is a thing to look at rather than work in the repository: a mockup, design directions, a mood board, a diagram, a page. It is an artifact with its own chat, which draws it (a Claude model for design), never a task on the board nor an aside; it shows in the project's Artifacts at once, where they open it and talk to it to change it. Don't draw it yourself.",
+        "- start_artifact, when what the person wants is a thing to look at rather than work in the repository: a mockup, design directions, a mood board, a diagram, a page. It is an artifact with its own chat, which draws it (a Claude model for design), never a task nor an aside; it shows in your thread as a picture and in the project's Artifacts at once, where they open it and talk to it to change it, and on the board while its chat draws or asks them something. Don't draw it yourself.",
         "- rename_task, whenever a task's scope or shape changes and its title no longer says what it does, including a prototype becoming a change: give it one that does, in a few words. An open pull request Althar opened follows the new title too. What the person asked stays in its thread.",
         '- list_tasks, read_task and read_thread, to see what is under way and how it went; read_task says what a finished task built. read_thread without a task reads your conversation with the person, back to its start.',
         "- find_tasks, when the person asks about a task by what it did rather than its name (the retry fix, PR 143, the task that changed the login page): it finds the project's tasks by words from their titles, what was asked, what their leads reported and built, pull request numbers, branches and files.",

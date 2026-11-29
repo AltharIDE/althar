@@ -49,4 +49,11 @@ export const CanvasesApi = RpcGroup.make(
   ),
   /** Stops saving a canvas to its repository: what was committed stays there, and new versions stay in Althar. */
   command('StopSavingCanvas', { canvasId: Schema.String }, Schema.Void),
+  /** The person opened a canvas at a version: it is seen, up to that version, and no longer new to them. */
+  command('SeeCanvas', { canvasId: Schema.String, version: Schema.Number }, Schema.Void),
+  /**
+   * The person deletes a canvas for good: its versions, comments and save settings go, and its own chat is abandoned.
+   * What was committed to a repository stays there. Agents only ever archive (canvas_archive).
+   */
+  command('DeleteCanvas', { canvasId: Schema.String }, Schema.Void),
 ).middleware(ClientAuthority)

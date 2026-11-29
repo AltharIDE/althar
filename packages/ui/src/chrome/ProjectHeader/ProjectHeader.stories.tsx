@@ -80,12 +80,12 @@ export const Busy: Story = {
       within(views)
         .getAllByRole('radio')
         .map((view) => view.textContent),
-    ).toEqual(['Home', 'Automations', 'Artifacts', 'Settings'])
-    await expect(within(views).getByRole('radio', { name: 'Home' })).toBeChecked()
+    ).toEqual(['Tasks', 'Artifacts', 'Automations', 'Settings'])
+    await expect(within(views).getByRole('radio', { name: 'Tasks' })).toBeChecked()
   },
 }
 
-/** ⋯ lays out the home first: each pane a check with its key, then which side the conversation is on. */
+/** ⋯ lays out Tasks first: each pane a check with its key, then which side the conversation is on. */
 export const Layout: Story = {
   play: async ({ args, canvasElement }) => {
     await userEvent.click(within(canvasElement).getByRole('button', { name: 'More' }))
@@ -152,12 +152,12 @@ export const Views: Story = {
   },
 }
 
-/** The board alone is the home still: Home stays on; the board, the only pane, can't be hidden, and sides wait for both. */
+/** The board alone is Tasks still: Tasks stays on; the board, the only pane, can't be hidden, and sides wait for both. */
 export const BoardAlone: Story = {
   args: { room: Room.Board, panes: { shown: { talk: false, board: true }, onToggle: fn(), swapped: false, onSwap: fn() } },
   play: async ({ args, canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByRole('radio', { name: 'Home' })).toBeChecked()
+    await expect(c.getByRole('radio', { name: 'Tasks' })).toBeChecked()
     await userEvent.click(c.getByRole('button', { name: 'More' }))
     const menu = await screen.findByRole('menu', { name: 'More' })
     await expect(within(menu).getByRole('menuitemcheckbox', { name: 'Board' })).toHaveAttribute('aria-disabled', 'true')

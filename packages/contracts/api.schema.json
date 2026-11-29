@@ -2079,9 +2079,111 @@
         },
         "title": {
           "type": "string"
+        },
+        "working": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["taskId", "threadId", "projectId", "title", "startedAt"],
+      "type": "object"
+    },
+    "ArtifactItem": {
+      "additionalProperties": true,
+      "properties": {
+        "agentId": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "content": {
+          "additionalProperties": true,
+          "properties": {
+            "projectId": {
+              "type": "string"
+            },
+            "taskId": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "version": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["taskId", "threadId", "projectId", "title", "version"],
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": ["artifact"],
+          "type": "string"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sequence": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": ["Infinity", "-Infinity", "NaN"],
+              "type": "string"
+            }
+          ]
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
     },
     "ArtifactsHome": {
@@ -3496,6 +3598,30 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "canvasId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["canvasId"],
+              "type": "object"
             },
             {
               "type": "null"
@@ -5150,6 +5276,23 @@
           "anyOf": [
             {
               "$ref": "#/$defs/CanvasSaved"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seen": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "enum": ["Infinity", "-Infinity", "NaN"],
+              "type": "string"
             },
             {
               "type": "null"
@@ -7044,6 +7187,9 @@
                 "$ref": "#/$defs/CanvasItem"
               },
               {
+                "$ref": "#/$defs/ArtifactItem"
+              },
+              {
                 "additionalProperties": true,
                 "properties": {
                   "kind": {
@@ -7074,7 +7220,8 @@
                             "automation",
                             "pictures",
                             "task_ask",
-                            "canvas"
+                            "canvas",
+                            "artifact"
                           ]
                         }
                       }
@@ -10336,6 +10483,30 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "artifact": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "canvasId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["canvasId"],
+              "type": "object"
             },
             {
               "type": "null"
@@ -20291,6 +20462,30 @@
             }
           ]
         },
+        "artifact": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "canvasId": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": ["canvasId"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "automation": {
           "anyOf": [
             {
@@ -22201,6 +22396,9 @@
                 "$ref": "#/$defs/CanvasItem"
               },
               {
+                "$ref": "#/$defs/ArtifactItem"
+              },
+              {
                 "additionalProperties": true,
                 "properties": {
                   "kind": {
@@ -22231,7 +22429,8 @@
                             "automation",
                             "pictures",
                             "task_ask",
-                            "canvas"
+                            "canvas",
+                            "artifact"
                           ]
                         }
                       }
@@ -22342,6 +22541,9 @@
                 "$ref": "#/$defs/CanvasItem"
               },
               {
+                "$ref": "#/$defs/ArtifactItem"
+              },
+              {
                 "additionalProperties": true,
                 "properties": {
                   "kind": {
@@ -22372,7 +22574,8 @@
                             "automation",
                             "pictures",
                             "task_ask",
-                            "canvas"
+                            "canvas",
+                            "artifact"
                           ]
                         }
                       }
@@ -26770,6 +26973,30 @@
         "type": "null"
       }
     },
+    "DeleteCanvas": {
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "canvasId": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId", "canvasId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
     "DiscardIssueChanges": {
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
@@ -28475,6 +28702,9 @@
             "$ref": "#/$defs/CanvasItem"
           },
           {
+            "$ref": "#/$defs/ArtifactItem"
+          },
+          {
             "additionalProperties": true,
             "properties": {
               "kind": {
@@ -28505,7 +28735,8 @@
                         "automation",
                         "pictures",
                         "task_ask",
-                        "canvas"
+                        "canvas",
+                        "artifact"
                       ]
                     }
                   }
@@ -28619,6 +28850,9 @@
               "$ref": "#/$defs/CanvasItem"
             },
             {
+              "$ref": "#/$defs/ArtifactItem"
+            },
+            {
               "additionalProperties": true,
               "properties": {
                 "kind": {
@@ -28649,7 +28883,8 @@
                           "automation",
                           "pictures",
                           "task_ask",
-                          "canvas"
+                          "canvas",
+                          "artifact"
                         ]
                       }
                     }
@@ -32356,6 +32591,41 @@
       "socket": true,
       "success": {
         "$ref": "#/$defs/FoundTasks"
+      }
+    },
+    "SeeCanvas": {
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "canvasId": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "enum": ["Infinity", "-Infinity", "NaN"],
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": ["commandId", "canvasId", "version"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
       }
     },
     "SeeTask": {

@@ -355,6 +355,7 @@ export const layers = {
         'workerLookup.ts',
         'workerWait.ts',
         'screenshots.ts',
+        'canvasLook.ts',
         'Failures.ts',
         'words.ts',
         'pushFailure.ts',
