@@ -8,7 +8,7 @@ import { SqlClient } from 'effect/sql'
 import { Changes } from '../src/Changes'
 import { Connections } from '../src/Connections'
 import { Instance } from '../src/Instance'
-import { CALLED_OFF } from '../src/Errands'
+import { CALLED_OFF, pressSubject } from '../src/Errands'
 import { MergeLine, sentBack } from '../src/MergeLine'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
@@ -31,6 +31,7 @@ const host = (
     readonly autoMerge?: boolean
     readonly product?: 'github' | 'bitbucket_dc'
     readonly waitsFor?: (method: string) => Effect.Effect<void>
+    readonly conflictsOf?: (number: number) => boolean
   } = {},
 ) => {
   const checks = new Map<string, CheckState>()
@@ -527,6 +528,265 @@ describe('Merge when checks pass', () => {
       const now = yield* until(shown(task), (one) => one?.press === 'cmd_B' && one.head !== undefined)
       assert.strictEqual(now?.state, 'waiting')
       assert.strictEqual((yield* errandOf(task))?.state, 'open')
+    }).pipe(Effect.provide(layer(service)))
+  })
+})
+
+describe('Merge when checks pass, where the host has moved on behind the press', () => {
+  it.live('comes back saying why where the host has it closed, or pushed to, by the time its merge is kept', () => {
+    const { service, checks, number } = host()
+    const second = service.addPullRequest({ path: ['meridian', 'api'], title: 'Retry refunds again', author: 'you' }).number
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      service.close(number)
+      yield* press(task, `head-${number}`)
+      assert.deepStrictEqual(yield* shown(task), { state: 'sent_back', reason: `Not merged: PR #${number} was closed.`, press: 'cmd_1' })
+      const other = yield* taskOf(working, second)
+      service.pushByHand(second)
+      yield* press(other, `head-${second}`, 'cmd_2')
+      assert.deepStrictEqual(yield* shown(other), { state: 'sent_back', reason: sentBack.pushed, press: 'cmd_2' })
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('keeps nothing for one the host merged by hand meanwhile', () => {
+    const { service, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      service.mergeByHand(number)
+      yield* Effect.flatMap(MergeLine, (line) =>
+        line.press({ projectId: task.projectId, taskId: task.taskId, url: task.url, head: `head-${number}`, pressId: 'cmd_1' }),
+      )
+      yield* until(
+        Effect.sync(() => service.calls.filter((one) => one === 'change').length),
+        (n) => n > 0,
+      )
+      yield* Effect.sleep(Duration.millis(200))
+      assert.isUndefined(yield* errandOf(task))
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('refuses at once one Althar has as closed or a draft, saying which', () => {
+    const { service, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* taskOf(working, number)
+      const pressed = Effect.flip(
+        Effect.flatMap(MergeLine, (line) =>
+          line.press({ projectId: task.projectId, taskId: task.taskId, url: task.url, head: `head-${number}`, pressId: 'cmd_1' }),
+        ),
+      )
+      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.draft', json('true')) WHERE id = ${task.linkId}`
+      assert.strictEqual((yield* pressed).message, 'It’s a draft: mark it ready first.')
+      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.state', 'closed') WHERE id = ${task.linkId}`
+      assert.strictEqual((yield* pressed).message, 'It isn’t open.')
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('says nothing more once its errand is done, or once a press never kept goes stale', () => {
+    const { service, checks, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      yield* sql`UPDATE errands SET state = 'done' WHERE message_id = 'press:cmd_1'`
+      assert.isUndefined(yield* shown(task))
+      // A press noted long ago, its errand never kept (a restart cut it short): no longer said to wait.
+      yield* sql`UPDATE errands SET message_id = 'msg_elsewhere' WHERE message_id = 'press:cmd_1'`
+      yield* sql`UPDATE observations SET observed_at = '2020-01-01T00:00:00.000Z' WHERE kind = 'press'`
+      assert.isUndefined(yield* shown(task))
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('Don’t merge on one never pressed takes nothing out, and says nothing', () => {
+    const { service, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      yield* leave(task)
+      yield* until(
+        Effect.sync(() => service.calls.filter((one) => one === 'change').length),
+        (n) => n > 0,
+      )
+      yield* Effect.sleep(Duration.millis(200))
+      assert.notInclude(service.calls, 'leaveQueue')
+      assert.isUndefined(yield* shown(task))
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('a cancelled check sends it back saying so', () => {
+    const { service, checks, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      checks.set(`head-${number}`, 'cancelled')
+      yield* sweep(task)
+      assert.strictEqual((yield* until(shown(task), (now) => now?.state === 'sent_back'))?.reason, sentBack.cancelled)
+    }).pipe(Effect.provide(layer(service)))
+  })
+})
+
+/** A note of a press, as the window's press or Don't merge leaves it: written as the line writes its own. */
+const noteAs = (task: Task, payload: Readonly<Record<string, unknown>>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`INSERT INTO observations ${sql.insert({
+      id: yield* newId(Ids.observation),
+      projectId: task.projectId,
+      subjectType: 'merge_line',
+      subjectId: pressSubject(task.url),
+      kind: 'press',
+      payload: JSON.stringify({ ...payload, id: `test:${String(payload.press)}:${String(payload.state)}` }),
+      source: 'althar',
+      observedAt: yield* timestamp,
+    })}`
+  })
+
+describe('Merge when checks pass, as the person’s last word on it changes', () => {
+  it.live('a newer press on its way is never overwritten when the older one’s merge is sent back', () => {
+    const { service, checks, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      yield* noteAs(task, { press: 'cmd_9', state: 'asked' })
+      checks.set(`head-${number}`, 'failed')
+      yield* sweep(task)
+      yield* until(errandOf(task), (errand) => errand?.state === 'cancelled')
+      assert.deepStrictEqual(yield* shown(task), { state: 'waiting', press: 'cmd_9' })
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('a sweep calls off a press’s errand the person took back, and nothing merges', () => {
+    const { service, checks, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      // Don't merge noted, its errand not yet called off: as one that came between a read and a write.
+      yield* noteAs(task, { press: 'leave_9', state: 'left' })
+      checks.set(`head-${number}`, 'passed')
+      for (let i = 0; i < 2; i += 1) yield* sweep(task)
+      assert.deepStrictEqual(service.merged, [])
+      assert.notStrictEqual((yield* errandOf(task))?.state, 'open')
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('Don’t merge on one of two takes only that one out', () => {
+    const { service, checks, number } = host()
+    const second = service.addPullRequest({ path: ['meridian', 'api'], title: 'Retry refunds again', author: 'you' }).number
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      const other = yield* taskOf(working, second)
+      checks.set(`head-${number}`, 'running')
+      checks.set(`head-${second}`, 'running')
+      yield* press(task, `head-${number}`)
+      yield* press(other, `head-${second}`, 'cmd_2')
+      yield* leave(task)
+      yield* until(
+        Effect.sync(() => service.calls.filter((one) => one === 'change').length),
+        (n) => n > 2,
+      )
+      yield* sweep(other)
+      assert.strictEqual((yield* errandOf(other))?.state, 'open')
+      assert.deepStrictEqual(yield* shown(other), { state: 'waiting', head: `head-${second}`, press: 'cmd_2' })
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('a sent-back note without a reason says nothing, and the queue sending it back says so', () => {
+    const { service, checks, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      yield* noteAs(task, { press: 'cmd_0', state: 'sent_back' })
+      assert.isUndefined(yield* shown(task))
+      service.mergeQueue()
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      checks.set(`head-${number}`, 'passed')
+      yield* sweep(task)
+      service.dequeue(number, 'checks')
+      for (let i = 0; i < 2; i += 1) yield* sweep(task)
+      assert.strictEqual((yield* until(shown(task), (now) => now?.state === 'sent_back'))?.reason, sentBack.queue)
+    }).pipe(Effect.provide(layer(service)))
+  })
+  it.live('a merge waiting without a press noted is said as it stands, and its send-back said to the press that kept it', () => {
+    const { service, checks, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      // Its notes gone, as for a press kept before they were: what it waits on still names its press, and its head.
+      yield* sql`DELETE FROM observations WHERE kind = 'press'`
+      assert.deepStrictEqual(yield* shown(task), { state: 'waiting', head: `head-${number}`, press: 'cmd_1' })
+      yield* sql`UPDATE errand_steps SET head = NULL WHERE errand_id IN (SELECT id FROM errands WHERE message_id = 'press:cmd_1')`
+      assert.deepStrictEqual(yield* shown(task), { state: 'waiting', press: 'cmd_1' })
+      yield* sql`UPDATE errand_steps SET head = ${`head-${number}`} WHERE errand_id IN (SELECT id FROM errands WHERE message_id = 'press:cmd_1')`
+      // Sent back, it is said to the press that kept it.
+      checks.set(`head-${number}`, 'failed')
+      yield* sweep(task)
+      assert.deepStrictEqual(yield* until(shown(task), (now) => now?.state === 'sent_back'), {
+        state: 'sent_back',
+        reason: sentBack.failed,
+        press: 'cmd_1',
+      })
+    }).pipe(Effect.provide(layer(service)))
+  })
+
+  it.live('an agent’s merge waiting on it is said to wait, with no press of the person’s named', () => {
+    const { service, checks, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      yield* sql`DELETE FROM observations WHERE kind = 'press'`
+      yield* sql`UPDATE errands SET message_id = 'msg_01a2000000000000000000000000000a' WHERE message_id = 'press:cmd_1'`
+      assert.deepStrictEqual(yield* shown(task), { state: 'waiting', head: `head-${number}` })
+    }).pipe(Effect.provide(layer(service)))
+  })
+  it.live('one that comes to conflict with its branch is sent back, saying so', () => {
+    let clashing = false
+    const { service, checks, number } = host({ conflictsOf: () => clashing })
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      clashing = true
+      checks.set(`head-${number}`, 'passed')
+      yield* sweep(task)
+      assert.strictEqual((yield* until(shown(task), (now) => now?.state === 'sent_back'))?.reason, sentBack.conflict('main'))
+      assert.deepStrictEqual(service.merged, [])
+    }).pipe(Effect.provide(layer(service)))
+  })
+  it.live('red in the merge queue, where the queue won’t let go of it, says it may still merge there', () => {
+    const { service, checks, number } = host()
+    const { working } = hosted(['meridian', 'api'])
+    return Effect.gen(function* () {
+      service.mergeQueue()
+      const task = yield* taskOf(working, number)
+      checks.set(`head-${number}`, 'running')
+      yield* press(task, `head-${number}`)
+      checks.set(`head-${number}`, 'passed')
+      yield* sweep(task)
+      checks.set(`head-${number}`, 'failed')
+      service.failNext('leaveQueue', 'rejected')
+      yield* sweep(task)
+      assert.match((yield* errandOf(task))?.reason ?? '', /GitHub still has it set to merge: take it out on GitHub\.$/)
     }).pipe(Effect.provide(layer(service)))
   })
 })

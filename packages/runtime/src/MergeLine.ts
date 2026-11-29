@@ -1046,7 +1046,7 @@ export class MergeLine extends Context.Service<
               JOIN repository_changes ac ON ac.workspace_id = a.id AND lower(ac.pull_request_url) = ${url.toLowerCase()}
               JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ${taskId}
               WHERE w.task_id = ${taskId} AND json_extract(l.snapshot, '$.state') = 'open'`
-            return (below[0]?.n ?? 0) > 0
+            return below.some((row) => row.n > 0)
           }),
         )
       const STACKED = 'It’s stacked on another open pull request: merge that one first, or press Merge once its checks pass.'
@@ -1056,7 +1056,7 @@ export class MergeLine extends Context.Service<
         projectId: string,
         url: string,
         said: {
-          readonly press: string | null
+          readonly press: string
           readonly state: 'asked' | 'sent_back' | 'left'
           readonly reason?: string
           /** The errand an asked press joined, kept before it by another press or an agent. */
@@ -1067,7 +1067,7 @@ export class MergeLine extends Context.Service<
           url.toLowerCase(),
           provide(
             Effect.gen(function* () {
-              yield* note(projectId, pressSubject(url), 'press', `${said.state}:${said.press ?? ''}:${yield* timestamp}`, said)
+              yield* note(projectId, pressSubject(url), 'press', `${said.state}:${said.press}:${yield* timestamp}`, said)
             }),
           ),
         )
@@ -1087,7 +1087,7 @@ export class MergeLine extends Context.Service<
           provide(
             Effect.gen(function* () {
               if (!still(yield* latest(pressSubject(url), 'press'))) return false
-              yield* note(projectId, pressSubject(url), 'press', `${said.state}:${said.press ?? ''}:${yield* timestamp}`, said)
+              yield* note(projectId, pressSubject(url), 'press', `${said.state}:${said.press}:${yield* timestamp}`, said)
               return true
             }),
           ),
