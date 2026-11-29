@@ -264,12 +264,64 @@ describe('the Artifacts view as cards', () => {
     expect(onOpen).toHaveBeenCalledWith(ROWS[1])
   })
 
+  it('says which are new to you, in the card and the table, and never who made it on a card', async () => {
+    const rows = [
+      row({ id: 'gift', title: 'Gift a class', version: 4, fresh: true }),
+      row({ id: 'flow', title: 'Booking flow', version: 1, fresh: true }),
+      row({ id: 'old', title: 'Receipt' }),
+    ]
+    render(<Artifacts canvases={rows} onOpen={() => {}} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    const cards = screen.getByRole('list', { name: 'The project’s artifacts' })
+    expect(within(cards).getByText('v4 new')).toBeInTheDocument()
+    expect(
+      within(cards)
+        .getAllByText('New')
+        .filter((one) => one.getAttribute('aria-hidden') !== 'true'),
+    ).toHaveLength(1)
+    // What was new and its versions share one place, one showing: the other is hidden from assistive technology.
+    expect(within(cards).getByText('4 versions')).toHaveAttribute('aria-hidden', 'true')
+    expect(within(cards).queryByText('Lead of Gift a class')).toBeNull()
+    await userEvent.click(screen.getByRole('radio', { name: 'List' }))
+    expect(screen.getByRole('button', { name: 'Gift a class, v4 new' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Receipt' })).toBeInTheDocument()
+  })
+
+  it('offers what else a card can be asked from ⋯, or pressing it with the other button', async () => {
+    const onOpen = vi.fn()
+    const onSaveTo = vi.fn()
+    const onDownload = vi.fn()
+    const onSeen = vi.fn()
+    const rows = [row({ id: 'gift', title: 'Gift a class', version: 2, fresh: true }), row({ id: 'old', title: 'Receipt' })]
+    render(<Artifacts canvases={rows} onOpen={onOpen} onSaveTo={onSaveTo} onDownload={onDownload} onSeen={onSeen} />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    const [gift, old] = within(screen.getByRole('list', { name: 'The project’s artifacts' })).getAllByRole('listitem')
+    await userEvent.click(within(gift!).getByRole('button', { name: 'More' }))
+    const menu = await screen.findByRole('menu', { name: 'More' })
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((one) => one.textContent),
+    ).toEqual(['Open', 'Save to repo…', 'Download…', 'Mark as seen'])
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Mark as seen' }))
+    expect(onSeen).toHaveBeenCalledWith(rows[0])
+    expect(onOpen).not.toHaveBeenCalled()
+
+    // Seen already, it has nothing to mark; the other button opens the same menu.
+    await userEvent.pointer({ keys: '[MouseRight]', target: within(old!).getByRole('button', { name: /^Receipt/ }) })
+    const again = await screen.findByRole('menu', { name: 'More' })
+    expect(within(again).queryByRole('menuitem', { name: 'Mark as seen' })).toBeNull()
+    await userEvent.click(within(again).getByRole('menuitem', { name: 'Save to repo…' }))
+    expect(onSaveTo).toHaveBeenCalledWith(rows[1])
+  })
+
   it('narrows by Filter, sorts, says when nothing matches, and shows as the table again', async () => {
     render(<Artifacts canvases={ROWS} onOpen={() => {}} />)
     await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
     const titles = () =>
       within(screen.getByRole('list', { name: 'The project’s artifacts' }))
         .getAllByRole('button')
+        .filter((one) => one.getAttribute('aria-haspopup') === null)
         .map((one) => one.textContent ?? '')
 
     await userEvent.click(screen.getByRole('button', { name: 'Updated' }))

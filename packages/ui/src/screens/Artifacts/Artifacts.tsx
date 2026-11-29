@@ -1,13 +1,16 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import type { IconName } from '../../foundations/Icon/icons'
 import { cx } from '../../lib/cx'
 import type { RootProps } from '../../lib/props'
 import { Button } from '../../primitives/Button/Button'
+import { IconButton } from '../../primitives/IconButton/IconButton'
+import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
-import { Menu, MenuCheckboxItem, MenuRadioGroup, MenuRadioItem } from '../../primitives/Menu/Menu'
+import { Menu, MenuCheckboxItem, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'
 import { Segmented } from '../../primitives/Segmented/Segmented'
+import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import { type CanvasKind, canvasKindWords } from '../../thread/Canvas/canvas'
 import s from './Artifacts.module.css'
 
@@ -18,7 +21,13 @@ import s from './Artifacts.module.css'
  * kind, where there is more than one, a search, and Filter (saved to a
  * repository, with open comments) narrow it; Sort orders the cards, and the
  * table's columns sort it, by when each was last updated unless the person
- * says. One pressed opens where its host opens it. Empty, a wall of faint
+ * says. One pressed opens where its host opens it; ⋯, on a card pointed at
+ * or pressed with the other button, offers what else it can be asked: open,
+ * save to a repository, download, mark as seen. Every card is the same size:
+ * its picture, its title and one row of facts, comments and git quiet at its
+ * end. One that finished something you haven't opened says so in violet,
+ * where its versions are ("v2 new"), until you open it; back here, the words
+ * morph back to its versions. Empty, a wall of faint
  * drawings of what agents draw stands where they will be and fades out, with
  * what will be here where it thins.
  */
@@ -51,6 +60,14 @@ export interface ArtifactsText {
   saveFailed: string
   /** An artifact its own chat is still drawing the first version of. */
   drawing: string
+  /** Its latest version is new to you: its number, or 1 for a first. */
+  fresh: (version: number) => string
+  /** ⋯ and what it offers. */
+  more: string
+  open: string
+  saveTo: string
+  download: string
+  markSeen: string
 }
 
 export const artifactsText: ArtifactsText = {
@@ -80,6 +97,12 @@ export const artifactsText: ArtifactsText = {
   savingTo: (path) => `Saving to ${path}`,
   saveFailed: 'Saving failed',
   drawing: 'Drawing the first version',
+  fresh: (version) => (version > 1 ? `v${version} new` : 'New'),
+  more: 'More',
+  open: 'Open',
+  saveTo: 'Save to repo…',
+  download: 'Download…',
+  markSeen: 'Mark as seen',
 }
 
 /** An artifact as its row shows it. Today every one is a canvas. */
@@ -103,6 +126,8 @@ export interface ArtifactRow {
   readonly saved?: { readonly repository: string; readonly path: string; readonly state: 'saving' | 'saved' | 'failed' } | null
   /** Its own chat is drawing its first version: it has no version, picture or kind of its own yet. */
   readonly drawing?: boolean
+  /** Its latest version came after you last opened it: new to you. */
+  readonly fresh?: boolean
 }
 
 /** What the table sorts by: a column. */
@@ -255,6 +280,11 @@ export type ArtifactsProps = RootProps<
   {
     canvases: ReadonlyArray<ArtifactRow>
     onOpen: (artifact: ArtifactRow) => void
+    /** ⋯'s other asks, each offered where the host takes it: open it to save to a repository, or to download. */
+    onSaveTo?: (artifact: ArtifactRow) => void
+    onDownload?: (artifact: ArtifactRow) => void
+    /** Marks one new to you seen, without opening it. */
+    onSeen?: (artifact: ArtifactRow) => void
     /** Cards or the table: as it starts, or held by the host where it says when it changes. */
     layout?: ArtifactsLayout
     onLayout?: (layout: ArtifactsLayout) => void
@@ -272,6 +302,9 @@ export type ArtifactsProps = RootProps<
 export function Artifacts({
   canvases,
   onOpen,
+  onSaveTo,
+  onDownload,
+  onSeen,
   layout: givenLayout,
   onLayout,
   filter: givenFilter,
@@ -307,6 +340,19 @@ export function Artifacts({
     onFilter?.(next)
   }
   const filters = Number(filter.saved) + Number(filter.commented)
+  // One new to you, opened: back here, its card shows what was new a beat longer, then morphs back to its versions.
+  const [settling, setSettling] = useState<ReadonlySet<string>>(new Set())
+  const openRow = (row: ArtifactRow) => {
+    if (row.fresh === true) setSettling((was) => new Set([...was, row.id]))
+    onOpen(row)
+  }
+  const settled = (id: string) => setSettling((was) => (was.has(id) ? new Set([...was].filter((one) => one !== id)) : was))
+  const asks: CardAsks = {
+    onOpen: openRow,
+    ...(onSaveTo === undefined ? {} : { onSaveTo }),
+    ...(onDownload === undefined ? {} : { onDownload }),
+    ...(onSeen === undefined ? {} : { onSeen }),
+  }
 
   if (open !== undefined && open !== null && open !== false)
     return (
@@ -435,8 +481,8 @@ export function Artifacts({
               ) : (
                 <ul className={s.cards} aria-label={t.table}>
                   {rows.map((row) => (
-                    <li key={row.id}>
-                      <Card row={row} t={t} onOpen={() => onOpen(row)} />
+                    <li key={row.id} className={s.cardPlace}>
+                      <Card row={row} t={t} asks={asks} settling={settling.has(row.id)} onSettled={() => settled(row.id)} />
                     </li>
                   ))}
                 </ul>
@@ -462,16 +508,18 @@ export function Artifacts({
                     </tr>
                   ) : (
                     rows.map((row) => (
-                      <tr key={row.id} className={s.row} onClick={() => onOpen(row)}>
+                      <tr key={row.id} className={s.row} onClick={() => openRow(row)}>
                         <td>
                           <span className={s.name}>
                             <span className={s.glyph} aria-hidden="true">
                               <Icon name={GLYPHS[row.kind]} size={14} />
+                              {row.fresh === true && <span className={s.glyphFresh} />}
                             </span>
                             <span className={s.words}>
                               {/* The row opens it; this is its way in from the keyboard, and its name to assistive technology. */}
-                              <button type="button" className={s.open} onClick={(e) => (e.stopPropagation(), onOpen(row))}>
+                              <button type="button" className={s.open} onClick={(e) => (e.stopPropagation(), openRow(row))}>
                                 {row.title}
+                                {row.fresh === true && <VisuallyHidden>, {t.fresh(row.version)}</VisuallyHidden>}
                               </button>
                               <span className={s.slug}>{row.name}</span>
                             </span>
@@ -503,61 +551,154 @@ export function Artifacts({
   )
 }
 
-/** An artifact as a card: a picture of it (or a drawing of its kind), then its facts, the most wanted first. */
-function Card({ row, t, onOpen }: { row: ArtifactRow; t: ArtifactsText; onOpen: () => void }) {
+/** What a card's ⋯ offers, each where the host takes it. */
+interface CardAsks {
+  readonly onOpen: (row: ArtifactRow) => void
+  readonly onSaveTo?: (row: ArtifactRow) => void
+  readonly onDownload?: (row: ArtifactRow) => void
+  readonly onSeen?: (row: ArtifactRow) => void
+}
+
+/**
+ * An artifact as a card, every one the same size: a picture of it (or a
+ * drawing of its kind), its title, and one row of facts: its kind and its
+ * versions, or what is new to you, in violet; then, quiet at the row's end,
+ * its open comments, a commit glyph where it is in git (where, in its
+ * tooltip), and when. ⋯ shows over its picture while it is pointed at or
+ * focused, and pressing it with the other button opens it too.
+ */
+function Card({
+  row,
+  t,
+  asks,
+  settling,
+  onSettled,
+}: {
+  row: ArtifactRow
+  t: ArtifactsText
+  asks: CardAsks
+  /** Opened while new: shows what was new a beat longer, then morphs back to its versions. */
+  settling: boolean
+  onSettled: () => void
+}) {
   const Drawing = DRAWING_OF[row.kind]
   const saved = row.saved ?? null
+  const fresh = row.fresh === true
+  const [marked, setMarked] = useState(fresh || settling)
+  useEffect(() => {
+    if (fresh) return setMarked(true)
+    if (!marked) return
+    const going = window.setTimeout(() => setMarked(false), 450)
+    return () => window.clearTimeout(going)
+  }, [fresh, marked])
+  const [menu, setMenu] = useState(false)
+  const where = saved === null ? '' : `${saved.repository}/${saved.path}`
+  const gitSays =
+    saved === null ? '' : saved.state === 'failed' ? t.saveFailed : saved.state === 'saving' ? t.savingTo(where) : t.inGit(where)
   return (
-    <button type="button" className={s.card} onClick={onOpen}>
-      <span className={cx(s.cardPicture, row.drawing === true && s.cardDrawn)} aria-hidden="true">
-        {row.picture !== undefined && row.picture !== null ? (
-          <img src={row.picture} alt="" draggable={false} />
-        ) : (
-          <span className={s.cardDrawing}>
-            <Drawing />
-          </span>
-        )}
-      </span>
-      <span className={s.cardWords}>
-        <span className={s.cardTitle}>{row.title}</span>
-        <span className={s.cardFacts}>
-          {row.drawing === true ? (
-            <span className={s.cardKind}>{t.drawing}</span>
+    <>
+      <button
+        type="button"
+        className={s.card}
+        onClick={() => asks.onOpen(row)}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          setMenu(true)
+        }}
+      >
+        <span className={cx(s.cardPicture, row.drawing === true && s.cardDrawn)} aria-hidden="true">
+          {row.picture !== undefined && row.picture !== null ? (
+            <img src={row.picture} alt="" draggable={false} />
           ) : (
-            <>
-              <span className={s.cardKind}>
-                <Icon name={GLYPHS[row.kind]} size={12} />
-                {t.kinds[row.kind]}
-              </span>
-              <span>{t.versions(row.version)}</span>
-            </>
+            <span className={s.cardDrawing}>
+              <Drawing />
+            </span>
           )}
-          <span className={s.cardWhen}>{row.when}</span>
         </span>
-        {(row.by !== '' || row.openComments > 0) && (
+        <span className={s.cardWords}>
+          <span className={s.cardTitle}>{row.title}</span>
           <span className={s.cardFacts}>
-            <span className={s.cardBy}>{row.by}</span>
-            {row.openComments > 0 && (
-              <span className={s.cardComments} aria-label={t.openComments(row.openComments)}>
-                <Icon name="comment" size={12} />
-                {row.openComments}
+            {row.drawing === true ? (
+              <span className={s.cardLive}>
+                <LiveDot />
+                {t.drawing}
               </span>
+            ) : (
+              <>
+                <span className={s.cardKind}>
+                  <Icon name={GLYPHS[row.kind]} size={12} />
+                  {t.kinds[row.kind]}
+                </span>
+                {/* Its versions, or which is new to you: the two in one place, one showing. */}
+                <span className={cx(s.cardVersions, marked && s.cardMarked)}>
+                  <span
+                    className={s.cardFresh}
+                    aria-hidden={!marked}
+                    onTransitionEnd={(event) => {
+                      if (!marked && settling && event.propertyName === 'opacity' && event.target === event.currentTarget) onSettled()
+                    }}
+                  >
+                    <span className={s.cardFreshDot} aria-hidden="true" />
+                    {t.fresh(row.version)}
+                  </span>
+                  <span className={s.cardUsual} aria-hidden={marked}>
+                    {t.versions(row.version)}
+                  </span>
+                </span>
+              </>
             )}
-          </span>
-        )}
-        {saved !== null && (
-          <span className={cx(s.cardSaved, saved.state === 'failed' && s.cardFailed)}>
-            <Icon name="commit" size={12} />
-            <span className={s.cardPath}>
-              {saved.state === 'failed'
-                ? t.saveFailed
-                : saved.state === 'saving'
-                  ? t.savingTo(`${saved.repository}/${saved.path}`)
-                  : t.inGit(`${saved.repository}/${saved.path}`)}
+            <span className={s.cardEnd}>
+              {row.openComments > 0 && (
+                <span className={s.cardComments} aria-label={t.openComments(row.openComments)}>
+                  <Icon name="comment" size={12} />
+                  {row.openComments}
+                </span>
+              )}
+              {saved !== null && (
+                <span
+                  className={cx(s.cardGit, saved.state === 'saving' && s.cardGitSaving, saved.state === 'failed' && s.cardFailed)}
+                  title={gitSays}
+                >
+                  <Icon name="commit" size={12} />
+                  <VisuallyHidden>{gitSays}</VisuallyHidden>
+                </span>
+              )}
+              <span className={s.cardWhen}>{row.when}</span>
             </span>
           </span>
-        )}
+        </span>
+      </button>
+      <span className={cx(s.cardMore, menu && s.cardMoreOpen)}>
+        <Menu
+          label={t.more}
+          align="end"
+          open={menu}
+          onOpenChange={setMenu}
+          trigger={<IconButton icon="more" label={t.more} size="small" />}
+        >
+          <MenuItem icon="expand" onSelect={() => asks.onOpen(row)}>
+            {t.open}
+          </MenuItem>
+          {asks.onSaveTo !== undefined && row.drawing !== true && (
+            <MenuItem icon="branch" onSelect={() => asks.onSaveTo?.(row)}>
+              {t.saveTo}
+            </MenuItem>
+          )}
+          {asks.onDownload !== undefined && row.drawing !== true && (
+            <MenuItem icon="download" onSelect={() => asks.onDownload?.(row)}>
+              {t.download}
+            </MenuItem>
+          )}
+          {asks.onSeen !== undefined && fresh && (
+            <>
+              <MenuSeparator />
+              <MenuItem icon="check" onSelect={() => asks.onSeen?.(row)}>
+                {t.markSeen}
+              </MenuItem>
+            </>
+          )}
+        </Menu>
       </span>
-    </button>
+    </>
   )
 }

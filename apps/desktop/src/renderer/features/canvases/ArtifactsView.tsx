@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { type ReactNode, useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 
 import type { AgentStatus, ArtifactDrawing, CanvasSummary, PlanStep } from '@althar/contracts'
 import { type ArtifactRow, Artifacts, type ArtifactsFilter, type ArtifactsLayout } from '@althar/ui'
@@ -11,6 +11,7 @@ import { useServices } from '../../data/services'
 import { ago } from '../../shared/time'
 import { ArtifactRoom, byOf, type OpenArtifact } from './ArtifactRoom'
 import { onAsked, takeAsked } from './opening'
+import { isNew, useSeeCanvas } from './seen'
 
 /*
  * A project's Artifacts view (ADR-104): what its agents made to keep, every
@@ -20,6 +21,10 @@ import { onAsked, takeAsked } from './opening'
  * drawing their first version. One opened takes the view as the artifact
  * itself, with its own chat beside it ("Talking to an artifact"), never the
  * task or the conversation that drew it; Escape or its way back comes here.
+ * One new to you says so on its card until you open it; its ⋯ opens it, opens
+ * it to be saved or downloaded, or marks it seen. The project's header stays
+ * where it is over every artifact (ProjectView), and one opened takes its
+ * place: onOpened says when.
  */
 
 /** A canvas as its row shows it: who made its latest version, and when, apart, so they line up down the list. */
@@ -33,6 +38,7 @@ export const rowOf = (canvas: CanvasSummary, now = new Date()): ArtifactRow => (
   when: ago(canvas.latest.at, now),
   at: canvas.latest.at,
   openComments: canvas.openComments,
+  fresh: isNew(canvas),
   // A picture is its own picture; the rest show a drawing of their kind until a picture of them as drawn is kept.
   picture: canvas.latest.kind === 'picture' ? pictureUrl(canvas.latest.entrySha256, true) : null,
   saved:
@@ -66,14 +72,14 @@ export const drawingRowOf = (one: ArtifactDrawing, now = new Date()): ArtifactRo
 
 export function ArtifactsView({
   projectId,
-  header = null,
+  onOpened,
   threadId,
   lead,
   agents = [],
 }: {
   projectId: string
-  /** The project's top row, shown over every artifact; one opened has its own row in its place. */
-  header?: ReactNode
+  /** Whether an artifact is open, taking the view: its own row is in the place of the project's. */
+  onOpened?: (opened: boolean) => void
   /** The coordinator's thread: what an artifact no one has talked to yet is shown by. */
   threadId: string | null
   /** Who answers in an artifact's chat started here: the coordinator's composer's pick. */
@@ -98,6 +104,12 @@ export function ArtifactsView({
       }),
     [projectId],
   )
+  // Before it is drawn, so the project's row and the artifact's never show together.
+  const opened = open !== null
+  useLayoutEffect(() => onOpened?.(opened), [opened, onOpened])
+  useLayoutEffect(() => () => onOpened?.(false), [onOpened])
+  const see = useSeeCanvas()
+  const summaryOf = (id: string) => (list.data ?? []).find((one) => one.id === id)
   const [shown, setShown] = useState(kept)
   // A page's and a canvas of boards' cards show the picture kept of them as they were last drawn, where one was.
   const drawn = (list.data ?? []).filter((one) => one.latest.kind === 'html' || one.latest.kind === 'boards')
@@ -124,7 +136,6 @@ export function ArtifactsView({
   }, [open])
   return (
     <>
-      {open === null && header}
       <Artifacts
         canvases={[
           ...(drawing.data ?? []).map((one) => drawingRowOf(one)),
@@ -139,6 +150,12 @@ export function ArtifactsView({
         filter={shown.filter}
         onFilter={(filter) => setShown((kept = { ...kept, filter }))}
         onOpen={(row) => setOpen({ id: row.id, version: null })}
+        onSaveTo={(row) => setOpen({ id: row.id, version: null, then: 'save' })}
+        onDownload={(row) => setOpen({ id: row.id, version: null, then: 'download' })}
+        onSeen={(row) => {
+          const summary = summaryOf(row.id)
+          if (summary !== undefined) see(summary, summary.latest.number)
+        }}
         {...(list.isError ? { error: messageOf(list.error) } : {})}
         open={
           open !== null && (

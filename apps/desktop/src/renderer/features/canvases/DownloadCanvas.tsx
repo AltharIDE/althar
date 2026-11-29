@@ -53,9 +53,11 @@ export interface DownloadCanvasProps {
   manifest: string
   /** Where the canvas is drawn in the panel: a diagram's SVG is the one drawn there. */
   body: HTMLElement | null
+  /** Its formats open as it shows: the artifact was opened to be downloaded. */
+  startOpen?: boolean
 }
 
-export function DownloadCanvas({ projectId, canvasId, name, kind, version, manifest, body }: DownloadCanvasProps) {
+export function DownloadCanvas({ projectId, canvasId, name, kind, version, manifest, body, startOpen = false }: DownloadCanvasProps) {
   const { host } = useServices()
   const download = host.canvases?.download
   const [busy, setBusy] = useState(false)
@@ -99,7 +101,13 @@ export function DownloadCanvas({ projectId, canvasId, name, kind, version, manif
       </Popover>
     )
   return (
-    <Menu label={text.label} trigger={<IconButton icon="download" label={text.label} size="small" />} align="end" width={220}>
+    <Menu
+      label={text.label}
+      trigger={<IconButton icon="download" label={text.label} size="small" />}
+      align="end"
+      width={220}
+      defaultOpen={startOpen}
+    >
       {formats.map((format) => {
         const [words, hint] = formatWords(kind, format)
         return (

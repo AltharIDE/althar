@@ -309,6 +309,8 @@ export interface Client {
   }) => Promise<void>
   /** Stops saving a canvas to its repository; what was committed stays there. */
   readonly stopSavingCanvas: (canvasId: string) => Promise<void>
+  /** The person opened a canvas at a version: no longer new to them, up to it. */
+  readonly seeCanvas: (canvasId: string, version: number) => Promise<void>
   /** One file a task changed, as a diff from its base to its worktree; with `untouched`, one it left as it was, every line unchanged. */
   readonly getFileDiff: (taskId: string, path: string, untouched?: boolean) => Promise<FileDiff>
   /** What the reviews of a task's run found, each where it is in the change now: the run of the review reported in `review`, else the latest. */
@@ -1230,6 +1232,7 @@ export const connect = async (
         }),
       ),
     stopSavingCanvas: (canvasId) => command((commandId) => api.StopSavingCanvas({ commandId, canvasId })),
+    seeCanvas: (canvasId, version) => command((commandId) => api.SeeCanvas({ commandId, canvasId, version })),
     getFileDiff: (taskId, path, untouched) => settle(api.GetFileDiff({ taskId, path, ...(untouched === true ? { untouched } : {}) })),
     getTaskFindings: (taskId, review) => settle(api.GetTaskFindings({ taskId, ...(review === undefined ? {} : { review }) })),
     getLineComments: (taskId) => settle(api.GetLineComments({ taskId })),

@@ -16,6 +16,7 @@ import { useCovered } from '../browser/cover'
 import { boardsOfText, pinsOf, useGround } from './boards'
 import { DownloadCanvas } from './DownloadCanvas'
 import { askToOpen } from './opening'
+import { useSeeCanvas } from './seen'
 import { SaveCanvas } from './SaveCanvas'
 
 /*
@@ -41,6 +42,8 @@ export interface OpenCanvas {
   readonly canvasId: string
   readonly version: number | null
   readonly follow: boolean
+  /** Opened to be saved to a repository or downloaded: what does it is open as it shows. */
+  readonly then?: 'save' | 'download'
 }
 
 export interface CanvasHostProps {
@@ -151,6 +154,11 @@ export function CanvasHost({ threadId, open, draft, onVersion, onClose, onBack, 
   }, [step])
 
   const summary = detail.data?.summary
+  // Shown, a version is seen: the artifact is no longer new to the person, up to it.
+  const see = useSeeCanvas()
+  useEffect(() => {
+    if (summary !== undefined && version !== null) see(summary, version.number)
+  }, [summary, version, see])
   const sent = useMemo(() => (detail.data === undefined ? [] : commentsShown(detail.data)), [detail.data])
   const boards = useMemo(() => (kind === 'boards' && text.data !== undefined ? boardsOfText(text.data.text) : null), [kind, text.data])
   const drafts = useComments(draft ?? '')
@@ -302,8 +310,9 @@ export function CanvasHost({ threadId, open, draft, onVersion, onClose, onBack, 
         : {
             extra: (
               <>
-                <SaveCanvas summary={summary} version={latest} />
+                <SaveCanvas summary={summary} version={latest} startOpen={open.then === 'save'} />
                 <DownloadCanvas
+                  startOpen={open.then === 'download'}
                   projectId={summary.projectId}
                   canvasId={summary.id}
                   name={summary.name}

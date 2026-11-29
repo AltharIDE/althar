@@ -268,3 +268,25 @@ export const CardsDrawing: Story = {
     await expect(within(card).getByText('Drawing the first version')).toBeVisible()
   },
 }
+
+/** As cards, two new to you: what is new says so in violet, where the versions are, until each is opened. */
+export const CardsNew: Story = {
+  args: {
+    ...Cards.args,
+    canvases: (Cards.args?.canvases ?? []).map((one, i) => (i < 2 ? { ...one, fresh: true } : one)),
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('v4 new')).toBeVisible()
+  },
+}
+
+/** ⋯ on a card: open it, save it to a repository, download it, or mark one new to you as seen. */
+export const CardMenu: Story = {
+  args: { ...CardsNew.args, onSaveTo: fn(), onDownload: fn(), onSeen: fn() },
+  play: async ({ canvasElement }) => {
+    const [first] = within(canvasElement).getAllByRole('listitem')
+    if (first === undefined) throw new Error('No card')
+    await userEvent.click(within(first).getByRole('button', { name: 'More' }))
+  },
+}

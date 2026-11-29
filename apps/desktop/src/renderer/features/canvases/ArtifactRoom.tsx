@@ -62,6 +62,8 @@ const starting = new Map<string, Promise<ArtifactChat | null>>()
 export interface OpenArtifact {
   readonly id: string
   readonly version: number | null
+  /** Opened to be saved to a repository or downloaded, from its card's ⋯. */
+  readonly then?: 'save' | 'download'
 }
 
 /** Who made a canvas's latest version, as its room and its card say it; '' for its own chat, which goes without saying. */
@@ -251,7 +253,12 @@ export function ArtifactRoom({
             <CanvasHost
               key={summary.id}
               threadId={shownBy}
-              open={{ canvasId: summary.id, version: open.version, follow: open.version === null }}
+              open={{
+                canvasId: summary.id,
+                version: open.version,
+                follow: open.version === null,
+                ...(open.then === undefined ? {} : { then: open.then }),
+              }}
               draft={draft}
               onVersion={(version) => onOpen({ id: summary.id, version })}
               onClose={onBack}

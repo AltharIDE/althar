@@ -387,6 +387,7 @@ describe('a canvas as the Artifacts view lists it', () => {
       when: '2h ago',
       at: NOW,
       openComments: 2,
+      fresh: false,
       picture: null,
       saved: null,
     })
@@ -396,6 +397,16 @@ describe('a canvas as the Artifacts view lists it', () => {
       'Lead of a task',
     )
     expect(rowOf(summary(OTHER, 'plan', version(1, { by: { role: 'chat', taskId: 'task_3', taskTitle: null } })), now).by).toBe('')
+  })
+
+  it('is new to you while its latest version is past the one you last opened, never where the runtime doesn’t say', () => {
+    const at3 = summary(CANVAS, 'sign-in-flow', version(3))
+    expect([
+      rowOf({ ...at3, seen: 2 }).fresh,
+      rowOf({ ...at3, seen: null }).fresh,
+      rowOf({ ...at3, seen: 3 }).fresh,
+      rowOf(at3).fresh,
+    ]).toEqual([true, true, false, false])
   })
 
   it('shows a picture as itself, smaller', () => {
@@ -451,6 +462,40 @@ describe('the project’s Artifacts view', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Back to Artifacts' }))
     expect(await screen.findByRole('table', { name: 'The project’s artifacts' })).toBeTruthy()
+  })
+
+  it('says which are new to you until opened, opening one seeing it at once, and ⋯ marking one seen unopened', async () => {
+    let seen = 2
+    const fresh = () => [
+      { ...listed[0]!, seen },
+      { ...listed[1]!, seen: null },
+    ]
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => fresh()),
+      getCanvas: vi.fn(async () => ({ ...held, summary: fresh()[0]! })),
+      seeCanvas: vi.fn(async (_id: string, version: number) => {
+        seen = version
+      }),
+    })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+    const table = await screen.findByRole('table', { name: 'The project’s artifacts' })
+    expect(within(table).getByRole('button', { name: 'Sign-in flow, take 3, v3 new' })).toBeTruthy()
+    expect(within(table).getByRole('button', { name: 'The plan, New' })).toBeTruthy()
+
+    await userEvent.click(within(table).getByRole('button', { name: 'Sign-in flow, take 3, v3 new' }))
+    await panelOf('Sign-in flow, take 3')
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Artifacts' }))
+    const back = await screen.findByRole('table', { name: 'The project’s artifacts' })
+    expect(within(back).getByRole('button', { name: 'Sign-in flow, take 3' })).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Cards' }))
+    const plan = within(screen.getByRole('list', { name: 'The project’s artifacts' })).getAllByRole('listitem')[1]!
+    await userEvent.click(within(plan).getByRole('button', { name: 'More' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark as seen' }))
+    expect(client.seeCanvas).toHaveBeenCalledWith(OTHER, 1)
+    expect(screen.queryByRole('heading', { name: 'The plan' })).toBeNull()
   })
 
   it('starts an artifact’s chat once, as the person goes to its composer, and one that has a chat starts none', async () => {
