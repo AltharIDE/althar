@@ -60,3 +60,59 @@ test('a screenshot draws an HTTP page, follows a local redirect, and doesn’t f
     server.close()
   }
 })
+
+test('a canvas’s page drawn for canvas_look never reaches Althar’s own listeners, by a request or by going there', async () => {
+  // One of Althar's own listeners, as its tool server is: each request it gets is counted.
+  const reached: Array<string> = []
+  const althar = createServer((request, response) => {
+    reached.push(request.url ?? '')
+    response.writeHead(200, { 'content-type': 'text/html', 'access-control-allow-origin': '*' })
+    response.end('<title>Althar</title>')
+  })
+  await new Promise<void>((listening) => althar.listen(0, '127.0.0.1', listening))
+  const port = (althar.address() as AddressInfo).port
+  const own = `http://127.0.0.1:${port}`
+  const canvasPages: Record<string, { status?: number; headers?: Record<string, string>; body?: string }> = {
+    '/board.html': {
+      body: `<title>Board</title><img src="${own}/picture"><iframe src="${own}/frame"></iframe>
+        <script>fetch('${own}/fetch', { mode: 'no-cors' }).catch(() => {}); new WebSocket('ws://127.0.0.1:${port}/socket')</script>`,
+    },
+    '/away.html': { status: 302, headers: { location: `${own}/navigated` } },
+  }
+  const canvas = createServer((request, response) => {
+    const page = canvasPages[request.url ?? ''] ?? { status: 404, body: 'none' }
+    response.writeHead(page.status ?? 200, { 'content-type': 'text/html', ...page.headers })
+    response.end(page.body ?? '')
+  })
+  await new Promise<void>((listening) => canvas.listen(0, '127.0.0.1', listening))
+  const at = `http://127.0.0.1:${(canvas.address() as AddressInfo).port}`
+  const { electronApp } = await launch(mkdtempSync(join(tmpdir(), 'althar-canvas-looks-')), { ALTHAR_NO_RUNTIME: '1' })
+  await electronApp.evaluate((_, listened) => (globalThis as unknown as { listenAs: (port: number) => void }).listenAs(listened), port)
+  const take = (path: string, isCanvas: boolean) =>
+    electronApp.evaluate(
+      async (_, shot) => {
+        const taken = (globalThis as unknown as { takeScreenshot: (shot: Shot) => Promise<{ title: string }> }).takeScreenshot
+        // A moment for what the page fetches after it loads.
+        return taken(shot).then(
+          async ({ title }) => (await new Promise((done) => setTimeout(done, 1_000)), { title }),
+          (error: Error) => ({ error: error.message }),
+        )
+      },
+      { url: `${at}${path}`, width: 640, height: 400, fullPage: false, selector: null, origins: [], canvas: isCanvas } satisfies Shot,
+    )
+  try {
+    // As canvas_look draws it: the board is drawn, and nothing of it reaches Althar's listener.
+    expect(await take('/board.html', true)).toEqual({ title: 'Board' })
+    expect(await take('/away.html', true)).toEqual({
+      error: `the page went on to ${own}/navigated, one of Althar's own listeners, which a canvas never reaches`,
+    })
+    expect(reached).toEqual([])
+    // Any other screenshot is of any HTTP page, as before (ADR-097): the same page reaches it.
+    await take('/board.html', false)
+    expect(reached.length).toBeGreaterThan(0)
+  } finally {
+    await electronApp.close()
+    canvas.close()
+    althar.close()
+  }
+})

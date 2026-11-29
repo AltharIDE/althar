@@ -1183,14 +1183,15 @@ describe('an artifact’s own chat', () => {
   it.live('looks at a board of its canvas at the board’s size, headless, from files served for that one picture', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const shots: Array<{ shot: Shot; page: string; tokens: number; style: string }> = []
+        const shots: Array<{ shot: Shot; page: string; tokens: number; style: string; folder: string }> = []
         // Althar's own screenshot window, as the desktop app gives it: here it reads what it is pointed at, as a browser would.
         const screenshot = (shot: Shot) =>
           Effect.promise(async () => {
             const page = await (await fetch(shot.url)).text()
             const tokens = (await fetch(new URL('.althar/tokens.css', shot.url))).status
             const style = await (await fetch(new URL('style.css', shot.url))).text()
-            shots.push({ shot, page, tokens, style })
+            const folder = await (await fetch(new URL('more', shot.url))).text()
+            shots.push({ shot, page, tokens, style, folder })
             return { png: 'iVBORw0KGgo=', width: shot.width, height: shot.height, title: '' }
           })
         const setup = yield* connectedWith(undefined, undefined, { screenshot, canvasTokens: ':root { --tone: 1; }' })
@@ -1210,6 +1211,7 @@ describe('an artifact’s own chat', () => {
           'desktop.html': '<link rel="stylesheet" href="style.css"><h1>Desktop</h1>',
           'phone.html': '<link rel="stylesheet" href=".althar/tokens.css"><h1>Phone</h1>',
           'style.css': 'h1 { color: red }',
+          'more/index.html': '<h1>More</h1>',
         })
 
         // Unpublished, the copy as it stands: the board asked for, at its own size.
@@ -1219,10 +1221,15 @@ describe('an artifact’s own chat', () => {
         assert.strictEqual(shots.length, 1)
         assert.strictEqual(shots[0]?.shot.width, 390)
         assert.strictEqual(shots[0]?.shot.height, 844)
+        // Drawn as a canvas, under the canvas view's guard, and fitted to a picture's size.
+        assert.isTrue(shots[0]?.shot.canvas)
+        assert.deepStrictEqual(shots[0]?.shot.fit, { width: 3840, height: 8000 })
         assert.match(shots[0]?.shot.url ?? '', /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/phone\.html$/)
         assert.include(shots[0]?.page ?? '', '<h1>Phone</h1>')
         assert.strictEqual(shots[0]?.tokens, 200)
         assert.strictEqual(shots[0]?.style, 'h1 { color: red }')
+        // A folder without its slash is its index, as the canvas view serves it.
+        assert.strictEqual(shots[0]?.folder, '<h1>More</h1>')
         assert.include(JSON.stringify(seen), 'the board Phone on Checkout')
         assert.include(JSON.stringify(seen), 'image/png')
         // Served for that one picture: nothing answers there after.

@@ -125,8 +125,17 @@ test('an artifact’s chat looks at its boards headless before it publishes', as
     const said = calls.map((call) => JSON.parse(call.content) as Record<string, unknown>)
     writeFileSync('test-results/real-artifact-calls.json', JSON.stringify(said, null, 2))
     const words = JSON.stringify(said)
-    // It looked with Althar's own drawing, and never with a server or a browser of its own.
-    expect(words).toContain('canvas_look')
+    // Before its first publish, it looked at both boards with Althar's own drawing, each at its own size, and at nothing else.
+    const published = said.findIndex((call) => String(call.title).endsWith('canvas_publish'))
+    expect(published).toBeGreaterThan(0)
+    const looked = said
+      .slice(0, published)
+      .filter((call) => String(call.title).endsWith('canvas_look') && call.status === 'completed')
+      .flatMap((call) => (call.pictures ?? []) as Array<{ width: number; height: number }>)
+      .map((picture) => `${picture.width}×${picture.height}`)
+    expect(looked).toEqual(expect.arrayContaining(['390×844', '1440×900']))
+    // And never with a server or a browser of its own. The calls are the record of that: the window hook below sees only
+    // Althar's own windows, not a browser another process would open.
     expect(words).not.toMatch(/http\.server|browser_navigate|browser_take_screenshot|chrome/i)
     // What it saw: the pictures canvas_look gave it, from Althar's store.
     const seen = said.flatMap((call) =>

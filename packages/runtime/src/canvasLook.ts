@@ -19,9 +19,11 @@ import { VIEWPORT } from './screenshots'
  * stop, and no window opens.
  */
 
-/** What the screenshot window can draw at most, as screenshots.ts keeps it. */
-const WIDEST = 3840
-const TALLEST = 2160
+/**
+ * The largest picture a look gives back: a board larger than this is still laid out at its own size, as the person sees it,
+ * and its picture scaled down to fit, whole.
+ */
+export const LOOK_FIT = { width: 3840, height: 8000 } as const
 
 /** What a look draws: a file of the canvas at a size, and what to say of it. */
 export interface Drawn {
@@ -61,12 +63,12 @@ export const drawnOf = (
 ): Drawn | string => {
   const paths = new Set(files.map((file) => file.path))
   const first = entry ?? (paths.has(BOARDS_ENTRY) ? BOARDS_ENTRY : null)
+  // At its own size, as the person sees it, however large: the picture is fitted after (LOOK_FIT).
   const sized = (file: string, width: number, height: number, board: Drawn['board'], others: string | null): Drawn => ({
     file,
-    width: Math.min(WIDEST, width),
-    height: Math.min(TALLEST, height),
-    // A board taller than the window draws is taken whole.
-    fullPage: asked.fullPage || height > TALLEST,
+    width,
+    height,
+    fullPage: asked.fullPage,
     board,
     others,
   })
@@ -99,10 +101,10 @@ export const drawnOf = (
   return sized(first, asked.width ?? VIEWPORT.width, asked.height ?? VIEWPORT.height, null, null)
 }
 
-/** A path asked of the server, under its secret, as a file of the canvas: decoded, with a folder's index; null where it is none. */
+/** A path asked of the server, under its secret, as a path in the canvas, decoded; null where it is none or climbs out. */
 export const pathAsked = (url: string, secret: string): string | null => {
   const path = (url.split(/[?#]/)[0] ?? '').replace(/^\/+/, '')
-  if (!path.startsWith(`${secret}/`)) return null
+  if (path !== secret && !path.startsWith(`${secret}/`)) return null
   let inside: string
   try {
     inside = decodeURIComponent(path.slice(secret.length + 1))
@@ -110,7 +112,18 @@ export const pathAsked = (url: string, secret: string): string | null => {
     return null
   }
   if (inside.split('/').some((part) => part === '..')) return null
-  return inside === '' || inside.endsWith('/') ? `${inside}index.html` : inside
+  return inside
+}
+
+/**
+ * The file a path names, as the canvas view resolves it (apps/desktop, serve.ts `fileIn`): the entry for the canvas's root,
+ * the file itself, else a folder's index, with or without its slash.
+ */
+export const fileAt = (paths: ReadonlySet<string>, path: string, entry: string | null): string | null => {
+  if (path === '') return entry !== null && paths.has(entry) ? entry : null
+  if (paths.has(path)) return path
+  const index = `${path.endsWith('/') ? path : `${path}/`}index.html`
+  return paths.has(index) ? index : null
 }
 
 /**
@@ -119,15 +132,17 @@ export const pathAsked = (url: string, secret: string): string | null => {
  * only GET and HEAD, only the files given and Althar's tokens, each with its
  * type, never cached.
  */
-export const serving = (files: ReadonlyArray<CopyFile>, tokens: string | null) =>
+export const serving = (files: ReadonlyArray<CopyFile>, entry: string | null, tokens: string | null) =>
   Effect.acquireRelease(
     Effect.callback<{ server: Server; base: string }, string>((resume) => {
       const secret = randomBytes(16).toString('hex')
       const byPath = new Map(files.map((file) => [file.path, file.bytes]))
+      const paths = new Set(byPath.keys())
       const server = createServer((request, response) => {
-        const path = request.method === 'GET' || request.method === 'HEAD' ? pathAsked(request.url ?? '', secret) : null
+        const asked = request.method === 'GET' || request.method === 'HEAD' ? pathAsked(request.url ?? '', secret) : null
+        const path = asked === '.althar/tokens.css' && tokens !== null ? asked : asked === null ? null : fileAt(paths, asked, entry)
         const bytes =
-          path === '.althar/tokens.css' && tokens !== null ? new TextEncoder().encode(tokens) : path === null ? undefined : byPath.get(path)
+          path === null ? undefined : path === '.althar/tokens.css' && tokens !== null ? new TextEncoder().encode(tokens) : byPath.get(path)
         if (path === null || bytes === undefined) {
           response.writeHead(404, { 'cache-control': 'no-store' }).end()
           return
@@ -162,4 +177,6 @@ export const shotFor = (base: string, drawn: Drawn): Shot => ({
   fullPage: drawn.fullPage,
   selector: null,
   origins: [],
+  canvas: true,
+  fit: LOOK_FIT,
 })

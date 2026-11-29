@@ -43,6 +43,13 @@ export interface Shot {
   readonly selector: string | null
   /** The origins of Althar's runs the shot is about; screenshots may be of any HTTP page (ADR-097). */
   readonly origins: ReadonlyArray<string>
+  /**
+   * A canvas's page (canvas_look): drawn under the canvas view's guard, so none of its requests or navigations reaches one
+   * of Althar's own listeners on this computer (ADR-104).
+   */
+  readonly canvas?: boolean
+  /** The largest the picture may be, scaled down to it whole where the page drawn is larger: the layout stays the page's own size. */
+  readonly fit?: { readonly width: number; readonly height: number }
 }
 
 /** A screenshot taken: a PNG at 1×, as base64, its size, and the page's title. */

@@ -851,10 +851,15 @@ and returns the picture and what went wrong.
 - **What is built.** It draws the caller's working copy as it stands,
   published or not, or a published version: a board at its own width and
   height (by its name, and its page's where two pages share one), or any
-  page, SVG or picture of the canvas at the size asked. The files are
-  served on loopback, under a path no one can guess, with the kit's tokens
+  page, SVG or picture of the canvas at the size asked, laid out at that
+  size however large, its picture scaled down whole to at most
+  3840 × 8000. The files are served on loopback, under a path no one can
+  guess, resolved as the canvas view resolves them, with the kit's tokens
   at `.althar/tokens.css`, for that one picture, and drawn in `screenshot`'s
-  own offscreen window; the server closes once it is taken. So an agent
+  offscreen window, in a session of its own that holds the page off
+  Althar's own listeners as the canvas view does: a request there is
+  cancelled, and a navigation there ends the look. The server closes once
+  the picture is taken. So an agent
   never starts a server or a browser of its own to see what it draws, and
   an artifact's own chat is told so. Markdown, Mermaid, the errors and the
   snapshot bridge below are still to come.

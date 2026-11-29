@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import {
   BOARDS_ENTRY,
+  BOARDS_LIMITS,
   CANVAS_LIMITS,
   CANVASES_FOLDER,
   type CanvasAnchor,
@@ -36,7 +37,7 @@ import {
   readVersionFiles,
   writeCopy,
 } from './canvasFiles'
-import { drawnOf, serving, shotFor } from './canvasLook'
+import { drawnOf, LOOK_FIT, serving, shotFor } from './canvasLook'
 import { CanvasSaves } from './CanvasSaves'
 import { RuntimeConfig } from './Config'
 import { taskWorker } from './workerExecution'
@@ -69,7 +70,7 @@ export const CANVAS_BRIEF =
 
 /** How an agent looks at what it draws: Althar's own headless drawing, never a browser or a server of its own. */
 export const CANVAS_LOOK =
-  'Look at what you draw with canvas_look before you say it is done: it draws a board at its own size, or a page of the canvas, from your copy as it stands, published or not, headless, and gives it back as a picture. That is the way to look: never start a server of your own (python -m http.server and the like) or open a browser to see a canvas, your own or a Playwright MCP’s, which opens a window on the person’s screen. To see a page served on this computer, a dev server’s say, use the screenshot tool, which Althar draws headless too.'
+  'Look at what you draw with canvas_look before you say it is done: it draws a board at its own size, or a page, SVG or picture of the canvas, from your copy as it stands, published or not, headless, and gives it back as a picture. It doesn’t draw Markdown or Mermaid yet: for those, read the words you wrote. That is the way to look: never start a server of your own (python -m http.server and the like) or open a browser to see a canvas, your own or a Playwright MCP’s, which opens a window on the person’s screen. To see a page served on this computer, a dev server’s say, use the screenshot tool, which Althar draws headless too.'
 
 type Input = Readonly<Record<string, unknown>>
 
@@ -101,8 +102,8 @@ const wholeIn = (input: Input, key: string): number | null => {
 const pixelsIn = (input: Input, key: string): number | null => {
   const value = input[key]
   if (value === undefined || value === null) return null
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 120 || value > 3840)
-    throw new Unclear(`${key} should be whole pixels, from 120 to 3840, such as 390.`)
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < BOARDS_LIMITS.smallest || value > BOARDS_LIMITS.largest)
+    throw new Unclear(`${key} should be whole pixels, from ${BOARDS_LIMITS.smallest} to ${BOARDS_LIMITS.largest}, such as 390.`)
   return value
 }
 
@@ -776,12 +777,12 @@ export class Canvases extends Context.Service<
           if (typeof drawn === 'string') return yield* refuse(drawn)
           const taken = yield* Effect.scoped(
             Effect.gen(function* () {
-              const { base } = yield* serving(source.files, config.canvasTokens ?? null)
+              const { base } = yield* serving(source.files, source.entry, config.canvasTokens ?? null)
               return yield* take(shotFor(base, drawn))
             }),
           ).pipe(Effect.mapError((why) => new ToolRefused({ message: `Althar couldn’t draw it: ${why}` })))
           const text = [
-            `${source.words}, ${drawn.board === null ? drawn.file : `the board ${drawn.board.name} on ${drawn.board.page} (${drawn.file})`}, drawn headless at ${drawn.width}×${drawn.height}${drawn.fullPage ? ', the whole page' : ''}: ${taken.width}×${taken.height} pixels, at 1×.`,
+            `${source.words}, ${drawn.board === null ? drawn.file : `the board ${drawn.board.name} on ${drawn.board.page} (${drawn.file})`}, drawn headless at ${drawn.width}×${drawn.height}${drawn.fullPage ? ', the whole page' : ''}: ${taken.width}×${taken.height} pixels${taken.width < drawn.width ? `, scaled down to fit (at most ${LOOK_FIT.width}×${LOOK_FIT.height})` : ', at 1×'}.`,
             drawn.others === null ? null : `Its pages and boards: ${drawn.others}.`,
           ]
             .filter((line) => line !== null)
@@ -960,7 +961,7 @@ export class Canvases extends Context.Service<
         },
         {
           name: 'canvas_look',
-          description: `Shows you a canvas as the person sees it, as a picture: a board of a canvas of boards at the board’s own width and height, or an HTML canvas’s page, an SVG or a picture. Althar draws it itself, headless, from your copy in ${CANVASES_FOLDER}/<name>/ as it stands, published or not (or from, a copy set aside), or from a published version where you give version. It serves the files for that one picture and stops, so there is no server for you to start and no browser or window opens: this is how you look at what you draw, never a browser of your own. board names the board (page too where two pages have one by that name; the first board where you give none), and the answer lists the others; file draws any page or picture of the canvas instead, at width and height (1280×800 where you give none); full_page takes the whole page. Markdown and Mermaid aren’t drawn: read their words. Each picture stays in your context, so take only what you need to see.`,
+          description: `Shows you a canvas as the person sees it, as a picture: a board of a canvas of boards at the board’s own width and height, or an HTML canvas’s page, an SVG or a picture. Althar draws it itself, headless, from your copy in ${CANVASES_FOLDER}/<name>/ as it stands, published or not (or from, a copy set aside), or from a published version where you give version. It serves the files for that one picture and stops, so there is no server for you to start and no browser or window opens: this is how you look at what you draw, never a browser of your own. board names the board (page too where two pages have one by that name; the first board where you give none), and the answer lists the others; file draws any page or picture of the canvas instead, at width and height (1280×800 where you give none); full_page takes the whole page. A board or page larger than a picture should be is laid out at its own size and its picture scaled down to fit. It doesn’t draw Markdown or Mermaid yet: read their words. Each picture stays in your context, so take only what you need to see.`,
           input: {
             type: 'object',
             properties: {
@@ -971,8 +972,8 @@ export class Canvases extends Context.Service<
               entry: { type: 'string', description: 'The file drawn first in your copy, where it isn’t the usual one.' },
               version: VERSION,
               from: { type: 'string', description: 'A copy set aside to draw, such as login-flow@4.' },
-              width: { type: 'integer', minimum: 120, maximum: 3840 },
-              height: { type: 'integer', minimum: 120, maximum: 2160 },
+              width: { type: 'integer', minimum: BOARDS_LIMITS.smallest, maximum: BOARDS_LIMITS.largest },
+              height: { type: 'integer', minimum: BOARDS_LIMITS.smallest, maximum: BOARDS_LIMITS.largest },
               full_page: { type: 'boolean' },
             },
             required: ['name'],

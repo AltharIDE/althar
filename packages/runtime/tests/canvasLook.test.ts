@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { drawnOf, pathAsked } from '../src/canvasLook'
+import { drawnOf, fileAt, pathAsked } from '../src/canvasLook'
 import { canvasesFolderOf } from '../src/sessionBriefs'
 
 /*
@@ -35,15 +35,15 @@ describe('a look at a canvas', () => {
   it('draws a board at its own size: the first where none is named, by page where two share a name', () => {
     assert.deepInclude(drawnOf(files, 'canvas.json', NONE), { file: 'home/phone.html', width: 390, height: 844, fullPage: false })
     assert.include(why(drawnOf(files, 'canvas.json', { ...NONE, board: 'Phone' })), 'say which with page')
+    // A board larger than a picture should be keeps its own layout size: its picture is fitted after (screenshots.ts).
     assert.deepInclude(drawnOf(files, 'canvas.json', { ...NONE, board: 'Phone', page: 'Store' }), {
       file: 'store/phone.html',
-      // Taller than the window draws: taken whole.
-      height: 2160,
-      fullPage: true,
+      width: 390,
+      height: 3000,
+      fullPage: false,
       board: { page: 'Store', name: 'Phone' },
     })
-    // Wider than the window draws: at its widest.
-    assert.deepInclude(drawnOf(files, 'canvas.json', { ...NONE, board: 'Wall' }), { width: 3840 })
+    assert.deepInclude(drawnOf(files, 'canvas.json', { ...NONE, board: 'Wall' }), { width: 6000, height: 900 })
     assert.include(why(drawnOf(files, 'canvas.json', { ...NONE, board: 'Tablet' })), 'Home: Phone (390×844)')
     assert.include(why(drawnOf(files, 'canvas.json', { ...NONE, page: 'Settings' })), 'No page is called Settings')
   })
@@ -61,14 +61,26 @@ describe('a look at a canvas', () => {
     assert.include(why(drawnOf([{ path: 'a.html', bytes: bytes('') }], null, NONE)), 'Say which file to draw')
   })
 
-  it('answers only paths under its secret, with a folder’s index, never one that climbs out', () => {
+  it('answers only paths under its secret, never one that climbs out', () => {
     assert.strictEqual(pathAsked('/abc/home/phone.html?x=1', 'abc'), 'home/phone.html')
-    assert.strictEqual(pathAsked('/abc/', 'abc'), 'index.html')
+    assert.strictEqual(pathAsked('/abc/', 'abc'), '')
+    assert.strictEqual(pathAsked('/abc', 'abc'), '')
     assert.strictEqual(pathAsked('/abc/home%20page/a.html', 'abc'), 'home page/a.html')
     assert.isNull(pathAsked('/other/index.html', 'abc'))
+    assert.isNull(pathAsked('/abcd/index.html', 'abc'))
     assert.isNull(pathAsked('/abc/../secret', 'abc'))
     assert.isNull(pathAsked('/abc/%2e%2e/secret', 'abc'))
     assert.isNull(pathAsked('/abc/%E0%A4%A', 'abc'))
+  })
+
+  it('resolves a path as the canvas view does: the entry at the root, the file, else a folder’s index with or without its slash', () => {
+    const paths = new Set(['canvas.json', 'home/index.html', 'home/phone.html'])
+    assert.strictEqual(fileAt(paths, '', 'canvas.json'), 'canvas.json')
+    assert.strictEqual(fileAt(paths, 'home/phone.html', null), 'home/phone.html')
+    assert.strictEqual(fileAt(paths, 'home', null), 'home/index.html')
+    assert.strictEqual(fileAt(paths, 'home/', null), 'home/index.html')
+    assert.isNull(fileAt(paths, 'store', null))
+    assert.isNull(fileAt(paths, '', null))
   })
 })
 
