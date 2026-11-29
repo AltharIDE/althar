@@ -1,4 +1,4 @@
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
@@ -59,14 +59,20 @@ export type WorktreesFrom = 'environment' | 'setting' | 'default'
 export const TASK_FOLDERS_MARK = '.althar-task-folders'
 
 /**
- * Whether a chosen folder can take new tasks' folders now: a folder Althar made, with its mark, that it can write in. A drive not
- * connected can't, and neither can the folder its mount point leaves behind, which has no mark. Synchronous, and quick: a few calls.
+ * Whether a chosen folder can take new tasks' folders now: the very folder Althar made and approved, not a link, and none of the
+ * folders above it a link either (it is where the disk has it), with Althar's mark in it as a file of its own, and written in. A drive
+ * not connected can't, nor the folder its mount point leaves behind, which has no mark, nor a folder something has since put a link in
+ * place of. Synchronous, and quick: a few calls.
  */
-export const usableRoot = (folder: string): boolean => {
+export const usableRoot = (folder: string, platform: NodeJS.Platform = process.platform): boolean => {
   try {
-    if (!statSync(folder).isDirectory()) return false
+    const self = lstatSync(folder)
+    if (!self.isDirectory() || self.isSymbolicLink()) return false
+    const fold = (path: string) => (platform === 'darwin' || platform === 'win32' ? path.toLowerCase() : path)
+    if (fold(realpathSync(folder)) !== fold(folder)) return false
+    if (!lstatSync(join(folder, TASK_FOLDERS_MARK)).isFile()) return false
     accessSync(folder, constants.W_OK)
-    return existsSync(join(folder, TASK_FOLDERS_MARK))
+    return true
   } catch {
     return false
   }
@@ -91,8 +97,9 @@ export const worktreesFrom = (
 
 /**
  * Where new tasks' folders go now, asked each time a task's folder is made, so a drive taken out or put back counts whether or not
- * anyone has Settings open: the chosen folder while it can be used, else the fallback. Its check is kept for `every` milliseconds, so
- * reading it often costs nothing. `choose` takes the person's new choice, null for none.
+ * anyone has Settings open: the chosen folder where it can be used at that moment, else the fallback. A check that found it usable is
+ * never kept, so a drive taken out just after one is found gone by the next task; one that found it unusable is kept for `every`
+ * milliseconds, so a drive that stays gone isn't looked for on every read. `choose` takes the person's new choice, null for none.
  */
 export const taskRoot = (
   fallback: string,
@@ -103,7 +110,7 @@ export const taskRoot = (
   every = 2000,
 ) => {
   let wanted = chosen
-  let seen: { readonly at: number; readonly root: string } | null = null
+  let goneAt: number | null = null
   return {
     fallback,
     get chosen() {
@@ -111,14 +118,18 @@ export const taskRoot = (
     },
     choose: (next: string | null) => {
       wanted = next
-      seen = null
+      goneAt = null
     },
     root: (): string => {
       if (wanted === null) return fallback
       const at = now()
-      if (seen !== null && at - seen.at < every) return seen.root
-      seen = { at, root: usable(wanted) ? wanted : fallback }
-      return seen.root
+      if (goneAt !== null && at - goneAt < every) return fallback
+      if (usable(wanted)) {
+        goneAt = null
+        return wanted
+      }
+      goneAt = at
+      return fallback
     },
   }
 }

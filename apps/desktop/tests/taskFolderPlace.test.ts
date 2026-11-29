@@ -119,6 +119,46 @@ describe('a folder the person picks', () => {
     expect(await checkPick(drive, places)).toMatchObject({ refused: expect.stringContaining('can’t write') })
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'passes nothing on from a place approved before that a link has since taken the place of',
+    async () => {
+      const { root, drive, places } = computer()
+      // Approved once: <drive>/old/Althar. Now <drive>/old is a link to a folder of someone else's files.
+      const theirs = join(root, 'theirs')
+      mkdirSync(join(theirs, 'Althar'), { recursive: true })
+      writeFileSync(join(theirs, 'Althar', 'private.txt'), 'x')
+      symlinkSync(theirs, join(drive, 'old'))
+      const approved = { ...places, known: [...places.known, join(drive, 'old', 'Althar')] }
+      expect(await checkPick(join(drive, 'old'), approved)).toMatchObject({ refused: expect.stringContaining('already holds files') })
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')('still refuses a place approved before where it is now in Althar’s data', async () => {
+    const { profile, places } = computer()
+    const inside = join(profile, 'Althar')
+    mkdirSync(inside)
+    expect(await checkPick(profile, { ...places, known: [...places.known, inside] })).toMatchObject({
+      refused: expect.stringContaining('its own data'),
+    })
+  })
+
+  it.skipIf(process.platform === 'win32')('takes a chosen folder replaced by a link, or whose mark is a link, as not there', async () => {
+    const { home, drive, root } = computer()
+    const elsewhere = join(root, 'elsewhere')
+    await makeFolder(elsewhere)
+    symlinkSync(elsewhere, join(drive, 'Althar'))
+    const state = await stateOf({
+      chosen: join(drive, 'Althar'),
+      env: undefined,
+      fallback: join(home, 'Althar'),
+      earlier: [],
+      sandboxed: false,
+      home,
+      platform: process.platform,
+    })
+    expect(state.problem).toBe('missing')
+  })
+
   it('takes an earlier place back as it is', async () => {
     const { home, places } = computer()
     mkdirSync(join(home, 'Althar', 'project', 'task'), { recursive: true })

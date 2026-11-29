@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -93,36 +93,61 @@ describe('where new tasks’ folders go, as the app and the command line both re
 })
 
 describe('where a new task’s folder goes as it is made, the drive taken out and put back with no one looking', () => {
-  it('goes to the chosen folder while it can be used, to the default while not, and back, each checked at most so often', () => {
+  it('checks the chosen folder for each new task: a drive taken out just after a check that found it is found gone by the next', () => {
     let plugged = true
     let clock = 0
+    let checks = 0
     const roots = taskRoot(
       '/default',
       '/Volumes/SSD/Althar',
       () => clock,
-      () => plugged,
+      () => (checks++, plugged),
       2000,
     )
     assert.strictEqual(roots.root(), '/Volumes/SSD/Althar')
     plugged = false
-    // Within the check's time, as it was; after it, the drive is found gone.
-    assert.strictEqual(roots.root(), '/Volumes/SSD/Althar')
-    clock = 2500
+    // The very next task, at once: a check that found it usable is never kept.
     assert.strictEqual(roots.root(), '/default')
+    // Gone, it isn't looked for again on every read for a while...
+    const before = checks
+    assert.strictEqual(roots.root(), '/default')
+    assert.strictEqual(checks, before)
+    // ...and is found again once it is back.
     plugged = true
-    clock = 5000
+    clock = 2500
     assert.strictEqual(roots.root(), '/Volumes/SSD/Althar')
     roots.choose(null)
     assert.strictEqual(roots.root(), '/default')
   })
 
   it('takes as usable only a folder Althar made, with its mark: never a mount point’s empty folder', () => {
-    const place = mkdtempSync(join(tmpdir(), 'althar-root-'))
+    // As Settings keeps a choice: where the disk has it, links followed.
+    const place = realpathSync(mkdtempSync(join(tmpdir(), 'althar-root-')))
     const mountPoint = join(place, 'Althar')
     mkdirSync(mountPoint)
     assert.isFalse(usableRoot(mountPoint))
     writeFileSync(join(mountPoint, TASK_FOLDERS_MARK), '')
     assert.isTrue(usableRoot(mountPoint))
     assert.isFalse(usableRoot(join(place, 'gone')))
+  })
+
+  it.skipIf(windows)('takes as unusable an approved folder something has since put a link in place of, or whose mark is a link', () => {
+    const place = realpathSync(mkdtempSync(join(tmpdir(), 'althar-root-')))
+    const elsewhere = join(place, 'elsewhere')
+    mkdirSync(elsewhere)
+    writeFileSync(join(elsewhere, TASK_FOLDERS_MARK), '')
+    // The approved folder, replaced by a link to another that carries a mark.
+    const approved = join(place, 'Althar')
+    symlinkSync(elsewhere, approved)
+    assert.isFalse(usableRoot(approved))
+    // A folder above it replaced by a link: the folder isn't where the disk has it.
+    symlinkSync(place, join(place, 'above'))
+    assert.isFalse(usableRoot(join(place, 'above', 'elsewhere')))
+    // A mark that is a link to a file somewhere else.
+    const marked = join(place, 'marked')
+    mkdirSync(marked)
+    symlinkSync(join(elsewhere, TASK_FOLDERS_MARK), join(marked, TASK_FOLDERS_MARK))
+    assert.isFalse(usableRoot(marked))
+    assert.isTrue(usableRoot(elsewhere))
   })
 })

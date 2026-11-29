@@ -92,12 +92,31 @@ export interface Places {
 /** A path with every link along it followed, as the disk has it; as given where it isn't there (yet). */
 const real = (path: string) => realpath(path).catch(() => path)
 
+/** Whether a folder carries Althar's mark as a file of its own: a link named like it, leading to one elsewhere, isn't Althar's. */
+const marked = (folder: string) =>
+  lstat(join(folder, MARK)).then(
+    (found) => found.isFile(),
+    () => false,
+  )
+
+/** Whether a folder is where the disk has it: neither it nor any folder above it a link, as a folder Althar approved must stay. */
+const itself = async (folder: string, platform: NodeJS.Platform) => {
+  const found = await realpath(folder).catch(() => null)
+  return (
+    found !== null &&
+    same(found, folder, platform) &&
+    (foldCase(platform) ? found.toLowerCase() === folder.toLowerCase() : found === folder)
+  )
+}
+
 /**
  * Why a picked folder can't take task folders, in a line the person reads, or the folder they would go in. Refused: a folder Althar
  * can't write to, one in a git repository, one in Althar's profile or a toolchain's folder its coordinator may read (ADR-058), one
  * that already holds what isn't Althar's, and an Althar folder in it that is a link, which could lead anywhere. Every check is on the
  * folder as the disk has it, links followed, the pick's and the places' alike, so a link that looks unrelated leads nowhere it
- * shouldn't; and the folder given back is that one.
+ * shouldn't; and the folder given back is that one. A place task folders went before is spared only the check for what isn't
+ * Althar's, which its tasks' folders would fail, and only where it is still itself: a path approved once that a link has since taken
+ * the place of passes on nothing to wherever the link leads.
  */
 export const checkPick = async (picked: string, places: Places): Promise<{ readonly folder: string } | TaskFoldersRefusal> => {
   if (!(await isFolder(picked))) return { refused: 'That folder isn’t there any more.' }
@@ -109,8 +128,7 @@ export const checkPick = async (picked: string, places: Places): Promise<{ reado
   )
   if (link) return { refused: `${named} is a link to another folder. Choose another.` }
   const folder = await real(named)
-  const [profile, home, known] = await Promise.all([real(places.profile), real(places.home), Promise.all(places.known.map(real))])
-  if (known.some((one) => same(one, folder, places.platform))) return { folder }
+  const [profile, home] = await Promise.all([real(places.profile), real(places.home)])
   if (!(await writable(pick))) return { refused: 'Althar can’t write in that folder. Choose another.' }
   if (inside(folder, profile, places.platform) || inside(profile, folder, places.platform))
     return { refused: 'That’s where Althar keeps its own data. Choose another folder.' }
@@ -121,8 +139,11 @@ export const checkPick = async (picked: string, places: Places): Promise<{ reado
   if (await inRepository((await exists(folder)) ? folder : pick))
     return { refused: 'That folder is in a git repository. Choose one outside it.' }
   const held = await readdir(folder).catch(() => null)
-  if (held !== null && held.length > 0 && !held.includes(MARK))
-    return { refused: `${folder} already holds files that aren’t Althar’s. Choose another folder.` }
+  if (held !== null && held.length > 0 && !(await marked(folder))) {
+    const before = places.known.filter((one) => same(one, folder, places.platform))
+    const still = await Promise.all(before.map((one) => itself(one, places.platform)))
+    if (!still.some(Boolean)) return { refused: `${folder} already holds files that aren’t Althar’s. Choose another folder.` }
+  }
   return { folder }
 }
 
@@ -136,8 +157,10 @@ export const makeFolder = async (folder: string) => {
  * Whether a chosen folder can take new tasks' folders now, as the runtime decides it (`usableRoot`): there, with Althar's mark, and
  * written in. A drive not connected can't, and neither can its mount point's empty folder, which has no mark.
  */
-export const usable = async (folder: string): Promise<'missing' | 'unwritable' | null> => {
-  if (!(await isFolder(folder)) || !(await exists(join(folder, MARK)))) return 'missing'
+export const usable = async (folder: string, platform: NodeJS.Platform = process.platform): Promise<'missing' | 'unwritable' | null> => {
+  const self = await lstat(folder).catch(() => null)
+  if (self === null || !self.isDirectory() || self.isSymbolicLink()) return 'missing'
+  if (!(await itself(folder, platform)) || !(await marked(folder))) return 'missing'
   return (await writable(folder)) ? null : 'unwritable'
 }
 
@@ -200,7 +223,7 @@ export const stateOf = async (place: {
   const homeOf = (path: string) => (inside(path, realHome, place.platform) ? realHome : place.home)
   const show = (path: string) => shownAt(path, homeOf(path), place.platform)
   const crumbs = (path: string) => crumbsOf(path, homeOf(path), place.platform)
-  const problem = place.env === undefined && place.chosen !== null ? await usable(place.chosen) : null
+  const problem = place.env === undefined && place.chosen !== null ? await usable(place.chosen, place.platform) : null
   const folder = place.env ?? (place.chosen !== null && problem === null ? place.chosen : place.fallback)
   const shown = place.chosen !== null && place.env === undefined ? place.chosen : folder
   const [disk, left] = await Promise.all([
