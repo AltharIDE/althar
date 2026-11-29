@@ -49,9 +49,11 @@ Flatpak keeps its root beside its profile (ADR-027). The choice is kept in
 the profile's `desktop.json`, which the command line reads too. A new root
 applies to new tasks at once, with no restart. Worktrees already made stay
 where they are (the store holds their paths), and a task's later worktrees
-sit beside its first. A chosen root that can't be used now, such as a drive
-that isn't connected, is never created: new tasks go to the default meanwhile,
-and back once it returns.
+sit beside its first. The runtime checks the chosen root itself each time it
+makes a task's folder, whether or not Settings is open, and uses it only
+where it holds Althar's marker file, so a drive that isn't connected, or the
+empty mount point it leaves, is never used or created: new tasks go to the
+default meanwhile, and back once it returns.
 
 Why a folder of Althar's own: the person's checkout stays untouched, and
 parallel tasks never collide. Inside the repository, editors, watchers and
