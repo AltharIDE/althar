@@ -58,7 +58,7 @@ export { type AgentModels, Models } from './Models'
 export { factFor, factsIn, type ModelFact, ModelFacts, type ModelFactsOptions } from './ModelFacts'
 export { Limits, type Out } from './Limits'
 export { Policies, type ProjectRules, type UsageLimit } from './Policies'
-export { backupsIn, databaseIn, defaultProfile, defaultWorktrees } from './locations'
+export { backupsIn, databaseIn, defaultProfile, defaultWorktrees, taskRoot } from './locations'
 export { InstallFailed, Installs, type OnDevice } from './Installs'
 
 export { AfterOpen, startup } from './startup'

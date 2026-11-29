@@ -1,6 +1,19 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { chosenWorktrees, databaseIn, defaultProfile, defaultWorktrees, worktreesFrom } from '../src/locations'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  chosenWorktrees,
+  databaseIn,
+  defaultProfile,
+  defaultWorktrees,
+  TASK_FOLDERS_MARK,
+  taskRoot,
+  usableRoot,
+  worktreesFrom,
+} from '../src/locations'
 
 /** Windows, where what some tests stand on isn't (each says what). */
 const windows = process.platform === 'win32'
@@ -76,5 +89,40 @@ describe('where new tasks’ folders go, as the app and the command line both re
     // A drive not connected is never made: new tasks' folders go to the default until it is back.
     assert.deepStrictEqual(worktreesFrom({}, '/Volumes/Gone/Althar', '/d', there), { folder: '/d', from: 'default' })
     assert.deepStrictEqual(worktreesFrom({ ALTHAR_WORKTREES: '' }, null, '/d', there), { folder: '/d', from: 'default' })
+  })
+})
+
+describe('where a new task’s folder goes as it is made, the drive taken out and put back with no one looking', () => {
+  it('goes to the chosen folder while it can be used, to the default while not, and back, each checked at most so often', () => {
+    let plugged = true
+    let clock = 0
+    const roots = taskRoot(
+      '/default',
+      '/Volumes/SSD/Althar',
+      () => clock,
+      () => plugged,
+      2000,
+    )
+    assert.strictEqual(roots.root(), '/Volumes/SSD/Althar')
+    plugged = false
+    // Within the check's time, as it was; after it, the drive is found gone.
+    assert.strictEqual(roots.root(), '/Volumes/SSD/Althar')
+    clock = 2500
+    assert.strictEqual(roots.root(), '/default')
+    plugged = true
+    clock = 5000
+    assert.strictEqual(roots.root(), '/Volumes/SSD/Althar')
+    roots.choose(null)
+    assert.strictEqual(roots.root(), '/default')
+  })
+
+  it('takes as usable only a folder Althar made, with its mark: never a mount point’s empty folder', () => {
+    const place = mkdtempSync(join(tmpdir(), 'althar-root-'))
+    const mountPoint = join(place, 'Althar')
+    mkdirSync(mountPoint)
+    assert.isFalse(usableRoot(mountPoint))
+    writeFileSync(join(mountPoint, TASK_FOLDERS_MARK), '')
+    assert.isTrue(usableRoot(mountPoint))
+    assert.isFalse(usableRoot(join(place, 'gone')))
   })
 })

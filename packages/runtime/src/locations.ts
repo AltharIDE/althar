@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 
@@ -55,21 +55,72 @@ export const chosenWorktrees = (profile: string, read: (path: string) => string 
 /** Who decided where new tasks' folders go: ALTHAR_WORKTREES, the person in Settings, or the platform. */
 export type WorktreesFrom = 'environment' | 'setting' | 'default'
 
+/** The file Althar leaves in a folder it made for task folders: a chosen folder without it, such as a drive's empty mount point, isn't Althar's. */
+export const TASK_FOLDERS_MARK = '.althar-task-folders'
+
+/**
+ * Whether a chosen folder can take new tasks' folders now: a folder Althar made, with its mark, that it can write in. A drive not
+ * connected can't, and neither can the folder its mount point leaves behind, which has no mark. Synchronous, and quick: a few calls.
+ */
+export const usableRoot = (folder: string): boolean => {
+  try {
+    if (!statSync(folder).isDirectory()) return false
+    accessSync(folder, constants.W_OK)
+    return existsSync(join(folder, TASK_FOLDERS_MARK))
+  } catch {
+    return false
+  }
+}
+
 /**
  * Where new tasks' folders go, and who decided, in order: ALTHAR_WORKTREES where the environment sets it, the folder the person chose
- * where it is there, else `fallback`, where the platform keeps them. A chosen folder not there now, as on a drive not connected, is
- * never made: new tasks' folders go to the fallback until it is back. Folders already made stay where they are.
+ * where it can be used now, else `fallback`, where the platform keeps them. A chosen folder that can't be used now, as on a drive not
+ * connected, is never made: new tasks' folders go to the fallback until it is back. Folders already made stay where they are.
  */
 export const worktreesFrom = (
   env: NodeJS.ProcessEnv,
   chosen: string | null,
   fallback: string,
-  exists: Exists = existsSync,
+  usable: (folder: string) => boolean = usableRoot,
 ): { readonly folder: string; readonly from: WorktreesFrom } => {
   const told = given(env, 'ALTHAR_WORKTREES')
   if (told !== undefined) return { folder: told, from: 'environment' }
-  if (chosen !== null && exists(chosen)) return { folder: chosen, from: 'setting' }
+  if (chosen !== null && usable(chosen)) return { folder: chosen, from: 'setting' }
   return { folder: fallback, from: 'default' }
+}
+
+/**
+ * Where new tasks' folders go now, asked each time a task's folder is made, so a drive taken out or put back counts whether or not
+ * anyone has Settings open: the chosen folder while it can be used, else the fallback. Its check is kept for `every` milliseconds, so
+ * reading it often costs nothing. `choose` takes the person's new choice, null for none.
+ */
+export const taskRoot = (
+  fallback: string,
+  chosen: string | null,
+  /** The time in milliseconds, from the process that keeps it: the runtime's package reads no clock of its own. */
+  now: () => number,
+  usable: (folder: string) => boolean = usableRoot,
+  every = 2000,
+) => {
+  let wanted = chosen
+  let seen: { readonly at: number; readonly root: string } | null = null
+  return {
+    fallback,
+    get chosen() {
+      return wanted
+    },
+    choose: (next: string | null) => {
+      wanted = next
+      seen = null
+    },
+    root: (): string => {
+      if (wanted === null) return fallback
+      const at = now()
+      if (seen !== null && at - seen.at < every) return seen.root
+      seen = { at, root: usable(wanted) ? wanted : fallback }
+      return seen.root
+    },
+  }
 }
 
 /**

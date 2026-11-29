@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -75,7 +75,7 @@ test('chooses where new tasks’ folders go, and a task started next has its fol
       const path = database
         .prepare(`SELECT w.path FROM workspaces w JOIN tasks k ON k.id = w.task_id WHERE k.title = ? AND w.kind IS NULL`)
         .get(TITLE)?.path
-      expect(String(path).startsWith(join(drive, 'Althar'))).toBe(true)
+      expect(String(path).startsWith(realpathSync(join(drive, 'Althar')))).toBe(true)
     } finally {
       database.close()
     }

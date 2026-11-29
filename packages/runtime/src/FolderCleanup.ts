@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { rmdir, statfs } from 'node:fs/promises'
-import { dirname, join, relative, isAbsolute } from 'node:path'
+import { rmdir, stat, statfs } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
@@ -100,12 +100,6 @@ interface Workspace {
   readonly repository: string
   /** Put back from removal, and not set up again yet. */
   readonly comingBack: number
-}
-
-/** Whether a path is in a folder or is it, on every platform: a relative path that doesn't climb out. */
-const under = (path: string, folder: string) => {
-  const rel = relative(folder, path)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
 
 interface Candidate {
@@ -234,6 +228,15 @@ export const diskOf = (path: string) =>
     ),
   )
 
+/** The device a path is on, which tells two disks apart where one is mounted inside the other; null where it can't be read. */
+export const deviceOf = (path: string) =>
+  Effect.promise(() =>
+    stat(path).then(
+      (found) => found.dev,
+      () => null,
+    ),
+  )
+
 /** A size for the thread: 2.3 GB, 14 GB, 640 MB, under 1 MB. */
 export const sizeWords = (bytes: number) => {
   const gb = bytes / 1024 ** 3
@@ -337,6 +340,7 @@ export class FolderCleanup extends Context.Service<
       const changes = yield* Changes
       const scope = yield* Scope.fork(yield* Effect.scope, 'sequential')
       const diskAt = config.disk ?? diskOf
+      const deviceAt = config.device ?? deviceOf
       const facts = new Map<string, Facts>()
       let measuring = false
       // One sweep, clean-up or removal at a time.
@@ -696,20 +700,24 @@ export class FolderCleanup extends Context.Service<
           yield* removeAll(yield* free(up, 'wait', chosen), instance.systemId)
           if (chosen !== 'smart') return
           // Smart makes room when the disk runs low: the oldest finished folders first, whatever their wait, until there is enough.
-          const disk = yield* diskAt(config.worktreeRoot)
-          if (disk === null || disk.free / disk.total >= LOW) return
-          const tried = new Set(up.map((candidate) => candidate.taskId))
-          // Only folders on the disk that runs low: those under where task folders go now. A folder made before the person
-          // chose another place may sit on another disk, and removing it there frees nothing here.
+          // One disk for the whole pass, where new tasks' folders go as it begins, measured and stopped on that disk alone, whatever
+          // the person chooses meanwhile; and only folders on that disk, by its device, since removing one elsewhere frees nothing
+          // here, as one made before the person chose another place, or on a disk mounted inside this one.
           const root = config.worktreeRoot
-          const here = (candidate: Candidate) => candidate.workspaces.every((workspace) => under(workspace.path, root))
-          const rest = yield* free(
-            oldest.filter((candidate) => !tried.has(candidate.taskId) && here(candidate)),
-            'low',
-            chosen,
-          )
+          const disk = yield* diskAt(root)
+          if (disk === null || disk.free / disk.total >= LOW) return
+          const device = yield* deviceAt(root)
+          if (device === null) return
+          const tried = new Set(up.map((candidate) => candidate.taskId))
+          const here: Array<Candidate> = []
+          for (const candidate of oldest) {
+            if (tried.has(candidate.taskId)) continue
+            const devices = yield* Effect.forEach(candidate.workspaces, (workspace) => deviceAt(workspace.path))
+            if (devices.length > 0 && devices.every((one) => one === device)) here.push(candidate)
+          }
+          const rest = yield* free(here, 'low', chosen)
           yield* removeAll(rest, instance.systemId, () =>
-            diskAt(config.worktreeRoot).pipe(Effect.map((now) => now === null || now.free / now.total >= ROOMY)),
+            diskAt(root).pipe(Effect.map((now) => now === null || now.free / now.total >= ROOMY)),
           )
         }),
       )

@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -92,6 +92,27 @@ describe('a folder the person picks', () => {
     expect(await checkPick(join(home, '.bun'), places)).toMatchObject({ refused: expect.stringContaining('tools agents run') })
   })
 
+  it.skipIf(process.platform === 'win32')(
+    'is judged where it really is, links followed: a linked pick into a checkout or Althar’s data is refused',
+    async () => {
+      const { root, profile, drive, places } = computer()
+      mkdirSync(join(drive, 'code', '.git'), { recursive: true })
+      mkdirSync(join(drive, 'code', 'empty'))
+      symlinkSync(join(drive, 'code', 'empty'), join(root, 'looks-unrelated'))
+      expect(await checkPick(join(root, 'looks-unrelated'), places)).toMatchObject({ refused: expect.stringContaining('git repository') })
+      mkdirSync(join(profile, 'spare'))
+      symlinkSync(join(profile, 'spare'), join(root, 'also-unrelated'))
+      expect(await checkPick(join(root, 'also-unrelated'), places)).toMatchObject({ refused: expect.stringContaining('its own data') })
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')('is refused where the Althar folder in it is a link, wherever it leads', async () => {
+    const { profile, drive, places } = computer()
+    mkdirSync(join(profile, 'empty'))
+    symlinkSync(join(profile, 'empty'), join(drive, 'Althar'))
+    expect(await checkPick(drive, places)).toMatchObject({ refused: expect.stringContaining('is a link') })
+  })
+
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('is refused where Althar can’t write in it', async () => {
     const { drive, places } = computer()
     chmodSync(drive, 0o555)
@@ -111,6 +132,22 @@ describe('the state the row shows', () => {
     for (const dir of ['p/one', 'p/two', 'p/.coordinator', 'q/three', '.runs/x']) mkdirSync(join(place, dir), { recursive: true })
     expect(await tasksIn(place)).toBe(3)
     expect(await tasksIn(join(place, 'gone'))).toBe(0)
+  })
+
+  it('takes a chosen folder without Althar’s mark, as a drive’s empty mount point, as not there', async () => {
+    const { home, drive } = computer()
+    const mountPoint = join(drive, 'Althar')
+    mkdirSync(mountPoint)
+    const state = await stateOf({
+      chosen: mountPoint,
+      env: undefined,
+      fallback: join(home, 'Althar'),
+      earlier: [],
+      sandboxed: false,
+      home,
+      platform: process.platform,
+    })
+    expect(state).toMatchObject({ problem: 'missing', inUse: '~/Althar' })
   })
 
   it('sends new tasks to the default while the chosen folder isn’t there, and says why', async () => {
@@ -136,7 +173,7 @@ describe('the state the row shows', () => {
     const fallback = join(home, 'Althar')
     mkdirSync(join(fallback, 'p', 'task'), { recursive: true })
     const chosen = join(drive, 'Althar')
-    mkdirSync(chosen)
+    await makeFolder(chosen)
     const moved = await stateOf({
       chosen,
       env: undefined,

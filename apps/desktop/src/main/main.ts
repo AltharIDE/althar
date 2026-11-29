@@ -7,7 +7,7 @@ import { realpath, stat } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { chosenWorktrees, worktreesFrom } from '@althar/runtime/locations'
+import { chosenWorktrees, taskRoot as taskRootOf } from '@althar/runtime/locations'
 
 import { locations as locationsOf } from './locations'
 import { checkPick, earlierWith, makeFolder, stateOf } from './taskFolders'
@@ -207,9 +207,11 @@ const locations = () => locationsOf(process.env, process.platform, homedir())
 const sandboxed = process.env.FLATPAK_ID !== undefined
 const envTaskFolders = process.env.ALTHAR_WORKTREES === '' ? undefined : process.env.ALTHAR_WORKTREES
 const defaultTaskFolders = () => locationsOf({ ...process.env, ALTHAR_WORKTREES: '' }, process.platform, homedir()).worktrees
-let taskRoot = sandboxed
-  ? locations().worktrees
-  : worktreesFrom(process.env, chosenWorktrees(locations().profile), defaultTaskFolders()).folder
+const taskRoot = taskRootOf(
+  sandboxed ? locations().worktrees : (envTaskFolders ?? defaultTaskFolders()),
+  sandboxed || envTaskFolders !== undefined ? null : chosenWorktrees(locations().profile),
+  () => performance.now(),
+)
 
 // Althar is the name windows, window managers and the desktop see, whichever way the app was started.
 app.setName('Althar')
@@ -779,7 +781,9 @@ const startRuntime = () => {
     env: {
       ...process.env,
       ALTHAR_PROFILE: profile,
-      ALTHAR_WORKTREES: taskRoot,
+      // Where new tasks' folders go: the default, and the folder the person chose, which the runtime checks as each is made.
+      ALTHAR_WORKTREES: taskRoot.fallback,
+      ALTHAR_CHOSEN_WORKTREES: taskRoot.chosen ?? '',
       ALTHAR_APP_VERSION: app.getVersion(),
       ALTHAR_LOGS: logs.dir,
       // Where it keeps V8's compiled code between launches, as this process does (compileCache.ts).
@@ -1292,7 +1296,7 @@ handleLocal('althar:show-backup', () => {
 })
 
 // About › Storage (DEV-147): where Althar keeps its data, and the system's file manager opened on one. How big each is, the runtime measures. The window names a place by id, never by path.
-const storagePlaces = () => ({ profile: locations().profile, logs: logs.dir, worktrees: taskRoot })
+const storagePlaces = () => ({ profile: locations().profile, logs: logs.dir, worktrees: taskRoot.root() })
 ipcMain.handle('althar:storage-places', () => storagePlaces())
 ipcMain.handle('althar:storage-show', async (_event, place: unknown) => {
   if (!isPlace(place)) throw new Error(`Althar keeps nothing in ${String(place)}.`)
@@ -1300,41 +1304,43 @@ ipcMain.handle('althar:storage-show', async (_event, place: unknown) => {
 })
 
 /*
- * Where new tasks' folders go (DEV-145): the state as it is now, read again each time the window asks (as Settings opens and the window
- * comes back to the front), so a drive taken out or put back shows, and the runtime is told where to put them from now on. Folders
- * already made stay where they are.
+ * Where new tasks' folders go (DEV-145): the state as it is now, read each time the window asks (as Settings opens and the window
+ * comes back to the front), so a drive taken out or put back shows. Reading changes nothing: the runtime checks the chosen folder
+ * itself as it makes each task's folder, and is told only when the person chooses another. Folders already made stay where they are.
  */
-const taskFolders = async (): Promise<TaskFolders> => {
+const stateNow = async (): Promise<TaskFolders> => {
   await preferencesRead
-  const chosen = sandboxed ? null : preferences.taskFolders
-  const fallback = sandboxed ? locations().worktrees : defaultTaskFolders()
-  const state = await stateOf({
-    chosen,
+  return stateOf({
+    chosen: taskRoot.chosen,
     env: envTaskFolders,
-    fallback,
+    fallback: taskRoot.fallback,
     earlier: preferences.taskFoldersEarlier,
     sandboxed,
     home: homedir(),
     platform: process.platform,
   })
-  const inUse = envTaskFolders ?? (chosen !== null && state.problem === null ? chosen : fallback)
-  if (inUse !== taskRoot) {
-    logs.info('Task folders go elsewhere now', { folder: inUse, problem: state.problem })
-    taskRoot = inUse
-    runtime?.postMessage({ type: 'task-root', folder: inUse })
-  }
-  return state
 }
-void taskFolders().catch(() => undefined)
+
+/* One change of place at a time, in the order asked: each kept, then told to the runtime, before the next begins. A read waits for
+ * the changes asked before it, so it never answers with a place already left. */
+let changing: Promise<unknown> = Promise.resolve()
+const taskFolders = () => changing.then(stateNow)
 
 /** Keeps the person's choice, null for the default, with the place left among the earlier ones; then the state as it now stands. */
-const keepTaskFolders = async (chosen: string | null) => {
-  await preferencesRead
-  const earlier = earlierWith(preferences.taskFoldersEarlier, taskRoot, chosen ?? defaultTaskFolders())
-  const keptEarlier = await writeAppPreference(locations().profile, 'taskFoldersEarlier', earlier)
-  const kept = await writeAppPreference(locations().profile, 'taskFolders', chosen)
-  preferences = { ...preferences, taskFolders: kept, taskFoldersEarlier: keptEarlier }
-  return taskFolders()
+const keepTaskFolders = (chosen: string | null) => {
+  const kept = changing.then(async () => {
+    await preferencesRead
+    const earlier = earlierWith(preferences.taskFoldersEarlier, taskRoot.root(), chosen ?? taskRoot.fallback)
+    const keptEarlier = await writeAppPreference(locations().profile, 'taskFoldersEarlier', earlier)
+    const keptChosen = await writeAppPreference(locations().profile, 'taskFolders', chosen)
+    preferences = { ...preferences, taskFolders: keptChosen, taskFoldersEarlier: keptEarlier }
+    taskRoot.choose(keptChosen)
+    runtime?.postMessage({ type: 'task-root', chosen: keptChosen })
+    logs.info('Task folders chosen', { chosen: keptChosen })
+    return stateNow()
+  })
+  changing = kept.catch(() => undefined)
+  return kept
 }
 
 ipcMain.handle('althar:task-folders', () => taskFolders())
@@ -1348,15 +1354,15 @@ handleLocal('althar:choose-task-folders', async (event) => {
     title: 'Choose where task folders go',
     message: 'Althar makes a folder named Althar in the one you choose.',
     buttonLabel: 'Choose',
-    defaultPath: dirname(taskRoot),
+    defaultPath: dirname(taskRoot.root()),
   }
   const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
   const picked = result.canceled ? undefined : result.filePaths[0]
   if (picked === undefined) return null
   await preferencesRead
   const known = [
-    defaultTaskFolders(),
-    taskRoot,
+    taskRoot.fallback,
+    taskRoot.root(),
     ...preferences.taskFoldersEarlier,
     ...(preferences.taskFolders === null ? [] : [preferences.taskFolders]),
   ]

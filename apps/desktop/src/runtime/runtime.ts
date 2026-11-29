@@ -12,6 +12,7 @@ import {
   connection,
   Connectivity,
   databaseIn,
+  taskRoot,
   Failures,
   Folders,
   Instance,
@@ -168,13 +169,17 @@ const failingUpdate =
     : {}
 
 /*
- * Where new tasks' folders go: as the main process started the runtime, then as it says once the person chooses another place in
- * Settings, or the one chosen can't be used (a drive not connected) or can again. Folders already made stay where they are: the store
- * holds their paths. Read through `liveRoot` on the config the services are given, never copied out of it.
+ * Where new tasks' folders go (DEV-145): the folder the person chose in Settings while it can be used, else ALTHAR_WORKTREES, which the
+ * main process sets to the default. Checked here, each time a task's folder is made, so a drive taken out or put back counts whether
+ * or not Settings is open, an automation's task too; main only says when the person chooses another. Folders already made stay where
+ * they are: the store holds their paths. Read through `liveRoot` on the config the services are given, never copied out of it.
  */
-let taskRoot = required('ALTHAR_WORKTREES')
+const chosenRoot = process.env.ALTHAR_CHOSEN_WORKTREES
+const roots = taskRoot(required('ALTHAR_WORKTREES'), chosenRoot !== undefined && isAbsolute(chosenRoot) ? chosenRoot : null, () =>
+  performance.now(),
+)
 const liveRoot = <T extends object>(config: T): T =>
-  Object.defineProperty(config, 'worktreeRoot', { get: () => taskRoot, enumerable: true, configurable: true })
+  Object.defineProperty(config, 'worktreeRoot', { get: () => roots.root(), enumerable: true, configurable: true })
 
 const options = {
   database: databaseIn(profile),
@@ -513,7 +518,7 @@ parent.on('message', (message) => {
     readonly online?: boolean
     readonly on?: boolean
     readonly owners?: unknown
-    readonly folder?: unknown
+    readonly chosen?: unknown
   } | null
   const port = message.ports[0]
   if (data?.type === 'sealed' && data.requestId !== undefined) {
@@ -536,7 +541,9 @@ parent.on('message', (message) => {
   if (data?.type === 'online' && typeof data.online === 'boolean') tellOnline(data.online)
   if (data?.type === 'load' && typeof data.on === 'boolean') tellLoad(data.on)
   // Where new tasks' folders go from now on; only an absolute path, as the main process checked it.
-  if (data?.type === 'task-root' && typeof data.folder === 'string' && isAbsolute(data.folder)) taskRoot = data.folder
+  // The person chose another place for new tasks' folders, or the default again (null).
+  if (data?.type === 'task-root' && (data.chosen === null || (typeof data.chosen === 'string' && isAbsolute(data.chosen))))
+    roots.choose(data.chosen)
   // Interrupting the program closes its scope: every session is stopped and recorded first.
   if (data?.type === 'shutdown') {
     Effect.runFork(Effect.logInfo('Runtime stopping').pipe(Effect.provide(Logger.layer([stdoutLogger]))))

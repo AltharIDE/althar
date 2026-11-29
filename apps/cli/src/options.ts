@@ -22,14 +22,23 @@ import { chosenWorktrees, defaultProfile, defaultWorktrees, worktreesFrom } from
 
 export { defaultProfile, defaultWorktrees }
 
-/** Where new tasks' folders go, as the app has it: ALTHAR_WORKTREES, else the folder chosen in its Settings where it is there, else the default. */
-export const defaultTaskFolders = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
-  worktreesFrom(env, chosenWorktrees(defaultProfile(env, platform)), defaultWorktrees({})).folder
+/**
+ * Where new tasks' folders go for a profile, as the app has it: ALTHAR_WORKTREES, else the folder chosen in the app's Settings for that
+ * profile where it can be used now, else the default. Asked once the profile is known, --profile's or the default.
+ */
+export const taskFoldersFor =
+  (env: NodeJS.ProcessEnv) =>
+  (profile: string): string =>
+    worktreesFrom(env, chosenWorktrees(profile), defaultWorktrees({})).folder
+
+/** The worktrees given, or where they go for the profile chosen. */
+export type WorktreesDefault = string | ((profile: string) => string)
+export const worktreesOf = (given: WorktreesDefault, profile: string) => (typeof given === 'string' ? given : given(profile))
 
 /** Reads the arguments, or says what is wrong with them. */
 export const parseOptions = (
   args: ReadonlyArray<string>,
-  defaults: { readonly profile: string; readonly worktrees: string },
+  defaults: { readonly profile: string; readonly worktrees: WorktreesDefault },
 ): { readonly options: Options } | { readonly error: string } => {
   const flags = new Map<string, string>()
   const positional: Array<string> = []
@@ -52,14 +61,15 @@ export const parseOptions = (
   const task = flags.get('task')
   if (task === undefined || task.trim() === '') return { error: 'Give the task a title with --task.' }
   const model = flags.get('model')
+  const profile = flags.get('profile') ?? defaults.profile
   return {
     options: {
       folder,
       task: task.trim(),
       agent: flags.get('agent') ?? 'claude-code',
       ...(model === undefined ? {} : { model }),
-      profile: flags.get('profile') ?? defaults.profile,
-      worktrees: flags.get('worktrees') ?? defaults.worktrees,
+      profile,
+      worktrees: flags.get('worktrees') ?? worktreesOf(defaults.worktrees, profile),
     },
   }
 }
