@@ -63,12 +63,11 @@ its installs, builds and tests easily takes several GB and many cores.
   30 seconds with no work (`busy.quiet`), so a pause in a test run doesn't
   flip it back and forth. Where the CPU can't be read, as on Windows, it
   counts, because when in doubt Althar protects the computer.
-- **Only a run under way keeps a place through background commands.** Once a
-  task's latest run succeeds, fails, is cancelled or is suspended, or the task
-  is done or abandoned, anything it left running takes no place, and nor does
-  anything left by a task with no run, such as a chat. A preview stays
+- **A finished task keeps no place through background commands.** Once its
+  latest run succeeds, fails, is cancelled or is suspended, or the task is
+  done or abandoned, anything it left running takes no place. A preview stays
   available to click around without reserving an agent. CPU accounting above
-  still applies to a run under way. A live turn always counts, including on
+  still applies to unfinished work. A live turn always counts, including on
   a done or suspended task and on a helper whose lead has finished its turn.
   Stale step and starting records on a done, abandoned or suspended task do
   not count; the helper's own session decides whether it is working.
