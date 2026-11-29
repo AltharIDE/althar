@@ -55,7 +55,17 @@ export interface TaskPartModel {
    * `standing`, it is Merge, and where its merge stands from the press on: pressed, the row stays where it was while it
    * merges, Merge answering the press in its place.
    */
-  act?: { label: string; onClick?: () => void; standing?: MergeStanding | null } | undefined
+  act?:
+    | {
+        label: string
+        onClick?: () => void
+        standing?: MergeStanding | null
+        /** It is Merge when checks pass: once pressed (`standing` waiting), it says so, with Don't merge beside it. */
+        whenGreen?: boolean
+        /** Don't merge, for a merge waiting for its checks. */
+        onLeave?: () => void
+      }
+    | undefined
   /** Where it stands, as the part says it when open. */
   facts?: ReadonlyArray<readonly [string, ReactNode]>
   /** What else it shows when open: the files it changed, the failing check's last lines, the findings. */
@@ -257,7 +267,8 @@ export function PartsDrill({ parts, kinds }: { parts: ReadonlyArray<TaskPartMode
   }
 
   // Merged from its row, a part stays there while it merges, its Merge answering the press, though it no longer waits.
-  const stays = (one: TaskPartModel) => waits(one) || one.act?.standing === 'merging'
+  // So does one waiting to merge once its checks pass, with Don't merge beside it.
+  const stays = (one: TaskPartModel) => waits(one) || one.act?.standing === 'merging' || one.act?.standing === 'waiting'
   const now = parts.filter(stays)
   const live = parts.filter((one) => one.tone === 'live' && !stays(one))
   const rest = parts.filter((one) => !stays(one) && one.tone !== 'live')
@@ -283,7 +294,13 @@ export function PartsDrill({ parts, kinds }: { parts: ReadonlyArray<TaskPartMode
               </button>
               {one.act !== undefined &&
                 (one.act.standing !== undefined ? (
-                  <MergeButton size="small" standing={one.act.standing} onMerge={one.act.onClick ?? (() => open(one))}>
+                  <MergeButton
+                    size="small"
+                    standing={one.act.standing}
+                    onMerge={one.act.onClick ?? (() => open(one))}
+                    {...(one.act.whenGreen === true ? { whenGreen: true } : {})}
+                    {...(one.act.onLeave === undefined ? {} : { onLeave: one.act.onLeave })}
+                  >
                     {one.act.label}
                   </MergeButton>
                 ) : (

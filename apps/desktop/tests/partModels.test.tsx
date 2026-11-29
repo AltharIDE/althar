@@ -230,6 +230,29 @@ describe('a task’s parts where it has little or several kinds of work', () => 
     })
   })
 
+  it('offers Merge when checks pass in Merge’s place while its checks run, waits with Don’t merge, and says why it came back', () => {
+    const running = change({ draft: false, checks: checks({ outcome: 'running', passed: 1, running: 1 }) })
+    const green = { waiting: vi.fn(() => false), back: vi.fn((): string | null => null), onPress: vi.fn(), onLeave: vi.fn() }
+    const rowOf = () =>
+      partsOf(thread({ worktree: null, changes: [running] }), { ...actions(), whenGreen: green }).find((one) => one.id.startsWith('pr:'))
+    const offered = rowOf()
+    expect(offered?.tone).toBe('you')
+    expect(offered?.act).toMatchObject({ label: 'Merge when checks pass', standing: null, whenGreen: true })
+    offered?.act?.onClick?.()
+    expect(green.onPress).toHaveBeenCalledWith(running.url, running.head)
+    // Without it, nothing to press while checks run, as before.
+    expect(partsOf(thread({ worktree: null, changes: [running] }), actions()).find((one) => one.id.startsWith('pr:'))?.act).toBeUndefined()
+    green.waiting.mockReturnValue(true)
+    const waiting = rowOf()
+    expect(waiting?.act).toMatchObject({ standing: 'waiting', whenGreen: true })
+    waiting?.act?.onLeave?.()
+    expect(green.onLeave).toHaveBeenCalledWith(running.url)
+    expect(waiting?.actions?.map((one) => one.label)).toContain('Don’t merge')
+    green.waiting.mockReturnValue(false)
+    green.back.mockReturnValue('Not merged: a new commit was pushed.')
+    expect(rowOf()?.facts).toContainEqual([partsText.notMerged, 'Not merged: a new commit was pushed.'])
+  })
+
   it('offers a Local checkout’s move back, and lets a waiting move be called off', () => {
     const move = vi.fn(),
       dropMove = vi.fn(),
