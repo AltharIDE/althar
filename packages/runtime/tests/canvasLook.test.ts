@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import { assert, describe, it } from '@effect/vitest'
 
 import { drawnOf, fileAt, pathAsked } from '../src/canvasLook'
@@ -88,8 +90,14 @@ describe('where an artifact’s chat writes its canvases', () => {
   const copy = (worktree: string, within: string | null = null) => ({ worktree, within }) as never
 
   it('is the folder canvas_publish reads: its one copy’s, or the one holding several, never a copy inside it', () => {
-    assert.strictEqual(canvasesFolderOf({ cwd: '/t/app/web', repositories: [copy('/t/app', 'web')] }), '/t/app/.althar/canvases')
-    assert.strictEqual(canvasesFolderOf({ cwd: '/t', repositories: [copy('/t/althar'), copy('/t/althar-mobile')] }), '/t/.althar/canvases')
-    assert.strictEqual(canvasesFolderOf({ cwd: '/t', repositories: [] }), '/t/.althar/canvases')
+    assert.strictEqual(
+      canvasesFolderOf({ cwd: '/t/app/web', repositories: [copy('/t/app', 'web')] }),
+      join('/t/app', '.althar', 'canvases'),
+    )
+    assert.strictEqual(
+      canvasesFolderOf({ cwd: '/t', repositories: [copy('/t/althar'), copy('/t/althar-mobile')] }),
+      join('/t', '.althar', 'canvases'),
+    )
+    assert.strictEqual(canvasesFolderOf({ cwd: '/t', repositories: [] }), join('/t', '.althar', 'canvases'))
   })
 })
