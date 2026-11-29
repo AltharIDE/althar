@@ -74,6 +74,11 @@ export const SessionsApi = RpcGroup.make(
     Schema.Void,
   ),
   /**
+   * Asks the project's coordinator to fix what stops a step's agent on this computer (DEV-285): it hears the cause in
+   * its news, puts it right or plans a fix, and tries the step again once it is gone. The call stays open meanwhile.
+   */
+  command('FixWithCoordinator', { attentionId: Schema.String }, Schema.Void),
+  /**
    * Hands a step held for a usage limit to another agent, on the account and
    * model the person picked, rather than waiting for the reset: as answering
    * its call would. A lead's step without a free place waits its turn in Up next.

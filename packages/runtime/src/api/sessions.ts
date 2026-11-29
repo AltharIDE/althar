@@ -16,6 +16,7 @@ import { Coordinator } from '../Coordinator'
 import { Runs } from '../Runs'
 import { Tasks } from '../Tasks'
 import { Sessions } from '../Sessions'
+import { askToFix } from '../startCause'
 import { cancelWaitingTurn } from '../upNextMoves'
 import type { ApiKit } from './kit'
 
@@ -35,6 +36,8 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope }: ApiKit) =>
     const sql = yield* SqlClient.SqlClient
     // What writes a project's notes needs, as the services have it.
     const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto>()
+    // What asking the coordinator to fix a step's local cause reads, as the services have it.
+    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
     const pullRequests = yield* Changes
     const busy = yield* Busy
     const automations = yield* Automations
@@ -90,6 +93,22 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope }: ApiKit) =>
               attentionId,
               answer,
               sender,
+            })
+          }),
+        ),
+      FixWithCoordinator: ({ commandId, attentionId }) =>
+        api(
+          Effect.gen(function* () {
+            const said = yield* envelope('attention.fix_with_coordinator', { attentionId }, commandId)
+            const asked = yield* Effect.provideContext(askToFix(attentionId, said), folderStore)
+            yield* coordinator.say({
+              envelope: said,
+              threadId: asked.threadId,
+              body: asked.body,
+              disposition: 'after_current',
+              sender: { kind: 'internal' },
+              origin: 'news',
+              quiet: true,
             })
           }),
         ),

@@ -2858,6 +2858,17 @@
         "prompt": {
           "type": "string"
         },
+        "reviewRequested": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "schedule": {
           "$ref": "#/$defs/Schedule"
         },
@@ -2933,6 +2944,17 @@
         "prompt": {
           "type": "string"
         },
+        "reviewRequested": {
+          "anyOf": [
+            {
+              "enum": [true],
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "runs": {
           "items": {
             "$ref": "#/$defs/AutomationRun"
@@ -3001,6 +3023,17 @@
             "kind": {
               "enum": ["review"],
               "type": "string"
+            },
+            "reviewRequested": {
+              "anyOf": [
+                {
+                  "enum": [true],
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": ["kind"],
@@ -9254,6 +9287,16 @@
           "type": "string"
         },
         "failure": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "local": {
           "anyOf": [
             {
               "type": "string"
@@ -19583,6 +19626,39 @@
             }
           ]
         },
+        "cause": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "askedAt": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "path": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "detail": {
           "anyOf": [
             {
@@ -19701,6 +19777,7 @@
             "sign_in_ended",
             "not_installed",
             "waiting_on_person",
+            "local_cause",
             "push_refused"
           ],
           "type": "string"
@@ -27091,6 +27168,30 @@
           }
         },
         "required": ["commandId", "taskId"],
+        "type": "object"
+      },
+      "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "FixWithCoordinator": {
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "attentionId": {
+            "type": "string"
+          },
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          }
+        },
+        "required": ["commandId", "attentionId"],
         "type": "object"
       },
       "socket": false,
