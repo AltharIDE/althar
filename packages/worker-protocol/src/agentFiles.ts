@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { create } from '@bufbuild/protobuf'
 import {
   AgentFileChunkSchema,
+  AgentFileListSchema,
   AgentFilePutSchema,
   AgentFileRequestSchema,
   type AgentHomeFrame,
@@ -34,6 +35,16 @@ interface PendingFile {
 
 export type FilePayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'fileResult' | 'fileChunk' }>
 export type FilePutPayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'filePutResult' }>
+export type FileListingPayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'fileListing' }>
+
+/** A file beneath a folder of a worker's checkout, by its path from that folder, as a listing says it. */
+export interface WorkerListedFile {
+  readonly path: string
+  readonly size: number
+}
+
+/** The most files a worker lists of a folder: more, and it says it can't. */
+export const MAX_WORKER_LISTED_FILES = 512
 
 /** Where a worker takes a file the home puts in a run's checkout: beneath its .althar folder, and nowhere else. */
 export const validWorkerPutPath = (path: string) => path.startsWith('.althar/') && validWorkerFilePath(path)
@@ -67,7 +78,49 @@ export const makeWorkerFiles = (
     if (put !== undefined) clearTimeout(put.timer)
     return put
   }
+  /** The folder being listed now, one at a time, until the worker says what it holds. */
+  let listing:
+    | { readonly id: string; readonly done: Deferred<ReadonlyArray<WorkerListedFile>>; readonly timer: ReturnType<typeof setTimeout> }
+    | undefined
+  const listDone = () => {
+    const list = listing
+    listing = undefined
+    if (list !== undefined) clearTimeout(list.timer)
+    return list
+  }
   return {
+    /** The regular files beneath a folder of the checkout, by their paths from it, as the worker lists them. */
+    list(workspaceId: string, relativePath: string): Promise<ReadonlyArray<WorkerListedFile>> {
+      if (!owns() || listing !== undefined || !validWorkerFilePath(relativePath))
+        return Promise.reject(new Error('The worker can’t list this folder now.'))
+      const fileId = 'wfl_' + randomBytes(16).toString('hex')
+      const done = deferred<ReadonlyArray<WorkerListedFile>>()
+      void done.promise.catch(() => undefined)
+      listing = {
+        id: fileId,
+        done,
+        timer: setTimeout(() => invalid('The worker did not list the folder.'), FILE_TIMEOUT).unref(),
+      }
+      send({ case: 'fileList', value: create(AgentFileListSchema, { file: { runId, fileId }, workspaceId, relativePath }) })
+      return done.promise
+    },
+    listed(frame: FileListingPayload) {
+      const list = listing
+      if (list === undefined || !owns() || frame.value.file?.runId !== runId || frame.value.file.fileId !== list.id)
+        return invalid('The worker listed a folder the home didn’t ask for.')
+      const { unavailable, files } = frame.value
+      if (
+        (unavailable && files.length > 0) ||
+        files.length > MAX_WORKER_LISTED_FILES ||
+        new Set(files.map((one) => one.path)).size !== files.length ||
+        files.some((one) => !validWorkerFilePath(one.path))
+      )
+        return invalid('The worker sent an invalid folder listing.')
+      listDone()
+      if (unavailable)
+        list.done.reject(new Error(`The folder isn’t there on the worker, or holds more than ${MAX_WORKER_LISTED_FILES} files.`))
+      else list.done.resolve(files.map(({ path, size }) => ({ path, size })))
+    },
     /** Puts a file beneath the checkout's .althar folder, replacing one there: settles once the worker says it was written. */
     async write(workspaceId: string, relativePath: string, bytes: Uint8Array) {
       if (!owns() || putting !== undefined || !validWorkerPutPath(relativePath) || bytes.byteLength > MAX_FILE)
@@ -138,6 +191,7 @@ export const makeWorkerFiles = (
     close: (cause: Error) => {
       clear()?.done.reject(cause)
       putDone()?.done.reject(cause)
+      listDone()?.done.reject(cause)
     },
   }
 }
