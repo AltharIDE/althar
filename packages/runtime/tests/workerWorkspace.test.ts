@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { assert, it } from '@effect/vitest'
+import { sendSizeWords } from '@althar/worker-protocol/agent-runs'
 import { Effect, Exit } from 'effect'
 import { git, treeOf } from '../src/git'
-import { acceptWorkerPatch, prepareWorkerWorkspace, sendSizeWords, sentWords, verifyWorkerIndex } from '../src/workerWorkspace'
+import { acceptWorkerPatch, prepareWorkerWorkspace, verifyWorkerIndex } from '../src/workerWorkspace'
+import { sentWords } from '../src/words'
 import { repository } from './support'
 
 it.live('transfers a task checkout, imports the worker’s original commit and keeps later uncommitted files', () =>

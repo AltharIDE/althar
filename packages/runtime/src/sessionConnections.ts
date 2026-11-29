@@ -72,10 +72,9 @@ import { taskWorker, type WorkerExecution } from './workerExecution'
 import { WorkerTaken } from './workerWait'
 import { workerSkillFiles } from './workerSkills'
 import { workerStdioMcp } from './workerMcp'
-import { sentWords } from './workerWorkspace'
 import { startsAgain } from './startAgain'
 import { needsAcross, needsOn, toolsToInstall } from './toolNeeds'
-import { folderGoneWords, modelGoneWords, modelMissingWords, signInEndedWords, summarize } from './words'
+import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from './words'
 
 export interface SessionConnectionsDependencies {
   readonly accounts: Accounts['Service']

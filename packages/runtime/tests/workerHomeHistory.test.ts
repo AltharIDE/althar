@@ -20,7 +20,7 @@ import { workerCertificates } from '../../worker-protocol/integration/worker-cer
 import { workerExecution } from '../src/workerHome/execution'
 import { configureWorkers, listenWorkers, workerCertificate } from '../src/workerHome/network'
 import { openWorkerStore } from '../src/workerHome/store'
-import { sentWords } from '../src/workerWorkspace'
+import { sentWords } from '../src/words'
 import { repository } from './support'
 import { workerTestDirectory } from './workerTestFiles'
 

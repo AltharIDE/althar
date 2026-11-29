@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
-import { acceptWorkerPatch, prepareWorkerWorkspace, sendSizeWords, verifyWorkerIndex, type WorkerSendLimits } from '../workerWorkspace'
+import { acceptWorkerPatch, prepareWorkerWorkspace, verifyWorkerIndex, type WorkerSendLimits } from '../workerWorkspace'
 import type { CapturedWorkerCheckout, WorkerAdmin, WorkerExecution, WorkerExecutionPlatform, WorkerSetupOutcome } from '../workerExecution'
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import {
@@ -12,6 +12,7 @@ import {
   type AgentWorkerPool,
   type WorkerAgentProcess,
   type WorkerManagedProcess,
+  sendSizeWords,
   WORKER_UPDATE_UNSUPPORTED,
 } from '@althar/worker-protocol/agent-runs'
 import { Effect, Scope, Semaphore } from 'effect'

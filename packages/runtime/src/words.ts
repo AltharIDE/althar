@@ -3,6 +3,7 @@ import { basename, dirname } from 'node:path'
 import { MESSAGE_FILES, MESSAGE_IMAGES, NOTE_LENGTH } from '@althar/contracts'
 import { products } from '@althar/connectors'
 import { closingErrorLine, closingFailureOf, firstErrorLine, type StartFailure, startFailureOf } from '@althar/provider-adapters'
+import { sendSizeWords } from '@althar/worker-protocol/agent-runs'
 import { Cause, Option } from 'effect'
 
 import { thisDevice } from './device'
@@ -108,6 +109,15 @@ export const modelGoneWords = (model: string, within: string) =>
 
 /** An agent that couldn't start where the folder it starts in is gone: deleted by hand, or a Local task's checkout moved. */
 export const folderGoneWords = (path: string) => `Its folder isn't there any more: ${path}.`
+
+/** What the home sent a worker as a task started there, for the thread: its size, and what it carried. */
+export const sentWords = (sent: { readonly bytes: number; readonly thin: boolean; readonly keeps: boolean }, worker: string): string => {
+  const size = sendSizeWords(sent.bytes)
+  if (sent.thin) return `Sent ${size} to ${worker}: only what’s new to the history it keeps.`
+  if (sent.keeps)
+    return `Sent ${size} to ${worker}: the project’s history with the task’s changes. It keeps the history, so later sends carry only what’s new.`
+  return `Sent ${size} to ${worker}: the task’s whole history with its changes. Update the worker so later sends carry only what’s new.`
+}
 
 /** An agent that isn't there to start, by the command Althar ran: installing it is the way on. */
 const notInstalledWords = (command: string) =>
