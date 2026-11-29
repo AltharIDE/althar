@@ -56,7 +56,13 @@ const stuckCall = (taskId: string) =>
       sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE task_id = ${taskId} AND kind = 'stuck' AND state = 'open'`,
       (rows) => rows.length === 1,
     )
-    return JSON.parse(call?.payload ?? '{}') as { step: string; why: string; agentId: string | null; tried?: ReadonlyArray<string> }
+    return JSON.parse(call?.payload ?? '{}') as {
+      step: string
+      why: string
+      detail: string | null
+      agentId: string | null
+      tried?: ReadonlyArray<string>
+    }
   })
 
 /** What the record notes of each step that missed its report: who, and who it was handed to. */
@@ -102,6 +108,8 @@ describe('a step that ends without its report', () => {
       assert.notStrictEqual(taker, 'claude-code')
       const [said] = yield* saidOf(task.threadId)
       assert.match(said?.title ?? '', /^.+ ended twice without a report\. .+ takes the work over\.$/)
+      // What it last did, as its thread says it, so nobody needs to open it to tell why (DEV-311).
+      assert.include(said?.title ?? '', "It last said: “Done. Althar's finish_step and report_review aren't among my tools.”")
       assert.strictEqual(said?.about, 'stall')
       // The record notes which model missed, and who took the step: counted for the week.
       assert.deepStrictEqual(
@@ -146,6 +154,8 @@ describe('a step that ends without its report', () => {
       const { task } = yield* planned('Fix the heading. [lead:finish]', [{ key: 'implement', agentId: 'claude-code' }])
       const call = yield* stuckCall(task.taskId)
       assert.deepStrictEqual([call.step, call.why, call.agentId, call.tried], ['implement', 'no_report', 'claude-code', undefined])
+      // The card says what it last did, not only that it stopped.
+      assert.strictEqual(call.detail, "It last said: “Done. Althar's finish_step and report_review aren't among my tools.”")
       assert.deepStrictEqual(
         (yield* missed).map((one) => [one.agentId, one.handedTo]),
         [['claude-code', null]],

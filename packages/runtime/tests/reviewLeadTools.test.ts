@@ -73,7 +73,7 @@ const githubWithPull = (at: { readonly working: string; readonly bare: string })
 }
 
 describe('a review’s lead', () => {
-  it.live('can’t settle it as done before its draft is posted', () => {
+  it.live('can’t settle it as done while it is at work, before it drafts anything', () => {
     const at = hosted()
     const github = githubWithPull(at)
     return Effect.gen(function* () {
@@ -87,7 +87,7 @@ describe('a review’s lead', () => {
       const lead: ToolAccess = { role: 'lead', projectId, threadId: started.threadId, sessionId: 'none', taskId: started.taskId }
       assert.match(
         yield* callTool(lead, 'settle_task', { how: 'done' }),
-        /^Nothing changed: .* reviews a pull request: it settles once its draft is posted, which the person does, or discards, on its draft\. To set it aside, keep it for later instead\.$/,
+        /^Nothing changed: .* can’t be marked done yet: it is still at work, or something on it waits on the person\.$/,
       )
       const sql = yield* SqlClient.SqlClient
       assert.deepStrictEqual(yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${started.taskId}`, [{ state: 'open' }])

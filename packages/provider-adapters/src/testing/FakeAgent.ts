@@ -73,6 +73,11 @@ export const scenarios = {
   fetch: 'fetch',
   /** A tool call that says what it is, then asks permission with nothing but its id, as Codex does for an MCP tool. */
   bareAsk: 'bare-ask',
+  /**
+   * Asks for one of Althar's own tools as Claude Code's bridge does (claude-agent-acp 0.113.0): titled by server and tool,
+   * `althar: report_review`, of kind `other`, the tool's name only in `_meta.claudeCode`.
+   */
+  claudeMcpAsk: 'claude-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
   updates: 'updates',
   /** Usage updates that carry Claude Code's rate-limit event in `_meta`: the five-hour window at 82 percent, then the weekly at 40. */
@@ -2683,6 +2688,19 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           }
           await update({ sessionUpdate: 'tool_call', ...described, status: 'pending' })
           const chosen = await ask({ toolCallId: 'call-4' }, permissionOptions(false))
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
+        case scenarios.claudeMcpAsk: {
+          const asked = {
+            toolCallId: 'call-5',
+            title: 'althar: report_review',
+            kind: 'other' as const,
+            rawInput: { verdict: 'pass', summary: 'Fine.' },
+            _meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'sdk' } } },
+          }
+          await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
+          const chosen = await ask(asked, permissionOptions(false))
           await say(`chosen=${chosen}`)
           return ended()
         }

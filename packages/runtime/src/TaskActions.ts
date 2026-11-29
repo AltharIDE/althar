@@ -321,13 +321,16 @@ export class TaskActions extends Context.Service<
             pullOpen: number
             reviews: number
             answered: number
+            /** A review draft it keeps, posted or waiting: one with none has nothing ever to post. */
+            drafted: number
           }>`
             SELECT k.id, k.slug, k.title, k.project_id, t.id AS thread_id,
               CASE WHEN ${sql.unsafe(quickIn('k'))} OR EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review')
                 THEN 0 ELSE 1 END AS change,
               ${sql.unsafe(keepWaitsIn('k'))} AS pull_open,
               EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review') AS reviews,
-              ${sql.unsafe(answeredIn('k'))} AS answered
+              ${sql.unsafe(answeredIn('k'))} AS answered,
+              EXISTS (SELECT 1 FROM review_drafts r WHERE r.task_id = k.id AND r.state <> 'discarded') AS drafted
             FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             WHERE k.project_id = ${projectId} AND (k.id = ${reference} OR k.slug = ${reference})`
           return task === undefined
@@ -520,8 +523,9 @@ export class TaskActions extends Context.Service<
             case 'done': {
               if (standing.state === 'done') return nothing(`${task.slug} is done already: it is in Settled.`)
               if (standing.state === 'abandoned') return nothing(`${task.slug} is discarded: restart it first.`)
-              // A review posted and answered since is finished as a quick task is; one with a draft settles as it is posted.
-              if (task.reviews === 1 && (task.answered !== 1 || standing.state !== 'open'))
+              // A review posted and answered since is finished as a quick task is; one with a draft settles as it is posted. One with
+              // nothing drafted to post, as where its draft couldn't be saved (DEV-315), settles once its lead has finished.
+              if (task.reviews === 1 && task.drafted === 1 && (task.answered !== 1 || standing.state !== 'open'))
                 return nothing(
                   `${task.slug} reviews a pull request: it settles once its draft is posted, which the person does, or discards, on its draft. To set it aside, keep it for later instead.`,
                 )

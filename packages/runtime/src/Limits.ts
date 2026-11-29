@@ -225,12 +225,15 @@ export const noReportWords = (input: {
   readonly from: { readonly agent: string; readonly model: string | null }
   readonly to: { readonly agent: string; readonly model: string | null }
   readonly step?: keyof typeof outStep
+  /** What it last did, as `lastDone` says it, where its thread says anything. */
+  readonly did?: string | null
 }): string => {
   const same = input.from.model !== null && input.from.model === input.to.model
   const name = (who: { readonly agent: string; readonly model: string | null }) =>
     who.model === null ? who.agent : same ? `${who.model} on ${who.agent}` : who.model
   const work = input.step === undefined ? 'the step' : outStep[input.step].work
-  return `${name(input.from)} ended twice without a report. ${name(input.to)} takes ${work} over.`
+  const did = input.did === undefined || input.did === null ? '' : ` ${input.did}`
+  return `${name(input.from)} ended twice without a report.${did} ${name(input.to)} takes ${work} over.`
 }
 
 /**

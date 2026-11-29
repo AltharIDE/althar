@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { askOf, isSettleable, kindWords, takesDone } from '../src/renderer/shared/calls'
+import { askOf, isFinished, isSettleable, kindWords, takesDone } from '../src/renderer/shared/calls'
 import { readyText, readyWordOf } from '../src/renderer/shared/standing'
 
 describe('a change its lead built nothing for', () => {
@@ -34,5 +34,17 @@ describe('a change its lead built nothing for', () => {
     expect(askOf('Built nothing.\n- Waiting on a key\n- Needs a decision')).toBe('Needs a decision')
     expect(askOf('  \n')).toBeNull()
     expect(askOf(null)).toBeNull()
+  })
+})
+
+describe('a review of a pull request whose lead finished with nothing drafted to post', () => {
+  const none = { posted: null, waiting: false, verdict: null } as const
+
+  it('settles as Done, as where its draft couldn’t be saved, and one with a draft waits for it to be posted', () => {
+    expect(isFinished({ kind: 'review', phase: 'ready', reviewing: none })).toBe(true)
+    expect(takesDone({ kind: 'review', reviewing: none })).toBe(true)
+    expect(takesDone({ kind: 'review', reviewing: { ...none, verdict: 'changes' } })).toBe(false)
+    expect(takesDone({ kind: 'review', reviewing: { ...none, verdict: 'changes', waiting: true } })).toBe(false)
+    expect(isFinished({ kind: 'review', phase: 'working', reviewing: none })).toBe(false)
   })
 })

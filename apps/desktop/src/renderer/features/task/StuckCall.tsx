@@ -95,7 +95,8 @@ export const text = {
     // What went wrong, in a few words: the buttons under it are the ways on.
     switch (stuck.why) {
       case 'no_report':
-        return `${agent} stopped without saying whether the step is done.`
+        // What it last did, where Althar could tell: a refused call and why, how its turn ended, its last words (DEV-311).
+        return `${agent} stopped without saying whether the step is done.${stuck.detail === null ? '' : ` ${stuck.detail}`}`
       case 'session_ended':
         return stuck.detail === null ? `${agent} closed before finishing the step.` : `${stuck.detail} It waits for you to start it again.`
       case 'transient':

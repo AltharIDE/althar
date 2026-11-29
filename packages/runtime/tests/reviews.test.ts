@@ -249,6 +249,11 @@ describe('reviewing someone else’s pull request', () => {
         const [draft] = yield* cardsIn(task?.threadId ?? '')
         assert.deepInclude(draft?.comments[0], comment)
         assert.isEmpty(host.reviewsPosted)
+        // With its draft waiting for the person, it settles only as that is posted.
+        assert.match(
+          yield* callTool(lead(projectId, task?.threadId ?? '', task?.id ?? ''), 'settle_task', { how: 'done' }),
+          /it settles once its draft is posted/,
+        )
         const reviews = yield* Reviews
         const person = (yield* Instance).personId
         yield* reviews.change(draft?.draftId ?? '', { verdict: 'changes' }, person)

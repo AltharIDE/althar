@@ -68,14 +68,21 @@ export const readyText = {
 /** What a review after a merge found, in a word: how many. */
 export const foundWords = (n: number) => `Review found ${n}`
 
-/** What a review task's card knows of its review: whether it was posted, and whether a draft waits since. */
-export type Reviewing = { readonly posted: unknown; readonly waiting?: boolean | undefined } | null | undefined
+/** What a review task's card knows of its review: whether it was posted, whether a draft waits since, and its latest verdict. */
+export type Reviewing = { readonly posted: unknown; readonly waiting?: boolean | undefined; readonly verdict?: unknown } | null | undefined
 
 /**
  * A review whose review was posted, written to again, that its lead answered
  * drafting nothing to post: finished, as a quick task is (ADR-051).
  */
 export const isAnswered = (reviewing: Reviewing): boolean => reviewing != null && reviewing.posted != null && reviewing.waiting === false
+
+/**
+ * A review with nothing drafted to post: none saved, as where its draft couldn't be (DEV-315), or the one it had discarded.
+ * Once its lead has finished, Done settles it, as nothing will ever post.
+ */
+export const isUndrafted = (reviewing: Reviewing): boolean =>
+  reviewing != null && reviewing.posted == null && reviewing.waiting === false && reviewing.verdict == null
 
 /** Whether a task has commits after its last pull request merged or closed (or with none), and no pull request open to accept. */
 export const isUnshipped = (task: {

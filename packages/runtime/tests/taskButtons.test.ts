@@ -161,7 +161,8 @@ describe('settle_task, from a lead', () => {
       )
       assert.include(yield* titles(one.threadId), 'The lead of “Read the logs” kept this task for later: the person asked')
 
-      // Made a review of a pull request: its lead settles only it, and done waits for its draft to be posted.
+      // Made a review of a pull request: its lead settles only it; with nothing drafted to post, as where its draft couldn't be
+      // saved (DEV-315), done settles it (one with a draft waits for it to be posted, as reviews.test.ts has it).
       const at = new Date().toISOString()
       yield* sql`INSERT INTO external_links ${sql.insert({
         id: 'xlink_a5500000000000000000000000000002',
@@ -182,10 +183,7 @@ describe('settle_task, from a lead', () => {
         yield* callTool(lead, 'settle_task', { task: one.slug, how: 'discard' }),
         'A review’s lead settles only its own review.',
       )
-      assert.match(
-        yield* callTool(coordinator, 'settle_task', { task: other.slug, how: 'done' }),
-        /reviews a pull request: it settles once its draft is posted/,
-      )
+      assert.match(yield* callTool(coordinator, 'settle_task', { task: other.slug, how: 'done' }), /^Marked read-the-logs done/)
     }).pipe(Effect.provide(runtime())),
   )
 })
