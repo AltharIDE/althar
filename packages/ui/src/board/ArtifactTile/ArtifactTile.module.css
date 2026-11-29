@@ -10,15 +10,24 @@
     inset 0 0 0 1.5px var(--signal-line),
     var(--lift-card);
 }
+/* its picture, its chip and its title's band stacked in one cell: nothing here is positioned, so the title's own press (its
+   ::after) reaches over the whole card, as every card's does */
 .art {
-  position: relative;
   display: grid;
-  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   aspect-ratio: 16 / 10;
-  padding: 10px 10px 44px;
   border-radius: 8px;
   background: var(--well);
   overflow: hidden;
+}
+.art > * {
+  grid-area: 1 / 1;
+}
+.picture {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 10px 10px 44px;
 }
 .image {
   max-width: 100%;
@@ -37,9 +46,9 @@
   color: var(--t-3);
 }
 .chip {
-  position: absolute;
-  top: 8px;
-  left: 8px;
+  align-self: start;
+  justify-self: start;
+  margin: 8px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -66,11 +75,10 @@
 }
 /* its title on a band across the foot of the picture */
 .title {
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 6px;
+  align-self: end;
+  margin: 6px;
   display: block;
+  min-width: 0;
   padding: 7px 9px;
   border-radius: 7px;
   background: color-mix(in srgb, var(--paper) 88%, transparent);

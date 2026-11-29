@@ -22,6 +22,8 @@ export const artifactPictureText = {
   beside: 'Beside',
   openNamed: (title: string) => `Open ${title}`,
   drawing: 'Drawing',
+  asks: 'Asks you',
+  notDrawn: 'Not drawn yet',
   drawingNext: (version: number) => `Drawing v${version}`,
   version: (version: number, when: string | undefined) => (when === undefined ? `v${version}` : `v${version} · ${when}`),
   arrived: (version: number) => `Its chat drew v${version}`,
@@ -44,6 +46,8 @@ export interface ArtifactPictureProps {
   version: number | null
   /** Its chat is at work: on the first version, or on the next. */
   drawing: boolean
+  /** Its chat asks the person something before anything is drawn. */
+  asks?: boolean
   /** When its latest version came: 2m ago. */
   when?: string
   /** A picture of its latest version as drawn; without one, its kind's glyph. */
@@ -67,6 +71,7 @@ export function ArtifactPicture({
   title,
   version,
   drawing,
+  asks = false,
   when,
   picture = null,
   kind = 'boards',
@@ -100,9 +105,17 @@ export function ArtifactPicture({
           {t.arrived(arrived)}
         </span>
       )}
-      <button type="button" className={s.well} data-first={first || undefined} aria-label={t.openNamed(title)} onClick={onBeside ?? onOpen}>
+      <button
+        type="button"
+        className={s.well}
+        data-first={first || undefined}
+        data-empty={(!first && picture === null) || undefined}
+        aria-label={t.openNamed(title)}
+        onClick={onBeside ?? onOpen}
+      >
         {first ? (
-          <ArtifactDrawing scale="card" />
+          // Moving only while its chat works: stopped, or asking, it stands still.
+          <ArtifactDrawing scale="card" still={!drawing} />
         ) : picture !== null ? (
           <img className={s.image} src={picture} alt="" draggable={false} />
         ) : (
@@ -121,8 +134,10 @@ export function ArtifactPicture({
             <LiveDot />
             {first ? t.drawing : t.drawingNext(version + 1)}
           </span>
+        ) : first ? (
+          <span className={asks ? s.asks : s.version}>{asks ? t.asks : t.notDrawn}</span>
         ) : (
-          !first && <span className={s.version}>{t.version(version, when)}</span>
+          <span className={s.version}>{t.version(version, when)}</span>
         )}
         <span className={s.actions}>
           {onBeside !== undefined && !first && (

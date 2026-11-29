@@ -36,6 +36,13 @@
   padding: 0;
   cursor: pointer;
 }
+/* no picture of it to show yet: its glyph in a short strip, never a large empty box */
+.well[data-empty] {
+  aspect-ratio: auto;
+  height: 96px;
+  padding: 0;
+  cursor: pointer;
+}
 .well:focus-visible {
   outline: 2px solid var(--signal);
   outline-offset: 2px;
@@ -84,6 +91,12 @@
   white-space: nowrap;
   font-weight: 600;
   color: var(--live);
+}
+.asks {
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--signal);
 }
 .version {
   flex: none;

@@ -75,13 +75,18 @@ export function ArtifactInThread({ id, artifact }: { id: string; artifact: Artif
       ? undefined
       : () => shell.openCanvas?.({ canvasId: summary.id, name: summary.name, title: latest.title, kind: latest.kind, version: null })
   const folded = newest !== undefined && newest !== id
-  const shownVersion = folded && artifact.version !== null ? artifact.version : (latest?.number ?? null)
+  // The item posted as it started stood for its first version: folded, it says that one, with the later below.
+  const shownVersion = folded ? (artifact.version ?? 1) : (latest?.number ?? null)
+  // Asking or at work, as its chat is on the board; stopped, finished or gone, it stands still, saying it isn't drawn.
+  const asks = chat?.phase === 'waiting'
+  const drawing = chat !== undefined && (chat.phase === 'running' || chat.phase === 'planned' || chat.phase === 'drafting')
   return (
     <div data-item={id}>
       <ArtifactPicture
         title={latest?.title ?? artifact.title}
         version={shownVersion}
-        drawing={chat?.phase === 'running'}
+        drawing={drawing}
+        asks={asks}
         {...(latest === undefined ? {} : { when: ago(latest.at), kind: latest.kind, note: latest.note })}
         picture={picture}
         {...(artifact.version === null || folded ? {} : { arrived: artifact.version })}

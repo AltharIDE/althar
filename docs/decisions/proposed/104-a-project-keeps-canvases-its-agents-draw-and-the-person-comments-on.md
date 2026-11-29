@@ -743,7 +743,9 @@ shows on the board only while its chat works or asks the person something
   it stands (Drawing v3 while its chat works), Beside and Open. A later
   version its chat publishes arrives there as an item of its own, saying
   which; the earlier fold to a line that points on. One started from the
-  Artifacts view has no such thread.
+  Artifacts view has no such thread. Where its chat stopped before drawing
+  anything, the picture stands still and says it isn't drawn yet; where it
+  asks first, it says so.
 - **Its first minutes.** While its chat draws the first version, the room's
   canvas is boards printed in the halftone of Althar's mark, rings going out
   from its cobalt point across them, and what it is under them. It lays

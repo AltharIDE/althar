@@ -1151,7 +1151,18 @@ describe('an artifact’s own chat', () => {
         Effect.gen(function* () {
           const setup = yield* connected
           const { client, sql } = setup
-          const { project: opened, coordinator } = yield* project(setup)
+          const { project: opened, coordinator: tools } = yield* project(setup)
+          // The coordinator's session as the store has it, as a call's is: its item is of it, and so of its turn.
+          const sessionId = `sess_${'a1'.repeat(16)}`
+          yield* sql`INSERT INTO provider_sessions ${sql.insert({
+            id: sessionId,
+            projectId: opened.id,
+            threadId: tools.threadId,
+            agentId: 'codex',
+            state: 'active',
+            startedAt: '2026-01-01T00:00:00.000Z',
+          })}`
+          const coordinator: ToolAccess = { ...tools, sessionId }
           const said = yield* ask(setup, coordinator, 'start_artifact', {
             title: 'Spring mood board',
             request: 'A mood board for the spring classes. [lead:wait]',
@@ -1178,6 +1189,11 @@ describe('an artifact’s own chat', () => {
           assert.deepStrictEqual(
             shown.map((item) => item.content),
             [{ taskId: one.taskId, threadId: one.threadId, projectId: opened.id, title: 'Spring mood board', version: null }],
+          )
+          // Of the agent that started it, so it stands in that agent's turn, under what it says.
+          assert.deepStrictEqual(
+            shown.map((item) => item.agentId),
+            ['codex'],
           )
 
           // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.

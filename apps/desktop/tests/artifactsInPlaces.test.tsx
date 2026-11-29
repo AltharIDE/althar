@@ -171,6 +171,34 @@ describe('an artifact in the thread that started it', () => {
     expect(navigated.to.at(-1)).toMatchObject({ params: { projectId: PROJECT }, search: { room: 'artifacts' } })
   })
 
+  it('stands in the turn that started it, under what it said, as the runtime posts it with the agent’s session', () => {
+    const blocks = blocksOf(
+      {
+        items: [items.tool({ title: 'start_artifact' }), artifactItem(null), items.says('I’ve started it.')],
+        turnRunning: false,
+        worktree: null,
+      },
+      new Map(),
+      () => 'now',
+    )
+    expect(blocks.map((block) => block.kind)).toEqual(['turn'])
+    const [turn] = blocks
+    expect(turn?.kind === 'turn' && turn.said.map((part) => part.kind)).toEqual(['message', 'artifact'])
+  })
+
+  it.each([
+    ['stopped', 'Not drawn yet'],
+    ['waiting', 'Asks you'],
+  ] as const)('stands still, saying so, where its chat is %s before anything is drawn', async (phase, words) => {
+    const { client } = fakeClient({
+      getBoard: vi.fn(async () => board([chatOn(phase, null)])),
+      listCanvases: vi.fn(async () => []),
+    })
+    drawThread([artifactItem(null)], client)
+    expect(await screen.findByText(words)).toBeTruthy()
+    expect(screen.queryByText('Drawing')).toBeNull()
+  })
+
   it('shows its latest version once drawn, and folds as a later one arrives below, which says so', async () => {
     const { client } = fakeClient({
       getBoard: vi.fn(async () => board([])),
@@ -178,6 +206,8 @@ describe('an artifact in the thread that started it', () => {
     })
     drawThread([artifactItem(null), items.says('Started.'), items.you('Thanks'), artifactItem(2)], client)
     expect(await screen.findByText('v2 below')).toBeTruthy()
+    // The start item stood for v1, so it folds saying that one, never the later one twice.
+    expect(screen.getByRole('button', { name: /v1$/ })).toBeTruthy()
     expect(screen.getByText('Its chat drew v2')).toBeTruthy()
     expect(screen.getByText('Headlines written')).toBeTruthy()
     askToOpen(PROJECT, 'nothing')

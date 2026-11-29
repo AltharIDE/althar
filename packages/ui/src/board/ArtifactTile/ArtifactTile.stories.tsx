@@ -49,6 +49,15 @@ export const Asks: Story = {
     await expect(args.onOpen).not.toHaveBeenCalled()
     await userEvent.click(c.getByRole('button', { name: STORE_TITLE }))
     await expect(args.onOpen).toHaveBeenCalled()
+    // Its press reaches over the whole tile: the picture is the title's button too, and the choices are above it.
+    const picture = canvasElement.querySelector('img')
+    const box = picture!.getBoundingClientRect()
+    await expect(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)).toBe(
+      c.getByRole('button', { name: STORE_TITLE }),
+    )
+    const choice = c.getByRole('button', { name: 'Answer A' })
+    const at = choice.getBoundingClientRect()
+    await expect(document.elementFromPoint(at.x + at.width / 2, at.y + at.height / 2)).toBe(choice)
   },
 }
 

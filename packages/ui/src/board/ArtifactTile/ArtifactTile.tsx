@@ -66,13 +66,15 @@ export function ArtifactTile({
   return (
     <article className={cx(b.card, s.tile, className)} data-asks={asks || undefined} aria-current={current || undefined} {...rest}>
       <div className={s.art}>
-        {picture !== null ? (
-          <img className={s.image} src={picture} alt="" draggable={false} />
-        ) : (
-          <span className={s.glyph} aria-hidden="true">
-            <Icon name="boards" size={24} />
-          </span>
-        )}
+        <span className={s.picture}>
+          {picture !== null ? (
+            <img className={s.image} src={picture} alt="" draggable={false} />
+          ) : (
+            <span className={s.glyph} aria-hidden="true">
+              <Icon name="boards" size={24} />
+            </span>
+          )}
+        </span>
         <span className={s.chip} data-asks={asks || undefined}>
           {asks ? <Icon name="boards" size={11} /> : <LiveDot />}
           {word}

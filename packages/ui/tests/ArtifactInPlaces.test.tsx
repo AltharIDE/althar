@@ -192,6 +192,14 @@ describe('its picture in the thread that started it', () => {
     expect(onBeside).toHaveBeenCalledTimes(2)
   })
 
+  it('says it isn’t drawn where its chat stopped before the first version, or that it asks', () => {
+    const { rerender } = render(<ArtifactPicture title={TITLE} version={null} drawing={false} onOpen={vi.fn()} />)
+    expect(screen.getByText('Not drawn yet')).toBeTruthy()
+    expect(screen.queryByText('Drawing')).toBeNull()
+    rerender(<ArtifactPicture title={TITLE} version={null} drawing={false} asks onOpen={vi.fn()} />)
+    expect(screen.getByText('Asks you')).toBeTruthy()
+  })
+
   it('says the next version is coming while its chat works, and a later one arrived', () => {
     render(<ArtifactPicture title={TITLE} version={2} drawing arrived={2} picture={null} kind="markdown" onOpen={vi.fn()} />)
     expect(screen.getByText('Drawing v3')).toBeTruthy()

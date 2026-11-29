@@ -311,7 +311,7 @@ export function BoardCard({
         {artifact ? (
           <span className={cx(s.kind, s.cut, s.artifact)}>
             <Icon name="boards" size={11} />
-            {t.artifact}
+            <span className={s.cut}>{t.artifact}</span>
           </span>
         ) : (
           named !== '' && <span className={cx(s.kind, s.cut)}>{named}</span>
