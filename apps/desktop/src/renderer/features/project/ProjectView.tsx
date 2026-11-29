@@ -1320,6 +1320,7 @@ export function ProjectView({
                     <Now ticking every={ticking ? SECOND : MINUTE}>
                       {(now) => (
                         <BoardView
+                          {...(model.project === null ? {} : { projectId: model.project.id })}
                           lanes={boardLanes ?? lanes}
                           agents={model.agents}
                           now={now}

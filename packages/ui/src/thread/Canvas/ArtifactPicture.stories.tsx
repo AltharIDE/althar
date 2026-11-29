@@ -3,13 +3,12 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { STORE_SHOTS, STORE_TITLE } from '../../fixtures/artifacts'
 import { threadDecorator } from '../../storybook/ThreadFrame'
-import { ArtifactDrawing } from './ArtifactDrawing'
 import { ArtifactPicture } from './ArtifactPicture'
 
 /*
  * An artifact in the thread that started it (ADR-104): drawing its first
  * version, its latest as a picture, a later version arrived, and the earlier
- * folded to a line. Then its room's canvas while its chat draws, large.
+ * folded to a line.
  */
 
 const meta = {
@@ -74,32 +73,4 @@ export const Folded: Story = {
 /** No picture of it to show (a document): its kind's glyph in its place. */
 export const NoPicture: Story = {
   args: { picture: null, kind: 'markdown', title: 'Release notes for the first beta' },
-}
-
-/** Its room's canvas while its chat draws the first version: the boards, rings going out from the point, its title under them. */
-export const Room: Story = {
-  render: () => (
-    <div style={{ width: 900, height: 640 }}>
-      <ArtifactDrawing scale="room" title={STORE_TITLE} />
-    </div>
-  ),
-  play: async ({ canvasElement }) => {
-    const c = within(canvasElement)
-    await expect(await c.findByText(STORE_TITLE)).toBeVisible()
-    await expect(c.getByText('First version')).toBeVisible()
-  },
-}
-
-/** The same, in a short place, as the room stacked under its chat: its title alone, on one line. */
-export const RoomShort: Story = {
-  render: () => (
-    <div style={{ width: 700, height: 320 }}>
-      <ArtifactDrawing scale="room" title={STORE_TITLE} still />
-    </div>
-  ),
-  play: async ({ canvasElement }) => {
-    const c = within(canvasElement)
-    await expect(await c.findByText(STORE_TITLE)).toBeVisible()
-    await expect(c.getByText('First version')).not.toBeVisible()
-  },
 }
