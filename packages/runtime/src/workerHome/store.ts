@@ -55,6 +55,11 @@ export interface EnrolledWorker {
   readonly name?: string
   /** The SSH address it was set up at, where it was: a window signs its agents in there. */
   readonly ssh?: string
+  /**
+   * When it was last connected, as the home's clock had it: since `connectedAt`, and until `leftAt` where it has left
+   * since. Null for one that has never connected; none where the home can't say, as for one enrolled before it kept this.
+   */
+  readonly seen?: { readonly connectedAt: number; readonly leftAt?: number } | null
 }
 type Project = { projectId: string; commandName: string }
 const projectAttempt = (attemptId: string) => validWorkerProtocolId(attemptId, 'wpr_')
@@ -158,7 +163,15 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
         ssh TEXT CHECK(ssh IS NULL OR length(ssh) BETWEEN 1 AND 255),
         enrolled_at INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS worker_seen (
+        worker_id TEXT PRIMARY KEY REFERENCES worker_enrollment(id),
+        connected_at INTEGER NOT NULL,
+        left_at INTEGER
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS worker_seen_since (key INTEGER PRIMARY KEY CHECK(key = 1), at INTEGER NOT NULL) STRICT;
     `)
+    // Since when it keeps them: a worker enrolled before then and not seen since may have connected all the same.
+    db.prepare('INSERT OR IGNORE INTO worker_seen_since VALUES (1, ?)').run(now())
     const attempts = (table: 'diagnostic' | 'project_attempt', logs: 'diagnostic_log' | 'project_log') => {
       const appendLog = db.prepare(`
         INSERT INTO ${logs} (attempt_id, output)
@@ -194,9 +207,17 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
     const enrolled = db.prepare('SELECT id FROM worker_enrollment WHERE fingerprint = ? AND revoked = 0')
     const removed = db.prepare('SELECT 1 FROM worker_enrollment WHERE fingerprint = ? AND revoked = 1')
     const enrolledById = db.prepare('SELECT id FROM worker_enrollment WHERE id = ? AND revoked = 0')
-    const listed = db.prepare(`SELECT w.id AS workerId, p.project_id AS projectId, f.name AS name, f.ssh AS ssh FROM worker_enrollment w
+    const listed = db.prepare(`SELECT w.id AS workerId, p.project_id AS projectId, f.name AS name, f.ssh AS ssh,
+        s.connected_at AS connectedAt, s.left_at AS leftAt,
+        (s.worker_id IS NULL AND f.enrolled_at >= (SELECT at FROM worker_seen_since WHERE key = 1)) AS never
+      FROM worker_enrollment w
       LEFT JOIN agent_worker_project p ON p.worker_id = w.id LEFT JOIN worker_profile f ON f.worker_id = w.id
+      LEFT JOIN worker_seen s ON s.worker_id = w.id
       WHERE w.revoked = 0 ORDER BY w.rowid, p.project_id`)
+    const connectedNow = db.prepare(`INSERT INTO worker_seen (worker_id, connected_at, left_at)
+      SELECT id, ?, NULL FROM worker_enrollment WHERE id = ? AND revoked = 0
+      ON CONFLICT(worker_id) DO UPDATE SET connected_at = excluded.connected_at, left_at = NULL`)
+    const leftNow = db.prepare('UPDATE worker_seen SET left_at = ? WHERE worker_id = ? AND left_at IS NULL')
     const withdraw = db.prepare(`INSERT OR IGNORE INTO agent_worker_withdrawn SELECT id FROM agent_worker_run
       WHERE worker_id = ? AND project_id = ? AND state = 'active'`)
     // A worker runs tasks side by side: many runs at once, one in each workspace. An older ledger held one at a time.
@@ -311,18 +332,42 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       workerRemoved: (fingerprint: string) => removed.get(fingerprint) !== undefined,
       /** Every worker enrolled and not revoked, in the order it was enrolled, with the projects it may work on. */
       workers(): ReadonlyArray<EnrolledWorker> {
-        const byId = new Map<string, { projectIds: string[]; name: string | null; ssh: string | null }>()
-        for (const row of listed.all() as Array<{ workerId: string; projectId: string | null; name: string | null; ssh: string | null }>) {
-          const worker = byId.get(row.workerId) ?? { projectIds: [], name: row.name, ssh: row.ssh }
+        type Row = {
+          workerId: string
+          projectId: string | null
+          name: string | null
+          ssh: string | null
+          connectedAt: number | null
+          leftAt: number | null
+          never: number | null
+        }
+        const byId = new Map<string, { projectIds: string[]; name: string | null; ssh: string | null; seen: EnrolledWorker['seen'] }>()
+        for (const row of listed.all() as Row[]) {
+          const seen =
+            row.connectedAt !== null
+              ? { connectedAt: row.connectedAt, ...(row.leftAt === null ? {} : { leftAt: row.leftAt }) }
+              : row.never === 1
+                ? null
+                : undefined
+          const worker = byId.get(row.workerId) ?? { projectIds: [], name: row.name, ssh: row.ssh, seen }
           if (row.projectId !== null) worker.projectIds.push(row.projectId)
           byId.set(row.workerId, worker)
         }
-        return [...byId].map(([workerId, { projectIds, name, ssh }]) => ({
+        return [...byId].map(([workerId, { projectIds, name, ssh, seen }]) => ({
           workerId,
           projectIds,
           ...(name === null ? {} : { name }),
           ...(ssh === null ? {} : { ssh }),
+          ...(seen === undefined ? {} : { seen }),
         }))
+      },
+      /**
+       * A worker's stream opened or closed: when it was last connected, kept so the window can tell one that never
+       * reached this home from one that went offline, and since when.
+       */
+      seen(workerId: string, outcome: 'connected' | 'disconnected') {
+        if (outcome === 'connected') connectedNow.run(now(), workerId)
+        else leftNow.run(now(), workerId)
       },
       /**
        * Enrolls a worker by its certificate, as the home signed it for the person adding it: named as they know it, with the

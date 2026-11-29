@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { BOARDS_ENTRY, type CanvasBoards, readBoards } from '@althar/contracts'
 import { artifactPath, isDigest } from '@althar/runtime/artifacts'
 
+import { type BoardFormat } from '../../overlay/boardDownload'
 import type { Box, Picked } from '../browser/picked'
 import type { GroundChange, GroundPin, GroundState, GroundTool, GroundView } from '../../overlay/ground'
 import { fileIn, manifestAt } from './serve'
@@ -122,6 +123,20 @@ export const groundPartOf = (value: unknown): { readonly page: string; readonly 
   if (!isRecord(value) || !nameIn(value.page) || !nameIn(value.board)) return null
   if (typeof value.selector !== 'string' || value.selector === '' || value.selector.length > 4_000) return null
   return { page: value.page, board: value.board, selector: value.selector }
+}
+
+const FORMATS: ReadonlyArray<BoardFormat> = ['png', 'jpg', 'pdf', 'svg']
+
+/**
+ * A board the ground asks to download, each part what it should be; null for anything else. Whether the board is there
+ * and draws at that size is the download's to check, against the version's own boards.
+ */
+export const groundDownloadOf = (
+  value: unknown,
+): { readonly page: number; readonly board: number; readonly format: BoardFormat; readonly scale: number } | null => {
+  if (!isRecord(value) || !whole(value.page, 0, 1_000) || !whole(value.board, 0, 1_000) || !whole(value.scale, 1, 3)) return null
+  if (!FORMATS.includes(value.format as BoardFormat)) return null
+  return { page: value.page, board: value.board, format: value.format as BoardFormat, scale: value.scale }
 }
 
 /** What is done with a mouse event of a canvas of boards: kept from its pages or not, and what its ground is told. */

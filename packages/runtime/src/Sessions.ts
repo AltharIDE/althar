@@ -109,7 +109,7 @@ import { ToolServer } from './ToolServer'
 import { canUndoTask, recoverTurnUndo, undoConversation, undoTarget } from './turnUndo'
 import { agentSaid, lostWords, startedAfreshWords, summarize, words } from './words'
 import { taskWorker } from './workerExecution'
-import { holdOn, holdWords, WORKER_WAIT, type WorkerHold, WorkerTaken } from './workerWait'
+import { awayWords, holdOn, holdWords, WORKER_WAIT, type WorkerHold, WorkerTaken } from './workerWait'
 
 /**
  * What a start from what the thread kept (`startLast`) returns, started nothing, where the agent the person asked for
@@ -1839,15 +1839,25 @@ export class Sessions extends Context.Service<
         hold: WorkerHold,
         held: { readonly title: string } | undefined,
         own: boolean,
-      ) => {
-        const worker = runtimeConfig.workers?.list(projectId).find((one) => one.workerId === workerId)
-        return holdWords(
-          worker === undefined ? workerNameOf(workerId) : workerName(worker),
+      ) =>
+        holdWords(
+          workerNameFor(projectId, workerId),
           hold,
           held === undefined ? undefined : own ? { own: true } : { own: false, title: held.title },
           // What of the task holding it runs there now, where the home has its folder open: a Run alone is said as one.
           runtimeConfig.workers?.held?.(workerId),
         )
+
+      /**
+       * A worker by the name the person gave it: the home's own list has one away too, which the project's (connected
+       * only) doesn't.
+       */
+      const workerNameFor = (projectId: ProjectId, workerId: string) => {
+        const platform = runtimeConfig.workers
+        const enrolled = platform?.enrolled?.()?.find((one) => one.workerId === workerId)
+        const listed = platform?.list(projectId).find((one) => one.workerId === workerId)
+        const name = enrolled?.name ?? listed?.name
+        return name ?? (listed === undefined ? workerNameOf(workerId) : workerName(listed))
       }
 
       /** Says the thread's lead waits for its worker: said so, what waits for it isn't unsent (Queries.ts). */
@@ -1949,8 +1959,11 @@ export class Sessions extends Context.Service<
                 const release = platform.reserve(workerId, workspace.id)
                 if (release !== undefined) return release
               } else {
-                // Not connected for longer than a reconnect takes: it starts, and its refusal says the worker is gone.
-                if (hold.kind === 'away' && waited >= Duration.toMillis(away)) return undefined
+                // Not connected for longer than a reconnect takes: the start gives up, saying why and where to see more.
+                if (hold.kind === 'away' && waited >= Duration.toMillis(away)) {
+                  const words = awayWords(workerNameFor(row.projectId, workerId), hold)
+                  return yield* new SessionFailed({ agentId, reason: words, summary: words })
+                }
                 const [held] =
                   hold.workspaceId === undefined
                     ? []
