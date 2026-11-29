@@ -200,10 +200,12 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
     await expect(main).toContainText('Codex')
     await shoot(page, 'worker')
 
-    // It drops: Offline, on the next reading.
+    // It drops: Offline since now, on the next reading, told apart from one that never connected; and why, at its head.
     worker.close()
     await expect(main).toContainText('Offline')
-    await expect(main).toContainText('Not connected to this home')
+    await expect(main).toContainText(/Since \d/u)
+    await expect(main).not.toContainText('Never connected')
+    await expect(main.getByRole('region', { name: /has been offline since/u })).toBeVisible()
 
     // Removed: off the list, after a reload too, and its certificate refused.
     await main.getByRole('button', { name: `Remove ${name}` }).click()
