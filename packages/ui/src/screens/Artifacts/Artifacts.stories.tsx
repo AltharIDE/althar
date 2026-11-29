@@ -281,9 +281,9 @@ export const CardsNew: Story = {
   },
 }
 
-/** ⋯ on a card: open it, save it to a repository, download it, or mark one new to you as seen. */
+/** ⋯ on a card: open it, save it to a repository, download it, mark one new to you as seen, or delete it. */
 export const CardMenu: Story = {
-  args: { ...CardsNew.args, onSaveTo: fn(), onDownload: fn(), onSeen: fn() },
+  args: { ...CardsNew.args, onSaveTo: fn(), onDownload: fn(), onSeen: fn(), onDelete: fn() },
   play: async ({ canvasElement }) => {
     const [first] = within(canvasElement).getAllByRole('listitem')
     if (first === undefined) throw new Error('No card')
