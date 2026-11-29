@@ -27,7 +27,7 @@ What is pressed in the window works as it would. A new moment starts with nothin
 
 ## Every card one size
 
-The grid's rows are as tall as each other, each card fills its place, and each keeps its line for who made it, whether it says or not (made by its own chat goes without saying). One saved in git has a quiet commit glyph at that line's end, where it is in its tooltip. So one saved, commented on or still drawing is the same size as the rest, whatever the filter or the window's width.
+Each card is its picture, its title and one row of facts: its kind, its versions (or what's new), then, quiet at the row's end before when, its open comments and, where it's saved in git, a commit glyph whose tooltip says where. Who made it is in the table, not on the card. The grid's rows are as tall as each other and each card fills its place, so every card is the same size, whatever the filter or the window's width.
 
 ## How it's put together
 

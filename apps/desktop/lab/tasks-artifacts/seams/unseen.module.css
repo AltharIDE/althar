@@ -26,8 +26,15 @@
   place-items: center;
   color: var(--t-4);
 }
-.gitAlone {
+/* the row's end: comments, git, when */
+.ends {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
+}
+.ends > * {
+  margin-left: 0;
 }
 .gitSaving {
   opacity: 0.5;

@@ -23,8 +23,8 @@ import u from './unseen.module.css'
  * new", or "New" for a first; the table puts a violet dot on its glyph.
  * Opening it sees it at once; back here, the words morph back to its versions.
  * One still drawing says so in cobalt. Every card is the same size: the grid's
- * rows are as tall as each other, and each keeps its by-line, said or not.
- * One saved in git has a glyph at that line's end, where in its tooltip.
+ * rows are as tall as each other, and each has its title and one row of
+ * facts. Its comments and, saved in git, a quiet glyph sit at that row's end.
  *
  * A project's Artifacts view (ADR-104): what its agents made to keep, every
  * lead's and the coordinator's together, as cards with a picture of each, or
@@ -595,38 +595,32 @@ function Card({
               </span>
             </>
           )}
-          <span className={s.cardWhen}>{row.when}</span>
-        </span>
-        <span className={cx(s.cardFacts, u.facts)}>
-          {/* Made by its own chat goes without saying, as the "Its chat" task has it; the line stays, so every card is one height. */}
-          <span className={s.cardBy}>{row.by === 'Its chat' ? '' : row.by}</span>
-          {row.openComments > 0 && (
-            <span className={s.cardComments} aria-label={t.openComments(row.openComments)}>
-              <Icon name="comment" size={12} />
-              {row.openComments}
-            </span>
-          )}
-          {/* In git: a glyph at the line's end, where it is in its tooltip. */}
-          {saved !== null && (
-            <span
-              className={cx(
-                u.git,
-                row.openComments === 0 && u.gitAlone,
-                saved.state === 'saving' && u.gitSaving,
-                saved.state === 'failed' && u.gitFailed,
-              )}
-              title={
-                saved.state === 'failed'
-                  ? t.saveFailed
-                  : saved.state === 'saving'
-                    ? t.savingTo(`${saved.repository}/${saved.path}`)
-                    : t.inGit(`${saved.repository}/${saved.path}`)
-              }
-            >
-              <Icon name="commit" size={12} />
-              <VisuallyHidden>{saved.state === 'failed' ? t.saveFailed : t.inGit(`${saved.repository}/${saved.path}`)}</VisuallyHidden>
-            </span>
-          )}
+          {/* What it has open, and whether it is in git, at the row's end, quiet, before when. */}
+          <span className={u.ends}>
+            {row.openComments > 0 && (
+              <span className={s.cardComments} aria-label={t.openComments(row.openComments)}>
+                <Icon name="comment" size={12} />
+                {row.openComments}
+              </span>
+            )}
+            {/* In git: a glyph at the line's end, where it is in its tooltip. */}
+            {saved !== null && (
+              <span
+                className={cx(u.git, saved.state === 'saving' && u.gitSaving, saved.state === 'failed' && u.gitFailed)}
+                title={
+                  saved.state === 'failed'
+                    ? t.saveFailed
+                    : saved.state === 'saving'
+                      ? t.savingTo(`${saved.repository}/${saved.path}`)
+                      : t.inGit(`${saved.repository}/${saved.path}`)
+                }
+              >
+                <Icon name="commit" size={12} />
+                <VisuallyHidden>{saved.state === 'failed' ? t.saveFailed : t.inGit(`${saved.repository}/${saved.path}`)}</VisuallyHidden>
+              </span>
+            )}
+            <span className={s.cardWhen}>{row.when}</span>
+          </span>
         </span>
       </span>
     </button>
