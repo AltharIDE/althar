@@ -92,6 +92,24 @@ const led = (projectId: ProjectId, access: ToolAccess, title: string, issue?: st
   })
 
 describe('changes to issues', () => {
+  it.live('refuses an empty comment and reports an unreadable batch without creating a card or writing to the tracker', () => {
+    const tracker = linear()
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { threadId, access } = yield* project()
+      assert.include(
+        yield* callTool(access, 'comment_on_issue', { issues: ['MER-231', 'MER-232'], body: '  ' }),
+        'the comment: it is empty',
+      )
+      const unreadable = yield* callTool(access, 'comment_on_issue', { issues: ['MER-901', 'MER-902'], body: 'Checked the retry.' })
+      assert.include(unreadable, 'MER-901')
+      assert.include(unreadable, 'MER-902')
+      assert.notInclude(unreadable, 'Commented on')
+      assert.deepStrictEqual(yield* cardsIn(threadId), [])
+      assert.deepStrictEqual(tracker.issueComments('MER-231'), [])
+    }).pipe(Effect.provide(withQueries({ linear: tracker })))
+  })
+
   it.live('are one card for several issues, which change nothing until the person applies it', () => {
     const tracker = linear()
     return Effect.gen(function* () {
