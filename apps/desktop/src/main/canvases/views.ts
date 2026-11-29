@@ -9,7 +9,10 @@ import type { GroundChange, GroundNews, GroundPart, GroundPin, GroundState } fro
 import { allowed } from '../browser/guards'
 import type { Rect } from '../browser/devices'
 import { cropOf, pickedOf, scaled } from '../browser/picked'
-import { boardsAt, type CanvasGroundNews, type CanvasPointed, middlePan } from './boards'
+import type { CanvasDownloaded } from '@althar/contracts'
+
+import { boardsAt, type CanvasGroundNews, type CanvasPointed, groundDownloadOf, middlePan } from './boards'
+import type { BoardDownload } from './download'
 import { serveCanvas } from './serve'
 
 /*
@@ -65,6 +68,8 @@ export interface CanvasesOptions {
   readonly tell?: (window: BrowserWindow, key: string, news: CanvasGroundNews) => void
   /** Where pictures of versions as drawn are kept, for the cards of the project's Artifacts view. */
   readonly stills?: string
+  /** Downloads one board, from the button on it: where to save it asked for in its window. */
+  readonly download?: (window: BrowserWindow, request: BoardDownload) => Promise<CanvasDownloaded>
 }
 
 /** How long after a version's page loads its picture is taken, so its boards have drawn and fitted. */
@@ -325,10 +330,30 @@ export const startCanvases = (options: CanvasesOptions) => {
             // The comment is written in the window: the keyboard goes back to it.
             one.window.webContents.focus()
           }
-        } else send(one, event)
+        } else if (event.kind === 'download') void downloadOne(one, load, event)
+        else send(one, event)
       }
       send(one, { kind: 'state', state: news.state })
     }
+  }
+
+  /** One board downloaded from the button on it, of the version loaded as it was pressed; its ground is told how it went. */
+  const downloadOne = async (one: View, load: number, asked: unknown) => {
+    const board = groundDownloadOf(asked)
+    if (board === null) return
+    const { projectId, canvasId, version, manifest } = one.target
+    const done: CanvasDownloaded =
+      options.download === undefined
+        ? { kind: 'failed', why: 'Couldn’t download this board.' }
+        : await options
+            .download(one.window, { projectId, canvasId, version, manifest, ...board })
+            .catch(() => ({ kind: 'failed', why: 'Couldn’t download this board.' }) as const)
+    if (!live(one, load)) return
+    const why = done.kind === 'failed' ? done.why : null
+    void run(
+      one,
+      `globalThis.__altharGround?.downloaded(${JSON.stringify({ page: board.page, board: board.board })}, ${JSON.stringify(why)})`,
+    ).catch(() => undefined)
   }
 
   /** A part pointed at, with a crop of it and a picture of the canvas to write over, in the window's pixels. */

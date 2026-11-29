@@ -1262,6 +1262,13 @@ const playRole = async (
           await told('canvas_publish', { name: 'gift-screens', title: 'Gift screens', note: 'The three screens, full height' })
           return said.join('\n\n')
         }
+        // Asked for store screenshots (`[lead:canvas-store]`), phone screens at the store's points, three times over in pixels,
+        // and the app's mark as an SVG board.
+        if (text.includes('[lead:canvas-store]')) {
+          draw('store-screens', CANVAS_STORE)
+          await told('canvas_publish', { name: 'store-screens', title: 'Store screens', note: 'The screenshots, and the mark' })
+          return said.join('\n\n')
+        }
         if (text.includes('[lead:canvas-open]')) {
           const answer = await told('canvas_open', { name: 'sign-in' })
           return `${answer} The repository also has a \`README.md\`.`
@@ -3063,6 +3070,37 @@ const CANVAS_BOARDS: Readonly<Record<string, string | Uint8Array>> = {
     '<div class="receipt"><h1>Sam gave you a class</h1><p>An evening on the wheel at kiln, two hours, clay and firing included.</p><dl><dt>From</dt><dd>Sam</dd><dt>Valid</dt><dd>A year</dd></dl><button class="go">Pick a date</button></div>',
     true,
   ),
+}
+
+const CANVAS_STORE: Readonly<Record<string, string | Uint8Array>> = {
+  'canvas.json': JSON.stringify({
+    pages: [
+      {
+        name: 'Screenshots',
+        boards: [
+          { name: 'Give a class', file: 'store/give.html', width: 440, height: 956 },
+          { name: 'Pick the class', file: 'store/pick.html', width: 440, height: 956 },
+          { name: 'Sent', file: 'store/sent.html', width: 440, height: 956 },
+        ],
+      },
+      { name: 'Marks', boards: [{ name: 'Mark', file: 'marks/mark.svg', width: 512, height: 512 }] },
+    ],
+  }),
+  'kiln.css': BOARD_CSS,
+  'store/give.html': board(
+    `<h1 data-part="title">Give someone a class</h1><div class="card" data-part="card"><h2>An evening on the wheel</h2>For Ana, from Sam.</div>${AMOUNTS}<button class="go" data-part="go">Send the gift</button>`,
+    true,
+  ),
+  'store/pick.html': board(
+    `<h1 data-part="title">Pick the class</h1>${CLASSES}<button class="go" data-part="go">Send the gift</button>`,
+    true,
+  ),
+  'store/sent.html': board(
+    '<div class="receipt"><h1>Your gift is on its way</h1><p>We emailed Ana a card with a link to pick her date.</p></div>',
+    true,
+  ),
+  'marks/mark.svg':
+    '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2b211b"/><circle cx="256" cy="256" r="136" fill="none" stroke="#f6f1ea" stroke-width="40"/></svg>',
 }
 
 const tall = (title: string) =>
