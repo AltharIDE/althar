@@ -421,6 +421,35 @@ test('on tall boards, a drag with the middle button or with Space held moves aro
       expect(await tool()).toBe('point')
     }
 
+    // With the keyboard on a control, a Space-drag still moves around and presses neither it nor the one under it;
+    // Space alone still presses the one with the keyboard.
+    const focusUse = () => inCanvas(electronApp, `document.querySelector('.althar-controls [aria-label^="Use the boards"]').focus(), true`)
+    await focusUse()
+    await drags(electronApp, use, 'left', { x: 4, y: -4 })
+    expect(await tool()).toBe('point')
+    await input(electronApp, [
+      { type: 'keyDown', keyCode: 'Space' },
+      { type: 'char', keyCode: ' ' },
+      { type: 'keyUp', keyCode: 'Space' },
+    ])
+    await expect.poll(tool).toBe('use')
+    await pressControl(electronApp, '^Point at a part')
+    await expect.poll(tool).toBe('point')
+
+    // From an item of the zoom's menu, which has the keyboard while open, the same: the zoom stays as it was.
+    await pressControl(electronApp, '^Zoom: ')
+    await expect.poll(() => controlAt(electronApp, '^200%')).not.toBeNull()
+    await expect.poll(() => inCanvas<boolean>(electronApp, `document.activeElement.closest('[role="menu"]') !== null`)).toBe(true)
+    const twice = await controlAt(electronApp, '^200%')
+    if (twice === null) throw new Error('No zoom menu.')
+    await drags(electronApp, twice, 'left', { x: 4, y: -4 })
+    await input(electronApp, [
+      { type: 'keyDown', keyCode: 'Escape' },
+      { type: 'keyUp', keyCode: 'Escape' },
+    ])
+    await expect.poll(() => controlAt(electronApp, '^200%')).toBeNull()
+    expect((await where(electronApp)).zoom).toBe(1)
+
     // Using the boards as pages, the same: the link neither opens nor hears of it.
     await pressControl(electronApp, '^Use the boards')
     await expect.poll(tool).toBe('use')

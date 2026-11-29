@@ -587,6 +587,8 @@ const install = (): Ground => {
   } | null = null
   /* A press that moved the canvas clicks nothing as it is let go. */
   let swallow = false
+  /* Whether the space bar now held has moved the canvas: its release then presses nothing either. */
+  let spaceMoved = false
 
   const stop = (event: Event) => {
     event.preventDefault()
@@ -631,6 +633,7 @@ const install = (): Ground => {
       if (event.button !== 0 || !(spaceHeld || (state.tool === 'hand' && !theirs && pressed !== host))) return
       stop(event)
       swallow = true
+      spaceMoved = spaceHeld
       try {
         document.documentElement.setPointerCapture(event.pointerId)
       } catch {
@@ -800,9 +803,28 @@ const install = (): Ground => {
       return void set({ step: -1 })
     }
   })
-  document.addEventListener('keyup', (event) => {
-    if (event.key === ' ') holdSpace(false)
-  })
+  // The space bar on a control or in a menu stays theirs to be pressed with, and is held all the same, so a drag that
+  // starts while it is down moves around. Heard before them: once it has moved the canvas, they hear no more of it.
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!event.repeat) spaceMoved = false
+      else if (spaceMoved) return stop(event)
+      if (controls.owns(event)) holdSpace(true)
+    },
+    true,
+  )
+  window.addEventListener(
+    'keyup',
+    (event) => {
+      if (event.key !== ' ') return
+      holdSpace(false)
+      if (spaceMoved) stop(event)
+      spaceMoved = false
+    },
+    true,
+  )
   // The keyboard gone elsewhere takes the space bar's release with it.
   window.addEventListener('blur', () => holdSpace(false))
   // A view that grows or shrinks lays its boards out again for its new shape, where they were fitted to it.
