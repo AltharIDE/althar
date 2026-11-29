@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { userEvent } from 'storybook/test'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ArtifactTile } from '../src/board/ArtifactTile/ArtifactTile'
 import { BoardCard } from '../src/board/BoardCard/BoardCard'
@@ -62,6 +62,102 @@ describe('the drawing of its first minutes', () => {
     unmount()
     const { container } = render(<ArtifactDrawing scale="card" />)
     expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+  })
+})
+
+describe('the drawing, drawn', () => {
+  /** A canvas that keeps what is drawn on it, a place of a size, and frames run by hand. */
+  const stage = (width: number, height: number) => {
+    const calls: Array<string> = []
+    const context = new Proxy({} as Record<string, unknown>, {
+      get: (target, key: string) =>
+        key in target ? target[key] : (target[key] = (...args: Array<unknown>) => void calls.push(`${key}:${args.length}`)),
+      set: (target, key: string, value) => ((target[key] = value), true),
+    })
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as unknown as CanvasRenderingContext2D)
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width,
+      height,
+      x: 0,
+      y: 0,
+      top: 0,
+      left: 0,
+      right: width,
+      bottom: height,
+      toJSON: () => ({}),
+    })
+    const frames: Array<FrameRequestCallback> = []
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
+    vi.stubGlobal('cancelAnimationFrame', () => undefined)
+    const resized: Array<() => void> = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          resized.push(callback)
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const seen: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = []
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+          seen.push(callback)
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+    const run = (at: number) => frames.splice(0).forEach((frame) => frame(at))
+    return { calls, run, resized, seen }
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('draws its boards and the rings as frames come, at most thirty a second, and none out of sight', () => {
+    const { calls, run, seen } = stage(900, 660)
+    render(<ArtifactDrawing scale="room" title={TITLE} />)
+    expect(screen.getByText(TITLE)).toBeTruthy()
+    run(0)
+    run(10)
+    const first = calls.filter((one) => one.startsWith('arc')).length
+    expect(first).toBeGreaterThan(0)
+    // Within a thirtieth of a second of the last: nothing more drawn.
+    run(20)
+    expect(calls.filter((one) => one.startsWith('arc')).length).toBe(first)
+    // Set, with a ring passing: the boards come from their picture, only the ring's dots drawn again.
+    run(RIPPLE.intro + 900)
+    expect(calls).toContain('drawImage:5')
+    act(() => seen[0]?.([{ isIntersecting: false }]))
+    const before = calls.length
+    run(RIPPLE.intro + 2000)
+    expect(calls.length).toBe(before)
+  })
+
+  it('lays itself out again as its place changes, and is still where asked', () => {
+    const { calls, run, resized } = stage(700, 320)
+    render(<ArtifactDrawing scale="room" title={TITLE} still />)
+    expect(screen.getByText(TITLE)).toBeTruthy()
+    const drawn = calls.length
+    expect(drawn).toBeGreaterThan(0)
+    act(() => resized[0]?.())
+    expect(calls.length).toBeGreaterThan(drawn)
+    run(100)
+  })
+
+  it('draws small in a thread’s picture, with no words', () => {
+    const { calls, run } = stage(626, 209)
+    render(<ArtifactDrawing scale="card" title={TITLE} />)
+    expect(screen.queryByText(TITLE)).toBeNull()
+    run(0)
+    run(100)
+    expect(calls.some((one) => one.startsWith('arc'))).toBe(true)
   })
 })
 
