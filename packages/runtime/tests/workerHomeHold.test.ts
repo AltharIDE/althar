@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { AgentRunOutcome, type AgentManagedExit, type AgentRunExit } from '@althar/worker-protocol'
@@ -5,7 +9,9 @@ import type { AgentWorkerPool, WorkerAgentProcess, WorkerManagedProcess } from '
 import { assert, it } from '@effect/vitest'
 import { Duration, Effect, Exit, Scope } from 'effect'
 
+import { homeCopyFile } from '../src/homeCopyFile'
 import { workerExecution } from '../src/workerHome/execution'
+import { prepareWorkerWorkspace } from '../src/workerWorkspace'
 import type { WorkerOpening } from '../src/workerExecution'
 import { repository, until } from './support'
 
@@ -29,6 +35,7 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     written: [] as Array<{ path: string; text: string }>,
   }
   let reachable = true
+  let refusing = false
   let current: { readonly ended: (exit: AgentRunExit) => void } | undefined
   const exitOf = (outcome: AgentRunOutcome): AgentRunExit => ({
     $typeName: 'althar.worker.v1.AgentRunExit',
@@ -116,6 +123,7 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
         readPatch: async (tree, head) => {
           asked.checkpoints += 1
           if (!reachable) throw new Error('Worker disconnected.')
+          if (refusing) throw new Error('This task’s checkout changed on the home (README.md).')
           return { tree, head, patch: Buffer.alloc(0), commits: Buffer.alloc(0) }
         },
         startCommand: async ({ directory, command }) => {
@@ -151,6 +159,10 @@ const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boole
     },
     reconnect: () => {
       reachable = true
+    },
+    /** Its checkpoints fail, as where the home's copy changed, or come home again. */
+    refuse: (on: boolean) => {
+      refusing = on
     },
   }
 }
@@ -349,5 +361,162 @@ it.live('puts a canvas’s files in the task’s folder open on its worker, and 
       }),
     )
     assert.include(refused.message, 'Update the worker to put a canvas’s files')
+  }),
+)
+
+/**
+ * A worker whose run's folder is a real Git checkout made from what the home sends, as the worker makes one: a command runs
+ * in it, and a checkpoint is what it changed since, staging included, as the worker computes it.
+ */
+const checkoutWorker = () => {
+  let folder: string | undefined
+  let stopped = 0
+  const sh = (command: string, env: Record<string, string> = {}) =>
+    execFileSync('/bin/sh', ['-c', command], {
+      cwd: folder,
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Worker',
+        GIT_AUTHOR_EMAIL: 'w@althar.test',
+        GIT_COMMITTER_NAME: 'Worker',
+        GIT_COMMITTER_EMAIL: 'w@althar.test',
+        ...env,
+      },
+    })
+      .toString()
+      .trim()
+  const base = fakeWorker({ shares: true })
+  const pool: AgentWorkerPool = {
+    ...base.pool,
+    start: async (id, placement, start) => {
+      const agent = await base.pool.start(id, placement, start)
+      folder = mkdtempSync(join(tmpdir(), 'althar-fake-worker-'))
+      const chunks: Buffer[] = []
+      for await (const chunk of start!.checkout!.contents(new AbortController().signal)) chunks.push(Buffer.from(chunk))
+      writeFileSync(join(folder, '..', `${placement.workspaceId}.bundle`), Buffer.concat(chunks))
+      sh(
+        `git init -q && git fetch -q ../${placement.workspaceId}.bundle refs/althar/worker-snapshot && git checkout -q --detach FETCH_HEAD && git reset -q --mixed ${start!.checkout!.head}`,
+      )
+      return {
+        ...agent,
+        stop: async () => {
+          stopped += 1
+          return agent.stop()
+        },
+        startCommand: async ({ command }) => {
+          sh(command)
+          return { exit: new Promise(() => undefined), stop: async () => undefined }
+        },
+        readPatch: async (baseTree, baseHead, _workspace, captureIndex) => {
+          const index = join(folder!, '.git', 'checkpoint-index')
+          sh(`rm -f "${index}" && git read-tree HEAD && git add -A`, { GIT_INDEX_FILE: index })
+          const tree = sh('git write-tree', { GIT_INDEX_FILE: index })
+          const head = sh('git rev-parse HEAD')
+          const patch = execFileSync('git', ['diff', '--binary', baseTree, tree], { cwd: folder })
+          let commits = Buffer.alloc(0)
+          if (head !== baseHead) {
+            sh(
+              `git update-ref refs/althar/worker-head ${head} && git bundle create -q ../commits.bundle refs/althar/worker-head ^${baseHead}`,
+            )
+            commits = readFileSync(join(folder!, '..', 'commits.bundle'))
+          }
+          const staged = sh('git write-tree')
+          return {
+            tree,
+            head,
+            patch,
+            commits,
+            ...(captureIndex
+              ? { index: { tree: staged, patch: execFileSync('git', ['diff', '--binary', baseTree, staged], { cwd: folder }) } }
+              : {}),
+          }
+        },
+      }
+    },
+  }
+  return { pool, stoppedRuns: () => stopped }
+}
+
+it.live('brings a run’s changes, a commit and what it staged home as its folder closes, and the task reads them there after', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = checkoutWorker()
+    const service = workerExecution(() => worker.pool)
+    // Nothing of the task open: Run opens it, and its command builds, commits, stages one version of a file and edits it again.
+    yield* Effect.scoped(
+      service.startCommand!({
+        ...command(worktree, opening(worktree)),
+        command: [
+          'printf built > out.txt',
+          'printf committed > notes.md && git add notes.md && git commit -qm "On the worker"',
+          'printf staged > README.md && git add README.md && printf working > README.md',
+        ].join(' && '),
+      }),
+    )
+    yield* until(
+      Effect.sync(() => worker.stoppedRuns()),
+      (stopped) => stopped === 1,
+    )
+    // The folder closed with all of it home: its files, its commit, and what it staged, apart from what it didn't.
+    assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktree }).toString()
+    assert.strictEqual(git('log', '-1', '--format=%s').trim(), 'On the worker')
+    assert.strictEqual(readFileSync(join(worktree, 'README.md'), 'utf8'), 'working')
+    assert.strictEqual(git('show', ':README.md'), 'staged')
+    // Read on the home after: a file, a checkpoint, and a copy of the task with its staging.
+    assert.strictEqual(Buffer.from((yield* Effect.promise(() => homeCopyFile(worktree, 'out.txt')))?.bytes ?? []).toString(), 'built')
+    yield* service.checkpointWorktree!({ workerId, projectId, worktree })
+    assert.isUndefined(service.behind?.(worktree))
+    const copy = yield* Effect.scoped(prepareWorkerWorkspace(worktree, { maxBytes: 64 * 1024 * 1024 }, true))
+    assert.strictEqual(copy.index, git('write-tree').trim())
+    assert.notStrictEqual(copy.index, copy.tree)
+  }),
+)
+
+it.live('keeps a folder open, the worker’s copy with it, while its last checkpoint can’t land, and closes it once one does', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = fakeWorker({ shares: true })
+    const service = workerExecution(() => worker.pool, undefined, undefined, Duration.millis(20))
+    const run = yield* Scope.make()
+    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+    worker.refuse(true)
+    yield* Scope.close(run, Exit.void)
+    // Not stopped: the worker would remove its copy of the work. Still open and read there, and said to be behind.
+    yield* until(
+      Effect.sync(() => service.behind?.(worktree)),
+      (said) => said !== undefined,
+    )
+    assert.include(service.behind?.(worktree), 'stays open, with the work, until they do')
+    assert.strictEqual(worker.asked.stopped, 0)
+    assert.isTrue(service.holds?.({ workerId, projectId, worktree }))
+    // Its work comes home at last: it closes.
+    worker.refuse(false)
+    yield* until(
+      Effect.sync(() => worker.asked.stopped),
+      (stopped) => stopped === 1,
+    )
+    assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
+    assert.isUndefined(service.behind?.(worktree))
+  }),
+)
+
+it.live('closes a task’s folder as the task moves off its worker, stopping what runs there, and opens nothing there until it is done', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const worker = fakeWorker({ shares: true })
+    const service = workerExecution(() => worker.pool)
+    const run = yield* Scope.make()
+    yield* service.startCommand!(command(worktree, opening(worktree))).pipe(Scope.provide(run))
+    assert.deepStrictEqual(yield* service.closeFolder!({ workerId, worktree }), { stopped: 1 })
+    assert.strictEqual(worker.asked.stopped, 1)
+    assert.isFalse(service.holds?.({ workerId, projectId, worktree }))
+    // A run asked for meanwhile doesn't open it there again.
+    const refused = yield* Effect.scoped(Effect.flip(service.startCommand!(command(worktree, opening(worktree)))))
+    assert.include(refused.reason, 'moving off')
+    yield* Scope.close(run, Exit.void)
+    service.unbar!({ workerId, worktree })
+    yield* Effect.scoped(service.startCommand!(command(worktree, opening(worktree))))
+    assert.lengthOf(worker.asked.runs, 2)
   }),
 )

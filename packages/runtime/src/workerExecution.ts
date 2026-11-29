@@ -187,6 +187,12 @@ export interface WorkerExecutionPlatform {
       readonly files: ReadonlyArray<{ readonly path: string; readonly bytes: Uint8Array }>
     },
   ) => Effect.Effect<void, AgentRequestFailed>
+  /**
+   * Closes a task's folder on a worker as the task moves off it: what runs there stops, its last work comes home as best it
+   * can, and nothing opens it there again until `unbar`. How many commands it stopped.
+   */
+  readonly closeFolder?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => Effect.Effect<{ readonly stopped: number }>
+  readonly unbar?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => void
   /** Where a worker's folder closed before its last changes came home: the home's copy is behind it. */
   readonly behind?: (worktree: string) => string | undefined
   readonly readFile?: (

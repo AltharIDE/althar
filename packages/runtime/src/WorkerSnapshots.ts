@@ -98,7 +98,11 @@ export class WorkerSnapshots extends Context.Service<
                   // Nothing of the task open on its worker: the home's copy is all of its work, unless its folder there closed
                   // before its last changes came home.
                   const open = workers?.holds?.({ projectId: input.projectId, workerId, worktree: first.path }) ?? true
-                  const behind = open ? undefined : workspaces.map(({ path }) => workers?.behind?.(path)).find((one) => one !== undefined)
+                  // Asked of the worker, a copy the home knows is behind isn't given as the worker's; asked of the home, it is.
+                  const behind =
+                    open || input.source !== 'worker'
+                      ? undefined
+                      : workspaces.map(({ path }) => workers?.behind?.(path)).find((one) => one !== undefined)
                   if (behind !== undefined) return yield* blocked(behind)
                   if (input.source === 'worker' && open) {
                     const capture = workers?.captureCheckouts
