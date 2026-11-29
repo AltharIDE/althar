@@ -499,6 +499,7 @@ contextBridge.exposeInMainWorld('althar', {
       ipcRenderer.invoke('althar:canvas-find', threadId, part),
     clear: (threadId: string): void => ipcRenderer.send('althar:canvas-clear', threadId),
     picture: (manifest: string): Promise<string | null> => ipcRenderer.invoke('althar:canvas-picture', manifest),
+    forget: (projectId: string, canvasId: string): void => ipcRenderer.send('althar:canvas-forget', projectId, canvasId),
     onGround: (listener: (threadId: string, news: CanvasGroundNews) => void): (() => void) => {
       canvasGround.add(listener)
       return () => void canvasGround.delete(listener)

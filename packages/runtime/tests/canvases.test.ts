@@ -573,6 +573,58 @@ describe('a project’s canvases', () => {
       }),
     ),
   )
+
+  it.live('are deleted by the person for good, with what was seen and its comments, never by an agent', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, project: opened } = yield* project(setup)
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const [one] = yield* setup.client.ListCanvases({ projectId: opened.id })
+        const canvasId = one?.id ?? assert.fail('No canvas')
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId, version: 1 })
+
+        yield* setup.client.DeleteCanvas({ commandId: commandId(), canvasId })
+        assert.deepStrictEqual(yield* setup.client.ListCanvases({ projectId: opened.id, archived: true }), [])
+        for (const table of ['canvas_versions', 'canvas_seen', 'canvas_copies']) {
+          const rows = yield* setup.sql`SELECT canvas_id FROM ${setup.sql(table)} WHERE canvas_id = ${canvasId}`
+          assert.deepStrictEqual([table, rows.length], [table, 0])
+        }
+        // Deleted already, nothing happens.
+        yield* setup.client.DeleteCanvas({ commandId: commandId(), canvasId })
+      }),
+    ),
+  )
+
+  it.live('are new to the person until opened at their latest, and again once a newer version comes', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, project: opened } = yield* project(setup)
+        const listed = () => Effect.map(setup.client.ListCanvases({ projectId: opened.id }), ([one]) => one ?? assert.fail('No canvas'))
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const v1 = yield* listed()
+        assert.isNull(v1.seen ?? null)
+
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 1 })
+        assert.strictEqual((yield* listed()).seen, 1)
+
+        rmSync(join(first.folder, CANVASES_FOLDER, 'chart', 'chart.svg'))
+        draw(first.folder, 'chart', { 'chart.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="2"/>' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'chart', open: false })
+        const v2 = yield* listed()
+        assert.deepStrictEqual([v2.latest.number, v2.seen], [2, 1])
+
+        // Never back, and never past its latest.
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 9 })
+        assert.strictEqual((yield* listed()).seen, 2)
+        yield* setup.client.SeeCanvas({ commandId: commandId(), canvasId: v1.id, version: 1 })
+        assert.strictEqual((yield* listed()).seen, 2)
+      }),
+    ),
+  )
 })
 
 const atOrigin = Effect.gen(function* () {
@@ -1165,6 +1217,10 @@ describe('an artifact’s own chat', () => {
           drawing.map((one) => one.title),
           ['Spring mood board'],
         )
+        // At work while its lead's turn waits.
+        assert.isTrue(
+          (yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === true))[0]?.working,
+        )
         const [one] = drawing
         if (one === undefined) return
         const board = yield* client.GetBoard({ projectId: opened.id })
@@ -1172,6 +1228,10 @@ describe('an artifact’s own chat', () => {
 
         // Its first canvas is its artifact: no longer drawing, and the canvas names it as its chat.
         const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId}`
+        // Stopped before publishing, it is still listed, and no longer at work.
+        yield* client.StopTask({ commandId: commandId(), taskId: one.taskId })
+        const stopped = yield* until(client.ListArtifactsDrawing({ projectId: opened.id }), (rows) => rows[0]?.working === false)
+        assert.strictEqual(stopped[0]?.working, false)
         draw(folder?.path ?? '', 'spring', { 'README.md': '# Spring\n' })
         const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: one.threadId, sessionId: 'session', taskId: one.taskId }
         yield* ask(setup, access, 'canvas_publish', { name: 'spring' })
@@ -1179,6 +1239,12 @@ describe('an artifact’s own chat', () => {
         const spring = (yield* client.ListCanvases({ projectId: opened.id })).find((canvas) => canvas.name === 'spring')
         assert.deepStrictEqual(spring?.chat, { taskId: one.taskId, threadId: one.threadId })
         assert.strictEqual(spring?.latest.by.role, 'chat')
+
+        // Deleted, its chat is abandoned with it: nothing is left drawing it.
+        yield* client.DeleteCanvas({ commandId: commandId(), canvasId: spring?.id ?? '' })
+        assert.deepStrictEqual(yield* client.ListArtifactsDrawing({ projectId: opened.id }), [])
+        const [abandoned] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${one.taskId}`
+        assert.strictEqual(abandoned?.state, 'abandoned')
       }),
     ),
   )

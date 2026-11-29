@@ -71,6 +71,7 @@ import { pages, usePage } from '../browser/pages'
 import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
 import { ArtifactsView } from '../canvases/ArtifactsView'
+import { isNew } from '../canvases/seen'
 import {
   composerComment,
   cropsOf,
@@ -1018,6 +1019,19 @@ export function ProjectView({
     containerKey,
   )
   const settingsNeedYou = connectionsNeedYou(model.repositories, trackers, connections.list)
+  // Its artifacts: violet on their view where one finished something you haven't opened, cobalt while one is drawn.
+  const artifactsList = useQuery(reads(catalogClient).canvases(projectId)).data
+  const artifactsDrawing = useQuery(reads(catalogClient).artifactsDrawing(projectId)).data
+  const artifacts =
+    room === Room.Artifacts
+      ? null
+      : (artifactsList ?? []).some(isNew)
+        ? ('new' as const)
+        : (artifactsDrawing ?? []).some((one) => one.working === true)
+          ? ('drawing' as const)
+          : null
+  // An artifact open in Artifacts takes the window as a task does: its row is in the project's place.
+  const [artifactOpen, setArtifactOpen] = useState(false)
   // Its automations: a dot on their view where one paused itself; and what its cards in the conversation do.
   const automations = useAutomations(projectId)
   const automationActions = useAutomationActions(projectId)
@@ -1047,6 +1061,7 @@ export function ProjectView({
       }}
       settingsNeedYou={settingsNeedYou}
       automationsNeedYou={automations.needsYou}
+      artifacts={artifacts}
       parts={partsOf({
         repositories: model.repositories,
         names: model.project?.repositories ?? [],
@@ -1106,8 +1121,8 @@ export function ProjectView({
           teamFor,
         ]}
       >
-        {/* An artifact open in Artifacts takes the window as a task does: its row is in the project's place. */}
-        {room === Room.Artifacts ? null : header}
+        {/* One header for every view, so its switch slides and its dots come and go; an open artifact's row takes its place. */}
+        {room === Room.Artifacts && artifactOpen ? null : header}
         {room === Room.Automations ? (
           <AutomationsView
             projectId={projectId}
@@ -1121,7 +1136,7 @@ export function ProjectView({
         ) : room === Room.Artifacts ? (
           <ArtifactsView
             projectId={projectId}
-            header={header}
+            onOpened={setArtifactOpen}
             threadId={coordinator?.threadId ?? null}
             agents={model.agents}
             // An artifact's chat started there is answered as a new aside would be: by the coordinator's composer's pick.

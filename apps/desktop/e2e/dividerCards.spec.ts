@@ -35,7 +35,7 @@ test('the board’s cards stay in their lanes while the divider moves', async ()
     // A card running, and one that needs the person: a lane each.
     await startTask(page, 'Keep the session alive', '[lead:wait]')
     await startTask(page, 'Cache the rates', '[lead:finish]')
-    await page.getByRole('radio', { name: 'Home' }).click()
+    await page.getByRole('radio', { name: 'Tasks' }).click()
     const work = page.getByRole('region', { name: 'The project’s work' })
     const running = work.locator('[data-lane="running"] [data-move]')
     const yours = work.locator('[data-lane="you"] [data-move]')

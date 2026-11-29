@@ -53,7 +53,10 @@ export const downloadOf = (value: unknown): CanvasDownload | null => {
 export const keyOf = (value: unknown): string | null => (typeof value === 'string' && ID('thr').test(value) ? value : null)
 
 export const handleCanvases = (
-  canvases: Pick<Canvases, 'show' | 'close' | 'still' | 'cover' | 'reload' | 'change' | 'chip' | 'pins' | 'find' | 'clear' | 'picture'>,
+  canvases: Pick<
+    Canvases,
+    'show' | 'close' | 'still' | 'cover' | 'reload' | 'change' | 'chip' | 'pins' | 'find' | 'clear' | 'picture' | 'forget'
+  >,
   mine: (contents: WebContents) => boolean,
   download: (window: BrowserWindow, request: CanvasDownload) => Promise<CanvasDownloaded>,
 ) => {
@@ -89,6 +92,11 @@ export const handleCanvases = (
     from(event)
     const conversation = keyOf(key)
     if (conversation !== null) canvases.reload(conversation)
+  })
+  ipcMain.on('althar:canvas-forget', (event, projectId: unknown, canvasId: unknown) => {
+    from(event)
+    if (typeof projectId !== 'string' || typeof canvasId !== 'string' || !/^cnv_[0-9a-f]{32}$/.test(canvasId)) return
+    void canvases.forget(projectId, canvasId).catch(() => undefined)
   })
   // A canvas of boards: how it shows, the comments' pins on it, a part found again, and the outline of one taken.
   ipcMain.on('althar:canvas-ground', (event, key: unknown, change: unknown) => {

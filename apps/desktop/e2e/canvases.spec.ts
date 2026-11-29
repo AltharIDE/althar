@@ -226,7 +226,7 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await expect(page.getByText('v1 of 2')).toBeVisible()
     await shoot(page, electronApp, page, 'test-results/canvas-older.png')
     await page.getByRole('button', { name: 'Back to Artifacts' }).click()
-    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Home' }).click()
+    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Tasks' }).click()
     await page
       .getByRole('article', { name: 'Redesign sign-in' })
       .getByRole('button', { name: /^(Open task|Answer)/ })
@@ -288,7 +288,7 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await expect(table).toBeVisible()
 
     // Its chat is never a task: not on the board, nor among the asides.
-    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Home' }).click()
+    await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Tasks' }).click()
     await expect(page.getByText('Redesign sign-in').first()).toBeVisible()
     // (Its name is still in the coordinator's conversation, on the line of the canvas the lead drew.)
     await expect(page.getByRole('article', { name: /Sign-in page/ })).toHaveCount(0)

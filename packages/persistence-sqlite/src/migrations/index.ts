@@ -109,6 +109,7 @@ import { statements as artifactChats } from './0104_artifact_chats'
 import { statements as workerSetups } from './0105_worker_setups'
 import { statements as issueDraftWaits } from './0106_issue_draft_waits'
 import { statements as pressedErrands } from './0107_pressed_errands'
+import { statements as canvasSeen } from './0108_canvas_seen'
 
 export interface Migration {
   /** `<number>_<name>`, the order they run in. */
@@ -235,6 +236,7 @@ export const migrations: ReadonlyArray<Migration> = [
   { key: '0105_worker_setups', statements: workerSetups },
   { key: '0106_issue_draft_waits', statements: issueDraftWaits },
   { key: '0107_pressed_errands', statements: pressedErrands },
+  { key: '0108_canvas_seen', statements: canvasSeen },
 ]
 
 const run = (statements: ReadonlyArray<string>) =>
