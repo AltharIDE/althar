@@ -531,6 +531,19 @@ export const ReviewStalled: Story = {
   play: offers('Review with another model', 'Review again', 'Skip the review'),
 }
 
+/** A reviewer that ended without its report, reminded and handed on: what it last did, so nobody opens its thread to tell why. */
+export const ReviewNoReport: Story = {
+  args: {
+    ...ReviewStalled.args,
+    what: "Claude Code stopped without saying whether the step is done. Althar refused its call althar: report_review: Althar can't tell what this does, and this role only reads. It last said: “Althar refused my call to report_review, so the review wasn't filed. Here it is in full for you to pass on to the lead.”",
+    tried: [
+      { id: 'reminded', what: 'Reminded it to report', result: 'it stopped again' },
+      { id: 'handed_on', what: 'Handed it to another model', result: 'that one stopped without a report too' },
+    ],
+  },
+  play: offers('Review with another model', 'Review again', 'Skip the review'),
+}
+
 /** Out of rounds, with changes no review has seen: reviewed again, first, or accepted as it is. */
 export const RoundLimit: Story = {
   args: {

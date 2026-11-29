@@ -120,6 +120,11 @@ export interface ShipOptions {
   readonly openDraft?: boolean | undefined
   /** A fresh press may take the committed work of a stopped run, without resuming its Implement. */
   readonly acceptStopped?: boolean | undefined
+  /**
+   * Whether it is still wanted, asked in the write that admits it: a Ship kept for after its lead's turn is let go by the
+   * person's Stop, which is either before it (nothing admitted) or after (the run it admitted stops with the task).
+   */
+  readonly wanted?: Effect.Effect<boolean> | undefined
 }
 
 /** What a Ship that went up says as it ends: its step's result, unless that was said already (`sayResult` false). */
@@ -192,6 +197,17 @@ export const SHIPPED_LISTED = 12
 
 /** How long a Ship its lead asked for in its turn waits for that turn, and what it left at work, to end, at most. */
 export const AFTER_TURN_WAIT = Duration.minutes(30)
+
+/**
+ * How long a Ship its lead asked for in its turn is kept, once that turn is over, while the task is still at work (its
+ * plan's run going on, a review reading, a turn Althar sent after it): it ships as soon as nothing is, within this.
+ */
+export const KEPT_SHIP_WAIT = Duration.hours(12)
+
+/** How often a kept Ship looks again whether the task is still at work: soon at first, then less often, up to the most. */
+export const KEPT_SHIP_FIRST = Duration.millis(250)
+
+export const KEPT_SHIP_MOST = Duration.seconds(5)
 
 /** A finding's title as kept: on one line, trimmed, null where the reviewer gave none. */
 export const titleOf = (title: string | null | undefined): string | null => {

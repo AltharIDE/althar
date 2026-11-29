@@ -12051,6 +12051,19 @@
         },
         "tracker": {
           "type": "string"
+        },
+        "waitingUntil": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["draftId", "product", "tracker", "container", "title", "body", "labels", "priority", "state", "error", "issue"],
@@ -12121,7 +12134,7 @@
       "type": "object"
     },
     "IssueDraftState": {
-      "enum": ["pending", "filing", "filed", "failed", "uncertain", "discarded"],
+      "enum": ["pending", "waiting", "filing", "filed", "failed", "uncertain", "discarded"],
       "type": "string"
     },
     "IssueList": {
@@ -16545,6 +16558,16 @@
               "maximum": 9007199254740991,
               "minimum": -9007199254740991,
               "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "drafted": {
+          "anyOf": [
+            {
+              "type": "boolean"
             },
             {
               "type": "null"

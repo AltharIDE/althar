@@ -36,7 +36,7 @@ const git = (cwd: string, ...args: Array<string>) =>
     .trim()
 
 /** Someone else's pull request, #1: a commit on main, on the host only as the pull request's head. */
-const pullRequest = (at: { readonly working: string; readonly bare: string }, github: FakeService) => {
+const pullRequest = (at: { readonly working: string; readonly bare: string }, github: FakeService, title = 'Send back') => {
   git(at.working, 'checkout', '-q', '--detach', 'main')
   writeFileSync(join(at.working, 'send.ts'), 'export const sendBack = () => 1\n')
   git(at.working, 'add', '.')
@@ -44,7 +44,7 @@ const pullRequest = (at: { readonly working: string; readonly bare: string }, gi
   const head = git(at.working, 'rev-parse', 'HEAD')
   git(at.working, 'checkout', '-q', 'main')
   git(at.working, 'push', '-q', at.bare, `${head}:refs/pull/1/head`)
-  return github.addPullRequest({ path: ['meridian', 'api'], title: 'Send back', author: 'ninemate', headSha: head })
+  return github.addPullRequest({ path: ['meridian', 'api'], title, author: 'ninemate', headSha: head })
 }
 
 /** GitHub with someone's pull request #1, connected, and the repository opened as a project: its id and the coordinator's tools. */
@@ -65,15 +65,40 @@ const opened = (at: { readonly working: string; readonly bare: string }) =>
     return { projectId, coordinator }
   })
 
-const githubWithPull = (at: { readonly working: string; readonly bare: string }) => {
+const githubWithPull = (at: { readonly working: string; readonly bare: string }, title?: string) => {
   const github = makeFakeService({ pushUrl: () => at.bare })
   github.addRepository(['meridian', 'api'])
-  pullRequest(at, github)
+  pullRequest(at, github, title)
   return github
 }
 
 describe('a review’s lead', () => {
-  it.live('can’t settle it as done before its draft is posted', () => {
+  it.live('can’t settle it as done while it is at work, before it drafts anything', () => {
+    const at = hosted()
+    // Its title in its brief holds the fake lead at work until it is stopped.
+    const github = githubWithPull(at, 'Send back [lead:wait]')
+    return Effect.gen(function* () {
+      const { projectId } = yield* opened(at)
+      const started = yield* (yield* Reviews).start({
+        envelope: yield* Runtime.envelope('review.start', {}),
+        projectId,
+        pullRequest: '#1',
+        lead: { agentId: 'claude-code', model: null },
+      })
+      const lead: ToolAccess = { role: 'lead', projectId, threadId: started.threadId, sessionId: 'none', taskId: started.taskId }
+      yield* until(turns(started.threadId), (rows) => rows.some((row) => row.state === 'delivered'))
+      assert.match(
+        yield* callTool(lead, 'settle_task', { how: 'done' }),
+        /^Nothing changed: .* can’t be marked done yet: it is still at work, or something on it waits on the person\.$/,
+      )
+      const sql = yield* SqlClient.SqlClient
+      assert.deepStrictEqual(yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${started.taskId}`, [{ state: 'open' }])
+    }).pipe(Effect.provide(withQueries({ github })))
+  })
+})
+
+describe('a review whose lead finished with nothing drafted to post', () => {
+  it.live('is ready, not stopped, and settles as Done, as where its draft couldn’t be saved (DEV-315)', () => {
     const at = hosted()
     const github = githubWithPull(at)
     return Effect.gen(function* () {
@@ -84,13 +109,18 @@ describe('a review’s lead', () => {
         pullRequest: '#1',
         lead: { agentId: 'claude-code', model: null },
       })
-      const lead: ToolAccess = { role: 'lead', projectId, threadId: started.threadId, sessionId: 'none', taskId: started.taskId }
-      assert.match(
-        yield* callTool(lead, 'settle_task', { how: 'done' }),
-        /^Nothing changed: .* reviews a pull request: it settles once its draft is posted, which the person does, or discards, on its draft\. To set it aside, keep it for later instead\.$/,
+      // Its lead's turn ends with nothing drafted, as one whose draft_review was refused did.
+      yield* until(turns(started.threadId), (rows) => rows.length > 0 && rows.every((row) => row.state === 'completed'))
+      const queries = yield* Queries
+      const [card] = yield* until(
+        Effect.map(queries.board(projectId), (board) => board.tasks),
+        (cards) => cards[0]?.phase === 'ready',
       )
+      assert.deepInclude(card?.reviewing, { posted: null, waiting: false, drafted: false })
+      const lead: ToolAccess = { role: 'lead', projectId, threadId: started.threadId, sessionId: 'none', taskId: started.taskId }
+      assert.match(yield* callTool(lead, 'settle_task', { how: 'done' }), /^Marked .* done/)
       const sql = yield* SqlClient.SqlClient
-      assert.deepStrictEqual(yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${started.taskId}`, [{ state: 'open' }])
+      assert.deepStrictEqual(yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${started.taskId}`, [{ state: 'done' }])
     }).pipe(Effect.provide(withQueries({ github })))
   })
 })

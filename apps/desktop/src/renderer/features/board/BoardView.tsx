@@ -61,7 +61,7 @@ import { MERGE_QUEUE_STEP, MERGING_STEP } from '../../data/merges'
 import { taskStatusOf } from '../../shared/taskStatus'
 import { atOnceWords, busyWords, externalWaitWords, heldWhyWords, inLineWords, reconnectsWords, waitsWords } from '../../shared/agents'
 import { localText } from '../../shared/local'
-import { askOf, callKindOf, isAnswered, isSettleable, kindWords, takesDone, takesKeep, whereOf } from '../../shared/calls'
+import { askOf, callKindOf, isAnswered, isSettleable, isUndrafted, kindWords, takesDone, takesKeep, whereOf } from '../../shared/calls'
 import { moreOf as questionMore } from '../../shared/questions'
 import { productBrand, productName } from '../../shared/products'
 import {
@@ -163,6 +163,8 @@ export const text = {
   /** A review at work, reading someone else's pull request. */
   reading: 'Reading',
   reviewDrafted: 'Review drafted',
+  /** A review whose lead finished with nothing drafted to post, as where its draft couldn't be saved: Done settles it. */
+  noDraft: 'No draft to post',
   /** A conflict Althar didn't ask its lead to resolve, though the rules say to: asks it anyway (ADR-030). */
   resolveNow: 'Resolve now',
   resolvingNow: 'Asking the lead',
@@ -896,7 +898,11 @@ const readyCard = (work: BoardTask, actions?: CardActions): Card => {
       const findings = work.reviewing == null ? null : findingsOf(work.reviewing)
       return {
         ...base,
-        word: isAnswered(work.reviewing) ? text.finished : text.reviewDrafted,
+        word: isAnswered(work.reviewing)
+          ? text.finished
+          : isUndrafted(work.reviewing) && work.phase === 'ready'
+            ? text.noDraft
+            : text.reviewDrafted,
         ...(work.reviewing == null ? {} : { object: theirs(work.reviewing) }),
         ...(findings === null ? {} : { foot: findings }),
         ...(ways === null ? {} : { corner: ways }),

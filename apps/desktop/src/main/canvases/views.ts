@@ -9,7 +9,7 @@ import type { GroundChange, GroundNews, GroundPart, GroundPin, GroundState } fro
 import { allowed } from '../browser/guards'
 import type { Rect } from '../browser/devices'
 import { cropOf, pickedOf, scaled } from '../browser/picked'
-import { boardsAt, type CanvasGroundNews, type CanvasPointed } from './boards'
+import { boardsAt, type CanvasGroundNews, type CanvasPointed, middlePan } from './boards'
 import { serveCanvas } from './serve'
 
 /*
@@ -234,6 +234,13 @@ export const startCanvases = (options: CanvasesOptions) => {
     }
     guard(one, view.webContents)
     views.set(key, one)
+    const pan = middlePan()
+    view.webContents.on('before-mouse-event', (event, mouse) => {
+      if (one.target.boards !== true) return
+      const { take, hold } = pan(mouse, view.webContents.getZoomFactor())
+      if (take) event.preventDefault()
+      if (hold !== undefined) void run(one, `globalThis.__altharGround?.hold(${JSON.stringify(hold)})`).catch(() => undefined)
+    })
     // Each load of a canvas of boards starts its ground afresh, as a load starts its isolated world afresh.
     view.webContents.on('did-finish-load', () => {
       one.loads += 1

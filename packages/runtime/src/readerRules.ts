@@ -1498,7 +1498,9 @@ const plainReaderLineReason = (command: string, options: ReaderOptions): string 
  * (`uptime`), and list tags with patterns: never the lead of a review.
  */
 export const decideReader = (request: PermissionRequest, options: ReaderOptions = {}): ReaderVerdict => {
-  if (ALTHAR_TOOL.test(request.title)) return ALLOW
+  // Althar's own tools answer for themselves: by the name the agent gives the tool, as Claude Code's bridge does only in a
+  // call's `_meta` (its title reads `althar: report_review`), or by a title that is that name, as Codex's is.
+  if (request.althar !== undefined || ALTHAR_TOOL.test(request.title)) return ALLOW
   switch (request.kind) {
     case 'read':
     case 'search': {

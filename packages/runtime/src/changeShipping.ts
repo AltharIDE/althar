@@ -1030,7 +1030,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       return waits
     })
 
-  const sendBaseOnly = (taskId: string) =>
+  const sendBaseOnly = (taskId: string, wanted?: Effect.Effect<boolean>) =>
     Effect.gen(function* () {
       const heads: Record<string, string> = {}
       const links = yield* linksOf(taskId)
@@ -1045,6 +1045,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           return yield* new ShipRefused({ taskId, why: 'working' })
         heads[workspace.id] = here.head
       }
+      // In the task's lock, with what goes read: a Ship let go meanwhile pushes nothing, one claimed here goes on.
+      if (wanted !== undefined && !(yield* wanted)) return yield* new ShipRefused({ taskId, why: 'working' })
       const went = yield* shipToOpen(taskId, true, undefined, heads)
       yield* releaseHolds(taskId, 'shipped', undefined, heads)
       for (const one of went) {

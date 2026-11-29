@@ -40,7 +40,7 @@ vi.mock('electron', () => ({
 
 const { CANVAS_HEADERS, fileIn, forgetManifests, GROUND_PAGE, serveCanvas } = await import('../src/main/canvases/serve')
 const { canvasNavigation, loadAddress, reachesAlthar, startCanvases } = await import('../src/main/canvases/views')
-const { boardsAt, groundChangeOf, groundPartOf, groundPinsOf } = await import('../src/main/canvases/boards')
+const { boardsAt, groundChangeOf, groundPartOf, groundPinsOf, middlePan } = await import('../src/main/canvases/boards')
 const { downloadOf, handleCanvases, keyOf, targetOf } = await import('../src/main/canvases/ipc')
 const { canvasTokens } = await import('../src/main/canvases/tokens')
 
@@ -401,6 +401,34 @@ describe('a canvas of boards', () => {
       expect(groundPinsOf(bad)).toBeNull()
     expect(groundPartOf({ page: 'A', board: 'B', selector: 'p' })).toEqual({ page: 'A', board: 'B', selector: 'p' })
     expect(groundPartOf({ page: 'A', board: 'B' })).toBeNull()
+  })
+})
+
+describe('the middle button on a canvas of boards', () => {
+  const mouse = (type: 'mouseDown' | 'mouseMove' | 'mouseUp', button: 'left' | 'middle' | undefined, x: number, y: number) => ({
+    type,
+    ...(button === undefined ? {} : { button }),
+    x: 0,
+    y: 0,
+    globalX: x,
+    globalY: y,
+  })
+
+  it('is kept from its pages, and moves the ground by how far it goes on the screen', () => {
+    const pan = middlePan()
+    expect(pan(mouse('mouseMove', undefined, 90, 90), 1)).toEqual({ take: false })
+    expect(pan(mouse('mouseDown', 'middle', 100, 100), 1)).toEqual({ take: true, hold: { x: 0, y: 0 } })
+    expect(pan(mouse('mouseMove', 'middle', 160, 40), 2)).toEqual({ take: false, hold: { x: 30, y: -30 } })
+    expect(pan(mouse('mouseDown', 'left', 160, 40), 1)).toEqual({ take: true })
+    expect(pan(mouse('mouseUp', 'middle', 160, 40), 1)).toEqual({ take: true, hold: null })
+    expect(pan(mouse('mouseDown', 'left', 160, 40), 1)).toEqual({ take: false })
+  })
+
+  it('is let go by a move with it no longer down', () => {
+    const pan = middlePan()
+    pan(mouse('mouseDown', 'middle', 100, 100), 1)
+    expect(pan(mouse('mouseMove', undefined, 120, 100), 1)).toEqual({ take: false, hold: null })
+    expect(pan(mouse('mouseMove', 'middle', 140, 100), 1)).toEqual({ take: false })
   })
 })
 

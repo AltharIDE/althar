@@ -1352,6 +1352,11 @@ export const ReviewBrief = Schema.Struct({
    */
   waiting: Schema.optional(Schema.Boolean),
   /**
+   * Whether it ever had a draft saved, whatever became of it. Without one, as where its lead's draft couldn't be saved
+   * (DEV-315), a review whose lead finished has nothing ever to post: Done settles it.
+   */
+  drafted: Schema.optional(Schema.Boolean),
+  /**
    * How far its code is trusted, once the person said Run it (a task is a conversation plus parts): `safe`, it runs offline
    * with its install scripts off; `full`, as the team's code. Absent while its lead only reads.
    */
@@ -1849,8 +1854,11 @@ export const PushRequestItem = Schema.Struct({
 export const IssuePriority = Schema.Literals(['urgent', 'high', 'medium', 'low', 'none'])
 export type IssuePriority = typeof IssuePriority.Type
 
-/** Where an issue the coordinator drafted stands: waiting on you, being filed, filed, not filed and why, perhaps filed (its answer was lost), or discarded. */
-export const IssueDraftState = Schema.Literals(['pending', 'filing', 'filed', 'failed', 'uncertain', 'discarded'])
+/**
+ * Where an issue the coordinator drafted stands: waiting on you, filed by you and waiting for its tracker (nothing sent yet), being
+ * filed, filed, not filed and why, perhaps filed (its answer was lost), or discarded.
+ */
+export const IssueDraftState = Schema.Literals(['pending', 'waiting', 'filing', 'filed', 'failed', 'uncertain', 'discarded'])
 export type IssueDraftState = typeof IssueDraftState.Type
 
 /**
@@ -1917,6 +1925,8 @@ export const IssueDraftCard = Schema.Struct({
   direct: Schema.optional(Schema.Boolean),
   /** What its tracker left off once filed, in a line each: a label it hasn't, a field it refused. */
   leftOff: Schema.optional(Schema.Array(Schema.String)),
+  /** While it waits, when Althar asks its tracker again, as the tracker said; null or absent while it waits its turn. */
+  waitingUntil: Schema.optional(Schema.NullOr(Schema.String)),
 })
 export type IssueDraftCard = typeof IssueDraftCard.Type
 

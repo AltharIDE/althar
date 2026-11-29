@@ -32,7 +32,7 @@
 -- input_disposition: after_current, interrupt_and_continue, supersede_pending, cancel_run
 -- installation_status: supported, degraded, blocked, missing
 -- issue_change_state: pending, applying, applied, failed, discarded
--- issue_draft_state: pending, filing, filed, failed, uncertain, discarded
+-- issue_draft_state: pending, filing, filed, failed, uncertain, discarded, waiting
 -- location_kind: existing, managed
 -- location_state: ready, needs_access, changed, unavailable
 -- mutation_state: intended, confirmed, failed, uncertain
@@ -891,6 +891,7 @@ CREATE TABLE issue_drafts (
   fields TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(fields)),
   direct INTEGER NOT NULL DEFAULT 0 CHECK (direct IN (0, 1)),
   left_off TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(left_off)),
+  waiting_until TEXT CHECK (waiting_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   FOREIGN KEY (thread_id, project_id) REFERENCES threads (id, project_id),
   UNIQUE (id, project_id),
   CHECK ((state = 'filed') = (issue_url IS NOT NULL AND issue_ref IS NOT NULL AND issue_key IS NOT NULL)),

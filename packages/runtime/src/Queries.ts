@@ -1671,10 +1671,14 @@ export class Queries extends Context.Service<
                 if (!inPlace && worktree.state === 'cleaned')
                   return { worktree, changed: wants.changed ? yield* removedChanges(worktree) : nothingChanged, here: [], merged: [] }
                 const branch = `refs/heads/${worktree.defaultBranch}`
-                const [[head = null, base = null, tip = null], index] = inPlace
-                  ? yield* Effect.all([commitsOf(worktree.path, ['HEAD', worktree.baseRef ?? '', branch]), indexStamp(worktree.path)], {
-                      concurrency: 'unbounded',
-                    })
+                const [[head = null, base = null, tip = null, started = null], index] = inPlace
+                  ? yield* Effect.all(
+                      [
+                        commitsOf(worktree.path, ['HEAD', worktree.baseRef ?? '', branch, worktree.baseCommit ?? '']),
+                        indexStamp(worktree.path),
+                      ],
+                      { concurrency: 'unbounded' },
+                    )
                   : [[], '']
                 const merges = wants.here && worktree.opened === 0
                 const [changed, merged] = yield* Effect.all(
@@ -1688,8 +1692,11 @@ export class Queries extends Context.Service<
                   ],
                   { concurrency: 'unbounded' },
                 )
-                // Merged here, once it holds work of its own: whether its default branch is on its remote yet.
-                const mergedHere = merges && merged && head !== worktree.baseCommit && worktree.root !== null
+                // Merged here, once it holds work of its own: whether its default branch is on its remote yet. Past a base still
+                // here: one a history rewrite pruned says nothing of what is its own, and an empty branch moved onto the new
+                // history would read as merged (DEV-312) until Ship or publishing finds its base again.
+                const mergedHere =
+                  merges && merged && (worktree.baseCommit === null || (started !== null && head !== started)) && worktree.root !== null
                 const remote = mergedHere && worktree.root !== null ? yield* aheadOf(worktree.root, worktree.defaultBranch) : null
                 return {
                   worktree,
@@ -2839,6 +2846,9 @@ export class Queries extends Context.Service<
             // A review has no run: drafted, it is the person's to post, as a change is to accept. Posted, and written to again, it
             // is open once more: its lead answered, it is finished as a quick task is, the person's to settle (ADR-051).
             if (task.state === 'open' && (draftWaits !== undefined || reviewing?.posted != null)) return 'ready'
+            // Its lead finished with nothing drafted to post, as where its draft couldn't be saved (DEV-315): nothing will post, so it
+            // is the person's, to settle with Done or to tell its lead more, not stopped.
+            if (task.state === 'open' && reviewing !== null && reviewing.drafted === false && task.turns > 0) return 'ready'
             // A review after one of its merges found something: the person's, Fix it or Leave it, whatever else of it stands.
             if (afterMerge?.state === 'found') return 'ready'
             // Held for Ship, it waits on the person's word, whatever its pushed head's checks say: Ship replaces that head. Not while

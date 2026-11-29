@@ -40,6 +40,7 @@ import { teamLeadOf } from './teamLead'
 import { actionsOf, standingOf, Tasks } from './Tasks'
 import { addItem, updateItem } from './threads'
 import { touchTask } from './cards'
+import { findBasesAgain } from './baseAgain'
 import { POOL, ToolServer, type Tool, type ToolAccess } from './ToolServer'
 import { ToolRefused } from './toolErrors'
 import { cancelWaitingTurn, upNextMove } from './upNextMoves'
@@ -324,13 +325,16 @@ export class TaskActions extends Context.Service<
             pullOpen: number
             reviews: number
             answered: number
+            /** A review draft it had, whatever became of it: one that never had one has nothing ever to post. */
+            drafted: number
           }>`
             SELECT k.id, k.slug, k.title, k.project_id, t.id AS thread_id,
               CASE WHEN ${sql.unsafe(quickIn('k'))} OR EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review')
                 THEN 0 ELSE 1 END AS change,
               ${sql.unsafe(keepWaitsIn('k'))} AS pull_open,
               EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review') AS reviews,
-              ${sql.unsafe(answeredIn('k'))} AS answered
+              ${sql.unsafe(answeredIn('k'))} AS answered,
+              EXISTS (SELECT 1 FROM review_drafts r WHERE r.task_id = k.id) AS drafted
             FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             WHERE k.project_id = ${projectId} AND (k.id = ${reference} OR k.slug = ${reference})`
           return task === undefined
@@ -523,8 +527,9 @@ export class TaskActions extends Context.Service<
             case 'done': {
               if (standing.state === 'done') return nothing(`${task.slug} is done already: it is in Settled.`)
               if (standing.state === 'abandoned') return nothing(`${task.slug} is discarded: restart it first.`)
-              // A review posted and answered since is finished as a quick task is; one with a draft settles as it is posted.
-              if (task.reviews === 1 && (task.answered !== 1 || standing.state !== 'open'))
+              // A review posted and answered since is finished as a quick task is; one with a draft settles as it is posted. One with
+              // nothing drafted to post, as where its draft couldn't be saved (DEV-315), settles once its lead has finished.
+              if (task.reviews === 1 && task.drafted === 1 && (task.answered !== 1 || standing.state !== 'open'))
                 return nothing(
                   `${task.slug} reviews a pull request: it settles once its draft is posted, which the person does, or discards, on its draft. To set it aside, keep it for later instead.`,
                 )
@@ -1906,6 +1911,18 @@ export class TaskActions extends Context.Service<
           return `${task.slug}'s lead has what the review after the merge found, as the person's word: once its turn is over, its fix ships as a new pull request after the merged one. ${threadsSaying(access, task)}.`
         })
 
+      /** Finds a task's base again where its branch meets the branch it works toward, on the person's word, its branch as it is. */
+      const findBaseAgain = (access: ToolAccess, input: unknown) =>
+        Effect.gen(function* () {
+          const asked = yield* read(Named, input)
+          const task = yield* named(access, asked.task)
+          const moved = yield* findBasesAgain({ deviceId: instance.deviceId, taskId: task.id }, actorOf(access), { always: true })
+          yield* touchTask(task.id)
+          if (moved.length === 0)
+            return `Nothing changed: ${task.slug} starts where its branch meets the branch it works toward already, or git can't say where they meet.`
+          return `${task.slug} starts from ${moved.map((one) => `${one.base.slice(0, 7)} in ${one.name} (where it meets ${one.toward}, in place of ${one.was.slice(0, 7)})`).join(' and ')} now; its branch is as it was, and its thread says so.`
+        })
+
       const publishTask = (access: ToolAccess, input: unknown) =>
         Effect.gen(function* () {
           const asked = yield* read(Named, input)
@@ -2349,6 +2366,12 @@ export class TaskActions extends Context.Service<
             required: ['toward'],
           },
           workToward,
+        ),
+        tool(
+          'find_base_again',
+          'Finds a task’s base again, on the person’s word: where its branch meets the branch it works toward now becomes the commit it started from, which what it publishes, reviews and counts is read from, as after a history rewrite gave its commits new ids. Its branch stays as it is: nothing is rebased, pushed or lost. Ship and opening its pull request do it by themselves where the old commit is gone from the repository; this is for one still kept by a reflog or another ref. It acts at once, with a line in the task’s thread.',
+          { type: 'object', properties: { task: optionalTask, why } },
+          findBaseAgain,
         ),
         tool(
           'answer_review_after_merge',

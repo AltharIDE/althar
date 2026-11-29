@@ -73,6 +73,11 @@ export const scenarios = {
   fetch: 'fetch',
   /** A tool call that says what it is, then asks permission with nothing but its id, as Codex does for an MCP tool. */
   bareAsk: 'bare-ask',
+  /**
+   * Asks for one of Althar's own tools as Claude Code's bridge does (claude-agent-acp 0.113.0): titled by server and tool,
+   * `althar: report_review`, of kind `other`, the tool's name only in `_meta.claudeCode`.
+   */
+  claudeMcpAsk: 'claude-mcp-ask',
   /** A plan, context usage, a notice, and the agent changing its own option. */
   updates: 'updates',
   /** Usage updates that carry Claude Code's rate-limit event in `_meta`: the five-hour window at 82 percent, then the weekly at 40. */
@@ -1224,6 +1229,12 @@ const playRole = async (
         if (text.includes('[lead:canvas-boards]')) {
           draw('gift-a-class', CANVAS_BOARDS)
           await told('canvas_publish', { name: 'gift-a-class', title: 'Gift a class', note: 'Three directions, and the receipt' })
+          return said.join('\n\n')
+        }
+        // Asked for tall ones (`[lead:canvas-tall]`), three boards taller than the panel shows, two pages and a picture.
+        if (text.includes('[lead:canvas-tall]')) {
+          draw('gift-screens', CANVAS_TALL)
+          await told('canvas_publish', { name: 'gift-screens', title: 'Gift screens', note: 'The three screens, full height' })
           return said.join('\n\n')
         }
         if (text.includes('[lead:canvas-open]')) {
@@ -2686,6 +2697,19 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await say(`chosen=${chosen}`)
           return ended()
         }
+        case scenarios.claudeMcpAsk: {
+          const asked = {
+            toolCallId: 'call-5',
+            title: 'althar: report_review',
+            kind: 'other' as const,
+            rawInput: { verdict: 'pass', summary: 'Fine.' },
+            _meta: { claudeCode: { toolName: 'mcp__althar__report_review', mcpServer: { name: 'althar', source: 'sdk' } } },
+          }
+          await update({ sessionUpdate: 'tool_call', ...asked, status: 'pending' })
+          const chosen = await ask(asked, permissionOptions(false))
+          await say(`chosen=${chosen}`)
+          return ended()
+        }
         case scenarios.planUsage: {
           // As the CLI sends them (SDK 0.3.312): each window it tracks, and its own window with no use of its own until one nears its limit.
           // Resets ahead of now: one that has passed is unknown.
@@ -3009,6 +3033,29 @@ const CANVAS_BOARDS: Readonly<Record<string, string | Uint8Array>> = {
     '<div class="receipt"><h1>Sam gave you a class</h1><p>An evening on the wheel at kiln, two hours, clay and firing included.</p><dl><dt>From</dt><dd>Sam</dd><dt>Valid</dt><dd>A year</dd></dl><button class="go">Pick a date</button></div>',
     true,
   ),
+}
+
+const tall = (title: string) =>
+  board(
+    `<h1 data-part="title">${title}</h1><p><a href="https://example.com/terms" data-part="terms">How gifts work</a></p><input aria-label="Name" data-part="name">${AMOUNTS}${CLASSES}${CLASSES}${CLASSES}<button class="go" data-part="go">Send the gift</button>`,
+  )
+const CANVAS_TALL: Readonly<Record<string, string | Uint8Array>> = {
+  'canvas.json': JSON.stringify({
+    pages: [
+      {
+        name: 'Screens',
+        boards: [
+          { name: 'Choose', file: 'screens/choose.html', width: 1440, height: 1800 },
+          { name: 'Pay', file: 'screens/pay.html', width: 1440, height: 1800 },
+          { name: 'Sent', file: 'screens/sent.png', width: 1440, height: 1800 },
+        ],
+      },
+    ],
+  }),
+  'kiln.css': BOARD_CSS,
+  'screens/choose.html': tall('Choose the gift'),
+  'screens/pay.html': tall('Pay for it'),
+  'screens/sent.png': Buffer.from(SCREENSHOT_PNG, 'base64'),
 }
 
 const CANVAS_PAGE_CSS = `body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f4f2ec; color: #141417; font: 14px/1.45 Inter, -apple-system, system-ui, sans-serif }
