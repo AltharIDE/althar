@@ -86,6 +86,26 @@ describe('Althar’s native tools', () => {
     expect(await readFile(join(cwd, 'note.txt'), 'utf8')).toBe('same same')
   })
 
+  it('bounds byte ranges, refuses large edits and leaves the original intact', async () => {
+    const cwd = await folder()
+    const tools = nativeTools(cwd, {})
+    const read = tools.find((tool) => tool.name === 'read_file')!
+    const write = tools.find((tool) => tool.name === 'write_file')!
+    const edit = tools.find((tool) => tool.name === 'edit_file')!
+    const text = 'é'.repeat(32_014)
+    await writeFile(join(cwd, 'large.txt'), text)
+    expect(await read.run({ path: 'large.txt', offset: -10, length: 0 }, signal())).toBe('�')
+    expect(await read.run({ path: 'large.txt', offset: 1.5, length: 64_100 }, signal())).toBe(text.slice(0, 32_000))
+    expect(await read.run({ path: 'large.txt', offset: 64_100, length: 'wrong type' }, signal())).toBe('')
+    await expect(write.run({ path: 'large.txt', content: 'x'.repeat(4_000_001) }, signal())).rejects.toThrow('too large')
+    expect(await readFile(join(cwd, 'large.txt'), 'utf8')).toBe(text)
+    const oversized = 'before'.padEnd(4_000_001, 'x')
+    await writeFile(join(cwd, 'oversized.txt'), oversized)
+    await expect(edit.run({ path: 'oversized.txt', old_text: 'before', new_text: 'after' }, signal())).rejects.toThrow('too large')
+    expect((await readFile(join(cwd, 'oversized.txt'), 'utf8')).slice(0, 6)).toBe('before')
+    expect((await readdir(cwd)).sort()).toEqual(['large.txt', 'oversized.txt'])
+  })
+
   it.skipIf(process.platform === 'win32')('asks about the resolved symlink target and keeps names in a new directory intact', async () => {
     const cwd = await folder()
     const outside = await folder()
@@ -158,14 +178,24 @@ describe('Althar’s native tools', () => {
       }
       let data = ''
       for await (const chunk of request) data += String(chunk)
-      const value = JSON.parse(data) as { id?: number; method: string }
+      const value = JSON.parse(data) as { id?: number; method: string; params?: { cursor?: string; name?: string } }
       if (value.id === undefined) {
         response.writeHead(202).end()
         return
       }
-      response
-        .writeHead(200, { 'content-type': 'application/json' })
-        .end(JSON.stringify({ jsonrpc: '2.0', id: value.id, result: mcpAnswer(value.method) }))
+      let result: unknown = mcpAnswer(value.method)
+      if (value.method === 'tools/list') {
+        result = value.params?.cursor === 'next'
+          ? { tools: [{ name: 'publish', inputSchema: { type: 'object' } }, { name: 'oversize', inputSchema: { type: 'object' } }] }
+          : { ...mcpAnswer('tools/list'), nextCursor: 'next' }
+      }
+      if (value.params?.name === 'publish') {
+        result = { isError: true, content: [{ type: 'text', text: 'Publication refused.' }], structuredContent: { state: 'held' } }
+      }
+      if (value.params?.name === 'oversize') {
+        result = { content: Array.from({ length: 5 }, () => ({ type: 'image', data: 'aW1hZ2U=', mimeType: 'image/png' })) }
+      }
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: value.id, result }))
     })
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
@@ -182,6 +212,10 @@ describe('Althar’s native tools', () => {
           text: 'Picture of the page.',
           images: [{ data: 'aW1hZ2U=', mimeType: 'image/png' }],
         })
+        const publish = mcp.tools[1]
+        expect(publish).toMatchObject({ name: 'mcp__fixture__publish', description: 'publish', writes: true })
+        await expect(publish?.run({}, signal())).rejects.toThrow('Publication refused.\n{"state":"held"}')
+        await expect(mcp.tools[2]?.run({}, signal())).rejects.toThrow('too many or oversized images')
       } finally {
         await mcp.close()
       }

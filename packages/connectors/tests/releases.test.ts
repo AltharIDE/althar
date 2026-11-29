@@ -181,10 +181,86 @@ describe('GitHub’s releases', () => {
       const refused = yield* Effect.flip(host.approveRun(repo, waiting!, waiting!.gates[1]!))
       assert.strictEqual(refused.reason, 'forbidden')
       assert.include(refused.message, 'https://github.com/octocat/hello/actions/runs/30433642')
+      const { host: rejected } = github([
+        ['POST', `${API}/actions/runs/30433642/pending_deployments`, { status: 422, json: { message: 'Validation Failed' } }],
+      ])
+      const validation = yield* Effect.flip(rejected.approveRun(repo, waiting!, { ...waiting!.gates[0]!, url: null }))
+      assert.strictEqual(validation.reason, 'forbidden')
+      assert.notInclude(validation.message, 'Its button')
       const after = yield* host.approveRun(repo, waiting!, waiting!.gates[0]!)
       assert.strictEqual(after.state, 'running')
       assert.deepInclude(sent.find((one) => one.method === 'POST')?.body as object, { environment_ids: [161088068], state: 'approved' })
       assert.isTrue(yield* host.rerunFailed(repo, failed!))
+    }),
+  )
+
+  it.effect('distinguishes completed workflow outcomes and supplies a name for a queued run without metadata', () =>
+    Effect.gen(function* () {
+      const tag = 'v0.7.0'
+      const conclusions = ['success', 'skipped', 'cancelled', 'neutral', 'timed_out']
+      const { host, sent } = github([
+        [
+          'GET',
+          `${API}/actions/runs?branch=${tag}&per_page=20`,
+          {
+            json: {
+              workflow_runs: [
+                ...conclusions.map((conclusion, id) => ({ id, head_branch: tag, status: 'completed', conclusion })),
+                { id: 5, head_branch: tag },
+              ],
+            },
+          },
+        ],
+      ])
+      const runs = yield* host.runs(repo, tag)
+      assert.deepStrictEqual(runs.map((run) => run.state), ['passed', 'skipped', 'cancelled', 'neutral', 'failed', 'queued'])
+      assert.deepStrictEqual(runs.at(-1), { id: '5', name: 'Run 5', ref: tag, sha: null, state: 'queued', url: null, gates: [] })
+      assert.lengthOf(sent, 1)
+    }),
+  )
+
+  it.effect('rereads an ambiguous tag deletion and propagates the rejection if the ref still exists', () =>
+    Effect.gen(function* () {
+      const tag = 'v0.7.0'
+      for (const present of [false, true]) {
+        const { host, sent } = github([
+          ['DELETE', `${API}/git/refs/tags/${tag}`, { status: 422, json: { message: 'Reference cannot be deleted' } }],
+          [
+            'GET',
+            `${API}/git/ref/tags/${tag}`,
+            present ? { json: { object: { sha: HEAD, type: 'commit' } } } : { status: 404, json: { message: 'Not Found' } },
+          ],
+        ])
+        const result = yield* Effect.result(host.deleteTag(repo, tag))
+        assert.strictEqual(result._tag, present ? 'Failure' : 'Success')
+        if (result._tag === 'Failure') assert.include(result.failure.message, 'Reference cannot be deleted')
+        assert.deepStrictEqual(sent.map(({ method }) => method), ['DELETE', 'GET'])
+      }
+    }),
+  )
+
+  it.effect('rereads a ref created concurrently without silently accepting a differing commit', () =>
+    Effect.gen(function* () {
+      const tag = 'v0.7.0'
+      for (const commit of [HEAD, OTHER, null]) {
+        let reads = 0
+        const { host, sent } = github([
+          [
+            'GET',
+            `${API}/git/ref/tags/${tag}`,
+            () =>
+              reads++ === 0 || commit === null
+                ? { status: 404, json: { message: 'Not Found' } }
+                : { json: { object: { sha: commit, type: 'commit' } } },
+          ],
+          ['POST', `${API}/git/refs`, { status: 422, json: { message: 'Reference already exists' } }],
+        ])
+        const result = yield* Effect.result(host.pushTag(repo, { name: tag, commit: HEAD }))
+        assert.strictEqual(result._tag, commit === HEAD ? 'Success' : 'Failure')
+        if (result._tag === 'Success') assert.strictEqual(result.success.commit, HEAD)
+        else assert.include(result.failure.message, commit === null ? 'Reference already exists' : commit.slice(0, 8))
+        assert.deepStrictEqual(sent.map(({ method }) => method), ['GET', 'POST', 'GET'])
+      }
     }),
   )
 })
@@ -265,6 +341,24 @@ describe('GitLab’s releases', () => {
     }),
   )
 
+  it.effect('accepts a tag another request created at the same commit, and refuses one left on a different commit', () =>
+    Effect.gen(function* () {
+      const race = (commit: string | null) =>
+        gitlab([
+          ['GET', `${API}/repository/tags/v0.7.0`, () => (commit === null ? { status: 404, json: { message: '404 Tag Not Found' } } : { json: { name: 'v0.7.0', commit: { id: commit } } })],
+          ['POST', `${API}/repository/tags`, { status: 400, json: { message: 'Tag already exists' } }],
+        ]).host
+      const kept = yield* race(OTHER).pushTag(repo, { name: 'v0.7.0', commit: OTHER })
+      assert.strictEqual(kept.commit, OTHER)
+      const taken = yield* Effect.flip(race(HEAD).pushTag(repo, { name: 'v0.7.0', commit: OTHER }))
+      assert.include(taken.message, 'Moving a tag must be asked for')
+      const gone = yield* Effect.flip(race(null).pushTag(repo, { name: 'v0.7.0', commit: OTHER }))
+      assert.include(gone.message, 'already exists')
+      // Deleting a tag that is already gone is the same as deleting it.
+      yield* race(null).deleteTag(repo, 'v0.7.0')
+    }),
+  )
+
   it.effect('waits on a blocked deployment and a manual job; approves the one, plays the other, and says when GitLab refuses', () =>
     Effect.gen(function* () {
       let refuse = true
@@ -318,6 +412,26 @@ describe('GitLab’s releases', () => {
       yield* host.approveRun(repo, run!, run!.gates[1]!)
       assert.isTrue(sent.some((one) => one.url === `${API}/jobs/8/play`))
       assert.isTrue(yield* host.rerunFailed(repo, run!))
+    }),
+  )
+
+  it.effect('keeps a playable job on a successful pipeline when deployment approvals are unavailable', () =>
+    Effect.gen(function* () {
+      const tag = 'v0.7.0'
+      const { host, sent } = gitlab([
+        [
+          'GET',
+          `${API}/pipelines?ref=${tag}&order_by=id&sort=desc&per_page=20`,
+          { json: ['success', 'failed', 'canceled', 'canceling', 'skipped'].map((status, id) => ({ id, status, ref: tag })) },
+        ],
+        ['GET', `${API}/pipelines/0/jobs?scope[]=manual`, { json: [{ id: 20, name: 'publish' }] }],
+        ['GET', `${API}/deployments?status=blocked&order_by=updated_at&sort=desc&per_page=50`, { status: 403, json: {} }],
+      ])
+      const runs = yield* host.runs(repo, tag)
+      assert.deepStrictEqual(runs.map((run) => run.state), ['passed', 'failed', 'cancelled', 'cancelled', 'skipped'])
+      assert.deepStrictEqual(runs[0]?.gates, [{ id: '20', name: 'publish', kind: 'manual_job', approvable: true, url: null }])
+      assert.isTrue(runs.slice(1).every((run) => run.gates.length === 0))
+      assert.lengthOf(sent, 3)
     }),
   )
 })
@@ -613,6 +727,64 @@ describe('Bitbucket Data Center’s releases', () => {
         host.approveRun(repo, run!, { id: 'x', name: 'Release', kind: 'environment', approvable: true, url: null }),
       )
       assert.include(approve.message, 'only it can approve it')
+      assert.include(approve.message, 'Its page')
+    }),
+  )
+
+  it.effect('treats a missing tag as no release, moves one only when asked, and names a build that has no page', () =>
+    Effect.gen(function* () {
+      let commit: string | null = null
+      const { host, sent } = center([
+        [
+          'GET',
+          `${API}/tags/v0.7.0`,
+          () =>
+            commit === null
+              ? { status: 404, json: { errors: [{ message: 'Tag v0.7.0 does not exist' }] } }
+              : { json: { displayId: 'v0.7.0', latestCommit: commit } },
+        ],
+        [
+          'DELETE',
+          `${GIT}/tags/v0.7.0`,
+          () => {
+            commit = null
+            return { status: 204 }
+          },
+        ],
+        [
+          'POST',
+          `${GIT}/tags`,
+          (request) => {
+            commit = (request.body as { startPoint: string }).startPoint
+            return { json: { displayId: 'v0.7.0', latestCommit: commit } }
+          },
+        ],
+        ['GET', `${API}/commits/main`, { json: { id: HEAD } }],
+        ['GET', /build-status\/latest\/commits\//, { json: { values: [{ key: 'REL', state: 'SUCCESSFUL' }], isLastPage: true } }],
+      ])
+      assert.isNull(yield* host.release(repo, 'v0.7.0'))
+      commit = OTHER
+      assert.strictEqual((yield* host.tag(repo, 'v0.7.0'))?.commit, OTHER)
+      const taken = yield* Effect.flip(host.pushTag(repo, { name: 'v0.7.0', commit: HEAD }))
+      assert.include(taken.message, 'Moving a tag must be asked for')
+      assert.isUndefined(sent.find((one) => one.method === 'DELETE'))
+      const moved = yield* host.pushTag(repo, { name: 'v0.7.0', commit: HEAD, move: true })
+      assert.strictEqual(moved.commit, HEAD)
+      assert.deepStrictEqual(
+        sent.filter((one) => one.method !== 'GET').map((one) => one.method),
+        ['DELETE', 'POST'],
+      )
+      // Already where it was asked to be: nothing is written again.
+      yield* host.pushTag(repo, { name: 'v0.7.0', commit: HEAD })
+      assert.lengthOf(
+        sent.filter((one) => one.method === 'POST'),
+        1,
+      )
+      yield* host.deleteTag(repo, 'gone')
+      const [run] = yield* host.runs(repo, 'main')
+      assert.deepInclude(run, { id: 'REL', name: 'REL', url: null, state: 'passed' })
+      const rerun = yield* Effect.flip(host.rerunFailed(repo, run!))
+      assert.notInclude(rerun.message, 'Its page')
     }),
   )
 })

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { fetchSkill, findSkills, parseGitHubSource, resolveRef, resolveTree } from '../src/github'
-import { approve, checkUpdates, diffLines, rollBack, setActive, stageFromGitHub, uninstall } from '../src/review'
+import { approve, changesBetween, checkUpdates, diffLines, rollBack, setActive, stageFromGitHub, uninstall } from '../src/review'
 import { readInstalls } from '../src/store'
 import { failure, fakeGitHub, skillMd, run } from './support'
 
@@ -156,6 +156,9 @@ describe('installing a skill from GitHub as a person reviews it', () => {
     const theirs = await run(stageFromGitHub(root, access, { repo: 'o/r', subpath: 'skills/alpha', ref: 'main' }))
     await run(approve(root, { id: 'alpha', ...theirs.source, treeHash: theirs.treeHash }))
     const mine = await run(stageFromGitHub(root, access, { repo: 'me/mine', subpath: 'alpha', ref: 'dev' }))
+    await expect(run(approve(root, { id: 'alpha', ...mine.source, treeHash: mine.treeHash }))).rejects.toThrow(
+      'already installed from o/r',
+    )
     await run(approve(root, { id: 'alpha', ...mine.source, treeHash: mine.treeHash, replace: true }))
     const back = await run(rollBack(root, 'alpha'))
     expect(back).toMatchObject({ source: 'github', repo: 'o/r', subpath: 'skills/alpha', ref: 'main', sha: A, treeHash: theirs.treeHash })
@@ -240,6 +243,32 @@ describe('the line diff on a card', () => {
       { kind: 'removed', text: 'line 10' },
       { kind: 'added', text: 'line ten' },
       ...[11, 12, 13].map((at) => ({ kind: 'same', text: `line ${at}` })),
+    ])
+  })
+
+  it('shows additions and removals against an empty file, and omits oversized comparisons', () => {
+    expect(diffLines('', 'first line')).toEqual([{ kind: 'added', text: 'first line' }])
+    expect(diffLines('last line', '')).toEqual([{ kind: 'removed', text: 'last line' }])
+    const oversized = 'large file\n'.repeat(4_000)
+    expect(diffLines(oversized, 'short replacement')).toEqual([])
+    expect(diffLines('short original', oversized)).toEqual([])
+  })
+
+  it('leaves a binary file out of the line diff, and shows a removed text file as lines', () => {
+    const binary = new Uint8Array([0xff, 0xfe, 0xfd])
+    const text = new TextEncoder().encode('plain\n')
+    expect(changesBetween(new Map([['pic.bin', binary]]), new Map([['pic.bin', text]]))).toEqual([
+      { path: 'pic.bin', change: 'changed', lines: [] },
+    ])
+    expect(changesBetween(new Map([['note.md', text]]), new Map())).toEqual([
+      {
+        path: 'note.md',
+        change: 'removed',
+        lines: [
+          { kind: 'removed', text: 'plain' },
+          { kind: 'removed', text: '' },
+        ],
+      },
     ])
   })
 })

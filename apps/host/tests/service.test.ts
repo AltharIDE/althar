@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { join } from 'node:path'
@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
+import { HostError } from '../src/errors'
 import { parseOptions } from '../src/options'
 import { installService, renderService, runExternal } from '../src/service'
 import { initializeVault } from '../src/vault'
@@ -118,6 +119,36 @@ describe('the supervised Linux host', () => {
       }
       assert.strictEqual((yield* Effect.flip(installService({ ...options, start: true }, cannotStart))).code, 'ServiceUnavailable')
       assert.strictEqual((yield* Effect.flip(installService({ ...options, serviceName: '../bad' }, commands))).code, 'InvalidConfig')
+    }),
+  )
+
+  it.live('requires an initialized vault for sealed credentials and preserves typed service failures', () =>
+    Effect.gen(function* () {
+      const root = temporary()
+      const options = parseOptions(
+        ['install-service', '--profile', join(root, 'profile'), '--key-file', join(root, 'keys/master')],
+        { XDG_CONFIG_HOME: join(root, 'config') },
+        root,
+      )
+      const sealed = { ...options, encryptedCredential: join(root, 'keys/sealed') }
+      const commands = { node: '/usr/bin/node', entry: '/opt/host.js', path: '/bin' }
+      mkdirSync(options.profile, { mode: 0o700 })
+      assert.strictEqual((yield* Effect.flip(installService(sealed, commands))).code, 'NotInitialized')
+      assert.isFalse(existsSync(options.unitDirectory))
+
+      yield* initializeVault(options)
+      writeFileSync(sealed.encryptedCredential, '', { mode: 0o600 })
+      assert.strictEqual((yield* Effect.flip(installService(sealed, commands))).code, 'InvalidConfig')
+      assert.isFalse(existsSync(options.unitDirectory))
+
+      for (const action of ['daemon-reload', 'enable']) {
+        const fault = new HostError({ code: 'ServiceUnavailable', message: `The supervisor refused ${action}.` })
+        const run = async (_command: string, args: ReadonlyArray<string>) => {
+          if (args.includes(action)) throw fault
+        }
+        const error = yield* Effect.flip(installService({ ...options, start: true }, { ...commands, run }))
+        assert.strictEqual(error, fault)
+      }
     }),
   )
 
