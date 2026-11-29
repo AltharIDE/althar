@@ -21,7 +21,14 @@ interface Shot {
 
 const prints = ['spill', 'press', 'ripple', 'inks', 'rain'] as const
 
+const cards = ['picture', 'marked', 'tile', 'today'] as const
+
 const SHOTS: ReadonlyArray<Shot> = [
+  // The board: each card while its chat draws, asks you, and works on your answer; dark and narrow.
+  ...cards.flatMap((card) => [1, 2, 3].map((m) => ({ name: `board-${card}-${m}`, query: `w=board&card=${card}&m=${m}` }))),
+  ...cards.slice(0, 3).map((card) => ({ name: `board-${card}-2-dark`, query: `w=board&card=${card}&m=2&theme=dark` })),
+  ...cards.slice(0, 3).map((card) => ({ name: `board-${card}-3-dark`, query: `w=board&card=${card}&m=3&theme=dark` })),
+  ...cards.slice(0, 3).map((card) => ({ name: `board-${card}-2-880`, query: `w=board&card=${card}&m=2&size=880`, width: 880 })),
   // B through the artifact's life, in the coordinator's thread and a lead's, dark and narrow.
   ...[1, 2, 3, 4].map((m) => ({ name: `b${m}-coordinator`, query: `m=${m}` })),
   { name: 'b1-lead', query: 'm=1&w=lead' },

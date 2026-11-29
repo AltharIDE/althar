@@ -15,7 +15,7 @@ import { askToOpen } from '../../src/renderer/features/canvases/opening'
 import { makeRouter } from '../../src/renderer/router'
 import { fakeHost } from '../../tests/fixtures'
 import { CANVAS, CHAT_TASK, LEAD_THREAD, makeClient, PROJECT, TABS } from './data'
-import { lab, type LabState, MOMENTS, PRINTS, SIZES, useLab, WHERE } from './state'
+import { BOARD_MOMENTS, CARDS, lab, type LabState, MOMENTS, PRINTS, SIZES, useLab, WHERE } from './state'
 import { beside } from './wrapped'
 import s from './lab.module.css'
 
@@ -45,6 +45,8 @@ const router = makeRouter({ client, cache })
 /** The window where the bar says: the project's conversation, the lead's task, or the artifact's own room. */
 const go = (s: LabState) => {
   if (s.where === 'lead') return void router.navigate({ to: '/threads/$threadId', params: { threadId: LEAD_THREAD } })
+  if (s.where === 'board')
+    return void router.navigate({ to: '/projects/$projectId', params: { projectId: PROJECT }, search: { room: Room.Board } })
   if (s.where === 'room') {
     // Drawing its first version, it is opened by its chat's task; once published, by its canvas.
     askToOpen(PROJECT, s.m === 0 ? CHAT_TASK : CANVAS)
@@ -54,7 +56,7 @@ const go = (s: LabState) => {
 }
 
 /** A change in the bar or the window reads the world again: the threads, the artifact, its drawing. */
-const read = new Set(['thread', 'coordinator', 'canvases', 'canvas', 'canvasText', 'artifactsDrawing'])
+const read = new Set(['thread', 'coordinator', 'canvases', 'canvas', 'canvasText', 'artifactsDrawing', 'board'])
 let was = lab.get()
 lab.subscribe(() => {
   const now = lab.get()
@@ -66,7 +68,8 @@ lab.subscribe(() => {
 })
 
 function Bar() {
-  const { m, where, print, size, dark, still } = useLab()
+  const { m, where, print, size, dark, still, flow, card } = useLab()
+  const moments = flow === 'board' ? BOARD_MOMENTS : MOMENTS
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
@@ -74,26 +77,29 @@ function Bar() {
       if (target !== null && (target.isContentEditable || target.closest('input, textarea, [contenteditable="true"]') !== null)) return
       const key = event.key.toLowerCase()
       const printed = PRINTS.find((one) => one.kbd.toLowerCase() === key)
+      const carded = CARDS.find((one) => one.kbd.toLowerCase() === key)
       const place = WHERE.find((one) => one.kbd.toLowerCase() === key)
       const at = SIZES.findIndex((one) => one.key === lab.get().size)
       const change: Partial<LabState> | null =
         printed !== undefined
           ? { print: printed.key }
-          : place !== undefined
-            ? { where: place.key }
-            : /^[1-4]$/.test(key)
-              ? { m: Number(key) - 1 }
-              : key === 'arrowright'
-                ? { m: lab.get().m + 1 }
-                : key === 'arrowleft'
-                  ? { m: lab.get().m - 1 }
-                  : key === 'n'
-                    ? { size: SIZES[(at + 1) % SIZES.length]!.key }
-                    : key === 't'
-                      ? { dark: !lab.get().dark }
-                      : key === 'm'
-                        ? { still: !lab.get().still }
-                        : null
+          : carded !== undefined
+            ? { card: carded.key }
+            : place !== undefined
+              ? { where: place.key }
+              : /^[1-4]$/.test(key)
+                ? { m: Number(key) - 1 }
+                : key === 'arrowright'
+                  ? { m: lab.get().m + 1 }
+                  : key === 'arrowleft'
+                    ? { m: lab.get().m - 1 }
+                    : key === 'n'
+                      ? { size: SIZES[(at + 1) % SIZES.length]!.key }
+                      : key === 't'
+                        ? { dark: !lab.get().dark }
+                        : key === 'm'
+                          ? { still: !lab.get().still }
+                          : null
       if (change === null) return
       // The bar's keys are its own: the app's never hear them.
       event.preventDefault()
@@ -120,7 +126,7 @@ function Bar() {
         ))}
       </span>
       <span className={s.group}>
-        {MOMENTS.map((one, i) => (
+        {moments.map((one, i) => (
           <button key={one.kbd} type="button" aria-pressed={m === i} onClick={() => lab.set({ m: i })}>
             <kbd>{one.kbd}</kbd> {one.label}
           </button>
@@ -133,6 +139,22 @@ function Bar() {
           </button>
         ))}
       </span>
+      {where === 'board' && (
+        <span className={s.group} title="How the artifact’s card shows on the board">
+          <span className={s.label}>Card</span>
+          {CARDS.map((one) => (
+            <button
+              key={one.key}
+              type="button"
+              aria-pressed={card === one.key}
+              title={one.story}
+              onClick={() => lab.set({ card: one.key })}
+            >
+              <kbd>{one.kbd}</kbd> {one.label}
+            </button>
+          ))}
+        </span>
+      )}
       <span className={s.group} title="The window’s width: Fit follows the browser">
         <span className={s.label}>
           <kbd>N</kbd>

@@ -1,0 +1,261 @@
+/* The artifact's card on the board: the board's own card, its tokens throughout. */
+
+/* its boards small: each direction's first frame */
+.boards {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+/* what its chat asks, its choices answered on the card */
+.why {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-1);
+}
+.choices {
+  /* over the card's own press, which lies over the whole card */
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.choice {
+  height: 24px;
+  min-width: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--signal-raised);
+  box-shadow: inset 0 0 0 1px var(--signal-line);
+  font: 600 12px/1 var(--font);
+  color: var(--signal-ink);
+  cursor: pointer;
+  transition:
+    background-color var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.choice:hover {
+  background: var(--signal-fill);
+  color: var(--on-signal);
+}
+.choice:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.answered {
+  margin: 0;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.doing {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.doing[data-moving] {
+  background: linear-gradient(90deg, var(--t-3) 0%, var(--t-3) 40%, var(--t-1) 50%, var(--t-3) 60%, var(--t-3) 100%);
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: pass 2.4s linear infinite;
+}
+@keyframes pass {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .doing[data-moving] {
+    animation: none;
+    background: none;
+    color: var(--t-3);
+  }
+}
+
+/* ---- Picture: B's picture on a card ---- */
+.picture {
+  composes: card from '../../../../../packages/ui/src/board/Board/Board.module.css';
+  padding-top: 0;
+  overflow: hidden;
+}
+/* asking: on paper, as everything that needs you is */
+.picture[data-asks] {
+  background: var(--paper);
+}
+.pictureArt {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 92px;
+  margin: 0 -14px 4px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--well);
+  cursor: pointer;
+  overflow: hidden;
+}
+.pictureArt:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: -2px;
+}
+.top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  font-size: 11px;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.word {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--signal);
+}
+.word[data-live] {
+  color: var(--live);
+}
+.kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.at {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.title {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: normal;
+  font: 600 14px/1.35 var(--font);
+  text-align: left;
+  color: var(--t-1);
+  cursor: pointer;
+}
+.title:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+/* ---- Marked: the board's own card ---- */
+.markedObject {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.markedObject > :first-child {
+  align-self: flex-start;
+}
+/* drawing: the print in a well the card's width, as its pull request's chip would sit */
+.markedObject[data-drawing] > :first-child {
+  position: relative;
+  align-self: stretch;
+  height: 56px;
+  border-radius: 8px;
+  background: var(--well);
+  overflow: hidden;
+}
+.answeredFoot {
+  color: var(--t-3);
+}
+
+/* ---- Tile: mostly the artifact itself ---- */
+.tile {
+  composes: card from '../../../../../packages/ui/src/board/Board/Board.module.css';
+  padding: 6px;
+  gap: 8px;
+}
+.tile[data-asks] {
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1.5px var(--signal-line),
+    var(--lift-card);
+}
+.tileArt {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 10;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--well);
+  cursor: pointer;
+  overflow: hidden;
+}
+.tileArt:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.tileChip {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--float);
+  box-shadow: 0 0 0 1px var(--line-2);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--t-2);
+}
+.tileChip[data-asks] {
+  color: var(--signal-ink);
+  background: var(--signal-paper);
+  box-shadow: 0 0 0 1px var(--signal-line);
+}
+.tileChip[data-live] {
+  color: var(--live);
+}
+.tileTitle {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 0 0 1px var(--line);
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--t-1);
+}
+.tileAsk {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 0 6px 6px;
+}

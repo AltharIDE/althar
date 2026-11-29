@@ -48,7 +48,21 @@ const dragChat = async (page: Page) => {
   await page.mouse.up()
 }
 
+/** Answers its chat's question on the card, B: the card goes from Needs you to Running at once. */
+const answerB = async (page: Page) => {
+  await page.waitForTimeout(1800)
+  await page.locator('[data-move="t_shots_chat"]').getByRole('button', { name: 'B', exact: true }).click()
+}
+
 const TAKES: ReadonlyArray<Take> = [
+  ...(['picture', 'marked', 'tile'] as const).map((card) => ({
+    name: `board-${card}-answer`,
+    query: `w=board&card=${card}&m=2`,
+    of: null,
+    seconds: 7,
+    width: 900,
+    play: answerB,
+  })),
   ...prints.map((z) => ({ name: `room-${z}`, query: `w=room&m=1&z=${z}`, of: '[data-lab-drawing]', seconds: 9, width: 720 })),
   ...prints.map((z) => ({
     name: `room-${z}-dark`,

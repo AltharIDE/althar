@@ -1,6 +1,7 @@
 import { type ComponentProps, type ReactNode, type Ref, useEffect, useState } from 'react'
 
 import {
+  BoardCard as KitBoardCard,
   CanvasLine as KitCanvasLine,
   type CanvasLineProps,
   CanvasPagePlace as KitCanvasPagePlace,
@@ -10,7 +11,8 @@ import {
   LiveDot,
 } from '../../../../packages/ui/src/index.ts'
 import { ArtifactInThread } from './cards/ArtifactInThread'
-import { CANVAS, nowOf } from './data'
+import { ArtifactOnBoard } from './cards/OnBoard'
+import { CANVAS, nowOf, TITLE } from './data'
 import { Boards } from './looks/Frames'
 import { lab, useLab } from './state'
 import w from './wrapped.module.css'
@@ -118,4 +120,11 @@ export function CanvasPanel(props: ComponentProps<typeof KitCanvasPanel>) {
   }, [onClose])
   const chip = props.chip === undefined ? undefined : { onOpen: () => lab.set({ where: 'room' }), drawnByView: false }
   return <KitCanvasPanel {...props} {...(chip === undefined ? {} : { chip })} />
+}
+
+/** The board's card: the artifact's chat's, as the bar's card has it; every other task's, the kit's. */
+export function BoardCard(props: ComponentProps<typeof KitBoardCard>) {
+  const s = useLab()
+  if (props.title !== TITLE || s.where !== 'board') return <KitBoardCard {...props} />
+  return <ArtifactOnBoard props={props} />
 }

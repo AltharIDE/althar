@@ -1,5 +1,8 @@
 import type {
   ArtifactDrawing,
+  BoardCall,
+  BoardSnapshot,
+  BoardTask,
   CanvasDetail,
   CanvasSummary,
   CanvasVersionFacts,
@@ -10,6 +13,7 @@ import type {
 
 import type { Client } from '../../src/renderer/data/client'
 import {
+  card,
   connectionList,
   coordinatorSnapshot,
   fakeClient,
@@ -90,7 +94,30 @@ export interface ArtifactNow {
   readonly written: boolean
   /** The direction its chat would pick, once it says. */
   readonly pick: Way['key'] | null
+  /** The board's story: what its chat asks the person, while it waits on them. */
+  readonly asks: Asks | null
 }
+
+/** A question its chat asks, with its choices, as its card can answer it in place. */
+export interface Asks {
+  readonly question: string
+  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>
+}
+
+export const ASKS: Asks = {
+  question: 'Which direction should I write the headlines for first?',
+  options: [
+    { value: 'a', label: 'A' },
+    { value: 'b', label: 'B' },
+    { value: 'c', label: 'C' },
+    { value: 'd', label: 'D' },
+    { value: 'all', label: 'All four' },
+  ],
+}
+
+/** The board's story: after v1 its chat asks; the person's answer, B unless they pressed another. */
+const answerWords = (answer: string | null) =>
+  answer === 'all' ? 'All four' : `${(answer ?? 'b').toUpperCase()} · ${WAYS.find((way) => way.key === (answer ?? 'b'))?.name ?? ''}`
 
 const NOTES = {
   1: 'Four directions, five frames each at iPhone 6.9″, placeholder headlines',
@@ -105,7 +132,8 @@ const SAID = {
 
 export const TALKED = 'Make B’s headlines a size bigger, and try D on the dark screens.'
 
-export const nowOf = (s: Pick<LabState, 'm' | 'sent'>): ArtifactNow => {
+export const nowOf = (s: Pick<LabState, 'm' | 'sent' | 'flow'>): ArtifactNow => {
+  if (s.flow === 'board') return boardNowOf(s)
   // What the person sent its chat, from the thread or its room: moment 4 starts with it sent.
   const you = s.sent ?? (s.m === 3 ? TALKED : null)
   switch (s.m) {
@@ -120,6 +148,7 @@ export const nowOf = (s: Pick<LabState, 'm' | 'sent'>): ArtifactNow => {
         you: s.sent,
         written: false,
         pick: null,
+        asks: null,
       }
     case 1:
       return {
@@ -132,6 +161,7 @@ export const nowOf = (s: Pick<LabState, 'm' | 'sent'>): ArtifactNow => {
         you: null,
         written: false,
         pick: null,
+        asks: null,
       }
     default: {
       const talking = s.m === 3 || you !== null
@@ -145,8 +175,54 @@ export const nowOf = (s: Pick<LabState, 'm' | 'sent'>): ArtifactNow => {
         you: talking ? you : null,
         written: true,
         pick: 'b',
+        asks: null,
       }
     }
+  }
+}
+
+/** The board's story: drawing; v1 up and its chat asking which direction first; working on the answer; v2 up, idle. */
+const boardNowOf = (s: Pick<LabState, 'm' | 'sent'>): ArtifactNow => {
+  const drawingFirst: ArtifactNow = {
+    version: 0,
+    drawing: true,
+    note: null,
+    when: '2 min',
+    now: 'Reading the phone app’s screens',
+    said: 'Starting from the app’s real screens, colours and type.',
+    you: null,
+    written: false,
+    pick: null,
+    asks: null,
+  }
+  switch (s.m) {
+    case 0:
+      return drawingFirst
+    case 1:
+      return { ...drawingFirst, version: 1, drawing: false, note: NOTES[1], when: '4 min', now: null, said: SAID[1], asks: ASKS }
+    case 2:
+      return {
+        ...drawingFirst,
+        version: 1,
+        drawing: true,
+        note: NOTES[1],
+        when: '1 min',
+        now: `Writing the headlines for ${answerWords(s.sent).split(' · ')[0]}`,
+        said: 'On it: those headlines first, then the others in v2.',
+        you: answerWords(s.sent),
+      }
+    default:
+      return {
+        ...drawingFirst,
+        version: 2,
+        drawing: false,
+        note: NOTES[2],
+        when: '1 min ago',
+        now: null,
+        said: SAID[2],
+        written: true,
+        pick: 'b',
+      }
   }
 }
 
@@ -165,7 +241,7 @@ const facts = (version: number): CanvasVersionFacts => ({
   at: minutesAgo(version === 1 ? 12 : 1),
 })
 
-const versionsOf = (s: LabState) => (s.m === 0 ? [] : s.m === 1 ? [1] : [1, 2])
+const versionsOf = (s: LabState) => (s.m === 0 ? [] : s.m === 1 || (s.flow === 'board' && s.m === 2) ? [1] : [1, 2])
 
 const summaryOf = (s: LabState): CanvasSummary | null => {
   const all = versionsOf(s)
@@ -313,6 +389,12 @@ const chatItems = (s: LabState): { readonly items: ReadonlyArray<ThreadItem>; re
   ]
   if (s.m === 0) return { items: s.sent === null ? opening : [...opening, you(s.sent, 0)], running: true }
   const first = [...opening, tool('Write store-shots/canvas.json', 12, 'edit'), at(canvasPublished(1), 12), says(SAID[1], 12)]
+  if (s.flow === 'board') {
+    const asked = ASKED_ITEM(s.m >= 2 ? (s.sent ?? 'b') : null)
+    if (s.m === 1) return { items: [...first, asked], running: false }
+    if (s.m === 2) return { items: [...first, asked, thinks('Headlines for the one they picked first.', 0)], running: true }
+    return { items: [...first, asked, at(canvasPublished(2), 1), says(SAID[2], 1)], running: false }
+  }
   if (s.m === 1) return { items: first, running: false }
   const second = [
     ...first,
@@ -323,6 +405,29 @@ const chatItems = (s: LabState): { readonly items: ReadonlyArray<ThreadItem>; re
   if (now.you === null) return { items: second, running: false }
   return { items: [...second, you(now.you, 0), thinks('Bigger type on B, D on the dark theme.', 0)], running: true }
 }
+
+/** Its chat's question after v1, in the board's story: open, or answered. */
+const ASKED_ITEM = (answer: string | null): ThreadItem =>
+  at(
+    items.question({
+      attentionId: 'q_first',
+      message: 'Headlines first',
+      fields: [
+        {
+          id: 'first',
+          question: ASKS.question,
+          type: 'choice',
+          options: ASKS.options.map((one) => ({ value: one.value, label: one.value === 'all' ? one.label : answerWords(one.value) })),
+          multiple: false,
+          wordsField: 'first_words',
+          required: false,
+        },
+      ],
+      state: answer === null ? 'open' : 'answered',
+      answers: answer === null ? null : { first: { values: [answer] } },
+    }),
+    4,
+  )
 
 const canvasPublished = (version: number): ThreadItem =>
   ({
@@ -438,12 +543,144 @@ const chatThread = (): ThreadSnapshot => {
 const drawingOf = (s: LabState): ReadonlyArray<ArtifactDrawing> =>
   s.m === 0 ? [{ taskId: CHAT_TASK, threadId: CHAT_THREAD, projectId: PROJECT, title: TITLE, startedAt: minutesAgo(2) }] : []
 
+/* ---- The board -------------------------------------------------------- */
+
+const boardTask = (overrides: Partial<BoardTask>): BoardTask =>
+  ({
+    ...card({ plan: null, branch: null }),
+    state: 'open',
+    createdAt: minutesAgo(90),
+    settledAt: null,
+    changed: null,
+    here: [],
+    ...overrides,
+  }) as BoardTask
+
+/** The phone app's board: a little of everything, and the artifact's chat, where the board's story has it. */
+const OTHERS: ReadonlyArray<BoardTask> = [
+  boardTask({
+    taskId: LEAD_TASK,
+    threadId: LEAD_THREAD,
+    title: 'Store listing for the first beta',
+    slug: 'store-listing-for-the-first-beta',
+    phase: 'running',
+    kind: 'change',
+    step: 'implement',
+    startedAt: minutesAgo(30),
+    branch: 'althar/store-listing-for-the-first-beta',
+  }),
+  boardTask({
+    taskId: 't_retry',
+    threadId: 'th_retry',
+    title: 'Retry an answer that failed to send from the phone',
+    slug: 'retry-an-answer',
+    phase: 'running',
+    kind: 'change',
+    step: 'implement',
+    startedAt: minutesAgo(12),
+    branch: 'althar/retry-an-answer',
+  }),
+  boardTask({
+    taskId: 't_offline',
+    threadId: 'th_offline',
+    title: 'Read a task’s thread offline',
+    slug: 'read-offline',
+    phase: 'held',
+    kind: 'change',
+    plan: {
+      id: 'pln_offline',
+      steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }],
+      startsAt: null,
+      reason: null,
+      end: null,
+    },
+  }),
+  boardTask({
+    taskId: 't_ipad',
+    threadId: 'th_ipad',
+    title: 'Why the iPad build crashes on launch',
+    slug: 'ipad-crash',
+    phase: 'ready',
+    kind: 'plain',
+    summary: 'A missing scene manifest on iPadOS 26: the fix is one key in Info.plist.',
+    startedAt: minutesAgo(50),
+  }),
+  boardTask({
+    taskId: 't_haptics',
+    threadId: 'th_haptics',
+    title: 'Haptics on Answer',
+    slug: 'haptics',
+    phase: 'settled',
+    kind: 'change',
+    settledAt: minutesAgo(200),
+  }),
+]
+
+const BOARD_ASKED = minutesAgo(4)
+
+/** The artifact's chat on the board: drawing, asking, working on the answer, or idle, an aside on Scratch all the while. */
+const chatOnBoard = (s: LabState): BoardTask => {
+  const now = nowOf(s)
+  return boardTask({
+    taskId: CHAT_TASK,
+    threadId: CHAT_THREAD,
+    title: TITLE,
+    slug: 'store-screenshots',
+    kind: 'plain',
+    phase: s.m === 1 ? 'waiting' : s.m === 3 ? 'ready' : 'running',
+    step: 'implement',
+    lead: 'claude-code',
+    leadModel: 'claude-opus-5-5',
+    startedAt: minutesAgo(s.m === 0 ? 2 : 13),
+    scratch: true,
+    latest: { at: s.m === 1 ? BOARD_ASKED : minutesAgo(1), by: 'lead', said: now.said ?? '' },
+  } as Partial<BoardTask>)
+}
+
+export const boardOf = (s: LabState): BoardSnapshot => ({
+  cursor: 7,
+  tasks: [...OTHERS, chatOnBoard(s)],
+  calls:
+    s.m === 1
+      ? [
+          {
+            id: 'q_first',
+            kind: 'question',
+            title: ASKS.question,
+            reason: '',
+            command: null,
+            stuck: null,
+            createdAt: BOARD_ASKED,
+            taskId: CHAT_TASK,
+            threadId: CHAT_THREAD,
+            taskTitle: TITLE,
+            taskSlug: 'store-screenshots',
+            question: {
+              message: 'Headlines first',
+              fields: [
+                {
+                  id: 'first',
+                  question: ASKS.question,
+                  type: 'choice',
+                  options: ASKS.options.map((one) => ({ value: one.value, label: one.label })),
+                  multiple: false,
+                  wordsField: 'first_words',
+                  required: false,
+                },
+              ],
+            },
+          } as BoardCall,
+        ]
+      : [],
+  settledTotal: 14,
+})
+
 export const makeClient = (): Client =>
   fakeClient({
     listProjects: async () => ({ cursor: 3, projects: [project] }),
     openProject: async () => project,
     getHome: async () => home({ looked: minutesAgo(180), since: minutesAgo(180), projects: [project] }),
-    getBoard: async () => ({ cursor: 3, tasks: [], calls: [], settledTotal: 12 }),
+    getBoard: async () => boardOf(lab.get()),
     getCoordinator: async () =>
       coordinatorSnapshot({
         threadId: COORDINATOR,
@@ -471,6 +708,11 @@ export const makeClient = (): Client =>
       return { path: 'canvas.json', text, bytes: text.length }
     },
     getArtifactsPlace: async () => ({ home: null, guess: null }),
+    // Its chat's question, answered in its room: the board's story moves on to its chat working on the answer.
+    answerQuestion: async ({ answers }) => {
+      const picked = answers['first']?.values[0]
+      if (picked !== undefined) lab.set({ m: 2, sent: picked })
+    },
   }).client
 
 /** The tabs the window keeps at every load: the phone app's, on its conversation. */
