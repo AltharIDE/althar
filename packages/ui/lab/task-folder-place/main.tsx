@@ -7,12 +7,11 @@ import { createRoot } from 'react-dom/client'
 
 import { Icon } from '../../src/foundations/Icon/Icon'
 import { Button } from '../../src/primitives/Button/Button'
-import { Choices } from '../../src/primitives/Choices/Choices'
 import { Dialog } from '../../src/primitives/Dialog/Dialog'
 import { Field } from '../../src/primitives/Field/Field'
 import { LinkButton } from '../../src/primitives/LinkButton/LinkButton'
+import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../src/primitives/Menu/Menu'
 import { Problem } from '../../src/primitives/Problem/Problem'
-import { Segmented } from '../../src/primitives/Segmented/Segmented'
 import { AgentsAtOnce, KeepAwake, SettingGroup, SettingList, SettingRow, SettingSwitch } from '../../src/setup/Preferences/Preferences'
 import { SettingsLayout } from '../../src/setup/SettingsLayout/SettingsLayout'
 import { SettingsNav } from '../../src/setup/SettingsNav/SettingsNav'
@@ -20,10 +19,10 @@ import { type FinishedFolder, type FolderWait, type HeldFolder, TaskFolders } fr
 import l from './lab.module.css'
 
 /*
- * Where task folders go, chosen in Settings: three directions on the real Work on this Mac page.
- *   A · One folder: a row naming the folder new tasks go in, with Change. Folders already made stay; the old place drains.
- *   B · Pick a disk: the disks as tiles, each with its free space, and a choice of what happens to folders already made.
- *   C · Places: every place that holds task folders, as a row each with its disk; one is where new tasks go.
+ * Where task folders go, chosen in Settings: three takes on direction A (one folder) on the real Work on this Mac page.
+ *   A1 · Folder menu: one row, its control the folder itself, as a menu.
+ *   A2 · Path well: the path written out in a well across the row, Change at its end.
+ *   A3 · Heading: Task folders heads the clean-up row; where they are in its line, Change at its end.
  * States: today, moved, missing, full, slow, set by ALTHAR_WORKTREES, a home (another computer).
  * Keys: A B C switch, 1–7 a state, T light or dark. ?d=b&s=missing opens at one; ?still drops motion.
  */
@@ -128,13 +127,6 @@ const A_FOLDER = 2.3 * GB
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-/** Of folders already made: what can move now, and what waits. */
-const idleOf = (held: Held) => held.count - held.running - held.open
-const waitsOf = (held: Held) =>
-  [held.running > 0 ? `${held.running} running` : null, held.open > 0 ? `${held.open} open in an editor` : null]
-    .filter((x) => x !== null)
-    .join(', ')
-
 /* ── The frame: Settings › Work on this Mac, as the window has it ───────── */
 
 const NAV = [
@@ -170,7 +162,7 @@ const HELD: ReadonlyArray<HeldFolder> = [
   },
 ]
 
-function Frame({ scenario, children, inline = false }: { scenario: Scenario; children: ReactNode; inline?: boolean }) {
+function Frame({ scenario, children, inline = false }: { scenario: Scenario; children: (rest: ReactNode) => ReactNode; inline?: boolean }) {
   const [wait, setWait] = useState<FolderWait>('smart')
   const [awake, setAwake] = useState(true)
   const [battery, setBattery] = useState(false)
@@ -218,24 +210,20 @@ function Frame({ scenario, children, inline = false }: { scenario: Scenario; chi
               checked={load}
               onChange={setLoad}
             />
-            {inline && children}
+            {inline && children(null)}
             {inline && rest}
           </SettingList>
-          {!inline && children}
-          {!inline && <SettingList>{rest}</SettingList>}
+          {!inline && children(rest)}
         </>
       ) : (
         <SettingGroup title={home} note="The home: it keeps the projects and runs their tasks." headingLevel={2}>
           {inline ? (
             <SettingList>
-              {children}
+              {children(null)}
               {rest}
             </SettingList>
           ) : (
-            <>
-              {children}
-              <SettingList>{rest}</SettingList>
-            </>
+            children(rest)
           )}
         </SettingGroup>
       )}
@@ -342,16 +330,6 @@ function Warn({ children, action }: { children: ReactNode; action?: ReactNode })
   )
 }
 
-/** A disk's free space, as a thin bar: used in ink, free in paper. */
-function DiskBar({ place, missing = false }: { place: Place; missing?: boolean }) {
-  const used = 1 - place.free / place.total
-  return (
-    <span className={l.bar} data-missing={missing} aria-hidden="true">
-      <span className={l.barUsed} style={{ width: `${missing ? 0 : used * 100}%` }} data-low={!missing && place.free < 3 * A_FOLDER} />
-    </span>
-  )
-}
-
 /** What's wrong with where new tasks go, in words, and the way out. */
 function problemLine(scenario: Scenario, chosen: Place, onDefault: () => void, onChange?: () => void): ReactNode {
   const change = onChange === undefined ? null : <LinkButton onClick={onChange}>Change…</LinkButton>
@@ -399,325 +377,166 @@ function problemLine(scenario: Scenario, chosen: Place, onDefault: () => void, o
   }
 }
 
-/* ── A · One folder ─────────────────────────────────────────────────────── */
+/* ── Three takes on A · One folder ──────────────────────────────────────── */
 
-function DirectionA({ scenario }: { scenario: Scenario }) {
+/** What every take holds: the folder chosen, the picker open, and whether the state's problem still stands. */
+function useFolder(scenario: Scenario) {
   const [chosen, setChosen] = useState<PlaceId>(scenario.chosen)
   const [choosing, setChoosing] = useState(false)
   const [problem, setProblem] = useState(true)
-  const place = placeIn(chosen, { ...scenario, chosen })
   const fallback = fallbackOf(scenario)
-  const isDefault = chosen === fallback && !scenario.env
-  const live = problem && chosen === scenario.chosen ? scenario : { ...scenario, problem: undefined }
   const pick = (id: PlaceId) => {
     setChosen(id)
     setProblem(false)
     setChoosing(false)
   }
+  const live = problem && chosen === scenario.chosen ? scenario : { ...scenario, problem: undefined }
+  const place = placeIn(chosen, { ...scenario, chosen })
+  const isDefault = chosen === fallback && !scenario.env
   // Where folders made before are, once they aren't where new ones go: they stay, and go as their tasks finish.
   const left = (Object.entries(scenario.held) as [PlaceId, Held][]).filter(([id]) => id !== chosen)
-  const where = scenario.home === undefined ? `${PLACES[chosen].disk}` : `${scenario.home}’s ${PLACES[chosen].disk}`
+  const free = live.problem === 'missing' ? 'not connected' : `${gb(place.free)} free`
+  const picker = choosing ? (
+    <ChooseFolder {...(scenario.home === undefined ? {} : { home: scenario.home })} onPick={pick} onClose={() => setChoosing(false)} />
+  ) : null
+  return { chosen, place, fallback, isDefault, live, left, free, pick, choose: () => setChoosing(true), picker }
+}
+
+type Folder = ReturnType<typeof useFolder>
+
+/** What goes under, only where there's something to say: set outside, a problem, folders left behind. */
+function Lines({ scenario, f, change = false }: { scenario: Scenario; f: Folder; change?: boolean }) {
+  return (
+    <div className={l.unders}>
+      {scenario.env && (
+        <p className={l.line}>
+          Set by <code className={l.code}>ALTHAR_WORKTREES</code> where Althar starts.
+        </p>
+      )}
+      {problemLine(f.live, f.place, () => f.pick(f.fallback), change ? f.choose : undefined)}
+      {f.left.map(([id, held]) => (
+        <p key={id} className={l.line}>
+          {plural(held.count, 'earlier folder')} stay in <span className={l.mono}>{PLACES[id].path}</span> till their tasks finish.
+        </p>
+      ))}
+    </div>
+  )
+}
+
+/** The folder as a menu, the way a Mac's own settings choose one: the folder, the default, another, and Show. */
+function FolderMenu({ scenario, f, quiet = false }: { scenario: Scenario; f: Folder; quiet?: boolean }) {
+  const name = f.place.path.split('/').filter(Boolean).at(-2) ?? f.place.path
+  const options: PlaceId[] = [...new Set([f.chosen, f.fallback])]
+  return (
+    <Menu
+      label="Task folders"
+      align="end"
+      width={300}
+      trigger={
+        <button type="button" className={quiet ? l.menuQuiet : l.menuButton} disabled={scenario.env}>
+          <Icon name="folder" size={14} />
+          <span className={l.menuName}>{quiet ? 'Change' : f.chosen === f.fallback ? '~/Althar' : `${name} › Althar`}</span>
+          <Icon name="chevronD" size={12} className={l.quiet} />
+        </button>
+      }
+    >
+      <MenuRadioGroup label="New tasks’ folders go in" value={f.chosen} onChange={(v) => f.pick(v as PlaceId)}>
+        {options.map((id) => (
+          <MenuRadioItem key={id} value={id} hint={id === f.fallback ? 'Default' : undefined}>
+            <span className={l.mono}>{PLACES[id].path}</span>
+          </MenuRadioItem>
+        ))}
+      </MenuRadioGroup>
+      <MenuSeparator />
+      <MenuItem icon="folder" onSelect={f.choose}>
+        Choose another folder…
+      </MenuItem>
+      <MenuItem icon="external" onSelect={() => {}}>
+        Show in Finder
+      </MenuItem>
+    </Menu>
+  )
+}
+
+/** A1 · The folder menu: one row, its control the folder itself; the path and free space in its line. */
+function TakeMenu({ scenario }: { scenario: Scenario }) {
+  const f = useFolder(scenario)
   return (
     <>
       <SettingRow
-        title="Make task folders in"
+        title="Task folders"
         glyph={<Icon name="folder" size={15} />}
         note={
           <>
-            <span className={l.mono}>{place.path}</span>
-            <span className={l.quiet}>
-              {' '}
-              · {live.problem === 'missing' ? 'not connected' : `${where}, ${gb(place.free)} free`}
-              {isDefault ? ' · the default' : ''}
-            </span>
+            <span className={l.mono}>{f.place.path}</span> · {f.free}
           </>
         }
+        under={<Lines scenario={scenario} f={f} />}
+      >
+        {() => <FolderMenu scenario={scenario} f={f} />}
+      </SettingRow>
+      {f.picker}
+    </>
+  )
+}
+
+/** A2 · The path well: the folder written out in a field-like well across the row, Change at its end. */
+function TakeWell({ scenario }: { scenario: Scenario }) {
+  const f = useFolder(scenario)
+  const missing = f.live.problem === 'missing'
+  return (
+    <>
+      <SettingRow
+        title="Task folders"
+        glyph={<Icon name="folder" size={15} />}
+        note="Each task’s own copy of its repositories, where its agents work."
         under={
           <div className={l.unders}>
-            {scenario.env && (
+            <div className={l.well} data-missing={missing}>
+              <Icon name="folder" size={14} className={l.quiet} />
+              <span className={l.wellPath}>{f.place.path}</span>
+              <span className={l.wellFree}>{missing ? 'Not connected' : `${gb(f.place.free)} free`}</span>
+              {!scenario.env && (
+                <Button size="small" variant="quiet" onClick={f.choose}>
+                  Change…
+                </Button>
+              )}
+            </div>
+            <Lines scenario={scenario} f={f} />
+            {!f.isDefault && !scenario.env && f.live.problem === undefined && (
               <p className={l.line}>
-                Set by <code className={l.code}>ALTHAR_WORKTREES</code> where Althar starts. Remove it there to choose here.
-              </p>
-            )}
-            {problemLine(live, place, () => pick(fallback))}
-            {left.map(([id, held]) => (
-              <p key={id} className={l.line}>
-                {plural(held.count, 'folder')} made before stay in <span className={l.mono}>{PLACES[id].path}</span>, and go as their tasks
-                finish. <LinkButton reveal>Show in Finder</LinkButton>
-              </p>
-            ))}
-            {!isDefault && !scenario.env && live.problem === undefined && (
-              <p className={l.line}>
-                <LinkButton onClick={() => pick(fallback)}>Use the default, {PLACES[fallback].path}</LinkButton>
+                <LinkButton onClick={() => f.pick(f.fallback)}>Use {PLACES[f.fallback].path} again</LinkButton>
               </p>
             )}
           </div>
         }
       >
-        {(ids) => (
-          <span className={l.ctrl}>
-            <LinkButton reveal>Show in Finder</LinkButton>
-            <Button
-              size="small"
-              disabled={scenario.env}
-              aria-labelledby={`${ids.labelledBy} a-change`}
-              id="a-change"
-              onClick={() => setChoosing(true)}
-            >
-              Change…
-            </Button>
-          </span>
-        )}
+        {() => null}
       </SettingRow>
-      {choosing && (
-        <ChooseFolder {...(scenario.home === undefined ? {} : { home: scenario.home })} onPick={pick} onClose={() => setChoosing(false)} />
-      )}
+      {f.picker}
     </>
   )
 }
 
-/* ── B · Pick a disk ────────────────────────────────────────────────────── */
-
-type Existing = 'stay' | 'move'
-
-function DirectionB({ scenario }: { scenario: Scenario }) {
-  const [chosen, setChosen] = useState<PlaceId>(scenario.chosen)
-  const [existing, setExisting] = useState<Existing>('stay')
-  const [moving, setMoving] = useState<{ from: PlaceId; to: PlaceId; idle: number; waits: string; done: boolean } | null>(null)
-  const [choosing, setChoosing] = useState(false)
-  const [problem, setProblem] = useState(true)
-  const fallback = fallbackOf(scenario)
-  const live = problem && chosen === scenario.chosen ? scenario : { ...scenario, problem: undefined }
-  useEffect(() => {
-    if (moving === null || moving.done) return
-    const timer = window.setTimeout(() => setMoving({ ...moving, done: true }), 2600)
-    return () => window.clearTimeout(timer)
-  }, [moving])
-  const choose = (id: PlaceId) => {
-    const from = chosen
-    setChosen(id)
-    setProblem(false)
-    setChoosing(false)
-    const held = scenario.held[from]
-    if (existing === 'move' && held !== undefined && id !== from)
-      setMoving({ from, to: id, idle: idleOf(held), waits: waitsOf(held), done: false })
-    else setMoving(null)
-  }
-  const ids: PlaceId[] = scenario.home !== undefined ? ['mini'] : scenario.env ? ['srv'] : ['mac', 'ssd', 'nas']
-  const options = ids.map((id) => {
-    const place = placeIn(id, scenario)
-    const missing = scenario.problem === 'missing' && id === scenario.chosen && problem
-    const what = place.kind === 'network' ? 'Network share' : place.kind === 'external' ? 'External disk' : (scenario.home ?? 'This Mac')
-    return {
-      value: id,
-      title: place.disk,
-      note: missing ? `${what} · not connected` : `${what} · ${gb(place.free)} free`,
-      picture: <DiskBar place={place} missing={missing} />,
-      disabled: scenario.env === true,
-    }
-  })
-  const chosenPlace = placeIn(chosen, { ...scenario, chosen })
-  return (
-    <>
-      <SettingGroup
-        title="Where task folders go"
-        note={
-          <>
-            New tasks’ folders go in <span className={l.mono}>{chosenPlace.path}</span>.
-          </>
-        }
-        action={
-          scenario.env ? undefined : (
-            <Button size="small" variant="quiet" icon="folder" onClick={() => setChoosing(true)}>
-              Another folder…
-            </Button>
-          )
-        }
-        headingLevel={scenario.home === undefined ? 2 : 3}
-      >
-        {scenario.env && (
-          <p className={l.line}>
-            Set by <code className={l.code}>ALTHAR_WORKTREES</code> where Althar starts. Remove it there to choose here.
-          </p>
-        )}
-        <Choices label="Where task folders go" layout="stack" options={options} value={chosen} onChange={choose} />
-        {problemLine(
-          live,
-          chosenPlace,
-          () => choose(fallback),
-          () => setChoosing(true),
-        )}
-        <SettingList>
-          <SettingRow
-            title="Folders already made"
-            note={
-              existing === 'stay'
-                ? 'They stay where they are, and go as their tasks finish.'
-                : 'Each moves once no agent runs in it and no editor has it open. Moving one takes a moment its task can’t run.'
-            }
-          >
-            {() => (
-              <Segmented
-                label="Folders already made"
-                value={existing}
-                onChange={setExisting}
-                options={[
-                  { value: 'stay', label: 'Stay' },
-                  { value: 'move', label: 'Move when idle' },
-                ]}
-              />
-            )}
-          </SettingRow>
-        </SettingList>
-        {moving !== null && (
-          <output className={l.line}>
-            {moving.done ? (
-              <>
-                Moved {plural(moving.idle, 'folder')} to {PLACES[moving.to].disk}.
-              </>
-            ) : (
-              <>
-                Moving {plural(moving.idle, 'folder')} to {PLACES[moving.to].disk}…
-              </>
-            )}
-            {moving.waits !== '' && <> {moving.waits}: they move once idle.</>}
-          </output>
-        )}
-      </SettingGroup>
-      {choosing && (
-        <ChooseFolder
-          {...(scenario.home === undefined ? {} : { home: scenario.home })}
-          onPick={choose}
-          onClose={() => setChoosing(false)}
-        />
-      )}
-    </>
-  )
-}
-
-/* ── C · Places ─────────────────────────────────────────────────────────── */
-
-function DirectionC({ scenario }: { scenario: Scenario }) {
-  const [chosen, setChosen] = useState<PlaceId>(scenario.chosen)
-  const [held, setHeld] = useState(scenario.held)
-  const [extra, setExtra] = useState<PlaceId[]>([])
-  const [choosing, setChoosing] = useState(false)
-  const [problem, setProblem] = useState(true)
-  const fallback = fallbackOf(scenario)
-  const live = problem && chosen === scenario.chosen ? scenario : { ...scenario, problem: undefined }
-  const make = (id: PlaceId) => {
-    setChosen(id)
-    setProblem(false)
-    setChoosing(false)
-    if (held[id] === undefined && !extra.includes(id)) setExtra([...extra, id])
-  }
-  /** Moves the idle folders of a place to where new tasks go, at once; those at work stay till they're idle. */
-  const moveIdle = (from: PlaceId) => {
-    const h = held[from]
-    const to = held[chosen] ?? { count: 0, bytes: 0, running: 0, open: 0 }
-    if (h === undefined) return
-    const idle = idleOf(h)
-    const share = (h.bytes / h.count) * idle
-    const next = { ...held, [chosen]: { ...to, count: to.count + idle, bytes: to.bytes + share } }
-    if (h.count - idle === 0) delete next[from]
-    else next[from] = { count: h.count - idle, bytes: h.bytes - share, running: h.running, open: h.open }
-    setHeld(next)
-  }
-  const shown = [
-    chosen,
-    ...(Object.keys(held) as PlaceId[]).filter((id) => id !== chosen),
-    ...extra.filter((id) => id !== chosen && held[id] === undefined),
-  ]
-  const unique = [...new Set(shown)]
+/** A3 · A heading over the clean-up: Task folders, where they are, and when they go, as one part of the page. */
+function TakeHeading({ scenario, rest }: { scenario: Scenario; rest: ReactNode }) {
+  const f = useFolder(scenario)
   return (
     <>
       <SettingGroup
         title="Task folders"
-        note="Each task’s own copy of its repositories, where its agents work."
-        action={
-          scenario.env ? undefined : (
-            <Button size="small" variant="quiet" icon="plus" onClick={() => setChoosing(true)}>
-              Add a folder…
-            </Button>
-          )
-        }
         headingLevel={scenario.home === undefined ? 2 : 3}
+        note={
+          <>
+            In <span className={l.mono}>{f.place.path}</span> · {f.free}
+          </>
+        }
+        action={scenario.env ? undefined : <FolderMenu scenario={scenario} f={f} quiet />}
       >
-        <SettingList>
-          {unique.map((id) => {
-            const place = placeIn(id, scenario)
-            const h = held[id]
-            const isNew = id === chosen
-            const missing = live.problem === 'missing' && id === scenario.chosen
-            const idle = h === undefined ? 0 : idleOf(h)
-            return (
-              <SettingRow
-                key={id}
-                title={place.path}
-                className={l.placeRow}
-                glyph={
-                  <Icon
-                    name={place.kind === 'network' ? 'globe' : id === 'mac' || id === 'mini' || id === 'srv' ? 'computer' : 'folder'}
-                    size={15}
-                  />
-                }
-                note={
-                  <span className={l.placeNote}>
-                    <DiskBar place={place} missing={missing} />
-                    <span>
-                      {missing ? `${place.disk} · not connected` : `${place.disk} · ${gb(place.free)} free`}
-                      {h === undefined ? '' : ` · ${plural(h.count, 'folder')}, ${gb(h.bytes)}`}
-                    </span>
-                  </span>
-                }
-                under={
-                  isNew ? (
-                    <div className={l.unders}>
-                      {scenario.env && (
-                        <p className={l.line}>
-                          Set by <code className={l.code}>ALTHAR_WORKTREES</code> where Althar starts.
-                        </p>
-                      )}
-                      {problemLine(
-                        live,
-                        place,
-                        () => make(fallback),
-                        () => setChoosing(true),
-                      )}
-                    </div>
-                  ) : h !== undefined && idle < h.count ? (
-                    <p className={l.line}>{waitsOf(h)}: they stay till their tasks finish.</p>
-                  ) : undefined
-                }
-              >
-                {() =>
-                  isNew ? (
-                    <span className={l.here}>
-                      <Icon name="check" size={12} /> New tasks go here
-                    </span>
-                  ) : (
-                    <span className={l.ctrl}>
-                      {h !== undefined && idle > 0 && (
-                        <Button size="small" variant="quiet" onClick={() => moveIdle(id)}>
-                          Move {idle} idle to {PLACES[chosen].disk}
-                        </Button>
-                      )}
-                      {!scenario.env && (
-                        <LinkButton reveal onClick={() => make(id)}>
-                          Make new tasks here
-                        </LinkButton>
-                      )}
-                    </span>
-                  )
-                }
-              </SettingRow>
-            )
-          })}
-        </SettingList>
+        <Lines scenario={scenario} f={f} />
+        <SettingList>{rest}</SettingList>
       </SettingGroup>
-      {choosing && (
-        <ChooseFolder {...(scenario.home === undefined ? {} : { home: scenario.home })} onPick={make} onClose={() => setChoosing(false)} />
-      )}
+      {f.picker}
     </>
   )
 }
@@ -726,9 +545,9 @@ function DirectionC({ scenario }: { scenario: Scenario }) {
 
 type Dir = 'a' | 'b' | 'c'
 const DIRS: Record<Dir, { name: string; line: string }> = {
-  a: { name: 'One folder', line: 'A row with Change. Folders made before stay, and drain as tasks finish.' },
-  b: { name: 'Pick a disk', line: 'The disks, each with its free space; folders already made stay, or move when idle.' },
-  c: { name: 'Places', line: 'Every place that holds task folders; move a place’s idle ones by hand.' },
+  a: { name: 'A1 Folder menu', line: 'One row; its control is the folder itself, a menu: the default, another folder, Show in Finder.' },
+  b: { name: 'A2 Path well', line: 'The path written out in a well across the row, Change at its end.' },
+  c: { name: 'A3 Heading', line: 'Task folders becomes a heading over the clean-up row: where they are, then when they go.' },
 }
 const PICKED: Dir = 'a'
 
@@ -755,20 +574,20 @@ function Lab() {
   return (
     <div className={l.page}>
       <div className={l.stage}>
-        <Frame scenario={scenario} key={key} inline={dir === 'a'}>
-          {dir === 'a' ? (
-            <DirectionA scenario={scenario} />
-          ) : dir === 'b' ? (
-            <DirectionB scenario={scenario} />
-          ) : (
-            <DirectionC scenario={scenario} />
-          )}
+        <Frame scenario={scenario} key={key} inline={dir !== 'c'}>
+          {(rest) =>
+            dir === 'a' ? (
+              <TakeMenu scenario={scenario} />
+            ) : dir === 'b' ? (
+              <TakeWell scenario={scenario} />
+            ) : (
+              <TakeHeading scenario={scenario} rest={rest} />
+            )
+          }
         </Frame>
       </div>
       <aside className={l.card} aria-label="This direction">
-        <strong>
-          {dir.toUpperCase()} · {DIRS[dir].name}
-        </strong>
+        <strong>{DIRS[dir].name}</strong>
         {dir === PICKED && <span className={l.pickedTag}>Lead’s pick</span>}
         <span className={l.cardLine}>{DIRS[dir].line}</span>
       </aside>

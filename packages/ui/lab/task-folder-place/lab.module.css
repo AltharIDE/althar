@@ -212,3 +212,75 @@
 .pickRow:hover {
   background: var(--hover-paper);
 }
+
+/* A1 and A3: the folder as a menu, drawn like the kit's quiet Select. */
+.menuButton,
+.menuQuiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 7px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t-1);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--fast) var(--ease);
+}
+.menuButton {
+  background: var(--tile);
+}
+.menuButton:hover,
+.menuButton[data-state='open'],
+.menuQuiet:hover,
+.menuQuiet[data-state='open'] {
+  background: var(--paper);
+}
+.menuQuiet {
+  color: var(--t-2);
+}
+.menuButton:disabled,
+.menuQuiet:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.menuName {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A2: the folder written out in a well across the row. */
+.well {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 4px 0 12px;
+  border-radius: 8px;
+  background: var(--tile);
+}
+.wellPath {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  color: var(--t-1);
+}
+.well[data-missing='true'] .wellPath {
+  color: var(--t-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-2);
+}
+.wellFree {
+  flex: none;
+  font-size: 12px;
+  color: var(--t-3);
+}
