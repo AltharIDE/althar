@@ -164,7 +164,8 @@ const screen = (
 
 const planOf = (width: number, height: number, scale: Scale, print: Print, colours: { ink: string; live: string; dark: boolean }): Plan => {
   const small = scale === 'card' || height < 360 || width < 440
-  const pad = scale === 'card' ? 14 : Math.max(20, Math.min(width, height) * 0.08)
+  // Small, room enough round the boards for Two inks' corner marks.
+  const pad = scale === 'card' ? (print === 'inks' ? 24 : 16) : Math.max(20, Math.min(width, height) * 0.08)
   const words = scale === 'card' ? 0 : small ? 46 : 76
   const between = scale === 'card' ? 0 : small ? 14 : 30
   const room = { x: pad, y: pad, w: width - pad * 2, h: Math.max(40, height - pad * 2 - words - between) }
