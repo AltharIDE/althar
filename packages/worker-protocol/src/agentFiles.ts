@@ -1,6 +1,12 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { create } from '@bufbuild/protobuf'
-import { AgentFileRequestSchema, type AgentHomeFrame, type AgentWorkerFrame } from './gen/althar/worker/v1/control_pb.ts'
+import {
+  AgentFileChunkSchema,
+  AgentFilePutSchema,
+  AgentFileRequestSchema,
+  type AgentHomeFrame,
+  type AgentWorkerFrame,
+} from './gen/althar/worker/v1/control_pb.ts'
 import { deferred, type Deferred } from './deferred.ts'
 
 /** The largest file a worker sends of its folder, or the home reads of its copy in its place. */
@@ -27,6 +33,10 @@ interface PendingFile {
 }
 
 export type FilePayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'fileResult' | 'fileChunk' }>
+export type FilePutPayload = Extract<NonNullable<AgentWorkerFrame['payload']>, { case: 'filePutResult' }>
+
+/** Where a worker takes a file the home puts in a run's checkout: beneath its .althar folder, and nowhere else. */
+export const validWorkerPutPath = (path: string) => path.startsWith('.althar/') && validWorkerFilePath(path)
 
 export const makeWorkerFiles = (
   runId: string,
@@ -49,7 +59,42 @@ export const makeWorkerFiles = (
     clear()
     file.done.resolve({ bytes: transfer.bytes, sha256: actual.toString('hex') })
   }
+  /** The file the home is putting in the checkout now, one at a time, until the worker says it was written. */
+  let putting: { readonly id: string; readonly done: Deferred<void>; readonly timer: ReturnType<typeof setTimeout> } | undefined
+  const putDone = () => {
+    const put = putting
+    putting = undefined
+    if (put !== undefined) clearTimeout(put.timer)
+    return put
+  }
   return {
+    /** Puts a file beneath the checkout's .althar folder, replacing one there: settles once the worker says it was written. */
+    async write(workspaceId: string, relativePath: string, bytes: Uint8Array) {
+      if (!owns() || putting !== undefined || !validWorkerPutPath(relativePath) || bytes.byteLength > MAX_FILE)
+        throw new Error('The worker can’t take this file now.')
+      const fileId = 'wfl_' + randomBytes(16).toString('hex')
+      const done = deferred<void>()
+      void done.promise.catch(() => undefined)
+      putting = {
+        id: fileId,
+        done,
+        timer: setTimeout(() => invalid('The worker did not say whether it wrote the file.'), FILE_TIMEOUT).unref(),
+      }
+      const file = { runId, fileId }
+      const sha256 = createHash('sha256').update(bytes).digest()
+      send({ case: 'filePut', value: create(AgentFilePutSchema, { file, workspaceId, relativePath, size: bytes.byteLength, sha256 }) })
+      for (let offset = 0; offset < bytes.byteLength; offset += MAX_CHUNK)
+        send({ case: 'filePutChunk', value: create(AgentFileChunkSchema, { file, data: bytes.subarray(offset, offset + MAX_CHUNK) }) })
+      return done.promise
+    },
+    written(frame: FilePutPayload) {
+      const put = putting
+      if (put === undefined || !owns() || frame.value.file?.runId !== runId || frame.value.file.fileId !== put.id)
+        return invalid('The worker answered a file the home didn’t put.')
+      putDone()
+      if (frame.value.unavailable) put.done.reject(new Error('The worker couldn’t write the file in its checkout.'))
+      else put.done.resolve()
+    },
     read(workspaceId: string, relativePath: string) {
       if (!owns() || active !== undefined || !validWorkerFilePath(relativePath))
         return Promise.reject(new Error('This worker file is unavailable.'))
@@ -90,6 +135,9 @@ export const makeWorkerFiles = (
         finish(pending)
       }
     },
-    close: (cause: Error) => clear()?.done.reject(cause),
+    close: (cause: Error) => {
+      clear()?.done.reject(cause)
+      putDone()?.done.reject(cause)
+    },
   }
 }

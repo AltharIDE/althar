@@ -17,7 +17,7 @@ const workspaceId = 'ws_' + '3'.repeat(32)
  * A worker that starts agents beside its run's own (or not, `shares`): what the home asks of it, recorded. Each run's own
  * agent, each helper and each command ends when the home stops it.
  */
-const fakeWorker = (options: { readonly shares: boolean }) => {
+const fakeWorker = (options: { readonly shares: boolean; readonly writes?: boolean }) => {
   const asked = {
     runs: [] as Array<{ providerId: string; skills: boolean; setup: boolean }>,
     stopped: 0,
@@ -26,6 +26,7 @@ const fakeWorker = (options: { readonly shares: boolean }) => {
     commands: [] as Array<{ directory: string; command: string }>,
     commandsStopped: 0,
     checkpoints: 0,
+    written: [] as Array<{ path: string; text: string }>,
   }
   let reachable = true
   let current: { readonly ended: (exit: AgentRunExit) => void } | undefined
@@ -105,6 +106,13 @@ const fakeWorker = (options: { readonly shares: boolean }) => {
           return exitOf(AgentRunOutcome.STOPPED)
         },
         ownsRun: () => owns,
+        ...(options.writes === true
+          ? {
+              writeFile: async (path: string, bytes: Uint8Array) => {
+                asked.written.push({ path, text: Buffer.from(bytes).toString() })
+              },
+            }
+          : {}),
         readPatch: async (tree, head) => {
           asked.checkpoints += 1
           if (!reachable) throw new Error('Worker disconnected.')
@@ -314,5 +322,32 @@ it.live('brings an open folder’s work home as it goes, so the task’s changes
         )
       }),
     )
+  }),
+)
+
+it.live('puts a canvas’s files in the task’s folder open on its worker, and says where its release can’t take them', () =>
+  Effect.gen(function* () {
+    const worktree = repository()
+    const files = [{ path: '.althar/canvases/flow/index.html', bytes: Buffer.from('<p>v1</p>') }]
+    // Nothing of the task open there: nothing to put it in.
+    const idle = workerExecution(() => fakeWorker({ shares: true, writes: true }).pool)
+    yield* idle.putFiles!({ workerId, projectId, worktree, files })
+    const worker = fakeWorker({ shares: true, writes: true })
+    const service = workerExecution(() => worker.pool)
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* service.open(lead(worktree))
+        yield* service.putFiles!({ workerId, projectId, worktree, files })
+      }),
+    )
+    assert.deepStrictEqual(worker.asked.written, [{ path: '.althar/canvases/flow/index.html', text: '<p>v1</p>' }])
+    const older = workerExecution(() => fakeWorker({ shares: true }).pool)
+    const refused = yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* older.open(lead(worktree))
+        return yield* Effect.flip(older.putFiles!({ workerId, projectId, worktree, files }))
+      }),
+    )
+    assert.include(refused.message, 'Update the worker to put a canvas’s files')
   }),
 )

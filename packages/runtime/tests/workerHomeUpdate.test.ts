@@ -56,6 +56,7 @@ const hello = (workerId: string, release: string, updatesOnRequest = true): Agen
       helperCheckouts: false,
       fileReads: false,
       workspaceIndex: false,
+      fileWrites: false,
     },
   ],
 })

@@ -29,7 +29,7 @@ use crate::{
     MAX_HELLO_BYTES, PROTOCOL_VERSION,
     agent_capacity::worker_capacity,
     agent_checkpoint::{CheckpointLimits, Written},
-    agent_files::send_file,
+    agent_files::{FilePut, finish_put, send_file},
     agent_history,
     agent_managed::ManagedCommands,
     agent_readiness::readiness_from,
@@ -195,6 +195,7 @@ impl AgentConfig {
                     helper_checkouts: true,
                     file_reads: true,
                     workspace_index: true,
+                    file_writes: true,
                 },
                 executable,
                 args: fields.map(str::to_owned).collect(),
@@ -855,6 +856,8 @@ async fn serve_agent(
     let mut buffer = [0; CHUNK_BYTES];
     let mut checkpoints = JoinSet::new();
     let mut files = JoinSet::new();
+    // A file the home is putting in the checkout, as its bytes arrive: one at a time.
+    let mut putting: Option<FilePut> = None;
     let mut managed = ManagedCommands::new(
         &run.run_id,
         &workspace.root,
@@ -900,6 +903,26 @@ async fn serve_agent(
                     }
                     let root = workspace.checkout(&request.workspace_id).map(Path::to_owned);
                     files.spawn(send_file(slot.outgoing.clone(), root, request));
+                }
+                Some(HomeMessage::FilePut(request)) if putting.is_none() => {
+                    let file = request.file.as_ref().ok_or_else(|| invalid("No worker file identity"))?;
+                    if file.run_id != run.run_id || !valid_id(&file.file_id, "wfl_") {
+                        return Err(invalid("This run does not own the file it was given").into());
+                    }
+                    let root = workspace.checkout(&request.workspace_id).map(Path::to_owned);
+                    let put = FilePut::new(root, request)?;
+                    if put.complete() {
+                        files.spawn(finish_put(slot.outgoing.clone(), put));
+                    } else {
+                        putting = Some(put);
+                    }
+                }
+                Some(HomeMessage::FilePutChunk(chunk)) if putting.as_ref().is_some_and(|put| put.is(chunk.file.as_ref())) => {
+                    let put = putting.as_mut().ok_or_else(|| invalid("No file is being put"))?;
+                    if put.take(&chunk.data)? {
+                        let done = putting.take().ok_or_else(|| invalid("No file is being put"))?;
+                        files.spawn(finish_put(slot.outgoing.clone(), done));
+                    }
                 }
                 Some(HomeMessage::ManagedStart(request)) => managed.start(request)?,
                 Some(HomeMessage::HelperStart(request)) => {

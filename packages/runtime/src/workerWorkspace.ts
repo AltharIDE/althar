@@ -3,13 +3,13 @@ import { createReadStream } from 'node:fs'
 import { mkdtemp, open, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cleanUp } from '@althar/provider-adapters'
+import { cleanUp, removeFully } from '@althar/provider-adapters'
 import { sendSizeWords, sizeOfBytes, type WorkerBytes } from '@althar/worker-protocol/agent-runs'
 export { sendSizeWords }
 import { Effect } from 'effect'
 
 import { GitFailed } from './errors'
-import { commitTree, git, gitExactly, gitWith, gitWithin, gitWithInput, treeOf, untouched } from './git'
+import { commitTree, git, gitExactly, gitWith, gitWithin, gitWithInput, ignoredAmong, treeOf, untouched } from './git'
 
 const SNAPSHOT_REF = 'refs/althar/worker-snapshot'
 const INDEX_REF = 'refs/althar/worker-index'
@@ -259,8 +259,23 @@ export const prepareWorkerWorkspace = (worktree: string, limits: WorkerSendLimit
 export interface WorkerGitState {
   readonly head: string
   readonly tree: string
+  /**
+   * The home's own tree for the same files, where it differs from the worker's: without what the home ignores and the
+   * worker sends, as a task's canvases. Where none is given, the two are one.
+   */
+  readonly home?: string
 }
 
+/** Of the files between two trees, at most a few, said: the last line of a refusal. */
+const filesBetween = (worktree: string, from: string, to: string) =>
+  gitExactly(worktree, 'diff-tree', '-r', '--no-renames', '--name-only', '-z', from, to).pipe(
+    Effect.map((raw) => {
+      const paths = raw.split('\0').filter((path) => path !== '')
+      const shown = paths.slice(0, 5).join(', ')
+      return paths.length === 0 ? '' : paths.length > 5 ? ` (${shown} and ${paths.length - 5} more)` : ` (${shown})`
+    }),
+    Effect.orElseSucceed(() => ''),
+  )
 /** Materialize the worker's staged tree in Git objects without touching either active index. */
 export const verifyWorkerIndex = (worktree: string, base: string, index: { readonly tree: string; readonly patch: WorkerBytes }) =>
   Effect.scoped(
@@ -290,7 +305,11 @@ export const verifyWorkerIndex = (worktree: string, base: string, index: { reado
     }),
   )
 
-/** Land the worker's changes on the exact tree and commit the home last sent or received. */
+/**
+ * Land the worker's changes on the exact tree and commit the home last sent or received, all of them or none: what the
+ * home ignores and the worker sent (a task's canvases, the person's own ignores) is taken as the worker has it, and
+ * left out of the home's own tree. The home's tree after, to check it against next time.
+ */
 export const acceptWorkerPatch = (
   worktree: string,
   base: WorkerGitState,
@@ -304,16 +323,22 @@ export const acceptWorkerPatch = (
     Effect.gen(function* () {
       const refuse = (reason: string) => failed(worktree, ['apply'], reason)
       const lost = 'The worker no longer owns this run. Its changes are still on the worker.'
+      const homeBase = base.home ?? base.tree
       if (ownsRun?.() === false) return yield* refuse(lost)
       const head = yield* git(worktree, 'rev-parse', '--verify', 'HEAD')
-      if (head !== base.head || (yield* treeOf(worktree)) !== base.tree)
-        return yield* refuse('This task’s checkout changed on the home. The worker’s changes are still on the worker.')
+      const now = yield* treeOf(worktree)
+      if (head !== base.head)
+        return yield* refuse('This task’s checkout moved to another commit on the home. The worker’s changes are still on the worker.')
+      if (now !== homeBase)
+        return yield* refuse(
+          `This task’s checkout changed on the home${yield* filesBetween(worktree, homeBase, now)}. The worker’s changes are still on the worker.`,
+        )
       const patchSize = sizeOfBytes(incoming.patch)
       const commitsSize = sizeOfBytes(incoming.commits)
       if (patchSize === 0 && incoming.tree !== base.tree) return yield* refuse('The worker reported a new tree without a patch.')
       if ((incoming.head === base.head) !== (commitsSize === 0))
         return yield* refuse('The worker’s commit transfer does not match its checkout.')
-      if (patchSize === 0 && commitsSize === 0) return
+      if (patchSize === 0 && commitsSize === 0) return homeBase
       const folder = yield* Effect.acquireRelease(
         Effect.tryPromise({
           try: () => mkdtemp(join(tmpdir(), 'althar-worker-patch-')),
@@ -364,7 +389,28 @@ export const acceptWorkerPatch = (
         )
         yield* git(worktree, 'merge-base', '--is-ancestor', base.head, incoming.head)
       }
+      // What it changed that the home ignores: the home's own copy of each (a canvas it put there, say) gives way to the
+      // worker's, so the patch lands on what it was made from.
+      const changed = (yield* gitExactly(worktree, 'diff-tree', '-r', '--no-renames', '--name-only', '-z', base.tree, incoming.tree))
+        .split('\0')
+        .filter((path) => path !== '')
+      const ignored = yield* ignoredAmong(worktree, changed)
       if (ownsRun?.() === false) return yield* refuse(lost)
+      if (ignored.length > 0) {
+        const known = (yield* gitWithInput(worktree, ignored.map((path) => `${base.tree}:${path}\n`).join(''), 'cat-file', '--batch-check'))
+          .split('\n')
+          .map((line) => !line.endsWith(' missing'))
+        const before = ignored.filter((_, at) => known[at] === true)
+        for (const path of ignored.filter((_, at) => known[at] !== true)) yield* Effect.ignore(removeFully(join(worktree, path)))
+        if (before.length > 0)
+          yield* untouched(
+            worktree,
+            Effect.gen(function* () {
+              yield* git(worktree, 'read-tree', base.tree)
+              yield* gitWithInput(worktree, before.map((path) => path + '\0').join(''), 'checkout-index', '-f', '-z', '--stdin')
+            }),
+          )
+      }
       if (patch !== undefined) {
         // Git apply checks every file before updating any. Keep its checks
         // against edits made since the base was read and against escaping paths.
@@ -376,7 +422,32 @@ export const acceptWorkerPatch = (
         yield* git(worktree, 'update-ref', 'HEAD', incoming.head, base.head)
         yield* git(worktree, 'read-tree', incoming.head)
       }
-      if ((yield* treeOf(worktree)) !== incoming.tree)
-        return yield* refuse('The home’s checkout does not match the worker’s checkpoint. Inspect the changes in both places.')
+      // The home's own tree: the worker's, without what the home ignores.
+      const expected =
+        ignored.length === 0
+          ? incoming.tree
+          : yield* untouched(
+              worktree,
+              Effect.gen(function* () {
+                yield* git(worktree, 'read-tree', incoming.tree)
+                yield* gitWithInput(
+                  worktree,
+                  ignored.map((path) => path + '\0').join(''),
+                  'update-index',
+                  '--force-remove',
+                  '-z',
+                  '--stdin',
+                )
+                return yield* git(worktree, 'write-tree')
+              }),
+            )
+      const landed = yield* treeOf(worktree)
+      // Landed, but not as the worker has it (an edit on the home in the moment between): what landed is kept as the home's,
+      // so the next checkpoint goes on from there, and this one says what differs.
+      if (landed !== expected)
+        yield* Effect.logWarning(
+          `The home’s copy of a worker task landed unlike the worker’s${yield* filesBetween(worktree, expected, landed)}`,
+        )
+      return landed
     }),
   )

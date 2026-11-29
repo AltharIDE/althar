@@ -178,6 +178,15 @@ export interface WorkerExecutionPlatform {
   readonly held?: (workerId: string) => WorkerHeld | undefined
   /** Whether the task folder of a worktree is open on its worker now: where it isn't, the home's copy is its work. */
   readonly holds?: (input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'>) => boolean
+  /**
+   * Puts files beneath the task's folder's .althar folder on its worker, where it is open there (as a canvas's version, for
+   * its lead to change): nothing to do where it isn't, as the worker then has nothing of the task. Fails with words to show.
+   */
+  readonly putFiles?: (
+    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
+      readonly files: ReadonlyArray<{ readonly path: string; readonly bytes: Uint8Array }>
+    },
+  ) => Effect.Effect<void, AgentRequestFailed>
   /** Where a worker's folder closed before its last changes came home: the home's copy is behind it. */
   readonly behind?: (worktree: string) => string | undefined
   readonly readFile?: (

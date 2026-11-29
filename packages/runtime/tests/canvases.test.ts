@@ -6,6 +6,7 @@ import { MessageChannel } from 'node:worker_threads'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ledger } from '@althar/persistence-sqlite'
+import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import { Api, CANVASES_FOLDER, clientProtocol, emitterPort, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Effect, Layer } from 'effect'
@@ -23,6 +24,7 @@ import { git, gitExactly, gitOutcome, gitWithInput } from '../src/git'
 import { Instance } from '../src/Instance'
 import { Secrets } from '../src/Secrets'
 import type { ToolAccess } from '../src/ToolServer'
+import type { WorkerExecutionPlatform } from '../src/workerExecution'
 import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, repository } from './support'
 
 /*
@@ -37,7 +39,7 @@ import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, reposito
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 
-const connectedWith = (github?: FakeService) =>
+const connectedWith = (github?: FakeService, workers?: WorkerExecutionPlatform) =>
   Effect.gen(function* () {
     const channel = new MessageChannel()
     yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
@@ -52,6 +54,7 @@ const connectedWith = (github?: FakeService) =>
         connectors: fakeConnectors(github === undefined ? {} : { github }),
         accountsRoot: mkdtempSync(join(tmpdir(), 'althar-accounts-')),
         artifactsRoot: mkdtempSync(join(tmpdir(), 'althar-artifacts-')),
+        ...(workers === undefined ? {} : { workers }),
       }),
     )
     yield* Effect.forkScoped(
@@ -282,6 +285,59 @@ describe('a project’s canvases', () => {
           )
         }),
       ),
+  )
+
+  it.live('go to the lead’s folder on its worker as they come to the home, with what keeps them out of its commits', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const put: Array<{ worktree: string; paths: ReadonlyArray<string> }> = []
+        let refuses = false
+        const setup = yield* connectedWith(undefined, {
+          list: () => [],
+          open: () => Effect.fail(new AgentStartFailed({ command: 'codex', reason: 'Not in this test.' })),
+          putFiles: (input) =>
+            refuses
+              ? Effect.fail(new AgentRequestFailed({ method: 'workspace/file', failure: 'transient', message: 'Update hermes-box.' }))
+              : Effect.sync(() => void put.push({ worktree: input.worktree, paths: input.files.map((file) => file.path) })),
+        })
+        const { first, second } = yield* project(setup)
+        draw(first.folder, 'notes', { 'README.md': '# Notes', 'more/plan.md': 'Plan' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'notes' })
+        // The second task's lead works on a worker.
+        const at = new Date().toISOString()
+        const hex = () => randomBytes(16).toString('hex')
+        const [definition, version] = [`wdef_${hex()}`, `wver_${hex()}`]
+        yield* setup.sql`INSERT INTO workflow_definitions (id, name, created_at) VALUES (${definition}, ${'placed-' + hex()}, ${at})`
+        yield* setup.sql`INSERT INTO workflow_versions (id, definition_id, version, content_hash, definition, created_at)
+          VALUES (${version}, ${definition}, 1, ${'0'.repeat(64)}, '{}', ${at})`
+        yield* setup.sql`INSERT INTO task_plans (id, project_id, task_id, workflow_version_id, parameters, proposed_by_actor_id, state, proposed_at, decided_at)
+          SELECT ${'plan_' + hex()}, project_id, id, ${version}, ${JSON.stringify({ workerId: 'wrk_' + '1'.repeat(32), steps: [] })},
+            (SELECT id FROM actors LIMIT 1), 'accepted', ${at}, ${at}
+          FROM tasks WHERE id = ${second.task.id}`
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }), 'Put v1 in')
+        // Already on the home, it still goes to the worker, which may not have it.
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }), 'already holds v1')
+        assert.deepStrictEqual(put, [
+          {
+            worktree: second.folder,
+            paths: [`${CANVASES_FOLDER}/.gitignore`, `${CANVASES_FOLDER}/notes/README.md`, `${CANVASES_FOLDER}/notes/more/plan.md`],
+          },
+          {
+            worktree: second.folder,
+            paths: [`${CANVASES_FOLDER}/.gitignore`, `${CANVASES_FOLDER}/notes/README.md`, `${CANVASES_FOLDER}/notes/more/plan.md`],
+          },
+        ])
+        // A lead on the home puts nothing on a worker.
+        yield* ask(setup, first.access, 'canvas_get', { name: 'notes' })
+        assert.lengthOf(put, 2)
+        // One the worker can't take says so.
+        refuses = true
+        assert.include(
+          yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }),
+          'not in your folder on the worker: Update hermes-box.',
+        )
+      }),
+    ),
   )
 
   it.live('never overwrite a copy’s edits: an untouched copy is reused or replaced, an edited one left and the version put beside it', () =>

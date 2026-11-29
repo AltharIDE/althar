@@ -54,6 +54,7 @@ const hello = (workerId: string): AgentWorkerHello => ({
       helperCheckouts: false,
       fileReads: false,
       workspaceIndex: false,
+      fileWrites: false,
     },
   ],
 })

@@ -34,6 +34,8 @@ message AgentWorkerFrame {
     // worker restarting: on success it restarts, and its next hello says its
     // new release.
     AgentWorkerUpdateState update_state = 16;
+    // Whether a file the home put in the run's checkout was written.
+    AgentFileResult file_put_result = 17;
   }
 }
 
@@ -65,6 +67,10 @@ message AgentHomeFrame {
     // its hourly timer would. Sent between runs, and only to a worker whose
     // hello says it updates on request.
     AgentWorkerUpdate update = 20;
+    // A file the home puts in the run's checkout, under its .althar folder, such as a canvas's: its bytes follow in file_put_chunk
+    // frames, and the worker says whether it was written (file_put_result). Sent only to one whose capability says file_writes.
+    AgentFilePut file_put = 21;
+    AgentFileChunk file_put_chunk = 22;
   }
 }
 
@@ -165,6 +171,8 @@ message AgentWorkerCapability {
   bool helper_checkouts = 10;
   bool file_reads = 11;
   bool workspace_index = 12;
+  // It takes files the home puts under a run checkout's .althar folder (file_put), such as a canvas's version.
+  bool file_writes = 13;
 }
 
 message AgentHomeHello {
@@ -383,6 +391,15 @@ message AgentFileRequest {
   AgentFileRef file = 1;
   string workspace_id = 2;
   string relative_path = 3;
+}
+
+message AgentFilePut {
+  AgentFileRef file = 1;
+  string workspace_id = 2;
+  // Beneath the checkout's .althar folder, as .althar/canvases/login-flow/index.html: never anywhere else.
+  string relative_path = 3;
+  uint32 size = 4;
+  bytes sha256 = 5;
 }
 
 message AgentFileResult {

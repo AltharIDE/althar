@@ -47,7 +47,7 @@ import { makePreviewTunnels } from './agentPreviews.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { deferred, type Deferred } from './deferred.ts'
 
-export { MAX_WORKER_FILE_BYTES, validWorkerFilePath, type WorkerFile } from './agentFiles.ts'
+export { MAX_WORKER_FILE_BYTES, validWorkerFilePath, validWorkerPutPath, type WorkerFile } from './agentFiles.ts'
 export { readBytes, sizeOfBytes, type ReceivedFile, type WorkerBytes } from './agentReceived.ts'
 export type { WorkerManagedCommand, WorkerManagedProcess } from './agentManaged.ts'
 export { MAX_WORKER_SKILL_BYTES, MAX_WORKER_SKILL_FILES, type WorkerSkillFile } from './agentSkillFiles.ts'
@@ -275,6 +275,8 @@ export interface WorkerAgentProcess {
   readonly stop: () => Promise<AgentRunExit>
   readonly ownsRun: () => boolean
   readonly readFile?: (relativePath: string, workspaceId?: string) => Promise<WorkerFile>
+  /** Puts a file beneath its checkout's .althar folder, as a canvas's version, where the worker takes such files. */
+  readonly writeFile?: (relativePath: string, bytes: Uint8Array, workspaceId?: string) => Promise<void>
   readonly readPatch: (baseTree: string, baseHead: string, workspaceId?: string, captureIndex?: boolean) => Promise<WorkerPatch>
 }
 
@@ -314,7 +316,7 @@ export interface AvailableAgentWorker {
   readonly anyProject?: boolean
   readonly capabilities: ReadonlyArray<
     Pick<AgentWorkerCapability, 'projectId' | 'providerId'> &
-      Partial<Pick<AgentWorkerCapability, 'workspaceSets' | 'helperAgents' | 'helperSkillFiles' | 'managedCommands'>>
+      Partial<Pick<AgentWorkerCapability, 'workspaceSets' | 'helperAgents' | 'helperSkillFiles' | 'managedCommands' | 'fileWrites'>>
   >
   readonly busy: boolean
 }
@@ -381,6 +383,7 @@ interface Run {
   readonly managed: ReturnType<typeof makeManagedCommands>
   readonly files: ReturnType<typeof makeWorkerFiles>
   readonly fileReads: boolean
+  readonly fileWrites: boolean
   readonly tunnels: Set<() => void>
   stopping?: NodeJS.Timeout
   snapshot?: PendingSnapshot
@@ -765,6 +768,7 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
         managed,
         files,
         fileReads: capability?.fileReads === true,
+        fileWrites: capability?.fileWrites === true,
         tunnels: new Set(),
         phase: 'starting',
         ...(accept === undefined ? {} : { accept }),
@@ -1038,6 +1042,12 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           return
         }
         const current = run
+        if (payload.case === 'filePutResult') {
+          if (current === undefined || !current.fileWrites)
+            return fail(status.FAILED_PRECONDITION, 'The worker answered a file the home didn’t put.')
+          if (current.phase !== 'stopping') current.files.written(payload)
+          return
+        }
         if (payload.case === 'fileResult' || payload.case === 'fileChunk') {
           if (current === undefined || !current.fileReads)
             return fail(status.PERMISSION_DENIED, 'There is no active workspace for this file.')
@@ -1122,6 +1132,15 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
             write: (chunk) => write(current, chunk),
             stop: () => stop(current),
             ownsRun: () => ownsRun(current),
+            ...(current.fileWrites
+              ? {
+                  writeFile: (path: string, bytes: Uint8Array, workspaceId = '') => {
+                    if (current.repositories.size === 0 ? workspaceId !== '' : !current.repositories.has(workspaceId))
+                      return Promise.reject(new Error('This run does not own that repository.'))
+                    return current.files.write(workspaceId, path, bytes)
+                  },
+                }
+              : {}),
             ...(current.fileReads
               ? {
                   readFile: (path: string, workspaceId = '') => {

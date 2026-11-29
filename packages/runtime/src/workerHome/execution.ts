@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
-import { acceptWorkerPatch, prepareWorkerWorkspace, sendSizeWords, verifyWorkerIndex, type WorkerSendLimits } from '../workerWorkspace'
+import {
+  acceptWorkerPatch,
+  prepareWorkerWorkspace,
+  sendSizeWords,
+  verifyWorkerIndex,
+  type WorkerGitState,
+  type WorkerSendLimits,
+} from '../workerWorkspace'
 import type {
   AssignedRepository,
   CapturedWorkerCheckout,
@@ -280,7 +287,7 @@ export const workerExecution = (
               worktree,
               workspaceId: repositories === undefined ? undefined : workspaceId,
               directory,
-              base: { head: checkout.head, tree: checkout.tree },
+              base: { head: checkout.head, tree: checkout.tree } as WorkerGitState,
               sent: [checkout.basis, checkout.head],
             })),
           }
@@ -314,15 +321,19 @@ export const workerExecution = (
                 catch: unavailable,
               })
               // What came back is in files of its own until it is taken in, or refused.
-              yield* Effect.gen(function* () {
-                if (captureIndex) {
-                  if (changed.index === undefined) return yield* Effect.fail('The worker did not return its staged files.')
-                  const index = yield* verifyWorkerIndex(entry.worktree, entry.base.tree, changed.index)
-                  captured.set(entry.worktree, { head: changed.head, tree: changed.tree, index })
-                }
-                yield* acceptWorkerPatch(entry.worktree, entry.base, changed, agent.ownsRun)
+              const home = yield* Effect.gen(function* () {
+                const index =
+                  captureIndex && changed.index === undefined
+                    ? yield* Effect.fail('The worker did not return its staged files.')
+                    : captureIndex && changed.index !== undefined
+                      ? yield* verifyWorkerIndex(entry.worktree, entry.base.tree, changed.index)
+                      : undefined
+                const landed = yield* acceptWorkerPatch(entry.worktree, entry.base, changed, agent.ownsRun)
+                // As the home's copy has it now, which a copy of the task is checked against.
+                if (index !== undefined) captured.set(entry.worktree, { head: changed.head, tree: landed, index })
+                return landed
               }).pipe(Effect.ensuring(Effect.sync(() => changed.release?.())))
-              entry.base = { head: changed.head, tree: changed.tree }
+              entry.base = { head: changed.head, tree: changed.tree, home }
               if (!agent.ownsRun()) return yield* Effect.fail('The worker no longer owns this run.')
             }
             return captured
@@ -491,7 +502,7 @@ export const workerExecution = (
       const owns = child.ownsProcess
       if (copy !== undefined && (base === undefined || child.checkoutPath === undefined || owns === undefined))
         return yield* failed('The worker did not confirm its separate helper checkout.')
-      let baseline = base
+      let baseline: WorkerGitState | undefined = base
       const checkpoint =
         copy === undefined || owns === undefined
           ? hold.checkpoint
@@ -503,8 +514,10 @@ export const workerExecution = (
                   try: () => hold.agent.readPatch(previous.tree, previous.head, commandId),
                   catch: unavailable,
                 })
-                yield* acceptWorkerPatch(copy, previous, changed, owns).pipe(Effect.ensuring(Effect.sync(() => changed.release?.())))
-                baseline = { head: changed.head, tree: changed.tree }
+                const home = yield* acceptWorkerPatch(copy, previous, changed, owns).pipe(
+                  Effect.ensuring(Effect.sync(() => changed.release?.())),
+                )
+                baseline = { head: changed.head, tree: changed.tree, home }
               }).pipe(
                 Effect.mapError(
                   (error) => new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: unavailable(error) }),
@@ -692,6 +705,21 @@ export const workerExecution = (
     },
     holds: (input) => holdAt(input) !== undefined,
     behind: (worktree) => (workspaces.has(worktree) ? undefined : behindAt.get(worktree)),
+    putFiles: (input) =>
+      Effect.gen(function* () {
+        const found = holdAt(input)
+        if (found === undefined) return
+        const refused = (message: string) => new AgentRequestFailed({ method: 'workspace/file', failure: 'transient', message })
+        const write = found.hold.agent.writeFile
+        if (write === undefined)
+          return yield* refused(`Update ${nameOf(input.workerId)} to put a canvas’s files in the task’s folder there.`)
+        // One at a time, as the worker takes them, each beneath the folder's .althar folder.
+        for (const file of input.files)
+          yield* Effect.tryPromise({
+            try: () => write(file.path, file.bytes, found.workspaceId),
+            catch: (error) => refused(unavailable(error)),
+          })
+      }),
     startCommand: (input) =>
       Effect.gen(function* () {
         const failed = (reason: string) => new AgentStartFailed({ command: input.command, reason })

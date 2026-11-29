@@ -640,6 +640,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       let held: RequestContext = hold === undefined ? requestContext : { ...requestContext, sandbox: hold }
       // Althar's tools for the session's role: the coordinator's plan tasks; a lead's and a reviewer's report their step.
       let remote: WorkerExecution | undefined
+      /** What the thread was last told kept the worker's work from coming home before a tool: said once until it does. */
+      let unsynced: string | undefined
+      const noticeServices = yield* Effect.context<Effect.Services<ReturnType<typeof addItem>>>()
       const tools = yield* toolServer.grant(
         {
           role: toolRoleOf(thread),
@@ -653,7 +656,29 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           : Effect.suspend(() =>
               remote === undefined
                 ? Effect.fail(new ToolRefused({ message: 'The worker is disconnected.' }))
-                : Effect.mapError(remote.checkpoint, (error) => new ToolRefused({ message: error.message })),
+                : // Its work brought home before each tool, so the tool acts on it. Where it can't be, the tool still runs, on
+                  // the home's copy as its last checkpoint left it, and the thread says why, once: a sync that fails never
+                  // leaves the lead's tools refused.
+                  remote.checkpoint.pipe(
+                    Effect.tap(() =>
+                      Effect.sync(() => {
+                        unsynced = undefined
+                      }),
+                    ),
+                    Effect.catch((error) =>
+                      error.message === unsynced
+                        ? Effect.void
+                        : Effect.gen(function* () {
+                            unsynced = error.message
+                            yield* addItem({ projectId: thread.projectId, threadId: thread.threadId, sessionId }, 'notice', {
+                              source: 'runtime',
+                              severity: 'warning',
+                              title: `The home’s copy of this task may be behind ${placedOn === undefined ? workerNameOf(selectedWorker) : workerName(placedOn)}.`,
+                              description: `${error.message} Althar’s tools act on the home’s copy as its last checkpoint left it.`,
+                            }).pipe(Effect.provideContext(noticeServices), Effect.ignore)
+                          }),
+                    ),
+                  ),
             ),
       )
       // What the launch's environment holds: whether it drives the person's own copy rather than the one Althar brings.

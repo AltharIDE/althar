@@ -38,6 +38,7 @@ import {
 } from './canvasFiles'
 import { CanvasSaves } from './CanvasSaves'
 import { RuntimeConfig } from './Config'
+import { taskWorker } from './workerExecution'
 import { NotFound } from './errors'
 import { Instance } from './Instance'
 import { timestamp } from './records'
@@ -297,7 +298,50 @@ export class Canvases extends Context.Service<
        * at `<name>/` where nothing is there or what is there is a version
        * untouched; else beside it, at `<name>@<n>/`. What it did, in words.
        */
+      /**
+       * On a task whose folder is on a worker, a version placed on the home goes to its lead's folder there too, with the
+       * `.gitignore` that keeps it out of the lead's commits: its lead changes it there, and its checkpoints bring it home
+       * to publish. Nothing where the task works here.
+       */
+      const toWorker = (
+        access: ToolAccess,
+        folder: string,
+        path: string,
+        files: ReadonlyArray<{ readonly path: string; readonly bytes: Uint8Array }>,
+      ) =>
+        Effect.gen(function* () {
+          if (access.taskId === null) return
+          const workerId = yield* taskWorker(access.taskId)
+          const put = (yield* RuntimeConfig).workers?.putFiles
+          if (workerId === null || put === undefined) return
+          // Its canvases above several repositories never come home from a worker: only one repository's folder does.
+          const [repositories] = yield* sql<{ count: number }>`
+            SELECT count(*) AS count FROM workspaces WHERE task_id = ${access.taskId} AND access = 'write' AND state = 'ready'`
+          if ((repositories?.count ?? 0) > 1)
+            return yield* refuse(
+              'This task has several repositories on its worker, and a canvas’s files above them don’t travel between it and the home. Draw it in a task with one repository, or on the home.',
+            )
+          yield* put({
+            workerId,
+            projectId: access.projectId,
+            worktree: folder,
+            files: [
+              { path: `${CANVASES_FOLDER}/.gitignore`, bytes: new TextEncoder().encode('*\n') },
+              ...files.map((file) => ({ path: `${CANVASES_FOLDER}/${path}/${file.path}`, bytes: file.bytes })),
+            ],
+          }).pipe(Effect.catch((error) => refuse(`The version is on the home, but not in your folder on the worker: ${error.message}`)))
+        }).pipe(Effect.provideContext(context))
+
       const place = (canvas: CanvasRow, version: VersionRow, access: ToolAccess) =>
+        Effect.tap(placeHere(canvas, version, access), (placed) =>
+          Effect.gen(function* () {
+            const { folder } = yield* folderFor(access)
+            const read = yield* filesOf(version)
+            if (read !== null) yield* toWorker(access, folder, placed.path, read.files)
+          }),
+        )
+
+      const placeHere = (canvas: CanvasRow, version: VersionRow, access: ToolAccess) =>
         Effect.gen(function* () {
           const { folder, root } = yield* folderFor(access)
           const read = yield* filesOf(version)

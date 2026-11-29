@@ -349,6 +349,20 @@ pub(crate) async fn workspace_patch(
             "Could not record the files in the worker's workspace checkpoint",
         ));
     }
+    // A task's canvases, which its own .gitignore keeps out of the lead's commits as it does on the home, go home all the
+    // same: the home publishes them from there.
+    let canvases = directory.join(".althar").join("canvases");
+    if fs::symlink_metadata(&canvases).is_ok_and(|found| found.is_dir())
+        && fs::symlink_metadata(directory.join(".althar")).is_ok_and(|found| found.is_dir())
+    {
+        let mut git = checkpoint_git();
+        git.args(["add", "-A", "-f", "--", ".althar/canvases"]);
+        if !git.status().await?.success() {
+            return Err(invalid(
+                "Could not record the task's canvases in the worker's workspace checkpoint",
+            ));
+        }
+    }
     let tree = checkpoint_git().args(["write-tree"]).output().await?;
     if !tree.status.success() || tree.stdout.len() > 66 {
         return Err(invalid("Could not read the worker's checkpoint tree"));

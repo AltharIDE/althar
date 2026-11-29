@@ -153,6 +153,7 @@ const hello = (
   helperSkillFiles = false,
   fileReads = false,
   workspaceIndex = false,
+  fileWrites = false,
 ): AgentWorkerFrame['payload'] => ({
   case: 'hello',
   value: {
@@ -183,6 +184,7 @@ const hello = (
         helperCheckouts: helperSkillFiles,
         fileReads,
         workspaceIndex,
+        fileWrites,
       },
     ],
   },
@@ -389,6 +391,64 @@ void test('receives only verified files for the exact active checkout', { timeou
   })
   await corrupt
 })
+
+void test(
+  'puts verified files beneath the active checkout’s .althar folder, and hears whether each was written',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect } = await fixture(t)
+    const worker = connect()
+    worker.send(hello(workerId, journalId, false, false, false, false, true))
+    equal((await worker.read())?.case, 'hello')
+    const pending = pool.start(workerId, placement)
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    const runId = start.value.runId
+    worker.send({
+      case: 'ready',
+      value: {
+        $typeName: 'althar.worker.v1.AgentRunReady',
+        runId,
+        workspacePath: '/private/worker/workspace',
+        toolsPort: 0,
+        skillsPath: '',
+        mcpCommands: [],
+      },
+    })
+    const agent = await pending
+    ok(agent.writeFile !== undefined)
+    // Only beneath its .althar folder, and only for the checkout this run holds.
+    for (const path of ['src/app.ts', '.althar/../src/app.ts', '.git/config'])
+      await rejects(agent.writeFile(path, Buffer.from('x')), /can’t take this file/)
+    await rejects(agent.writeFile('.althar/canvases/flow/index.html', Buffer.from('x'), workspaceId), /does not own/)
+    const bytes = Buffer.alloc(5000, 7)
+    const writing = agent.writeFile('.althar/canvases/flow/index.html', bytes)
+    await rejects(agent.writeFile('.althar/canvases/flow/style.css', Buffer.from('x')), /can’t take this file/)
+    const put = await worker.read()
+    ok(put?.case === 'filePut' && put.value.file !== undefined)
+    deepEqual(
+      [put.value.relativePath, put.value.size, Buffer.from(put.value.sha256).toString('hex')],
+      ['.althar/canvases/flow/index.html', bytes.length, createHash('sha256').update(bytes).digest('hex')],
+    )
+    const received: Buffer[] = []
+    while (Buffer.concat(received).length < bytes.length) {
+      const chunk = await worker.read()
+      ok(chunk?.case === 'filePutChunk')
+      deepEqual(chunk.value.file, put.value.file)
+      received.push(Buffer.from(chunk.value.data))
+    }
+    deepEqual(Buffer.concat(received), bytes)
+    worker.send({ case: 'filePutResult', value: create(AgentFileResultSchema, { file: put.value.file }) })
+    await writing
+    // One it couldn't write says so.
+    const refused = rejects(agent.writeFile('.althar/canvases/flow/style.css', Buffer.from('x')), /couldn’t write/)
+    const second = await worker.read()
+    ok(second?.case === 'filePut')
+    equal((await worker.read())?.case, 'filePutChunk')
+    worker.send({ case: 'filePutResult', value: create(AgentFileResultSchema, { file: second.value.file, unavailable: true }) })
+    await refused
+  },
+)
 
 void test('verifies the staged-file digest independently of the working checkout', { timeout: 15_000 }, async (t) => {
   const { pool, connect } = await fixture(t)
@@ -1468,6 +1528,16 @@ void test(
     const changed = await run.readPatch(tree, head)
     ok(sizeOfBytes(changed.patch) > 0)
     changed.release?.()
+    // A canvas's version goes in its folder, with what keeps it out of the lead's commits, and still comes home with
+    // the folder's work (DEV-309).
+    ok(run.writeFile !== undefined)
+    await run.writeFile('.althar/canvases/.gitignore', Buffer.from('*\n'))
+    await run.writeFile('.althar/canvases/flow/index.html', Buffer.from('<p>v1</p>'))
+    await rejects(run.writeFile('README.md', Buffer.from('not under .althar')), /can’t take this file/)
+    equal(Buffer.from((await run.readFile('.althar/canvases/flow/index.html')).bytes).toString(), '<p>v1</p>')
+    const withCanvas = await run.readPatch(tree, head)
+    ok(readBytes(withCanvas.patch).toString().includes('.althar/canvases/flow/index.html'))
+    withCanvas.release?.()
     // A lead started again joins the same folder, beside the command.
     const again = await lead('proc_' + 'c'.repeat(32))
     await again.stop()

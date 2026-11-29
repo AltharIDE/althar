@@ -86,6 +86,7 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
                       helperCheckouts: false,
                       fileReads: false,
                       workspaceIndex: false,
+                      fileWrites: false,
                     },
                   ],
                 }),

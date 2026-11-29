@@ -561,6 +561,62 @@ describe('a normal task assigned to a worker', () => {
     ),
   )
 
+  it.live('runs a worker task’s tools when its work can’t come home, and says why once', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const workerId = 'wrk_' + '6'.repeat(32)
+        const workerPath = repository()
+        let syncs = 0
+        const { client, grant } = yield* connected({
+          workers: {
+            list: () => [{ workerId, providers: ['codex'], busy: false, readiness: READY }],
+            open: (request) =>
+              Effect.gen(function* () {
+                return {
+                  path: workerPath,
+                  toolPort: request.toolPort,
+                  transport: yield* openFakeWorker(workerPath),
+                  // Every checkpoint fails, as one did after a canvas and a commit came home together (DEV-309).
+                  checkpoint: Effect.suspend(() => {
+                    syncs += 1
+                    return Effect.fail(
+                      new AgentRequestFailed({
+                        method: 'workspace/checkpoint',
+                        failure: 'transient',
+                        message: 'This task’s checkout changed on the home (README.md). The worker’s changes are still on the worker.',
+                      }),
+                    )
+                  }),
+                }
+              }),
+          },
+        })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        const task = yield* client.StartTask({
+          commandId: commandId(),
+          projectId: project.id,
+          workerId,
+          title: 'Finish though its sync fails',
+          description: '[lead:finish]',
+          end: 'ready',
+          steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+        })
+        // Its finish_step went through, and the thread says why the home's copy may be behind.
+        const done = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
+          thread.items.some((item) => item.kind === 'step_result' && item.content.step === 'implement'),
+        )
+        assert.isAbove(syncs, 0)
+        const said = done.items.flatMap((item) =>
+          item.kind === 'notice' && item.content.title.startsWith('The home’s copy of this task may be behind')
+            ? [`${item.content.title} ${item.content.description ?? ''}`]
+            : [],
+        )
+        assert.lengthOf(said, 1)
+        assert.include(said[0], 'changed on the home (README.md)')
+      }),
+    ),
+  )
+
   it.live('names the task whose workspace a worker’s run holds, its run settled or the worker gone', () =>
     Effect.scoped(
       Effect.gen(function* () {
