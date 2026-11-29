@@ -108,7 +108,7 @@ import { ToolServer } from './ToolServer'
 import { canUndoTask, recoverTurnUndo, undoConversation, undoTarget } from './turnUndo'
 import { agentSaid, lostWords, startedAfreshWords, summarize, words } from './words'
 import { taskWorker } from './workerExecution'
-import { holdOn, holdWords, WORKER_WAIT, WorkerTaken } from './workerWait'
+import { holdOn, holdWords, WORKER_WAIT, type WorkerHold, WorkerTaken } from './workerWait'
 
 /**
  * What a start from what the thread kept (`startLast`) returns, started nothing, where the agent the person asked for
@@ -118,6 +118,7 @@ const PICK_CHANGED = 'pick-changed'
 
 /** What a task's lead's start waits for, as Busy says (`gateStarts`): its worker runs another task, by its id where known. */
 export interface WorkerHeld {
+  readonly workerId: string
   readonly heldBy: string | null
 }
 
@@ -1728,7 +1729,7 @@ export class Sessions extends Context.Service<
                 )
                 if (!Effect.isEffect(claim)) {
                   if (input.again === undefined) yield* keepAsked(input)
-                  yield* sayHeldBy(input.threadId, thread.projectId, thread.taskId, claim.heldBy)
+                  yield* sayHeldBy(input.threadId, thread.projectId, claim)
                   return ''
                 }
                 // Only what this start takes up goes: asked for now, it is the newest; started again, what it read.
@@ -1809,31 +1810,46 @@ export class Sessions extends Context.Service<
        * Says in the thread that its lead waits for its worker, which another task runs (`gateStarts`), as a wait for it says
        * (`waitForWorker`): once for as long as it waits, so its message isn't unsent (Queries.ts).
        */
-      const sayHeldBy = (threadId: string, projectId: ProjectId, taskId: string, heldBy: string | null) =>
+      const sayHeldBy = (threadId: string, projectId: ProjectId, { workerId, heldBy }: WorkerHeld) =>
         Effect.gen(function* () {
-          const platform = runtimeConfig.workers
-          if (platform === undefined) return
-          const workerId = yield* taskWorker(taskId)
-          if (workerId === null) return
           const sql = yield* SqlClient.SqlClient
-          const [held] = heldBy === null ? [] : yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${heldBy}`
-          const worker = platform.list(projectId).find((one) => one.workerId === workerId)
-          const words = holdWords(
-            worker === undefined ? workerNameOf(workerId) : workerName(worker),
-            { kind: 'busy' },
-            held === undefined ? undefined : { own: false, title: held.title },
-          )
+          const [held] = yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${heldBy}`
+          const words = waitWords(projectId, workerId, { kind: 'busy' }, held, false)
           const [last] = yield* sql<{ title: string | null; waits: string | null }>`
             SELECT json_extract(content, '$.title') AS title, json_extract(content, '$.waitsForWorker') AS waits FROM thread_items
             WHERE thread_id = ${threadId} AND kind = 'notice' ORDER BY sequence DESC LIMIT 1`
           if (last?.waits === workerId && last.title === words.title) return
-          yield* addItem({ projectId, threadId }, 'notice', {
-            source: 'runtime',
-            severity: 'info',
-            title: words.title,
-            ...(words.description === null ? {} : { description: words.description }),
-            waitsForWorker: workerId,
-          })
+          yield* sayWaiting({ projectId, threadId }, workerId, words)
+        })
+
+      /** What the thread says its lead waits for on its worker, by the worker's name and the task that holds it, if known. */
+      const waitWords = (
+        projectId: ProjectId,
+        workerId: string,
+        hold: WorkerHold,
+        held: { readonly title: string } | undefined,
+        own: boolean,
+      ) => {
+        const worker = runtimeConfig.workers?.list(projectId).find((one) => one.workerId === workerId)
+        return holdWords(
+          worker === undefined ? workerNameOf(workerId) : workerName(worker),
+          hold,
+          held === undefined ? undefined : own ? { own: true } : { own: false, title: held.title },
+        )
+      }
+
+      /** Says the thread's lead waits for its worker: said so, what waits for it isn't unsent (Queries.ts). */
+      const sayWaiting = (
+        ref: { readonly projectId: ProjectId; readonly threadId: string },
+        workerId: string,
+        words: { readonly title: string; readonly description: string | null },
+      ) =>
+        addItem(ref, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title: words.title,
+          ...(words.description === null ? {} : { description: words.description }),
+          waitsForWorker: workerId,
         })
 
       /**
@@ -1939,25 +1955,13 @@ export class Sessions extends Context.Service<
                     Effect.annotateLogs({ thread: threadId, worker: workerId }),
                   )
                 if (waited >= Duration.toMillis(sayAfter)) {
-                  const worker = platform.list(row.projectId).find((one) => one.workerId === workerId)
-                  const words = holdWords(
-                    worker === undefined ? workerNameOf(workerId) : workerName(worker),
-                    hold,
-                    held === undefined ? undefined : own ? { own: true } : { own: false, title: held.title },
-                  )
+                  const words = waitWords(row.projectId, workerId, hold, held, own)
                   if (words.title !== said) {
                     said = words.title
                     yield* Effect.logInfo('Waiting for the worker').pipe(
                       Effect.annotateLogs({ thread: threadId, worker: workerId, hold: hold.kind }),
                     )
-                    // Said so, what waits for it isn't unsent (Queries.ts).
-                    yield* addItem({ projectId: row.projectId, threadId }, 'notice', {
-                      source: 'runtime',
-                      severity: 'info',
-                      title: words.title,
-                      ...(words.description === null ? {} : { description: words.description }),
-                      waitsForWorker: workerId,
-                    })
+                    yield* sayWaiting({ projectId: row.projectId, threadId }, workerId, words)
                   }
                 }
               }

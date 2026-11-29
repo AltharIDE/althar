@@ -144,6 +144,10 @@ const oneAtATime = () =>
       projectId: '',
       held: undefined as string | undefined,
       failing: 0,
+      /** Not connected now, as between a lost connection and its reconnect. */
+      away: false,
+      /** How often the worker was asked to stop a run it holds that no lead here holds (`settle`). */
+      settled: 0,
       opened: [] as Array<string>,
       workspaceOf: new Map<string, string>(),
     }
@@ -155,7 +159,7 @@ const oneAtATime = () =>
         enrolled: () => [
           {
             workerId,
-            connected: true,
+            connected: !state.away,
             busy: state.held !== undefined,
             providers: ['codex'],
             projectIds: [state.projectId],
@@ -174,6 +178,10 @@ const oneAtATime = () =>
             state.opened.push(request.workspaceId)
             return { path: workerPath, toolPort: request.toolPort, transport: yield* openFakeWorker(workerPath), checkpoint: Effect.void }
           }),
+        settle: () => {
+          state.settled += 1
+          return true
+        },
       },
     })
     const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
@@ -673,6 +681,45 @@ describe('a normal task assigned to a worker', () => {
         state.held = undefined
         yield* read(behind.threadId, `Go on, ${behind.title}.`)
         assert.lengthOf(state.opened, 4)
+      }),
+    ),
+  )
+
+  it.live('waits for a worker that isn’t connected, says so, and starts there once it is back', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, says, read } = yield* oneAtATime()
+        const task = yield* placed('Back after a reconnect')
+        state.away = true
+        yield* client.Send({ commandId: commandId(), threadId: task.threadId, body: 'Carry on.', disposition: 'after_current' })
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        const waiting = yield* says(task.threadId, 'Waiting for hermes-box to connect again.')
+        assert.notInclude(JSON.stringify(waiting.items), "couldn't start")
+        assert.lengthOf(state.opened, 1)
+        // Connected again: the lead starts there, and reads what the person said.
+        state.away = false
+        yield* read(task.threadId, 'Carry on.')
+        assert.lengthOf(state.opened, 2)
+      }),
+    ),
+  )
+
+  it.live('waits for its worker to stop this task’s own last run there, asking it to, and starts once it has', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, says, read } = yield* oneAtATime()
+        const task = yield* placed('Its last run lingers')
+        // The worker still holds the task's own workspace, as after a lost connection, though no lead here holds it.
+        state.held = state.workspaceOf.get(task.threadId)
+        yield* client.Send({ commandId: commandId(), threadId: task.threadId, body: 'Once more.', disposition: 'after_current' })
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        yield* says(task.threadId, 'Waiting for hermes-box to stop this task’s last run there.')
+        assert.isAbove(state.settled, 0, 'the worker is asked to stop the run no lead holds')
+        assert.lengthOf(state.opened, 1)
+        // The run stops: the lead starts there, and reads what the person said.
+        state.held = undefined
+        yield* read(task.threadId, 'Once more.')
+        assert.lengthOf(state.opened, 2)
       }),
     ),
   )
