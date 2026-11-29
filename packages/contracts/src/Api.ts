@@ -2583,6 +2583,27 @@ export const CanvasItem = Schema.Struct({
 })
 
 /**
+ * An artifact started from a thread (ADR-104, "An artifact in the thread that started it"): its own chat draws it, and the
+ * thread that started it shows it as a picture, drawing while its chat draws the first version, then its latest. Each later
+ * version arrives there as an item of its own, `version` saying which; the earlier fold to a line. Althar posts it; what it
+ * shows is read from the artifact, so the item holds only which.
+ */
+export const ArtifactItem = Schema.Struct({
+  ...itemFields,
+  kind: Schema.Literal('artifact'),
+  content: Schema.Struct({
+    /** Its chat's task and thread, and the project it is in: what it shows is read from there. */
+    taskId: Schema.String,
+    threadId: Schema.String,
+    projectId: Schema.String,
+    /** What it is, as whoever started it named it. */
+    title: Schema.String,
+    /** The version that arrived; null for the item posted as it started, which shows the latest. */
+    version: Schema.NullOr(Schema.Int),
+  }),
+})
+
+/**
  * Something heard from outside, written by someone else: a comment or a
  * review on the task's pull request, its checks finishing, its being merged,
  * closed or marked ready. It reads as a quoted note, not either side of the
@@ -3299,6 +3320,11 @@ export const TaskCard = Schema.Struct({
    * exchange, unless something of it waits on the person. Absent for a task on the board.
    */
   scratch: Schema.optional(Schema.Boolean),
+  /**
+   * An artifact's own chat (ADR-104, "Talking to an artifact"), on the board while it draws or asks the person something: the
+   * canvas it is about, null while it draws a new artifact's first version. Absent for any other task.
+   */
+  artifact: Schema.optional(Schema.Struct({ canvasId: Schema.NullOr(Schema.String) })),
   /**
    * What its lead left for the person to do on a tracker, where something waits: issues it drafted, to file, and changes it
    * proposed to its issue, to apply. Absent where none waits.
@@ -4025,6 +4051,7 @@ export const ThreadItem = Schema.Union([
   PicturesItem,
   TaskAskItem,
   CanvasItem,
+  ArtifactItem,
 ])
 export type ThreadItem = typeof ThreadItem.Type
 

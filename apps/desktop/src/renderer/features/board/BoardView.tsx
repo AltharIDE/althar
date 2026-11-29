@@ -92,6 +92,7 @@ import { ago, clock, runningCalmly } from '../../shared/time'
 import { runsOnOf, useWorkers } from '../../shared/useWorkers'
 import { text as stuckText } from '../task/StuckCall'
 import { canHold, teamChangeOf, TeamMenu } from '../team/Team'
+import { ArtifactOnBoard } from '../canvases/ArtifactOnBoard'
 import { arrivesQuietly, markArrived, watch } from './arrived'
 import s from './Board.module.css'
 import { type Lanes, movesInLine, type RunningOrder, type Waiting, yoursOf } from './lanes'
@@ -1261,6 +1262,7 @@ const readyOf = (work: BoardTask, change: ChangeSummary, actions: CardActions | 
 }
 
 export function BoardView({
+  projectId,
   lanes,
   agents,
   now,
@@ -1276,6 +1278,8 @@ export function BoardView({
   onSignIn,
   onPlaces,
 }: {
+  /** The project it is the board of: an artifact's card reads the artifact from it. Without it, an artifact's card is its chat's. */
+  projectId?: string
   lanes: Lanes
   agents: ReadonlyArray<AgentStatus>
   /** The time now, for countdowns and how long work has run. */
@@ -1637,23 +1641,37 @@ export function BoardView({
             onChange: (value: string) => setOrder(value === 'status' ? 'status' : 'oldest'),
           }}
         >
-          {running.map((work) => (
-            <BoardCard
-              taskId={work.taskId}
-              workerId={work.workerId}
-              key={work.taskId}
-              data-move={work.taskId}
-              {...runningCardOf(work, now, name, actions)}
-              {...parentOf(work, onOpen)}
-              errands={work.errands}
-              onOpen={() => onOpen(work.threadId)}
-            />
-          ))}
+          {running.map((work) =>
+            // An artifact's own chat at work: the artifact, still (ADR-104).
+            work.artifact !== undefined && projectId !== undefined ? (
+              <ArtifactOnBoard key={work.taskId} data-move={work.taskId} projectId={projectId} work={work} />
+            ) : (
+              <BoardCard
+                taskId={work.taskId}
+                workerId={work.workerId}
+                key={work.taskId}
+                data-move={work.taskId}
+                {...runningCardOf(work, now, name, actions)}
+                {...parentOf(work, onOpen)}
+                errands={work.errands}
+                onOpen={() => onOpen(work.threadId)}
+              />
+            ),
+          )}
         </BoardColumn>
 
         <BoardColumn lane={BoardLane.Yours} count={yoursOf(lanes)}>
           {asks.map((ask) =>
-            ask.waiting !== null ? (
+            // An artifact's own chat asking: the artifact, its question answered on it (ADR-104).
+            ask.waiting !== null && ask.waiting.task.artifact !== undefined && projectId !== undefined ? (
+              <ArtifactOnBoard
+                key={ask.waiting.task.taskId}
+                data-move={ask.waiting.task.taskId}
+                projectId={projectId}
+                work={ask.waiting.task}
+                call={ask.waiting.call}
+              />
+            ) : ask.waiting !== null ? (
               <BoardCard
                 taskId={ask.waiting.task.taskId}
                 workerId={ask.waiting.task.workerId}

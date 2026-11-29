@@ -739,7 +739,7 @@ const playStall = async (
  * (`[coordinator:plan-effort]` puts its lead on the large model at high
  * effort; `[after:<slug>]` makes it wait for that task), and `[coordinator:start]` starts one at once, without a plan;
  * `[coordinator:review]` starts a review of the pull request whose link the
- * person gave, `[coordinator:keep-note]` keeps what the person said
+ * person gave, `[coordinator:artifact]` starts an artifact (with the lead markers it is given), `[coordinator:keep-note]` keeps what the person said
  * before it as one of the project's notes, and `[coordinator:automate]`
  * proposes the release notes automation, every Friday at 16:00; a review's lead, `[lead:review]`, drafts asking for changes with a
  * comment on each of its first two changed lines, or, `[lead:review-approve]`, approves it;
@@ -1231,6 +1231,13 @@ const playRole = async (
         })
         return 'Those are the two states.'
       }
+      // Asked to start an artifact (`[lead:artifact]`), it starts one whose own chat draws the store screenshots.
+      if (text.includes('[lead:artifact]') && available.has('start_artifact'))
+        return await call('start_artifact', {
+          title: 'Store screenshots',
+          request: 'Screenshots for the store listing. [lead:canvas-store]',
+          lead: { agent: 'claude-code' },
+        })
       // Asked to draw (`[lead:canvas]`), it writes three of the project's canvases in its folder and publishes them (ADR-104):
       // a document of directions with a diagram in it, a chart as an SVG, and a page of the sign-in, which opens beside it.
       // Asked again (`[lead:canvas-again]`), it gets the directions, reads what the person said on them, changes them in
@@ -1710,6 +1717,17 @@ const playRole = async (
       const asked = ask.slice(0, ask.indexOf('[coordinator:review]')).split('\n').at(-1) ?? ''
       const link = /https?:\/\/\S+/.exec(asked)?.[0] ?? /#\d+/.exec(asked)?.[0] ?? ''
       return await call('review_pull_request', { pull_request: link, lead: { agent: 'claude-code', reason: 'Careful.' } })
+    }
+    // Asked for something to look at (`[coordinator:artifact]`), it starts an artifact, passing its chat the markers it was
+    // given; the person's line, up to its first stop, is its title.
+    if (available.has('start_artifact') && ask.includes('[coordinator:artifact]')) {
+      const markers = ask.match(/\[lead:[a-z-]+\]/g) ?? []
+      const asked = (ask.slice(0, ask.indexOf('[coordinator:artifact]')).split('\n').at(-1) ?? '').replace(/^\[\w+\]\s*/, '')
+      return await call('start_artifact', {
+        title: asked.split(/[.!?]/)[0]?.trim() || 'Gift a class',
+        request: `${asked.trim()} ${markers.join(' ')}`,
+        lead: { agent: 'claude-code' },
+      })
     }
     // Asked for something small, it starts it at once, passing its lead the markers it was given.
     if (available.has('start_task') && ask.includes('[coordinator:start]')) {

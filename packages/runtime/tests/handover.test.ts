@@ -462,12 +462,14 @@ describe('recovering a lost coordinator session', () => {
       assert.match(earlier, /\n\[you\] echo: You are the coordinator of the project [^\n]{100,200}…\n/)
       // The older ones are read through the tools, as far back as they go: a page at a time, each saying where the one before it starts.
       const latest = yield* callTool({ ...access, sessionId: fresh.id }, 'read_thread', {})
-      let own = latest
+      // Joined without each page's line on what came before it: where a page ends moves with how long the items are.
+      const leftOut = /^\(The (\d+) earliest items are left out: read_thread with before \1 reads back from there\.\)\n/
+      let own = latest.replace(leftOut, '')
       for (let page = latest; ;) {
-        const before = /^\(The (\d+) earliest items are left out: read_thread with before \1 reads back from there\.\)\n/.exec(page)?.[1]
+        const before = leftOut.exec(page)?.[1]
         if (before === undefined) break
         page = yield* callTool({ ...access, sessionId: fresh.id }, 'read_thread', { before: Number(before) })
-        own = `${page}\n${own}`
+        own = `${page.replace(leftOut, '')}\n${own}`
       }
       assert.include(own, '[person] Last one.')
       assert.include(own, '[person] Message 1\n[you] echo: ')

@@ -21,6 +21,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/External/External.tsx': 'the row of an external call',
   'thread/NoteDetails/NoteDetails.tsx': 'the Details row of a note, which folds the raw answer under it',
   'thread/FileArtifact/FileArtifact.tsx': 'the preview, which opens the file',
+  'thread/Canvas/ArtifactPicture.tsx': 'an artifact’s picture, which opens it; folded, its title and version in a line, which do the same',
   'thread/Markdown/Markdown.tsx': 'a link in a document to a file, set in its prose as a link, which opens that file',
   'thread/StartedTask/StartedTask.tsx': 'a started task’s chip, the whole of which opens that task',
   'thread/Canvas/CanvasLine.tsx': 'a canvas’s title and version in its line, which opens it beside the conversation',
@@ -78,6 +79,7 @@ const PLAIN: Readonly<Record<string, string>> = {
   'screens/Home/Home.tsx': 'the line that folds what the loop did since you looked',
   'chrome/PlanGauge/PlanPeek.tsx': 'an agent’s row, which folds its accounts; the line of agents with no reading, which folds why',
   /* an option in a list or a rail */
+  'board/ArtifactTile/ArtifactTile.tsx': 'an answer to what its chat asks, one of a row of small chips on the tile',
   'thread/ThreadNavigator/ThreadNavigator.tsx': 'a message’s navigation mark, drawn as a compact tick rather than a labelled action',
   'composer/ModelPick/ModelPick.tsx': 'the picker and its options',
   'composer/ModelBrowser/ModelBrowser.tsx': 'the rail and a model’s row',

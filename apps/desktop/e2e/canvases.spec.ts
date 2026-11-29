@@ -287,7 +287,7 @@ test('a lead draws the project’s canvases, the person comments, the lead draws
     await page.locator('body').press('Escape')
     await expect(table).toBeVisible()
 
-    // Its chat is never a task: not on the board, nor among the asides.
+    // Its chat is never a task: no task's card on the board, nor among the asides (once its chat is done, on no lane at all).
     await page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Tasks' }).click()
     await expect(page.getByText('Redesign sign-in').first()).toBeVisible()
     // (Its name is still in the coordinator's conversation, on the line of the canvas the lead drew.)

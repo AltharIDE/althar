@@ -3,7 +3,15 @@ import { createPortal } from 'react-dom'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AgentStatus, ArtifactChat, ArtifactDrawing, CanvasSummary, PlanStep } from '@althar/contracts'
-import { ArtifactHead, type ArtifactHeadArtifact, Button, DictationTray, Problem, ResizeHandle } from '@althar/ui'
+import {
+  ArtifactDrawing as FirstVersion,
+  ArtifactHead,
+  type ArtifactHeadArtifact,
+  Button,
+  DictationTray,
+  Problem,
+  ResizeHandle,
+} from '@althar/ui'
 
 import { messageOf, newTaskId } from '../../data/client'
 import { reads } from '../../data/reads'
@@ -44,7 +52,7 @@ export const artifactRoomText = {
   startFailed: (why: string) => `Couldn’t start its chat. ${why}`,
   sendFailed: (why: string) => `Couldn’t send it. ${why}`,
   again: 'Try again',
-  drawing: 'Drawing the first version',
+  drawing: 'First version',
   undrawn: 'Not drawn yet',
   width: 'Width of its chat',
   lead: 'Lead',
@@ -265,10 +273,15 @@ export function ArtifactRoom({
               onClose={onBack}
               actionsIn={actions}
             />
-          ) : (
+          ) : drawn?.working === false ? (
             // One whose chat stopped before publishing isn't busy, and says so.
-            <div className={s.drawing} aria-busy={drawn?.working !== false}>
-              <span>{drawn?.working === false ? artifactRoomText.undrawn : artifactRoomText.drawing}</span>
+            <div className={`${s.drawing} ${s.undrawn}`} aria-busy={false}>
+              <span>{artifactRoomText.undrawn}</span>
+            </div>
+          ) : (
+            // Its chat drawing the first version: the halftone boards, rings going out across them, what it is under them.
+            <div className={s.drawing}>
+              <FirstVersion scale="room" title={title} text={{ kicker: artifactRoomText.drawing }} />
             </div>
           )}
         </div>

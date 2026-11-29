@@ -519,6 +519,28 @@ export class Canvases extends Context.Service<
           open,
         })
 
+      /**
+       * A later version, published by an artifact's own chat, arrives in the thread that started the artifact, as an item of its
+       * own (ADR-104, "An artifact in the thread that started it"); the first is the started item's, which shows the latest. An
+       * artifact started from its project's Artifacts has no such thread.
+       */
+      const arrive = (access: ToolAccess, canvas: CanvasRow, version: VersionRow) =>
+        Effect.gen(function* () {
+          if (version.number < 2 || access.taskId === null) return
+          const [started] = yield* sql<{ projectId: ProjectId; threadId: string; content: string }>`
+            SELECT i.project_id, i.thread_id, i.content FROM thread_items i JOIN tasks k ON k.id = ${access.taskId}
+            WHERE k.artifact_chat = 1 AND k.artifact_canvas_id = ${canvas.id} AND i.kind = 'artifact'
+              AND json_extract(i.content, '$.taskId') = k.id AND json_extract(i.content, '$.version') IS NULL
+            ORDER BY i.sequence LIMIT 1`
+          if (started === undefined) return
+          const content = JSON.parse(started.content) as Record<string, unknown>
+          yield* addItem({ projectId: started.projectId, threadId: started.threadId }, 'artifact', {
+            ...content,
+            title: version.title,
+            version: version.number,
+          })
+        })
+
       const byWords = (version: VersionRow) =>
         version.taskId === null ? 'the coordinator' : `the lead of ${version.taskTitle ?? 'a task'}`
 
@@ -719,6 +741,7 @@ export class Canvases extends Context.Service<
             )
           yield* saves.published(done.canvas.id)
           yield* postItem(access, done.canvas, done.version, 'published', open)
+          yield* arrive(access, done.canvas, done.version)
           return [
             `Published ${name} v${done.version.number}${done.version.number === 1 ? ', a new canvas of the project’s' : ` on v${base}`}: ${done.version.title}, ${plural(read.files.length, 'file', 'files')}, drawn from ${entry} (${kind}).`,
             open

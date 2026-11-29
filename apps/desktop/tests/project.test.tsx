@@ -126,6 +126,32 @@ const layout = async () => {
 }
 
 describe('running the project, with no agent', () => {
+  it('offers a task’s worktree to run in, never an artifact chat’s', async () => {
+    const { client } = fakeClient({
+      listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
+      getCoordinator: vi.fn(async () =>
+        coordinatorSnapshot({
+          runnables: [{ id: 'rnbl_dev', name: null, command: 'npm run dev', repository: 'meridian', own: true, from: 'repository' }],
+        }),
+      ),
+      getBoard: vi.fn(async () => ({
+        cursor: 1,
+        // A board's tasks, neither settled.
+        tasks: [
+          { ...card({ taskId: 't1', title: 'Fix the login timeout', branch: 'althar/login' }), settledAt: null },
+          { ...card({ taskId: 't2', title: 'Store screenshots', branch: 'althar/store', artifact: { canvasId: null } }), settledAt: null },
+        ] as never,
+        calls: [],
+        settledTotal: 0,
+      })),
+    })
+    withServices(<WithSettings />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'main' }))
+    const places = within(await screen.findByRole('dialog', { name: 'Where Run runs' }))
+    expect(await places.findByRole('option', { name: /^Fix the login timeout/ })).toBeTruthy()
+    expect(places.queryByRole('option', { name: /^Store screenshots/ })).toBeNull()
+  })
+
   it('runs on its default branch from the project’s front, picks a task’s worktree beside Run, and stops and clears each there', async () => {
     const { client, emit } = fakeClient({
       listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),

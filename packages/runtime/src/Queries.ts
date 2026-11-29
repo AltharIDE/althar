@@ -796,6 +796,20 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
         },
       }
     }
+    case 'artifact': {
+      const version = field(content, 'version')
+      return {
+        ...base,
+        kind: 'artifact',
+        content: {
+          taskId: text(content, 'taskId'),
+          threadId: text(content, 'threadId'),
+          projectId: text(content, 'projectId'),
+          title: text(content, 'title'),
+          version: typeof version === 'number' ? version : null,
+        },
+      }
+    }
     case 'question': {
       const payload = parse(row.questionPayload ?? '{}')
       const state = row.questionState === 'answered' ? 'answered' : row.questionState === 'open' ? 'open' : 'withdrawn'
@@ -2521,6 +2535,8 @@ export class Queries extends Context.Service<
             runPlan: string | null
             local: number
             shelf: string | null
+            artifactChat: number
+            artifactCanvasId: string | null
             toward: string | null
             parentId: string | null
             parentSlug: string | null
@@ -2553,7 +2569,7 @@ export class Queries extends Context.Service<
               -- Whether it works Local, in its repositories' own checkouts here (ADR-091).
               (SELECT count(*) FROM workspaces lw WHERE lw.task_id = k.id AND lw.device_id = ${instance.deviceId} AND lw.kind = 'checkout')
                 AS local,
-              k.shelf,
+              k.shelf, k.artifact_chat, k.artifact_canvas_id,
               -- The branch its work goes into, where it isn't the default (ADR-093): its first repository's that says one.
               (SELECT tw.toward FROM workspaces tw JOIN repository_bindings tb ON tb.id = tw.binding_id
                 WHERE tw.task_id = k.id AND tw.device_id = ${instance.deviceId} AND tw.toward IS NOT NULL
@@ -3097,6 +3113,8 @@ export class Queries extends Context.Service<
             ...(afterMerge === undefined ? {} : { afterMerge }),
             ...(changeCount > 1 ? { changeCount, changeMarks: marks } : {}),
             ...(task.shelf === 'scratch' ? { scratch: true } : {}),
+            // An artifact's own chat, on the board while it draws or asks (ADR-104): the canvas it is about, none while it draws the first.
+            ...(task.artifactChat === 1 ? { artifact: { canvasId: task.artifactCanvasId } } : {}),
             ...(task.issueDrafts + task.issueChanges > 0 ? { issues: { drafts: task.issueDrafts, changes: task.issueChanges } } : {}),
             ...(exchange === undefined ? {} : { latest: exchange }),
             ...(unsaid?.unsaid === 1 ? { unsaid: true } : {}),

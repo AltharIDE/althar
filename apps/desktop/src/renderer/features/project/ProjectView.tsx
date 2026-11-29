@@ -1080,10 +1080,13 @@ export function ProjectView({
                     projectId={projectId}
                     project={kept.name ?? name}
                     taskId={null}
-                    // Its tasks run in their worktrees: those under way with a branch, not a review, which runs nothing of what it reads.
+                    // Its tasks run in their worktrees: those under way with a branch, not a review, which runs nothing of what it reads,
+                    // nor an artifact's chat, which draws.
                     tasks={
                       board.board?.tasks
-                        .filter((task) => task.settledAt === null && task.branch !== null && task.reviewing == null)
+                        .filter(
+                          (task) => task.settledAt === null && task.branch !== null && task.reviewing == null && task.artifact == null,
+                        )
                         .map((task) => ({ id: task.taskId, title: task.title })) ?? null
                     }
                     {...(ways === undefined ? {} : { onConnect: ways.connections })}
@@ -1335,6 +1338,7 @@ export function ProjectView({
                     <Now ticking every={ticking ? SECOND : MINUTE}>
                       {(now) => (
                         <BoardView
+                          {...(model.project === null ? {} : { projectId: model.project.id })}
                           lanes={boardLanes ?? lanes}
                           agents={model.agents}
                           now={now}

@@ -700,17 +700,18 @@ design tool lays out frames.
 
 **An artifact is something you talk to.** Opened from the project's
 Artifacts, it has a chat of its own beside it, where anyone who opens it
-asks about it or has it changed. That chat is never a task on the board and
-never an aside: it has no lanes, no step and no state such as Ready or
-Needs you, and nothing of it waits on the person. A designer's workflow is
-looking at a design and saying what they think of it, not moving a card.
+asks about it or has it changed. That chat is never a task and never an
+aside: it has no step and no state such as Ready. A designer's workflow is
+looking at a design and saying what they think of it, not moving a card. It
+shows on the board only while its chat works or asks the person something
+(below).
 
 - **What it is.** A chat on Scratch, as an aside is (a conversation and a
   copy of the default branch, nothing installed, nothing leaving this
   computer), marked as an artifact's (`tasks.artifact_chat`) with the
-  canvas it is about (`tasks.artifact_canvas_id`). The board, the home and
-  the asides' pills leave it out, and it never moves to the board, whatever
-  it writes. A canvas has one open chat; asked for again, the runtime
+  canvas it is about (`tasks.artifact_canvas_id`). The home and the asides'
+  pills leave it out, and it never moves to the board as a task, whatever it
+  writes. A canvas has one open chat; asked for again, the runtime
   answers with it (`StartTask` with `chat` and `artifact`), and the canvas's
   summary names it (`CanvasSummary.chat`).
 - **When it starts.** As the person shows they mean to talk: they go to its
@@ -733,6 +734,34 @@ looking at a design and saying what they think of it, not moving a card.
   chat draws it, and it shows among the project's artifacts from the moment
   it starts (`ListArtifactsDrawing`), until its first version makes it the
   canvas the chat is about.
+- **In the thread that started it.** `start_artifact` posts an `artifact`
+  item in the thread that called it, the coordinator's or a lead's, holding
+  only which (its chat's task and thread, its project and title); what it
+  shows is read live. It is a picture as large as the conversation, under
+  what the agent said: the room's first minutes, small, while its chat
+  draws the first version; then a picture of its latest version, with where
+  it stands (Drawing v3 while its chat works), Beside and Open. A later
+  version its chat publishes arrives there as an item of its own, saying
+  which; the earlier fold to a line that points on. One started from the
+  Artifacts view has no such thread. Where its chat stopped before drawing
+  anything, the picture stands still and says it isn't drawn yet; where it
+  asks first, it says so.
+- **Its first minutes.** While its chat draws the first version, the room's
+  canvas is boards printed in the halftone of Althar's mark, rings going out
+  from its cobalt point across them, and what it is under them. It lays
+  itself out for its place's size (a row where wide, two by two where tall),
+  draws at most thirty times a second and nothing out of sight, and is still
+  where motion is reduced.
+- **On the board.** An open artifact chat is on the board's read, its card
+  saying the canvas it is about (`BoardTask.artifact`). The window shows it
+  in Running while its chat works and in Needs you while it asks the person
+  something, on no lane otherwise, and never among the asides; answering
+  doesn't make it vanish. Before anything is drawn it is the board's own
+  card, said to be an artifact; once drawn, a tile that is mostly the
+  artifact, still, with what its chat asks under it. A question with
+  choices is answered on the tile: it goes to Running at once, and back with
+  a line where the answer couldn't go. Pressed, it opens the artifact in its
+  room.
 
 ### Saving one to a repository
 
