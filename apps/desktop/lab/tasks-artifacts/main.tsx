@@ -14,18 +14,19 @@ import { ServicesProvider } from '../../src/renderer/data/services'
 import { makeRouter } from '../../src/renderer/router'
 import { fakeHost } from '../../tests/fixtures'
 import { makeClient, pictureOf, PROJECT, TABS } from './data'
-import { CONTROLS, lab, type LabState, MARKS, MOMENTS, NAMES, SIZES, useLab, WHERE } from './state'
+import { lab, type LabState, MOMENTS, SIZES, useLab, WHERE } from './state'
 import s from './lab.module.css'
 
 /*
  * The Tasks-beside-Artifacts lab (README.md): the desktop app's window, whole,
- * in the browser, on made-up data, with the lab's bar under it. The bar picks
- * how the project's views are named and laid out (A–C, and W for the first's
- * name), how an artifact you haven't opened is marked (X–Z), and the moment
- * (1–5). H and R put the window on the home view or on Artifacts; the
- * window's own switch moves it too, as it would. Opening an artifact sees it:
- * its mark goes, and the segment's once none is left. T turns it dark, N
- * steps the window's width.
+ * in the browser, on made-up data, with the lab's bar under it. The project's
+ * views are Tasks, Artifacts, Automations, Settings; an artifact that finished
+ * something you haven't opened is violet, on the Artifacts segment and on its
+ * card. The bar steps through the moments (1–5); H and R put the window on
+ * Tasks or on Artifacts, and the window's own switch moves it too, as it
+ * would. Opening an artifact sees it: back in Artifacts its mark morphs away,
+ * and the segment's once none is left. T turns it dark, N steps the window's
+ * width.
  */
 
 window.localStorage.setItem('althar.tabs', JSON.stringify(TABS))
@@ -97,7 +98,7 @@ lab.subscribe(() => {
 })
 
 function Bar() {
-  const { control, mark, m, name, where, size, dark } = useLab()
+  const { m, where, size, dark } = useLab()
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
@@ -105,30 +106,22 @@ function Bar() {
       if (target !== null && (target.isContentEditable || target.closest('input, textarea, [contenteditable="true"]') !== null)) return
       const key = event.key.toLowerCase()
       const now = lab.get()
-      const laid = CONTROLS.find((one) => one.kbd.toLowerCase() === key)
-      const marked = MARKS.find((one) => one.kbd.toLowerCase() === key)
       const place = WHERE.find((one) => one.kbd.toLowerCase() === key)
       const at = SIZES.findIndex((one) => one.key === now.size)
       const change: Partial<LabState> | null =
-        laid !== undefined
-          ? { control: laid.key }
-          : marked !== undefined
-            ? { mark: marked.key }
-            : place !== undefined
-              ? { where: place.key }
-              : new RegExp(`^[1-${MOMENTS.length}]$`).test(key)
-                ? { m: Number(key) - 1 }
-                : key === 'arrowright'
-                  ? { m: now.m + 1 }
-                  : key === 'arrowleft'
-                    ? { m: now.m - 1 }
-                    : key === 'w'
-                      ? { name: now.name === 'Tasks' ? 'Work' : 'Tasks' }
-                      : key === 'n'
-                        ? { size: SIZES[(at + 1) % SIZES.length]!.key }
-                        : key === 't'
-                          ? { dark: !now.dark }
-                          : null
+        place !== undefined
+          ? { where: place.key }
+          : new RegExp(`^[1-${MOMENTS.length}]$`).test(key)
+            ? { m: Number(key) - 1 }
+            : key === 'arrowright'
+              ? { m: now.m + 1 }
+              : key === 'arrowleft'
+                ? { m: now.m - 1 }
+                : key === 'n'
+                  ? { size: SIZES[(at + 1) % SIZES.length]!.key }
+                  : key === 't'
+                    ? { dark: !now.dark }
+                    : null
       if (change === null) return
       // The bar's keys are its own: the app's never hear them.
       event.preventDefault()
@@ -140,31 +133,6 @@ function Bar() {
   }, [])
   return (
     <div className={s.bar} role="toolbar" aria-label="The lab’s choices">
-      <span className={s.group} title="The project’s views: their names, their order, and where Automations goes">
-        <span className={s.label}>Views</span>
-        {CONTROLS.map((one) => (
-          <button
-            key={one.key}
-            type="button"
-            aria-pressed={control === one.key}
-            title={one.story}
-            onClick={() => lab.set({ control: one.key })}
-          >
-            <kbd>{one.kbd}</kbd> {one.label}
-          </button>
-        ))}
-        <button type="button" title="What the first view is called" onClick={() => lab.set({ name: name === 'Tasks' ? 'Work' : 'Tasks' })}>
-          <kbd>W</kbd> {NAMES.join(' / ').replace(name, `“${name}”`)}
-        </button>
-      </span>
-      <span className={s.group} title="How an artifact you haven’t opened is marked">
-        <span className={s.label}>Mark</span>
-        {MARKS.map((one) => (
-          <button key={one.key} type="button" aria-pressed={mark === one.key} title={one.story} onClick={() => lab.set({ mark: one.key })}>
-            <kbd>{one.kbd}</kbd> {one.label}
-          </button>
-        ))}
-      </span>
       <span className={s.group}>
         {MOMENTS.map((one, i) => (
           <button key={one.kbd} type="button" aria-pressed={m === i} onClick={() => lab.set({ m: i })}>

@@ -1,91 +1,99 @@
-/* The marks on an artifact you haven't opened, or one still drawing, as each direction draws them. */
+/* The Artifacts view's cards all one size, and the mark on one you haven't opened, or one still drawing. */
 
-.card {
-  position: relative;
+/* every row as tall as the tallest, every card filling its place: one width, one height */
+.cards {
+  grid-auto-rows: 1fr;
 }
-
-/* the title, with its dot before it in X */
-.title {
+.cards > li {
   display: flex;
+  min-width: 0;
+}
+.card {
+  flex: 1;
+  min-width: 0;
+}
+.words {
+  flex: 1;
+}
+/* a row of facts holds its line even where it says nothing, as a drawing's by-line doesn't yet */
+.facts {
+  min-height: 1lh;
+}
+/* the row kept for where it is saved, where it isn't */
+.unsaved {
+  visibility: hidden;
+}
+
+/* its versions, or which is new: the two in one place, one showing, morphing between them */
+.versions {
+  display: inline-grid;
+  min-width: 0;
+}
+.versions > * {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--move) var(--ease-out),
+    transform var(--move) var(--ease-out);
+}
+.fresh {
+  display: inline-flex;
   align-items: center;
-  gap: 7px;
-  min-width: 0;
+  gap: 6px;
+  color: var(--signal-ink);
+  font-weight: 500;
+  opacity: 0;
+  transform: translateY(-3px);
 }
-.titleWords {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.titleDot {
+.freshDot {
   flex: none;
   width: 6px;
   height: 6px;
   border-radius: 99px;
+  background: var(--signal);
+  transform: scale(0);
+  transition: transform var(--move) var(--ease-out);
 }
-/* X: the conversation's own news dot, a step larger */
-.dotX {
-  background: var(--t-2);
+.usual {
+  opacity: 1;
 }
-/* Y and Z: ink */
-.dotY,
-.dotZ {
-  background: var(--t-1);
+.marked .fresh {
+  opacity: 1;
+  transform: none;
+}
+.marked .freshDot {
+  transform: none;
+}
+.marked .usual {
+  opacity: 0;
+  transform: translateY(3px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .versions > *,
+  .freshDot {
+    transition-property: opacity;
+    transform: none !important;
+  }
 }
 
-/* Y: New, first of its facts */
-.newFact {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--t-1);
-  font-weight: 550;
-}
-.liveFact {
+/* one still drawing: cobalt, as the thread's picture says it */
+.drawing {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   color: var(--live);
 }
 
-/* Z: on the picture's corner, cut out of it */
-.corner {
-  position: absolute;
-  z-index: 1;
-  top: 10px;
-  right: 10px;
-  display: grid;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 99px;
-  background: var(--paper);
-  box-shadow: 0 0 0 1px var(--line-2);
+/* the table: a violet dot on the kind's glyph */
+.glyph {
+  position: relative;
 }
-.cornerDot {
-  width: 8px;
-  height: 8px;
-  border-radius: 99px;
-  background: var(--t-1);
-}
-
-/* the table: a dot on the kind's glyph, and the name a step heavier */
-.glyphDot,
-.glyphLive {
+.glyphDot {
   position: absolute;
   top: -2px;
   right: -3px;
   width: 6px;
   height: 6px;
   border-radius: 99px;
+  background: var(--signal);
   box-shadow: 0 0 0 1.5px var(--paper);
-}
-.freshRow button {
-  font-weight: 550;
-  color: var(--t-1);
-}
-
-/* where the dot on its glyph sits */
-.glyph {
-  position: relative;
 }

@@ -1,0 +1,52 @@
+/*
+ * An option's dot as it comes and goes. Its slot holds its room beside the label (the option's gap included, which a
+ * slot leaving gives back), so the label and the selection move with it, never jump.
+ */
+.slot {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 6px;
+  height: 6px;
+  margin-left: 0;
+  transition:
+    width var(--slide) var(--ease-out),
+    margin-left var(--slide) var(--ease-out);
+}
+.dot {
+  transition:
+    transform var(--slide) var(--ease-out),
+    opacity var(--slide) var(--ease-out),
+    background-color var(--enter) var(--ease-out);
+}
+/* going: its room closes, the gap before it too, as the dot shrinks into nothing */
+.leaving {
+  width: 0;
+  margin-left: -7px;
+}
+.leaving .dot {
+  transform: scale(0);
+  opacity: 0;
+}
+/* coming: from nothing, its room opening */
+@starting-style {
+  .slot {
+    width: 0;
+    margin-left: -7px;
+  }
+  .dot {
+    transform: scale(0);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .slot,
+  .dot {
+    transition-property: opacity;
+  }
+}
+/* as the switch last drawn left it, for a frame: nothing grows in or changes */
+.kept,
+.kept .dot {
+  transition: none;
+}

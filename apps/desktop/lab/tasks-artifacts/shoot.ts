@@ -15,40 +15,27 @@ interface Shot {
   readonly width?: number
   readonly height?: number
   /** What to press before the picture, in order: a card by its title, a key. */
-  readonly steps?: ReadonlyArray<{ readonly card?: string; readonly key?: string; readonly room?: string }>
+  readonly steps?: ReadonlyArray<{ readonly card?: string; readonly key?: string; readonly room?: string; readonly wait?: number }>
 }
 
 const SHOTS: ReadonlyArray<Shot> = [
-  // The views, each way, on the home view with one artifact ready to view.
-  { name: '1-a-tasks', query: 'c=a&i=y&m=2' },
-  { name: '1-b-tasks', query: 'c=b&i=y&m=2' },
-  { name: '1-c-tasks', query: 'c=c&i=y&m=2' },
-  // The cards, each mark, with several new.
-  { name: '2-x-several', query: 'c=a&i=x&m=3&w=artifacts' },
-  { name: '2-y-several', query: 'c=a&i=y&m=3&w=artifacts' },
-  { name: '2-z-several', query: 'c=a&i=z&m=3&w=artifacts' },
-  { name: '2-y-several-list', query: 'c=a&i=y&m=3&w=artifacts', steps: [{ key: 'list' }] },
+  // Tasks, with one ready to view: Artifacts' violet dot.
+  { name: '1-tasks-one-ready', query: 'm=2' },
+  // Artifacts with several new: every card one size, the new ones saying so in violet; and the table.
+  { name: '2-several', query: 'm=3&w=artifacts' },
+  { name: '2-several-list', query: 'm=3&w=artifacts', steps: [{ key: 'list' }] },
   // One still drawing.
-  { name: '3-y-drawing', query: 'c=a&i=y&m=4&w=artifacts' },
-  // Opening one sees it: open, back, and the home view after.
-  { name: '4-open', query: 'c=a&i=y&m=3&w=artifacts', steps: [{ card: 'App Store and Play screenshots' }] },
-  { name: '4-back', query: 'c=a&i=y&m=3&w=artifacts', steps: [{ card: 'App Store and Play screenshots' }, { key: 'Escape' }] },
-  {
-    name: '4-all-seen',
-    query: 'c=a&i=y&m=2&w=artifacts',
-    steps: [{ card: 'App Store and Play screenshots' }, { key: 'Escape' }, { room: 'Tasks' }],
-  },
+  { name: '3-drawing', query: 'm=4&w=artifacts' },
+  // Opened and back: its mark gone (after its morph), the others still new.
+  { name: '4-back', query: 'm=3&w=artifacts', steps: [{ card: 'App Store and Play screenshots' }, { key: 'Escape' }, { wait: 1500 }] },
   // Crowded, with Needs you.
-  { name: '5-a-needs-you', query: 'c=a&i=y&m=5' },
-  { name: '5-c-needs-you', query: 'c=c&i=y&m=5' },
+  { name: '5-needs-you', query: 'm=5' },
   // Dark.
-  { name: '6-dark-tasks', query: 'c=a&i=y&m=5&theme=dark' },
-  { name: '6-dark-artifacts', query: 'c=a&i=y&m=3&w=artifacts&theme=dark' },
-  { name: '6-dark-z', query: 'c=a&i=z&m=3&w=artifacts&theme=dark' },
+  { name: '6-dark-tasks', query: 'm=5&theme=dark' },
+  { name: '6-dark-artifacts', query: 'm=3&w=artifacts&theme=dark' },
   // The app's narrowest window.
-  { name: '7-a-880', query: 'c=a&i=y&m=5&size=880', width: 880 },
-  { name: '7-b-880', query: 'c=b&i=y&m=5&size=880', width: 880 },
-  { name: '7-y-880', query: 'c=a&i=y&m=3&w=artifacts&size=880', width: 880 },
+  { name: '7-880-tasks', query: 'm=5&size=880', width: 880 },
+  { name: '7-880-artifacts', query: 'm=3&w=artifacts&size=880', width: 880 },
 ]
 
 const ready = async (page: Page) => {
@@ -62,7 +49,7 @@ const press = async (page: Page, steps: NonNullable<Shot['steps']>) => {
     if (step.room !== undefined) await page.getByRole('radio', { name: new RegExp(`^${step.room}`) }).click()
     if (step.key === 'list') await page.getByRole('radio', { name: 'List' }).click()
     else if (step.key !== undefined) await page.keyboard.press(step.key)
-    await page.waitForTimeout(700)
+    await page.waitForTimeout(step.wait ?? 700)
   }
 }
 
@@ -81,7 +68,7 @@ const MOMENTS = ['Nothing new', 'One ready', 'Several', 'One drawing', 'With Nee
 
 const headerOf = async (browser: Browser, query: string, dark: boolean): Promise<string> => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 })
-  await page.goto(`${LAB}?${query}${dark ? '&theme=dark' : ''}`)
+  await page.goto(`${LAB}?${query.replace(/^&/, '')}${dark ? '&theme=dark' : ''}`)
   await ready(page)
   const shot = await page.screenshot({ clip: { x: 640, y: 46, width: 640, height: 42 } })
   await page.close()
@@ -123,28 +110,7 @@ const wanted = (name: string) => only.length === 0 || only.some((prefix) => name
 
 const browser = await chromium.launch()
 for (const shot of SHOTS) if (wanted(shot.name)) await window_(browser, shot)
-if (wanted('0-sheet-views'))
-  await sheet(
-    browser,
-    '0-sheet-views',
-    'The views, each way (mark Y), on the home view',
-    [
-      { label: 'A · Swapped', query: 'c=a&i=y' },
-      { label: 'B · Two words, two icons', query: 'c=b&i=y' },
-      { label: 'C · Automations in ⋯', query: 'c=c&i=y' },
-    ],
-    false,
-  )
-if (wanted('0-sheet-marks'))
-  await sheet(
-    browser,
-    '0-sheet-marks',
-    'The Artifacts segment, each mark (views A), on the home view',
-    [
-      { label: 'X · Dot', query: 'c=a&i=x' },
-      { label: 'Y · Dot, live while drawing (Z draws the segment as Y)', query: 'c=a&i=y' },
-    ],
-    false,
-  )
-if (wanted('0-sheet-dark')) await sheet(browser, '0-sheet-dark', 'Dark: views A, mark Y', [{ label: 'A · Y', query: 'c=a&i=y' }], true)
+if (wanted('0-sheet'))
+  await sheet(browser, '0-sheet', 'The views’ switch on Tasks, through the five moments', [{ label: 'Light', query: '' }], false)
+if (wanted('0-sheet-dark')) await sheet(browser, '0-sheet-dark', 'Dark', [{ label: 'Dark', query: '' }], true)
 await browser.close()

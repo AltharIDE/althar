@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 
 import { Icon } from '../../../../../packages/ui/src/foundations/Icon/Icon'
 import type { IconName } from '../../../../../packages/ui/src/foundations/Icon/icons'
@@ -13,13 +13,17 @@ import { LiveDot } from '../../../../../packages/ui/src/primitives/LiveDot/LiveD
 import s from '../../../../../packages/ui/src/screens/Artifacts/Artifacts.module.css'
 
 import { unseenOf } from '../data'
-import { lab, type Mark, useLab } from '../state'
+import { lab, useLab } from '../state'
 import u from './unseen.module.css'
 
 /*
- * The lab's copy of the kit's Artifacts view, each card and row marked where
- * the artifact has something you haven't opened, or still draws, as the bar's
- * mark says (X–Z). Opening one sees it, at once.
+ * The lab's copy of the kit's Artifacts view. An artifact with something you
+ * haven't opened says so in violet, where its card says its versions: "v2
+ * new", or "New" for a first; the table puts a violet dot on its glyph.
+ * Opening it sees it at once; back here, the words morph back to its versions.
+ * One still drawing says so in cobalt. Every card is the same size: the grid's
+ * rows are as tall as each other, and each card keeps a row for where it is
+ * saved, whether it is or not.
  *
  * A project's Artifacts view (ADR-104): what its agents made to keep, every
  * lead's and the coordinator's together, as cards with a picture of each, or
@@ -297,7 +301,7 @@ export function Artifacts({
   const unseen = unseenOf(st)
   const freshOf = (row: ArtifactRow) => unseen.fresh.has(row.id)
   // Opened, it is seen: the mark goes in the frame it is pressed.
-  const open_ = (row: ArtifactRow) => {
+  const see = (row: ArtifactRow) => {
     lab.see(row.id)
     onOpen(row)
   }
@@ -450,10 +454,10 @@ export function Artifacts({
               rows.length === 0 ? (
                 <p className={s.noMatchLine}>{t.noMatch(words.trim())}</p>
               ) : (
-                <ul className={s.cards} aria-label={t.table}>
+                <ul className={cx(s.cards, u.cards)} aria-label={t.table}>
                   {rows.map((row) => (
                     <li key={row.id}>
-                      <Card row={row} t={t} mark={st.mark} fresh={freshOf(row)} onOpen={() => open_(row)} />
+                      <Card row={row} t={t} fresh={freshOf(row)} settling={st.settling.has(row.id)} onOpen={() => see(row)} />
                     </li>
                   ))}
                 </ul>
@@ -479,17 +483,16 @@ export function Artifacts({
                     </tr>
                   ) : (
                     rows.map((row) => (
-                      <tr key={row.id} className={cx(s.row, freshOf(row) && u.freshRow)} onClick={() => open_(row)}>
+                      <tr key={row.id} className={s.row} onClick={() => see(row)}>
                         <td>
                           <span className={s.name}>
                             <span className={cx(s.glyph, u.glyph)} aria-hidden="true">
                               <Icon name={GLYPHS[row.kind]} size={14} />
-                              {freshOf(row) && <span className={cx(u.glyphDot, u[`dot${st.mark.toUpperCase()}`])} />}
-                              {row.drawing === true && st.mark !== 'x' && <LiveDot className={u.glyphLive} />}
+                              {freshOf(row) && <span className={u.glyphDot} />}
                             </span>
                             <span className={s.words}>
                               {/* The row opens it; this is its way in from the keyboard, and its name to assistive technology. */}
-                              <button type="button" className={s.open} onClick={(e) => (e.stopPropagation(), open_(row))}>
+                              <button type="button" className={s.open} onClick={(e) => (e.stopPropagation(), see(row))}>
                                 {row.title}
                               </button>
                               <span className={s.slug}>{row.name}</span>
@@ -526,26 +529,30 @@ export function Artifacts({
 function Card({
   row,
   t,
-  mark,
   fresh,
+  settling,
   onOpen,
 }: {
   row: ArtifactRow
   t: ArtifactsText
-  mark: Mark
   /** Its latest version came after you last opened it. */
   fresh: boolean
+  /** Opened since its card last showed: its mark shows, then morphs away. */
+  settling: boolean
   onOpen: () => void
 }) {
   const Drawing = DRAWING_OF[row.kind]
   const saved = row.saved ?? null
+  // New shows while it is; opened, it shows a beat longer as the card comes back, then morphs to its versions.
+  const [marked, setMarked] = useState(fresh || settling)
+  useEffect(() => {
+    if (fresh) return setMarked(true)
+    if (!marked) return
+    const going = window.setTimeout(() => setMarked(false), 450)
+    return () => window.clearTimeout(going)
+  }, [fresh, marked])
   return (
-    <button type="button" className={cx(s.card, u.card)} onClick={onOpen} data-fresh={fresh || undefined} data-mark={mark}>
-      {mark === 'z' && fresh && (
-        <span className={u.corner} aria-hidden="true">
-          <span className={u.cornerDot} />
-        </span>
-      )}
+    <button type="button" className={cx(s.card, u.card)} onClick={onOpen}>
       <span className={cx(s.cardPicture, row.drawing === true && s.cardDrawn)} aria-hidden="true">
         {row.picture !== undefined && row.picture !== null ? (
           <img src={row.picture} alt="" draggable={false} />
@@ -555,44 +562,41 @@ function Card({
           </span>
         )}
       </span>
-      <span className={s.cardWords}>
-        <span className={cx(s.cardTitle, u.title)}>
-          {mark === 'x' && fresh && <span className={cx(u.titleDot, u.dotX)} aria-hidden="true" />}
-          <span className={u.titleWords}>{row.title}</span>
-        </span>
-        <span className={s.cardFacts}>
-          {mark === 'y' && fresh ? (
-            <>
-              <span className={u.newFact}>
-                <span className={cx(u.titleDot, u.dotY)} aria-hidden="true" />
-                {row.version > 1 ? `v${row.version} new` : 'New'}
-              </span>
-              <span className={s.cardKind}>
-                <Icon name={GLYPHS[row.kind]} size={12} />
-                {t.kinds[row.kind]}
-              </span>
-            </>
-          ) : row.drawing === true ? (
-            mark === 'x' ? (
-              <span className={s.cardKind}>{t.drawing}</span>
-            ) : (
-              <span className={u.liveFact}>
-                <LiveDot />
-                {t.drawing}
-              </span>
-            )
+      <span className={cx(s.cardWords, u.words)}>
+        <span className={s.cardTitle}>{row.title}</span>
+        <span className={cx(s.cardFacts, u.facts)}>
+          {row.drawing === true ? (
+            <span className={u.drawing}>
+              <LiveDot />
+              {t.drawing}
+            </span>
           ) : (
             <>
               <span className={s.cardKind}>
                 <Icon name={GLYPHS[row.kind]} size={12} />
                 {t.kinds[row.kind]}
               </span>
-              <span>{t.versions(row.version)}</span>
+              {/* Its versions, or, while it has something you haven't opened, which: the two in one place, one showing. */}
+              <span className={cx(u.versions, marked && u.marked)}>
+                <span
+                  className={u.fresh}
+                  aria-hidden={!marked}
+                  onTransitionEnd={(event) => {
+                    if (!marked && event.propertyName === 'opacity' && event.target === event.currentTarget) lab.settled(row.id)
+                  }}
+                >
+                  <span className={u.freshDot} aria-hidden="true" />
+                  {row.version > 1 ? `v${row.version} new` : 'New'}
+                </span>
+                <span className={u.usual} aria-hidden={marked}>
+                  {t.versions(row.version)}
+                </span>
+              </span>
             </>
           )}
           <span className={s.cardWhen}>{row.when}</span>
         </span>
-        <span className={s.cardFacts}>
+        <span className={cx(s.cardFacts, u.facts)}>
           <span className={s.cardBy}>{row.by}</span>
           {row.openComments > 0 && (
             <span className={s.cardComments} aria-label={t.openComments(row.openComments)}>
@@ -601,18 +605,22 @@ function Card({
             </span>
           )}
         </span>
-        {saved !== null && (
-          <span className={cx(s.cardSaved, saved.state === 'failed' && s.cardFailed)}>
-            <Icon name="commit" size={12} />
-            <span className={s.cardPath}>
-              {saved.state === 'failed'
+        {/* Where it is saved, or the row kept for it: every card the same height. */}
+        <span
+          className={cx(s.cardSaved, saved === null && u.unsaved, saved?.state === 'failed' && s.cardFailed)}
+          aria-hidden={saved === null}
+        >
+          <Icon name="commit" size={12} />
+          <span className={s.cardPath}>
+            {saved === null
+              ? ''
+              : saved.state === 'failed'
                 ? t.saveFailed
                 : saved.state === 'saving'
                   ? t.savingTo(`${saved.repository}/${saved.path}`)
                   : t.inGit(`${saved.repository}/${saved.path}`)}
-            </span>
           </span>
-        )}
+        </span>
       </span>
     </button>
   )

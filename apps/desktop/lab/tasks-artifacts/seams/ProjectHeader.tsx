@@ -21,8 +21,8 @@ import { useLab } from '../state'
 import { labRoomOptions } from './rooms'
 
 /*
- * The lab's copy of the kit's ProjectHeader, its views as the bar's direction
- * lays them (rooms.ts), with the Artifacts dot; in C, Automations in ⋯.
+ * The lab's copy of the kit's ProjectHeader: its views as rooms.ts lays them,
+ * Tasks first and Artifacts beside it, with the Artifacts dot.
  *
  * The top of a project's screen, under the window's bar: the bar a task has,
  * so nothing at the top moves between a project and its tasks. Where a task
@@ -134,15 +134,11 @@ export function ProjectHeader({
 }: ProjectHeaderProps) {
   const t = { ...projectHeaderText, ...text }
   const { status, state } = standingOf({ yours, needs, onYours, inProgress }, t)
-  const lab = useLab()
-  const unseen = unseenOf(lab)
-  const artifacts = unseen.fresh.size > 0 ? 'fresh' : unseen.drawing.size > 0 ? 'drawing' : null
-  // X shows what finished only; Y and Z, what still draws too.
+  const unseen = unseenOf(useLab())
   // On Artifacts itself the cards say it: the switch's dot is for while you are elsewhere, as the conversation's news is.
-  const dot = room === Room.Artifacts || (lab.mark === 'x' && artifacts === 'drawing') ? null : artifacts
-  const automationsInMore = lab.control === 'c'
+  const artifacts = room === Room.Artifacts ? null : unseen.fresh.size > 0 ? 'fresh' : unseen.drawing.size > 0 ? 'drawing' : null
   return (
-    <div style={{ display: 'contents' }} data-lab-mark={lab.mark} data-lab-artifacts={dot ?? undefined}>
+    <div style={{ display: 'contents' }} data-lab-artifacts={artifacts ?? undefined}>
       <TitleBar
         lights={lights}
         className={cx(s.bar, className)}
@@ -151,11 +147,11 @@ export function ProjectHeader({
             title={name}
             status={status}
             {...(state === null ? {} : { state })}
-            faces={labRoomOptions(lab.control, lab.name, {
+            faces={labRoomOptions({
               news: news === true,
               settingsNeedYou: settingsNeedYou === true,
               automationsNeedYou: automationsNeedYou === true,
-              artifacts: dot,
+              artifacts,
             })}
             face={roomFace(room)}
             onFace={onRoom}
@@ -164,21 +160,7 @@ export function ProjectHeader({
               (panes !== undefined || run != null || parts.length > 0) && (
                 <>
                   {run}
-                  <More
-                    parts={parts}
-                    panes={panes}
-                    label={t.more}
-                    madeOf={t.madeOf}
-                    {...(automationsInMore
-                      ? {
-                          automations: {
-                            on: room === Room.Automations,
-                            needsYou: automationsNeedYou === true,
-                            onOpen: () => onRoom(Room.Automations),
-                          },
-                        }
-                      : {})}
-                  />
+                  <More parts={parts} panes={panes} label={t.more} madeOf={t.madeOf} />
                 </>
               )
             }
@@ -225,39 +207,15 @@ function More({
   panes,
   label,
   madeOf,
-  automations,
 }: {
   parts: ReadonlyArray<ProjectPart>
   panes: PaneLayoutProps | undefined
   label: string
   madeOf: string
-  /** C: the project's automations, a way in from ⋯, its violet dot on ⋯ where one paused itself. */
-  automations?: { on: boolean; needsYou: boolean; onOpen: () => void }
 }) {
   if (parts.length === 0 && panes === undefined) return null
   return (
-    <Menu
-      label={label}
-      align="end"
-      width={280}
-      trigger={
-        <ChromeButton
-          icon="more"
-          label={label}
-          compact
-          {...(automations?.needsYou === true ? { mark: 'An automation needs you', 'data-lab-yours': '' } : {})}
-        />
-      }
-    >
-      {automations !== undefined && (
-        <MenuItem
-          icon="automation"
-          {...(automations.needsYou ? { hint: <span data-lab-hint-yours>Needs you</span> } : {})}
-          onSelect={automations.onOpen}
-        >
-          Automations
-        </MenuItem>
-      )}
+    <Menu label={label} align="end" width={280} trigger={<ChromeButton icon="more" label={label} compact />}>
       {panes !== undefined && <PaneLayoutGroup {...panes} />}
       {parts.length > 0 && (
         <MenuGroup label={madeOf}>

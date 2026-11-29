@@ -1,60 +1,13 @@
 import { useSyncExternalStore } from 'react'
 
 /*
- * What the lab's bar picks (README.md). The project's views: their names and
- * order, and where Automations goes (A–C), and what the first is called
- * (Tasks or Work). How unseen work shows, on the Artifacts view's segment and
- * on the artifact's card (X–Z). And the moment (1–5): nothing new, one ready
- * to view, several, one still drawing, and one ready beside the violet of
- * something that waits on you. Read from the address as the page loads
- * (`?c=b&i=y&m=3&w=artifacts&theme=dark`), so a screenshot opens on one;
- * never written back, as the app's router takes a change to the address as
- * a navigation.
+ * What the lab's bar picks (README.md): the moment (1–5), nothing new, one
+ * ready to view, several, one still drawing, and one ready beside something
+ * else that waits on you; where the window is, its width and appearance.
+ * Read from the address as the page loads (`?m=3&w=artifacts&theme=dark`), so
+ * a screenshot opens on one; never written back, as the app's router takes a
+ * change to the address as a navigation.
  */
-
-export const CONTROLS = [
-  {
-    key: 'a',
-    kbd: 'A',
-    label: 'Swapped',
-    story: 'Tasks · Artifacts · Automations · Settings: the two you switch between first, in words.',
-  },
-  {
-    key: 'b',
-    kbd: 'B',
-    label: 'Two words, two icons',
-    story: 'Tasks · Artifacts in words; Automations and Settings as icons at the end of the same switch.',
-  },
-  {
-    key: 'c',
-    kbd: 'C',
-    label: 'Automations in ⋯',
-    story: 'Tasks · Artifacts · Settings; Automations moves into ⋯, its violet dot with it.',
-  },
-] as const
-export type Control = (typeof CONTROLS)[number]['key']
-
-export const MARKS = [
-  {
-    key: 'x',
-    kbd: 'X',
-    label: 'Dot',
-    story: 'The conversation’s own news dot on the segment, once one finishes; a dot before the card’s title.',
-  },
-  {
-    key: 'y',
-    kbd: 'Y',
-    label: 'Dot, live while drawing',
-    story: 'An ink dot once one finishes, cobalt while one draws; the card says New first, or Drawing.',
-  },
-  {
-    key: 'z',
-    kbd: 'Z',
-    label: 'On the picture',
-    story: 'The segment as Y; the card’s picture carries an ink dot in its corner while it is new.',
-  },
-] as const
-export type Mark = (typeof MARKS)[number]['key']
 
 export const MOMENTS = [
   { kbd: '1', label: 'Nothing new' },
@@ -64,11 +17,8 @@ export const MOMENTS = [
   { kbd: '5', label: 'With Needs you' },
 ] as const
 
-export const NAMES = ['Tasks', 'Work'] as const
-export type Name = (typeof NAMES)[number]
-
 export const WHERE = [
-  { key: 'tasks', kbd: 'H', label: 'Home view' },
+  { key: 'tasks', kbd: 'H', label: 'Tasks' },
   { key: 'artifacts', kbd: 'R', label: 'Artifacts' },
 ] as const
 export type Where = (typeof WHERE)[number]['key']
@@ -82,16 +32,15 @@ export const SIZES = [
 export type Size = (typeof SIZES)[number]['key']
 
 export interface LabState {
-  readonly control: Control
-  readonly mark: Mark
   /** Which moment, from 0. */
   readonly m: number
-  readonly name: Name
   readonly where: Where
   readonly size: Size
   readonly dark: boolean
   /** The artifacts opened in this moment, by id: seen, so no longer new. */
   readonly seen: ReadonlySet<string>
+  /** Those opened whose card hasn't shown it yet: coming back to Artifacts, their mark morphs away there. */
+  readonly settling: ReadonlySet<string>
 }
 
 const params = new URLSearchParams(window.location.search)
@@ -99,14 +48,12 @@ const pick = <K extends string>(all: ReadonlyArray<{ key: K }>, asked: string | 
   all.find((one) => one.key === asked)?.key ?? otherwise
 
 let state: LabState = {
-  control: pick(CONTROLS, params.get('c'), 'a'),
-  mark: pick(MARKS, params.get('i'), 'x'),
   m: Math.max(0, Math.min(MOMENTS.length - 1, Number(params.get('m') ?? '2') - 1 || 0)),
-  name: params.get('name') === 'work' ? 'Work' : 'Tasks',
   where: pick(WHERE, params.get('w'), 'tasks'),
   size: pick(SIZES, params.get('size'), 'fit'),
   dark: params.get('theme') === 'dark',
   seen: new Set((params.get('seen') ?? '').split(',').filter((one) => one !== '')),
+  settling: new Set(),
 }
 const listeners = new Set<() => void>()
 
@@ -120,16 +67,21 @@ export const lab = {
   set: (change: Partial<LabState>) => {
     // A new moment starts with nothing opened yet.
     const moved = change.m !== undefined && change.m !== state.m
-    const next = { ...state, ...(moved ? { seen: new Set<string>() } : {}), ...change }
+    const next = { ...state, ...(moved ? { seen: new Set<string>(), settling: new Set<string>() } : {}), ...change }
     next.m = Math.max(0, Math.min(MOMENTS.length - 1, next.m))
     state = next
     theme()
     for (const listener of listeners) listener()
   },
-  /** One opened: seen, at once. */
+  /** One opened: seen, at once; its card shows it going when it next shows. */
   see: (id: string) => {
     if (state.seen.has(id)) return
-    lab.set({ seen: new Set([...state.seen, id]) })
+    lab.set({ seen: new Set([...state.seen, id]), settling: new Set([...state.settling, id]) })
+  },
+  /** Its card has shown it going. */
+  settled: (id: string) => {
+    if (!state.settling.has(id)) return
+    lab.set({ settling: new Set([...state.settling].filter((one) => one !== id)) })
   },
   subscribe: (listener: () => void) => {
     listeners.add(listener)
