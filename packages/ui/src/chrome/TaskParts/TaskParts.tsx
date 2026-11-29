@@ -267,8 +267,9 @@ export function PartsDrill({ parts, kinds }: { parts: ReadonlyArray<TaskPartMode
   }
 
   // Merged from its row, a part stays there while it merges, its Merge answering the press, though it no longer waits.
-  // So does one waiting to merge once its checks pass, with Don't merge beside it.
-  const stays = (one: TaskPartModel) => waits(one) || one.act?.standing === 'merging' || one.act?.standing === 'waiting'
+  // So does one waiting to merge once its checks pass, with Don't merge beside it, in its host's queue too.
+  const stays = (one: TaskPartModel) =>
+    waits(one) || one.act?.standing === 'merging' || one.act?.standing === 'waiting' || one.act?.onLeave !== undefined
   const now = parts.filter(stays)
   const live = parts.filter((one) => one.tone === 'live' && !stays(one))
   const rest = parts.filter((one) => !stays(one) && one.tone !== 'live')

@@ -494,24 +494,39 @@ describe('Merge when checks pass', () => {
     }).pipe(Effect.provide(layer(service)))
   })
 
-  it.live('a pull request stacked on another of its task’s still open isn’t taken: Merge merges the one below first', () => {
-    const { service, number } = host()
+  it.live('a press held on its host read, joining a waiting errand after a newer press, leaves the newer press the one said', () => {
+    let held = false
+    const gate = Effect.runSync(Deferred.make<void>())
+    const { service, checks, number } = host({
+      waitsFor: (method) => (held && method === 'change' ? Deferred.await(gate) : Effect.void),
+    })
     const { working } = hosted(['meridian', 'api'])
     return Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient
       const task = yield* taskOf(working, number)
-      // The one below: its branch is what this one goes into.
-      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.target', 'retry-base') WHERE id = ${task.linkId}`
-      const below = yield* timestamp
-      const belowId = yield* newId(Ids.externalLink)
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: belowId, projectId: task.projectId, taskId: task.taskId, connectionId: null, product: 'github', kind: 'change', externalId: '7', ref: '7', key: '7', url: `${HOST}/meridian/api/pull/7`, snapshot: JSON.stringify({ number: 7, state: 'open', source: 'retry-base', target: 'main' }), listening: 1, createdAt: below, updatedAt: below })}`
-      const refused = yield* Effect.flip(
+      checks.set(`head-${number}`, 'running')
+      // A merge waiting already, kept by an earlier press.
+      yield* press(task, `head-${number}`, 'cmd_0')
+      const pressed = (pressId: string) =>
         Effect.flatMap(MergeLine, (line) =>
-          line.press({ projectId: task.projectId, taskId: task.taskId, url: task.url, head: `head-${number}`, pressId: 'cmd_1' }),
-        ),
+          line.press({ projectId: task.projectId, taskId: task.taskId, url: task.url, head: `head-${number}`, pressId }),
+        )
+      // A's errand is kept behind it: its host read is held.
+      held = true
+      const reads = service.calls.filter((one) => one === 'change').length
+      yield* pressed('cmd_A')
+      yield* until(
+        Effect.sync(() => service.calls.filter((one) => one === 'change').length),
+        (now) => now > reads,
       )
-      assert.match(refused.message, /stacked on another open pull request/)
-      assert.isUndefined(yield* errandOf(task))
+      // B, pressed meanwhile, is noted at once.
+      yield* pressed('cmd_B')
+      assert.strictEqual((yield* shown(task))?.press, 'cmd_B')
+      // A goes on, finds the errand waiting, and doesn't take B's place.
+      held = false
+      yield* Deferred.succeed(gate, undefined)
+      const now = yield* until(shown(task), (one) => one?.press === 'cmd_B' && one.head !== undefined)
+      assert.strictEqual(now?.state, 'waiting')
+      assert.strictEqual((yield* errandOf(task))?.state, 'open')
     }).pipe(Effect.provide(layer(service)))
   })
 })

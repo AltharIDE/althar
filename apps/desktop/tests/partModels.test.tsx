@@ -254,6 +254,12 @@ describe('a task’s parts where it has little or several kinds of work', () => 
     waiting?.act?.onLeave?.()
     expect(green.onLeave).toHaveBeenCalledWith(running.url)
     expect(waiting?.actions?.map((one) => one.label)).toContain('Don’t merge')
+    // In its host's queue now: still Don't merge, from its row.
+    const queued = partsOf(thread({ worktree: null, changes: [{ ...running, queued: true }] }), { ...actions(), whenGreen: green }).find(
+      (one) => one.id.startsWith('pr:'),
+    )
+    expect(queued?.act).toMatchObject({ standing: 'queued', whenGreen: true })
+    expect(queued?.act?.onLeave).toBeTypeOf('function')
     green.waiting.mockReturnValue(false)
     green.back.mockReturnValue('Not merged: a new commit was pushed.')
     expect(rowOf()?.facts).toContainEqual([partsText.notMerged, 'Not merged: a new commit was pushed.'])

@@ -197,6 +197,27 @@ export const MergesAfterChecks: Story = {
   },
 }
 
+/** Pressed, and its host has it in its merge queue now: still in its row, with Don't merge to take it out. */
+export const MergesAfterChecksQueued: Story = {
+  args: {
+    parts: PARTS.map((part) =>
+      part.id === 'pr1'
+        ? {
+            ...part,
+            detail: 'In the merge queue',
+            tone: 'live' as const,
+            act: { label: 'Merge when checks pass', standing: 'queued' as const, whenGreen: true, onLeave: fn() },
+          }
+        : part,
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /Parts, 6/ }))
+    await expect(within(document.body).getByText('In the queue')).toBeVisible()
+    await expect(within(document.body).getByRole('button', { name: 'Don’t merge' })).toBeVisible()
+  },
+}
+
 /** A part open in place: the worktree, its branch going into main, its folder, what it changed as one bar, See the changes last. */
 export const AWorktree: Story = {
   play: async ({ canvasElement }) => {

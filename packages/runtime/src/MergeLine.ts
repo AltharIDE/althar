@@ -439,6 +439,8 @@ export class MergeLine extends Context.Service<
       const toolServer = yield* ToolServer
       const instance = yield* Instance
       const locks = makeKeyedLock()
+      // Each pull request's notes of a press, by its address: held only as long as a read and a note take, never across a host.
+      const pressLocks = makeKeyedLock()
       const poke = yield* Queue.sliding<true>(1)
       // What a press does behind it, with the host, lives as long as the line.
       const scope = yield* Scope.Scope
@@ -1032,19 +1034,21 @@ export class MergeLine extends Context.Service<
        * Whether a pull request of the task's is stacked on another of its own still open (its target is that one's branch):
        * Merge merges the one below first and retargets it; a press held to this head alone would merge it into that branch.
        */
-      const stacked = (projectId: string, taskId: string, target: string | undefined) =>
-        target === undefined
-          ? Effect.succeed(false)
-          : provide(
-              Effect.gen(function* () {
-                const sql = yield* SqlClient.SqlClient
-                const below = yield* sql<{ n: number }>`
-                  SELECT count(*) AS n FROM external_links WHERE project_id = ${projectId} AND task_id = ${taskId}
-                    AND kind = 'change' AND json_extract(snapshot, '$.source') = ${target}
-                    AND json_extract(snapshot, '$.state') = 'open'`
-                return (below[0]?.n ?? 0) > 0
-              }),
-            )
+      const stacked = (taskId: string, url: string) =>
+        provide(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            // As Merge finds the one below (changeHost's merge): the task's change in the same repository whose branch this
+            // one goes into, its pull request open. A branch of that name in another repository isn't it.
+            const below = yield* sql<{ n: number }>`
+              SELECT count(*) AS n FROM repository_changes c JOIN workspaces w ON w.id = c.workspace_id
+              JOIN workspaces a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
+              JOIN repository_changes ac ON ac.workspace_id = a.id AND lower(ac.pull_request_url) = ${url.toLowerCase()}
+              JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ${taskId}
+              WHERE w.task_id = ${taskId} AND json_extract(l.snapshot, '$.state') = 'open'`
+            return (below[0]?.n ?? 0) > 0
+          }),
+        )
       const STACKED = 'It’s stacked on another open pull request: merge that one first, or press Merge once its checks pass.'
 
       /** Notes where the person's last press of a pull request stands, which its card reads (`pressOf`): asked, sent back with why, or left. */
@@ -1059,11 +1063,38 @@ export class MergeLine extends Context.Service<
           readonly errand?: string
         },
       ) =>
-        provide(
-          Effect.gen(function* () {
-            yield* note(projectId, pressSubject(url), 'press', `${said.state}:${said.press ?? ''}:${yield* timestamp}`, said)
-          }),
+        pressLocks.withLock(
+          url.toLowerCase(),
+          provide(
+            Effect.gen(function* () {
+              yield* note(projectId, pressSubject(url), 'press', `${said.state}:${said.press ?? ''}:${yield* timestamp}`, said)
+            }),
+          ),
         )
+      /**
+       * Notes it only while `still` holds of the last press noted, read and written as one under the pull request's own lock,
+       * which every note of a press takes: a press or Don't merge since, by the window at once, is never overwritten or dropped.
+       * Whether it was noted.
+       */
+      const pressNoteIf = (
+        projectId: string,
+        url: string,
+        still: (last: Readonly<Record<string, unknown>> | undefined) => boolean,
+        said: Parameters<typeof pressNote>[2],
+      ) =>
+        pressLocks.withLock(
+          url.toLowerCase(),
+          provide(
+            Effect.gen(function* () {
+              if (!still(yield* latest(pressSubject(url), 'press'))) return false
+              yield* note(projectId, pressSubject(url), 'press', `${said.state}:${said.press ?? ''}:${yield* timestamp}`, said)
+              return true
+            }),
+          ),
+        )
+      /** Whether the last press noted is this one, as `state` says. */
+      const isLast = (pressId: string, state: 'asked' | 'left') => (last: Readonly<Record<string, unknown>> | undefined) =>
+        last?.press === pressId && last.state === state
 
       /** The last press noted of a pull request: the one a press's errand is kept for, unless Don't merge or another came since. */
       const lastPress = (url: string) => provide(latest(pressSubject(url), 'press'))
@@ -1094,14 +1125,31 @@ export class MergeLine extends Context.Service<
               SELECT state, reason, message_id FROM errands WHERE id = ${entry.errandId}`
             if (row === undefined || row.state === 'open' || row.state === 'done' || row.reason === null || row.reason === CALLED_OFF)
               return
-            // Said to the person's latest press of it, which may have joined this errand rather than kept its own.
-            const last = yield* latest(pressSubject(entry.target), 'press')
-            yield* note(projectId, pressSubject(entry.target), 'press', `sent_back:${entry.errandId}`, {
-              press: last?.state === 'asked' && typeof last.press === 'string' ? last.press : row.messageId.slice(PRESSED.length),
-              state: 'sent_back',
-              reason: row.reason,
-            })
-            if (entry.taskId !== null) yield* touchTask(entry.taskId)
+            // Said to the person's latest press of it, where that press kept this errand or joined it: a press since, for an
+            // errand of its own, is never overwritten. Read and noted as one, under the pull request's notes lock.
+            const own = row.messageId.startsWith(PRESSED) ? row.messageId.slice(PRESSED.length) : null
+            const said = yield* pressLocks.withLock(
+              entry.target.toLowerCase(),
+              Effect.gen(function* () {
+                const last = yield* latest(pressSubject(entry.target), 'press')
+                const press =
+                  last === undefined
+                    ? own
+                    : last.state === 'asked' && typeof last.press === 'string' && (last.press === own || last.errand === entry.errandId)
+                      ? last.press
+                      : last.state === 'asked'
+                        ? null
+                        : own
+                if (press === null) return false
+                yield* note(projectId, pressSubject(entry.target), 'press', `sent_back:${entry.errandId}`, {
+                  press,
+                  state: 'sent_back',
+                  reason: row.reason,
+                })
+                return true
+              }),
+            )
+            if (said && entry.taskId !== null) yield* touchTask(entry.taskId)
           }),
         )
 
@@ -1134,14 +1182,18 @@ export class MergeLine extends Context.Service<
             if (change.state === 'closed') return yield* refused(`Not merged: ${name} was closed.`)
             if (change.draft) return yield* refused(`Not merged: ${name} is a draft.`)
             if (change.headSha !== input.head) return yield* refused(sentBack.pushed)
-            if (yield* stacked(input.projectId, input.taskId, change.target)) return yield* refused(STACKED)
+            if (yield* stacked(input.taskId, input.url)) return yield* refused(STACKED)
             // Waiting already, however it was asked for: the one errand goes on, and this press follows it to its end, which
             // its card reads under this press (`whenGreen`), whoever kept it.
             const joined = (yield* provide(entriesOf(input.projectId))).find(
               (entry) => entry.state === 'open' && [change.url, input.url].some((url) => entry.target.toLowerCase() === url.toLowerCase()),
             )
             if (joined !== undefined)
-              return yield* pressNote(input.projectId, input.url, { press: input.pressId, state: 'asked', errand: joined.errandId })
+              return yield* pressNoteIf(input.projectId, input.url, isLast(input.pressId, 'asked'), {
+                press: input.pressId,
+                state: 'asked',
+                errand: joined.errandId,
+              }).pipe(Effect.asVoid)
             const [thread] = yield* provide(
               Effect.flatMap(
                 SqlClient.SqlClient,
@@ -1203,11 +1255,11 @@ export class MergeLine extends Context.Service<
           const link = yield* linkOf(input.projectId, input.taskId, input.url)
           if (link.product === 'bitbucket_cloud')
             return yield* refused('Bitbucket Cloud can’t hold a merge to the head you saw, so merge it once its checks pass.')
-          const kept = JSON.parse(link.snapshot) as { state?: string; draft?: boolean; headSha?: string | null; target?: string }
+          const kept = JSON.parse(link.snapshot) as { state?: string; draft?: boolean; headSha?: string | null }
           if (kept.state !== 'open') return yield* refused('It isn’t open.')
           if (kept.draft === true) return yield* refused('It’s a draft: mark it ready first.')
           if (kept.headSha != null && kept.headSha !== input.head) return yield* refused('It moved on since you saw it. Look again.')
-          if (yield* stacked(input.projectId, input.taskId, kept.target)) return yield* refused(STACKED)
+          if (yield* stacked(input.taskId, link.url)) return yield* refused(STACKED)
           yield* pressNote(input.projectId, link.url, { press: input.pressId, state: 'asked' })
           yield* touchTask(input.taskId).pipe(provide)
           yield* Effect.forkIn(
@@ -1217,13 +1269,12 @@ export class MergeLine extends Context.Service<
                 locks.withLock(
                   input.projectId,
                   Effect.gen(function* () {
-                    if (!(yield* stillPressed(link.url, input.pressId))) return
-                    yield* pressNote(input.projectId, link.url, {
+                    const said = yield* pressNoteIf(input.projectId, link.url, isLast(input.pressId, 'asked'), {
                       press: input.pressId,
                       state: 'sent_back',
                       reason: asRefused(error).message,
                     })
-                    yield* touchTask(input.taskId).pipe(provide)
+                    if (said) yield* touchTask(input.taskId).pipe(provide)
                   }),
                 ),
               ),
@@ -1248,10 +1299,12 @@ export class MergeLine extends Context.Service<
           // Only while this Don't merge is still the person's last word: a press since it isn't overwritten, nor dropped.
           const stillSet = (reason: string) =>
             Effect.gen(function* () {
-              const last = yield* lastPress(link.url)
-              if (last?.press !== input.pressId || last.state !== 'left') return
-              yield* pressNote(input.projectId, link.url, { press: input.pressId, state: 'sent_back', reason })
-              yield* touchTask(input.taskId).pipe(provide)
+              const said = yield* pressNoteIf(input.projectId, link.url, isLast(input.pressId, 'left'), {
+                press: input.pressId,
+                state: 'sent_back',
+                reason,
+              })
+              if (said) yield* touchTask(input.taskId).pipe(provide)
             })
           for (const entry of yield* provide(entriesOf(input.projectId)))
             if (entry.target.toLowerCase() === link.url.toLowerCase()) yield* errands.callOff(entry.errandId, '', true)

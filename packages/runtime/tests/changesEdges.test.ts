@@ -18,6 +18,7 @@ import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { ShipRefused } from '../src/errors'
 import { Instance } from '../src/Instance'
+import { MergeLine } from '../src/MergeLine'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import { Runs } from '../src/Runs'
@@ -580,6 +581,36 @@ describe('a stack of changes', () => {
       )
       assert.strictEqual(github.changes[1]?.state, 'open')
       assert.include(yield* notices(task.threadId), 'PR #2 merges once PR #1 below it has: press Merge again then.')
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('refuses Merge when checks pass on the one above while the one below is open, and only in the same repository', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* stacked(working, github)
+      const press = (pressId: string) =>
+        Effect.flatMap(MergeLine, (line) =>
+          line.press({ projectId: task.projectId, taskId: task.taskId, url: task.url, head: github.changes[1]?.headSha ?? '', pressId }),
+        )
+      const belowOf = Effect.map(
+        Effect.flatMap(Queries, (queries) => queries.thread(task.threadId)),
+        (thread) => thread.task.changes.find((one) => one.url === task.url)?.change?.below,
+      )
+      assert.strictEqual(yield* belowOf, 'PR #1')
+      // Ready for review, as a pull request Merge when checks pass is offered on is.
+      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.draft', json('false')) WHERE url = ${task.url}`
+      const refused = yield* Effect.flip(press('cmd_1'))
+      assert.match(refused.message, /stacked on another open pull request/)
+      // The one below in another repository, its branch named the same: not what this one goes into.
+      const below = (yield* workspacesOf(task.taskId))[0]
+      const [binding] = yield* sql<{ projectId: string; createdAt: string }>`
+        SELECT project_id, created_at FROM repository_bindings WHERE id = (SELECT binding_id FROM workspaces WHERE id = ${below?.id ?? ''})`
+      const other = `repo_${'0'.repeat(31)}1`
+      yield* sql`INSERT INTO repository_bindings ${sql.insert({ id: other, projectId: binding?.projectId ?? '', slug: 'other', role: 'secondary', displayName: 'other', createdAt: binding?.createdAt ?? '' })}`
+      yield* sql`UPDATE workspaces SET binding_id = ${other} WHERE id = ${below?.id ?? ''}`
+      assert.isUndefined(yield* belowOf)
+      yield* press('cmd_2')
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
