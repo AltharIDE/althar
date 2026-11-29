@@ -51,16 +51,19 @@ const button = (stage: Stage, args: Story['args']) =>
     <MergeButton whenGreen standing="waiting" onLeave={args?.onLeave} />
   ) : null
 
+/** As wide as it is in Outputs, beside what a task made: its buttons under its checks. */
 const changeCard = (stage: Stage, args: Story['args']) => (
-  <ChangeSet
-    state={stage === 'merged' ? ChangeState.Merged : ChangeState.Ready}
-    host={GITHUB}
-    prs={pr}
-    target="main"
-    checks={[...checksOf(stage)]}
-    {...(stage === 'sent back' ? { error: BACK } : {})}
-    {...(stage === 'merged' ? {} : { actions: button(stage, args) })}
-  />
+  <div style={{ maxWidth: 360 }}>
+    <ChangeSet
+      state={stage === 'merged' ? ChangeState.Merged : ChangeState.Ready}
+      host={GITHUB}
+      prs={pr}
+      target="main"
+      checks={[...checksOf(stage)]}
+      {...(stage === 'sent back' ? { error: BACK } : {})}
+      {...(stage === 'merged' ? {} : { actions: button(stage, args) })}
+    />
+  </div>
 )
 
 const placesAt = (stage: Stage, args: Story['args']) => (
