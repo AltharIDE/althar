@@ -83,6 +83,7 @@ import { type AgentEntry, Agents, RuntimeConfig } from './Config'
 import { storageSizes } from './StorageSizes'
 import { modelNamer } from './coordinatorNews'
 import { teamChanges, teamLine } from './teamWords'
+import { askToFix } from './startCause'
 import { addItem } from './threads'
 import { type ConnectionInfo, Connections } from './Connections'
 import { coAuthorLine, coAuthorOn, setCoAuthor } from './credit'
@@ -2033,7 +2034,8 @@ export const handlers = apiLayer(
                   ? 'An aside runs on the home.'
                   : workerId === 'auto' && worker === undefined
                     ? automaticWorkerUnavailable
-                    : workerProblem(worker, steps)
+                    : // Picked by name, a worker at work on another task takes it anyway: it waits in Up next for the worker.
+                      workerProblem(worker, steps, 1, workerId !== 'auto')
                 if (message !== undefined) return yield* new ApiError({ reason: 'Invalid', message })
                 repositoryLimit =
                   workerId === 'auto'
@@ -2232,6 +2234,25 @@ export const handlers = apiLayer(
                 attentionId,
                 answer,
                 sender,
+              })
+            }),
+          ),
+        ),
+      FixWithCoordinator: ({ commandId, attentionId }) =>
+        once(
+          commandId,
+          api(
+            Effect.gen(function* () {
+              const said = yield* envelope('attention.fix_with_coordinator', { attentionId }, commandId)
+              const asked = yield* Effect.provideContext(askToFix(attentionId, said), folderStore)
+              yield* coordinator.say({
+                envelope: said,
+                threadId: asked.threadId,
+                body: asked.body,
+                disposition: 'after_current',
+                sender: { kind: 'internal' },
+                origin: 'news',
+                quiet: true,
               })
             }),
           ),

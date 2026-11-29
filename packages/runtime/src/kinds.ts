@@ -57,6 +57,16 @@ export const answeredIn = (task: string) =>
     AND NOT EXISTS (SELECT 1 FROM review_drafts ad WHERE ad.task_id = ${task}.id AND ad.state IN ('pending', 'posting', 'failed', 'uncertain')))`
 
 /**
+ * Whether the task `task` (a table alias) is a review of someone else's pull request, with no work of its own beside it, that
+ * never had a draft saved, as SQL: as where its draft couldn't be (DEV-315). Once its lead has finished, nothing of it will
+ * ever post, so it is the person's to settle with Done. One whose draft the person discarded is theirs as before.
+ */
+export const undraftedIn = (task: string) =>
+  `(EXISTS (SELECT 1 FROM external_links ul WHERE ul.task_id = ${task}.id AND ul.kind = 'review')
+    AND NOT EXISTS (SELECT 1 FROM workspaces uw WHERE uw.task_id = ${task}.id AND uw.access = 'write' AND uw.state <> 'cleaned')
+    AND NOT EXISTS (SELECT 1 FROM review_drafts ud WHERE ud.task_id = ${task}.id))`
+
+/**
  * Whether the task `task` (a table alias) is an aside, a chat on Scratch (`tasks.shelf`), as SQL: the one rule for it, so
  * none is listed or counted as a task.
  */

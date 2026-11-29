@@ -187,7 +187,8 @@
   flex: 1;
   align-items: center;
   gap: 8px;
-  height: 32px;
+  /* the height of the hosts' switch and Connect beside it */
+  height: 30px;
   padding: 0 10px;
   border-radius: 7px;
   background: var(--paper);
@@ -214,6 +215,18 @@
 }
 .find input::-webkit-search-cancel-button {
   display: none;
+}
+/* The last row: what couldn't be read, and what is done at its end. */
+.reposFoot {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.reposActions {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  margin-left: auto;
 }
 .repoList {
   display: grid;

@@ -2848,6 +2848,11 @@ export const Queued = Schema.Struct({
    * fewer agents work (`atOnce` < `configured`). It starts as that frees up, or at once where the person starts it anyway.
    */
   held: Schema.optional(PlacesWhy),
+  /**
+   * Waits for the home's worker its accepted plan placed it on, by name: the worker runs one task at a time, and runs
+   * another now. Nothing of this computer's holds it, so `busy` and `holders` are that worker's.
+   */
+  worker: Schema.optional(Schema.String),
 })
 export const WorkPlaces = Schema.Struct({
   ...Queued.fields,
@@ -2863,8 +2868,8 @@ export type Queued = typeof Queued.Type
  * load popover and the Agents at once slider: how many are at work, the
  * person's number (or the default), how many may work for now, fewer while
  * the home's computer is under load, and why, and how many tasks wait for
- * one. The number counts every agent the home starts, wherever it runs:
- * `onWorkers` says how many of those at work run on its workers.
+ * one. The number counts the agents at work on the home's own computer: those
+ * on its workers take none of its places, and `onWorkers` counts them apart.
  */
 export const Places = Schema.Struct({
   busy: Schema.Int,
@@ -2873,7 +2878,7 @@ export const Places = Schema.Struct({
   /** Null while as many may work as the number says. */
   why: Schema.NullOr(PlacesWhy),
   waiting: Schema.Int,
-  /** Of `busy`, those on the home's workers rather than its own computer; none where an older home doesn't say. */
+  /** Besides `busy`, the agents at work on the home's workers; none where an older home doesn't say (it counted them in `busy`). */
   onWorkers: Schema.optionalKey(Schema.Int),
 })
 export type Places = typeof Places.Type
@@ -2989,6 +2994,11 @@ export const ReviewBrief = Schema.Struct({
    */
   waiting: Schema.optional(Schema.Boolean),
   /**
+   * Whether it ever had a draft saved, whatever became of it. Without one, as where its lead's draft couldn't be saved
+   * (DEV-315), a review whose lead finished has nothing ever to post: Done settles it.
+   */
+  drafted: Schema.optional(Schema.Boolean),
+  /**
    * How far its code is trusted, once the person said Run it (a task is a conversation plus parts): `safe`, it runs offline
    * with its install scripts off; `full`, as the team's code. Absent while its lead only reads.
    */
@@ -3048,6 +3058,11 @@ export const HeldForConnection = Schema.Struct({
   /** When it is tried again; null while it waits for the connection. */
   next: Schema.NullOr(Schema.String),
   failure: Schema.NullOr(Schema.String),
+  /**
+   * Waiting on a local cause another task of the project stopped for (DEV-285), rather than on the connection: the
+   * cause, after "<agent> can't start: ". It goes on once the cause is gone.
+   */
+  local: Schema.optional(Schema.String),
 })
 export type HeldForConnection = typeof HeldForConnection.Type
 
@@ -3159,6 +3174,11 @@ export const TaskCard = Schema.Struct({
   kind: TaskKind,
   /** The task whose lead started it (ADR-097: leads start tasks), which its card names; absent for one the person or the coordinator started. */
   startedBy: Schema.optional(Schema.Struct({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String })),
+  /**
+   * The worker it runs on now, by id, as its plan places it once started (ADR-103); absent on the home, before it starts,
+   * or from an older home. A move to the home drops it, whatever the worker still holds.
+   */
+  workerId: Schema.optional(Schema.String),
   /** A plain task's pictures and files, while it has some; null or absent otherwise. */
   handed: Schema.optional(Schema.NullOr(Handed)),
   /** The pull request a review task reads, and how its review stands; null or absent for any other task. */
@@ -3496,8 +3516,11 @@ export const PushRequestItem = Schema.Struct({
 export const IssuePriority = Schema.Literals(['urgent', 'high', 'medium', 'low', 'none'])
 export type IssuePriority = typeof IssuePriority.Type
 
-/** Where an issue the coordinator drafted stands: waiting on you, being filed, filed, not filed and why, perhaps filed (its answer was lost), or discarded. */
-export const IssueDraftState = Schema.Literals(['pending', 'filing', 'filed', 'failed', 'uncertain', 'discarded'])
+/**
+ * Where an issue the coordinator drafted stands: waiting on you, filed by you and waiting for its tracker (nothing sent yet), being
+ * filed, filed, not filed and why, perhaps filed (its answer was lost), or discarded.
+ */
+export const IssueDraftState = Schema.Literals(['pending', 'waiting', 'filing', 'filed', 'failed', 'uncertain', 'discarded'])
 export type IssueDraftState = typeof IssueDraftState.Type
 
 /**
@@ -3564,6 +3587,8 @@ export const IssueDraftCard = Schema.Struct({
   direct: Schema.optional(Schema.Boolean),
   /** What its tracker left off once filed, in a line each: a label it hasn't, a field it refused. */
   leftOff: Schema.optional(Schema.Array(Schema.String)),
+  /** While it waits, when Althar asks its tracker again, as the tracker said; null or absent while it waits its turn. */
+  waitingUntil: Schema.optional(Schema.NullOr(Schema.String)),
 })
 export type IssueDraftCard = typeof IssueDraftCard.Type
 
@@ -4227,6 +4252,9 @@ export const StuckStep = Schema.Struct({
     'not_installed',
     // The lead stopped to wait for the person's answer: its detail is the question, and the answer starts it again.
     'waiting_on_person',
+    // Its agent can't start for a reason on this computer, such as a file where it reads a folder (DEV-285): the detail
+    // says it, the coordinator can be asked to fix it, and it is tried again once the cause is gone.
+    'local_cause',
     // The code host refused the push that opens the pull request: its detail says whose sign-in, for which repository, and what
     // puts it right; the host's connection is changed in Settings, then it is tried again.
     'push_refused',
@@ -4250,6 +4278,8 @@ export const StuckStep = Schema.Struct({
   /** The model it last ran on, where it had one: the one that failed, so handing on can leave it out; for a sign-in refused, the provider within the agent that refused it (OpenCode Go). */
   model: Schema.optional(Schema.String),
   provider: Schema.optional(Schema.String),
+  /** For a local cause: the path in the way, where there is one, and when the coordinator was asked to fix it. */
+  cause: Schema.optional(Schema.Struct({ path: Schema.optional(Schema.String), askedAt: Schema.optional(Schema.String) })),
 })
 export type StuckStep = typeof StuckStep.Type
 
@@ -6551,6 +6581,11 @@ const WorkApi = RpcGroup.make(
     },
     Schema.Void,
   ),
+  /**
+   * Asks the project's coordinator to fix what stops a step's agent on this computer (DEV-285): it hears the cause in
+   * its news, puts it right or plans a fix, and tries the step again once it is gone. The call stays open meanwhile.
+   */
+  command('FixWithCoordinator', { attentionId: Schema.String }, Schema.Void),
   /**
    * Hands a step held for a usage limit to another agent, on the account and
    * model the person picked, rather than waiting for the reset: as answering

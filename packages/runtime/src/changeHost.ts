@@ -81,6 +81,7 @@ import {
 import { redacted } from './gitSaid'
 import type { Instance, InstanceInfo } from './Instance'
 import { applyMerges, planMerge } from './localMerge'
+import { findBasesAgain } from './baseAgain'
 import type { AskedAction, FreshAction } from './Errands'
 import { outward } from './outward'
 import { Policies, ruleSetOf } from './Policies'
@@ -1216,6 +1217,9 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const cant = (why: CantMerge['why'], detail = '', said: { into?: string; files?: ReadonlyArray<string> } = {}) =>
         new CantMerge({ taskId, why, detail, ...said })
       if (task.state !== 'open') return yield* cant('settled')
+      // A base a history rewrite pruned is found again while the branch it goes into is still as it was: once the merge moves
+      // it, its tip has the task's head, which would be taken for its base, and what merged for nothing of its own to push.
+      yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
       const all = yield* repositoriesHere(taskId)
       // A plain task with no branch yet has nothing the person could have seen to merge.
       if (all.length === 0) return yield* cant('changed')
@@ -1492,6 +1496,8 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const [task] = yield* sql<{ projectId: ProjectId; threadId: string }>`
             SELECT k.project_id, t.id AS thread_id FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task' WHERE k.id = ${taskId}`
       if (task === undefined) return yield* new NotFound({ kind: 'task', id: taskId })
+      // Its own work is what is past its base: one a history rewrite pruned is found again first, or an empty branch reads as work.
+      yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
       const repositories = yield* sql<{ base: string; root: string; worktree: string; baseCommit: string | null; remotes: string }>`
             SELECT coalesce(w.toward, b.default_base_ref, w.base_ref) AS base, l.path AS root, w.path AS worktree, w.base_commit,
               b.remote_fingerprints AS remotes

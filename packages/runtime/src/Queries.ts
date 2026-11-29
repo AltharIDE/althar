@@ -40,7 +40,7 @@ import {
   Unfurl,
   type TaskPhase,
   type ProjectList,
-  type StuckStep,
+  StuckStep,
   type TaskCard,
   type BlockerStanding,
   type TaskList,
@@ -69,7 +69,9 @@ import {
   plainTitle,
   shipsToOpen,
   toolPhrase,
+  type Queued,
   type WorkPlaces,
+  workerName,
 } from '@althar/contracts'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
@@ -130,6 +132,7 @@ import { spendingOf } from './Spending'
 import { timingsFrom } from './turnTimes'
 import { actionsOf, standingOf } from './Tasks'
 import { toolCallMoves } from './toolMoves'
+import { causeOf } from './startCause'
 import { stopSaid, suspendedOf } from './stopSaid'
 
 /*
@@ -436,6 +439,8 @@ const decodeAlways = Schema.decodeUnknownOption(AttentionRequest.fields.always)
 const allowedByOf = (rule: string | null | undefined) =>
   rule === null || rule === undefined ? undefined : Option.getOrUndefined(decodeAllowedBy(rule))?.[0]
 
+const isStuckWhy = Schema.is(StuckStep.fields.why)
+
 /** A step that needs the person, as its call's payload holds it. */
 export const stuckOf = (payload: unknown): StuckStep => {
   const step = text(payload, 'step')
@@ -451,25 +456,7 @@ export const stuckOf = (payload: unknown): StuckStep => {
   const provider = field(payload, 'provider')
   return {
     step: step === 'review' || step === 'settle' || step === 'publish' ? step : 'implement',
-    why:
-      why === 'no_report' ||
-      why === 'session_ended' ||
-      why === 'restarted' ||
-      why === 'round_limit' ||
-      why === 'not_connected' ||
-      why === 'usage_limit' ||
-      why === 'stalled' ||
-      why === 'looping' ||
-      why === 'over_budget' ||
-      why === 'refused' ||
-      why === 'transient' ||
-      why === 'signed_out' ||
-      why === 'sign_in_ended' ||
-      why === 'not_installed' ||
-      why === 'waiting_on_person' ||
-      why === 'push_refused'
-        ? why
-        : 'failed_to_start',
+    why: isStuckWhy(why) ? why : 'failed_to_start',
     detail: typeof detail === 'string' ? detail : null,
     agentId: typeof agentId === 'string' ? agentId : null,
     round: typeof round === 'number' ? round : 0,
@@ -486,6 +473,7 @@ export const stuckOf = (payload: unknown): StuckStep => {
     ...(typeof service === 'string' ? { service } : {}),
     ...(typeof model === 'string' ? { model } : {}),
     ...(typeof provider === 'string' ? { provider } : {}),
+    ...(why === 'local_cause' ? { cause: causeOf(field(payload, 'cause')) } : {}),
   }
 }
 
@@ -1037,13 +1025,16 @@ interface Shown {
   readonly json: string
 }
 
+/** The places as cards read them, with the home's worker each holder runs on, by its place in `holders`; none for here. */
+type PlacesRead = WorkPlaces & { readonly away: ReadonlyArray<string | undefined> }
+
 /**
  * Where the read under way stands in the change feed, as it first asked: the cards it gives out are as of then, at least.
  * And what its kept cards' looks said (standsOn.ts), each looked at once however many cards stood on it.
  */
 const ReadAt = Context.Reference<{
   at?: number
-  places?: Deferred.Deferred<WorkPlaces, SqlError.SqlError>
+  places?: Deferred.Deferred<PlacesRead, SqlError.SqlError>
   readonly looked: Map<string, Promise<string>>
 } | null>('@althar/runtime/Queries/ReadAt', {
   defaultValue: () => null,
@@ -1670,10 +1661,14 @@ export class Queries extends Context.Service<
                 if (!inPlace && worktree.state === 'cleaned')
                   return { worktree, changed: wants.changed ? yield* removedChanges(worktree) : nothingChanged, here: [], merged: [] }
                 const branch = `refs/heads/${worktree.defaultBranch}`
-                const [[head = null, base = null, tip = null], index] = inPlace
-                  ? yield* Effect.all([commitsOf(worktree.path, ['HEAD', worktree.baseRef ?? '', branch]), indexStamp(worktree.path)], {
-                      concurrency: 'unbounded',
-                    })
+                const [[head = null, base = null, tip = null, started = null], index] = inPlace
+                  ? yield* Effect.all(
+                      [
+                        commitsOf(worktree.path, ['HEAD', worktree.baseRef ?? '', branch, worktree.baseCommit ?? '']),
+                        indexStamp(worktree.path),
+                      ],
+                      { concurrency: 'unbounded' },
+                    )
                   : [[], '']
                 const merges = wants.here && worktree.opened === 0
                 const [changed, merged] = yield* Effect.all(
@@ -1687,8 +1682,11 @@ export class Queries extends Context.Service<
                   ],
                   { concurrency: 'unbounded' },
                 )
-                // Merged here, once it holds work of its own: whether its default branch is on its remote yet.
-                const mergedHere = merges && merged && head !== worktree.baseCommit && worktree.root !== null
+                // Merged here, once it holds work of its own: whether its default branch is on its remote yet. Past a base still
+                // here: one a history rewrite pruned says nothing of what is its own, and an empty branch moved onto the new
+                // history would read as merged (DEV-312) until Ship or publishing finds its base again.
+                const mergedHere =
+                  merges && merged && (worktree.baseCommit === null || (started !== null && head !== started)) && worktree.root !== null
                 const remote = mergedHere && worktree.root !== null ? yield* aheadOf(worktree.root, worktree.defaultBranch) : null
                 return {
                   worktree,
@@ -2267,6 +2265,7 @@ export class Queries extends Context.Service<
         const titles = new Map(tasks.map((task) => [task.id, task.title]))
         return {
           ...now,
+          away: now.holders.map((holder) => holder.workerId),
           holders: yield* Effect.forEach(now.holders, (holder) =>
             Effect.gen(function* () {
               const live = holder.threadId !== null ? yield* sessions.running(holder.threadId) : Option.none()
@@ -2291,17 +2290,36 @@ export class Queries extends Context.Service<
         const read = yield* ReadAt
         if (read === null) return yield* readWorkPlaces
         if (read.places !== undefined) return yield* Deferred.await(read.places)
-        const places = Deferred.makeUnsafe<WorkPlaces, SqlError.SqlError>()
+        const places = Deferred.makeUnsafe<PlacesRead, SqlError.SqlError>()
         read.places = places
         return yield* readWorkPlaces.pipe(Effect.onExit((exit) => Deferred.done(places, exit)))
       })
 
-      /** A task never waits behind itself: its own places aren't among those it waits for. Held back for now, it says why. */
+      /** A worker as the window names it: as the person added it, else by its system and the end of its id. */
+      const workerNamed = (workerId: string) => {
+        const worker = config.workers?.enrolled?.()?.find((one) => one.workerId === workerId)
+        return workerName({
+          workerId,
+          ...(worker?.name === undefined ? {} : { name: worker.name }),
+          ...(worker?.capacity === undefined ? {} : { capacity: worker.capacity }),
+        })
+      }
+
+      /**
+       * A task never waits behind itself: its own places aren't among those it waits for. Held back for now, it says why.
+       * Waiting for the home's worker its plan placed it on, what holds it is that worker's task, by the worker's name; else
+       * the agents at work here, those on workers left out.
+       */
       const queuedNow = (taskId: string) =>
         Effect.gen(function* () {
-          const [now, held] = [yield* workPlaces, (yield* (yield* Busy).held).get(taskId)]
-          const holders = now.holders.filter((holder) => holder.taskId !== taskId)
-          return { ...now, busy: holders.length, holders, ...(held === undefined ? {} : { held }) }
+          const busy = yield* Busy
+          const { away, ...now } = yield* workPlaces
+          const held = (yield* busy.held).get(taskId)
+          const worker = (yield* busy.waitsForWorker).get(taskId)
+          const holders = now.holders.filter((holder, i) => holder.taskId !== taskId && away[i] === worker)
+          if (worker !== undefined)
+            return { ...now, busy: holders.length, atOnce: 1, holders, worker: workerNamed(worker) } satisfies Queued
+          return { ...now, busy: holders.length, holders, ...(held === undefined ? {} : { held }) } satisfies Queued
         })
 
       /** A project's line, read once in a read: the cards that read it at once share it. */
@@ -2838,6 +2856,9 @@ export class Queries extends Context.Service<
             // A review has no run: drafted, it is the person's to post, as a change is to accept. Posted, and written to again, it
             // is open once more: its lead answered, it is finished as a quick task is, the person's to settle (ADR-051).
             if (task.state === 'open' && (draftWaits !== undefined || reviewing?.posted != null)) return 'ready'
+            // Its lead finished with nothing drafted to post, as where its draft couldn't be saved (DEV-315): nothing will post, so it
+            // is the person's, to settle with Done or to tell its lead more, not stopped.
+            if (task.state === 'open' && reviewing !== null && reviewing.drafted === false && task.turns > 0) return 'ready'
             // A review after one of its merges found something: the person's, Fix it or Leave it, whatever else of it stands.
             if (afterMerge?.state === 'found') return 'ready'
             // Held for Ship, it waits on the person's word, whatever its pushed head's checks say: Ship replaces that head. Not while
@@ -2960,6 +2981,10 @@ export class Queries extends Context.Service<
             ...(task.parentId === null || task.parentSlug === null || task.parentTitle === null || task.parentThread === null
               ? {}
               : { startedBy: { taskId: task.parentId, slug: task.parentSlug, title: task.parentTitle, threadId: task.parentThread } }),
+            // The worker it runs on now, as its plan places it once started: the board names it on the card.
+            ...((one) => (task.planState === 'accepted' && typeof one === 'string' && one !== '' ? { workerId: one } : {}))(
+              field(parameters, 'workerId'),
+            ),
             // What a plain task handed back, small on its card while it waits for the person.
             handed: kind === 'plain' ? yield* handedFor(task.threadId, latest?.content ?? null, task.runAt) : null,
             reviewing,
@@ -3204,13 +3229,14 @@ export class Queries extends Context.Service<
         const agentId = text(output, 'heldFor')
         if (agentId === '') return null
         const offline = field(output, 'offline') === true
-        const failure = field(output, 'failure')
+        const [failure, local] = [field(output, 'failure'), field(field(output, 'local'), 'words')]
         return {
           agentId,
           service: text(output, 'service') || agentId,
           offline,
           next: offline ? null : text(output, 'until') || null,
           failure: typeof failure === 'string' ? failure : null,
+          ...(typeof local === 'string' ? { local } : {}),
         }
       }
 
