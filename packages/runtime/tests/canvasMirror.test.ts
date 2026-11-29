@@ -17,10 +17,19 @@ it('keeps a home-only canvas during a partial checkpoint and removes it after a 
   const added = canvas('outline/style.css')
   const stale = canvas('draft/index.html')
   const outside = join(root, '.althar', 'notes.md')
-  await mirrorCanvases(root, new Map([[kept, bytes('outline')], [stale, bytes('draft')]]))
+  await mirrorCanvases(
+    root,
+    new Map([
+      [kept, bytes('outline')],
+      [stale, bytes('draft')],
+    ]),
+  )
   await writeFile(outside, 'notes')
 
-  const checkpoint = new Map([[kept, bytes('outline')], [added, bytes('body {}')]])
+  const checkpoint = new Map([
+    [kept, bytes('outline')],
+    [added, bytes('body {}')],
+  ])
   await mirrorCanvases(root, checkpoint, false)
   expect(await readFile(join(root, stale), 'utf8')).toBe('draft')
   expect(await readFile(join(root, added), 'utf8')).toBe('body {}')
@@ -39,7 +48,13 @@ it('uploads regular canvas files and leaves unreadable file entries out of the u
   expect(await readHomeCanvases(root)).toEqual([])
   const large = canvas('large.png')
   const regular = canvas('small.txt')
-  await mirrorCanvases(root, new Map([[large, bytes('')], [regular, bytes('canvas')]]))
+  await mirrorCanvases(
+    root,
+    new Map([
+      [large, bytes('')],
+      [regular, bytes('canvas')],
+    ]),
+  )
   await truncate(join(root, large), MAX_WORKER_FILE_BYTES + 1)
   await symlink(join(root, regular), join(root, canvas('shortcut.txt')), 'file')
 

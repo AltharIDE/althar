@@ -84,14 +84,19 @@ it('sends each repository’s setup to its own folder and records results by wor
       if (workspaceId === 'ws_docs') return undefined
       return {
         ...(workspaceId === 'ws_web' ? { spec: { directory: 'client', commands: ['bun install'] } } : {}),
-        record: (result) => Effect.sync(() => { recorded[workspaceId] = result }),
+        record: (result) =>
+          Effect.sync(() => {
+            recorded[workspaceId] = result
+          }),
       }
     })
 
   const opened = await Effect.runPromise(opening([api, web, docs], rows, workerPlan))
   expect(requested).toEqual(['ws_api', 'ws_web', 'ws_docs'])
   expect(opened.root).toBe(root)
-  expect(opened.repositories).toEqual(rows.map(({ id, path }, index) => ({ workspaceId: id, worktree: path, directory: [api, web, docs][index]?.name })))
+  expect(opened.repositories).toEqual(
+    rows.map(({ id, path }, index) => ({ workspaceId: id, worktree: path, directory: [api, web, docs][index]?.name })),
+  )
   expect(opened.setup).toEqual({ repositories: [{ workspaceId: 'ws_web', directory: 'client', commands: ['bun install'] }] })
 
   const failed = { code: 1, timedOut: false, output: 'install failed' }
