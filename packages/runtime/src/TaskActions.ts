@@ -38,6 +38,7 @@ import { teamLeadOf } from './teamLead'
 import { actionsOf, standingOf, Tasks } from './Tasks'
 import { addItem, updateItem } from './threads'
 import { touchTask } from './cards'
+import { findBasesAgain } from './baseAgain'
 import { POOL, ToolRefused, ToolServer, type Tool, type ToolAccess } from './ToolServer'
 import { cancelWaitingTurn, upNextMove } from './upNextMoves'
 import { blockersOf, stopWaiting, waitFor } from './waits'
@@ -1903,6 +1904,18 @@ export class TaskActions extends Context.Service<
           return `${task.slug}'s lead has what the review after the merge found, as the person's word: once its turn is over, its fix ships as a new pull request after the merged one. ${threadsSaying(access, task)}.`
         })
 
+      /** Finds a task's base again where its branch meets the branch it works toward, on the person's word, its branch as it is. */
+      const findBaseAgain = (access: ToolAccess, input: unknown) =>
+        Effect.gen(function* () {
+          const asked = yield* read(Named, input)
+          const task = yield* named(access, asked.task)
+          const moved = yield* findBasesAgain({ deviceId: instance.deviceId, taskId: task.id }, actorOf(access), { always: true })
+          yield* touchTask(task.id)
+          if (moved.length === 0)
+            return `Nothing changed: ${task.slug} starts where its branch meets the branch it works toward already, or git can't say where they meet.`
+          return `${task.slug} starts from ${moved.map((one) => `${one.base.slice(0, 7)} in ${one.name} (where it meets ${one.toward}, in place of ${one.was.slice(0, 7)})`).join(' and ')} now; its branch is as it was, and its thread says so.`
+        })
+
       const publishTask = (access: ToolAccess, input: unknown) =>
         Effect.gen(function* () {
           const asked = yield* read(Named, input)
@@ -2346,6 +2359,12 @@ export class TaskActions extends Context.Service<
             required: ['toward'],
           },
           workToward,
+        ),
+        tool(
+          'find_base_again',
+          'Finds a task’s base again, on the person’s word: where its branch meets the branch it works toward now becomes the commit it started from, which what it publishes, reviews and counts is read from, as after a history rewrite gave its commits new ids. Its branch stays as it is: nothing is rebased, pushed or lost. Ship and opening its pull request do it by themselves where the old commit is gone from the repository; this is for one still kept by a reflog or another ref. It acts at once, with a line in the task’s thread.',
+          { type: 'object', properties: { task: optionalTask, why } },
+          findBaseAgain,
         ),
         tool(
           'answer_review_after_merge',

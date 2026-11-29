@@ -4,6 +4,7 @@ import { type ActorId, type ChangeTarget, Ids, type ProjectId, newId } from '@al
 import type { CommandIdReused, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, Clock, type Crypto, Effect, Option, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { findBasesAgain } from './baseAgain'
 import { withFolder } from './bringBack'
 import { offScratch, touchCard } from './cards'
 import { withContributorGit } from './changeHost'
@@ -321,6 +322,8 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       yield* recoverShipBranches(input)
+      // A base a history rewrite pruned is found again before anything counts from it: Open pull request and Try again too.
+      yield* findBasesAgain({ deviceId: instance.deviceId, taskId: input.taskId }, instance.systemId)
       // Its repositories' remotes as their clones have them now: one added since the repository was, too.
       yield* refreshRemotes(instance.deviceId, { taskId: input.taskId })
       const tasks = yield* sql<PublishRow>`

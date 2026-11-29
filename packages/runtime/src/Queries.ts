@@ -1670,10 +1670,14 @@ export class Queries extends Context.Service<
                 if (!inPlace && worktree.state === 'cleaned')
                   return { worktree, changed: wants.changed ? yield* removedChanges(worktree) : nothingChanged, here: [], merged: [] }
                 const branch = `refs/heads/${worktree.defaultBranch}`
-                const [[head = null, base = null, tip = null], index] = inPlace
-                  ? yield* Effect.all([commitsOf(worktree.path, ['HEAD', worktree.baseRef ?? '', branch]), indexStamp(worktree.path)], {
-                      concurrency: 'unbounded',
-                    })
+                const [[head = null, base = null, tip = null, started = null], index] = inPlace
+                  ? yield* Effect.all(
+                      [
+                        commitsOf(worktree.path, ['HEAD', worktree.baseRef ?? '', branch, worktree.baseCommit ?? '']),
+                        indexStamp(worktree.path),
+                      ],
+                      { concurrency: 'unbounded' },
+                    )
                   : [[], '']
                 const merges = wants.here && worktree.opened === 0
                 const [changed, merged] = yield* Effect.all(
@@ -1687,8 +1691,11 @@ export class Queries extends Context.Service<
                   ],
                   { concurrency: 'unbounded' },
                 )
-                // Merged here, once it holds work of its own: whether its default branch is on its remote yet.
-                const mergedHere = merges && merged && head !== worktree.baseCommit && worktree.root !== null
+                // Merged here, once it holds work of its own: whether its default branch is on its remote yet. Past a base still
+                // here: one a history rewrite pruned says nothing of what is its own, and an empty branch moved onto the new
+                // history would read as merged (DEV-312) until Ship or publishing finds its base again.
+                const mergedHere =
+                  merges && merged && (worktree.baseCommit === null || (started !== null && head !== started)) && worktree.root !== null
                 const remote = mergedHere && worktree.root !== null ? yield* aheadOf(worktree.root, worktree.defaultBranch) : null
                 return {
                   worktree,

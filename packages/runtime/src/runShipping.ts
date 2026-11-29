@@ -60,6 +60,7 @@ import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute }
 import { addItem } from './threads'
 import { ToolRefused } from './ToolServer'
 import { summarize, words } from './words'
+import { findBasesAgain } from './baseAgain'
 
 interface RunShippingDependencies {
   readonly admit: (
@@ -796,6 +797,8 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         if (((last.state === 'running' || last.state === 'suspended') && !replacing) || busyNow || (yield* atWork(taskId)))
           return yield* new ShipRefused({ taskId, why: 'working' })
         if (yield* unbranched(taskId)) return yield* new ShipRefused({ taskId, why: 'nothing' })
+        // A base a history rewrite pruned is found again first: what waits, its review and its push are all read from it.
+        yield* findBasesAgain({ deviceId: instance.deviceId, taskId }, instance.systemId)
         const held = yield* changes.holds(taskId)
         const unpushed = (yield* changes.aheadOfOpen(taskId)).length > 0
         const after = yield* changes.unshipped(taskId)
