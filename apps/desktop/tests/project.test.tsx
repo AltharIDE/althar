@@ -645,6 +645,34 @@ describe('the Talk room', () => {
     expect(client.startPlan).toHaveBeenCalledTimes(2)
   })
 
+  it('offers a held plan the worker at once, as last read, while the home’s read of its workers is still on its way', async () => {
+    const workerId = 'wrk_' + 'c'.repeat(32)
+    const free = { workerId, name: 'hermes-box', providers: ['claude-code'], busy: false, readiness: CHECKED }
+    const plan = card().plan
+    if (plan == null) throw new Error('The task card fixture needs a plan.')
+    const held = card({
+      phase: 'held',
+      plan: { ...plan, startsAt: null, workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false } },
+    })
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(held)] }))
+    // Read once, as an earlier launch did.
+    const before = fakeClient({ getCoordinator, listProjectWorkers: vi.fn(async () => [free]) })
+    const first = withServices(<Project room={Room.Talk} />, before.client)
+    await screen.findByRole('button', { name: 'Runs on: This Mac' })
+    first.unmount()
+    // Launched again, the home slow to answer: the picker is there with the card, the worker in it.
+    let answer: (workers: ReadonlyArray<typeof free>) => void = () => undefined
+    const listProjectWorkers = vi.fn(() => new Promise<ReadonlyArray<typeof free>>((resolve) => (answer = resolve)))
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers }).client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    expect(listProjectWorkers).toHaveBeenCalled()
+    const row = await screen.findByRole('menuitemradio', { name: /hermes-box/ })
+    expect(row.getAttribute('aria-disabled')).not.toBe('true')
+    // The home's own read replaces it as it lands: here, the worker now at work.
+    await act(async () => answer([{ ...free, busy: true }]))
+    await waitFor(() => expect(screen.getByRole('menuitemradio', { name: /hermes-box/ }).textContent).toContain('At work'))
+  })
+
   it('names no default effort for a lead on a worker, which says its models and never their efforts', async () => {
     const workerId = 'wrk_' + 'b'.repeat(32)
     const plan = card().plan
