@@ -1212,7 +1212,8 @@ const playRole = async (
           done.add(marker)
           answers.push(await call(name, args === undefined ? {} : (JSON.parse(args) as Record<string, unknown>)))
         }
-        if (answers.length > 0 && !text.includes('[lead:finish]')) return answers.join('\n')
+        // With `[lead:wait]` too, it works on after its calls, as a lead does with a helper beside it.
+        if (answers.length > 0 && !text.includes('[lead:finish]') && !text.includes('[lead:wait]')) return answers.join('\n')
       }
       // Told in these words to move its task on (`[lead:task-done]`, `[lead:task-keep]`, `[lead:task-discard]`), it does, and says what it was told.
       const moved = /\[lead:task-(done|keep|discard)\]/.exec(text)?.[1]
