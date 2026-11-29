@@ -2696,6 +2696,11 @@ export const ProjectWorker = Schema.Struct({
    * absence; `busy` is then only while it updates. An older release runs one task at a time.
    */
   sideBySide: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Enrolled and allowed on the project, not connected now: listed so the window can say so; nothing is placed on it until
+   * it is back. None from an older home, which lists only those connected.
+   */
+  offline: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ProjectWorker = typeof ProjectWorker.Type
 export type WorkerCapacity = typeof WorkerCapacity.Type
@@ -2753,6 +2758,16 @@ export const HomeWorker = Schema.Struct({
   projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** The home's task it runs now, or went offline during, where it holds one. */
   task: Schema.NullOr(Schema.Struct({ taskId: Schema.String, threadId: Schema.String, title: Schema.String, project: Schema.String })),
+  /**
+   * When it was last connected, ISO 8601: since `connectedAt`, until `leftAt` where it has left since. Null for one that
+   * has never connected to this home; none where the home can't say (one enrolled before it kept this, or an older home).
+   */
+  seen: Schema.optionalKey(Schema.NullOr(Schema.Struct({ connectedAt: Schema.String, leftAt: Schema.optionalKey(Schema.String) }))),
+  /**
+   * The ids of the one-time codes it joined with (`CreateWorkerCode`'s `id`), while each is kept: the same worker may join
+   * with a second while its first is kept.
+   */
+  joinedWith: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type HomeWorker = typeof HomeWorker.Type
 
@@ -2765,6 +2780,8 @@ export const HomeWorkers = Schema.Struct({
   enabled: Schema.Boolean,
   workers: Schema.Array(HomeWorker),
   adds: Schema.optionalKey(Schema.Boolean),
+  /** Where a worker may reach the home now, `host:port`, best first, as it gives a worker it adds; none where it can't say. */
+  addresses: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 
 /** A worker the home signed, as the window hands it to the worker it sets up: all it needs to reach the home and prove who it is. */
@@ -7016,7 +7033,8 @@ const WorkApi = RpcGroup.make(
   call(
     'CreateWorkerCode',
     { name: Schema.String.check(Schema.isMaxLength(80)) },
-    Schema.Struct({ code: Schema.String, expiresAt: Schema.Number }),
+    // Its id: the worker that joins with it says it (`HomeWorker.joinedWith`). None from an older home.
+    Schema.Struct({ code: Schema.String, expiresAt: Schema.Number, id: Schema.optionalKey(Schema.String) }),
   ),
   /** The projects a worker may work on, as the person picks them: one taken off stops its run there. */
   command('SetWorkerProjects', { workerId: WorkerId, projectIds: Schema.Array(Schema.String).check(Schema.isMaxLength(256)) }, Schema.Void),

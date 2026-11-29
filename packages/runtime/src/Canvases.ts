@@ -166,8 +166,8 @@ interface VersionRow {
   readonly bytes: number
   readonly taskId: string | null
   readonly taskTitle: string | null
-  /** 1 where it was published from an artifact's own chat. */
-  readonly artifactChat: number
+  /** 1 where it was published from this artifact's own chat, open or closed; not another artifact's. */
+  readonly ownChat: number
   readonly threadId: string
   readonly createdAt: string
 }
@@ -186,7 +186,7 @@ const factsOf = (row: VersionRow): CanvasVersionFacts => ({
   by:
     row.taskId === null
       ? { role: 'coordinator', taskId: null, taskTitle: null, threadId: row.threadId }
-      : { role: row.artifactChat === 1 ? 'chat' : 'lead', taskId: row.taskId, taskTitle: row.taskTitle, threadId: row.threadId },
+      : { role: row.ownChat === 1 ? 'chat' : 'lead', taskId: row.taskId, taskTitle: row.taskTitle, threadId: row.threadId },
   at: row.createdAt,
 })
 
@@ -208,7 +208,7 @@ export const CANVAS_TOOLS = [
 ] as const
 
 /** Selects a project's canvases with their latest versions. */
-const VERSION_COLUMNS = `v.canvas_id, v.number, v.base, v.manifest, v.entry, v.entry_sha256, v.kind, v.title, v.note, v.files, v.bytes, v.task_id, t.title AS task_title, coalesce(t.artifact_chat, 0) AS artifact_chat, v.thread_id, v.created_at`
+const VERSION_COLUMNS = `v.canvas_id, v.number, v.base, v.manifest, v.entry, v.entry_sha256, v.kind, v.title, v.note, v.files, v.bytes, v.task_id, t.title AS task_title, coalesce(t.artifact_chat = 1 AND t.artifact_canvas_id = v.canvas_id, 0) AS own_chat, v.thread_id, v.created_at`
 
 export class Canvases extends Context.Service<
   Canvases,

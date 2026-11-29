@@ -43,7 +43,7 @@ import { claimOnce } from './claimOnce'
 import { PICTURE_SCHEME } from './pictureAddress'
 import { CANVAS_SCHEME, emitterPort, THREAD_LINK_FEATURE, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
 import { watchRuntimeAttention } from './runtimeAttention'
-import { downloadCanvas } from './canvases/download'
+import { downloadBoard, downloadCanvas } from './canvases/download'
 import { handleCanvases } from './canvases/ipc'
 import { canvasTokens } from './canvases/tokens'
 import { computerChannel, handleComputerWindow } from './computer/ipc'
@@ -1566,6 +1566,11 @@ void ready.then(() => {
       const out = outsideOf(address)
       if (out !== null) void shell.openExternal(out)
     },
+    // Drawn with the views' own sessions, once they're made.
+    download: (window, request) =>
+      canvases === undefined
+        ? Promise.resolve({ kind: 'failed', why: 'Couldn’t download this board.' })
+        : downloadBoard(artifacts, canvases)(window, request),
   })
   handleCanvases(canvases, mineLocal, downloadCanvas(artifacts, canvases))
   bridge = bridgeOf({

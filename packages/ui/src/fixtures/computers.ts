@@ -2,6 +2,7 @@ import type { LoadWorker } from '../chrome/LoadMeter/load'
 import { Brand } from '../foundations/brands/brands'
 import type { CloudUse } from '../setup/Computers/Cloud'
 import type { ComputerWorker } from '../setup/Computers/Computers'
+import type { WorkerReachView } from '../setup/Computers/WorkerReachStrip'
 
 /*
  * The home's workers on a Tuesday afternoon: a build box at work on one of
@@ -59,6 +60,42 @@ export const WORKER_OFFLINE: ComputerWorker = {
   diskFree: null,
   agents: [],
   projects: ['Halyard'],
+}
+
+/** What a worker on another network, without Tailscale, found of its way back to This Mac, over SSH. */
+export const REACH_OTHER_NETWORK: WorkerReachView = {
+  title: 'hermes-box has never reached This Mac',
+  line: 'It’s on another network, 10.0.4.x, without Tailscale.',
+  ways: [
+    {
+      title: 'Install Tailscale on hermes-box',
+      body: 'Signed in to the same tailnet as This Mac, which is on it already, at 100.88.12.7.',
+      command: 'curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up',
+    },
+    { title: 'Or put it on This Mac’s network', body: '192.168.1.x, where This Mac is at 192.168.1.24.' },
+  ],
+  tried: [
+    { address: '192.168.1.24:6770', via: 'Local network', said: 'No answer', answered: false },
+    { address: '100.88.12.7:6770', via: 'Tailscale', said: 'hermes-box isn’t on Tailscale', answered: false },
+    { address: 'studio-mbp.local:6770', via: 'Its name', said: 'Name not found', answered: false },
+  ],
+  note: 'Checked at 11:32',
+}
+
+/** Added over SSH, and has never connected: it can't reach its home, which its view says why of. */
+export const WORKER_NEVER: ComputerWorker = {
+  id: 'wrk_aa123578b8724b209ffa0f8562e0afc4',
+  name: 'hermes-box',
+  kind: null,
+  state: 'offline',
+  task: null,
+  memoryFree: null,
+  diskFree: null,
+  agents: [],
+  projects: [],
+  managed: true,
+  reachable: true,
+  away: { never: true, line: 'Can’t reach This Mac', reach: REACH_OTHER_NETWORK },
 }
 
 export const WORKERS = [WORKER_AT_WORK, WORKER_FREE, WORKER_FULL, WORKER_OFFLINE]

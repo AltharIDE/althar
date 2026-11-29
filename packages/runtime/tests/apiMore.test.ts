@@ -134,9 +134,9 @@ const openFakeWorker = (cwd: string) =>
 /**
  * A worker that runs one agent at a time, as its slot does (agentRuns.ts): a start while a run holds it is turned away as
  * taken; `failing` starts fail first, as a worker that can't start the agent. `held` is the workspace its run holds, which
- * a test lets go of as the run ends there.
+ * a test lets go of as the run ends there. `away`, once a test sets it: it isn't connected now. `wait` how long a start waits.
  */
-const oneAtATime = () =>
+const oneAtATime = (wait: Duration.Duration = Duration.seconds(5)) =>
   Effect.gen(function* () {
     const workerId = 'wrk_' + '6'.repeat(32)
     const workerPath = repository()
@@ -152,13 +152,15 @@ const oneAtATime = () =>
       workspaceOf: new Map<string, string>(),
     }
     const { client, grant } = yield* connected({
-      workerWait: { every: Duration.millis(20), away: Duration.seconds(5), sayAfter: Duration.zero },
+      workerWait: { every: Duration.millis(20), away: wait, sayAfter: Duration.zero },
       workers: {
         // Free when the tasks were planned on it, as when the person writes to a task placed there before.
-        list: () => [{ workerId, name: 'hermes-box', providers: ['codex'], busy: false, readiness: READY }],
+        list: () => (state.away ? [] : [{ workerId, name: 'hermes-box', providers: ['codex'], busy: false, readiness: READY }]),
         enrolled: () => [
           {
             workerId,
+            name: 'hermes-box',
+            seen: state.away ? { connectedAt: 1, leftAt: 2 } : { connectedAt: 1 },
             connected: !state.away,
             busy: state.held !== undefined,
             providers: ['codex'],
@@ -806,6 +808,26 @@ describe('a normal task assigned to a worker', () => {
           after.items.flatMap((item) => (item.kind === 'user_message' ? [item.input?.state] : [])),
           'delivered',
         )
+      }),
+    ),
+  )
+
+  it.live('says a worker gone offline under a task by its name while its lead waits, then why it couldn’t start there', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, state, placed, says } = yield* oneAtATime(Duration.millis(400))
+        const task = yield* placed('Tidy the release notes')
+        const opened = state.opened.length
+        // Off the home's network since: the home still lists it, by the name the person gave it.
+        state.away = true
+        yield* client.StartSession({ commandId: commandId(), threadId: task.threadId, agentId: 'codex' })
+        yield* says(task.threadId, 'Waiting for hermes-box to connect again.')
+        const failed = yield* until(client.GetThread({ threadId: task.threadId, fresh: true }), (thread) =>
+          JSON.stringify(thread.items).includes('hermes-box isn’t connected to this home, so the lead can’t start there.'),
+        )
+        assert.include(JSON.stringify(failed.items), 'Settings › Computers says why')
+        // It gave up without asking the worker again.
+        assert.lengthOf(state.opened, opened)
       }),
     ),
   )

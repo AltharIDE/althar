@@ -22,6 +22,7 @@ import { AddTile, SheetFact } from '../ToolTiles/ToolParts'
 import tt from '../ToolTiles/ToolTiles.module.css'
 import { CloudLine, type CloudUse } from './Cloud'
 import s from './Computers.module.css'
+import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
 import { WorkerUpdateStrip } from './WorkerUpdateStrip'
 import { fleetUpdate, shortUpdate, type WorkerUpdateView, workerUpdateText } from './workerUpdate'
 
@@ -79,6 +80,18 @@ export interface ComputerWorker {
    */
   stranded?: boolean | undefined
   /**
+   * Offline, said apart: it has never connected to this home, or it went offline (since when, in its line); why, where
+   * Althar knows, in its line; and what it found and what to do, at the head of its view.
+   */
+  away?:
+    | {
+        never?: boolean | undefined
+        /** Under Never connected or Offline: Can’t reach This Mac, Since 09:41. */
+        line?: string | undefined
+        reach?: WorkerReachView | undefined
+      }
+    | undefined
+  /**
    * What its own check found that stops a task there (ADR-103), in words: what, what to do, and the command an
    * administrator runs there, to copy; none where it is ready, or hasn't checked.
    */
@@ -122,6 +135,8 @@ export interface ComputersText {
   addLine: string
   reading: string
   state: Record<WorkerState, string>
+  /** In place of Offline, for one that has never connected to this home. */
+  never: string
   /** Under where a worker stands: what it runs, or what is off. */
   stateLine: (worker: ComputerWorker) => string
   memoryFree: string
@@ -197,6 +212,7 @@ export const computersText: ComputersText = {
   addLine: 'A Linux computer this home runs tasks on',
   reading: 'Reading…',
   state: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline' },
+  never: 'Never connected',
   stateLine: (worker) => {
     switch (worker.state) {
       case 'working':
@@ -342,12 +358,13 @@ function Reading({ name, figure }: { name: string; figure: string }) {
 function Standing({ worker, t }: { worker: ComputerWorker; t: ComputersText }) {
   // While its updater runs it takes no task: said big, where Free or At work would be, with its step under it.
   const updating = worker.update?.state === 'running'
+  const away = worker.state === 'offline' ? worker.away : undefined
   return (
     <span className={s.standing}>
       <span className={cx(s.state, !updating && troubled(worker.state) && s.danger)}>
-        {updating ? workerUpdateText.updating : t.state[worker.state]}
+        {updating ? workerUpdateText.updating : away?.never === true ? t.never : t.state[worker.state]}
       </span>
-      <span className={s.line}>{updating ? shortUpdate(worker.update, worker.name) : t.stateLine(worker)}</span>
+      <span className={s.line}>{updating ? shortUpdate(worker.update, worker.name) : (away?.line ?? t.stateLine(worker))}</span>
     </span>
   )
 }
@@ -439,6 +456,8 @@ export interface ComputersProps {
   homeSettings?: ReactNode
   /** How many readings the home's trace has room for. */
   slots?: number | undefined
+  /** Asks an offline worker again whether it reaches its home; none where this window can't reach it over SSH. */
+  onReach?: ((id: string) => void) | undefined
   text?: Partial<ComputersText> | undefined
 }
 
@@ -468,6 +487,7 @@ export function Computers({
   onOpenLink,
   homeSettings,
   slots,
+  onReach,
   text,
 }: ComputersProps) {
   const t = { ...computersText, ...text }
@@ -503,6 +523,7 @@ export function Computers({
           onCancelSignIn={onCancelSignIn}
           onCheck={onCheckWorker === undefined ? undefined : () => onCheckWorker(worker.id)}
           onOpenLink={onOpenLink}
+          onReach={onReach === undefined ? undefined : () => onReach(worker.id)}
           t={t}
         />
       </div>
@@ -631,6 +652,7 @@ function WorkerSheet({
   onCancelSignIn,
   onCheck,
   onOpenLink,
+  onReach,
   t,
 }: {
   worker: ComputerWorker
@@ -651,6 +673,7 @@ function WorkerSheet({
   onCancelSignIn: (() => void) | undefined
   onCheck: (() => void) | undefined
   onOpenLink: ((url: string) => void) | undefined
+  onReach: (() => void) | undefined
   t: ComputersText
 }) {
   // Its projects are picked here where its home set it up and this connection may; else named, as its operator gave them.
@@ -668,6 +691,10 @@ function WorkerSheet({
       <ControlDetail title={worker.name} onBack={onBack} text={{ back: t.computers }} aside={t.worker}>
         <div className={s.body}>
           {update !== null && <WorkerUpdateStrip fleet={update} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
+          {/* Offline: what it found of its way back, and what to do, before anything else about it. */}
+          {worker.state === 'offline' && worker.away?.reach !== undefined && (
+            <WorkerReachStrip reach={worker.away.reach} onCheck={onReach} />
+          )}
           <div className={cx(tt.sheet, s.sheetGlance)}>
             <div className={s.sheetReadings}>
               <Standing worker={worker} t={t} />

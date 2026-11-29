@@ -90,24 +90,6 @@
   background: repeating-linear-gradient(-45deg, var(--n-2), var(--n-2) 5px, var(--n-3) 5px, var(--n-3) 10px);
 }
 
-.command {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-}
-.commandLine {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.commandMore {
-  display: block;
-  margin-top: 3px;
-  font-size: 11.5px;
-  color: var(--t-3);
-}
-
 .fact {
   display: inline-flex;
   align-items: center;

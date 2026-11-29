@@ -6,6 +6,7 @@ import {
   checkedLine,
   checkProblem,
   codeView,
+  connectOf,
   problemOf,
   setupView,
   sshTargetOf,
@@ -254,5 +255,69 @@ describe('a code’s way, as the dialog draws it', () => {
     expect(codeView({ code: 'c', expiresAt: now + 20_000 }, null, now, null)).toEqual({ command: null })
     expect(codeView(null, null, now, base)).toEqual({ command: null })
     expect(codeView(null, 'The home is busy.', now, base)).toEqual({ command: null, failed: 'The home is busy.' })
+  })
+})
+
+describe('the last step of adding a worker, its connection', () => {
+  const base = {
+    target: { target: 'build@hermes-box' },
+    name: 'hermes-box',
+    phase: 'done' as const,
+    at: 6,
+    log: [],
+    workerId: `wrk_${'7'.repeat(32)}`,
+  }
+  const words = { home: 'This Mac', addresses: ['192.168.1.24:6770', '100.88.12.7:6770'] }
+  const unreached = {
+    tried: [
+      { address: '192.168.1.24:6770', result: 'no-answer' as const },
+      { address: '100.88.12.7:6770', result: 'no-route' as const },
+    ],
+    own: { addresses: ['10.0.4.17'], tailscale: false },
+  }
+
+  it('waits for it to connect, then says it is finding out why not', () => {
+    expect(connectOf(base, words)).toEqual({ reaching: false })
+    expect(connectOf({ ...base, reaching: true }, words)).toEqual({ reaching: true })
+    // Not yet checked, or stopped at its check: no last step yet.
+    expect(connectOf({ ...base, at: 5 }, words)).toBeUndefined()
+  })
+
+  it('fails there where it can’t reach its home, with what it found and what to do', () => {
+    const connect = connectOf({ ...base, reach: { kind: 'reach', reach: unreached } }, words)
+    expect(connect?.failed).toBe('It can’t reach This Mac.')
+    expect(connect?.reach).toMatchObject({
+      title: 'hermes-box can’t reach This Mac',
+      line: 'It’s on another network, 10.0.4.x, without Tailscale.',
+    })
+    expect(connect?.reach?.ways[0]?.title).toBe('Install Tailscale on hermes-box')
+  })
+
+  it('fails where it reaches its home yet hasn’t connected by its deadline', () => {
+    const reached = {
+      ...base,
+      reach: { kind: 'reach' as const, reach: { ...unreached, tried: [{ address: '100.88.12.7:6770', result: 'answered' as const }] } },
+    }
+    expect(connectOf(reached, words, true)).toMatchObject({
+      failed: 'It reaches This Mac, but hasn’t connected.',
+      reach: { title: 'hermes-box reaches This Mac, but hasn’t connected' },
+    })
+  })
+
+  it('doesn’t fail where it reaches its home: it connects in a moment', () => {
+    const connect = connectOf(
+      { ...base, reach: { kind: 'reach', reach: { ...unreached, tried: [{ address: '100.88.12.7:6770', result: 'answered' }] } } },
+      words,
+    )
+    expect(connect?.failed).toBeUndefined()
+    expect(connect?.reach?.tone).toBe('waiting')
+  })
+
+  it('fails saying what it can, where its release can’t say or SSH no longer reaches it', () => {
+    expect(connectOf({ ...base, reach: { kind: 'unknown' } }, words)?.failed).toBe('It hasn’t connected to This Mac.')
+    expect(connectOf({ ...base, reach: { kind: 'off' } }, words)).toMatchObject({
+      failed: 'It doesn’t answer over SSH any more.',
+      reach: { title: 'hermes-box doesn’t answer over SSH either' },
+    })
   })
 })

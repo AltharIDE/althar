@@ -67,6 +67,7 @@ export const workersForProfile = (
     const delegating: WorkerExecutionPlatform = {
       list: (projectId) => execution?.list(projectId) ?? [],
       enrolled: () => execution?.enrolled?.() ?? null,
+      addresses: () => execution?.addresses?.() ?? null,
       // Not loaded: the profile keeps no worker configuration, so the home adds them itself.
       adds: () => execution?.adds?.() ?? true,
       revoke: (workerId) => (execution?.revoke === undefined ? Effect.fail('This home takes no workers.') : execution.revoke(workerId)),
