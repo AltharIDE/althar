@@ -166,6 +166,9 @@ describe('a folder the person picks', () => {
   })
 })
 
+/** A folder under home as the row shows it: from ~ on macOS and Linux, as it is on Windows. */
+const homeShown = (home: string, ...rest: string[]) => (process.platform === 'win32' ? join(home, ...rest) : ['~', ...rest].join('/'))
+
 describe('the state the row shows', () => {
   it('counts the tasks’ folders in a place, leaving out what Althar keeps beside them', async () => {
     const place = scratch()
@@ -187,7 +190,7 @@ describe('the state the row shows', () => {
       home,
       platform: process.platform,
     })
-    expect(state).toMatchObject({ problem: 'missing', inUse: '~/Althar' })
+    expect(state).toMatchObject({ problem: 'missing', inUse: homeShown(home, 'Althar') })
   })
 
   it('sends new tasks to the default while the chosen folder isn’t there, and says why', async () => {
@@ -203,7 +206,7 @@ describe('the state the row shows', () => {
       home,
       platform: process.platform,
     })
-    expect(state).toMatchObject({ from: 'setting', problem: 'missing', inUse: '~/Althar', disk: null })
+    expect(state).toMatchObject({ from: 'setting', problem: 'missing', inUse: homeShown(home, 'Althar'), disk: null })
     // Where new tasks go now isn't an earlier place.
     expect(state.earlier).toEqual([])
   })
@@ -227,7 +230,7 @@ describe('the state the row shows', () => {
       from: 'setting',
       problem: null,
       crumbs: ['drive', 'Althar'],
-      earlier: [{ folder: '~/Althar', count: 1 }],
+      earlier: [{ folder: homeShown(home, 'Althar'), count: 1 }],
     })
     expect(moved.disk?.total).toBeGreaterThan(0)
     const told = await stateOf({ chosen, env: '/srv/tasks', fallback, earlier: [], sandboxed: false, home, platform: process.platform })
