@@ -1,0 +1,91 @@
+/* The marks on an artifact you haven't opened, or one still drawing, as each direction draws them. */
+
+.card {
+  position: relative;
+}
+
+/* the title, with its dot before it in X */
+.title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.titleWords {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.titleDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+}
+/* X: the conversation's own news dot, a step larger */
+.dotX {
+  background: var(--t-2);
+}
+/* Y and Z: ink */
+.dotY,
+.dotZ {
+  background: var(--t-1);
+}
+
+/* Y: New, first of its facts */
+.newFact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t-1);
+  font-weight: 550;
+}
+.liveFact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--live);
+}
+
+/* Z: on the picture's corner, cut out of it */
+.corner {
+  position: absolute;
+  z-index: 1;
+  top: 10px;
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 99px;
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.cornerDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--t-1);
+}
+
+/* the table: a dot on the kind's glyph, and the name a step heavier */
+.glyphDot,
+.glyphLive {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  box-shadow: 0 0 0 1.5px var(--paper);
+}
+.freshRow button {
+  font-weight: 550;
+  color: var(--t-1);
+}
+
+/* where the dot on its glyph sits */
+.glyph {
+  position: relative;
+}
