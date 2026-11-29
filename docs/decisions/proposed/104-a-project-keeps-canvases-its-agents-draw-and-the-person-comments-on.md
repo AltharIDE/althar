@@ -848,6 +848,17 @@ which was meant for every comment made beside a conversation.
 `canvas_look` draws a version where no one sees it, as `screenshot` does,
 and returns the picture and what went wrong.
 
+- **What is built.** It draws the caller's working copy as it stands,
+  published or not, or a published version: a board at its own width and
+  height (by its name, and its page's where two pages share one), or any
+  page, SVG or picture of the canvas at the size asked. The files are
+  served on loopback, under a path no one can guess, with the kit's tokens
+  at `.althar/tokens.css`, for that one picture, and drawn in `screenshot`'s
+  own offscreen window; the server closes once it is taken. So an agent
+  never starts a server or a browser of its own to see what it draws, and
+  an artifact's own chat is told so. Markdown, Mermaid, the errors and the
+  snapshot bridge below are still to come.
+
 - **How it draws.** A window offscreen, in a fresh partition that keeps no
   browser storage, with the canvas's scheme handled for that one version
   only, at the viewport asked (ADR-057).
@@ -1139,8 +1150,9 @@ The second slice, on 22 November 2026, for design work:
 
 **Not built yet:**
 
-- `canvas_look`, and the offscreen drawing with a snapshot bridge it
-  needs.
+- `canvas_look`'s drawing of Markdown and Mermaid, the errors it returns,
+  and the snapshot bridge it needs once the bridge is built; it draws
+  boards, pages and pictures headless now.
 - The `page_*` tools on a canvas (`on: "canvas"`).
 - The bridge: `althar.state`, `althar.shared` and `althar.send`, over the
   view's debugger.

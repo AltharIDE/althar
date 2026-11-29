@@ -36,7 +36,7 @@ import {
   readVersionFiles,
   writeCopy,
 } from './canvasFiles'
-import { drawnOf, serving, shotFor } from './canvasPreview'
+import { drawnOf, serving, shotFor } from './canvasLook'
 import { CanvasSaves } from './CanvasSaves'
 import { RuntimeConfig } from './Config'
 import { taskWorker } from './workerExecution'
@@ -65,11 +65,11 @@ import { POOL, type Tool, type ToolAccess, type ToolPicture, ToolRefused, type T
 
 /** What a lead's and the coordinator's brief says of canvases: when to draw one, and to look before saying it's done. */
 export const CANVAS_BRIEF =
-  'The project keeps canvases: what you draw for the person to look at again, iterate on, compare or pass on, such as a mockup, a set of directions to choose between, a chart of results, a diagram to come back to or a page that explains a flow. Write its files in .althar/canvases/<name>/ in your folder with your own tools and publish them with canvas_publish; it opens beside the conversation as a new version every lead and the coordinator can get. What the person reads once belongs in your reply, and a diagram that only explains it in a mermaid block there. Before you change a canvas, canvas_list, then canvas_get it and canvas_read its comments; resolve those your version answers. An HTML canvas is a page of its own: link its files relatively (style.css, never /style.css). Designs to compare side by side (screens, states, sizes, directions) go on one canvas of boards, its entry canvas.json, each board a page of the canvas at its own size; when the person points at a part of a board and says what to change, change that board and publish again. Look at it with canvas_preview, which draws a board at its size, headless, rather than a browser or a server of your own.'
+  'The project keeps canvases: what you draw for the person to look at again, iterate on, compare or pass on, such as a mockup, a set of directions to choose between, a chart of results, a diagram to come back to or a page that explains a flow. Write its files in .althar/canvases/<name>/ in your folder with your own tools and publish them with canvas_publish; it opens beside the conversation as a new version every lead and the coordinator can get. What the person reads once belongs in your reply, and a diagram that only explains it in a mermaid block there. Before you change a canvas, canvas_list, then canvas_get it and canvas_read its comments; resolve those your version answers. An HTML canvas is a page of its own: link its files relatively (style.css, never /style.css). Designs to compare side by side (screens, states, sizes, directions) go on one canvas of boards, its entry canvas.json, each board a page of the canvas at its own size; when the person points at a part of a board and says what to change, change that board and publish again. Look at it with canvas_look, which draws a board at its size, headless, rather than a browser or a server of your own.'
 
 /** How an agent looks at what it draws: Althar's own headless drawing, never a browser or a server of its own. */
 export const CANVAS_LOOK =
-  'Look at what you draw with canvas_preview before you say it is done: it draws a board at its own size, or a page of the canvas, from your copy as it stands, published or not, headless, and gives it back as a picture. That is the way to look: never start a server of your own (python -m http.server and the like) or open a browser to see a canvas, your own or a Playwright MCP’s, which opens a window on the person’s screen. To see a page served on this computer, a dev server’s say, use the screenshot tool, which Althar draws headless too.'
+  'Look at what you draw with canvas_look before you say it is done: it draws a board at its own size, or a page of the canvas, from your copy as it stands, published or not, headless, and gives it back as a picture. That is the way to look: never start a server of your own (python -m http.server and the like) or open a browser to see a canvas, your own or a Playwright MCP’s, which opens a window on the person’s screen. To see a page served on this computer, a dev server’s say, use the screenshot tool, which Althar draws headless too.'
 
 type Input = Readonly<Record<string, unknown>>
 
@@ -193,13 +193,13 @@ const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(CanvasMa
 const decodeAnchor = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
 
 /** The canvases of a project's tools: reading ones go to reviewers too. */
-const READING: ReadonlyArray<string> = ['canvas_list', 'canvas_get', 'canvas_read', 'canvas_preview']
+const READING: ReadonlyArray<string> = ['canvas_list', 'canvas_get', 'canvas_read', 'canvas_look']
 
 export const CANVAS_TOOLS = [
   'canvas_list',
   'canvas_get',
   'canvas_publish',
-  'canvas_preview',
+  'canvas_look',
   'canvas_read',
   'canvas_open',
   'canvas_resolve',
@@ -725,8 +725,8 @@ export class Canvases extends Context.Service<
           ].join(' ')
         })
 
-      // canvas_preview
-      const previewTool = (input: Input, access: ToolAccess) =>
+      // canvas_look
+      const lookTool = (input: Input, access: ToolAccess) =>
         Effect.gen(function* () {
           const config = yield* RuntimeConfig
           const take = config.screenshot
@@ -959,7 +959,7 @@ export class Canvases extends Context.Service<
           call: wrap(publishTool),
         },
         {
-          name: 'canvas_preview',
+          name: 'canvas_look',
           description: `Shows you a canvas as the person sees it, as a picture: a board of a canvas of boards at the board’s own width and height, or an HTML canvas’s page, an SVG or a picture. Althar draws it itself, headless, from your copy in ${CANVASES_FOLDER}/<name>/ as it stands, published or not (or from, a copy set aside), or from a published version where you give version. It serves the files for that one picture and stops, so there is no server for you to start and no browser or window opens: this is how you look at what you draw, never a browser of your own. board names the board (page too where two pages have one by that name; the first board where you give none), and the answer lists the others; file draws any page or picture of the canvas instead, at width and height (1280×800 where you give none); full_page takes the whole page. Markdown and Mermaid aren’t drawn: read their words. Each picture stays in your context, so take only what you need to see.`,
           input: {
             type: 'object',
@@ -977,7 +977,7 @@ export class Canvases extends Context.Service<
             },
             required: ['name'],
           },
-          call: wrap(previewTool),
+          call: wrap(lookTool),
         },
         {
           name: 'canvas_read',

@@ -23,7 +23,7 @@ import { VIEWPORT } from './screenshots'
 const WIDEST = 3840
 const TALLEST = 2160
 
-/** What a preview draws: a file of the canvas at a size, and what to say of it. */
+/** What a look draws: a file of the canvas at a size, and what to say of it. */
 export interface Drawn {
   readonly file: string
   readonly width: number
@@ -41,7 +41,7 @@ const boardList = (boards: CanvasBoards) =>
     .join('; ')
 
 /**
- * Which file of a canvas a preview draws and at what size, from what the agent
+ * Which file of a canvas a look draws and at what size, from what the agent
  * asked: a board of a canvas of boards (by its name, and its page's where two
  * pages have one by that name; the first board where it names none), else the
  * entry or the file asked, at the size asked or the screenshot's own. Words

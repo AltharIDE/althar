@@ -11,7 +11,7 @@ import { displaySwitches, mainWindow, openMadeProject, say, still, toFirstProjec
 /*
  * An artifact's own chat, on a real agent, looking at what it draws: the
  * coordinator starts an artifact, its chat draws a canvas of boards and looks
- * at each board with canvas_preview, which Althar draws headless, before it
+ * at each board with canvas_look, which Althar draws headless, before it
  * publishes. No window shows but Althar's own, and the chat starts no server
  * or browser of its own. It uses the agent's own sign-in on this machine, so
  * it runs only when asked: ALTHAR_REAL_AGENT=claude-code.
@@ -126,11 +126,11 @@ test('an artifact’s chat looks at its boards headless before it publishes', as
     writeFileSync('test-results/real-artifact-calls.json', JSON.stringify(said, null, 2))
     const words = JSON.stringify(said)
     // It looked with Althar's own drawing, and never with a server or a browser of its own.
-    expect(words).toContain('canvas_preview')
+    expect(words).toContain('canvas_look')
     expect(words).not.toMatch(/http\.server|browser_navigate|browser_take_screenshot|chrome/i)
-    // What it saw: the pictures canvas_preview gave it, from Althar's store.
+    // What it saw: the pictures canvas_look gave it, from Althar's store.
     const seen = said.flatMap((call) =>
-      String(call.title).endsWith('canvas_preview') ? ((call.pictures ?? []) as Array<{ sha256: string; width: number }>) : [],
+      String(call.title).endsWith('canvas_look') ? ((call.pictures ?? []) as Array<{ sha256: string; width: number }>) : [],
     )
     expect(seen.length).toBeGreaterThan(0)
     for (const [index, picture] of seen.entries())

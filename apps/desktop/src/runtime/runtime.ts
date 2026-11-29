@@ -202,7 +202,7 @@ const options = {
   openTerminal: openInTerminal,
   openUrl: openInBrowser,
   screenshot: screenshots.ask,
-  // What canvas_preview serves beside a canvas's files, as the canvas view does (main/canvases/serve.ts).
+  // What canvas_look serves beside a canvas's files, as the canvas view does (main/canvases/serve.ts).
   canvasTokens: canvasTokens(),
   page: pages.ask,
   computer: computer.ask,

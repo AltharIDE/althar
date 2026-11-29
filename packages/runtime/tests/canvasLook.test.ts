@@ -1,10 +1,10 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { drawnOf, pathAsked } from '../src/canvasPreview'
+import { drawnOf, pathAsked } from '../src/canvasLook'
 import { canvasesFolderOf } from '../src/sessionBriefs'
 
 /*
- * What canvas_preview draws of a canvas (canvasPreview.ts): which file, at
+ * What canvas_look draws of a canvas (canvasLook.ts): which file, at
  * what size, and which paths its one-picture server answers.
  */
 
@@ -14,7 +14,7 @@ const boards = (pages: unknown) => ({ path: 'canvas.json', bytes: bytes(JSON.str
 const why = (drawn: ReturnType<typeof drawnOf>) => (typeof drawn === 'string' ? drawn : '')
 const NONE = { page: null, board: null, file: null, width: null, height: null, fullPage: false }
 
-describe('a canvas preview', () => {
+describe('a look at a canvas', () => {
   const files = [
     boards([
       { name: 'Home', boards: [{ name: 'Phone', file: 'home/phone.html', width: 390, height: 844 }] },

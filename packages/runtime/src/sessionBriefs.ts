@@ -51,7 +51,7 @@ interface SessionBriefsDependencies {
 }
 
 /**
- * Where a task's agent writes its canvases' files, as canvas_publish and canvas_preview read them (sentFiles.ts,
+ * Where a task's agent writes its canvases' files, as canvas_publish and canvas_look read them (sentFiles.ts,
  * agentFolderOf): in its one repository's copy, whatever folder in it the project is about; with several, in the folder
  * that holds them, never in one of them.
  */
@@ -273,8 +273,8 @@ export const makeSessionBriefs = (dependencies: SessionBriefsDependencies) => {
           : thread.repositories.length === 1
             ? `Your folder is ${first.worktree}: a copy of ${withRole(first.name, first.role)} at ${first.baseRef}, with no branch and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it.`
             : `Your folder is ${dirname(first.worktree)}, which holds copies of the project's repositories side by side, with no branches and nothing installed, to read the project's own design (its kit, its tokens, its screens) where the artifact draws on it:\n${thread.repositories.map((repository) => `- ${withRole(repository.name, repository.role)}: ${repository.worktree}, at ${repository.baseRef}`).join('\n')}`,
-        // canvas_publish and canvas_preview read the folder Althar starts the chat in (sentFiles.ts, agentFolderOf), above the copies where there are several.
-        `Write the artifact's files in ${canvases}/<name>/, that folder exactly, never in a repository's copy inside it: canvas_publish and canvas_preview read them only there. Change nothing outside it: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.`,
+        // canvas_publish and canvas_look read the folder Althar starts the chat in (sentFiles.ts, agentFolderOf), above the copies where there are several.
+        `Write the artifact's files in ${canvases}/<name>/, that folder exactly, never in a repository's copy inside it: canvas_publish and canvas_look read them only there. Change nothing outside it: this conversation makes and changes artifacts, never the project’s code. Where the person wants it built in the product, say in a line that a task builds it, which the coordinator starts.`,
         CANVAS_LOOK,
         ...(yield* Effect.map(notesOf(thread.projectId), (notes) => (notes.length === 0 ? [] : [notesSection(notes)]))),
         STANDING_DICTATED,

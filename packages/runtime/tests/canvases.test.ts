@@ -473,8 +473,8 @@ describe('a project’s canvases', () => {
           'canvas_archive',
           'canvas_get',
           'canvas_list',
+          'canvas_look',
           'canvas_open',
-          'canvas_preview',
           'canvas_publish',
           'canvas_read',
           'canvas_resolve',
@@ -483,7 +483,7 @@ describe('a project’s canvases', () => {
         assert.deepStrictEqual(canvasTools(yield* listTools(coordinator).pipe(Effect.provideContext(setup.context))), all)
         assert.deepStrictEqual(
           canvasTools(yield* listTools({ ...first.access, role: 'reviewer' }).pipe(Effect.provideContext(setup.context))),
-          ['canvas_get', 'canvas_list', 'canvas_preview', 'canvas_read'],
+          ['canvas_get', 'canvas_list', 'canvas_look', 'canvas_read'],
         )
       }),
     ),
@@ -1123,7 +1123,7 @@ describe('an artifact’s own chat', () => {
         const [folder] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${chat.id}`
         // Where its files go, exactly as canvas_publish reads them, and how it looks at them: headless, never a browser of its own.
         assert.include(prompt[0]?.prompt ?? '', `${join(folder?.path ?? '', CANVASES_FOLDER)}/sign-in/`)
-        assert.include(prompt[0]?.prompt ?? '', 'canvas_preview')
+        assert.include(prompt[0]?.prompt ?? '', 'canvas_look')
         assert.include(prompt[0]?.prompt ?? '', 'never start a server of your own')
         assert.notInclude(prompt[0]?.prompt ?? '', 'an aside of this project')
 
@@ -1213,7 +1213,7 @@ describe('an artifact’s own chat', () => {
         })
 
         // Unpublished, the copy as it stands: the board asked for, at its own size.
-        const seen = yield* callToolWhole(first.access, 'canvas_preview', { name: 'checkout', board: 'Phone' }).pipe(
+        const seen = yield* callToolWhole(first.access, 'canvas_look', { name: 'checkout', board: 'Phone' }).pipe(
           Effect.provideContext(setup.context),
         )
         assert.strictEqual(shots.length, 1)
@@ -1235,17 +1235,17 @@ describe('an artifact’s own chat', () => {
         assert.strictEqual(gone, 'closed')
 
         // The first board where it names none; a board it hasn't is refused with the ones it has.
-        yield* ask(setup, first.access, 'canvas_preview', { name: 'checkout' })
+        yield* ask(setup, first.access, 'canvas_look', { name: 'checkout' })
         assert.strictEqual(shots[1]?.shot.width, 1440)
         assert.include(shots[1]?.page ?? '', '<h1>Desktop</h1>')
-        assert.include(yield* ask(setup, first.access, 'canvas_preview', { name: 'checkout', board: 'Tablet' }), 'Phone (390×844)')
+        assert.include(yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Tablet' }), 'Phone (390×844)')
 
         // Published, a version is drawn from the store, whatever the copy holds since.
         yield* ask(setup, first.access, 'canvas_publish', { name: 'checkout' })
         writeFileSync(join(first.folder, CANVASES_FOLDER, 'checkout', 'phone.html'), '<h1>Phone, later</h1>')
-        yield* ask(setup, first.access, 'canvas_preview', { name: 'checkout', board: 'Phone', version: 1 })
+        yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Phone', version: 1 })
         assert.include(shots[2]?.page ?? '', '<h1>Phone</h1>')
-        yield* ask(setup, first.access, 'canvas_preview', { name: 'checkout', board: 'Phone' })
+        yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Phone' })
         assert.include(shots[3]?.page ?? '', 'Phone, later')
       }),
     ),
