@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -1254,6 +1255,124 @@ describe('an artifact’s own chat', () => {
         assert.include(shots[2]?.page ?? '', '<h1>Phone</h1>')
         yield* ask(setup, first.access, 'canvas_look', { name: 'checkout', board: 'Phone' })
         assert.include(shots[3]?.page ?? '', 'Phone, later')
+      }),
+    ),
+  )
+
+  it.live('says what it can’t draw, and why, and draws a page or picture at the size asked, scaled where too large', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let failing = false
+        const shots: Array<Shot> = []
+        // The screenshot window, fitting as it does (apps/desktop, screenshots.ts), or failing where told to.
+        const screenshot = (shot: Shot) =>
+          failing
+            ? Effect.fail('the page took longer than 30 seconds to draw')
+            : Effect.sync(() => {
+                shots.push(shot)
+                const scale = Math.min(1, (shot.fit?.width ?? shot.width) / shot.width, (shot.fit?.height ?? shot.height) / shot.height)
+                return { png: 'iVBORw0KGgo=', width: Math.floor(shot.width * scale), height: Math.floor(shot.height * scale), title: '' }
+              })
+        const setup = yield* connectedWith(undefined, undefined, { screenshot })
+        const { first } = yield* project(setup)
+        const look = (args: Record<string, unknown>) => ask(setup, first.access, 'canvas_look', args)
+        draw(first.folder, 'site', {
+          'index.html': '<h1>Site</h1>',
+          'wall.svg': '<svg xmlns="http://www.w3.org/2000/svg"/>',
+          'notes.md': '# Notes',
+        })
+
+        // A page or picture of the canvas, at the size asked, the whole page where asked.
+        assert.include(
+          yield* look({ name: 'site', file: './wall.svg', width: 800, height: 600, full_page: true }),
+          'wall.svg, drawn headless at 800×600, the whole page: 800×600 pixels, at 1×.',
+        )
+        assert.deepInclude(shots.at(-1), { width: 800, height: 600, fullPage: true, canvas: true })
+        // The entry by default, or the one given; one larger than a picture should be is laid out whole and scaled.
+        assert.include(
+          yield* look({ name: 'site', entry: 'index.html', width: 6000, height: 900 }),
+          'scaled down to fit (at most 3840×8000)',
+        )
+        assert.deepInclude(shots.at(-1), { width: 6000, height: 900 })
+        // What it doesn't draw, and what it can't read, said whole.
+        assert.include(yield* look({ name: 'site', entry: 'notes.md' }), "which Althar's window draws itself; read its words instead")
+        assert.include(yield* look({ name: 'site', file: 'gone.html' }), 'gone.html isn’t in the canvas.')
+        assert.include(yield* look({ name: 'site', width: 20 }), 'width should be whole pixels, from 120 to 10000')
+        assert.include(yield* look({ name: 'site', from: 'other' }), 'from names a copy of site')
+        assert.include(yield* look({ name: 'nothing' }), `${CANVASES_FOLDER}/nothing/ in your folder`)
+        assert.notInclude(yield* look({ name: 'nothing' }), 'Give version')
+        assert.include(yield* look({ name: 'nothing', version: 1 }), 'No canvas is called nothing in this project.')
+        // Published: a version it hasn't is said, and a copy gone can still be drawn from a version.
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'site', entry: 'index.html' })
+        assert.include(yield* look({ name: 'site', version: 4 }), 'site has no v4: its latest is v1.')
+        rmSync(join(first.folder, CANVASES_FOLDER, 'site'), { recursive: true })
+        assert.include(yield* look({ name: 'site' }), 'Give version to draw one published, or canvas_get it.')
+        assert.include(yield* look({ name: 'site', version: 1 }), 'v1 of site, index.html, drawn headless at 1280×800')
+        // Where the window can't draw it, why.
+        failing = true
+        assert.include(yield* look({ name: 'site', version: 1 }), 'Althar couldn’t draw it: the page took longer than 30 seconds to draw')
+      }),
+    ),
+  )
+
+  it.live('says where no window can draw a canvas, as on a home without the desktop app', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first } = yield* project(setup)
+        draw(first.folder, 'site', { 'index.html': '<h1>Site</h1>' })
+        assert.include(yield* ask(setup, first.access, 'canvas_look', { name: 'site' }), 'only the desktop app draws pages')
+      }),
+    ),
+  )
+
+  it.live('in a project of several repositories, is told the folder that holds their copies, where its first publish finds its files', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { client, grant, sql } = setup
+        // A folder holding two repositories, as the person's althar and althar-mobile.
+        const folder = mkdtempSync(join(tmpdir(), 'althar-several-'))
+        for (const name of ['app', 'mobile']) {
+          const path = join(folder, name)
+          mkdirSync(path)
+          execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path })
+          writeFileSync(join(path, 'README.md'), `# ${name}\n`)
+          execFileSync('git', ['add', '.'], { cwd: path })
+          execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'Start'], { cwd: path })
+        }
+        const opened = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(folder) })
+        const coordinator = yield* client.GetCoordinator({ projectId: opened.id })
+        const own: ToolAccess = {
+          role: 'coordinator',
+          projectId: opened.id,
+          threadId: coordinator.threadId,
+          sessionId: 'session',
+          taskId: null,
+        }
+        yield* ask(setup, own, 'start_artifact', {
+          title: 'Store screenshots',
+          request: 'Store screenshots. [lead:wait]',
+          lead: { agent: 'codex' },
+        })
+        const [one] = yield* client.ListArtifactsDrawing({ projectId: opened.id })
+        if (one === undefined) return assert.fail('no artifact is drawing')
+        const prompt = yield* until(
+          sql<{ prompt: string }>`SELECT prompt FROM turn_deliveries WHERE thread_id = ${one.threadId}`,
+          (rows) => rows.length > 0,
+        )
+        const worktrees = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${one.taskId} ORDER BY rowid`
+        assert.lengthOf(worktrees, 2)
+        const holding = dirname(worktrees[0]?.path ?? '')
+        const brief = prompt[0]?.prompt ?? ''
+        // Its folder is the one holding the copies, each named, and its canvases go there, not in a copy inside it.
+        assert.include(brief, `Your folder is ${holding}, which holds copies of the project's repositories side by side`)
+        for (const worktree of worktrees) assert.include(brief, worktree.path)
+        assert.include(brief, `${join(holding, CANVASES_FOLDER)}/<name>/, that folder exactly, never in a repository's copy inside it`)
+        // Written there, its first publish finds them.
+        draw(holding, 'store-shots', { 'index.html': '<h1>Store</h1>' })
+        const access: ToolAccess = { role: 'lead', projectId: opened.id, threadId: one.threadId, sessionId: 'session', taskId: one.taskId }
+        assert.include(yield* ask(setup, access, 'canvas_publish', { name: 'store-shots' }), 'Published store-shots v1')
       }),
     ),
   )

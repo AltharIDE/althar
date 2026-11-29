@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 import { BOARDS_ENTRY, type CanvasBoard, type CanvasBoards, canvasKindOf, canvasMediaTypeOf, readBoards } from '@althar/contracts'
 import { Effect } from 'effect'
@@ -101,6 +102,9 @@ export const drawnOf = (
   return sized(first, asked.width ?? VIEWPORT.width, asked.height ?? VIEWPORT.height, null, null)
 }
 
+/** Where Althar's tokens are, as the canvas view serves them (apps/desktop, serve.ts). */
+const TOKENS = '.althar/tokens.css'
+
 /** A path asked of the server, under its secret, as a path in the canvas, decoded; null where it is none or climbs out. */
 export const pathAsked = (url: string, secret: string): string | null => {
   const path = (url.split(/[?#]/)[0] ?? '').replace(/^\/+/, '')
@@ -140,15 +144,15 @@ export const serving = (files: ReadonlyArray<CopyFile>, entry: string | null, to
       const paths = new Set(byPath.keys())
       const server = createServer((request, response) => {
         const asked = request.method === 'GET' || request.method === 'HEAD' ? pathAsked(request.url ?? '', secret) : null
-        const path = asked === '.althar/tokens.css' && tokens !== null ? asked : asked === null ? null : fileAt(paths, asked, entry)
-        const bytes =
-          path === null ? undefined : path === '.althar/tokens.css' && tokens !== null ? new TextEncoder().encode(tokens) : byPath.get(path)
-        if (path === null || bytes === undefined) {
+        const tokensAsked = asked === TOKENS && tokens !== null
+        const path = asked === null || tokensAsked ? null : fileAt(paths, asked, entry)
+        const bytes = tokensAsked ? new TextEncoder().encode(tokens) : path === null ? undefined : byPath.get(path)
+        if (bytes === undefined) {
           response.writeHead(404, { 'cache-control': 'no-store' }).end()
           return
         }
         response.writeHead(200, {
-          'content-type': path.endsWith('.css') && path.startsWith('.althar/') ? 'text/css; charset=utf-8' : canvasMediaTypeOf(path),
+          'content-type': path === null ? 'text/css; charset=utf-8' : canvasMediaTypeOf(path),
           'content-length': String(bytes.length),
           'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
@@ -157,8 +161,7 @@ export const serving = (files: ReadonlyArray<CopyFile>, entry: string | null, to
       })
       server.once('error', (error) => resume(Effect.fail(`Althar couldn’t serve the canvas to draw it: ${error.message}`)))
       server.listen(0, '127.0.0.1', () => {
-        const at = server.address()
-        const port = typeof at === 'object' && at !== null ? at.port : 0
+        const { port } = server.address() as AddressInfo
         resume(Effect.succeed({ server, base: `http://127.0.0.1:${port}/${secret}/` }))
       })
     }),

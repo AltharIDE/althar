@@ -2,7 +2,9 @@ import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
 
-import { drawnOf, fileAt, pathAsked } from '../src/canvasLook'
+import { Effect } from 'effect'
+
+import { drawnOf, fileAt, LOOK_FIT, pathAsked, serving, shotFor } from '../src/canvasLook'
 import { canvasesFolderOf } from '../src/sessionBriefs'
 
 /*
@@ -61,6 +63,12 @@ describe('a look at a canvas', () => {
     assert.deepInclude(drawnOf(files, 'index.html', NONE), { file: 'index.html', width: 1280, height: 800 })
     assert.include(why(drawnOf([{ path: 'README.md', bytes: bytes('# Hi') }], 'README.md', NONE)), 'read its words')
     assert.include(why(drawnOf([{ path: 'a.html', bytes: bytes('') }], null, NONE)), 'Say which file to draw')
+    assert.include(why(drawnOf([{ path: 'flow.mmd', bytes: bytes('graph LR') }], 'flow.mmd', NONE)), 'a Mermaid diagram')
+    assert.include(why(drawnOf(files, 'gone.html', NONE)), 'gone.html isn’t in the canvas.')
+    assert.include(
+      why(drawnOf([{ path: 'canvas.json', bytes: bytes('{') }], null, NONE)),
+      'canvas.json can’t be drawn: canvas.json isn’t JSON.',
+    )
   })
 
   it('answers only paths under its secret, never one that climbs out', () => {
@@ -99,5 +107,85 @@ describe('where an artifact’s chat writes its canvases', () => {
       join('/t', '.althar', 'canvases'),
     )
     assert.strictEqual(canvasesFolderOf({ cwd: '/t', repositories: [] }), join('/t', '.althar', 'canvases'))
+  })
+})
+
+describe('the server a look draws from', () => {
+  const files = [
+    { path: 'index.html', bytes: bytes('<h1>Index</h1>') },
+    { path: 'more/index.html', bytes: bytes('<h1>More</h1>') },
+    { path: 'style.css', bytes: bytes('h1 { color: red }') },
+  ]
+  const answer = async (url: string, method = 'GET') => {
+    const response = await fetch(url, { method })
+    return { status: response.status, type: response.headers.get('content-type'), body: await response.text() }
+  }
+
+  it.live('serves the canvas’s files and Althar’s tokens under its secret, for GET and HEAD alone, and stops with its scope', () =>
+    Effect.gen(function* () {
+      const base = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { base } = yield* serving(files, 'index.html', ':root { --tone: 1 }')
+          const at = new URL(base)
+          const here = (path: string, method?: string) => Effect.promise(() => answer(new URL(path, base).href, method))
+          assert.match(base, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/$/)
+          // The entry at its root, a file, a folder's index, and the tokens, each with its type.
+          assert.deepInclude(yield* here(''), { status: 200, body: '<h1>Index</h1>' })
+          assert.deepInclude(yield* here('style.css'), { status: 200, type: 'text/css; charset=utf-8', body: 'h1 { color: red }' })
+          assert.deepInclude(yield* here('more'), { status: 200, body: '<h1>More</h1>' })
+          assert.deepInclude(yield* here('.althar/tokens.css'), {
+            status: 200,
+            type: 'text/css; charset=utf-8',
+            body: ':root { --tone: 1 }',
+          })
+          // HEAD says what GET would, with nothing in it.
+          assert.deepInclude(yield* here('style.css', 'HEAD'), { status: 200, body: '' })
+          // Anything else is nothing: another method, a file it hasn't, another path than its secret's.
+          assert.strictEqual((yield* here('style.css', 'POST')).status, 404)
+          assert.strictEqual((yield* here('missing.html')).status, 404)
+          assert.strictEqual((yield* Effect.promise(() => answer(`${at.origin}/elsewhere/index.html`))).status, 404)
+          return base
+        }),
+      )
+      // Its scope closed, nothing answers there.
+      const after = yield* Effect.promise(() =>
+        fetch(base).then(
+          () => 'answered',
+          () => 'closed',
+        ),
+      )
+      assert.strictEqual(after, 'closed')
+    }),
+  )
+
+  it.live('serves no tokens where Althar gives none, and no entry where the canvas names none', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { base } = yield* serving(files, null, null)
+        assert.strictEqual((yield* Effect.promise(() => answer(new URL('.althar/tokens.css', base).href))).status, 404)
+        assert.strictEqual((yield* Effect.promise(() => answer(base))).status, 404)
+      }),
+    ),
+  )
+
+  it('points the shot at the file drawn, as a canvas’s, fitted', () => {
+    const shot = shotFor('http://127.0.0.1:1/s/', {
+      file: 'home page/phone.html',
+      width: 390,
+      height: 844,
+      fullPage: true,
+      board: null,
+      others: null,
+    })
+    assert.deepStrictEqual(shot, {
+      url: 'http://127.0.0.1:1/s/home%20page/phone.html',
+      width: 390,
+      height: 844,
+      fullPage: true,
+      selector: null,
+      origins: [],
+      canvas: true,
+      fit: LOOK_FIT,
+    })
   })
 })
