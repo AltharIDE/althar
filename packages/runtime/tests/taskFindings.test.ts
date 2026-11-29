@@ -119,6 +119,8 @@ describe('a task’s findings', () => {
         description: 'Do it. [lead:finish] [lead:edit] [review:wait]',
         draft: true,
       })
+      // Before any run: nothing found, and no review.
+      assert.deepStrictEqual(yield* queries.findings(task.taskId), { findings: [], review: null })
       const planId = yield* plans.propose({
         projectId: project.projectId as Parameters<typeof plans.propose>[0]['projectId'],
         taskId: task.taskId,
@@ -232,6 +234,28 @@ describe('a task’s findings', () => {
       assert.deepStrictEqual(yield* placedAt(JSON.stringify({ file: 'README.md:3' })), ['README.md', 3])
       assert.deepStrictEqual(yield* placedAt(JSON.stringify({ file: 'README.md:9', line: 3 })), ['README.md', 3])
       assert.deepStrictEqual(yield* placedAt('null'), [null, null])
+      // Where it named only the file, it is in the file, at no line.
+      assert.deepStrictEqual(yield* placedAt(JSON.stringify({ file: 'README.md' })), ['README.md', null])
+
+      // A snapshot git has let go of, or none kept: each finding stays on the line as the reviewer read it.
+      yield* sql`UPDATE workspace_snapshots SET commit_sha = ${'f'.repeat(40)} WHERE node_attempt_id = ${attempt?.id ?? ''}`
+      assert.deepStrictEqual(yield* untracked(), { path: 'notes.md', line: 3, changed: false, untouched: false })
+      yield* sql`DELETE FROM workspace_snapshots WHERE node_attempt_id = ${attempt?.id ?? ''}`
+      assert.deepStrictEqual(yield* untracked(), { path: 'notes.md', line: 3, changed: false, untouched: false })
+
+      // Fixed, with no commit said to fix it: no commit is named.
+      yield* sql`UPDATE findings SET state = 'fixed', settled_at = ${new Date().toISOString()} WHERE id = ${heading?.id ?? ''}`
+      const fixed = (yield* queries.findings(task.taskId)).findings.find((one) => one.id === heading?.id)
+      assert.deepInclude(fixed, { state: 'fixed', commit: null })
+
+      // A report from before reports named their review, said before any finding was kept, is of no review: the latest run's are shown.
+      yield* sql`UPDATE thread_items SET created_at = '2000-01-01T00:00:00.000Z' WHERE id = ${report?.id ?? ''}`
+      const before = yield* queries.findings(task.taskId, report?.id ?? '')
+      assert.isNull(before.review)
+      assert.lengthOf(before.findings, 3)
+      // Every finding dismissed: none is shown, though the run found them.
+      yield* sql`UPDATE findings SET state = 'dismissed', settled_at = ${new Date().toISOString()}`
+      assert.deepStrictEqual(yield* queries.findings(task.taskId, report?.id ?? ''), { findings: [], review: null })
       release()
       yield* Fiber.join(reporting)
     }).pipe(

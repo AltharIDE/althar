@@ -298,6 +298,19 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('removes a folder once the wait the person chose is up, and by hand removes nothing for a task it doesn’t know', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 10)
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.setWait('week')
+      assert.strictEqual(yield* cleanup.wait, 'week')
+      yield* cleanup.sweep
+      assert.isFalse(existsSync(task.worktree))
+      assert.match((yield* folderLines(task.threadId))[0]?.title ?? '', /^Folder removed a week after the task finished/)
+      assert.deepStrictEqual(yield* cleanup.remove('task_unknown', null, yield* person), { freed: 0, failed: 0 })
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('brings a removed folder back on its branch as its task reopens, and says so', () =>
     Effect.gen(function* () {
       const task = yield* finished('abandoned', 3)
@@ -756,6 +769,20 @@ describe('the words for a folder going', () => {
     assert.strictEqual(sizeWords(300 * 1024), 'under 1 MB')
     assert.strictEqual(sizeWords(0), '0 MB')
     assert.strictEqual(goneWords('hand', 7, 300 * 1024), 'You removed its folder · under 1 MB')
+    assert.strictEqual(goneWords('wait', 7, null), 'Folder removed a week after the task finished')
+    assert.strictEqual(goneWords('clean', 7, 1.5 * 1024 ** 3), 'Folder removed when you cleaned up · 1.5 GB')
+  })
+
+  it('counts a folder that is gone as nothing, and can’t say what one it can’t look at holds', async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'althar-owned-')))
+    assert.strictEqual(await ownedBytes([join(root, 'gone')]), 0)
+    // A name longer than the file system allows can't be looked at, by anyone: a part is not the whole.
+    const failed = await ownedBytes([join(root, 'x'.repeat(300))]).then(
+      () => false,
+      () => true,
+    )
+    removeTreeSync(root)
+    assert.isTrue(failed)
   })
 
   it('counts a file hardlinked from outside folders as nothing, and one linked only inside them once, across them', async () => {

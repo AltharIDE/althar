@@ -150,6 +150,33 @@ describe('direct HTTPS and WSS home connections', () => {
     ),
   )
 
+  it.live('refuses a challenge for another home, an upgrade without a device proof or with a garbled one, and one past the rate', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { instance, code } = yield* home
+        const agent = yield* homeHttpsAgent(code.origin, code)
+        const target = yield* completeDevicePairing(code, yield* createDeviceKey, 'Desktop')
+        const json = { 'content-type': 'application/json' }
+        const challenge = (homeId: string) =>
+          probe(code.origin, agent, json, '/v1/connections/challenge', JSON.stringify({ homeId, deviceId: target.deviceId }))
+        assert.strictEqual(yield* challenge(instance.homeId), 200)
+        assert.strictEqual(yield* challenge(`home_${'0'.repeat(32)}`), 403)
+        const upgrade = {
+          connection: 'Upgrade',
+          upgrade: 'websocket',
+          'sec-websocket-version': '13',
+          'sec-websocket-key': randomBytes(16).toString('base64'),
+        }
+        assert.strictEqual(yield* probe(code.origin, agent, upgrade, '/v1/api'), 403)
+        assert.strictEqual(yield* probe(code.origin, agent, { ...upgrade, authorization: 'Bearer token' }, '/v1/api'), 403)
+        assert.strictEqual(yield* probe(code.origin, agent, { ...upgrade, authorization: 'Althar-Device not+base64url' }, '/v1/api'), 403)
+        // Past its rate, an upgrade is told to come back later, as a request is.
+        yield* Effect.forEach(Array.from({ length: 60 }), () => probe(code.origin, agent))
+        assert.strictEqual(yield* probe(code.origin, agent, upgrade, '/v1/api'), 429)
+      }).pipe(Effect.provide(environment)),
+    ),
+  )
+
   it.live('pairs once and reconnects to the shared API without an invitation, relay or private socket secret', () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -239,6 +239,21 @@ describe('protected permission approvals', () => {
         tlsCertificate: new X509Certificate(certificate).raw.toString('base64url'),
       }
       const agent = yield* homeHttpsAgent(target.origin, target)
+      // Besides the home's info, only the approval pages answer a GET: any other path is refused.
+      const got = (path: string) =>
+        Effect.promise(
+          () =>
+            new Promise<number>((resolve) => {
+              const req = request(new URL(path, target.origin), { agent }, (res) => {
+                res.resume()
+                resolve(res.statusCode ?? 0)
+              })
+              req.once('error', () => resolve(0))
+              req.end()
+            }),
+        )
+      expect(yield* got('/approve-permission')).toBe(200)
+      expect(yield* got('/approve-permission/elsewhere')).toBe(403)
       const sign = (message: string) => signDeviceMessage(key.privateKey, message)
       const { api, info } = yield* apiClient(yield* openHttpsConnection(target, sign))
       expect(info.identity.role).toBe('socket')

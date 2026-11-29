@@ -271,6 +271,50 @@ describe('a lead reading a task whose folder was removed', () => {
   })
 })
 
+describe('a lead reading a task whose folder was removed, and whose branch can’t all be read', () => {
+  it.live(
+    'reads from where it started where its start ref is gone, and says it has no branch where its branch or repository is gone',
+    () => {
+      const root = repository()
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const projectId = yield* opened(root)
+        const lead = leadOf(projectId, yield* made(projectId, 'Retry the checkout'))
+        const theirs = yield* made(projectId, 'Go service for payments')
+        writeFileSync(join(theirs.path, 'notes.md'), 'Payments\n')
+        git(theirs.path, 'add', 'notes.md')
+        git(theirs.path, 'commit', '-q', '-m', 'Notes')
+        removeTreeSync(theirs.path)
+        const read = () => callTool(lead, 'read_task_diff', { task: theirs.slug })
+        const unbranched = 'no branch yet: it has changed nothing in the repository'
+
+        // The ref its branch started from is nowhere now: its change is read from the commit it started at.
+        yield* sql`UPDATE workspaces SET base_ref = 'origin/nowhere' WHERE task_id = ${theirs.taskId}`
+        const started = yield* read()
+        assert.include(started, 'its folder was removed')
+        assert.include(started, 'where its branch started from origin/nowhere')
+        assert.include(started, '+Payments')
+
+        // Its repository's checkout isn't where it was: nothing is there to read its branch from.
+        const [location] = yield* sql<{ path: string }>`SELECT path FROM repository_locations`
+        yield* sql`UPDATE repository_locations SET path = ${join(root, 'moved')}`
+        assert.include(yield* read(), unbranched)
+        yield* sql`UPDATE repository_locations SET path = ${location?.path ?? root}`
+
+        // Its branch is gone from the repository too.
+        const [workspace] = yield* sql<{ branch: string }>`SELECT branch FROM workspaces WHERE task_id = ${theirs.taskId}`
+        git(root, 'worktree', 'prune')
+        git(root, 'branch', '-q', '-D', workspace?.branch ?? '')
+        assert.include(yield* read(), unbranched)
+
+        // Never branched at all.
+        yield* sql`UPDATE workspaces SET branched_at = NULL WHERE task_id = ${theirs.taskId}`
+        assert.include(yield* read(), unbranched)
+      }).pipe(Effect.provide(runtime()))
+    },
+  )
+})
+
 describe('git in a folder someone else works in', () => {
   it.live('reads it on a copy of its index, which git refreshes in its place', () => {
     const root = repository()

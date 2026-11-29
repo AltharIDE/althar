@@ -1,5 +1,16 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  chmodSync,
+  linkSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import * as fs from 'node:fs/promises'
 import { join, parse } from 'node:path'
 
@@ -10,7 +21,7 @@ import { workerTestDirectory as temporary } from './workerTestFiles'
 
 vi.mock(import('node:fs/promises'), async (importOriginal) => {
   const actual = await importOriginal()
-  return { ...actual, open: vi.fn(actual.open) }
+  return { ...actual, open: vi.fn(actual.open), link: vi.fn(actual.link) }
 })
 
 describe('private durable host files', () => {
@@ -89,4 +100,44 @@ describe('private durable host files', () => {
       await expect(readPrivate(root, 10)).rejects.toMatchObject({ code: 'UnsafePermissions' })
     },
   )
+
+  it.skipIf(process.platform === 'win32')('refuses a file that grows past its limit while it is read', async () => {
+    const root = temporary()
+    const file = join(root, 'growing')
+    writeFileSync(file, 'abc', { mode: 0o600 })
+    const original = vi.mocked(fs.open).getMockImplementation()!
+    vi.mocked(fs.open).mockImplementationOnce(async (...args) => {
+      const handle = await original(...args)
+      const stat = handle.stat.bind(handle)
+      // Small as it is looked at, and longer by the time it is read.
+      handle.stat = (async () => {
+        const stats = await stat()
+        appendFileSync(file, 'defghij')
+        return stats
+      }) as typeof handle.stat
+      return handle
+    })
+    await expect(readPrivate(file, 5)).rejects.toMatchObject({ code: 'CorruptVault' })
+  })
+
+  it('passes on what it can’t say of a failure, a link refused for another reason, and a directory that can’t be synced', async () => {
+    const root = temporary()
+    const file = join(root, 'private')
+    // A failure whose code isn't a name is passed on as it is.
+    const odd = Object.assign(new Error('odd'), { code: 5 })
+    vi.mocked(fs.open).mockRejectedValueOnce(odd)
+    await expect(readPrivate(file, 10)).rejects.toBe(odd)
+    // Creating refused for something other than the name being taken: nothing is published, nothing is left aside.
+    vi.mocked(fs.link).mockRejectedValueOnce(Object.assign(new Error('not permitted'), { code: 'EPERM' }))
+    await expect(writePrivate(file, 'value', false)).rejects.toMatchObject({ code: 'EPERM' })
+    expect(readdirSync(root)).toEqual([])
+    // Removing: its directory's sync failing for another reason than its being gone is said.
+    if (process.platform !== 'win32') {
+      const original = vi.mocked(fs.open).getMockImplementation()!
+      vi.mocked(fs.open)
+        .mockImplementationOnce(original)
+        .mockRejectedValueOnce(Object.assign(new Error('input/output error'), { code: 'EIO' }))
+      await expect(removePrivate(file, 10)).rejects.toMatchObject({ code: 'EIO' })
+    }
+  })
 })
