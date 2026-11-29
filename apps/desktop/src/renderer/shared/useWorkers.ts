@@ -85,12 +85,14 @@ export const useRemoveWorker = (): RemoveWorkerModel => {
 }
 
 /**
- * The worker a task runs on, or went offline during, as its board card's tag names it (ADR-103): none where it runs on
- * the home, or before the first reading. Read from the home's workers, which the load meter reads too: each holds one
- * task at a time, and says which.
+ * The worker a task runs on, as its board card's tag names it (ADR-103), and whether it is offline: the one its plan
+ * places it on (its card's `workerId`), named and judged from the home's workers. None on the home, before the first
+ * reading, or from an older home that doesn't say where a task runs. Not from which worker holds it: one gone offline
+ * holds a task until it says it stopped, long after the task has moved home.
  */
-export const runsOnOf = (workers: HomeWorkers | null, taskId: string): BoardRunsOn | null => {
-  const worker = workers?.workers.find((one) => one.task?.taskId === taskId)
+export const runsOnOf = (workers: HomeWorkers | null, workerId: string | undefined): BoardRunsOn | null => {
+  if (workerId === undefined) return null
+  const worker = workers?.workers.find((one) => one.workerId === workerId)
   if (worker === undefined) return null
   return worker.connected ? { name: workerName(worker) } : { name: workerName(worker), offline: true }
 }

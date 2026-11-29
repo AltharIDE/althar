@@ -3154,6 +3154,11 @@ export const TaskCard = Schema.Struct({
   kind: TaskKind,
   /** The task whose lead started it (ADR-097: leads start tasks), which its card names; absent for one the person or the coordinator started. */
   startedBy: Schema.optional(Schema.Struct({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String })),
+  /**
+   * The worker it runs on now, by id, as its plan places it once started (ADR-103); absent on the home, before it starts,
+   * or from an older home. A move to the home drops it, whatever the worker still holds.
+   */
+  workerId: Schema.optional(Schema.String),
   /** A plain task's pictures and files, while it has some; null or absent otherwise. */
   handed: Schema.optional(Schema.NullOr(Handed)),
   /** The pull request a review task reads, and how its review stands; null or absent for any other task. */

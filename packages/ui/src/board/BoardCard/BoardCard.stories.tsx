@@ -131,8 +131,10 @@ export const RunsOnAWorkerNarrow: Story = {
   decorators: [(Story) => <div style={{ width: 186, paddingTop: 14 }}>{Story()}</div>],
   parameters: { pseudo: { hover: ['article'] } },
   play: async ({ canvasElement }) => {
-    const tag = canvasElement.querySelector('article > p')!
+    const tag = canvasElement.querySelector<HTMLElement>('article > p')!
     const card = canvasElement.querySelector('article')!
+    // Cut on screen, said whole on hover.
+    await expect(tag.title).toBe('Runs on gpu-runner-frankfurt-02.internal.example, offline')
     // Where there is layout to measure (a browser, not jsdom): inside the card's width.
     if (card.getBoundingClientRect().width === 0) return
     await expect(tag.getBoundingClientRect().right).toBeLessThanOrEqual(card.getBoundingClientRect().right)

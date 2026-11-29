@@ -203,6 +203,7 @@
   line-height: 18px;
   color: var(--t-2);
   white-space: nowrap;
+  /* it takes the pointer only once shown, for its whole name on hover; hidden, it is not there to press */
   pointer-events: none;
   opacity: 0;
   transform: translateY(3px);
@@ -230,12 +231,15 @@
 }
 .card:hover .runsOn,
 .card:focus-within .runsOn {
+  pointer-events: auto;
+  cursor: pointer;
   opacity: 1;
   transform: none;
   transition-delay: 120ms;
 }
 @media (hover: none) {
   .runsOn {
+    pointer-events: auto;
     opacity: 1;
     transform: none;
   }

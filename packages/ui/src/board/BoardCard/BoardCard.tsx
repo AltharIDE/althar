@@ -219,12 +219,17 @@ export function StartedBy({
   )
 }
 
-/** The worker a card's task runs on, in its tag: said whole to a screen reader, its name alone on screen. */
-function RunsOn({ runsOn, text }: { runsOn: BoardRunsOn; text: BoardCardText }) {
+/**
+ * The worker a card's task runs on, in its tag: said whole to a screen reader, its name alone on screen, cut with "…"
+ * where the card is narrow and said whole on hover. A press on it opens the task, as one anywhere on the card does; the
+ * card's own button is what the keyboard reaches.
+ */
+function RunsOn({ runsOn, text, onOpen }: { runsOn: BoardRunsOn; text: BoardCardText; onOpen: (() => void) | undefined }) {
   const offline = runsOn.offline === true
   const said = offline ? `${text.runsOn(runsOn.name)}, ${text.offline.toLowerCase()}` : text.runsOn(runsOn.name)
   return (
-    <p className={cx(s.runsOn, offline && s.runsOnOffline)}>
+    // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions -- the card's own button is the keyboard's way in; this only keeps a press on the tag from falling through to nothing
+    <p className={cx(s.runsOn, offline && s.runsOnOffline)} title={said} onClick={onOpen}>
       <Icon name={offline ? 'offline' : 'worker'} size={11} />
       <span className={s.runsOnName} aria-hidden="true">
         {runsOn.name}
@@ -273,7 +278,7 @@ export function BoardCard({
   const named = local ? t.local(own) : own
   return (
     <article className={cx(b.card, s.card, s[status], className)} aria-current={current || undefined} {...rest}>
-      {runsOn !== undefined && runsOn !== null && <RunsOn runsOn={runsOn} text={t} />}
+      {runsOn !== undefined && runsOn !== null && <RunsOn runsOn={runsOn} text={t} onOpen={onOpen} />}
       {/* One line however narrow the lane: its kind gives way first, then its word; how long stays whole. */}
       <div className={cx(b.top, s.top)}>
         <span className={s.word}>

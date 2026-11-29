@@ -2960,6 +2960,10 @@ export class Queries extends Context.Service<
             ...(task.parentId === null || task.parentSlug === null || task.parentTitle === null || task.parentThread === null
               ? {}
               : { startedBy: { taskId: task.parentId, slug: task.parentSlug, title: task.parentTitle, threadId: task.parentThread } }),
+            // The worker it runs on now, as its plan places it once started: the board names it on the card.
+            ...((one) => (task.planState === 'accepted' && typeof one === 'string' && one !== '' ? { workerId: one } : {}))(
+              field(parameters, 'workerId'),
+            ),
             // What a plain task handed back, small on its card while it waits for the person.
             handed: kind === 'plain' ? yield* handedFor(task.threadId, latest?.content ?? null, task.runAt) : null,
             reviewing,
