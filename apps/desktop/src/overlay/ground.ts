@@ -16,8 +16,9 @@ import { describe } from './describe'
  * board at a time, fitted. Its tools: pointing at a part of a board (the
  * part is outlined and named; a press takes it, for the person to say what
  * they think in Althar's window, over a picture of it), moving around by
- * dragging (or with the space bar held), and using the boards as the pages
- * they are. Comments already made on parts show as numbered pins. What
+ * dragging, and using the boards as the pages they are. With any of them, a
+ * drag with the middle button, or with the left one and the space bar held,
+ * moves around from wherever it starts, and presses nothing. Comments already made on parts show as numbered pins. What
  * changes, and what the person took or pressed, the main process hears by
  * asking `next`, which answers once there is news.
  */
@@ -137,6 +138,10 @@ const VIOLET = '#7a3ff0'
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif)$/i
 
+/** Where a press is the board's own even with the space bar held: a field it types in, or a control it presses. */
+const SPACE_IS_THEIRS =
+  'input, textarea, select, button, summary, video, audio, [contenteditable]:not([contenteditable="false"]), [role="button"]'
+
 /** A board's file as an address beside the ground's own page, which is under `.althar/`. */
 const addressOf = (file: string) => `../${file.split('/').map(encodeURIComponent).join('/')}`
 
@@ -163,6 +168,7 @@ const STYLE = `
   .althar-catch[data-tool='point'] { cursor: crosshair; }
   .althar-catch[data-tool='hand'], .althar-catch[data-moving] { cursor: grab; }
   .althar-catch[data-dragging] { cursor: grabbing; }
+  html[data-panning], html[data-panning] * { cursor: grabbing !important; }
   .althar-catch[data-tool='use']:not([data-moving]) { pointer-events: none; }
   .althar-controls { position: fixed; inset: 0; pointer-events: none; z-index: 1; }
   [hidden] { display: none !important; }
@@ -182,6 +188,7 @@ const OVERLAY = `
     pointer-events: auto; cursor: pointer; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); font-variant-numeric: tabular-nums; }
   .pin.answered { background: #8b8478; }
   .pin.draft { background: #fff; color: ${VIOLET}; border-color: ${VIOLET}; }
+  :host([data-panning]) .pin { cursor: grabbing; }
   [hidden] { display: none !important; }
 `
 
@@ -382,6 +389,8 @@ const install = (): Ground => {
       size.textContent = `${def.width} × ${def.height}`
       label.append(title, size)
       const content = PICTURE.test(def.file) ? document.createElement('img') : document.createElement('iframe')
+      // Each page a board loads hears the drags and the space bar that start in it.
+      if (content instanceof HTMLIFrameElement) content.addEventListener('load', () => listenIn(content))
       content.src = addressOf(def.file)
       if (content instanceof HTMLIFrameElement) content.title = def.name
       else content.alt = def.name
@@ -503,7 +512,7 @@ const install = (): Ground => {
   const draw = () => {
     frame = 0
     mounted()
-    const shown = taken ?? (state.tool === 'point' && !spaceHeld ? outlined : null)
+    const shown = taken ?? (state.tool === 'point' && !spaceHeld && drag === null ? outlined : null)
     if (shown !== null && shown.element.isConnected) {
       const box = boxOf(shown)
       Object.assign(outline.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` })
@@ -560,15 +569,158 @@ const install = (): Ground => {
 
   /* ——— The pointer ——— */
 
-  let drag: { readonly x: number; readonly y: number; readonly pan: { x: number; y: number } } | null = null
+  /*
+   * A drag that moves the canvas: the middle button's, whatever the tool, or the left one's while moving (the hand, or
+   * the space bar held). It is heard before whatever is under it, a board's own page, a pin or a control, which never
+   * hears the press. A press in a board is heard in the board's document, where its moves stay until it is let go, and
+   * is placed in the view by where the board is at that moment, so it holds as the canvas moves under it.
+   */
+  let drag: {
+    readonly pointer: number
+    readonly x: number
+    readonly y: number
+    readonly pan: { x: number; y: number }
+    readonly end: () => void
+  } | null = null
+  /* A press that moved the canvas clicks nothing as it is let go. */
+  let swallow = false
+
+  const inView = (event: PointerEvent, frame: HTMLIFrameElement | null) => {
+    if (frame === null) return { x: event.clientX, y: event.clientY }
+    const box = frame.getBoundingClientRect()
+    return { x: box.left + event.clientX * state.zoom, y: box.top + event.clientY * state.zoom }
+  }
+
+  const stop = (event: Event) => {
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
+  /** The hand shown wherever the pointer goes while it drags, in the ground's document and in the board's it started in. */
+  const grabbing = (inside: Document | null) => {
+    const style = inside === null ? null : inside.createElement('style')
+    if (style !== null) {
+      style.textContent = '*, *::before, *::after { cursor: grabbing !important }'
+      inside?.documentElement.append(style)
+    }
+    document.documentElement.toggleAttribute('data-panning', true)
+    host.toggleAttribute('data-panning', true)
+    catcher.toggleAttribute('data-dragging', true)
+    return () => {
+      style?.remove()
+      document.documentElement.removeAttribute('data-panning')
+      host.removeAttribute('data-panning')
+      catcher.removeAttribute('data-dragging')
+    }
+  }
+
+  const release = () => {
+    if (drag === null) return
+    drag.end()
+    drag = null
+    redraw()
+    changed()
+  }
+
+  /** Hears a document's drags: the ground's own (no frame), or a board's. */
+  const listenPointer = (target: Window, frame: HTMLIFrameElement | null) => {
+    target.addEventListener(
+      'pointerdown',
+      (event) => {
+        swallow = false
+        const pressed = event.target as Element
+        // A left press on the controls, or on a menu of theirs, is theirs even while moving.
+        const theirs = frame === null && (layer.contains(pressed) || pressed.closest?.('[role="menu"]') != null)
+        // With the hand and no space bar, a pin is still pressed to open its comment.
+        const left = event.button === 0 && !theirs && (spaceHeld || (state.tool === 'hand' && pressed !== host))
+        if (event.button !== 1 && !left) return
+        stop(event)
+        release()
+        swallow = true
+        const holder = target.document.documentElement
+        try {
+          holder.setPointerCapture(event.pointerId)
+        } catch {
+          // Let go already: the drag ends with the news of it.
+        }
+        const end = grabbing(frame === null ? null : target.document)
+        drag = { pointer: event.pointerId, ...inView(event, frame), pan, end }
+        redraw()
+      },
+      true,
+    )
+    target.addEventListener(
+      'pointermove',
+      (event) => {
+        if (drag === null || event.pointerId !== drag.pointer) return
+        // Let go where it wasn't heard, as over a board laid out again under it.
+        if (event.buttons === 0) return release()
+        stop(event)
+        const to = inView(event, frame)
+        pan = { x: drag.pan.x + to.x - drag.x, y: drag.pan.y + to.y - drag.y }
+        fitted = false
+        apply()
+      },
+      true,
+    )
+    for (const kind of ['pointerup', 'pointercancel'] as const)
+      target.addEventListener(
+        kind,
+        (event) => {
+          if (drag === null || event.pointerId !== drag.pointer) return
+          stop(event)
+          release()
+          // The clicks a release makes come before this; a later one, from the keyboard, is the person's.
+          setTimeout(() => (swallow = false))
+        },
+        true,
+      )
+    // Nothing of the press that moved the canvas reaches what it was on; nor does a middle press ever, so it neither
+    // starts the browser's scrolling nor opens a link in a new tab.
+    for (const kind of ['mousedown', 'mouseup', 'click', 'auxclick', 'dblclick', 'dragstart'] as const)
+      target.addEventListener(
+        kind,
+        (event) => {
+          if (swallow || drag !== null || (event as MouseEvent).button === 1) stop(event)
+        },
+        true,
+      )
+  }
+
+  /** A board's own page hears the same drags, and the space bar where the keyboard is in it and not in a field of it. */
+  const listenIn = (frame: HTMLIFrameElement) => {
+    let inside: Window | null = null
+    try {
+      inside = frame.contentDocument === null ? null : frame.contentWindow
+    } catch {
+      // A board that went to another origin keeps its presses to itself.
+    }
+    if (inside === null) return
+    listenPointer(inside, frame)
+    inside.addEventListener(
+      'keydown',
+      (event) => {
+        if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
+        if ((event.target as Element).closest?.(SPACE_IS_THEIRS) != null) return
+        event.preventDefault()
+        holdSpace(true)
+      },
+      true,
+    )
+    inside.addEventListener('keyup', (event) => event.key === ' ' && holdSpace(false), true)
+    inside.addEventListener('blur', () => holdSpace(false))
+  }
+
+  const holdSpace = (held: boolean) => {
+    if (spaceHeld === held) return
+    spaceHeld = held
+    showTool()
+    redraw()
+  }
+
+  listenPointer(window, null)
 
   catcher.addEventListener('pointermove', (event) => {
-    if (drag !== null) {
-      pan = { x: drag.pan.x + event.clientX - drag.x, y: drag.pan.y + event.clientY - drag.y }
-      fitted = false
-      apply()
-      return
-    }
     if (state.tool !== 'point' || moving()) return
     under = at(event.clientX, event.clientY)
     outlined = under
@@ -583,12 +735,6 @@ const install = (): Ground => {
   catcher.addEventListener('pointerdown', (event) => {
     event.preventDefault()
     event.stopPropagation()
-    if (event.button === 1 || moving()) {
-      catcher.setPointerCapture(event.pointerId)
-      catcher.toggleAttribute('data-dragging', true)
-      drag = { x: event.clientX, y: event.clientY, pan }
-      return
-    }
     if (event.button !== 0) return
     // A page's name opens that page; a board's name, that board on its own.
     const label = document
@@ -613,15 +759,6 @@ const install = (): Ground => {
     redraw()
     tell({ kind: 'pointed', ...partOf(part) })
   })
-  const release = (event: PointerEvent) => {
-    if (drag === null) return
-    drag = null
-    catcher.toggleAttribute('data-dragging', false)
-    if (catcher.hasPointerCapture(event.pointerId)) catcher.releasePointerCapture(event.pointerId)
-    changed()
-  }
-  catcher.addEventListener('pointerup', release)
-  catcher.addEventListener('pointercancel', release)
   for (const kind of ['click', 'mousedown', 'mouseup', 'dblclick', 'auxclick', 'contextmenu'])
     catcher.addEventListener(kind, (event) => {
       event.preventDefault()
@@ -654,12 +791,7 @@ const install = (): Ground => {
     const key = event.key
     if (key === ' ') {
       event.preventDefault()
-      if (!spaceHeld) {
-        spaceHeld = true
-        showTool()
-        redraw()
-      }
-      return
+      return holdSpace(true)
     }
     if (key === 'Escape') {
       if (taken !== null) taken = null
@@ -686,16 +818,10 @@ const install = (): Ground => {
     }
   })
   document.addEventListener('keyup', (event) => {
-    if (event.key !== ' ') return
-    spaceHeld = false
-    showTool()
-    redraw()
+    if (event.key === ' ') holdSpace(false)
   })
-  window.addEventListener('blur', () => {
-    if (!spaceHeld) return
-    spaceHeld = false
-    showTool()
-  })
+  // The keyboard gone elsewhere takes the space bar's release with it.
+  window.addEventListener('blur', () => holdSpace(false))
   // A view that grows or shrinks lays its boards out again for its new shape, where they were fitted to it.
   window.addEventListener('resize', () => {
     if (!fitted) return redraw()
