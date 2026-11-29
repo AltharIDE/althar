@@ -9,7 +9,6 @@ import { Icon } from '../../src/foundations/Icon/Icon'
 import { Button } from '../../src/primitives/Button/Button'
 import { Dialog } from '../../src/primitives/Dialog/Dialog'
 import { Field } from '../../src/primitives/Field/Field'
-import { LinkButton } from '../../src/primitives/LinkButton/LinkButton'
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../src/primitives/Menu/Menu'
 import { Problem } from '../../src/primitives/Problem/Problem'
 import { AgentsAtOnce, KeepAwake, SettingGroup, SettingList, SettingRow, SettingSwitch } from '../../src/setup/Preferences/Preferences'
@@ -121,9 +120,6 @@ const placeIn = (id: PlaceId, scenario: Scenario): Place =>
 
 /** The default: where new tasks go with nothing chosen, and where they go meanwhile when the chosen place can't take them. */
 const fallbackOf = (scenario: Scenario): PlaceId => (scenario.home === undefined ? 'mac' : 'mini')
-
-/** A task's folder, about what one takes here: a fresh worktree, its setup's installs. */
-const A_FOLDER = 2.3 * GB
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
@@ -319,64 +315,6 @@ function ChooseFolder({ home, onPick, onClose }: { home?: string; onPick: (id: P
 
 /* ── Shared bits ─────────────────────────────────────────────────────────── */
 
-/** A lasting state of the setting, short of an error: warm, with what to do beside it. Not announced on load. */
-function Warn({ children, action }: { children: ReactNode; action?: ReactNode }) {
-  return (
-    <p className={l.warn}>
-      <Icon name="problem" size={13} className={l.warnMark} />
-      <span>{children}</span>
-      {action !== undefined && <span className={l.warnAction}>{action}</span>}
-    </p>
-  )
-}
-
-/** What's wrong with where new tasks go, in words, and the way out. */
-function problemLine(scenario: Scenario, chosen: Place, onDefault: () => void, onChange?: () => void): ReactNode {
-  const change = onChange === undefined ? null : <LinkButton onClick={onChange}>Change…</LinkButton>
-  const fallback = PLACES[fallbackOf(scenario)]
-  const waiting = scenario.held[chosen.id]?.count ?? 0
-  switch (scenario.problem) {
-    case 'missing':
-      return (
-        <Warn
-          action={
-            <>
-              <Button size="small" onClick={onDefault}>
-                Use {fallback.path}
-              </Button>
-              {change}
-            </>
-          }
-        >
-          {chosen.disk} isn’t connected. New tasks go in {fallback.path} until it is; its {plural(waiting, 'task')} wait for it.
-        </Warn>
-      )
-    case 'full':
-      return (
-        <Warn
-          action={
-            <>
-              <Button size="small">Clean up</Button>
-              {change}
-            </>
-          }
-        >
-          {chosen.disk} has {gb(chosen.free)} free, and a task’s folder here takes about {gb(A_FOLDER)}. New tasks go in {fallback.path}{' '}
-          until there’s room.
-        </Warn>
-      )
-    case 'slow':
-      return (
-        <Warn action={change ?? undefined}>
-          {chosen.disk} is a network share: a task’s folder took 48 s to make there, 6 s on {PLACES.mac.disk}, and agents wait on git as
-          they work.
-        </Warn>
-      )
-    default:
-      return null
-  }
-}
-
 /* ── Three takes on A · One folder ──────────────────────────────────────── */
 
 /** What every take holds: the folder chosen, the picker open, and whether the state's problem still stands. */
@@ -404,25 +342,6 @@ function useFolder(scenario: Scenario) {
 
 type Folder = ReturnType<typeof useFolder>
 
-/** What goes under, only where there's something to say: set outside, a problem, folders left behind. */
-function Lines({ scenario, f, change = false }: { scenario: Scenario; f: Folder; change?: boolean }) {
-  return (
-    <div className={l.unders}>
-      {scenario.env && (
-        <p className={l.line}>
-          Set by <code className={l.code}>ALTHAR_WORKTREES</code> where Althar starts.
-        </p>
-      )}
-      {problemLine(f.live, f.place, () => f.pick(f.fallback), change ? f.choose : undefined)}
-      {f.left.map(([id, held]) => (
-        <p key={id} className={l.line}>
-          {plural(held.count, 'earlier folder')} stay in <span className={l.mono}>{PLACES[id].path}</span> till their tasks finish.
-        </p>
-      ))}
-    </div>
-  )
-}
-
 /** The folder as a menu, the way a Mac's own settings choose one: the folder, the default, another, and Show. */
 function FolderMenu({
   scenario,
@@ -431,6 +350,7 @@ function FolderMenu({
   face,
   fix,
   tone,
+  ghost = false,
 }: {
   scenario: Scenario
   f: Folder
@@ -440,6 +360,8 @@ function FolderMenu({
   /** The way out of a problem, first in the menu. */
   fix?: ReactNode
   tone?: 'warm'
+  /** No box at rest: the box comes on hover, as the kit's quiet Select. */
+  ghost?: boolean
 }) {
   const name = f.place.path.split('/').filter(Boolean).at(-2) ?? f.place.path
   const options: PlaceId[] = [...new Set([f.chosen, f.fallback])]
@@ -449,7 +371,13 @@ function FolderMenu({
       align="end"
       width={320}
       trigger={
-        <button type="button" className={quiet ? l.menuQuiet : l.menuButton} data-tone={tone} disabled={scenario.env} title={f.place.path}>
+        <button
+          type="button"
+          className={ghost ? l.ghost : quiet ? l.menuQuiet : l.menuButton}
+          data-tone={tone}
+          disabled={scenario.env}
+          title={f.place.path}
+        >
           {face ?? (
             <>
               <Icon name="folder" size={14} />
@@ -479,28 +407,6 @@ function FolderMenu({
   )
 }
 
-/** A1 · The folder menu: one row, its control the folder itself; the path and free space in its line. */
-function TakeMenu({ scenario }: { scenario: Scenario }) {
-  const f = useFolder(scenario)
-  return (
-    <>
-      <SettingRow
-        title="Task folders"
-        glyph={<Icon name="folder" size={15} />}
-        note={
-          <>
-            <span className={l.mono}>{f.place.path}</span> · {f.free}
-          </>
-        }
-        under={<Lines scenario={scenario} f={f} />}
-      >
-        {() => <FolderMenu scenario={scenario} f={f} />}
-      </SettingRow>
-      {f.picker}
-    </>
-  )
-}
-
 /** A problem in a sentence, for the takes that keep the control quiet: what happens meanwhile, no buttons. */
 function shortProblem(f: Folder): string | null {
   const back = PLACES[f.fallback].path
@@ -514,110 +420,6 @@ function shortProblem(f: Folder): string | null {
     default:
       return null
   }
-}
-
-/** Folders made before, said briefly: where they stay. */
-function leftWords(f: Folder, words: (held: Held, place: Place) => ReactNode) {
-  return f.left.map(([id, held]) => (
-    <p key={id} className={l.line}>
-      {words(held, PLACES[id])}
-    </p>
-  ))
-}
-
-/** A4 · Plain words: no path at rest. The disk and its space in the line; the folder's name on the button; the path on hover and in the menu. */
-function TakeWords({ scenario }: { scenario: Scenario }) {
-  const f = useFolder(scenario)
-  const problem = shortProblem(f)
-  const on = scenario.home === undefined ? f.place.disk : `${scenario.home}’s disk`
-  return (
-    <>
-      <SettingRow
-        title="Task folders"
-        glyph={<Icon name="folder" size={15} />}
-        note={f.live.problem === 'missing' ? `On ${f.place.disk}, which isn’t connected` : `On ${on}, ${gb(f.place.free)} free`}
-        under={
-          problem !== null || f.left.length > 0 || scenario.env ? (
-            <div className={l.unders}>
-              {scenario.env && (
-                <p className={l.line}>
-                  Set by <code className={l.code}>ALTHAR_WORKTREES</code>.
-                </p>
-              )}
-              {problem !== null && <Warn>{problem}</Warn>}
-              {leftWords(f, (held, place) => `${plural(held.count, 'earlier folder')} stay on ${place.disk} till their tasks finish.`)}
-            </div>
-          ) : undefined
-        }
-      >
-        {() => (
-          <FolderMenu
-            scenario={scenario}
-            f={f}
-            face={
-              <>
-                <Icon name="folder" size={14} />
-                <span className={l.menuName}>Althar</span>
-              </>
-            }
-          />
-        )}
-      </SettingRow>
-      {f.picker}
-    </>
-  )
-}
-
-/** A5 · The disk in the control: its name and how full it is, as a small bar, on the button; the path in the line. */
-function TakeDisk({ scenario }: { scenario: Scenario }) {
-  const f = useFolder(scenario)
-  const problem = shortProblem(f)
-  const missing = f.live.problem === 'missing'
-  const used = missing ? 0 : 1 - f.place.free / f.place.total
-  return (
-    <>
-      <SettingRow
-        title="Task folders"
-        glyph={<Icon name="folder" size={15} />}
-        note={<span className={l.mono}>{f.place.path}</span>}
-        under={
-          problem !== null || f.left.length > 0 || scenario.env ? (
-            <div className={l.unders}>
-              {scenario.env && (
-                <p className={l.line}>
-                  Set by <code className={l.code}>ALTHAR_WORKTREES</code>.
-                </p>
-              )}
-              {problem !== null && <Warn>{problem}</Warn>}
-              {leftWords(f, (held, place) => (
-                <>
-                  {plural(held.count, 'earlier folder')} stay in <span className={l.mono}>{place.path}</span> till their tasks finish.
-                </>
-              ))}
-            </div>
-          ) : undefined
-        }
-      >
-        {() => (
-          <FolderMenu
-            scenario={scenario}
-            f={f}
-            {...(f.live.problem === undefined ? {} : { tone: 'warm' as const })}
-            face={
-              <>
-                <span className={l.diskName}>{scenario.home === undefined ? f.place.disk : scenario.home}</span>
-                <span className={l.meter} data-missing={missing} aria-hidden="true">
-                  <span style={{ width: `${used * 100}%` }} data-low={!missing && f.place.free < 3 * A_FOLDER} />
-                </span>
-                <span className={l.diskFree}>{missing ? 'Not connected' : `${gb(f.place.free)} free`}</span>
-              </>
-            }
-          />
-        )}
-      </SettingRow>
-      {f.picker}
-    </>
-  )
 }
 
 /** A6 · Trouble on the control: at rest A1, quieter; a problem marks the button itself, and its fix leads the menu. */
@@ -688,28 +490,131 @@ function TakeTrouble({ scenario }: { scenario: Scenario }) {
   )
 }
 
+/* ── Calm and sleek: one line of facts, no box at rest, a dot for trouble ── */
+
+/** What's wrong, in a few words, and what happens meanwhile. */
+function trouble(f: Folder): string | null {
+  const back = PLACES[f.fallback].path
+  switch (f.live.problem) {
+    case 'missing':
+      return `Not connected · new tasks use ${back}`
+    case 'full':
+      return `${gb(f.place.free)} left · new tasks use ${back}`
+    case 'slow':
+      return 'Network share · slower for agents'
+    default:
+      return null
+  }
+}
+
+/** The row's one line: trouble first, with its dot; then free space, folders left behind, or who set it. */
+function Facts({ scenario, f, path = false }: { scenario: Scenario; f: Folder; path?: boolean }) {
+  const t = trouble(f)
+  const parts: ReactNode[] = []
+  if (path) parts.push(<span className={l.calmPath}>{f.place.path}</span>)
+  if (t === null) parts.push(`${gb(f.place.free)} free`)
+  for (const [id, held] of f.left) parts.push(`${plural(held.count, 'earlier folder')} still in ${PLACES[id].path}`)
+  if (scenario.env) parts.push('Set by ALTHAR_WORKTREES')
+  return (
+    <span className={l.facts}>
+      {t !== null && (
+        <span className={l.trouble}>
+          <span className={l.dot} aria-hidden="true" />
+          {t}
+        </span>
+      )}
+      {parts.map((part, i) => (
+        <span key={i}>{part}</span>
+      ))}
+    </span>
+  )
+}
+
+/** The fix first, where there is one. */
+function fixFor(f: Folder): ReactNode {
+  if (f.live.problem !== 'missing' && f.live.problem !== 'full') return undefined
+  return (
+    <>
+      <MenuItem icon="arrow" onSelect={() => f.pick(f.fallback)}>
+        Use {PLACES[f.fallback].path} instead
+      </MenuItem>
+      <MenuSeparator />
+    </>
+  )
+}
+
+/** S1 · The path is the control: right-aligned, quiet, no box till hover. The line holds only facts. */
+function TakePath({ scenario }: { scenario: Scenario }) {
+  const f = useFolder(scenario)
+  return (
+    <>
+      <SettingRow title="Task folders" glyph={<Icon name="folder" size={15} />} note={<Facts scenario={scenario} f={f} />}>
+        {() => <FolderMenu scenario={scenario} f={f} ghost fix={fixFor(f)} face={<span className={l.ghostPath}>{f.place.path}</span>} />}
+      </SettingRow>
+      {f.picker}
+    </>
+  )
+}
+
+/** S2 · Where, as Finder says it: the disk, then the folder, quiet; the path stays in the menu and on hover. */
+function TakeCrumbs({ scenario }: { scenario: Scenario }) {
+  const f = useFolder(scenario)
+  const disk = scenario.home ?? f.place.disk
+  const folders = f.place.path.split('/').filter(Boolean)
+  const inner = f.chosen === f.fallback ? (scenario.home === undefined ? 'Home' : 'balazs') : (folders.at(-2) ?? '')
+  return (
+    <>
+      <SettingRow title="Task folders" glyph={<Icon name="folder" size={15} />} note={<Facts scenario={scenario} f={f} />}>
+        {() => (
+          <FolderMenu
+            scenario={scenario}
+            f={f}
+            ghost
+            fix={fixFor(f)}
+            face={
+              <span className={l.crumbs}>
+                <span>{f.chosen === f.fallback ? disk : inner}</span>
+                <Icon name="chevron" size={10} className={l.crumbSep} />
+                <span className={l.crumbLast}>Althar</span>
+              </span>
+            }
+          />
+        )}
+      </SettingRow>
+      {f.picker}
+    </>
+  )
+}
+
+/** S3 · Just a link: the row says where in its line, and Change is a word at its end, as plain as can be. */
+function TakeLink({ scenario }: { scenario: Scenario }) {
+  const f = useFolder(scenario)
+  return (
+    <>
+      <SettingRow title="Task folders" glyph={<Icon name="folder" size={15} />} note={<Facts scenario={scenario} f={f} path />}>
+        {() => <FolderMenu scenario={scenario} f={f} ghost fix={fixFor(f)} face={<span className={l.ghostWord}>Change</span>} />}
+      </SettingRow>
+      {f.picker}
+    </>
+  )
+}
+
 /* ── The page and its switcher ──────────────────────────────────────────── */
 
 type Dir = 'a' | 'b' | 'c' | 'd'
 const DIRS: Record<Dir, { name: string; line: string }> = {
-  a: { name: 'A1 Folder menu', line: 'Last round’s pick, for comparison: the path and space in the line, the folder as a menu.' },
+  a: { name: 'A6 Last round', line: 'Last round’s pick, for comparison.' },
   b: {
-    name: 'A4 Plain words',
-    line: 'No path at rest: the disk and its space in words, the folder’s name on the button, the path on hover and in the menu.',
+    name: 'S1 The path',
+    line: 'The path is the control, quiet, no box till hover. One line of facts; trouble is a dot and a few words.',
   },
-  c: {
-    name: 'A5 Disk on the button',
-    line: 'The button is the disk: its name, a small bar of how full it is, its free space. The path in the line.',
-  },
-  d: {
-    name: 'A6 Trouble on the button',
-    line: 'A1 at rest; a problem marks the button and takes the line, and its fix leads the menu. Nothing else under the row.',
-  },
+  c: { name: 'S2 Disk › Althar', line: 'Where, as Finder says it: the disk, then the folder. The full path on hover and in the menu.' },
+  d: { name: 'S3 Just Change', line: 'The path in the line with the facts, and Change, a quiet word at the end.' },
 }
-const PICKED: Dir = 'd'
+const PICKED: Dir = 'c'
 
 function Lab() {
-  const [dir, setDir] = useState<Dir>((params.get('d') as Dir) ?? 'a')
+  const [dir, setDir] = useState<Dir>((params.get('d') as Dir) ?? 'c')
   const [state, setState] = useState<StateId>((params.get('s') as StateId) ?? 'today')
   const [dark, setDark] = useState(params.get('theme') === 'dark')
   useEffect(() => {
@@ -734,13 +639,13 @@ function Lab() {
         <Frame scenario={scenario} key={key} inline>
           {() =>
             dir === 'a' ? (
-              <TakeMenu scenario={scenario} />
-            ) : dir === 'b' ? (
-              <TakeWords scenario={scenario} />
-            ) : dir === 'c' ? (
-              <TakeDisk scenario={scenario} />
-            ) : (
               <TakeTrouble scenario={scenario} />
+            ) : dir === 'b' ? (
+              <TakePath scenario={scenario} />
+            ) : dir === 'c' ? (
+              <TakeCrumbs scenario={scenario} />
+            ) : (
+              <TakeLink scenario={scenario} />
             )
           }
         </Frame>

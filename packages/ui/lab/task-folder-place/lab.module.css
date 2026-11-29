@@ -322,3 +322,81 @@
   display: block;
   margin-top: 2px;
 }
+
+/* The calm round: no box at rest, one line of facts, a dot for trouble. */
+.ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin-right: -8px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background var(--fast) var(--ease),
+    color var(--fast) var(--ease);
+}
+.ghost:hover,
+.ghost[data-state='open'] {
+  background: var(--tile);
+  color: var(--t-1);
+}
+.ghost:disabled {
+  cursor: default;
+  background: transparent;
+  color: var(--t-3);
+}
+.ghostPath {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ghostWord {
+  color: inherit;
+}
+.crumbs {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+.crumbSep {
+  color: var(--t-3);
+}
+.crumbLast {
+  color: var(--t-1);
+}
+.facts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0;
+}
+.facts > span + span::before {
+  content: '·';
+  margin: 0 6px;
+  color: var(--t-3);
+}
+.trouble {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--t-1);
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warm);
+}
+.calmPath {
+  font-family: var(--mono);
+  font-size: 0.94em;
+}
