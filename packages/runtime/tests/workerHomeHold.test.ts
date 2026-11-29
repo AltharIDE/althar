@@ -374,7 +374,8 @@ const checkoutWorker = () => {
   let folder: string | undefined
   let stopped = 0
   const sh = (command: string, env: Record<string, string> = {}) =>
-    execFileSync('/bin/sh', ['-c', command], {
+    // Git's own sh on Windows, found on its PATH, as the commands it runs are Git's.
+    execFileSync('sh', ['-c', command], {
       cwd: folder,
       env: {
         ...process.env,
