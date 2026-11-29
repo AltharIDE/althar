@@ -5,17 +5,19 @@ import { join } from 'node:path'
 import { Ids, newId } from '@althar/domain'
 import type { UsageWindow } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../src/Accounts'
-import { Agents } from '../src/Config'
-import { Limits } from '../src/Limits'
+import { type AgentEntry, Agents } from '../src/Config'
+import { Installs } from '../src/Installs'
+import { Limits, type Room } from '../src/Limits'
 import { Instance } from '../src/Instance'
 import { modelRooms } from '../src/modelRooms'
 import { Models } from '../src/Models'
 import { Policies } from '../src/Policies'
 import { Projects } from '../src/Projects'
+import { SignIns } from '../src/SignIns'
 import * as Runtime from '../src/Runtime'
 import { usableModels } from '../src/usableModels'
 import { fakeAgents, repository, runtime, task, until } from './support'
@@ -190,4 +192,101 @@ describe('each model’s room', () => {
       assert.strictEqual((yield* limits.pick({ agentId: 'opencode', projectId })).id, personal!.id)
     }).pipe(Effect.provide(runtime(':memory:', {}, { agents: goAgents })))
   })
+})
+
+/*
+ * Which models get a room at all, each service as a stub that says one
+ * thing: an agent not installed, signed out, or with no models offered gets
+ * none; nor does its default, a model it blocks, one no account can start,
+ * one whose account is signed out, one paid per use (unless its provider is a
+ * plan), or one with nothing read. One marked out says until when.
+ */
+describe('the models given a room', () => {
+  const room = (accountId: string, leftPercent: number): Room => ({
+    agentId: 'main',
+    accountId,
+    leftPercent,
+    resetsAt: null,
+    kind: 'five_hour',
+    label: null,
+  })
+  const definition = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    name: id,
+    signIn: { providers: { of: (model: string) => (model === 'go' ? 'go-plan' : undefined), plans: ['go-plan'] } },
+    ...extra,
+  })
+  const entries = [definition('gone', { cli: { command: 'gone' } }), definition('out'), definition('uncatalogued'), definition('main')].map(
+    (one) => ({ definition: one }) as unknown as AgentEntry,
+  )
+  const asked: Array<string | undefined> = []
+  const model = (id: string, name = id) => ({ id, name, description: null, efforts: [], effort: null })
+  const stubs = Layer.mergeAll(
+    Layer.succeed(Agents, Agents.of({ list: entries, get: () => Effect.die('unused') } as unknown as Agents['Service'])),
+    Layer.succeed(Installs, { locate: () => null } as unknown as Installs['Service']),
+    Layer.succeed(Models, {
+      catalog: Effect.succeed(
+        ['gone', 'out', 'main'].map((agentId) => ({
+          agentId,
+          probing: false,
+          blocked: agentId === 'main' ? ['blocked'] : [],
+          models:
+            agentId === 'main'
+              ? [
+                  model('auto', 'Default (recommended)'),
+                  ...['blocked', 'nopick', 'signedout', 'keyed', 'go', 'noroom', 'full', 'outfails', 'free'].map((id) => model(id)),
+                ]
+              : [model('any')],
+        })),
+      ),
+    } as unknown as Models['Service']),
+    Layer.succeed(SignIns, {
+      of: (agentId: string) => Effect.succeed(agentId === 'out' ? 'signed_out' : 'signed_in'),
+      account: (account: { id: string }) =>
+        Effect.succeed(
+          account.id === 'signedout'
+            ? { status: 'signed_out', paidBy: 'unknown' }
+            : { status: 'signed_in', paidBy: account.id === 'keyed' || account.id === 'go' ? 'key' : 'plan' },
+        ),
+    } as unknown as SignIns['Service']),
+    Layer.succeed(Accounts, { of: () => Effect.succeed([{ id: 'only' }]) } as unknown as Accounts['Service']),
+    Layer.succeed(Limits, {
+      // Each model starts on an account named as it is, so the stubs after can tell them apart.
+      pick: (input: { readonly agentId: string; readonly model: string; readonly projectId?: string }) => {
+        const id = input.model.split(' ')[0]!
+        asked.push('projectId' in input ? input.projectId : 'none')
+        return id === 'nopick' ? Effect.fail('no account') : Effect.succeed({ id, name: `${id}'s` })
+      },
+      room: (accountId: string) => Effect.succeed(accountId === 'noroom' ? Option.none() : Option.some(room(accountId, 40))),
+      outAccount: (accountId: string) =>
+        accountId === 'outfails'
+          ? Effect.fail('unreadable')
+          : Effect.succeed(
+              accountId === 'full'
+                ? Option.some({ agentId: 'main', accountId, resetsAt: null, until: '2025-01-01T05:00:00.000Z' })
+                : Option.none(),
+            ),
+    } as unknown as Limits['Service']),
+  )
+
+  it.effect('are only those a step could start on, with a plan read, and one marked out says until when', () =>
+    Effect.gen(function* () {
+      const rooms = yield* modelRooms('project')
+      assert.isTrue(asked.length > 0 && asked.every((one) => one === 'project'))
+      asked.length = 0
+      assert.deepStrictEqual(
+        rooms.map((one) => [one.agentId, one.model, one.accountName, one.several, one.leftPercent, one.outUntil]),
+        [
+          ['main', 'go', "go's", false, 40, undefined],
+          ['main', 'full', "full's", false, 40, '2025-01-01T05:00:00.000Z'],
+          ['main', 'outfails', "outfails's", false, 40, undefined],
+          ['main', 'free', "free's", false, 40, undefined],
+        ],
+      )
+      assert.isFalse('outUntil' in rooms[3]!)
+      // Without a project, the account is picked as the agent's anywhere.
+      assert.strictEqual((yield* modelRooms()).length, 4)
+      assert.isTrue(asked.length > 0 && asked.every((one) => one === 'none'))
+    }).pipe(Effect.provide(stubs)),
+  )
 })

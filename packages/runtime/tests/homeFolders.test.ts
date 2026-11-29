@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
 import { makeFakeService } from '@althar/connectors/testing'
@@ -15,6 +15,7 @@ import { RpcClient } from 'effect/rpc'
 
 import { connection, services } from '../src/Api'
 import { firstPlace, homeFolders } from '../src/homeFolders'
+import { placesFor } from '../src/repositoriesFound'
 import { Secrets } from '../src/Secrets'
 
 import { fakeAgents, fakeConnectors, HOST, ROOMY } from './support'
@@ -401,6 +402,21 @@ describe('the home’s folders', () => {
       assert.deepStrictEqual(second, first)
       assert.strictEqual(made, 2)
       assert.strictEqual(slashPath(first.place.where), '~/projects')
+    }),
+  )
+
+  it.effect('go in ~/projects still where every usual place is taken by something that isn’t a folder', () =>
+    Effect.gen(function* () {
+      const home = temp('althar-home-')
+      // Each place a file, so none takes code and none is free to be made.
+      for (const place of placesFor(home, 'linux')) {
+        mkdirSync(dirname(place), { recursive: true })
+        writeFileSync(place, 'not a folder\n')
+      }
+      const found = yield* homeFolders((path) => Effect.succeed(`grant:${path}`), home, 'linux')
+      assert.deepStrictEqual(found.repositories, [])
+      assert.strictEqual(slashPath(found.place.where), '~/projects')
+      assert.strictEqual(found.place.grant, `grant:${firstPlace(home, 'linux')}`)
     }),
   )
 
