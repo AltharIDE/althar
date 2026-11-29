@@ -529,8 +529,8 @@ export const Permission: Story = {
   args: CHANGE_PERMISSION,
   play: async ({ canvasElement }) => {
     const card = within(canvasElement)
-    await expect(card.getByText(/staging database/)).toBeInTheDocument()
-    await expect(card.getByText(/backfill-idempotency/)).toBeInTheDocument()
+    // What it asks, in one line: the command it would run.
+    await expect(card.getByText(/backfill-idempotency/).closest('p')).toHaveTextContent('Wants to run bun run')
     // Answered in its task: no Allow here.
     await expect(card.queryByText('Allow')).not.toBeInTheDocument()
   },
