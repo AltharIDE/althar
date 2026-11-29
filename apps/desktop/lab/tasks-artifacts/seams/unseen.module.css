@@ -19,9 +19,21 @@
 .facts {
   min-height: 1lh;
 }
-/* the row kept for where it is saved, where it isn't */
-.unsaved {
-  visibility: hidden;
+/* in git: a glyph at the by-line's end, quiet; where, in its tooltip */
+.git {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--t-4);
+}
+.gitAlone {
+  margin-left: auto;
+}
+.gitSaving {
+  opacity: 0.5;
+}
+.gitFailed {
+  color: var(--danger);
 }
 
 /* its versions, or which is new: the two in one place, one showing, morphing between them */

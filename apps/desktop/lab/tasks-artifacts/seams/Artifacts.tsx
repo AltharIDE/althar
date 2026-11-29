@@ -8,6 +8,7 @@ import { Button } from '../../../../../packages/ui/src/primitives/Button/Button'
 import { Heading, type HeadingLevel } from '../../../../../packages/ui/src/primitives/Heading/Heading'
 import { Menu, MenuCheckboxItem, MenuRadioGroup, MenuRadioItem } from '../../../../../packages/ui/src/primitives/Menu/Menu'
 import { Segmented } from '../../../../../packages/ui/src/primitives/Segmented/Segmented'
+import { VisuallyHidden } from '../../../../../packages/ui/src/primitives/VisuallyHidden/VisuallyHidden'
 import { type CanvasKind, canvasKindWords } from '../../../../../packages/ui/src/thread/Canvas/canvas'
 import { LiveDot } from '../../../../../packages/ui/src/primitives/LiveDot/LiveDot'
 import s from '../../../../../packages/ui/src/screens/Artifacts/Artifacts.module.css'
@@ -22,8 +23,8 @@ import u from './unseen.module.css'
  * new", or "New" for a first; the table puts a violet dot on its glyph.
  * Opening it sees it at once; back here, the words morph back to its versions.
  * One still drawing says so in cobalt. Every card is the same size: the grid's
- * rows are as tall as each other, and each card keeps a row for where it is
- * saved, whether it is or not.
+ * rows are as tall as each other, and each keeps its by-line, said or not.
+ * One saved in git has a glyph at that line's end, where in its tooltip.
  *
  * A project's Artifacts view (ADR-104): what its agents made to keep, every
  * lead's and the coordinator's together, as cards with a picture of each, or
@@ -597,29 +598,35 @@ function Card({
           <span className={s.cardWhen}>{row.when}</span>
         </span>
         <span className={cx(s.cardFacts, u.facts)}>
-          <span className={s.cardBy}>{row.by}</span>
+          {/* Made by its own chat goes without saying, as the "Its chat" task has it; the line stays, so every card is one height. */}
+          <span className={s.cardBy}>{row.by === 'Its chat' ? '' : row.by}</span>
           {row.openComments > 0 && (
             <span className={s.cardComments} aria-label={t.openComments(row.openComments)}>
               <Icon name="comment" size={12} />
               {row.openComments}
             </span>
           )}
-        </span>
-        {/* Where it is saved, or the row kept for it: every card the same height. */}
-        <span
-          className={cx(s.cardSaved, saved === null && u.unsaved, saved?.state === 'failed' && s.cardFailed)}
-          aria-hidden={saved === null}
-        >
-          <Icon name="commit" size={12} />
-          <span className={s.cardPath}>
-            {saved === null
-              ? ''
-              : saved.state === 'failed'
-                ? t.saveFailed
-                : saved.state === 'saving'
-                  ? t.savingTo(`${saved.repository}/${saved.path}`)
-                  : t.inGit(`${saved.repository}/${saved.path}`)}
-          </span>
+          {/* In git: a glyph at the line's end, where it is in its tooltip. */}
+          {saved !== null && (
+            <span
+              className={cx(
+                u.git,
+                row.openComments === 0 && u.gitAlone,
+                saved.state === 'saving' && u.gitSaving,
+                saved.state === 'failed' && u.gitFailed,
+              )}
+              title={
+                saved.state === 'failed'
+                  ? t.saveFailed
+                  : saved.state === 'saving'
+                    ? t.savingTo(`${saved.repository}/${saved.path}`)
+                    : t.inGit(`${saved.repository}/${saved.path}`)
+              }
+            >
+              <Icon name="commit" size={12} />
+              <VisuallyHidden>{saved.state === 'failed' ? t.saveFailed : t.inGit(`${saved.repository}/${saved.path}`)}</VisuallyHidden>
+            </span>
+          )}
         </span>
       </span>
     </button>
