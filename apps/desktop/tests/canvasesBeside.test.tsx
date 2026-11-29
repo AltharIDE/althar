@@ -395,7 +395,7 @@ describe('a canvas as the Artifacts view lists it', () => {
     expect(rowOf(summary(OTHER, 'plan', version(1, { by: { role: 'lead', taskId: 'task_2', taskTitle: null } })), now).by).toBe(
       'Lead of a task',
     )
-    expect(rowOf(summary(OTHER, 'plan', version(1, { by: { role: 'chat', taskId: 'task_3', taskTitle: null } })), now).by).toBe('Its chat')
+    expect(rowOf(summary(OTHER, 'plan', version(1, { by: { role: 'chat', taskId: 'task_3', taskTitle: null } })), now).by).toBe('')
   })
 
   it('shows a picture as itself, smaller', () => {

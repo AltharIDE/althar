@@ -6,6 +6,7 @@ import { MessageChannel } from 'node:worker_threads'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ledger } from '@althar/persistence-sqlite'
+import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import { Api, CANVASES_FOLDER, clientProtocol, emitterPort, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Effect, Layer } from 'effect'
@@ -23,6 +24,7 @@ import { git, gitExactly, gitOutcome, gitWithInput } from '../src/git'
 import { Instance } from '../src/Instance'
 import { Secrets } from '../src/Secrets'
 import type { ToolAccess } from '../src/ToolServer'
+import type { WorkerExecutionPlatform } from '../src/workerExecution'
 import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, repository } from './support'
 
 /*
@@ -37,7 +39,7 @@ import { callTool, fakeAgents, fakeConnectors, HOST, hosted, listTools, reposito
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 
-const connectedWith = (github?: FakeService) =>
+const connectedWith = (github?: FakeService, workers?: WorkerExecutionPlatform) =>
   Effect.gen(function* () {
     const channel = new MessageChannel()
     yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
@@ -52,6 +54,7 @@ const connectedWith = (github?: FakeService) =>
         connectors: fakeConnectors(github === undefined ? {} : { github }),
         accountsRoot: mkdtempSync(join(tmpdir(), 'althar-accounts-')),
         artifactsRoot: mkdtempSync(join(tmpdir(), 'althar-artifacts-')),
+        ...(workers === undefined ? {} : { workers }),
       }),
     )
     yield* Effect.forkScoped(
@@ -282,6 +285,74 @@ describe('a project’s canvases', () => {
           )
         }),
       ),
+  )
+
+  it.live('go to the lead’s folder on its worker as they come to the home, with what keeps them out of its commits', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const put: Array<{ worktree: string; paths: ReadonlyArray<string>; root?: true }> = []
+        let refuses = false
+        const setup = yield* connectedWith(undefined, {
+          list: () => [],
+          open: () => Effect.fail(new AgentStartFailed({ command: 'codex', reason: 'Not in this test.' })),
+          putFiles: (input) =>
+            refuses
+              ? Effect.fail(new AgentRequestFailed({ method: 'workspace/file', failure: 'transient', message: 'Update hermes-box.' }))
+              : Effect.sync(
+                  () =>
+                    void put.push({
+                      worktree: input.worktree,
+                      paths: input.files.map((file) => file.path),
+                      ...(input.root === true ? { root: true as const } : {}),
+                    }),
+                ),
+        })
+        const { first, second } = yield* project(setup)
+        draw(first.folder, 'notes', { 'README.md': '# Notes', 'more/plan.md': 'Plan' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'notes' })
+        // The second task's lead works on a worker.
+        const at = new Date().toISOString()
+        const hex = () => randomBytes(16).toString('hex')
+        const [definition, version] = [`wdef_${hex()}`, `wver_${hex()}`]
+        yield* setup.sql`INSERT INTO workflow_definitions (id, name, created_at) VALUES (${definition}, ${'placed-' + hex()}, ${at})`
+        yield* setup.sql`INSERT INTO workflow_versions (id, definition_id, version, content_hash, definition, created_at)
+          VALUES (${version}, ${definition}, 1, ${'0'.repeat(64)}, '{}', ${at})`
+        yield* setup.sql`INSERT INTO task_plans (id, project_id, task_id, workflow_version_id, parameters, proposed_by_actor_id, state, proposed_at, decided_at)
+          SELECT ${'plan_' + hex()}, project_id, id, ${version}, ${JSON.stringify({ workerId: 'wrk_' + '1'.repeat(32), steps: [] })},
+            (SELECT id FROM actors LIMIT 1), 'accepted', ${at}, ${at}
+          FROM tasks WHERE id = ${second.task.id}`
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }), 'Put v1 in')
+        // Already on the home, it still goes to the worker, which may not have it.
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }), 'already holds v1')
+        assert.deepStrictEqual(put, [
+          {
+            worktree: second.folder,
+            paths: [`${CANVASES_FOLDER}/.gitignore`, `${CANVASES_FOLDER}/notes/README.md`, `${CANVASES_FOLDER}/notes/more/plan.md`],
+          },
+          {
+            worktree: second.folder,
+            paths: [`${CANVASES_FOLDER}/.gitignore`, `${CANVASES_FOLDER}/notes/README.md`, `${CANVASES_FOLDER}/notes/more/plan.md`],
+          },
+        ])
+        // A lead on the home puts nothing on a worker.
+        yield* ask(setup, first.access, 'canvas_get', { name: 'notes' })
+        assert.lengthOf(put, 2)
+        // One the worker can't take says so.
+        refuses = true
+        assert.include(
+          yield* ask(setup, second.access, 'canvas_get', { name: 'notes' }),
+          'not in your folder on the worker: Update hermes-box.',
+        )
+        // A task of several repositories there: its version goes above them, to its lead's own folder there.
+        refuses = false
+        yield* setup.sql`CREATE TEMP TABLE another AS SELECT * FROM workspaces WHERE task_id = ${second.task.id} AND access = 'write'`
+        yield* setup.sql`UPDATE another SET id = ${'ws_' + hex()}, path = path || '-web', branch = branch || '-web'`
+        yield* setup.sql`INSERT INTO workspaces SELECT * FROM another`
+        yield* ask(setup, second.access, 'canvas_get', { name: 'notes' })
+        assert.strictEqual(put.at(-1)?.root, true)
+        assert.strictEqual(put.at(-1)?.worktree, second.folder)
+      }),
+    ),
   )
 
   it.live('never overwrite a copy’s edits: an untouched copy is reused or replaced, an edited one left and the version put beside it', () =>
@@ -1050,6 +1121,23 @@ describe('an artifact’s own chat', () => {
         const [after] = yield* client.ListCanvases({ projectId: opened.id })
         assert.strictEqual(after?.latest.by.role, 'chat')
         assert.deepStrictEqual(after?.chat, { taskId: chat.id, threadId: chat.threadId })
+
+        // On another artifact it is not that one's own chat: who published it is still said.
+        draw(first.folder, 'funnel', { 'README.md': '# Funnel\n' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'funnel' })
+        yield* ask(setup, access, 'canvas_get', { name: 'funnel' })
+        writeFileSync(join(folder?.path ?? '', CANVASES_FOLDER, 'funnel', 'README.md'), '# Funnel\n\nTwo steps.\n')
+        assert.include(yield* ask(setup, access, 'canvas_publish', { name: 'funnel' }), 'Published funnel v2 on v1')
+        const both = yield* client.ListCanvases({ projectId: opened.id })
+        const funnel = both.find((one) => one.name === 'funnel')
+        assert.include(funnel?.latest.by, { role: 'lead', taskId: chat.id, taskTitle: 'Sign-in' })
+
+        // Closed, its chat is no longer the canvas's current one, and what it published is still its own.
+        yield* sql`UPDATE tasks SET state = 'done' WHERE id = ${chat.id}`
+        const closed = (yield* client.ListCanvases({ projectId: opened.id })).find((one) => one.name === 'sign-in')
+        assert.isNull(closed?.chat ?? null)
+        assert.strictEqual(closed?.latest.by.role, 'chat')
+
         const [shelf] = yield* sql<{ shelf: string | null }>`SELECT shelf FROM tasks WHERE id = ${chat.id}`
         assert.strictEqual(shelf?.shelf, 'scratch')
       }),

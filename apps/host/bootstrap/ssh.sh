@@ -232,6 +232,23 @@ if [ "$role" = worker ]; then
       worker_program
       exec "$current/node/bin/node" "$entry" ${via:+"$via"} check
       ;;
+    reach)
+      # Whether its home takes it at each address it was given: for the window, where it doesn't connect. The first argument
+      # is the worker the window asks about; each after it, an address its home has now, given it first. A release from
+      # before it has no such command, and says so.
+      [ "$#" -ge 1 ] && [ "$#" -le 17 ] || fail reach InvalidRequest
+      case "$1" in wrk_*) ;; *) fail reach InvalidRequest ;; esac
+      case "$1" in *[!a-z0-9_]*) fail reach InvalidRequest ;; esac
+      expected=$1
+      shift
+      for address in "$@"; do
+        case "$address" in *[!A-Za-z0-9.:_\[\]-]*|'') fail reach InvalidRequest ;; esac
+      done
+      worker_program
+      if [ "$#" -eq 0 ]; then exec "$current/node/bin/node" "$entry" ${via:+"$via"} reach --worker "$expected"
+      else exec "$current/node/bin/node" "$entry" ${via:+"$via"} reach --worker "$expected" --add "$@"
+      fi
+      ;;
     sandbox)
       # What only root may do to let its agents' sandbox start, with sudo where this login may without a password.
       [ "$#" -eq 0 ] || fail check InvalidRequest

@@ -7,7 +7,7 @@ import { States } from '../../storybook/States'
 import { laneDecorator } from '../../storybook/lane'
 import { BoardCard } from './BoardCard'
 import { NextStep } from '../../primitives/NextStep/NextStep'
-import { BranchChip, CommandChip, Fact, FactLine, FileChips, Findings, PullChip, Thumbs } from './Chips'
+import { BranchChip, Fact, FactLine, FileChips, Findings, PullChip, Thumbs } from './Chips'
 
 /* The chips a board card holds, each at a card's width, and narrow, where what gives way first shows. */
 
@@ -84,7 +84,6 @@ export const Pictures: Story = {
   },
 }
 export const PicturesBeingMade: Story = { render: () => <Thumbs pictures={pictures.slice(0, 1)} making={2} /> }
-export const Command: Story = { render: () => <CommandChip>bun run scripts/backfill-idempotency.ts --env staging --batch 500</CommandChip> }
 export const Facts: Story = {
   render: () => (
     <div style={{ display: 'grid', gap: 8, fontSize: 11.5 }}>
@@ -229,7 +228,6 @@ export const AllStates: Story = {
           ),
         },
         { state: 'pictures', node: <Thumbs pictures={pictures} making={1} /> },
-        { state: 'command', node: <CommandChip>bun run scripts/backfill-idempotency.ts --env staging --batch 500</CommandChip> },
         { state: 'fact', node: <Fact>6 of 8 checks passed</Fact> },
         {
           state: 'fact, ok',

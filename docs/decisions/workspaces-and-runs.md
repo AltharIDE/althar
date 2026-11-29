@@ -40,6 +40,21 @@ readable names and no spaces, `~/Althar/<project>/<task>/<repository>`
 folder, so a task across several repositories opens as one workspace.
 Althar's own data stays in its profile folder.
 
+The person can choose another root in Settings › Work on this computer
+(DEV-145), on every platform. Althar makes a folder named Althar in the one
+they pick, so a folder of their own is never taken as Althar's, and refuses
+one in a git repository, in its profile, in a toolchain's folder or holding
+what isn't Althar's. `ALTHAR_WORKTREES` still wins where it is set, and the
+Flatpak keeps its root beside its profile (ADR-027). The choice is kept in
+the profile's `desktop.json`, which the command line reads too. A new root
+applies to new tasks at once, with no restart. Worktrees already made stay
+where they are (the store holds their paths), and a task's later worktrees
+sit beside its first. The runtime checks the chosen root itself each time it
+makes a task's folder, whether or not Settings is open, and uses it only
+where it holds Althar's marker file, so a drive that isn't connected, or the
+empty mount point it leaves, is never used or created: new tasks go to the
+default meanwhile, and back once it returns.
+
 Why a folder of Althar's own: the person's checkout stays untouched, and
 parallel tasks never collide. Inside the repository, editors, watchers and
 test runners would see every worktree; in a hidden app folder they are hard

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import type { ActorId, ProjectId, WorksIn } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
@@ -9,6 +9,7 @@ import { holds } from '@althar/provider-adapters/testing'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { RuntimeConfig } from '../src/Config'
 import { Coordinator } from '../src/Coordinator'
 import { Instance } from '../src/Instance'
 import { LeftBehind } from '../src/LeftBehind'
@@ -640,5 +641,53 @@ describe('the coordinator planning where a task works', () => {
       })
       assert.deepInclude(yield* planOf('dark-mode'), { worksIn: 'worktree', worksInWhy: 'Fix the login is in your checkout' })
     }).pipe(Effect.provide(planning()))
+  })
+})
+
+describe('a task’s folders when the person chooses another place for them (DEV-145)', () => {
+  /** Where task folders go changes each time it is read, as if a change of place landed between any two reads. */
+  const restless = Effect.gen(function* () {
+    const config = yield* RuntimeConfig
+    const places = [mkdtempSync(join(tmpdir(), 'althar-here-')), mkdtempSync(join(tmpdir(), 'althar-there-'))]
+    let reads = 0
+    Object.defineProperty(config, 'worktreeRoot', { get: () => places[reads++ % 2], configurable: true })
+    return places
+  })
+
+  const pathsOf = (taskId: string) =>
+    Effect.flatMap(
+      SqlClient.SqlClient,
+      (sql) => sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId} AND kind IS NULL ORDER BY created_at, rowid`,
+    )
+
+  it.live('keeps a new task’s repositories side by side in one folder, whatever changes while it is made', () => {
+    const app = repository()
+    const api = repository()
+    return Effect.gen(function* () {
+      const projectId = yield* opened(app)
+      yield* (yield* Projects).addRepositories(projectId, api)
+      yield* restless
+      const task = yield* drafted(projectId, 'Fix the login', 'worktree', [basename(app), basename(api)])
+      const paths = (yield* pathsOf(task.taskId)).map((row) => dirname(row.path))
+      assert.strictEqual(paths.length, 2)
+      assert.strictEqual(paths[0], paths[1])
+    }).pipe(Effect.provide(byHand()))
+  })
+
+  it.live('makes a Local task’s later worktree beside its first, not in the place chosen since', () => {
+    const app = repository()
+    const api = repository()
+    return Effect.gen(function* () {
+      const projectId = yield* opened(app)
+      yield* (yield* Projects).addRepositories(projectId, api)
+      const task = yield* drafted(projectId, 'Fix the login', 'checkout', [basename(app), basename(api)])
+      yield* restless
+      // Both of its repositories move to worktrees, one after the other, the place changing between them.
+      assert.deepStrictEqual(yield* place(task.taskId, 'worktree'), { kind: 'ready' })
+      const paths = yield* pathsOf(task.taskId)
+      assert.strictEqual(paths.length, 2)
+      assert.strictEqual(dirname(paths[0]?.path ?? ''), dirname(paths[1]?.path ?? ''))
+      for (const one of paths) assert.isTrue(existsSync(one.path))
+    }).pipe(Effect.provide(byHand()))
   })
 })

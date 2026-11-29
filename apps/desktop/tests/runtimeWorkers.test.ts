@@ -60,6 +60,9 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
               const hello = yield* Effect.promise(() =>
                 worker.hello({
                   $typeName: 'althar.worker.v1.AgentWorkerHello',
+                  sideBySide: false,
+                  detachedRuns: [],
+                  moreDetached: false,
                   anyProject: false,
                   reportsSignIn: false,
                   signedIn: [],
@@ -74,6 +77,10 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
                   capabilities: [
                     {
                       $typeName: 'althar.worker.v1.AgentWorkerCapability',
+                      manyCommands: false,
+                      terminals: false,
+                      folderFiles: false,
+                      folderRuns: false,
                       projectId,
                       providerId: 'codex',
                       workspaceSetup: false,
@@ -86,6 +93,7 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
                       helperCheckouts: false,
                       fileReads: false,
                       workspaceIndex: false,
+                      fileWrites: false,
                     },
                   ],
                 }),
@@ -94,9 +102,16 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
               assert.deepStrictEqual(home.execution.list(projectId), [{ workerId, providers: ['codex'], busy: false }])
               assert.deepStrictEqual(home.execution.list('proj_' + '9'.repeat(32)), [])
               assert.deepStrictEqual(changes, ['connected'])
+              // The ledger keeps when it connected, for the window to tell it from one that never has.
+              const seen = home.execution.enrolled?.()?.find((one) => one.workerId === workerId)?.seen
+              assert.isNumber(seen?.connectedAt)
+              assert.isUndefined(seen?.leftAt)
             }),
           )
           yield* Effect.promise(() => vi.waitFor(() => assert.deepStrictEqual(changes, ['connected', 'disconnected'])))
+          assert.isNumber(home.execution.enrolled?.()?.find((one) => one.workerId === workerId)?.seen?.leftAt)
+          // Where it asks workers to reach it: this computer's own addresses, each on the port it listens on.
+          assert.isTrue((home.execution.addresses?.() ?? []).every((address) => address.endsWith(`:${String(port)}`)))
         }),
       )
       assert.deepStrictEqual(home.execution.list(projectId), [])

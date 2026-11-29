@@ -157,6 +157,67 @@ export const InTheQueue: Story = {
   },
 }
 
+/** Its checks still running: Merge when checks pass acts from its row, in Merge's place. */
+export const ChecksRunning: Story = {
+  args: {
+    parts: PARTS.map((part) =>
+      part.id === 'pr1'
+        ? {
+            ...part,
+            detail: 'Open · checks running',
+            act: { label: 'Merge when checks pass', onClick: fn(), standing: null, whenGreen: true },
+          }
+        : part,
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /Parts, 6/ }))
+    await expect(within(document.body).getByRole('button', { name: 'Merge when checks pass' })).toBeVisible()
+  },
+}
+
+/** Pressed: its row says it merges after checks, with Don't merge beside it. */
+export const MergesAfterChecks: Story = {
+  args: {
+    parts: PARTS.map((part) =>
+      part.id === 'pr1'
+        ? {
+            ...part,
+            detail: 'Open · checks running',
+            tone: 'live' as const,
+            act: { label: 'Merge when checks pass', standing: 'waiting' as const, whenGreen: true, onLeave: fn() },
+          }
+        : part,
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /Parts, 6/ }))
+    await expect(within(document.body).getByText('Merges after checks')).toBeVisible()
+    await expect(within(document.body).getByRole('button', { name: 'Don’t merge' })).toBeVisible()
+  },
+}
+
+/** Pressed, and its host has it in its merge queue now: still in its row, with Don't merge to take it out. */
+export const MergesAfterChecksQueued: Story = {
+  args: {
+    parts: PARTS.map((part) =>
+      part.id === 'pr1'
+        ? {
+            ...part,
+            detail: 'In the merge queue',
+            tone: 'live' as const,
+            act: { label: 'Merge when checks pass', standing: 'queued' as const, whenGreen: true, onLeave: fn() },
+          }
+        : part,
+    ),
+  },
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole('button', { name: /Parts, 6/ }))
+    await expect(within(document.body).getByText('In the queue')).toBeVisible()
+    await expect(within(document.body).getByRole('button', { name: 'Don’t merge' })).toBeVisible()
+  },
+}
+
 /** A part open in place: the worktree, its branch going into main, its folder, what it changed as one bar, See the changes last. */
 export const AWorktree: Story = {
   play: async ({ canvasElement }) => {

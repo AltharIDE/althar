@@ -43,6 +43,8 @@ const PLAIN: Readonly<Record<string, string>> = {
   'thread/StepGraph/StepGraph.tsx': 'a step’s card, the whole of which opens its report; a round’s marker, a pill over the lanes',
   'screens/Automations/Automations.tsx': 'an automation’s name, stretched over its card, which opens its page',
   'screens/Automations/AutomationPage.tsx': 'a run’s row, which opens its task',
+  'setup/TaskFolderPlace/TaskFolderPlace.tsx':
+    'the place at the row’s end, its crumbs as a file manager says them, quiet till the pointer comes, which opens its menu',
   'setup/TaskFolders/TaskFolders.tsx':
     'the disk’s legend, the whole of which opens the list of folders; a folder’s row, which opens its task',
   'thread/Reviewer/Reviewer.tsx': 'a finding’s row, which opens it under its line in the code',

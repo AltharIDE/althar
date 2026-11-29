@@ -38,6 +38,7 @@ import {
 } from './canvasFiles'
 import { CanvasSaves } from './CanvasSaves'
 import { RuntimeConfig } from './Config'
+import { taskWorker } from './workerExecution'
 import { NotFound } from './errors'
 import { Instance } from './Instance'
 import { timestamp } from './records'
@@ -151,8 +152,8 @@ interface VersionRow {
   readonly bytes: number
   readonly taskId: string | null
   readonly taskTitle: string | null
-  /** 1 where it was published from an artifact's own chat. */
-  readonly artifactChat: number
+  /** 1 where it was published from this artifact's own chat, open or closed; not another artifact's. */
+  readonly ownChat: number
   readonly threadId: string
   readonly createdAt: string
 }
@@ -171,7 +172,7 @@ const factsOf = (row: VersionRow): CanvasVersionFacts => ({
   by:
     row.taskId === null
       ? { role: 'coordinator', taskId: null, taskTitle: null, threadId: row.threadId }
-      : { role: row.artifactChat === 1 ? 'chat' : 'lead', taskId: row.taskId, taskTitle: row.taskTitle, threadId: row.threadId },
+      : { role: row.ownChat === 1 ? 'chat' : 'lead', taskId: row.taskId, taskTitle: row.taskTitle, threadId: row.threadId },
   at: row.createdAt,
 })
 
@@ -192,7 +193,7 @@ export const CANVAS_TOOLS = [
 ] as const
 
 /** Selects a project's canvases with their latest versions. */
-const VERSION_COLUMNS = `v.canvas_id, v.number, v.base, v.manifest, v.entry, v.entry_sha256, v.kind, v.title, v.note, v.files, v.bytes, v.task_id, t.title AS task_title, coalesce(t.artifact_chat, 0) AS artifact_chat, v.thread_id, v.created_at`
+const VERSION_COLUMNS = `v.canvas_id, v.number, v.base, v.manifest, v.entry, v.entry_sha256, v.kind, v.title, v.note, v.files, v.bytes, v.task_id, t.title AS task_title, coalesce(t.artifact_chat = 1 AND t.artifact_canvas_id = v.canvas_id, 0) AS own_chat, v.thread_id, v.created_at`
 
 export class Canvases extends Context.Service<
   Canvases,
@@ -297,7 +298,53 @@ export class Canvases extends Context.Service<
        * at `<name>/` where nothing is there or what is there is a version
        * untouched; else beside it, at `<name>@<n>/`. What it did, in words.
        */
+      /**
+       * On a task whose folder is on a worker, a version placed on the home goes to its lead's folder there too, with the
+       * `.gitignore` that keeps it out of the lead's commits: its lead changes it there, and its checkpoints bring it home
+       * to publish. Nothing where the task works here.
+       */
+      const toWorker = (
+        access: ToolAccess,
+        folder: string,
+        path: string,
+        files: ReadonlyArray<{ readonly path: string; readonly bytes: Uint8Array }>,
+      ) =>
+        Effect.gen(function* () {
+          if (access.taskId === null) return
+          const workerId = yield* taskWorker(access.taskId)
+          const put = (yield* RuntimeConfig).workers?.putFiles
+          if (workerId === null || put === undefined) return
+          // A task of several repositories keeps its canvases above them, in its lead's own folder there, which no checkout
+          // carries: they go there as they are put here, and come home with its checkpoints (canvasMirror.ts).
+          const [repositories] = yield* sql<{ count: number }>`
+            SELECT count(*) AS count FROM workspaces WHERE task_id = ${access.taskId} AND access = 'write' AND state = 'ready'`
+          const several = (repositories?.count ?? 0) > 1
+          const [worktree] = several
+            ? yield* sql<{ path: string }>`
+                SELECT path FROM workspaces WHERE task_id = ${access.taskId} AND access = 'write' AND state = 'ready' ORDER BY rowid LIMIT 1`
+            : [{ path: folder }]
+          yield* put({
+            workerId,
+            projectId: access.projectId,
+            worktree: worktree?.path ?? folder,
+            ...(several ? { root: true } : {}),
+            files: [
+              { path: `${CANVASES_FOLDER}/.gitignore`, bytes: new TextEncoder().encode('*\n') },
+              ...files.map((file) => ({ path: `${CANVASES_FOLDER}/${path}/${file.path}`, bytes: file.bytes })),
+            ],
+          }).pipe(Effect.catch((error) => refuse(`The version is on the home, but not in your folder on the worker: ${error.message}`)))
+        }).pipe(Effect.provideContext(context))
+
       const place = (canvas: CanvasRow, version: VersionRow, access: ToolAccess) =>
+        Effect.tap(placeHere(canvas, version, access), (placed) =>
+          Effect.gen(function* () {
+            const { folder } = yield* folderFor(access)
+            const read = yield* filesOf(version)
+            if (read !== null) yield* toWorker(access, folder, placed.path, read.files)
+          }),
+        )
+
+      const placeHere = (canvas: CanvasRow, version: VersionRow, access: ToolAccess) =>
         Effect.gen(function* () {
           const { folder, root } = yield* folderFor(access)
           const read = yield* filesOf(version)

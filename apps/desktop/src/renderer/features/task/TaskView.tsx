@@ -21,6 +21,7 @@ import {
   GOAL_LENGTH,
   goalCommand,
   type AttentionRequest,
+  type ProjectWorker,
   type Service,
   type TaskAction,
   type ThreadItem,
@@ -83,7 +84,7 @@ import { OpenIn, text as openInText, useEditors } from '../../shared/OpenIn'
 import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items'
 import { ModelChoice } from '../../shared/ModelChoice'
 import { pendingText } from '../../shared/Pending'
-import { useProjectWorkers } from '../../shared/useProjectWorkers'
+import { useProjectWorkersRead } from '../../shared/useProjectWorkers'
 import { device } from '../../shared/device'
 import { useHomeState } from '../homes/useHomes'
 import { runsOnText } from '../project/runsOn'
@@ -95,6 +96,7 @@ import { afterMergeText, readyWordOf, shipText } from '../../shared/standing'
 import { taskStatusOf } from '../../shared/taskStatus'
 import { stepNow, stepText, stoppedWords, trackFor } from '../../shared/steps'
 import { MERGE_QUEUE_STEP, queuedToMerge, shownChangeOf } from '../../data/merges'
+import { useWhenGreen } from '../../data/whenGreen'
 import { ago, clock, MINUTE, running, SECOND, useNow } from '../../shared/time'
 import { shortFolder } from '../../shared/folders'
 import { documentVersions, editorPath, type OutputSoFar, wholePath } from '../../shared/handed'
@@ -176,6 +178,8 @@ import { useTaskTitle } from '../../shared/taskTitle'
 import { turnsById } from '../../shared/turnTime'
 import { ReadFailed } from '../../shared/ReadFailed'
 import { pictureOf } from '../../shared/code/FilePicture'
+
+const NO_WORKERS: ReadonlyArray<ProjectWorker> = []
 
 /*
  * A task, with its faces under its header, as in the prototype: the
@@ -731,6 +735,18 @@ export function TaskView({
   // chat's, beside it in its room.
   const openCanvas = artifact?.onCanvas ?? host.openCanvas
   useCanvasArrivals(model.snapshot?.items, openCanvas)
+  // Merge when checks pass, on its Change card: waiting from the press, wherever it was pressed.
+  const green = useWhenGreen()
+  const greenTask = model.snapshot?.task.id ?? ''
+  const whenGreen = useMemo(
+    () => ({
+      waiting: green.waiting,
+      back: green.back,
+      onPress: (url: string, head: string) => green.press(greenTask, url, head),
+      onLeave: (url: string) => green.leave(greenTask, url),
+    }),
+    [green, greenTask],
+  )
   const shell = useMemo(
     () =>
       artifact === undefined
@@ -896,7 +912,8 @@ export function TaskView({
   // An agent's rename types itself into the title; the person's own shows at once.
   const typedTitle = useTaskTitle(snapshot?.task.id, snapshot?.task.title ?? '')
   // The project's workers: where it may move to, and, on one, what its lead may run there.
-  const workers = useProjectWorkers(snapshot?.project.id)
+  const workersRead = useProjectWorkersRead(snapshot?.project.id)
+  const workers = workersRead.workers ?? NO_WORKERS
   // Assigned a worker, it runs there whether or not the worker is listed now: one not listed yet, or gone, has said nothing,
   // so its picker offers only the lead agent's own default, which a run there starts on, never this home's models.
   const leadAgent = snapshot?.session?.agentId ?? snapshot?.task.lead?.agentId ?? null
@@ -1370,6 +1387,7 @@ export function TaskView({
         : void model.accept([{ head: change.head, url: change.url, ...(bypassQueue ? { bypassQueue: true } : {}) }]),
     mergeStanding: model.mergeStanding,
     mergeAwaits: model.mergeAwaits,
+    whenGreen,
     postReview: (draftId) => void model.postReview(draftId),
     stopLaunch: (id) => void model.stopLaunch(id),
     openUrl: (url) => void window.open(url, '_blank'),
@@ -1416,15 +1434,20 @@ export function TaskView({
             const current = worker.workerId === placedOn
             // The worker it runs on is at work on it: that's where it is, not a reason it can't be.
             const unfit = current ? undefined : workerUnfit(worker, leadSteps)
-            const hint =
-              unfit === undefined
+            // As last read, not yet confirmed by the home since this view showed: none to move to until it is.
+            const unsure = !current && unfit === undefined && !workersRead.confirmed
+            const hint = unsure
+              ? workersRead.failed
+                ? runsOnText.unconfirmed
+                : runsOnText.checking
+              : unfit === undefined
                 ? [runsOnText.free(worker.capacity?.freeMemoryMib), runsOnText.needs(worker)].filter(Boolean).join(' · ')
                 : runsOnText.unfit(unfit, agentName)
             return {
               value: worker.workerId,
               label: workerName(worker),
               ...(hint === undefined || hint === '' ? {} : { hint }),
-              ...(unfit === undefined ? {} : { disabled: true }),
+              ...(unfit === undefined && !unsure ? {} : { disabled: true }),
             }
           }),
         ],
@@ -2053,6 +2076,7 @@ export function TaskView({
                   mergeRefused={model.mergeRefused}
                   mergeStanding={model.mergeStanding}
                   mergeAwaits={model.mergeAwaits}
+                  whenGreen={whenGreen}
                   onPostScreenshots={model.postScreenshots}
                   onOpenFile={changes.show}
                   conflict={model.conflict}

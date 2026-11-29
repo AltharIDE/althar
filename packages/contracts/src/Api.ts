@@ -1922,6 +1922,20 @@ export const ChangeSummary = Schema.Struct({
   needs: Schema.optional(Schema.Array(MergeNeed)),
   /** The host explicitly allows this viewer to merge without its queue; the action rechecks it. */
   canBypassQueue: Schema.optional(Schema.Boolean),
+  /**
+   * Merge when checks pass, for an open one: `waiting` while Althar's merge line has it, to merge at `head` once its checks
+   * pass (through its host's queue, train or auto-merge where it has one), however it was asked for, or while a press of it
+   * is on its way there; `sent_back` where the last press came back without merging, with why, until it is pressed again.
+   * `press` names the press it answers (`MergeWhenGreen`'s `press`), where a press asked for it. Absent where neither.
+   */
+  whenGreen: Schema.optional(
+    Schema.Struct({
+      state: Schema.Literals(['waiting', 'sent_back']),
+      head: Schema.optional(Schema.String),
+      reason: Schema.optional(Schema.String),
+      press: Schema.optional(Schema.String),
+    }),
+  ),
 })
 export type ChangeSummary = typeof ChangeSummary.Type
 
@@ -2677,6 +2691,16 @@ export const ProjectWorker = Schema.Struct({
   readiness: Schema.optionalKey(WorkerReadiness),
   /** What the project's files need that it lacks, where they need anything it lacks. */
   needs: Schema.optionalKey(Schema.Array(ToolNeed)),
+  /**
+   * It runs tasks side by side, as many at once as the home starts there, and keeps a task's folder through the home's
+   * absence; `busy` is then only while it updates. An older release runs one task at a time.
+   */
+  sideBySide: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Enrolled and allowed on the project, not connected now: listed so the window can say so; nothing is placed on it until
+   * it is back. None from an older home, which lists only those connected.
+   */
+  offline: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ProjectWorker = typeof ProjectWorker.Type
 export type WorkerCapacity = typeof WorkerCapacity.Type
@@ -2734,6 +2758,16 @@ export const HomeWorker = Schema.Struct({
   projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** The home's task it runs now, or went offline during, where it holds one. */
   task: Schema.NullOr(Schema.Struct({ taskId: Schema.String, threadId: Schema.String, title: Schema.String, project: Schema.String })),
+  /**
+   * When it was last connected, ISO 8601: since `connectedAt`, until `leftAt` where it has left since. Null for one that
+   * has never connected to this home; none where the home can't say (one enrolled before it kept this, or an older home).
+   */
+  seen: Schema.optionalKey(Schema.NullOr(Schema.Struct({ connectedAt: Schema.String, leftAt: Schema.optionalKey(Schema.String) }))),
+  /**
+   * The ids of the one-time codes it joined with (`CreateWorkerCode`'s `id`), while each is kept: the same worker may join
+   * with a second while its first is kept.
+   */
+  joinedWith: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type HomeWorker = typeof HomeWorker.Type
 
@@ -2746,6 +2780,8 @@ export const HomeWorkers = Schema.Struct({
   enabled: Schema.Boolean,
   workers: Schema.Array(HomeWorker),
   adds: Schema.optionalKey(Schema.Boolean),
+  /** Where a worker may reach the home now, `host:port`, best first, as it gives a worker it adds; none where it can't say. */
+  addresses: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 
 /** A worker the home signed, as the window hands it to the worker it sets up: all it needs to reach the home and prove who it is. */
@@ -6914,6 +6950,33 @@ const WorkApi = RpcGroup.make(
     Schema.Void,
   ),
   /**
+   * Merge when checks pass: puts the task's pull request at `url` in Althar's merge line at the head the person saw, to merge
+   * once its checks pass, through its host's merge queue, merge train or auto-merge where it has one. A failed check, a push
+   * or a conflict sends it back, saying why (`whenGreen`). Refused where it moved on since `head`.
+   */
+  command(
+    'MergeWhenGreen',
+    {
+      taskId: Schema.String,
+      url: Schema.String,
+      head: Schema.String,
+      /** The press's own id, which the pull request's `whenGreen.press` names once it answers it. */
+      press: Schema.String,
+    },
+    Schema.Void,
+  ),
+  /** Don't merge: takes the pull request at `url` out of the merge line, and out of its host's queue, train or auto-merge. */
+  command(
+    'LeaveMergeLine',
+    {
+      taskId: Schema.String,
+      url: Schema.String,
+      /** Its own id, which `whenGreen.press` names where the host didn't let go of it. */
+      press: Schema.String,
+    },
+    Schema.Void,
+  ),
+  /**
    * Merges a task without a pull request into each of its repositories'
    * default branches on this Mac, up to the commit the person saw in each:
    * all or none, and nothing pushed. Its task settles.
@@ -6970,7 +7033,8 @@ const WorkApi = RpcGroup.make(
   call(
     'CreateWorkerCode',
     { name: Schema.String.check(Schema.isMaxLength(80)) },
-    Schema.Struct({ code: Schema.String, expiresAt: Schema.Number }),
+    // Its id: the worker that joins with it says it (`HomeWorker.joinedWith`). None from an older home.
+    Schema.Struct({ code: Schema.String, expiresAt: Schema.Number, id: Schema.optionalKey(Schema.String) }),
   ),
   /** The projects a worker may work on, as the person picks them: one taken off stops its run there. */
   command('SetWorkerProjects', { workerId: WorkerId, projectIds: Schema.Array(Schema.String).check(Schema.isMaxLength(256)) }, Schema.Void),

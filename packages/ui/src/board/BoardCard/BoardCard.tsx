@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 
 import { Icon } from '../../foundations/Icon/Icon'
 import { TaskKind, TaskStatus, unreachable } from '../../foundations/vocabulary'
+import { commandGlance } from '../../lib/commandGlance'
 import { cx } from '../../lib/cx'
 import type { RootProps } from '../../lib/props'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
@@ -108,6 +109,13 @@ export type BoardCardProps = RootProps<
     /** Under the title, where the word isn't enough to say why it needs you. */
     why?: string
     /**
+     * A command it asks to run, said after `why` on the same one line, short: its first command, cut at its end where the
+     * card is narrow. The whole of it is in the task.
+     */
+    command?: string
+    /** The command in full, on hover, where `command` is a shortened form of it. */
+    commandWhole?: string
+    /**
      * What went wrong, where something did (Claude Code is signed out.): said as a problem, in place of `why`, first
      * under the title. What fixes it goes in `next`, as a NextStep that does it (Sign in again).
      */
@@ -166,6 +174,13 @@ const markClass: Record<ChangeMarkTone, string | undefined> = {
   danger: s.markDanger,
   ok: s.markOk,
   still: undefined,
+}
+
+/** A command in a line: its first command, marked where more follows. */
+const firstOf = (command: string) => {
+  const { lines, summary } = commandGlance(command)
+  const [first = ''] = lines
+  return (lines.length > 1 || summary !== null) && !first.endsWith('…') ? `${first} …` : first
 }
 
 /** The word's glyph: a live dot while it runs, still, as a board is glanced at; none when it needs you (the violet says it), else the still state's own. */
@@ -253,6 +268,8 @@ export function BoardCard({
   title,
   errands,
   why,
+  command,
+  commandWhole,
   problem,
   track,
   object,
@@ -297,6 +314,10 @@ export function BoardCard({
             {problem}
           </span>
         </Problem>
+      ) : command !== undefined && command !== '' ? (
+        <p className={s.asks} title={commandWhole ?? command}>
+          {why} <code>{firstOf(command)}</code>
+        </p>
       ) : (
         why !== undefined &&
         why !== '' && (

@@ -258,6 +258,43 @@ describe('its agents, checked again', () => {
 })
 
 describe('a code’s way', () => {
+  it('says where it joined its home but can’t connect on its worker port, as a firewall letting one through would', async () => {
+    const root = temporary()
+    const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
+    mkdirSync(paths.profile, { mode: 0o700 })
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const home = yield* openWorkers(paths, homeId)
+          const { code } = yield* Effect.promise(() => home.managed!.code('laptop'))
+          // Its enrollment port answers; its worker port, as its own connection makes it, doesn't.
+          const stop = withWorkerSystem({
+            dial: async () => Promise.reject(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })),
+            network: () => ({ addresses: ['10.0.4.17'], tailscale: false }),
+          })
+          try {
+            yield* Effect.promise(async () => {
+              await install(release(), out)
+              await expect(join_(code, 'build-box', out)).rejects.toMatchObject({
+                code: 'JoinedUnreachable',
+                message: expect.stringMatching(
+                  new RegExp(
+                    `^Joined the home, but can’t connect to it: .*:${home.port} didn’t answer.* Let Althar take incoming connections on port ${home.port} in the home’s firewall, or run Tailscale on both\\. The worker keeps trying`,
+                    'u',
+                  ),
+                ),
+              })
+            })
+          } finally {
+            stop()
+          }
+          // The home took it all the same: it is enrolled, and its service keeps trying.
+          expect(home.workers()).toEqual([expect.objectContaining({ name: 'build-box' })])
+        }),
+      ),
+    )
+  })
+
   it('asks the home at the addresses the code gives, trusting only its authority, and enrolls', async () => {
     const root = temporary()
     const paths = { profile: join(root, 'profile'), worktrees: join(root, 'worktrees') }
@@ -273,9 +310,10 @@ describe('a code’s way', () => {
           })
           expect(home.workers()).toEqual([expect.objectContaining({ name: 'build-box' })])
           expect(said.findLast((one) => one.step === 'start')).toMatchObject({ step: 'start', state: 'done' })
-          // The address that answered goes first, on the home's worker port.
+          // The address that answered goes first, on the home's worker port; and its own connection was made there.
           const lines = readFileSync(join(data, 'althar-worker', 'enrollment'), 'utf8').split('\n')
           expect(lines[3]).toMatch(new RegExp(`:${home.port}$`, 'u'))
+          expect(said.at(-1)).toMatchObject({ step: 'connect', state: 'done' })
         }),
       ),
     )
@@ -381,11 +419,18 @@ describe('a code’s way, where it doesn’t get through', () => {
             // Not installed yet: it has no key to enroll.
             await expect(join_(code, 'box', out)).rejects.toMatchObject({ code: 'NoKey' })
             await install(release(), out)
-            // Nobody answers at the addresses it gives.
-            await expect(join_(codeOf({ ...read, addresses: ['127.0.0.1:1', '[::1]:1'] }), 'box', out)).rejects.toMatchObject({
-              code: 'Unreachable',
-              message: 'Couldn’t reach the home at [::1]:1.',
-            })
+            // Nobody answers at the addresses it gives: each said with what came back, this machine's network, and what to do.
+            const stop = withWorkerSystem({ network: () => ({ addresses: ['10.0.4.17'], tailscale: false }) })
+            try {
+              await expect(join_(codeOf({ ...read, addresses: ['127.0.0.1:1', '[::1]:1'] }), 'box', out)).rejects.toMatchObject({
+                code: 'Unreachable',
+                message: expect.stringMatching(
+                  /^Can’t reach the home: 127\.0\.0\.1:1 refused the connection and \[::1\]:1 [^.]+\. This machine is on 10\.0\.4\.17, and isn’t on Tailscale\. /u,
+                ),
+              })
+            } finally {
+              stop()
+            }
             // The home answers, and refuses a token it never made.
             await expect(join_(codeOf({ ...read, token: 'not-its-token' }), 'box', out)).rejects.toMatchObject({ code: 'Refused' })
           })
@@ -824,7 +869,11 @@ describe('a home that answers a code oddly', () => {
       await install(release(), out)
       await expect(join_(code, 'box', out)).rejects.toMatchObject({ code: 'Refused', message: 'The home refused this worker.' })
       answer = { status: 200, body: '{}' }
-      await expect(join_(code, 'box', out)).rejects.toMatchObject({ code: 'Unreachable' })
+      // It answered, with nothing a worker can join with: said as that, not as a home it couldn't reach.
+      await expect(join_(code, 'box', out)).rejects.toMatchObject({
+        code: 'Unreachable',
+        message: `The home answered at 127.0.0.1:${port}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run its line.`,
+      })
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
     }
@@ -1320,5 +1369,97 @@ describe('its agents, every one Althar runs', () => {
     } finally {
       back()
     }
+  })
+})
+
+describe('whether it reaches its home', () => {
+  const enrolledAt = (addresses: ReadonlyArray<string>) => {
+    const folder = join(data, 'althar-worker')
+    mkdirSync(folder, { recursive: true, mode: 0o700 })
+    writeFileSync(join(folder, 'enrollment'), [homeId, workerId, 'home.althar.invalid', ...addresses, ''].join('\n'), { mode: 0o600 })
+  }
+
+  it('tries each address it was given and says what came back, with its own network', async () => {
+    enrolledAt(['192.168.1.24:6770', '100.88.12.7:6770'])
+    const stop = withWorkerSystem({
+      dial: async (host) => {
+        if (host === '192.168.1.24') throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })
+      },
+      network: () => ({ addresses: ['10.0.4.17'], tailscale: true }),
+    })
+    try {
+      expect(await workerMain(['reach'], out)).toBe(0)
+    } finally {
+      stop()
+    }
+    expect(said.at(-1)).toEqual({
+      protocol: 1,
+      step: 'reach',
+      state: 'done',
+      tried: [
+        { address: '192.168.1.24:6770', result: 'no-answer' },
+        { address: '100.88.12.7:6770', result: 'answered' },
+      ],
+      own: { addresses: ['10.0.4.17'], tailscale: true },
+    })
+  })
+
+  it('gives it the addresses its home has now first, and starts its service again on them where that changed them', async () => {
+    enrolledAt(['192.168.1.24:6770'])
+    const stop = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: ['10.0.4.17'], tailscale: true }) })
+    try {
+      expect(await workerMain(['reach', '--add', '100.88.12.7:6770', '192.168.1.24:6770', 'bad;one'], out)).toBe(0)
+    } finally {
+      stop()
+    }
+    const lines = readFileSync(join(data, 'althar-worker', 'enrollment'), 'utf8').split('\n')
+    expect(lines.slice(3, 5)).toEqual(['100.88.12.7:6770', '192.168.1.24:6770'])
+    expect(said.at(-1)).toMatchObject({ step: 'reach', refreshed: true, tried: [{ result: 'answered' }, { result: 'answered' }] })
+    expect(calls).toContainEqual(['restart', 'althar-worker.service'])
+    // The same again changes nothing, and starts nothing.
+    calls = []
+    const again = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: [], tailscale: false }) })
+    try {
+      expect(await workerMain(['reach', '--add', '100.88.12.7:6770'], out)).toBe(0)
+    } finally {
+      again()
+    }
+    expect(said.at(-1)).not.toHaveProperty('refreshed')
+    expect(calls).toEqual([])
+  })
+
+  it('tries, writes and restarts nothing where it is enrolled as another worker now, as with another home', async () => {
+    enrolledAt(['10.9.9.9:6770'])
+    const stop = withWorkerSystem({ dial: async () => undefined, network: () => ({ addresses: [], tailscale: false }) })
+    try {
+      const other = `wrk_${'e'.repeat(32)}`
+      expect(await workerMain(['reach', '--worker', other, '--add', '192.168.1.24:6770'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({ step: 'reach', state: 'failed', code: 'OtherEnrollment' })
+      expect(
+        readFileSync(join(data, 'althar-worker', 'enrollment'), 'utf8')
+          .split('\n')
+          .slice(3, 4),
+      ).toEqual(['10.9.9.9:6770'])
+      expect(calls).toEqual([])
+      // Asked about the worker it is, it goes on.
+      expect(await workerMain(['reach', '--worker', workerId], out)).toBe(0)
+      expect(await workerMain(['reach', '--worker', 'not-a-worker'], out)).toBe(1)
+      expect(said.at(-1)).toMatchObject({ code: 'InvalidRequest' })
+    } finally {
+      stop()
+    }
+  })
+
+  it('says it isn’t enrolled where it has no home to reach', async () => {
+    expect(await workerMain(['reach'], out)).toBe(1)
+    expect(said.at(-1)).toMatchObject({ step: 'reach', state: 'failed', code: 'NotEnrolled' })
+  })
+
+  it('says a code’s failure as a plain line too, for the terminal it runs in', async () => {
+    const plain: string[] = []
+    expect(await workerMain(['join', '--code', 'nonsense'], out, (text) => plain.push(text))).toBe(1)
+    expect(plain).toEqual(['\nThat isn’t a worker code. Copy it again from Settings › Computers.\n'])
+    expect(await workerMain(['reach'], out, (text) => plain.push(text))).toBe(1)
+    expect(plain).toHaveLength(1)
   })
 })

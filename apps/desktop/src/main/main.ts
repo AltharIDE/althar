@@ -5,17 +5,20 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir, hostname, userInfo } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+
+import { chosenWorktrees, taskRoot as taskRootOf } from '@althar/runtime/locations'
 
 import { outsideAddress, threadLinkAddress } from './externalLink'
 import { locations as locationsOf } from './locations'
+import { checkPick, earlierWith, makeFolder, stateOf } from './taskFolders'
 import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowHome } from '../homes'
 import { startHomeConnections } from './homes/main'
 import { canSetUp } from './homes/setup'
 import { homePartition, localServicesUnavailable, remoteExternalUrl } from './homes/policy'
 
 import { type AppIcon, DEFAULT_APP_ICON, isAppIcon, readAppIcon, writeAppIcon } from './appIcon'
-import { type AppPreferences, DEFAULT_PREFERENCES, doNotTrack, isPreferenceKey } from './appPreferences'
+import { type AppPreferences, DEFAULT_PREFERENCES, doNotTrack, isPreferenceKey, OWN_CONTROL, type TaskFolders } from './appPreferences'
 import { FIRST_SCHEME_WAIT, followDesktopScheme, keptSchemeIn, openingScheme, type Scheme, themeSourceFor } from './colorScheme'
 import { CHROME_ARG, decideChrome, type DesktopChrome, parseHexAccent } from './desktop'
 import { chromeOf, FIRST_CHROME_WAIT, type FollowedChrome, followDesktopChrome, systemSources } from './desktopChrome'
@@ -40,7 +43,7 @@ import { claimOnce } from './claimOnce'
 import { PICTURE_SCHEME } from './pictureAddress'
 import { CANVAS_SCHEME, emitterPort, THREAD_LINK_FEATURE, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
 import { watchRuntimeAttention } from './runtimeAttention'
-import { downloadCanvas } from './canvases/download'
+import { downloadBoard, downloadCanvas } from './canvases/download'
 import { handleCanvases } from './canvases/ipc'
 import { canvasTokens } from './canvases/tokens'
 import { computerChannel, handleComputerWindow } from './computer/ipc'
@@ -198,6 +201,18 @@ let retrying = false
 
 /** The profile and worktrees, as the command-line client has them: a Flatpak's home is a fresh empty one each run, so it keeps worktrees beside its profile (locations.ts). */
 const locations = () => locationsOf(process.env, process.platform, homedir())
+
+/* Where new tasks' folders go (DEV-145, taskFolders.ts): ALTHAR_WORKTREES, else the folder chosen in Settings where it can be used now, else
+ * where the platform keeps them. The Flatpak keeps them beside its profile, the only place both sides of it share (ADR-027), and offers no
+ * other. Read from the profile as Althar starts, before the runtime does; the runtime is told each time it changes. */
+const sandboxed = process.env.FLATPAK_ID !== undefined
+const envTaskFolders = process.env.ALTHAR_WORKTREES === '' ? undefined : process.env.ALTHAR_WORKTREES
+const defaultTaskFolders = () => locationsOf({ ...process.env, ALTHAR_WORKTREES: '' }, process.platform, homedir()).worktrees
+const taskRoot = taskRootOf(
+  sandboxed ? locations().worktrees : (envTaskFolders ?? defaultTaskFolders()),
+  sandboxed || envTaskFolders !== undefined ? null : chosenWorktrees(locations().profile),
+  () => performance.now(),
+)
 
 // Althar is the name windows, window managers and the desktop see, whichever way the app was started.
 app.setName('Althar')
@@ -758,7 +773,7 @@ if (__ALTHAR_TEST_HOOKS__)
 const meterLoad = (child: UtilityProcess | undefined) => child?.postMessage({ type: 'load', on: preferences.showLoad })
 
 const startRuntime = () => {
-  const { profile, worktrees } = locations()
+  const { profile } = locations()
   startupMark('runtime-start')
   const child = utilityProcess.fork(join(here, '../runtime/runtime.js'), [], {
     serviceName: 'Althar runtime',
@@ -767,7 +782,9 @@ const startRuntime = () => {
     env: {
       ...process.env,
       ALTHAR_PROFILE: profile,
-      ALTHAR_WORKTREES: worktrees,
+      // Where new tasks' folders go: the default, and the folder the person chose, which the runtime checks as each is made.
+      ALTHAR_WORKTREES: taskRoot.fallback,
+      ALTHAR_CHOSEN_WORKTREES: taskRoot.chosen ?? '',
       ALTHAR_APP_VERSION: app.getVersion(),
       ALTHAR_LOGS: logs.dir,
       // Where it keeps V8's compiled code between launches, as this process does (compileCache.ts).
@@ -1276,11 +1293,90 @@ handleLocal('althar:show-backup', () => {
 })
 
 // About › Storage (DEV-147): where Althar keeps its data, and the system's file manager opened on one. How big each is, the runtime measures. The window names a place by id, never by path.
-const storagePlaces = () => ({ profile: locations().profile, logs: logs.dir, worktrees: locations().worktrees })
+const storagePlaces = () => ({ profile: locations().profile, logs: logs.dir, worktrees: taskRoot.root() })
 ipcMain.handle('althar:storage-places', () => storagePlaces())
 ipcMain.handle('althar:storage-show', async (_event, place: unknown) => {
   if (!isPlace(place)) throw new Error(`Althar keeps nothing in ${String(place)}.`)
   await showPlace(storagePlaces(), place, (path) => shell.openPath(path))
+})
+
+/*
+ * Where new tasks' folders go (DEV-145): the state as it is now, read each time the window asks (as Settings opens and the window
+ * comes back to the front), so a drive taken out or put back shows. Reading changes nothing: the runtime checks the chosen folder
+ * itself as it makes each task's folder, and is told only when the person chooses another. Folders already made stay where they are.
+ */
+const stateNow = async (): Promise<TaskFolders> => {
+  await preferencesRead
+  return stateOf({
+    chosen: taskRoot.chosen,
+    env: envTaskFolders,
+    fallback: taskRoot.fallback,
+    earlier: preferences.taskFoldersEarlier,
+    sandboxed,
+    home: homedir(),
+    platform: process.platform,
+  })
+}
+
+/* One change of place at a time, in the order asked: each kept, then told to the runtime, before the next begins. A read waits for
+ * the changes asked before it, so it never answers with a place already left. */
+let changing: Promise<unknown> = Promise.resolve()
+const taskFolders = () => changing.then(stateNow)
+
+/** Keeps the person's choice, null for the default, with the place left among the earlier ones; then the state as it now stands. */
+const keepTaskFolders = (chosen: string | null) => {
+  const kept = changing.then(async () => {
+    await preferencesRead
+    const earlier = earlierWith(preferences.taskFoldersEarlier, taskRoot.root(), chosen ?? taskRoot.fallback)
+    const keptEarlier = await writeAppPreference(locations().profile, 'taskFoldersEarlier', earlier)
+    const keptChosen = await writeAppPreference(locations().profile, 'taskFolders', chosen)
+    preferences = { ...preferences, taskFolders: keptChosen, taskFoldersEarlier: keptEarlier }
+    taskRoot.choose(keptChosen)
+    runtime?.postMessage({ type: 'task-root', chosen: keptChosen })
+    logs.info('Task folders chosen', { chosen: keptChosen })
+    return stateNow()
+  })
+  changing = kept.catch(() => undefined)
+  return kept
+}
+
+ipcMain.handle('althar:task-folders', () => taskFolders())
+
+// Another folder, from the system's picker: checked, made with Althar's mark, kept. A refusal says why in a line; a cancel is null.
+handleLocal('althar:choose-task-folders', async (event) => {
+  if (envTaskFolders !== undefined || sandboxed) return { refused: 'Where task folders go is set outside Althar here.' }
+  const window = BrowserWindow.fromWebContents(event.sender)
+  const options = {
+    properties: ['openDirectory' as const, 'createDirectory' as const],
+    title: 'Choose where task folders go',
+    message: 'Althar makes a folder named Althar in the one you choose.',
+    buttonLabel: 'Choose',
+    defaultPath: dirname(taskRoot.root()),
+  }
+  const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
+  const picked = result.canceled ? undefined : result.filePaths[0]
+  if (picked === undefined) return null
+  await preferencesRead
+  const known = [
+    taskRoot.fallback,
+    taskRoot.root(),
+    ...preferences.taskFoldersEarlier,
+    ...(preferences.taskFolders === null ? [] : [preferences.taskFolders]),
+  ]
+  const checked = await checkPick(picked, { home: homedir(), profile: locations().profile, known, platform: process.platform })
+  if ('refused' in checked) return checked
+  await makeFolder(checked.folder)
+  return keepTaskFolders(checked.folder)
+})
+
+// Back to where the platform keeps them.
+ipcMain.handle('althar:default-task-folders', () => keepTaskFolders(null))
+
+// Opens the folder in the system's file manager; fails with what the system said, as where a drive isn't connected.
+ipcMain.handle('althar:show-task-folders', async () => {
+  const { folder } = await taskFolders()
+  const failed = await shell.openPath(folder)
+  if (failed !== '') throw new Error(failed)
 })
 
 // The icon the person chose, or null where there is no Dock to show one; and a new one, shown on the Dock, then kept. Anything else fails, and the window says so.
@@ -1318,6 +1414,7 @@ ipcMain.handle('althar:preferences', async () => {
 })
 ipcMain.handle('althar:set-preference', async (_event, key: unknown, value: unknown) => {
   if (!isPreferenceKey(key)) throw new Error(`Althar has no preference ${String(key)}.`)
+  if (OWN_CONTROL.includes(key)) throw new Error(`Althar changes ${key} only from its own control.`)
   // Pause reporting before any asynchronous work, including the preference's disk write.
   const changingUsage = key === 'usageData' && typeof value === 'boolean'
   const finish = changingUsage
@@ -1466,6 +1563,11 @@ void ready.then(() => {
       const out = outsideOf(address)
       if (out !== null) void shell.openExternal(out)
     },
+    // Drawn with the views' own sessions, once they're made.
+    download: (window, request) =>
+      canvases === undefined
+        ? Promise.resolve({ kind: 'failed', why: 'Couldn’t download this board.' })
+        : downloadBoard(artifacts, canvases)(window, request),
   })
   handleCanvases(canvases, mineLocal, downloadCanvas(artifacts, canvases))
   bridge = bridgeOf({

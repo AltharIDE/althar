@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -266,6 +266,62 @@ it.live('tells a large change to a file Git tracks from a new one: ignoring it w
       assert.include(tracked.reason, 'Most of it is an uncommitted change to README.md')
       assert.include(tracked.reason, 'undo it with git restore README.md')
       assert.notInclude(tracked.reason ?? '', '.gitignore')
+    }),
+  ),
+)
+
+it.live('takes what the home ignores as the worker has it, with a commit in the same checkpoint, and goes on from there', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const home = repository()
+      const worker = repository()
+      // The home keeps its canvases out of git, as Althar does (canvasFiles.ts); the worker has no such ignore.
+      mkdirSync(join(home, '.althar', 'canvases', 'flow'), { recursive: true })
+      writeFileSync(join(home, '.althar', 'canvases', '.gitignore'), '*\n')
+      writeFileSync(join(home, '.althar', 'canvases', 'flow', 'canvas.json'), '{"v":1}\n')
+      const source = yield* prepareWorkerWorkspace(home, { maxBytes: 128 * 1024 * 1024 })
+      const exported = join(worker, '.git', 'input.bundle')
+      writeFileSync(
+        exported,
+        yield* Effect.promise(async (signal) => {
+          const chunks = []
+          for await (const chunk of source.contents(signal)) chunks.push(chunk)
+          return Buffer.concat(chunks)
+        }),
+      )
+      yield* git(worker, '-c', 'protocol.file.allow=always', 'fetch', '--no-tags', exported, 'refs/althar/worker-snapshot')
+      // On the worker: a new version of the canvas, the one the home holds by the same name, and a new commit.
+      mkdirSync(join(worker, '.althar', 'canvases', 'flow'), { recursive: true })
+      writeFileSync(join(worker, '.althar', 'canvases', 'flow', 'canvas.json'), '{"v":3}\n')
+      writeFileSync(join(worker, 'README.md'), 'Committed on the worker\n')
+      execFileSync('git', ['-c', 'user.name=Worker', '-c', 'user.email=worker@althar.test', 'commit', '-qam', 'On the worker'], {
+        cwd: worker,
+      })
+      const head = yield* git(worker, 'rev-parse', 'HEAD')
+      yield* git(worker, 'update-ref', 'refs/althar/worker-head', head)
+      const received = join(home, '.git', 'received.bundle')
+      yield* git(worker, 'bundle', 'create', received, 'refs/althar/worker-head', '^' + source.head)
+      const tree = yield* treeOf(worker)
+      const patch = execFileSync('git', ['diff', '--binary', source.tree, tree], { cwd: worker })
+      const landed = yield* acceptWorkerPatch(home, source, { head, tree, patch, commits: readFileSync(received) })
+      // All of it landed: the commit, and the canvas as the worker has it; the home's tree leaves out what it ignores.
+      assert.strictEqual(yield* git(home, 'rev-parse', 'HEAD'), head)
+      assert.strictEqual(readFileSync(join(home, '.althar', 'canvases', 'flow', 'canvas.json'), 'utf8'), '{"v":3}\n')
+      assert.strictEqual(landed, yield* treeOf(home))
+      assert.notStrictEqual(landed, tree)
+      // The next checkpoint goes on from there, the canvas changed again on the worker.
+      writeFileSync(join(worker, '.althar', 'canvases', 'flow', 'canvas.json'), '{"v":4}\n')
+      const next = yield* treeOf(worker)
+      const again = execFileSync('git', ['diff', '--binary', tree, next], { cwd: worker })
+      const base = { head, tree, home: landed }
+      assert.strictEqual(yield* acceptWorkerPatch(home, base, { head, tree: next, patch: again, commits: Buffer.alloc(0) }), landed)
+      assert.strictEqual(readFileSync(join(home, '.althar', 'canvases', 'flow', 'canvas.json'), 'utf8'), '{"v":4}\n')
+      // A change made on the home says which file it is.
+      writeFileSync(join(home, 'README.md'), 'Changed on the home\n')
+      const changed = yield* Effect.flip(
+        acceptWorkerPatch(home, { ...base, tree: next }, { head, tree: next, patch: Buffer.alloc(0), commits: Buffer.alloc(0) }),
+      )
+      assert.include(changed.reason, 'changed on the home (README.md)')
     }),
   ),
 )
