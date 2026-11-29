@@ -2739,6 +2739,8 @@ export const HomeWorker = Schema.Struct({
    * has never connected to this home; none where the home can't say (one enrolled before it kept this, or an older home).
    */
   seen: Schema.optionalKey(Schema.NullOr(Schema.Struct({ connectedAt: Schema.String, leftAt: Schema.optionalKey(Schema.String) }))),
+  /** The id of the one-time code it joined with (`CreateWorkerCode`'s `id`), while that code is kept. */
+  joinedWith: Schema.optionalKey(Schema.String),
 })
 export type HomeWorker = typeof HomeWorker.Type
 
@@ -6967,7 +6969,8 @@ const WorkApi = RpcGroup.make(
   call(
     'CreateWorkerCode',
     { name: Schema.String.check(Schema.isMaxLength(80)) },
-    Schema.Struct({ code: Schema.String, expiresAt: Schema.Number }),
+    // Its id: the worker that joins with it says it (`HomeWorker.joinedWith`). None from an older home.
+    Schema.Struct({ code: Schema.String, expiresAt: Schema.Number, id: Schema.optionalKey(Schema.String) }),
   ),
   /** The projects a worker may work on, as the person picks them: one taken off stops its run there. */
   command('SetWorkerProjects', { workerId: WorkerId, projectIds: Schema.Array(Schema.String).check(Schema.isMaxLength(256)) }, Schema.Void),

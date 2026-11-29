@@ -82,6 +82,24 @@ describe('a one-time code', () => {
     expect(ask(refused.code)).toEqual({ status: 400, body: { message: 'No project takes this worker.' } })
   })
 
+  it('says which worker joined with it, by an id of its own, for the window that asked for it', async () => {
+    const clock = { at: 1_000 }
+    const { codes, ask } = await codesAt(clock)
+    const made = await codes.make('laptop')
+    const other = await codes.make('laptop')
+    expect(made.id).toMatch(/^[a-f0-9]{24}$/u)
+    expect(made.id).not.toBe(other.id)
+    // Not the token, which only the line carries.
+    expect(made.code).not.toContain(made.id)
+    expect(codes.joinedWith(grant.workerId)).toBeUndefined()
+    expect(ask(made.code).status).toBe(200)
+    expect(codes.joinedWith(grant.workerId)).toBe(made.id)
+    // Forgotten with the code, once it is over.
+    clock.at = made.expiresAt + 11 * 60_000
+    await codes.make('laptop')
+    expect(codes.joinedWith(grant.workerId)).toBeUndefined()
+  })
+
   it('ends with its time, and the port closes once none waits', async () => {
     const clock = { at: 1_000 }
     const { codes, ask } = await codesAt(clock)

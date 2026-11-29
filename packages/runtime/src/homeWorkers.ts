@@ -80,6 +80,7 @@ export const homeWorkers = (platform: WorkerExecutionPlatform | undefined) =>
       }),
       task: worker.busy ? taskOf(worker) : null,
       ...(worker.seen === undefined ? {} : { seen: seenOf(worker.seen) }),
+      ...(worker.joinedWith === undefined ? {} : { joinedWith: worker.joinedWith }),
     }))
     const addresses = platform?.addresses?.() ?? null
     return { enabled: true, workers, ...adds, ...(addresses === null ? {} : { addresses: [...addresses] }) } satisfies HomeWorkers

@@ -154,7 +154,9 @@ export interface WorkerListener {
 /** What the home's own authority lets it do: sign a worker's key, make a one-time code, and say which projects it works on. */
 export interface WorkerEnrollment {
   readonly enroll: (input: { readonly publicKey: Uint8Array; readonly name: string; readonly ssh: string | null }) => WorkerGrant
-  readonly code: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number }>
+  readonly code: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number; readonly id?: string }>
+  /** The id of the code a worker joined with, while that code is kept: a window tells the worker its code added by it. */
+  readonly joinedWith?: (workerId: string) => string | undefined
   readonly assign: (workerId: string, projectIds: ReadonlyArray<string>) => void
 }
 
@@ -246,6 +248,7 @@ const startListener = async (
               managed: {
                 enroll,
                 code: codes.make,
+                joinedWith: codes.joinedWith,
                 assign: (workerId, projectIds) => store.assign(workerId, projectIds),
               },
             }),

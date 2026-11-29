@@ -118,6 +118,8 @@ export interface EnrolledWorkerState {
    * that has never connected; none where the home can't say.
    */
   readonly seen?: { readonly connectedAt: number; readonly leftAt?: number } | null
+  /** The id of the one-time code it joined with, while that code is kept. */
+  readonly joinedWith?: string
 }
 
 /**
@@ -131,7 +133,7 @@ export interface WorkerAdmin {
     readonly name: string
     readonly ssh: string | null
   }) => Effect.Effect<WorkerGrant, string>
-  readonly code: (name: string) => Effect.Effect<{ readonly code: string; readonly expiresAt: number }, string>
+  readonly code: (name: string) => Effect.Effect<{ readonly code: string; readonly expiresAt: number; readonly id?: string }, string>
   readonly assign: (workerId: string, projectIds: ReadonlyArray<string>) => Effect.Effect<void, string>
 }
 
