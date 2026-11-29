@@ -22,7 +22,7 @@ import { messageOf, type RunRef } from '../../data/client'
 import { AUTOMATIONS, CARDS } from '../../data/feed'
 import { keys, reads } from '../../data/reads'
 import { useServices, useWatch } from '../../data/services'
-import { useProjectWorkers } from '../../shared/useProjectWorkers'
+import { type ProjectWorkers, useProjectWorkersRead } from '../../shared/useProjectWorkers'
 import type { OutputSoFar } from '../../shared/handed'
 import type { Heard } from '../../shared/heard'
 import { type Outgoing, sentWith } from '../../shared/useAttachments'
@@ -45,6 +45,8 @@ import {
 import { useUnstartedSend } from '../../shared/useUnstartedSend'
 import { type Choice, moveTo, runningOn, startOf, upcomingOn } from '../../shared/models'
 import type { Streamed } from '../../shared/thread'
+
+const NO_WORKERS: ReadonlyArray<ProjectWorker> = []
 
 /*
  * A project's Talk room: the coordinator's thread, with each task's card in
@@ -142,6 +144,8 @@ export interface ProjectModel {
   /** Answers the coordinator's question: what went wrong, in words, or null when it went through. */
   readonly answerQuestion: (attentionId: string, answers: Readonly<Record<string, FieldAnswer>>) => Promise<string | null>
   readonly workers: ReadonlyArray<ProjectWorker>
+  /** The same, with how far they are known (`useProjectWorkersRead`). */
+  readonly workersRead: ProjectWorkers
   /** Where it runs: a worker, any free one, or null for the home; absent, where it was placed before. */
   readonly startPlan: (planId: string, workerId?: string | null) => Promise<boolean>
   /** Stops a task waiting for another (tasks wait for their blockers). */
@@ -201,7 +205,8 @@ export const useProject = (projectId: string): ProjectModel => {
   const repositories = useQuery(read.repositories(projectId)).data ?? null
   const thread = useQuery(read.coordinator(projectId))
   const readNow = thread.data ?? null
-  const workers = useProjectWorkers(projectId)
+  const workersRead = useProjectWorkersRead(projectId)
+  const workers = workersRead.workers ?? NO_WORKERS
   // What a clear or a forgotten conversation takes from the thread, gone from the press until the thread is read rewritten:
   // the view's version as it was pressed on, and what goes, by id.
   const [rewriting, setRewriting] = useState<{ readonly version: number; readonly gone: ReadonlySet<string> } | null>(null)
@@ -685,6 +690,7 @@ export const useProject = (projectId: string): ProjectModel => {
         (failure: unknown) => messageOf(failure),
       ),
     workers,
+    workersRead,
     startPlan: async (planId, workerId) => {
       let accepted = false
       await act(async () => {

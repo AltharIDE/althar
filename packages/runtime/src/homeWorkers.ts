@@ -1,4 +1,4 @@
-import type { HomeWorker, HomeWorkers } from '@althar/contracts'
+import type { HomeWorker, HomeWorkers, ProjectWorker } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -14,6 +14,15 @@ import type { WorkerExecutionPlatform } from './workerExecution'
  * plan placed it there. A home that isn't listening for workers says so,
  * with none.
  */
+
+/** When a worker was last connected, as the window reads it: ISO 8601 times; null for one that never has. */
+const seenOf = (seen: { readonly connectedAt: number; readonly leftAt?: number } | null) =>
+  seen === null
+    ? null
+    : {
+        connectedAt: new Date(seen.connectedAt).toISOString(),
+        ...(seen.leftAt === undefined ? {} : { leftAt: new Date(seen.leftAt).toISOString() }),
+      }
 
 export const homeWorkers = (platform: WorkerExecutionPlatform | undefined) =>
   Effect.gen(function* () {
@@ -70,6 +79,33 @@ export const homeWorkers = (platform: WorkerExecutionPlatform | undefined) =>
         return name === undefined ? [] : [{ id, name }]
       }),
       task: worker.busy ? taskOf(worker) : null,
+      ...(worker.seen === undefined ? {} : { seen: seenOf(worker.seen) }),
+      ...(worker.joinedWith === undefined ? {} : { joinedWith: [...worker.joinedWith] }),
     }))
-    return { enabled: true, workers, ...adds } satisfies HomeWorkers
+    const addresses = platform?.addresses?.() ?? null
+    return { enabled: true, workers, ...adds, ...(addresses === null ? {} : { addresses: [...addresses] }) } satisfies HomeWorkers
   })
+
+/**
+ * The workers allowed on a project that aren't connected now, as the project's list gives them beside those that are: each
+ * named, marked offline, with no agents, so Runs on lists it as Not connected and nothing is placed on it. Placement reads
+ * only the connected (`list`), so these never take a task.
+ */
+export const offlineWorkers = (
+  platform: WorkerExecutionPlatform | undefined,
+  projectId: string,
+  connected: ReadonlyArray<Pick<ProjectWorker, 'workerId'>>,
+): ReadonlyArray<ProjectWorker> =>
+  (platform?.enrolled?.() ?? []).flatMap((worker): ReadonlyArray<ProjectWorker> =>
+    worker.connected || !worker.projectIds.includes(projectId) || connected.some((one) => one.workerId === worker.workerId)
+      ? []
+      : [
+          {
+            workerId: worker.workerId,
+            ...(worker.name === undefined ? {} : { name: worker.name }),
+            providers: [],
+            busy: worker.busy,
+            offline: true,
+          },
+        ],
+  )

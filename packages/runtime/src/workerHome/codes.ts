@@ -79,6 +79,8 @@ export const workerCodeOf = (code: string): WorkerCode | undefined => {
 }
 
 interface Pending {
+  /** What the window that asked for it knows it by: the worker that joins with it says it (`joinedWith`). */
+  readonly id: string
   readonly name: string
   readonly expiresAt: number
   /** The key that used it, and what it was given. */
@@ -94,6 +96,8 @@ export const workerCodes = (options: {
   readonly enroll: (publicKey: Uint8Array, name: string) => WorkerGrant
 }) => {
   const pending = new Map<string, Pending>()
+  /** Which worker joined with which code, by the code's id, while the code is kept. */
+  const joined = new Map<string, string>()
   const asked = new Map<string, { at: number; count: number }>()
   let server: Server | undefined
   let opening: Promise<number> | undefined
@@ -101,7 +105,11 @@ export const workerCodes = (options: {
 
   const sweep = () => {
     const at = options.now()
-    for (const [hash, code] of pending) if (code.expiresAt + (code.claimed === undefined ? 0 : AFTER) <= at) pending.delete(hash)
+    for (const [hash, code] of pending)
+      if (code.expiresAt + (code.claimed === undefined ? 0 : AFTER) <= at) {
+        pending.delete(hash)
+        joined.delete(code.id)
+      }
     if (pending.size === 0) close()
   }
   const close = () => {
@@ -140,6 +148,7 @@ export const workerCodes = (options: {
         typeof request.name === 'string' && request.name.trim() !== '' ? request.name.trim() : code.name,
       )
       code.claimed = { key, grant }
+      joined.set(code.id, grant.workerId)
       return { status: 200, body: grant }
     } catch (error) {
       return refused(400, error instanceof Error ? error.message : 'The home couldn’t enroll this worker.')
@@ -199,7 +208,9 @@ export const workerCodes = (options: {
       const enrollPort = await open()
       const token = randomBytes(32).toString('base64url')
       const expiresAt = options.now() + LIFETIME
-      pending.set(tokenHash(token), { name: name.trim().slice(0, 80) || 'Worker', expiresAt })
+      // Its id isn't the token's: it is said to windows, which never see the token but in the line they show.
+      const id = randomBytes(12).toString('hex')
+      pending.set(tokenHash(token), { id, name: name.trim().slice(0, 80) || 'Worker', expiresAt })
       clearTimeout(timer)
       // Node's own timer, outside any effect: closing the port once the last code is over.
       // oxlint-disable-next-line althar/one-clock
@@ -213,8 +224,13 @@ export const workerCodes = (options: {
         token,
         expiresAt,
       }
-      return { code: `${PREFIX}${Buffer.from(JSON.stringify(code)).toString('base64url')}`, expiresAt }
+      return { code: `${PREFIX}${Buffer.from(JSON.stringify(code)).toString('base64url')}`, expiresAt, id }
     },
+    /**
+     * The ids of the codes a worker joined with, while each is kept: every one, as the same worker may join with a second
+     * code while its first is kept, and the window that made either knows it by that one.
+     */
+    joinedWith: (workerId: string) => [...joined].flatMap(([id, joiner]) => (joiner === workerId ? [id] : [])),
     close,
     /** For tests: what a request to the enrollment port gets. */
     answer,

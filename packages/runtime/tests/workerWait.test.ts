@@ -3,7 +3,7 @@ import { Effect } from 'effect'
 import { describe, expect, it } from 'vitest'
 
 import type { EnrolledWorkerState, WorkerExecutionPlatform } from '../src/workerExecution'
-import { holdOn, holdWords } from '../src/workerWait'
+import { awayWords, holdOn, holdWords } from '../src/workerWait'
 
 /*
  * What keeps a worker from a lead's run (workerWait.ts): the home's own list of the workers it enrolled where it has
@@ -27,6 +27,12 @@ describe('a worker’s hold', () => {
     expect(holdOn(enrolledAs({ busy: true }), 'project', 'worker')).toEqual({ kind: 'busy' })
     expect(holdOn(enrolledAs({ connected: false, workspaceId: 'ws' }), 'project', 'worker')).toEqual({ kind: 'away', workspaceId: 'ws' })
     expect(holdOn(enrolledAs({ busy: true, workspaceId: 'ws' }), 'project', 'worker')).toEqual({ kind: 'busy', workspaceId: 'ws' })
+  })
+
+  it('tells one that has never connected from one gone offline, where the home says', () => {
+    expect(holdOn(enrolledAs({ connected: false, seen: null }), 'project', 'worker')).toEqual({ kind: 'away', never: true })
+    expect(holdOn(enrolledAs({ connected: false, seen: { connectedAt: 1, leftAt: 2 } }), 'project', 'worker')).toEqual({ kind: 'away' })
+    expect(holdOn(enrolledAs({ connected: false }), 'project', 'worker')).toEqual({ kind: 'away' })
   })
 
   it('is nothing on a worker that runs tasks side by side, at work on others, unless it is updating', () => {
@@ -66,5 +72,20 @@ describe('what the thread says while its lead waits', () => {
     expect(
       holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' }, { workspaceId: 'ws', agents: 1, commands: 1 }).title,
     ).toBe('Waiting for hermes: “Retry uploads” runs there.')
+  })
+
+  it('says one that never connected hasn’t yet, and where to find out why', () => {
+    const never = holdWords('hermes-box', { kind: 'away', never: true }, undefined)
+    expect(never.title).toBe('Waiting for hermes-box: it hasn’t connected to this home yet.')
+    expect(never.description).toContain('Settings › Computers')
+  })
+})
+
+describe('why a start gives up on a worker that stays away', () => {
+  it('says it never connected, or isn’t connected now, and where to see why', () => {
+    expect(awayWords('hermes-box', { kind: 'away', never: true })).toBe(
+      'hermes-box has never connected to this home, so the lead can’t start there. Settings › Computers says why and what to do; or run this task on the home.',
+    )
+    expect(awayWords('hermes-box', { kind: 'away' })).toContain('isn’t connected to this home')
   })
 })

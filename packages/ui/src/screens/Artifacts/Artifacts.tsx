@@ -91,7 +91,7 @@ export interface ArtifactRow {
   readonly kind: CanvasKind
   /** Its latest version, which is how many it has. */
   readonly version: number
-  /** Who made its latest version: “Lead of Redesign sign-in”, “Coordinator”. */
+  /** Who made its latest version: “Lead of Redesign sign-in”, “Coordinator”; empty where that goes without saying, and its card has no line for it. */
   readonly by: string
   /** When, in a few words: “4m ago”; and as a time, to sort by. */
   readonly when: string
@@ -534,15 +534,17 @@ function Card({ row, t, onOpen }: { row: ArtifactRow; t: ArtifactsText; onOpen: 
           )}
           <span className={s.cardWhen}>{row.when}</span>
         </span>
-        <span className={s.cardFacts}>
-          <span className={s.cardBy}>{row.by}</span>
-          {row.openComments > 0 && (
-            <span className={s.cardComments} aria-label={t.openComments(row.openComments)}>
-              <Icon name="comment" size={12} />
-              {row.openComments}
-            </span>
-          )}
-        </span>
+        {(row.by !== '' || row.openComments > 0) && (
+          <span className={s.cardFacts}>
+            <span className={s.cardBy}>{row.by}</span>
+            {row.openComments > 0 && (
+              <span className={s.cardComments} aria-label={t.openComments(row.openComments)}>
+                <Icon name="comment" size={12} />
+                {row.openComments}
+              </span>
+            )}
+          </span>
+        )}
         {saved !== null && (
           <span className={cx(s.cardSaved, saved.state === 'failed' && s.cardFailed)}>
             <Icon name="commit" size={12} />

@@ -11428,6 +11428,12 @@
         "connected": {
           "type": "boolean"
         },
+        "joinedWith": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "name": {
           "type": "string"
         },
@@ -11458,6 +11464,26 @@
         },
         "release": {
           "type": "string"
+        },
+        "seen": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "properties": {
+                "connectedAt": {
+                  "type": "string"
+                },
+                "leftAt": {
+                  "type": "string"
+                }
+              },
+              "required": ["connectedAt"],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "signedIn": {
           "items": {
@@ -11510,6 +11536,12 @@
     "HomeWorkers": {
       "additionalProperties": true,
       "properties": {
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "adds": {
           "type": "boolean"
         },
@@ -15960,6 +15992,10 @@
             "$ref": "#/$defs/ToolNeed"
           },
           "type": "array"
+        },
+        "offline": {
+          "enum": [true],
+          "type": "boolean"
         },
         "providers": {
           "items": {
@@ -26653,6 +26689,9 @@
                 "type": "string"
               }
             ]
+          },
+          "id": {
+            "type": "string"
           }
         },
         "required": ["code", "expiresAt"],

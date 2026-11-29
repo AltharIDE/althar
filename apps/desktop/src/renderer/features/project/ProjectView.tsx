@@ -666,6 +666,7 @@ export function ProjectView({
     agents: model.agents,
     agentName,
     workers: model.workers,
+    workersRead: model.workersRead,
     onStart: (planId, workerId) => model.startPlan(planId, workerId),
     onHold: (planId) => void model.holdPlan(planId),
     onPlace: (planId, workerId, chosenAt) => model.placePlan(planId, workerId, chosenAt),

@@ -24,7 +24,6 @@ import {
   BranchChip,
   Button,
   CallCard,
-  CommandChip,
   Fact,
   FactLine,
   FileChips,
@@ -193,8 +192,8 @@ export const text = {
     NonNullable<ReviewBrief['verdict']>,
     string
   >,
-  allow: 'Allow',
-  deny: 'Don’t allow',
+  /** Before the command a permission's card says it asks to run. */
+  wantsToRun: 'Wants to run',
   /** What a question's card offers: to answer it, in its task. */
   answer: 'Answer',
   /** A stuck step whose agent is signed out, from its card: Settings, at its sign-in, started. */
@@ -799,21 +798,43 @@ const signInFor = (stuck: BoardCall['stuck']): string | null =>
   stuck !== null && (stuck.why === 'signed_out' || stuck.why === 'sign_in_ended') ? stuck.agentId : null
 
 /**
- * A task that waits on a call of the person's: the call's kind, and why, under its title; a permission's command under that.
+ * What a permission asks to be allowed, in a line: the command it would run; what can't be undone, by its name; else what
+ * the agent said it wants to do. A Local task's ask for its checkout says what Althar asks.
+ */
+const askedOf = (call: BoardCall): Pick<Card, 'why' | 'command' | 'commandWhole'> =>
+  call.irreversible !== undefined
+    ? { why: call.irreversible.verb }
+    : call.kind === 'permission' && call.command !== null
+      ? { why: text.wantsToRun, command: call.label ?? call.command, commandWhole: call.command }
+      : { why: call.title }
+
+/**
+ * A permission, or a checkout ask, of a task the board shows no card of as waiting: an artifact's chat, or a plan not
+ * started. The same card as a waiting task's: its task's title, what it asks, and its task a press away, to decide there.
+ */
+export const permissionCardOf = (call: BoardCall): Card => ({
+  status: TaskStatus.Yours,
+  word: callKindOf(call),
+  title: whereOf(call),
+  at: ago(call.createdAt),
+  ...askedOf(call),
+})
+
+/** Whether a call asks for an answer of yes or no: a permission, or a checkout; not a question or a stuck step. */
+const isAsk = (call: BoardCall) => call.stuck === null && call.kind !== 'question'
+
+/**
+ * A task that waits on a call of the person's: the call's kind, and why, under its title; for a permission, what it asks to
+ * be allowed, in a line. It is answered in its task.
  * A step stuck because something failed says so as a problem, and where signing its agent in again puts it right, its strip
  * does that, in place (`onSignIn`); once signed in, its task's Try again picks up where it stopped.
  */
 export const waitingCardOf = ({ task, call }: Waiting, name: (id: string | null) => string, onSignIn?: (agentId: string) => void): Card => {
   const base = { status: TaskStatus.Yours, kind: kindOf(task), ...localOf(task), ...towardOf(task), title: task.title, ...fromOf(task) }
-  // What it asks, or what it wants to do; for a step that needs the person, what stopped it.
+  // What it asks; for a step that needs the person, what stopped it.
   const why =
     call.stuck === null
-      ? call.kind === 'permission' && call.command !== null
-        ? // What it asks is often the command itself, which the chip below shows, once.
-          call.command === call.title || call.title.includes('\n') || call.title.length > 120
-          ? ''
-          : call.title
-        : call.title
+      ? call.title
       : call.stuck.step === 'publish' && call.stuck.why !== 'not_connected'
         ? stuckText.publishing(call.stuck)
         : stuckText.what(call.stuck, name(call.stuck.agentId) || 'The agent')
@@ -823,7 +844,7 @@ export const waitingCardOf = ({ task, call }: Waiting, name: (id: string | null)
     ...base,
     word: callKindOf(call),
     at: ago(call.createdAt),
-    ...(failed ? { problem: why } : { why }),
+    ...(failed ? { problem: why } : isAsk(call) ? askedOf(call) : { why }),
     ...(signIn !== null && onSignIn !== undefined
       ? {
           next: (
@@ -832,9 +853,6 @@ export const waitingCardOf = ({ task, call }: Waiting, name: (id: string | null)
             </NextStep>
           ),
         }
-      : {}),
-    ...(call.kind === 'permission' && call.command !== null
-      ? { object: <CommandChip title={call.command}>{call.label ?? call.command}</CommandChip> }
       : {}),
     // A question's one step is to answer it, in its task.
     ...(call.kind === 'question' ? { next: <NextStep signal>{text.answer}</NextStep> } : {}),
@@ -1640,6 +1658,14 @@ export function BoardView({
                 errands={ask.waiting.task.errands}
                 onOpen={() => onOpen(ask.waiting.task.threadId)}
               />
+            ) : isAsk(ask.call) ? (
+              <BoardCard
+                taskId={ask.call.taskId ?? ''}
+                key={ask.call.id}
+                data-move={ask.call.id}
+                {...permissionCardOf(ask.call)}
+                onOpen={() => onOpen(ask.call.threadId)}
+              />
             ) : (
               <CallCard
                 key={ask.call.id}
@@ -1815,7 +1841,7 @@ function Kept({ work, now, onOpen, actions }: { work: BoardTask; now: string; on
   )
 }
 
-/** A call no task on the board waits on, as its card says it: the coordinator's question, with its options; or a held plan's call. */
+/** A call no task on the board waits on, as its card says it: a question, with its options; or a stuck step. */
 export const callCardOf = (waiting: BoardCall, name: (id: string | null) => string, onSignIn?: (agentId: string) => void) => {
   // An agent's question, with its options where it asks one thing: answered where it was asked.
   if (waiting.kind === 'question') {
@@ -1857,11 +1883,12 @@ export const callCardOf = (waiting: BoardCall, name: (id: string | null) => stri
         : {}),
     }
   }
+  // A permission or a checkout, as the bar's preview says it; its card on the board is `permissionCardOf`.
   return {
-    kind: kindWords.permission,
+    kind: callKindOf(waiting),
     title: waiting.title,
     because: waiting.reason,
-    options: [text.allow, text.deny],
+    options: [],
     from: whereOf(waiting),
     at: ago(waiting.createdAt),
   }

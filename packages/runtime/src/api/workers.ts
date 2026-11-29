@@ -10,7 +10,7 @@ import { RuntimeConfig } from '../Config'
 import { Instance } from '../Instance'
 import { checkoutNeeds, withNeeds } from '../toolNeeds'
 import { Launches } from '../Launches'
-import { homeWorkers } from '../homeWorkers'
+import { homeWorkers, offlineWorkers } from '../homeWorkers'
 import type { ApiKit } from './kit'
 
 /**
@@ -31,9 +31,11 @@ export const workersHandlers = ({ identity, api, connectionAdmin }: ApiKit) =>
         api(
           Effect.gen(function* () {
             const workers = config.workers?.list(projectId) ?? []
+            // Those allowed on it and not connected now, so the window says so rather than leaving them out: never placed on.
+            const away = offlineWorkers(config.workers, projectId, workers)
             // What the project's files need that each lacks, for a worker that has checked itself.
-            if (workers.every((worker) => worker.readiness === undefined)) return workers
-            return withNeeds(workers, yield* checkoutNeeds(projectId).pipe(Effect.orElseSucceed(() => [])))
+            if (workers.every((worker) => worker.readiness === undefined)) return [...workers, ...away]
+            return [...withNeeds(workers, yield* checkoutNeeds(projectId).pipe(Effect.orElseSucceed(() => []))), ...away]
           }).pipe(Effect.provideService(Instance, instance)),
         ),
       GetWorkers: () => api(homeWorkers(config.workers)),

@@ -9,9 +9,15 @@ import { workerMain } from './workerSetup'
 let exitCode = 0
 // A worker's own setup, as the window runs it on a worker: apart from the home's commands.
 if (process.argv[2] === 'worker') {
-  exitCode = await workerMain(process.argv.slice(3), (text) => {
-    process.stdout.write(text)
-  })
+  exitCode = await workerMain(
+    process.argv.slice(3),
+    (text) => {
+      process.stdout.write(text)
+    },
+    (text) => {
+      process.stderr.write(text)
+    },
+  )
 } else
   try {
     const options = parseOptions(process.argv.slice(2))
