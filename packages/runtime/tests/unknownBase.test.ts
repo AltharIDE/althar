@@ -216,7 +216,9 @@ describe('a review reads only the task’s own change, as its pull request does'
           // It squash-merged into main as a commit of its own, and the task was retargeted there as Althar does it: toward the
           // default, which is no branch named (`retargetAbove`), its recorded base still the lower.
           git(root, 'switch', '-q', '-c', 'squashed', start)
-          const squash = commit(root, 'lower.txt', 'Lower change')
+          // A commit of its own, as a squash merge makes: never the lower commit itself, as one with its message could be.
+          const squash = commit(root, 'lower.txt', 'Lower change (#7)')
+          assert.notStrictEqual(squash, lower)
           move(root, worktree.baseRef, squash)
           yield* sql`UPDATE workspaces SET base_ref = 'lower', base_commit = ${lower}, toward = NULL WHERE id = ${worktree.id}`
         }),
