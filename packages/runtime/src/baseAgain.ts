@@ -1,8 +1,9 @@
-import type { ActorId, DeviceId, ProjectId } from '@althar/domain'
+import type { ActorId, ChangeTarget, DeviceId, ProjectId } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { gitOutcome } from './git'
+import { forkOf, parentRemote } from './forks'
+import { gitOutcome, namedRemotes } from './git'
 import { change, fact } from './records'
 import { there } from './standsOn'
 import { addItem } from './threads'
@@ -19,6 +20,9 @@ import { addItem } from './threads'
  * another ref; the branch is left as it is either way.
  */
 
+/** A commit's full hash. */
+const SHA = /^[0-9a-f]{40,64}$/
+
 /** A worktree whose recorded base is read. */
 interface Recorded {
   readonly id: string
@@ -29,48 +33,70 @@ interface Recorded {
   readonly baseRef: string | null
   /** The branch its work goes into, by name (`main`). */
   readonly toward: string | null
+  /** For a fork: where its pull requests open, as publishing reads it (changePublishing.ts). */
+  readonly changeTarget: ChangeTarget | null
   readonly name: string
   /** How many repositories the task works in here: among several, the notice names this one. */
   readonly repositories: number
 }
 
 /**
- * The refs the branch a worktree works toward is known by here, most like
- * where its work goes first: on the remote it started from (`origin/main`,
- * as its recorded base ref names it), as Althar last fetched it for a next
- * pull request, then the branch here. Never another remote's of the same
- * name, such as a fork's, which may hold the task's own commits already.
+ * The refs the branch a worktree works toward is known by here, on the
+ * repository its next pull request opens on, as publishing chooses it:
+ * a fork's parent, where the project sends a fork's work there, else the
+ * remote it started from (`origin/main`, as its recorded base ref names
+ * it); and as Althar last fetched it for a next pull request. The branch
+ * here only where neither is. Never another remote's of the same name,
+ * such as the fork's where its work goes upstream now, which may hold the
+ * task's own commits already.
  */
-const towardRefs = (recorded: Pick<Recorded, 'baseRef' | 'toward'>) => {
-  const started = recorded.baseRef ?? ''
-  const slash = started.indexOf('/')
-  const name = recorded.toward ?? (slash === -1 ? started : started.slice(slash + 1))
-  if (name === '') return { name, refs: [] }
-  const remote = slash === -1 ? null : started.slice(0, slash)
-  const refs = [...(remote === null ? [] : [`refs/remotes/${remote}/${name}`]), `refs/althar/base/${name}`, `refs/heads/${name}`]
-  return { name, refs }
-}
+const towardRefs = (path: string, recorded: Pick<Recorded, 'baseRef' | 'toward' | 'changeTarget'>) =>
+  Effect.gen(function* () {
+    const started = recorded.baseRef ?? ''
+    const slash = started.indexOf('/')
+    const name = recorded.toward ?? (slash === -1 ? started : started.slice(slash + 1))
+    if (name === '') return { name, refs: [] }
+    const named = yield* namedRemotes(path).pipe(Effect.orElseSucceed(() => []))
+    const fork = forkOf(named)
+    const upstream = recorded.changeTarget === 'upstream' || recorded.changeTarget === 'upstream_branch' ? parentRemote(fork) : null
+    const remote = upstream ?? (slash === -1 ? null : started.slice(0, slash))
+    const there = [...(remote === null ? [] : [`refs/remotes/${remote}/${name}`]), `refs/althar/base/${name}`]
+    const found: Array<string> = []
+    for (const ref of there) if ((yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${ref}^{commit}`)).code === 0) found.push(ref)
+    if (found.length > 0) return { name, refs: found }
+    const here = `refs/heads/${name}`
+    return { name, refs: (yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${here}^{commit}`)).code === 0 ? [here] : [] }
+  })
 
 /**
  * Where a worktree's branch starts now: its merge base with the branch it
- * works toward, as the first of its refs (`towardRefs`) here that shares
- * history with it has it. Only where its recorded base is gone, unless
- * `always`. Undefined where it needn't move, or git can't say (it shares
- * no history with any, or failed).
+ * works toward (`towardRefs`), the oldest where its refs say otherwise, so
+ * it is never past a commit any of them lacks: counting too much of the
+ * branch as its own still opens its pull request, which the host reads
+ * against its target, where counting too little would open none. Only
+ * where its recorded base is gone, unless `always`. Undefined where it
+ * needn't move, or git can't say (it shares no history with any, or failed).
  */
-export const baseFoundAgain = (path: string, recorded: Pick<Recorded, 'baseCommit' | 'baseRef' | 'toward'>, always = false) =>
+export const baseFoundAgain = (
+  path: string,
+  recorded: Pick<Recorded, 'baseCommit' | 'baseRef' | 'toward' | 'changeTarget'>,
+  always = false,
+) =>
   Effect.gen(function* () {
     // Gone says so by 1; more is git failing, which isn't taken for gone.
     const found = (yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${recorded.baseCommit}^{commit}`)).code
     if (found !== 1 && !(always && found === 0)) return undefined
-    const { name, refs } = towardRefs(recorded)
+    const { name, refs } = yield* towardRefs(path, recorded)
+    const met: Array<string> = []
     for (const ref of refs) {
-      if ((yield* gitOutcome(path, 'rev-parse', '--verify', '-q', `${ref}^{commit}`)).code !== 0) continue
-      const met = yield* gitOutcome(path, 'merge-base', 'HEAD', ref)
-      if (met.code !== 0 || !/^[0-9a-f]{40,64}$/.test(met.stdout)) continue
-      return met.stdout === recorded.baseCommit ? undefined : { base: met.stdout, toward: name, gone: found === 1 }
+      const one = yield* gitOutcome(path, 'merge-base', 'HEAD', ref)
+      if (one.code === 0 && SHA.test(one.stdout) && !met.includes(one.stdout)) met.push(one.stdout)
     }
-    return undefined
+    if (met.length === 0) return undefined
+    // Where they meet the branch at different commits, where those meet: the oldest, as one is behind the other.
+    const oldest = met.length === 1 ? { code: 0, stdout: met[0] ?? '' } : yield* gitOutcome(path, 'merge-base', '--octopus', ...met)
+    if (oldest.code !== 0 || !SHA.test(oldest.stdout)) return undefined
+    return oldest.stdout === recorded.baseCommit ? undefined : { base: oldest.stdout, toward: name, gone: found === 1 }
   })
 
 const short = (commit: string) => commit.slice(0, 7)
@@ -100,6 +126,7 @@ export const findBasesAgain = (
     const sql = yield* SqlClient.SqlClient
     const rows = yield* sql<Recorded>`
       SELECT w.id, w.project_id, t.id AS thread_id, w.path, w.base_commit, w.base_ref, coalesce(w.toward, b.default_base_ref) AS toward,
+        b.change_target,
         b.display_name AS name,
         (SELECT count(*) FROM workspaces o WHERE o.task_id = w.task_id AND o.device_id = w.device_id AND o.access = 'write') AS repositories
       FROM workspaces w JOIN repository_bindings b ON b.id = w.binding_id

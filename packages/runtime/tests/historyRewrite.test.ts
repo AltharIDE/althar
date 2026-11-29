@@ -11,6 +11,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../src/Changes'
 import { Connections } from '../src/Connections'
+import { findBasesAgain } from '../src/baseAgain'
 import { Coordinator } from '../src/Coordinator'
 import { Instance } from '../src/Instance'
 import { Plans } from '../src/Plans'
@@ -330,6 +331,43 @@ describe('a task after a history rewrite of its base', () => {
       )
       // Asked again, it starts there already.
       assert.match(yield* callTool(coordinator, 'find_base_again', { task: slug }), /^Nothing changed:/)
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+
+  it.live('finds its base again on the repository its work goes to now, not the fork it started from', () =>
+    Effect.gen(function* () {
+      const root = repository()
+      identify(root, 'Fake', 'fake@althar.test')
+      // A fork's clone, its parent as upstream.
+      git(root, 'remote', 'add', 'origin', 'git@github.com:alice/api.git')
+      git(root, 'remote', 'add', 'upstream', 'git@github.com:acme/api.git')
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: root })
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Add a retry',
+      })
+      const sql = yield* SqlClient.SqlClient
+      const [workspace] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task.taskId}`
+      const path = workspace?.path ?? ''
+      // It started from the fork's main; since then the project sends a fork's pull requests to the repository it came from.
+      yield* sql`UPDATE workspaces SET base_ref = 'origin/main' WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE repository_bindings SET change_target = 'upstream'`
+      commit(path)
+      const old = rewrite(root, path, 'rebase')
+      const own = git(path, 'rev-parse', 'HEAD')
+      const parent = git(root, 'rev-parse', 'main')
+      // Upstream's main is the rewritten start; the fork's has the task's commit already.
+      git(root, 'update-ref', 'refs/remotes/upstream/main', parent)
+      git(root, 'update-ref', 'refs/remotes/origin/main', own)
+      const instance = yield* Instance
+      const moved = yield* findBasesAgain({ deviceId: instance.deviceId, taskId: task.taskId }, instance.systemId)
+      assert.deepStrictEqual(
+        moved.map((one) => [one.was, one.base]),
+        [[old, parent]],
+      )
+      assert.strictEqual(yield* baseOf(task.taskId), parent)
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
   )
 })
