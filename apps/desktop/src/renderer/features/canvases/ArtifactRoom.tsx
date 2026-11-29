@@ -64,12 +64,12 @@ export interface OpenArtifact {
   readonly version: number | null
 }
 
-/** Who made a canvas's latest version, as its room and its card say it. */
+/** Who made a canvas's latest version, as its room and its card say it; '' for its own chat, which goes without saying. */
 export const byOf = (summary: CanvasSummary) =>
   summary.latest.by.role === 'coordinator'
     ? 'Coordinator'
     : summary.latest.by.role === 'chat'
-      ? 'Its chat'
+      ? ''
       : `Lead of ${summary.latest.by.taskTitle ?? 'a task'}`
 
 export function ArtifactRoom({

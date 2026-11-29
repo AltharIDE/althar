@@ -31,7 +31,8 @@
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--line-2);
-  background: var(--paper);
+  /* the thread's own ground, so the handle's room reads as the column up to its one border */
+  background: var(--n-2);
 }
 /* its edge's handle lies in the chat's own right, clear of the thread's scrollbar and of the artifact beside it, which may
    be drawn in a view of its own over the window */
