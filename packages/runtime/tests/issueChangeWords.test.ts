@@ -5,6 +5,12 @@ import { assert, describe, it } from '@effect/vitest'
 import { proposedWords } from '../src/IssueChanges'
 import { changeLinesWords, changeWords, lineWords, linesOf } from '../src/issueChangeWords'
 
+/*
+ * Changes to issues in words (issueChangeWords.ts): what an agent hears of
+ * a card, and what a thread's transcript says of it, each field set or
+ * taken off.
+ */
+
 const choice = (name: string) => ({ id: name.toLowerCase(), name })
 
 describe('a change to an issue in words', () => {
