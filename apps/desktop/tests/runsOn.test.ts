@@ -177,3 +177,39 @@ describe('a worker’s own check, in Runs on (ADR-103)', () => {
     ).toBeUndefined()
   })
 })
+
+describe('Runs on before the home has said how its workers stand', () => {
+  it('shows with the card while never read, saying so, and nothing to pick', () => {
+    const unread = placementOf({ ...base, workers: null })
+    expect(unread.shown).toBe(true)
+    expect(unread.note).toBe(runsOnText.reading)
+    expect(hints(unread)).toEqual([['This Mac', null, false]])
+    expect(placementOf({ ...base, workers: null, failed: true }).note).toBe(runsOnText.unread)
+    // A worker chosen before, not known yet: named, waiting, and no line against it, as the home checks it as it starts.
+    const chosen = placementOf({ ...base, workers: null, selected: free.workerId })
+    expect(chosen.problem).toBeUndefined()
+    expect(hints(chosen).at(-1)).toEqual(['Linux worker aaaaaa', runsOnText.checking, true])
+    // One no worker can ever take has nothing to choose, read or not.
+    expect(placementOf({ ...base, workers: null, requirements: { ...requirements, homeOnly: true } }).shown).toBe(false)
+  })
+
+  it('lists the workers last read, none to pick until confirmed, and says so where the read fails', () => {
+    expect(hints(placementOf({ ...base, confirmed: false })).slice(1)).toEqual([
+      ['Any free worker', runsOnText.checking, true],
+      ['Linux worker aaaaaa', runsOnText.checking, true],
+    ])
+    expect(hints(placementOf({ ...base, confirmed: false, failed: true }))[2]).toEqual([
+      'Linux worker aaaaaa',
+      runsOnText.unconfirmed,
+      true,
+    ])
+  })
+
+  it('greys a worker the home lists as not connected', () => {
+    expect(hints(placementOf({ ...base, workers: [{ ...free, offline: true }] }))[2]).toEqual([
+      'Linux worker aaaaaa',
+      'Not connected',
+      true,
+    ])
+  })
+})

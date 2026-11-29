@@ -2696,6 +2696,11 @@ export const ProjectWorker = Schema.Struct({
    * absence; `busy` is then only while it updates. An older release runs one task at a time.
    */
   sideBySide: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Enrolled and allowed on the project, not connected now: listed so the window can say so; nothing is placed on it until
+   * it is back. None from an older home, which lists only those connected.
+   */
+  offline: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ProjectWorker = typeof ProjectWorker.Type
 export type WorkerCapacity = typeof WorkerCapacity.Type

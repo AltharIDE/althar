@@ -300,6 +300,29 @@ describe('the Artifacts view as cards', () => {
     expect(screen.queryByRole('list', { name: 'The project’s artifacts' })).toBeNull()
   })
 
+  it('names who made each in the list, leaving the cell empty where that goes without saying', async () => {
+    render(
+      <Artifacts
+        canvases={[
+          row({ id: 'own', title: 'Drawn in its chat', by: '' }),
+          row({ id: 'lead', title: 'Drawn by a lead' }),
+          row({ id: 'coordinator', title: 'Drawn by the coordinator', by: 'Coordinator' }),
+        ]}
+        onOpen={() => {}}
+      />,
+    )
+    await userEvent.click(screen.getByRole('radio', { name: 'List' }))
+    const table = screen.getByRole('table', { name: 'The project’s artifacts' })
+    const column = within(table)
+      .getAllByRole('columnheader')
+      .findIndex((one) => one.textContent?.includes('Made by'))
+    const madeBy = (title: string) =>
+      within(within(table).getByRole('row', { name: new RegExp(title) })).getAllByRole('cell')[column]?.textContent
+    expect(madeBy('Drawn in its chat')).toBe('')
+    expect(madeBy('Drawn by a lead')).toBe('Lead of Gift a class')
+    expect(madeBy('Drawn by the coordinator')).toBe('Coordinator')
+  })
+
   it('keeps those saved, those commented on, or both', () => {
     expect(filtered(ROWS, { saved: true, commented: false }).map((one) => one.id)).toEqual(['flow', 'shot', 'new'])
     expect(filtered(ROWS, { saved: false, commented: true }).map((one) => one.id)).toEqual(['gift'])

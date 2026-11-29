@@ -1342,6 +1342,23 @@ describe('an artifact’s own chat', () => {
         const [after] = yield* client.ListCanvases({ projectId: opened.id })
         assert.strictEqual(after?.latest.by.role, 'chat')
         assert.deepStrictEqual(after?.chat, { taskId: chat.id, threadId: chat.threadId })
+
+        // On another artifact it is not that one's own chat: who published it is still said.
+        draw(first.folder, 'funnel', { 'README.md': '# Funnel\n' })
+        yield* ask(setup, first.access, 'canvas_publish', { name: 'funnel' })
+        yield* ask(setup, access, 'canvas_get', { name: 'funnel' })
+        writeFileSync(join(folder?.path ?? '', CANVASES_FOLDER, 'funnel', 'README.md'), '# Funnel\n\nTwo steps.\n')
+        assert.include(yield* ask(setup, access, 'canvas_publish', { name: 'funnel' }), 'Published funnel v2 on v1')
+        const both = yield* client.ListCanvases({ projectId: opened.id })
+        const funnel = both.find((one) => one.name === 'funnel')
+        assert.include(funnel?.latest.by, { role: 'lead', taskId: chat.id, taskTitle: 'Sign-in' })
+
+        // Closed, its chat is no longer the canvas's current one, and what it published is still its own.
+        yield* sql`UPDATE tasks SET state = 'done' WHERE id = ${chat.id}`
+        const closed = (yield* client.ListCanvases({ projectId: opened.id })).find((one) => one.name === 'sign-in')
+        assert.isNull(closed?.chat ?? null)
+        assert.strictEqual(closed?.latest.by.role, 'chat')
+
         const [shelf] = yield* sql<{ shelf: string | null }>`SELECT shelf FROM tasks WHERE id = ${chat.id}`
         assert.strictEqual(shelf?.shelf, 'scratch')
       }),
