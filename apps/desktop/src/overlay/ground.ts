@@ -288,6 +288,8 @@ const install = (): Ground => {
    * format last chosen, and a download under way or failed, which keeps its button on its board until it is done.
    */
   let hovered: GroundAt | null = null
+  /* Where the download button last showed, in the view's pixels; null where none does. */
+  let button: { readonly x: number; readonly y: number } | null = null
   let menuOn: GroundAt | null = null
   let format: BoardFormat = 'png'
   let fetching: { readonly at: GroundAt; readonly format: BoardFormat; readonly scale: number } | null = null
@@ -697,8 +699,11 @@ const install = (): Ground => {
       true,
     )
 
-  /** The board under a point of the view, its name over it included. */
+  /** The board under a point of the view, its name over it included, and its button's place, where it shows. */
   const boardUnder = (x: number, y: number): GroundAt | null => {
+    const near = BUTTON_GAP + 2
+    if (button !== null && x >= button.x - near && x < button.x + BUTTON + near && y >= button.y - near && y < button.y + BUTTON + near)
+      return hovered
     const wx = (x - pan.x) / state.zoom
     const wy = (y - pan.y) / state.zoom
     const above = (NAME_ROOM + BUTTON_GAP) / state.zoom
@@ -746,6 +751,17 @@ const install = (): Ground => {
     )
     inside.addEventListener('keyup', (event) => event.key === ' ' && holdSpace(false), true)
     inside.addEventListener('blur', () => holdSpace(false))
+    // Using the boards, the pointer over one is its page's to hear, not the ground's: the board it moves in is the one
+    // under it. Only heard, never kept from the board.
+    inside.addEventListener(
+      'pointermove',
+      (event) => {
+        if (event.buttons !== 0 || drag !== null) return
+        const one = placed.find((p) => p.frame === frame)
+        hover(one === undefined ? null : { page: one.page, board: one.board })
+      },
+      { capture: true, passive: true },
+    )
   }
 
   const holdSpace = (held: boolean) => {
@@ -961,17 +977,46 @@ const install = (): Ground => {
     tell({ kind: 'download', page: at.page, board: at.board, format: chosen, scale })
   }
 
+  /** A board's box in the view's pixels. */
+  const shownBox = (one: Placed) => ({
+    x: pan.x + one.x * state.zoom,
+    y: pan.y + one.y * state.zoom,
+    width: one.def.width * state.zoom,
+    height: one.def.height * state.zoom,
+  })
+
+  /**
+   * Where a board's download button goes: over its top right, at the end of its name; where there's no room there, as
+   * at the top of the view, beside its top right, or its top left. Never on a board, so a press on a board is always the
+   * board's; with nowhere clear in view, it waits for the board to be moved into room.
+   */
+  const buttonSpot = (one: Placed): { readonly x: number; readonly y: number } | null => {
+    const box = shownBox(one)
+    const boards = placed.map(shownBox)
+    const clear = (x: number, y: number) =>
+      x >= 4 &&
+      y >= 4 &&
+      x + BUTTON <= window.innerWidth - 4 &&
+      y + BUTTON <= window.innerHeight - 4 &&
+      boards.every((b) => x + BUTTON <= b.x || x >= b.x + b.width || y + BUTTON <= b.y || y >= b.y + b.height)
+    const top = Math.max(4, box.y)
+    const spots = [
+      { x: clamp(box.x + box.width - BUTTON, 4, window.innerWidth - BUTTON - 4), y: box.y - BUTTON - BUTTON_GAP },
+      { x: box.x + box.width + BUTTON_GAP, y: top },
+      { x: box.x - BUTTON - BUTTON_GAP, y: top },
+    ]
+    return spots.find((spot) => clear(spot.x, spot.y)) ?? null
+  }
+
   /** The download button on its board, where one shows: over the board's top right, at the end of its name. */
   const downloadButton = () => {
+    button = null
     const at = fetching?.at ?? failure?.at ?? menuOn ?? (drag === null && !spaceHeld ? hovered : null)
     const one = at === null ? undefined : placed.find((p) => p.page === at.page && p.board === at.board)
     if (at === null || one === undefined) return null
-    const right = pan.x + (one.x + one.def.width) * state.zoom
-    const top = pan.y + one.y * state.zoom
-    // Where there's no room over the board, as at the top of the view, it goes just inside its corner.
-    const outside = top - BUTTON - BUTTON_GAP >= 0
-    const left = clamp(right - BUTTON, 4, window.innerWidth - BUTTON - 4)
-    const y = outside ? top - BUTTON - BUTTON_GAP : Math.max(4, top + BUTTON_GAP)
+    const spot = buttonSpot(one)
+    if (spot === null) return null
+    button = spot
     const formats = boardFormats(one.def.file)
     return {
       board: one.def.name,
@@ -999,7 +1044,7 @@ const install = (): Ground => {
         menuOn = open ? at : null
         showControls()
       },
-      style: { left: `${left}px`, top: `${y}px` },
+      style: { left: `${spot.x}px`, top: `${spot.y}px` },
     }
   }
 

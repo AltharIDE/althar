@@ -3072,6 +3072,12 @@ const CANVAS_BOARDS: Readonly<Record<string, string | Uint8Array>> = {
   ),
 }
 
+/** Store screenshots: each screen's band of colour along its foot, which tells one board's drawing from another's of its size. */
+export const STORE_BANDS = { give: '#d94f30', pick: '#2f6fd9', sent: '#2fa35a' } as const
+const band = (colour: string) => `<div style="position:fixed;left:0;right:0;bottom:0;height:48px;background:${colour}"></div>`
+/** The app's mark, an SVG board, as the lead publishes it. */
+export const STORE_MARK =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2b211b"/><circle cx="256" cy="256" r="136" fill="none" stroke="#f6f1ea" stroke-width="40"/></svg>'
 const CANVAS_STORE: Readonly<Record<string, string | Uint8Array>> = {
   'canvas.json': JSON.stringify({
     pages: [
@@ -3088,19 +3094,18 @@ const CANVAS_STORE: Readonly<Record<string, string | Uint8Array>> = {
   }),
   'kiln.css': BOARD_CSS,
   'store/give.html': board(
-    `<h1 data-part="title">Give someone a class</h1><div class="card" data-part="card"><h2>An evening on the wheel</h2>For Ana, from Sam.</div>${AMOUNTS}<button class="go" data-part="go">Send the gift</button>`,
+    `<h1 data-part="title">Give someone a class</h1><div class="card" data-part="card"><h2>An evening on the wheel</h2>For Ana, from Sam.</div>${AMOUNTS}<button class="go" data-part="go">Send the gift</button>${band(STORE_BANDS.give)}`,
     true,
   ),
   'store/pick.html': board(
-    `<h1 data-part="title">Pick the class</h1>${CLASSES}<button class="go" data-part="go">Send the gift</button>`,
+    `<h1 data-part="title">Pick the class</h1>${CLASSES}<button class="go" data-part="go">Send the gift</button>${band(STORE_BANDS.pick)}`,
     true,
   ),
   'store/sent.html': board(
-    '<div class="receipt"><h1>Your gift is on its way</h1><p>We emailed Ana a card with a link to pick her date.</p></div>',
+    `<div class="receipt"><h1>Your gift is on its way</h1><p>We emailed Ana a card with a link to pick her date.</p></div>${band(STORE_BANDS.sent)}`,
     true,
   ),
-  'marks/mark.svg':
-    '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2b211b"/><circle cx="256" cy="256" r="136" fill="none" stroke="#f6f1ea" stroke-width="40"/></svg>',
+  'marks/mark.svg': STORE_MARK,
 }
 
 const tall = (title: string) =>
