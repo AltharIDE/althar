@@ -13,7 +13,7 @@ import { setInterval, setTimeout as delay } from 'node:timers/promises'
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { Client, credentials, status } from '@grpc/grpc-js'
-import { isWorkerBusy, makeAgentWorkerPool, readBytes, runAgentMethod, type AgentRunAssignment } from '../src/agentRuns.ts'
+import { isWorkerBusy, makeAgentWorkerPool, readBytes, runAgentMethod, sizeOfBytes, type AgentRunAssignment } from '../src/agentRuns.ts'
 import { agentToolsMethod } from '../src/agentTools.ts'
 import { agentPreviewMethod } from '../src/agentPreviews.ts'
 import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc.ts'
@@ -1356,5 +1356,123 @@ void test(
     equal((await reconnected.read())?.case, 'hello')
     equal(pool.list(projectId)[0]?.busy, false)
     reconnected.call.cancel()
+  },
+)
+
+void test(
+  'the native worker keeps a task’s folder for a command after the lead beside its idle agent stops, and takes a lead again',
+  { timeout: 25_000, skip: process.platform !== 'linux' || process.env.ALTHAR_TEST_SYSTEMD !== '1' },
+  async (t) => {
+    const { root, pool, home, path } = await fixture(t)
+    const workspaces = join(root, 'workspaces')
+    mkdirSync(workspaces, { mode: 0o700 })
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    const git = (...args: string[]) =>
+      execFileSync('/usr/bin/git', ['-c', 'user.name=Test', '-c', 'user.email=test@althar.test', ...args], { cwd: repo })
+        .toString()
+        .trim()
+    git('init', '--quiet', '-b', 'main')
+    writeFileSync(join(repo, 'README.md'), 'Home source\n')
+    git('add', 'README.md')
+    git('commit', '--quiet', '-m', 'Base')
+    const head = git('rev-parse', 'HEAD')
+    const tree = git('rev-parse', 'HEAD^{tree}')
+    git('update-ref', 'refs/althar/worker-snapshot', git('commit-tree', tree, '-p', head, '-m', 'Snapshot'))
+    const archive = join(root, 'checkout.bundle')
+    git('bundle', 'create', archive, 'refs/althar/worker-snapshot')
+    const bundle = readFileSync(archive)
+    const checkout = {
+      size: bundle.length,
+      head,
+      sha256: createHash('sha256').update(bundle).digest(),
+      contents: async function* () {
+        yield bundle
+      },
+    }
+    const tools = createServer((_request, response) => response.end('home tools'))
+    tools.listen(0, '127.0.0.1')
+    await once(tools, 'listening')
+    t.after(() => {
+      tools.close()
+      tools.closeAllConnections()
+    })
+    // Its agents echo what they're told, and say nothing until then: the run's own one is never told anything.
+    const config = join(root, 'agent-config')
+    writeFileSync(config, [workspaces, [projectId, providerId, '/usr/bin/cat'].join('\t'), ''].join('\n'), { mode: 0o600 })
+    const child = spawn(
+      native,
+      [
+        'https://localhost:' + home.port,
+        homeId,
+        workerId,
+        path('home-ca.pem'),
+        path('enrolled.pem'),
+        path('enrolled.key'),
+        join(root, 'journal'),
+        '--agent-config',
+        config,
+        '--watch',
+      ],
+      { env: { ...process.env, HOME: root }, stdio: ['ignore', 'ignore', 'pipe'] },
+    )
+    let stderr = ''
+    child.stderr.on('data', (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-4096)))
+    t.after(async () => {
+      if (child.exitCode !== null || child.signalCode !== null) return
+      const done = once(child, 'exit')
+      child.kill('SIGTERM')
+      await done
+    })
+    for await (const _ of setInterval(30, undefined, { signal: AbortSignal.timeout(8000) })) {
+      if (child.exitCode !== null) throw new Error(stderr)
+      if (pool.list(projectId).some((slot) => !slot.busy)) break
+    }
+    const run = await pool.start(workerId, placement, {
+      checkout,
+      toolPort: (tools.address() as AddressInfo).port,
+      setup: { directory: '', commands: ['printf ready'] },
+    })
+    run.output.resume()
+    ok(run.startHelper !== undefined && run.readFile !== undefined)
+    const lead = async (id: string) => {
+      let heard!: (bytes: Uint8Array) => void
+      const spoken = new Promise<Uint8Array>((resolve) => {
+        heard = resolve
+      })
+      const started = await run.startHelper!({ id, directory: '', providerId, output: heard })
+      await started.write!(Buffer.from('lead in the shared folder'))
+      equal(Buffer.from(await spoken).toString(), 'lead in the shared folder')
+      return started
+    }
+    // A lead beside the run's idle agent, and a command the person runs in the same folder.
+    const first = await lead('proc_' + 'a'.repeat(32))
+    const command = await run.startCommand({
+      id: 'proc_' + 'b'.repeat(32),
+      directory: '',
+      command: 'while :; do echo tick >> ticks.log; sleep 0.1; done',
+      output: () => undefined,
+    })
+    const ticks = async () =>
+      Buffer.from((await run.readFile!('ticks.log')).bytes)
+        .toString()
+        .split('\n').length
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(5000) })) if ((await ticks()) > 2) break
+    // The lead stops: the folder stays, and the command goes on in it.
+    await first.stop()
+    await first.exit
+    ok(run.ownsRun(), stderr)
+    const before = await ticks()
+    for await (const _ of setInterval(50, undefined, { signal: AbortSignal.timeout(5000) })) if ((await ticks()) > before + 2) break
+    // What it did comes home while the folder is open, as at a turn's end.
+    const changed = await run.readPatch(tree, head)
+    ok(sizeOfBytes(changed.patch) > 0)
+    changed.release?.()
+    // A lead started again joins the same folder, beside the command.
+    const again = await lead('proc_' + 'c'.repeat(32))
+    await again.stop()
+    await command.stop()
+    equal((await command.exit).outcome, AgentRunOutcome.STOPPED)
+    equal((await run.stop()).outcome, AgentRunOutcome.STOPPED)
   },
 )

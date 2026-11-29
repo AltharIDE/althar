@@ -35,8 +35,8 @@ use crate::{
     agent_readiness::readiness_from,
     agent_reservation::{agent_service, reserve},
     agent_setup::{
-        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup, tools_of,
-        worker_environment,
+        DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup,
+        install_given_tools, tools_of, worker_environment,
     },
     agent_skills::{MAX_BYTES as MAX_SKILL_BYTES, SkillDirectory},
     agent_tools::forward_tools,
@@ -445,6 +445,10 @@ async fn prepared_provider(
     setup: Option<SetupPlan>,
     input: &mut (impl AsyncRead + Unpin),
 ) -> io::Result<ExitCode> {
+    if setup.is_none() {
+        // A command or helper beside a run's agent: the tools its run's setup installed, found as its agent finds them.
+        install_given_tools().await;
+    }
     if let Some(setup) = setup {
         use std::io::Write as _;
         let result = setup.run().await.encode_to_vec();
@@ -639,8 +643,8 @@ impl AgentUnit {
         Self::open_with(name, cwd, args, parent, &[]).await
     }
 
-    /// A unit whose guardian installs `tools` (`name@version`) before its setup runs.
-    async fn open_with(
+    /// A unit whose guardian installs `tools` (`name@version`) before its setup runs, or before its program where it has none.
+    pub(crate) async fn open_with(
         name: String,
         cwd: &Path,
         args: &[OsString],
@@ -805,6 +809,7 @@ async fn wait_for_setup(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn serve_agent(
     slot: &mut Slot,
     unit: &mut AgentUnit,
@@ -813,6 +818,7 @@ async fn serve_agent(
     workspace: &AgentWorkspace,
     tools_port: u16,
     skills_path: &str,
+    tools: &[String],
 ) -> Result<(AgentRunOutcome, Option<u32>), Failure> {
     let workspace_path = workspace
         .root
@@ -853,6 +859,7 @@ async fn serve_agent(
         &run.run_id,
         &workspace.root,
         &unit.name,
+        tools,
         slot.outgoing.clone(),
         slot.until,
     );
@@ -1446,14 +1453,26 @@ async fn execute(
             let tools_port = listener.local_addr()?.port();
             let channel = slot.channel.clone();
             tokio::select! {
-                result = serve_agent(slot, &mut unit, run, config, &workspace, tools_port, skills_path) => result,
+                result = serve_agent(slot, &mut unit, run, config, &workspace, tools_port, skills_path, &tools) => result,
                 bridge = forward_tools(listener, channel, &run.run_id) => {
                     bridge?;
                     Err(invalid("The worker tool bridge stopped").into())
                 }
             }
         }
-        false => serve_agent(slot, &mut unit, run, config, &workspace, 0, skills_path).await,
+        false => {
+            serve_agent(
+                slot,
+                &mut unit,
+                run,
+                config,
+                &workspace,
+                0,
+                skills_path,
+                &tools,
+            )
+            .await
+        }
     };
     if !stop_group(&unit.name, &unit.group).await {
         return Ok((AgentRunOutcome::Unconfirmed, None));

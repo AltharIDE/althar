@@ -38,6 +38,8 @@ pub(crate) struct ManagedCommands<'a> {
     run_id: &'a str,
     root: &'a Path,
     parent: &'a str,
+    /// The tools the run's setup installs (`name@version`): each command and helper finds them first, as its agent does.
+    tools: Vec<String>,
     outgoing: Sender,
     lease: watch::Sender<Instant>,
     active: HashMap<String, ActiveCommand>,
@@ -91,6 +93,7 @@ impl<'a> ManagedCommands<'a> {
         run_id: &'a str,
         root: &'a Path,
         parent: &'a str,
+        tools: &[String],
         outgoing: Sender,
         until: Instant,
     ) -> Self {
@@ -99,6 +102,7 @@ impl<'a> ManagedCommands<'a> {
             run_id,
             root,
             parent,
+            tools: tools.to_vec(),
             outgoing,
             lease,
             active: HashMap::new(),
@@ -408,6 +412,7 @@ impl<'a> ManagedCommands<'a> {
         );
         let root = self.root.to_owned();
         let parent = self.parent.to_owned();
+        let tools = self.tools.clone();
         let outgoing = self.outgoing.clone();
         let lease = self.lease.subscribe();
         self.tasks.spawn(async move {
@@ -415,6 +420,7 @@ impl<'a> ManagedCommands<'a> {
                 managed,
                 root,
                 parent,
+                tools,
                 outgoing,
                 directory,
                 program,
@@ -473,6 +479,7 @@ struct Command {
     managed: AgentManagedRef,
     root: PathBuf,
     parent: String,
+    tools: Vec<String>,
     outgoing: Sender,
     directory: String,
     program: Program,
@@ -575,7 +582,7 @@ impl Command {
                 args.extend(fixed.iter().map(OsString::from));
             }
         }
-        AgentUnit::open(name, &cwd, &args, Some(&self.parent)).await
+        AgentUnit::open_with(name, &cwd, &args, Some(&self.parent), &self.tools).await
     }
 
     async fn serve(
