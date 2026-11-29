@@ -22,6 +22,7 @@ import { AddTile, SheetFact } from '../ToolTiles/ToolParts'
 import tt from '../ToolTiles/ToolTiles.module.css'
 import { CloudLine, type CloudUse } from './Cloud'
 import s from './Computers.module.css'
+import { WorkerReachStrip, type WorkerReachView } from './WorkerReachStrip'
 import { WorkerUpdateStrip } from './WorkerUpdateStrip'
 import { fleetUpdate, shortUpdate, type WorkerUpdateView, workerUpdateText } from './workerUpdate'
 
@@ -79,10 +80,17 @@ export interface ComputerWorker {
    */
   stranded?: boolean | undefined
   /**
-   * Out of reach, said apart: it never connected to this home, or it went offline; and the line under that, saying why
-   * where Althar knows.
+   * Offline, said apart: it has never connected to this home, or it went offline (since when, in its line); why, where
+   * Althar knows, in its line; and what it found and what to do, at the head of its view.
    */
-  away?: { never?: boolean | undefined; line?: string | undefined } | undefined
+  away?:
+    | {
+        never?: boolean | undefined
+        /** Under Never connected or Offline: Can’t reach This Mac, Since 09:41. */
+        line?: string | undefined
+        reach?: WorkerReachView | undefined
+      }
+    | undefined
   /**
    * What its own check found that stops a task there (ADR-103), in words: what, what to do, and the command an
    * administrator runs there, to copy; none where it is ready, or hasn't checked.
@@ -448,11 +456,8 @@ export interface ComputersProps {
   homeSettings?: ReactNode
   /** How many readings the home's trace has room for. */
   slots?: number | undefined
-  /** At the head of Workers, under their update: what one of them needs. */
-  workersHead?: ReactNode
-  /** At the head of a worker opened out, and first among its facts. */
-  sheetHead?: ((worker: ComputerWorker) => ReactNode) | undefined
-  sheetFacts?: ((worker: ComputerWorker) => ReactNode) | undefined
+  /** Asks an offline worker again whether it reaches its home; none where this window can't reach it over SSH. */
+  onReach?: ((id: string) => void) | undefined
   text?: Partial<ComputersText> | undefined
 }
 
@@ -482,9 +487,7 @@ export function Computers({
   onOpenLink,
   homeSettings,
   slots,
-  workersHead,
-  sheetHead,
-  sheetFacts,
+  onReach,
   text,
 }: ComputersProps) {
   const t = { ...computersText, ...text }
@@ -520,8 +523,7 @@ export function Computers({
           onCancelSignIn={onCancelSignIn}
           onCheck={onCheckWorker === undefined ? undefined : () => onCheckWorker(worker.id)}
           onOpenLink={onOpenLink}
-          head={sheetHead?.(worker)}
-          first={sheetFacts?.(worker)}
+          onReach={onReach === undefined ? undefined : () => onReach(worker.id)}
           t={t}
         />
       </div>
@@ -547,7 +549,6 @@ export function Computers({
       >
         <div className={s.workers}>
           {fleet !== null && <WorkerUpdateStrip fleet={fleet} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
-          {workersHead}
           <div className={s.grid}>
             {workers === null ? (
               <span className={s.line}>{t.reading}</span>
@@ -651,8 +652,7 @@ function WorkerSheet({
   onCancelSignIn,
   onCheck,
   onOpenLink,
-  head,
-  first,
+  onReach,
   t,
 }: {
   worker: ComputerWorker
@@ -673,8 +673,7 @@ function WorkerSheet({
   onCancelSignIn: (() => void) | undefined
   onCheck: (() => void) | undefined
   onOpenLink: ((url: string) => void) | undefined
-  head?: ReactNode
-  first?: ReactNode
+  onReach: (() => void) | undefined
   t: ComputersText
 }) {
   // Its projects are picked here where its home set it up and this connection may; else named, as its operator gave them.
@@ -692,7 +691,10 @@ function WorkerSheet({
       <ControlDetail title={worker.name} onBack={onBack} text={{ back: t.computers }} aside={t.worker}>
         <div className={s.body}>
           {update !== null && <WorkerUpdateStrip fleet={update} onUpdate={onUpdate} onCancel={onCancelUpdate} />}
-          {head}
+          {/* Offline: what it found of its way back, and what to do, before anything else about it. */}
+          {worker.state === 'offline' && worker.away?.reach !== undefined && (
+            <WorkerReachStrip reach={worker.away.reach} onCheck={onReach} />
+          )}
           <div className={cx(tt.sheet, s.sheetGlance)}>
             <div className={s.sheetReadings}>
               <Standing worker={worker} t={t} />
@@ -704,7 +706,6 @@ function WorkerSheet({
               <Free worker={worker} t={t} />
             </div>
             <div className={s.facts}>
-              {first}
               <SheetFact label={t.facts.computer}>{worker.kind ?? t.unknown}</SheetFact>
               {worker.release !== undefined && (
                 <SheetFact label={workerUpdateText.release}>
