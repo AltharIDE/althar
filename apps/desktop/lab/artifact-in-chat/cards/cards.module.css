@@ -1,0 +1,490 @@
+/* An artifact in the thread that started it, four ways. Everything here is the kit's tokens. */
+
+/* ---- shared ---- */
+.live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--live);
+}
+.version {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+}
+/* what its chat is at: a light passes along its words, as the thread's own thinking line */
+.doing {
+  color: var(--t-3);
+}
+.doing[data-moving] {
+  background: linear-gradient(90deg, var(--t-3) 0%, var(--t-3) 40%, var(--t-1) 50%, var(--t-3) 60%, var(--t-3) 100%);
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: pass 2.4s linear infinite;
+}
+@keyframes pass {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .doing[data-moving] {
+    animation: none;
+    background: none;
+    color: var(--t-3);
+  }
+}
+
+/* its directions side by side, a few frames each, named */
+.ways {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 14px 10px;
+  transition: opacity var(--enter) var(--ease-out);
+}
+.ways[data-dim] {
+  opacity: 0.55;
+}
+.way {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--fast) var(--ease);
+}
+.way:hover {
+  background: var(--hover-paper);
+}
+.way:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.wayName {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  font-size: 11.5px;
+  color: var(--t-2);
+}
+.wayName svg {
+  flex: none;
+  color: var(--ok);
+}
+.wayKey {
+  flex: none;
+  font: 600 10.5px/1 var(--mono);
+  color: var(--t-3);
+}
+.wayWords {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.pickWords {
+  flex: none;
+  color: var(--t-3);
+}
+.pickWords::before {
+  content: '·';
+  margin-right: 5px;
+}
+
+/* ---- A · Card: a sheet, as a task's card ---- */
+.card {
+  position: relative;
+  margin: 4px 0;
+  padding: 12px 14px 0;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--lift-card);
+  overflow: hidden;
+}
+.top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--t-3);
+}
+.kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.top > :last-child {
+  margin-left: auto;
+}
+.title {
+  margin: 6px 0 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--t-1);
+}
+.well {
+  position: relative;
+  margin: 10px 0 0;
+  height: 164px;
+  border-radius: 10px;
+  background: var(--well);
+  overflow: hidden;
+}
+.well .ways {
+  height: 100%;
+  align-items: center;
+  padding: 0 10px;
+}
+.note {
+  margin: 8px 0 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+}
+.next {
+  margin: 0 -14px;
+}
+
+/* ---- B · Picture: the artifact itself, no sheet round it ---- */
+.picture {
+  margin: 6px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pictureDrawing {
+  position: relative;
+  height: 220px;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+/* its directions as a strip of pictures, as wide as the conversation, the rest a scroll away */
+.film {
+  display: flex;
+  gap: 12px;
+  padding: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding: 12px;
+  border-radius: 12px;
+  background: var(--well);
+  scrollbar-width: thin;
+}
+.filmPage {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  scroll-snap-align: start;
+  cursor: zoom-in;
+  transition: background-color var(--fast) var(--ease);
+}
+.filmPage:hover {
+  background: var(--hover-paper);
+}
+.filmPage:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.caption > svg {
+  flex: none;
+  color: var(--t-2);
+}
+.captionTitle {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.captionActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: none;
+}
+.pictureNote {
+  margin: -4px 0 0 21px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t-2);
+}
+/* an earlier version, replaced: a line, pointing on */
+.superseded {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0;
+  font-size: 12.5px;
+  color: var(--t-3);
+}
+.supersededThumb {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 6px;
+  background: var(--tile);
+}
+.supersededOn {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+/* ---- C · Line: today's quiet line, with a live thumbnail ---- */
+.line {
+  margin: 4px 0;
+}
+.lineButton {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  margin: 0 -6px;
+  padding: 5px 10px 5px 6px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--fast) var(--ease);
+}
+.lineButton:hover,
+.lineButton[data-state='open'] {
+  background: var(--hover-paper);
+}
+.lineButton:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 1px;
+}
+.thumb {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 46px;
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.thumbFrames {
+  display: inline-flex;
+  gap: 2px;
+}
+.lineMain {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lineHead {
+  min-width: 0;
+  display: flex;
+}
+.lineTitle {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.lineFacts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.lineFacts > * + *::before {
+  content: '·';
+  margin-right: 10px;
+  color: var(--t-4);
+}
+
+/* C's peek */
+.peek {
+  display: flex;
+  flex-direction: column;
+}
+.peekWell {
+  position: relative;
+  height: 122px;
+  margin: 8px 8px 0;
+  border-radius: 9px;
+  background: var(--well);
+  overflow: hidden;
+}
+.peekWell .ways {
+  height: 100%;
+  align-items: center;
+  padding: 0 6px;
+  gap: 4px;
+}
+.peek .chat {
+  padding: 10px 14px 0;
+}
+.peek .tell {
+  padding: 10px 12px 0;
+}
+.peekFoot {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 8px 8px 14px;
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  justify-content: flex-end;
+}
+
+/* ---- D · Its chat: a window onto it ---- */
+.window {
+  margin: 4px 0;
+  border-radius: var(--r-lg);
+  background: var(--paper);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    var(--lift-card);
+  overflow: hidden;
+}
+.windowWell {
+  position: relative;
+  height: 164px;
+  background: var(--well);
+  border-bottom: 1px solid var(--line);
+}
+.windowWell .ways {
+  height: 100%;
+  align-items: center;
+  padding: 0 10px;
+}
+.windowHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 0 14px;
+  font-size: 12px;
+  color: var(--t-3);
+}
+.windowHead > svg {
+  flex: none;
+  color: var(--t-2);
+}
+.windowTitle {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.windowHead > :nth-child(3) {
+  margin-left: auto;
+}
+.window .chat {
+  padding: 6px 14px 0;
+}
+.window .tell {
+  padding: 10px 10px 10px;
+}
+
+/* what its chat says, under the person's words to it */
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.chat p {
+  margin: 0;
+}
+.chatYou {
+  align-self: flex-end;
+  max-width: 86%;
+  padding: 5px 10px;
+  border-radius: 10px;
+  background: var(--n-4);
+  color: var(--t-1);
+}
+.chatSaid {
+  color: var(--t-2);
+}
+.chatWho {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--t-1);
+}
+.chatNow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--t-3);
+}
+.tell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tellField {
+  flex: 1;
+  min-width: 0;
+}
+
+/* B: a version that came later, where it started: who drew it */
+.arrived {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--t-3);
+}
