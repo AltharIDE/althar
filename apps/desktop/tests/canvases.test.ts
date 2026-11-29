@@ -17,6 +17,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const channels = vi.hoisted(() => ({ listened: new Map<string, (...args: Array<unknown>) => unknown>() }))
 const sessions = vi.hoisted(() => ({ protocols: new Map<string, (request: Request) => Promise<Response>>() }))
+/** The views made, and what a canvas of boards' ground answers as it starts: null where it doesn't. */
+const views = vi.hoisted(() => ({
+  made: [] as Array<{ fire: (name: string, ...args: Array<unknown>) => void }>,
+  started: null as { seq: number; state: unknown } | null,
+}))
 
 vi.mock('electron', () => ({
   BrowserWindow: { fromWebContents: () => ({ id: 1 }) },
@@ -35,7 +40,31 @@ vi.mock('electron', () => ({
       webRequest: { onBeforeRequest: () => {} },
     }),
   },
-  WebContentsView: class {},
+  // A canvas's view as the main process drives it: what it loads is recorded, and its events are the test's to fire.
+  WebContentsView: class {
+    readonly listened = new Map<string, Array<(...args: Array<unknown>) => void>>()
+    readonly webContents = {
+      on: (name: string, listener: (...args: Array<unknown>) => void) =>
+        void this.listened.set(name, [...(this.listened.get(name) ?? []), listener]),
+      loadURL: async () => {},
+      setWindowOpenHandler: () => {},
+      getZoomFactor: () => 1,
+      isDestroyed: () => false,
+      close: () => {},
+      capturePage: async () => ({ isEmpty: () => true }),
+      executeJavaScriptInIsolatedWorld: async (_world: number, scripts: ReadonlyArray<{ code: string }>) =>
+        scripts[0]?.code.includes('__altharGround.start(') === true ? views.started : null,
+    }
+    setBackgroundColor() {}
+    setVisible() {}
+    setBounds() {}
+    fire(name: string, ...args: Array<unknown>) {
+      for (const listener of this.listened.get(name) ?? []) listener(...args)
+    }
+    constructor() {
+      views.made.push(this)
+    }
+  },
 }))
 
 const { CANVAS_HEADERS, fileIn, forgetManifests, GROUND_PAGE, serveCanvas } = await import('../src/main/canvases/serve')
@@ -438,5 +467,73 @@ describe('Althar’s tokens, as a canvas reads them', () => {
     const tokens = canvasTokens(':root { --paper: #fff; }', ":root[data-theme='dark'] { --paper: #1c1a17; }")
     expect(tokens).toContain(':root { --paper: #fff; }')
     expect(tokens).toContain('@media (prefers-color-scheme: dark) {\n:root { --paper: #1c1a17; }\n}')
+  })
+})
+
+describe('what a canvas view says is there to be seen', () => {
+  const panel = { x: 0, y: 0, width: 400, height: 300 }
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+  const begin = (root: string) => {
+    views.made.length = 0
+    const told: Array<{ kind: string }> = []
+    const canvases = startCanvases({
+      root,
+      listening: () => [],
+      outside: () => {},
+      tell: (_window: unknown, _key: string, news: { kind: string }) => void told.push(news),
+      ground: () => '',
+    } as unknown as Parameters<typeof startCanvases>[0])
+    const window = {
+      contentView: { addChildView: () => {}, removeChildView: () => {} },
+      webContents: { getZoomFactor: () => 1 },
+      once: () => {},
+      isDestroyed: () => false,
+    } as unknown as Parameters<typeof canvases.show>[0]
+    const shown = () => told.filter((news) => news.kind === 'shown')
+    return { canvases, window, shown }
+  }
+
+  it('is a page only once it has loaded without failing and has a place in the window', async () => {
+    const { root, manifest } = store()
+    const { canvases, window, shown } = begin(root)
+    const target = { projectId: PROJECT, canvasId: CANVAS, version: 1, manifest }
+    canvases.show(window, THREAD, target, null)
+    views.made[0]?.fire('did-finish-load')
+    expect(shown()).toEqual([])
+    canvases.show(window, THREAD, target, panel)
+    expect(shown()).toEqual([{ kind: 'shown', canvasId: CANVAS, version: 1 }])
+    // A load that answered with an error says nothing.
+    canvases.show(window, THREAD, { ...target, version: 2 }, panel)
+    views.made[0]?.fire('did-start-navigation', { isMainFrame: true, isSameDocument: false })
+    views.made[0]?.fire('did-navigate', {}, 'x', 404)
+    views.made[0]?.fire('did-finish-load')
+    expect(shown()).toHaveLength(1)
+  })
+
+  it('is boards only once their ground has started, never where it can’t', async () => {
+    forgetManifests()
+    const { root, put } = store()
+    const board = '<p>Phone</p>'
+    const canvas = JSON.stringify({ pages: [{ name: 'A', boards: [{ name: 'Phone', file: 'phone.html', width: 390, height: 844 }] }] })
+    const files = [
+      { path: 'canvas.json', sha256: put(canvas), size: canvas.length, type: 'application/json' },
+      { path: 'phone.html', sha256: put(board), size: board.length, type: 'text/html; charset=utf-8' },
+    ]
+    const manifest = put(manifestBytes({ entry: 'canvas.json', files }))
+    const target = { projectId: PROJECT, canvasId: CANVAS, version: 1, manifest, boards: true }
+    for (const [started, count] of [
+      [null, 0],
+      [{ seq: 1, state: {} }, 1],
+    ] as const) {
+      views.started = started
+      const { canvases, window, shown } = begin(root)
+      canvases.show(window, THREAD, target, panel)
+      views.made[0]?.fire('did-finish-load')
+      expect(shown()).toEqual([])
+      await settle()
+      expect(shown()).toHaveLength(count)
+      canvases.close(THREAD)
+    }
   })
 })

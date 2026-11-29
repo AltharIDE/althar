@@ -169,7 +169,7 @@ export function CanvasHost({ threadId, open, draft, onVersion, onClose, onBack, 
     version !== null &&
     (kind === 'html' || kind === 'boards'
       ? loaded === version.number
-      : kind === 'picture'
+      : kind === 'picture' || kind === 'svg'
         ? pictured === version.number
         : text.data !== undefined)
   const see = useSeeCanvas()
@@ -574,7 +574,7 @@ function Drawn({
     case 'mermaid':
       return <Markdown source={`\`\`\`mermaid\n${text}\n\`\`\``} size="panel" />
     case 'svg':
-      return <CanvasPicture src={svgAddress(text)} alt={version.title} />
+      return <CanvasPicture src={svgAddress(text)} alt={version.title} onLoad={onPicture} />
     case 'picture':
       return <CanvasPicture src={pictureUrl(version.entrySha256)} alt={version.title} onLoad={onPicture} />
     case 'html':

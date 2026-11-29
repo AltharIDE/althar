@@ -455,12 +455,13 @@ describe('the project’s bar', () => {
     }
     let seen = 1
     let drawing = false
+    let working = true
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot()),
       listCanvases: vi.fn(async () => [{ ...canvas, seen }]),
       listArtifactsDrawing: vi.fn(async () =>
         drawing
-          ? [{ taskId: 't9', threadId: 'th9', projectId: 'p1', title: 'Widgets', startedAt: '2026-10-05T09:00:00.000Z', working: true }]
+          ? [{ taskId: 't9', threadId: 'th9', projectId: 'p1', title: 'Widgets', startedAt: '2026-10-05T09:00:00.000Z', working }]
           : [],
       ),
     })
@@ -480,6 +481,15 @@ describe('the project’s bar', () => {
     drawing = true
     withServices(<Project room={Room.Both} />, client)
     expect(await screen.findByRole('radio', { name: 'Artifacts, being drawn' })).toBeTruthy()
+
+    // Its chat stopped before publishing: still among the artifacts, and no dot for it.
+    document.body.replaceChildren()
+    working = false
+    const reads = vi.mocked(client.listArtifactsDrawing).mock.calls.length
+    withServices(<Project room={Room.Both} />, client)
+    expect(await screen.findByRole('radio', { name: 'Artifacts' })).toBeTruthy()
+    await waitFor(() => expect(vi.mocked(client.listArtifactsDrawing).mock.calls.length).toBeGreaterThan(reads))
+    expect(screen.queryByRole('radio', { name: /being drawn/ })).toBeNull()
   })
 
   it('says which view it is on, to open on it again, and has only its views, its automations, its artifacts and its settings to choose from', async () => {

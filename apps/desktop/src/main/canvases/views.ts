@@ -83,6 +83,8 @@ interface View {
   readonly view: WebContentsView
   target: CanvasTarget
   shown: boolean
+  /** Its load has drawn what it holds: the page, or, for boards, its ground over them. */
+  drawn: boolean
   /** How many times its page has loaded: a ground's news from an earlier load is let go. */
   loads: number
   /** What the window last asked of its ground, kept to lay the boards out the same after a reload. */
@@ -231,6 +233,7 @@ export const startCanvases = (options: CanvasesOptions) => {
       view,
       target,
       shown: false,
+      drawn: false,
       loads: 0,
       wanted: {},
       pins: [],
@@ -249,7 +252,9 @@ export const startCanvases = (options: CanvasesOptions) => {
     // A load that failed, or answered with an error, shows nothing to be seen.
     let failed = false
     view.webContents.on('did-start-navigation', (event) => {
-      if (event.isMainFrame && !event.isSameDocument) failed = false
+      if (!event.isMainFrame || event.isSameDocument) return
+      failed = false
+      one.drawn = false
     })
     view.webContents.on('did-navigate', (_event, _url, status) => {
       if (status >= 400) failed = true
@@ -259,10 +264,13 @@ export const startCanvases = (options: CanvasesOptions) => {
     })
     // Each load of a canvas of boards starts its ground afresh, as a load starts its isolated world afresh.
     view.webContents.on('did-finish-load', () => {
-      if (!failed) send(one, { kind: 'shown', canvasId: one.target.canvasId, version: one.target.version })
       one.loads += 1
+      // Boards are drawn by their ground, over an empty page: not seen until it has started.
       if (one.target.boards === true) void ground(one, one.loads)
-      else if (one.chip !== null) void pageChip(one, one.loads)
+      else {
+        if (!failed) hasDrawn(one)
+        if (one.chip !== null) void pageChip(one, one.loads)
+      }
       keepStill(one, one.loads)
     })
     void view.webContents.loadURL(loadAddress(target)).catch(() => undefined)
@@ -313,6 +321,15 @@ export const startCanvases = (options: CanvasesOptions) => {
     if (!one.window.isDestroyed()) options.tell?.(one.window, one.key, news)
   }
 
+  /** Says what is on screen to be seen: only once it has drawn, and only while its view is in the window. */
+  const tellShown = (one: View) => {
+    if (one.drawn && one.shown) send(one, { kind: 'shown', canvasId: one.target.canvasId, version: one.target.version })
+  }
+  const hasDrawn = (one: View) => {
+    one.drawn = true
+    tellShown(one)
+  }
+
   /** Starts the ground on a load of a canvas of boards, and passes on what it says until the next load. */
   const ground = async (one: View, load: number) => {
     const script = options.ground?.()
@@ -328,6 +345,7 @@ export const startCanvases = (options: CanvasesOptions) => {
     if (one.pins.length > 0) void run(one, `globalThis.__altharGround.pins(${JSON.stringify(one.pins)})`).catch(() => undefined)
     if (one.chip !== null) void run(one, `globalThis.__altharGround.set(${JSON.stringify({ chip: one.chip })})`).catch(() => undefined)
     send(one, { kind: 'state', state: started.state })
+    hasDrawn(one)
     let seq = started.seq
     while (live(one, load)) {
       const news = await run<GroundNews>(one, `globalThis.__altharGround.next(${seq})`).catch(() => null)
@@ -498,6 +516,7 @@ export const startCanvases = (options: CanvasesOptions) => {
     if (one === undefined) one = make(key, window, target)
     else if (!same(one.target, target)) {
       one.target = target
+      one.drawn = false
       void one.view.webContents.loadURL(loadAddress(target)).catch(() => undefined)
     }
     if (panel === null || panel.width < 1 || panel.height < 1) {
@@ -512,9 +531,12 @@ export const startCanvases = (options: CanvasesOptions) => {
       width: Math.round(panel.width * zoom),
       height: Math.round(panel.height * zoom),
     })
+    const was = one.shown
     if (!one.shown) window.contentView.addChildView(one.view)
     one.view.setVisible(!covered.has(key))
     one.shown = true
+    // One that drew while it had no place is seen as it gets one.
+    if (!was) tellShown(one)
   }
 
   /** Takes a conversation's canvas view away, and its process with it. */

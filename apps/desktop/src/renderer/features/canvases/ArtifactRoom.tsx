@@ -45,6 +45,7 @@ export const artifactRoomText = {
   sendFailed: (why: string) => `Couldn’t send it. ${why}`,
   again: 'Try again',
   drawing: 'Drawing the first version',
+  undrawn: 'Not drawn yet',
   width: 'Width of its chat',
   lead: 'Lead',
 }
@@ -193,7 +194,7 @@ export function ArtifactRoom({
   const title = summary?.latest.title ?? drawn?.title ?? ''
   const artifacts: ReadonlyArray<ArtifactHeadArtifact> = useMemo(
     () => [
-      ...drawing.map((one) => ({ id: one.taskId, title: one.title, drawing: true })),
+      ...drawing.map((one) => ({ id: one.taskId, title: one.title, drawing: true, stalled: one.working === false })),
       ...canvases.map((one) => ({ id: one.id, title: one.latest.title })),
     ],
     [canvases, drawing],
@@ -265,8 +266,9 @@ export function ArtifactRoom({
               actionsIn={actions}
             />
           ) : (
-            <div className={s.drawing} aria-busy="true">
-              <span>{artifactRoomText.drawing}</span>
+            // One whose chat stopped before publishing isn't busy, and says so.
+            <div className={s.drawing} aria-busy={drawn?.working !== false}>
+              <span>{drawn?.working === false ? artifactRoomText.undrawn : artifactRoomText.drawing}</span>
             </div>
           )}
         </div>

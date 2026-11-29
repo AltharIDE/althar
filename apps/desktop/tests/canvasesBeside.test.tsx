@@ -573,6 +573,68 @@ describe('the project’s Artifacts view', () => {
     expect(screen.queryByText('The home is away')).toBeNull()
   })
 
+  it('sees an SVG only once its picture has loaded', async () => {
+    const drawing = version(3, { kind: 'svg', entry: 'chart.svg' })
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => [{ ...summary(CANVAS, 'sign-in-flow', drawing), seen: 2 }]),
+      getCanvas: vi.fn(async () => ({ ...held, summary: { ...summary(CANVAS, 'sign-in-flow', drawing), seen: 2 }, versions: [drawing] })),
+    })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+    await userEvent.click(await screen.findByRole('button', { name: /v3 new/ }))
+    const picture = await screen.findByRole('img', { name: drawing.title })
+    expect(client.seeCanvas).not.toHaveBeenCalled()
+    fireEvent.load(picture)
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+  })
+
+  it('sees boards only once their view has drawn them, not as their list of boards is read', async () => {
+    type Tell = (threadId: string, news: { kind: 'shown'; canvasId: string; version: number }) => void
+    const listeners = new Set<Tell>()
+    const boards = version(3, { kind: 'boards', entry: 'canvas.json' })
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => [{ ...summary(CANVAS, 'sign-in-flow', boards), seen: 2 }]),
+      getCanvas: vi.fn(async () => ({ ...held, summary: { ...summary(CANVAS, 'sign-in-flow', boards), seen: 2 }, versions: [boards] })),
+    })
+    const host = fakeHost({
+      canvases: {
+        show: vi.fn(),
+        close: vi.fn(),
+        cover: vi.fn(async () => {}),
+        still: vi.fn(async () => null),
+        onGround: vi.fn((listener: Tell) => {
+          listeners.add(listener)
+          return () => void listeners.delete(listener)
+        }),
+      },
+    } as unknown as Parameters<typeof fakeHost>[0])
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client, host)
+    await userEvent.click(await screen.findByRole('radio', { name: 'List' }))
+    await userEvent.click(await screen.findByRole('button', { name: /v3 new/ }))
+    await waitFor(() => expect(client.readCanvasText).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(client.seeCanvas).not.toHaveBeenCalled()
+    act(() => listeners.forEach((one) => one(THREAD, { kind: 'shown', canvasId: CANVAS, version: 3 })))
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+  })
+
+  it('says one whose chat stopped before a first version isn’t drawn, in its room too', async () => {
+    const stopped = { taskId: 'task_new', threadId: 'thr_new', projectId: PROJECT, title: 'Mood board', startedAt: NOW, working: false }
+    const { client } = canvasClient({
+      listCanvases: vi.fn(async () => listed),
+      listArtifactsDrawing: vi.fn(async () => [stopped]),
+    })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    const cards = await screen.findByRole('list', { name: 'The project’s artifacts' })
+    await userEvent.click(await within(cards).findByRole('button', { name: /^Mood board/ }))
+    const placeholder = (await screen.findByText('Not drawn yet')).parentElement
+    expect(placeholder?.getAttribute('aria-busy')).toBe('false')
+    expect(screen.queryByText('Drawing the first version')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Mood board/ }))
+    expect(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: /Mood board/ }).textContent).toContain('Mood board')
+    expect(within(screen.getByRole('menu')).getByText('Not drawn yet')).toBeTruthy()
+  })
+
   it('starts an artifact’s chat once, as the person goes to its composer, and one that has a chat starts none', async () => {
     const talked = { ...listed[1]!, chat: { taskId: 'task_chat', threadId: 'thr_chat' } }
     const { client } = canvasClient({ listCanvases: vi.fn(async () => [listed[0]!, talked]) })
