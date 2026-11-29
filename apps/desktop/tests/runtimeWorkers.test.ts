@@ -62,6 +62,7 @@ it.live('opens the Desktop profile’s worker listener and exposes only workers 
                   $typeName: 'althar.worker.v1.AgentWorkerHello',
                   sideBySide: false,
                   detachedRuns: [],
+                  moreDetached: false,
                   anyProject: false,
                   reportsSignIn: false,
                   signedIn: [],

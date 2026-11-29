@@ -39,7 +39,7 @@ import { CANVASES_FOLDER } from '@althar/contracts'
 import { Cause, Duration, Effect, Exit, Option, Schedule, Scope, Semaphore } from 'effect'
 
 import type { GitFailed } from '../errors'
-import { git } from '../git'
+import { git, treeOf } from '../git'
 import { homeCopyFile } from '../homeCopyFile'
 import { WorkerTaken } from '../workerWait'
 import { mirrorCanvases, readHomeCanvases } from './canvasMirror'
@@ -72,6 +72,8 @@ interface FolderRecord {
     readonly directory: string
     readonly workspaceId?: string
     readonly base: WorkerGitState
+    /** What its sync was taking in as the home went: landed already where its checkout now has it. */
+    readonly pending?: { readonly head: string; readonly tree: string }
   }>
 }
 const recordOf = (text: string | undefined): FolderRecord | undefined => {
@@ -92,7 +94,8 @@ const recordOf = (text: string | undefined): FolderRecord | undefined => {
           (entry.workspaceId !== undefined && typeof entry.workspaceId !== 'string') ||
           !OBJECT.test(entry.base?.head ?? '') ||
           !OBJECT.test(entry.base?.tree ?? '') ||
-          (entry.base.home !== undefined && !OBJECT.test(entry.base.home)),
+          (entry.base.home !== undefined && !OBJECT.test(entry.base.home)) ||
+          (entry.pending !== undefined && (!OBJECT.test(entry.pending.head ?? '') || !OBJECT.test(entry.pending.tree ?? ''))),
       )
     )
       return undefined
@@ -133,6 +136,11 @@ export interface WorkerLedger {
     readonly keep: (runId: string, record: string) => boolean
     readonly drop: (runId: string) => void
     readonly of: (workerId: string, runId: string) => string | undefined
+    /** Marks one its worker stopped keeping before the home took it up: kept past its run's end, to say so. */
+    readonly lose?: (runId: string) => void
+    /** Those marked so, with their workers, until the task's folder opens again (`forget`). */
+    readonly lost?: () => ReadonlyArray<{ readonly runId: string; readonly workerId: string; readonly record: string }>
+    readonly forget?: (runId: string) => void
   }
   /** Where the home is its own authority for its workers: adding them, and their projects. */
   readonly managed?: WorkerEnrollment
@@ -179,6 +187,10 @@ export const workerExecution = (
     readonly opened: Pick<WorkerExecution, 'setup' | 'repositorySetup' | 'sent'>
     agents: number
     commands: number
+    /** What runs in it, each by how it is stopped: what a move stops before its last sync, so nothing writes after it. */
+    readonly running: Set<() => Promise<void>>
+    /** Taken up after a restart, held a while for its lead or a command to join: let go at once where its task settles. */
+    lingering?: boolean
     /** Its last sync under way, with nothing using it: still open, and read from, until that lands. */
     closing: boolean
     /** Closed: its run stopped, or gone with the worker. */
@@ -193,6 +205,8 @@ export const workerExecution = (
     readonly directory: string
     readonly workspaceId: string | undefined
     base: WorkerGitState
+    /** What its sync is taking in now, kept before it lands so a restart in between can tell. */
+    pending?: { readonly head: string; readonly tree: string }
   }
   /** Each worktree of a task whose folder is open on its worker, by the hold it is in, and its folder there. */
   const workspaces = new Map<string, { readonly hold: Hold; readonly directory: string; readonly workspaceId: string | undefined }>()
@@ -202,6 +216,9 @@ export const workerExecution = (
   const behindAt = new Map<string, string>()
   /** Task folders moving off a worker, by worker and worktree: nothing opens them there again until the move is done. */
   const barred = new Set<string>()
+  /** How many times each worktree's folder moved: an opening under way as one did doesn't take hold. */
+  const moves = new Map<string, number>()
+  const movesOf = (worktrees: ReadonlyArray<string>) => worktrees.reduce((sum, one) => sum + (moves.get(one) ?? 0), 0)
   const barKey = (workerId: string, worktree: string) => `${workerId}\0${worktree}`
   /** One opening at a time for each task: a lead and a command asking together share the one folder. Tasks open side by side. */
   const openings = new Map<string, Semaphore.Semaphore>()
@@ -259,14 +276,41 @@ export const workerExecution = (
     const record: FolderRecord = {
       projectId: hold.projectId,
       workspaceId: hold.workspaceId,
-      entries: hold.entries.map(({ worktree, directory, workspaceId, base }) => ({
+      entries: hold.entries.map(({ worktree, directory, workspaceId, base, pending }) => ({
         worktree,
         directory,
         ...(workspaceId === undefined ? {} : { workspaceId }),
         base,
+        ...(pending === undefined ? {} : { pending }),
       })),
     }
     folders.keep(hold.agent.runId, JSON.stringify(record))
+  }
+  /**
+   * A worktree's folder that a worker keeps for the home, by its durable record, where nothing has it open here now: its
+   * worker's id, and whether the worker has since stopped keeping it before the home took it up (`lost`).
+   */
+  const keptAt = (worktree: string): { readonly workerId: string; readonly lost: boolean } | undefined => {
+    const listing = ledger?.()
+    const folders = listing?.folders
+    if (listing === undefined || folders === undefined || workspaces.has(worktree)) return undefined
+    for (const { workerId } of listing.workers())
+      for (const run of listing.outstanding?.(workerId) ?? [])
+        if (recordOf(folders.of(workerId, run.runId))?.entries.some((entry) => entry.worktree === worktree) === true)
+          return { workerId, lost: false }
+    for (const lost of folders.lost?.() ?? [])
+      if (recordOf(lost.record)?.entries.some((entry) => entry.worktree === worktree) === true)
+        return { workerId: lost.workerId, lost: true }
+    return undefined
+  }
+  /** What to say of a worktree's home copy: behind its open folder, or one its worker keeps or stopped keeping. */
+  const behindOf = (worktree: string) => {
+    const open = workspaces.get(worktree)
+    if (open !== undefined) return open.hold.problem
+    const recorded = behindAt.get(worktree)
+    if (recorded !== undefined) return recorded
+    const kept = keptAt(worktree)
+    return kept === undefined ? undefined : behindWords(kept.workerId, kept.lost ? 'lost' : 'kept')
   }
   /**
    * The folder above a repository set's repositories, where its lead works and its canvases are, on the home: none for a
@@ -286,12 +330,15 @@ export const workerExecution = (
       // None there, or more than it lists: the home's stay as they are.
       if (Option.isNone(listed)) return
       const files = new Map<string, Uint8Array>()
+      // A file it lists but couldn't send keeps the home's bytes, and nothing goes that it didn't list whole.
+      let whole = true
       for (const { path } of listed.value) {
         const file = yield* Effect.tryPromise(() => readFile(`${CANVASES_FOLDER}/${path}`, '')).pipe(Effect.option)
         if (Option.isSome(file)) files.set(`${CANVASES_FOLDER}/${path}`, file.value.bytes)
+        else whole = false
       }
       yield* Effect.tryPromise({
-        try: () => mirrorCanvases(root, files),
+        try: () => mirrorCanvases(root, files, whole),
         catch: (error) => new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: unavailable(error) }),
       })
     })
@@ -316,10 +363,11 @@ export const workerExecution = (
   const bringHome = (hold: Hold) =>
     Effect.gen(function* () {
       yield* Effect.ignore(canvasesHome(hold))
-      const captured = yield* Effect.exit(hold.capture)
-      // A worker that can't send its staged files: its files and commits, without them.
-      if (captured._tag === 'Failure') return yield* hold.checkpoint
-      for (const [worktree, { index }] of captured.value)
+      // A worker that can't send its staged files: its files and commits, without them. One that can and doesn't now hasn't
+      // brought its work home.
+      if (hold.agent.copiesStaging !== true) return yield* hold.checkpoint
+      const captured = yield* hold.capture
+      for (const [worktree, { index }] of captured)
         yield* git(worktree, 'read-tree', index).pipe(
           Effect.mapError(
             () =>
@@ -426,16 +474,22 @@ export const workerExecution = (
                     : captureIndex && changed.index !== undefined
                       ? yield* verifyWorkerIndex(entry.worktree, entry.base.tree, changed.index)
                       : undefined
+                // What it takes in, kept first: a restart before it is recorded as landed can tell whether it did.
+                if (hold !== undefined && changed.tree !== entry.base.tree) {
+                  entry.pending = { head: changed.head, tree: changed.tree }
+                  save(hold)
+                }
                 const landed = yield* acceptWorkerPatch(entry.worktree, entry.base, changed, agent.ownsRun)
                 // As the home's copy has it now, which a copy of the task is checked against.
                 if (index !== undefined) captured.set(entry.worktree, { head: changed.head, tree: landed, index })
                 return landed
               }).pipe(Effect.ensuring(Effect.sync(() => changed.release?.())))
               entry.base = { head: changed.head, tree: changed.tree, home }
+              delete entry.pending
+              // Each repository's, as it lands: what taking the folder up again after a restart starts from.
+              if (hold !== undefined) save(hold)
               if (!agent.ownsRun()) return yield* Effect.fail('The worker no longer owns this run.')
             }
-            // Taken this far: what taking it up again after a restart starts from.
-            if (hold !== undefined) save(hold)
             return captured
           }).pipe(
             Effect.mapError(
@@ -464,10 +518,15 @@ export const workerExecution = (
         opened: input.opened,
         agents: 0,
         commands: 0,
+        running: new Set(),
         closing: false,
         closed: false,
       }
       hold = made
+      // Open again here: what was said of a folder its worker stopped keeping is past.
+      for (const lost of ledger?.()?.folders?.lost?.() ?? [])
+        if (recordOf(lost.record)?.entries.some((entry) => made.entries.some((one) => one.worktree === entry.worktree)) === true)
+          ledger?.()?.folders?.forget?.(lost.runId)
       for (const entry of made.entries) {
         // Sent the home's copy, or taken up as the home last took it, the worker's is that again.
         behindAt.delete(entry.worktree)
@@ -513,8 +572,11 @@ export const workerExecution = (
             : new AgentStartFailed({ command: providerId, reason: unavailable(error) })
       const pool = active()
       if (pool === undefined) return yield* failed(new Error('The home’s worker listener is unavailable.'))
-      if ([worktree, ...(repositories ?? []).map((one) => one.worktree)].some((one) => barred.has(barKey(workerId, one))))
+      const worktrees = [worktree, ...(repositories ?? []).map((one) => one.worktree)]
+      if (worktrees.some((one) => barred.has(barKey(workerId, one))))
         return yield* failed(new Error(`This task is moving off ${nameOf(workerId)}: it carries on where it goes.`))
+      // Moved off it while this opened there: it doesn't take hold, and its run there stops.
+      const generation = movesOf(worktrees)
       // A folder with no agent of its own starts none: the lead it opens for is checked as the worker said it last.
       if (folder && input.forLead === true) {
         const unready = unreadyOf(pool.list(projectId).find((one) => one.workerId === workerId)?.readiness, providerId)
@@ -553,7 +615,8 @@ export const workerExecution = (
           const entries = yield* Effect.forEach(
             repositories ?? [{ workspaceId, directory: '', worktree }],
             (entry) =>
-              prepareWorkerWorkspace(entry.worktree, limits).pipe(
+              // What the home has staged goes too, for a worker that stages it there again.
+              prepareWorkerWorkspace(entry.worktree, limits, folder).pipe(
                 Effect.map((checkout) => ({ ...entry, checkout })),
                 Effect.mapError(saidPlainly),
               ),
@@ -618,6 +681,8 @@ export const workerExecution = (
           ),
         )
       const { agent, entries, limits, sent } = yield* Effect.acquireRelease(made, ({ agent }) => stop(agent))
+      if (movesOf(worktrees) !== generation || worktrees.some((one) => barred.has(barKey(workerId, one))))
+        return yield* failed(new Error(`This task moved off ${nameOf(workerId)} as its folder opened there: it carries on where it went.`))
       const hold = yield* holdOf({
         workerId,
         projectId,
@@ -693,6 +758,18 @@ export const workerExecution = (
     const port = homeToolPort
     void Effect.runPromise(
       Effect.gen(function* () {
+        // A sync under way as the home went: landed already where the checkout here has what it took in, else not.
+        const entries: Array<HoldEntry> = []
+        for (const { pending, ...entry } of record.entries) {
+          let base = entry.base
+          if (pending !== undefined) {
+            const head = yield* git(entry.worktree, 'rev-parse', '--verify', 'HEAD').pipe(Effect.option)
+            const now = yield* treeOf(entry.worktree).pipe(Effect.option)
+            if (Option.isSome(head) && Option.isSome(now) && now.value !== (base.home ?? base.tree) && head.value === pending.head)
+              base = { head: pending.head, tree: pending.tree, home: now.value }
+          }
+          entries.push({ worktree: entry.worktree, directory: entry.directory, workspaceId: entry.workspaceId, base })
+        }
         const scope = yield* Scope.make()
         // Its run stops as its hold closes, as one opened here does.
         yield* Scope.addFinalizer(
@@ -710,7 +787,7 @@ export const workerExecution = (
             projectId: record.projectId,
             workspaceId: record.workspaceId,
             agent,
-            entries: record.entries.map((entry) => ({ ...entry, workspaceId: entry.workspaceId })),
+            entries,
             limits: limitsOf(workerId, record.projectId),
             homeToolPort: port,
             shared: true,
@@ -721,19 +798,38 @@ export const workerExecution = (
         if (made._tag === 'Failure') return yield* Scope.close(scope, made)
         const hold = made.value
         yield* watch(hold, scope)
-        // Held for a while by its taking up, then let go where nothing else uses it.
+        // Held for a while by its taking up, then let go where nothing else uses it, or at once where its task settles.
         hold.agents += 1
-        yield* Effect.forkIn(
-          Effect.sync(() => {
-            hold.agents -= 1
-            letGo(hold)
-          }).pipe(Effect.delay(takenUpFor)),
-          scope,
-        )
+        hold.lingering = true
+        yield* Effect.forkIn(Effect.sync(() => endLinger(hold)).pipe(Effect.delay(takenUpFor)), scope)
         yield* Effect.ignore(hold.checkpoint)
       }),
     ).catch(() => undefined)
   }
+  /** A folder taken up after a restart stops being held for its lead or a command to join. */
+  const endLinger = (hold: Hold) => {
+    if (hold.lingering !== true) return
+    hold.lingering = false
+    hold.agents -= 1
+    letGo(hold)
+  }
+  /** Counts what runs in a folder as running, stopped by a move before its last sync, for as long as its scope lasts. */
+  const running = (hold: Hold, stop: () => Promise<unknown>) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        // Stopped, it runs no more: counted once.
+        const entry = (): Promise<void> => {
+          hold.running.delete(entry)
+          return stop().then(
+            () => undefined,
+            () => undefined,
+          )
+        }
+        hold.running.add(entry)
+        return entry
+      }),
+      (entry) => Effect.sync(() => void hold.running.delete(entry)),
+    )
   /**
    * The task's folder open on its worker for something to use it now: the one open, or one opened for it, shared. Where the
    * worker opens a folder with no agent of its own, it is one, kept through the home's absence; else its run's own agent is
@@ -892,6 +988,7 @@ export const workerExecution = (
         ),
       )
       process = child
+      yield* running(hold, child.stop)
       const write = child.write
       if (write === undefined || overflowed) return yield* failed('The worker did not open the helper’s agent connection.')
       void child.exit.then(
@@ -952,12 +1049,16 @@ export const workerExecution = (
     command: WorkerManagedCommand,
     failed: (reason: string) => AgentStartFailed,
   ) =>
-    Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () => found.hold.agent.startCommand({ ...command, directory: [found.directory, command.directory].filter(Boolean).join('/') }),
-        catch: (error) => failed(unavailable(error)),
-      }),
-      (process) => Effect.tryPromise(() => process.stop()).pipe(Effect.catch(() => Effect.void)),
+    Effect.tap(
+      Effect.acquireRelease(
+        Effect.tryPromise({
+          try: () =>
+            found.hold.agent.startCommand({ ...command, directory: [found.directory, command.directory].filter(Boolean).join('/') }),
+          catch: (error) => failed(unavailable(error)),
+        }),
+        (process) => Effect.tryPromise(() => process.stop()).pipe(Effect.catch(() => Effect.void)),
+      ),
+      (process) => running(found.hold, process.stop),
     )
   /** What a send to a worker for a project may leave out and how large it may be, as the worker said it on its stream. */
   const limitsOf = (workerId: string, projectId: string): WorkerSendLimits => {
@@ -1114,21 +1215,41 @@ export const workerExecution = (
       return hold === undefined ? undefined : { workspaceId: hold.workspaceId, agents: hold.agents, commands: hold.commands }
     },
     holds: (input) => holdAt(input) !== undefined,
-    behind: (worktree) => workspaces.get(worktree)?.hold.problem ?? (workspaces.has(worktree) ? undefined : behindAt.get(worktree)),
+    behind: behindOf,
     closeFolder: (input) =>
-      Effect.gen(function* () {
-        barred.add(barKey(input.workerId, input.worktree))
-        const found = workspaces.get(input.worktree)
-        if (found === undefined || found.hold.workerId !== input.workerId || found.hold.closed) return { stopped: 0 }
-        const { hold } = found
-        const stopped = hold.commands
-        // What it did since the move's own checkpoint comes home as best it can: the person moved it, so it closes either way.
-        yield* Effect.ignore(bringHome(hold))
-        hold.closed = true
-        forget(hold)
-        if (hold.scope !== undefined) yield* Scope.close(hold.scope, Exit.void)
-        return { stopped }
-      }),
+      // Not while the task opens there: an opening under way finishes first, and then sees it moved.
+      openingOf(input.worktree).withPermits(1)(
+        Effect.gen(function* () {
+          barred.add(barKey(input.workerId, input.worktree))
+          moves.set(input.worktree, (moves.get(input.worktree) ?? 0) + 1)
+          const found = workspaces.get(input.worktree)
+          if (found === undefined || found.hold.workerId !== input.workerId || found.hold.closed) return { stopped: 0 }
+          const { hold } = found
+          // Nothing writes there once it is brought home: what runs in it stops first.
+          const stopped = hold.running.size
+          yield* Effect.forEach([...hold.running], (stop) => Effect.promise(stop), { concurrency: 'unbounded', discard: true })
+          const saved = yield* Effect.exit(bringHome(hold))
+          // Not all of it came home: the folder stays there, with the work, unless the person said to move from the last checkpoint.
+          if (saved._tag === 'Failure' && input.fromLastCheckpoint !== true) {
+            const why = Cause.findErrorOption(saved.cause)
+            return yield* new AgentRequestFailed({
+              method: 'workspace/checkpoint',
+              failure: 'transient',
+              message: `${nameOf(input.workerId, true)} couldn’t bring the task’s last work home, so its folder stays there with it.${Option.isSome(why) ? ` ${why.value.message}` : ''}`,
+            })
+          }
+          hold.closed = true
+          forget(hold)
+          if (hold.scope !== undefined) yield* Scope.close(hold.scope, Exit.void)
+          return { stopped }
+        }),
+      ),
+    settleFolders: (worktrees) => {
+      for (const worktree of worktrees) {
+        const found = workspaces.get(worktree)
+        if (found !== undefined) endLinger(found.hold)
+      }
+    },
     unbar: (input) => {
       barred.delete(barKey(input.workerId, input.worktree))
     },
@@ -1187,6 +1308,7 @@ export const workerExecution = (
           }),
           (terminal) => Effect.tryPromise(() => terminal.stop()).pipe(Effect.ignore),
         )
+        yield* running(found.hold, process.stop)
         return { process, path: posix.join(found.hold.agent.workspacePath, directory) }
       }),
     homeTools: (port) => {
@@ -1195,10 +1317,11 @@ export const workerExecution = (
     kept: {
       wants: (workerId, run) => {
         const record = recordOf(ledger?.()?.folders?.of(workerId, run.runId))
+        if (record === undefined) return undefined
+        // Not yet: the home's tools' port isn't known as it starts. It is taken up once it is.
+        if (homeToolPort === undefined) return 'wait'
         // A folder of a task the home still has, in a worktree that is still there, and not one moving off the worker.
         if (
-          record === undefined ||
-          homeToolPort === undefined ||
           workspaces.has(record.entries[0]?.worktree ?? '') ||
           record.entries.some((entry) => !existsSync(entry.worktree) || barred.has(barKey(workerId, entry.worktree)))
         )
@@ -1208,9 +1331,12 @@ export const workerExecution = (
       },
       taken: takeUp,
       lost: (workerId, runId) => {
-        const record = recordOf(ledger?.()?.folders?.of(workerId, runId))
-        for (const entry of record?.entries ?? [])
-          if (!workspaces.has(entry.worktree)) behindAt.set(entry.worktree, behindWords(workerId, 'lost'))
+        const folders = ledger?.()?.folders
+        const record = recordOf(folders?.of(workerId, runId))
+        // Its worktree still here: what it says of the home's copy is kept, through a restart too, until it opens again.
+        if (record === undefined || !record.entries.some((entry) => existsSync(entry.worktree))) return
+        folders?.lose?.(runId)
+        for (const entry of record.entries) if (!workspaces.has(entry.worktree)) behindAt.set(entry.worktree, behindWords(workerId, 'lost'))
       },
     },
     readFile: (input) =>
@@ -1244,8 +1370,9 @@ export const workerExecution = (
       Effect.suspend(() => {
         const found = holdAt(input)
         if (found !== undefined) return found.hold.checkpoint
-        // Nothing open there: the home has all of it, unless the folder closed before its last changes came home.
-        const behind = workspaces.has(input.worktree) ? undefined : behindAt.get(input.worktree)
+        // Nothing open there: the home has all of it, unless the folder closed before its last changes came home, or its
+        // worker keeps it, with work the home hasn't taken yet.
+        const behind = workspaces.has(input.worktree) ? undefined : behindOf(input.worktree)
         return behind === undefined
           ? Effect.void
           : Effect.fail(new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: behind }))

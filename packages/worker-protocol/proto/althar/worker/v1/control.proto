@@ -126,6 +126,8 @@ message AgentWorkerHello {
   // Runs it kept going after their home's last stream for them ended (AgentRunStart.keep), each waiting for its home to
   // take it up again (resume).
   repeated string detached_runs = 16;
+  // It keeps more runs than `detached_runs` names, for a later hello to: one it doesn't name may be kept all the same.
+  bool more_detached = 17;
 }
 
 // The newest commits a worker's copy of a project's history holds.
@@ -289,6 +291,9 @@ message AgentWorkspaceSource {
   uint32 size = 1;
   bytes sha256 = 2;
   string head = 3;
+  // The commit, in the bundle as refs/althar/worker-index, whose tree is what the home has staged: the checkout's index
+  // is made that, so what was staged stays staged. Empty where the home sends none.
+  string index = 4;
 }
 
 message AgentRunAccepted {

@@ -199,8 +199,9 @@ export const prepareWorkerWorkspace = (worktree: string, limits: WorkerSendLimit
     )
     yield* git(target, 'update-ref', SNAPSHOT_REF, snapshot)
     const bundle = join(target, 'workspace.bundle')
+    let staged: string | undefined
     if (index !== undefined) {
-      const staged = yield* commitTree(worktree, index, head, 'Althar workspace index')
+      staged = yield* commitTree(worktree, index, head, 'Althar workspace index')
       yield* git(target, 'update-ref', INDEX_REF, staged)
     }
     yield* gitWithin(
@@ -246,6 +247,7 @@ export const prepareWorkerWorkspace = (worktree: string, limits: WorkerSendLimit
       head,
       tree,
       index,
+      ...(staged === undefined ? {} : { staged }),
       /** The commit of the files it carries, made alike on the worker, which keeps it: a later send leaves them out. */
       basis: sentFiles,
       /** It leaves out history the worker holds: it carries only what's new to it. */

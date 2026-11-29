@@ -32,6 +32,7 @@ const hello = (workerId: string, release: string, updatesOnRequest = true): Agen
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   sideBySide: false,
   detachedRuns: [],
+  moreDetached: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],

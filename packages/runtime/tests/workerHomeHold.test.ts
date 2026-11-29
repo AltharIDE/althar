@@ -402,6 +402,8 @@ const checkoutWorker = () => {
       )
       return {
         ...agent,
+        // It sends what is staged in its checkout with its changes.
+        copiesStaging: true,
         stop: async () => {
           stopped += 1
           return agent.stop()

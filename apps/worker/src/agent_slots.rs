@@ -181,6 +181,11 @@ impl AgentSlots {
             .collect()
     }
 
+    /// Whether it keeps more runs than a hello names: a run its home doesn't see named may be kept all the same.
+    pub(crate) fn more_detached(&self) -> bool {
+        self.detached.borrow().len() > MAX_NAMED
+    }
+
     /// Marks a run served on a stream until what this gives is dropped: none where another stream serves it now.
     pub(crate) fn serve(&self, run_id: &str) -> Option<Serving<'_>> {
         self.serving

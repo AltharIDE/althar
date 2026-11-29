@@ -1224,6 +1224,7 @@ pub async fn watch_agent_slot(
             histories: Vec::new(),
             side_by_side: true,
             detached_runs: slots.detached_runs(),
+            more_detached: slots.more_detached(),
         };
         // What it holds, as much as its hello has room for once framed.
         agent_history::tell(

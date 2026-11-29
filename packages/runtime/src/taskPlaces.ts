@@ -10,7 +10,7 @@ import {
   workerUnfitWords,
 } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
-import { Effect, Option } from 'effect'
+import { Cause, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { touchCard } from './cards'
@@ -242,11 +242,26 @@ export const makeTaskPlaces = ({ sessions }: { readonly sessions: Sessions['Serv
           return yield* refuse(
             `${nameOf(from)} couldn’t bring its work home just now, so it stays there. Reconnect it and move it again, or move it from what its last turn brought home.`,
           )
-        // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone.
-        for (const folder of folders)
-          stoppedThere += (yield* (
-            config.workers?.closeFolder?.({ workerId: from, worktree: folder.path }) ?? Effect.succeed({ stopped: 0 })
-          )).stopped
+        // What still runs there, as a run the person started, stops with the move, so nothing there writes once it is gone; then
+        // its last work comes home. Where it can't, the task stays there with it, unless the person said to move from the last
+        // checkpoint.
+        for (const folder of folders) {
+          const closed = yield* Effect.exit(
+            config.workers?.closeFolder?.({
+              workerId: from,
+              worktree: folder.path,
+              ...(input.fromLastTurn === true ? { fromLastCheckpoint: true } : {}),
+            }) ?? Effect.succeed({ stopped: 0 }),
+          )
+          if (closed._tag === 'Failure') {
+            for (const each of folders) config.workers?.unbar?.({ workerId: from, worktree: each.path })
+            const why = Cause.findErrorOption(closed.cause)
+            return yield* refuse(
+              `${Option.isSome(why) ? why.value.message : `${nameOf(from)} couldn’t bring its work home.`} Reconnect it and move it again, or move it from what its last turn brought home.`,
+            )
+          }
+          stoppedThere += closed.value.stopped
+        }
       }
       yield* sql
         .withTransaction(

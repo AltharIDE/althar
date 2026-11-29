@@ -149,7 +149,8 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       ) STRICT;
       CREATE TABLE IF NOT EXISTS agent_worker_folder (
         run_id TEXT PRIMARY KEY REFERENCES agent_worker_run(id),
-        record TEXT NOT NULL CHECK(length(record) <= 65536)
+        record TEXT NOT NULL CHECK(length(record) <= 65536),
+        lost INTEGER NOT NULL DEFAULT 0 CHECK(lost IN (0, 1))
       ) STRICT;
       CREATE TABLE IF NOT EXISTS worker_profile (
         worker_id TEXT PRIMARY KEY REFERENCES worker_enrollment(id),
@@ -250,7 +251,14 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       INSERT INTO agent_worker_folder (run_id, record) SELECT id, ? FROM agent_worker_run WHERE id = ? AND state = 'active'
       ON CONFLICT(run_id) DO UPDATE SET record = excluded.record
     `)
+    // A ledger an earlier build of this release made has no `lost` yet.
+    if (!(db.prepare('PRAGMA table_info(agent_worker_folder)').all() as Array<{ name: string }>).some(({ name }) => name === 'lost'))
+      db.exec('ALTER TABLE agent_worker_folder ADD COLUMN lost INTEGER NOT NULL DEFAULT 0 CHECK(lost IN (0, 1))')
     const dropFolder = db.prepare('DELETE FROM agent_worker_folder WHERE run_id = ?')
+    const endFolder = db.prepare('DELETE FROM agent_worker_folder WHERE run_id = ? AND lost = 0')
+    const loseFolder = db.prepare('UPDATE agent_worker_folder SET lost = 1 WHERE run_id = ?')
+    const lostFolders = db.prepare(`SELECT f.run_id AS runId, r.worker_id AS workerId, f.record FROM agent_worker_folder f
+      JOIN agent_worker_run r ON r.id = f.run_id WHERE f.lost = 1`)
     const folderOf = db.prepare(`SELECT f.record FROM agent_worker_folder f JOIN agent_worker_run r ON r.id = f.run_id
       WHERE f.run_id = ? AND r.worker_id = ? AND r.state = 'active'`)
     const permits = db.prepare(`SELECT 1 FROM agent_worker_project p JOIN worker_enrollment w ON p.worker_id = w.id
@@ -277,7 +285,8 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
                 ? 'start_failed'
                 : undefined
         if (state === undefined || finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes !== 1) return false
-        dropFolder.run(result.runId)
+        // One its worker stopped keeping is kept, to say the home's copy is behind until its task opens there again.
+        endFolder.run(result.runId)
         return true
       },
     }
@@ -289,6 +298,9 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       keep: (runId: string, record: string) => keepFolder.run(record, runId).changes === 1,
       drop: (runId: string) => void dropFolder.run(runId),
       of: (workerId: string, runId: string) => folderOf.get(runId, workerId)?.record as string | undefined,
+      lose: (runId: string) => void loseFolder.run(runId),
+      lost: () => lostFolders.all() as unknown as ReadonlyArray<{ runId: string; workerId: string; record: string }>,
+      forget: (runId: string) => void dropFolder.run(runId),
     }
     return {
       agents,

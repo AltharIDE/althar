@@ -30,6 +30,8 @@ export interface WorkerCheckout {
   readonly size: number
   readonly sha256: Uint8Array
   readonly head: string
+  /** The commit, in the bundle, whose tree is what the home has staged: staged on the worker too. */
+  readonly staged?: string
   readonly contents: (signal: AbortSignal) => AsyncIterable<Uint8Array>
 }
 
@@ -46,4 +48,9 @@ export const validCheckout = (checkout: WorkerCheckout, maxBytes = MAX_WORKER_BU
   checkout.sha256.byteLength === 32 &&
   gitObjectId.test(checkout.head)
 
-export const sourceOf = (checkout: WorkerCheckout) => ({ size: checkout.size, sha256: checkout.sha256, head: checkout.head })
+export const sourceOf = (checkout: WorkerCheckout) => ({
+  size: checkout.size,
+  sha256: checkout.sha256,
+  head: checkout.head,
+  ...(checkout.staged === undefined ? {} : { index: checkout.staged }),
+})

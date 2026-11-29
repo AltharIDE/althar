@@ -78,7 +78,7 @@ export const readHomeCanvases = async (folder: string) => {
  * Makes the home's canvases beneath `folder` what the worker's are: each file written where it differs or isn't there,
  * each the worker no longer has removed; nothing outside `.althar/canvases`, and never through a link.
  */
-export const mirrorCanvases = async (folder: string, files: ReadonlyMap<string, Uint8Array>) => {
+export const mirrorCanvases = async (folder: string, files: ReadonlyMap<string, Uint8Array>, whole = true) => {
   for (const [path, bytes] of files) {
     if (!path.startsWith(`${CANVASES_FOLDER}/`) || !validWorkerFilePath(path) || bytes.byteLength > MAX_WORKER_FILE_BYTES)
       throw new Error(`The worker sent a canvas file the home won’t keep: ${path}.`)
@@ -94,6 +94,8 @@ export const mirrorCanvases = async (folder: string, files: ReadonlyMap<string, 
       throw error
     })
   }
+  // Only where every file it listed came: one that didn't keeps the home's bytes, not removed as if gone there.
+  if (!whole) return
   for (const path of (await homeCanvasFiles(folder)) ?? []) {
     if (files.has(path) || !(await plainWay(folder, path))) continue
     await Effect.runPromise(removeFully(join(folder, path)))

@@ -1138,8 +1138,17 @@ export class Launches extends Context.Service<
             discard: true,
           }),
         )
+        // A task's folders on its worker that nothing runs in now close too, as one taken up after a restart would linger.
+        const settling =
+          taskId === undefined || startedBy !== undefined
+            ? Effect.void
+            : provide(
+                Effect.flatMap(worktreesOf(taskId), (worktrees) =>
+                  Effect.sync(() => config.workers?.settleFolders?.([...worktrees.values()])),
+                ),
+              ).pipe(Effect.ignore)
         // A task's run starting meanwhile is in the list once it has, and goes with the rest.
-        return taskId === undefined ? stopping : startLocks.withLock(placeKey(projectId, taskId), stopping)
+        return taskId === undefined ? stopping : Effect.andThen(startLocks.withLock(placeKey(projectId, taskId), stopping), settling)
       }
 
       /** The project changes with what it runs, so every screen that offers to run it reads it again; and the change is on the record. */
@@ -1905,7 +1914,12 @@ export class Launches extends Context.Service<
                 return { path: launch.folder, where: launch.where }
               const onWorker = ofTask === null ? null : yield* taskWorker(ofTask)
               if (onWorker !== null && ofTask !== null) {
-                const [place] = yield* placesOf(projectId, ofTask, undefined)
+                const places = yield* placesOf(projectId, ofTask, undefined)
+                // Beside a run, in the repository it runs in; else the task's first.
+                const place =
+                  (launch?.workerId != null
+                    ? places.find(({ root }) => launch.folder === root || launch.folder.startsWith(root + sep))
+                    : undefined) ?? places[0]
                 if (place === undefined)
                   return yield* new LaunchRefused({
                     why: 'elsewhere',

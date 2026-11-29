@@ -223,7 +223,14 @@ export interface WorkerExecutionPlatform {
    * Closes a task's folder on a worker as the task moves off it: what runs there stops, its last work comes home as best it
    * can, and nothing opens it there again until `unbar`. How many commands it stopped.
    */
-  readonly closeFolder?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => Effect.Effect<{ readonly stopped: number }>
+  readonly closeFolder?: (
+    input: Pick<AssignedCommand, 'workerId' | 'worktree'> & {
+      /** The person said to move from what its last checkpoint brought home: it closes even where its last work can't come. */
+      readonly fromLastCheckpoint?: boolean
+    },
+  ) => Effect.Effect<{ readonly stopped: number }, AgentRequestFailed>
+  /** A task settled: its folders there taken up after a restart, held for a lead to join, are let go now. */
+  readonly settleFolders?: (worktrees: ReadonlyArray<string>) => void
   readonly unbar?: (input: Pick<AssignedCommand, 'workerId' | 'worktree'>) => void
   /** Where a worker's folder closed before its last changes came home: the home's copy is behind it. */
   readonly behind?: (worktree: string) => string | undefined

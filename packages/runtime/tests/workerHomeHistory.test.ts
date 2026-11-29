@@ -39,6 +39,7 @@ const hello = (workerId: string, history: Pick<AgentWorkerHello, 'keepsHistory' 
   $typeName: 'althar.worker.v1.AgentWorkerHello',
   sideBySide: false,
   detachedRuns: [],
+  moreDetached: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],

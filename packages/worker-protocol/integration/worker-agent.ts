@@ -197,6 +197,7 @@ const hello = (
     readonly terminals?: boolean
     readonly folderFiles?: boolean
     readonly folderRuns?: boolean
+    readonly moreDetached?: boolean
   } = {},
 ): AgentWorkerFrame['payload'] => ({
   case: 'hello',
@@ -204,6 +205,7 @@ const hello = (
     $typeName: 'althar.worker.v1.AgentWorkerHello',
     sideBySide: newer.sideBySide === true,
     detachedRuns: [...(newer.detachedRuns ?? [])],
+    moreDetached: newer.moreDetached === true,
     anyProject: false,
     reportsSignIn: false,
     signedIn: [],
@@ -1862,6 +1864,32 @@ void test('a kept run waits, neither taken up nor stopped, until the home has wh
   again.call.end()
 })
 
+void test('a run a worker keeps but doesn’t name, as it keeps more than one hello names, isn’t stopped', { timeout: 15_000 }, async (t) => {
+  const { pool, connect, runs } = await fixture(t, homeId, { many: true })
+  const lost: string[] = []
+  pool.keepRuns({ wants: () => ({}), taken: () => undefined, lost: (_worker, runId) => lost.push(runId) })
+  const worker = connect()
+  worker.send(hello(workerId, journalId, true, false, false, false, false, newer))
+  equal((await worker.read())?.case, 'hello')
+  const opening = pool.start(workerId, { ...placement, providerId: '' }, { keep: true })
+  const start = await worker.read()
+  ok(start?.case === 'start')
+  const { runId } = start.value
+  worker.send(readyFrame(runId))
+  await opening
+  worker.call.end()
+  await delay(50)
+  const again = connect()
+  again.send(hello(workerId, journalId, true, false, false, false, false, { ...newer, detachedRuns: [], moreDetached: true }))
+  equal((await again.read())?.case, 'hello')
+  const next = again.read()
+  equal(await Promise.race([next, delay(150).then(() => 'waited' as const)]), 'waited')
+  ok(runs.has(runId))
+  deepEqual(lost, [])
+  again.call.end()
+  await next.catch(() => undefined)
+})
+
 void test('lists a folder of the run, and says where it has none to list', { timeout: 15_000 }, async (t) => {
   const { pool, connect } = await fixture(t, homeId, { many: true })
   const worker = connect()
@@ -1924,12 +1952,20 @@ void test(
     const head = git('rev-parse', 'HEAD')
     const tree = git('rev-parse', 'HEAD^{tree}')
     git('update-ref', 'refs/althar/worker-snapshot', git('commit-tree', tree, '-p', head, '-m', 'Snapshot'))
+    // What the home has staged goes too: staged.txt is staged, and unstaged.txt isn't.
+    writeFileSync(join(repo, 'staged.txt'), 'staged on the home\n')
+    git('add', 'staged.txt')
+    const stagedTree = git('write-tree')
+    git('reset', '--quiet')
+    const staged = git('commit-tree', stagedTree, '-p', head, '-m', 'Staged')
+    git('update-ref', 'refs/althar/worker-index', staged)
     const archive = join(root, 'checkout.bundle')
-    git('bundle', 'create', archive, 'refs/althar/worker-snapshot')
+    git('bundle', 'create', archive, 'refs/althar/worker-snapshot', 'refs/althar/worker-index')
     const bundle = readFileSync(archive)
     const checkout = {
       size: bundle.length,
       head,
+      staged,
       sha256: createHash('sha256').update(bundle).digest(),
       contents: async function* () {
         yield bundle
@@ -1981,6 +2017,8 @@ void test(
       pool.start(workerId, { projectId, workspaceId: other, providerId: '' }, { checkout, keep: true, toolPort }),
     ])
     ok(kept.workspacePath !== beside.workspacePath, stderr)
+    // Staged there as it was here.
+    equal(execFileSync('git', ['diff', '--cached', '--name-only'], { cwd: kept.workspacePath }).toString().trim(), 'staged.txt')
     equal(pool.list(projectId)[0]?.running, 2)
     kept.output.resume()
     beside.output.resume()

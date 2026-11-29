@@ -149,6 +149,7 @@ test('shows an enrolled worker in the popover and Computers as it connects and d
       $typeName: 'althar.worker.v1.AgentWorkerHello',
       sideBySide: false,
       detachedRuns: [],
+      moreDetached: false,
       anyProject: false,
       reportsSignIn: false,
       signedIn: [],

@@ -188,7 +188,7 @@ export interface AgentKeptRuns {
   readonly wants: (
     workerId: string,
     run: AgentRunAssignment,
-  ) => { readonly toolPort?: number; readonly repositories?: ReadonlyArray<string> } | undefined
+  ) => { readonly toolPort?: number; readonly repositories?: ReadonlyArray<string> } | 'wait' | undefined
   readonly taken: (workerId: string, run: AgentRunAssignment, process: WorkerAgentProcess) => void
   /** One it wanted that couldn't be taken up: it ended meanwhile, or its stream was lost before it was. */
   readonly lost: (workerId: string, runId: string) => void
@@ -313,6 +313,8 @@ export interface WorkerLocalMcpCommand {
 export interface WorkerAgentProcess {
   /** The run on its worker, as its home's ledger keeps it. */
   readonly runId: string
+  /** Its worker sends what is staged there with its changes (`readPatch`'s `captureIndex`). */
+  readonly copiesStaging?: boolean
   readonly workspacePath: string
   readonly toolPort?: number
   readonly setup?: AgentWorkspaceSetupResult
@@ -577,8 +579,9 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
   }
   /** What takes up the runs workers kept going after their streams ended. */
   let kept: AgentKeptRuns | undefined
-  /** The runs each worker kept going, as its latest stream said them. */
+  /** The runs each worker kept going, as its latest stream said them, and whether it keeps more than it said. */
   const keptBy = new Map<string, ReadonlySet<string>>()
+  const keepsMore = new Set<string>()
   /**
    * Gives what a worker may still be at, and no stream of it holds, to its streams waiting for work: a run it kept going
    * and the home wants, taken up; any other, reconciled. One it kept waits while nothing here takes kept runs yet.
@@ -594,11 +597,17 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
       if (keptThere.has(owed.runId)) {
         if (kept === undefined) continue
         const wanted = kept.wants(workerId, owed)
+        if (wanted === 'wait') continue
         if (wanted !== undefined) {
           waiting.takeUp(owed, wanted)
           theirs.add(owed.runId)
           continue
         }
+      } else {
+        // It keeps more than it named: one it didn't may be kept, for a later hello to name.
+        if (keepsMore.has(workerId)) continue
+        // Not kept there, and its folder with it: what the home's copy lacks of it is said, as it stops.
+        kept?.lost(workerId, owed.runId)
       }
       waiting.reconcile(owed)
       theirs.add(owed.runId)
@@ -1044,6 +1053,7 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           : current.repositories.has(workspaceId) || (root && current.folderFiles && workspaceId === '')
       return {
         runId: current.id,
+        copiesStaging: current.workspaceIndex,
         workspacePath,
         ...(hasPort ? { toolPort: ready.toolsPort } : {}),
         ...(setup === undefined ? {} : { setup }),
@@ -1175,6 +1185,8 @@ export const makeAgentWorkerPool = (ledger: AgentRunLedger, connectionChanged?: 
           if (!validWorkerProtocolId(payload.value.journalId, 'wjn_') || !ledger.bind(workerId, payload.value.journalId))
             return fail(status.PERMISSION_DENIED, 'The worker does not have its enrolled execution journal.')
           keptBy.set(workerId, new Set(payload.value.detachedRuns))
+          if (payload.value.moreDetached) keepsMore.add(workerId)
+          else keepsMore.delete(workerId)
           capacity = capacityOf(payload.value.capacity)
           accountReserved = payload.value.capacity?.accountReserved ?? false
           reserveBeforeTransfer = payload.value.reserveBeforeTransfer
