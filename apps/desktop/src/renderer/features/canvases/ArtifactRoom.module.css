@@ -77,28 +77,16 @@
   flex: 1;
 }
 .drawing {
+  position: relative;
   flex: 1;
+  min-height: 0;
+}
+.undrawn {
   display: grid;
   place-items: center;
   font-size: 13px;
   color: var(--t-3);
   background: var(--sunk);
-}
-.drawing span {
-  animation: breathe 1.8s ease-in-out infinite alternate;
-}
-@keyframes breathe {
-  from {
-    opacity: 0.45;
-  }
-  to {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .drawing span {
-    animation: none;
-  }
 }
 @media (max-width: 760px) {
   .body {

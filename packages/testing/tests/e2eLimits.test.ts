@@ -21,7 +21,10 @@ const root = join(import.meta.dirname, '../../..')
  * network do.
  */
 const apart = (file: string) =>
-  file.endsWith('/e2e/real.spec.ts') || file.endsWith('/e2e/real-tools.spec.ts') || file.endsWith('/e2e/workerLab.spec.ts')
+  file.endsWith('/e2e/real.spec.ts') ||
+  file.endsWith('/e2e/real-tools.spec.ts') ||
+  file.endsWith('/e2e/real-artifact.spec.ts') ||
+  file.endsWith('/e2e/workerLab.spec.ts')
 
 const specs = globSync('apps/desktop/e2e/**/*.ts', { cwd: root })
   .map((file) => file.replaceAll('\\', '/'))

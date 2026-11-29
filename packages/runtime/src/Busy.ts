@@ -1563,6 +1563,8 @@ export class Busy extends Context.Service<
           const { at, holders, placed } = yield* atWork
           const settings = yield* atOnce
           const waiters = yield* waiting
+          // A task with an agent at work is running, not waiting, whatever else of it waits: as Up next and its card say.
+          const working = new Set(holders.flatMap((holder) => (holder.kept ? [] : [holder.taskId])))
           // Agents at once counts the agents at work on this computer: a lead placed on a worker by its task's accepted plan,
           // and its helpers there with it, run on that worker and take none of its places, so they are counted apart; its
           // reviews run here.
@@ -1571,7 +1573,7 @@ export class Busy extends Context.Service<
             configured: settings.count,
             atOnce: capacity(settings),
             why: pressure.why(settings.count),
-            waiting: new Set(waiters.map(({ waiter }) => waiter.taskId)).size,
+            waiting: new Set(waiters.flatMap(({ waiter, line }) => (line || !working.has(waiter.taskId) ? [waiter.taskId] : []))).size,
             onWorkers: holders.filter((holder) => holder.workerId !== undefined).length,
           }
         }),

@@ -36,7 +36,8 @@ import { type Round as RoundModel, type RoundBlock, type Said, type Shown, type 
 import type { Block, StepResult } from '../../shared/thread'
 import { RuleReceipt } from '../../shared/RuleReceipt'
 import { SaidIn } from '../../shared/code/CodeHost'
-import { CanvasLines, McpActs, PartView, ThreadBlocks } from '../../shared/ThreadBlocks'
+import { artifactsIn, CanvasLines, McpActs, PartView, ThreadBlocks } from '../../shared/ThreadBlocks'
+import { NewestArtifacts, newestArtifacts } from '../canvases/ArtifactInThread'
 import { FailedTurn } from '../../shared/WayOut'
 import { holdsItem, stopOf } from '../../shared/virtual'
 import { PublishedReport, reportText, ReviewReport } from './Reports'
@@ -638,16 +639,19 @@ export function TaskThread({
         return <ThreadBlocks key={block.id} {...shared} blocks={[block as Block]} />
     }
   }
-  // Only the blocks near the view are drawn, however long the thread (VirtualBlocks).
+  // Only the blocks near the view are drawn, however long the thread (VirtualBlocks). Each artifact the lead started shows
+  // in its newest item, read through every round, drawn or not.
   const drawn = (
-    <VirtualBlocks
-      count={rounds.length}
-      keyOf={(i) => rounds[i]!.id}
-      render={(i) => draw(rounds[i]!)}
-      holds={(i, itemId) => holdsItem(rounds[i], itemId)}
-      stopOf={(i) => stopOf(rounds, i)}
-      memory={threadId}
-    />
+    <NewestArtifacts.Provider value={newestArtifacts(artifactsOfRounds(rounds))}>
+      <VirtualBlocks
+        count={rounds.length}
+        keyOf={(i) => rounds[i]!.id}
+        render={(i) => draw(rounds[i]!)}
+        holds={(i, itemId) => holdsItem(rounds[i], itemId)}
+        stopOf={(i) => stopOf(rounds, i)}
+        memory={threadId}
+      />
+    </NewestArtifacts.Provider>
   )
   return reviewing === null ? (
     drawn
@@ -658,3 +662,11 @@ export function TaskThread({
     </>
   )
 }
+
+/** The artifacts a lead's thread shows, in order: started in a round, or arrived later as a block of their own. */
+const artifactsOfRounds = (rounds: ReadonlyArray<RoundBlock>) =>
+  rounds.flatMap((block) =>
+    block.kind === 'round'
+      ? block.drawn.flatMap((part) => (part.kind === 'artifact' ? [{ id: part.id, artifact: part.artifact }] : []))
+      : artifactsIn([block as Block]),
+  )

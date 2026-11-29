@@ -63,7 +63,7 @@ export const reconnectsWords = (held: HeldForConnection, at: (iso: string) => st
 
 /**
  * What work waiting for a free agent waits for (ADR-032): every agent this
- * computer runs at once is busy, its own task's left out. More busy than
+ * computer runs at once is busy, as the load peek counts them. More busy than
  * that, by what the person started or after they lowered the number, says
  * how many are busy and how many run at a time. Held back while memory or the
  * CPU lets fewer work than the number, it says so and until when: a count of

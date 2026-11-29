@@ -75,7 +75,8 @@ export interface Work {
 export type Shown = Extract<Part, { kind: 'pictures' }>
 
 /** A canvas the lead drew or opened in the round (ADR-104): a line under its work, that opens it. */
-export type Drawn = Extract<Part, { kind: 'canvas' }>
+/** A canvas it drew or opened, or an artifact it started (ADR-104): open under its work. */
+export type Drawn = Extract<Part, { kind: 'canvas' | 'artifact' }>
 
 export interface Round {
   readonly kind: 'round'
@@ -495,9 +496,9 @@ const roundOf = (
   // Pictures it showed the person stand open in the round, not in its work.
   const pictures = open.steps.flatMap((step) => (step.kind === 'pictures' ? [step] : []))
   // The canvases it drew stand open too, under its work.
-  const drawn = open.steps.flatMap((step) => (step.kind === 'canvas' ? [step] : []))
+  const drawn = open.steps.flatMap((step) => (step.kind === 'canvas' || step.kind === 'artifact' ? [step] : []))
   const steps: ReadonlyArray<WorkStep> = open.steps.flatMap((step) =>
-    step === failed || step.kind === 'pictures' || step.kind === 'canvas'
+    step === failed || step.kind === 'pictures' || step.kind === 'canvas' || step.kind === 'artifact'
       ? []
       : step.kind === 'notice'
         ? [{ kind: 'aside' as const, id: step.id, text: step.text }]

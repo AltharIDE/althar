@@ -65,6 +65,8 @@ export interface BoardCardText {
   runsOn: (worker: string) => string
   /** That worker gone offline, after its name. */
   offline: string
+  /** An artifact's own chat, said in its kind's place, with the artifact's glyph (ADR-104). */
+  artifact: string
 }
 
 export const boardCardText: BoardCardText = {
@@ -82,6 +84,7 @@ export const boardCardText: BoardCardText = {
   changes: (count) => `${count} changes`,
   runsOn: (worker) => `Runs on ${worker}`,
   offline: 'Offline',
+  artifact: 'Artifact',
 }
 
 /** The worker a card's task runs on, where it isn't the home: its name, and whether it is offline now. */
@@ -101,6 +104,8 @@ export type BoardCardProps = RootProps<
     kind?: TaskKind
     /** It works in the person's own checkout, Local, said with its kind's word (ADR-091). */
     local?: boolean
+    /** It is an artifact's own chat (ADR-104): said with the artifact's glyph, in its kind's place. */
+    artifact?: boolean
     /** How long, or since when: 9m. */
     at?: string
     /** What its open errands wait on, in a few plain words each, one line apiece: In the merge queue, Merges once checks pass. */
@@ -264,6 +269,7 @@ export function BoardCard({
   word,
   kind,
   local = false,
+  artifact = false,
   at,
   title,
   errands,
@@ -302,7 +308,14 @@ export function BoardCard({
           <Glyph status={status} />
           <span className={s.cut}>{word}</span>
         </span>
-        {named !== '' && <span className={cx(s.kind, s.cut)}>{named}</span>}
+        {artifact ? (
+          <span className={cx(s.kind, s.cut, s.artifact)}>
+            <Icon name="boards" size={11} />
+            <span className={s.cut}>{t.artifact}</span>
+          </span>
+        ) : (
+          named !== '' && <span className={cx(s.kind, s.cut)}>{named}</span>
+        )}
         {at !== undefined && at !== '' && <span className={b.at}>{at}</span>}
       </div>
       <CardTitle className={s.title} onOpen={onOpen}>
