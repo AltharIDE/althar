@@ -2,7 +2,7 @@
 
 How an artifact shows in the thread that started it (`start_artifact`, from the coordinator or a lead), through its life: its chat drawing the first version, v1 published, a newer version later, its several directions on boards, and talking to it from there. And the artifact's room while its chat draws the first version, whose canvas today is a grey pane saying "Drawing the first version". The whole desktop app in the browser (its router, tabs, threads and the artifact's room), on made-up data with no runtime.
 
-The thread's way is settled: **B, the picture**. Still open is the look of the room's first minutes: **Print**, in five variations, which B's picture shows small too. And how the artifact shows **on the board**: three cards, beside today's.
+Settled: in the thread, **B, the picture**; the room's first minutes, **Print · Ripple** (B's picture shows it small too); on the board, **Tile**, still, with nothing moving: before anything is drawn, the board's own card marked Artifact, then the tile with its latest version, in Needs you while its chat asks and in Running while it works on the answer. The other prints and cards stay a key away (`?z=`, `?card=`) to compare.
 
 ```bash
 cd apps/desktop && ../../node_modules/.bin/vp dev --config lab/artifact-in-chat/vite.config.ts

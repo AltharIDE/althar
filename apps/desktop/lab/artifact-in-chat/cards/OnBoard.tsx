@@ -115,9 +115,8 @@ function Working({ st }: { st: LabState }) {
     <>
       {now.you !== null && <p className={s.answered}>You answered {now.you}</p>}
       {now.now !== null && (
-        <p className={s.doing} data-moving={moving(st) || undefined}>
-          {now.now}
-        </p>
+        // Still on the board: nothing there moves for an artifact.
+        <p className={s.doing}>{now.now}</p>
       )}
     </>
   )
@@ -201,10 +200,25 @@ function TileCard({ props, st }: { props: KitProps; st: LabState }) {
   const now = nowOf(st)
   const { word, live } = standing(st)
   const asking = now.asks !== null
+  // Nothing drawn yet: the board's own card, said to be an artifact, still; nothing moves on the board for it.
+  if (now.version === 0)
+    return (
+      <KitBoardCard
+        {...props}
+        status={TaskStatus.Running}
+        word={word}
+        kind={TaskKind.Change}
+        text={{ kind: { ...boardCardText.kind, [TaskKind.Change]: 'Artifact' } }}
+        at={now.when}
+        title={TITLE}
+        onOpen={open}
+      />
+    )
   return (
     <article className={s.tile} data-asks={asking || undefined} data-move={moveOf(props)}>
       <button type="button" className={s.tileArt} aria-label={`Open ${TITLE}`} onClick={open}>
-        <Art st={st} boards={40} />
+        {/* Its latest version, still, while its chat works on the next too: no print on the board. */}
+        <Boards width={40} st={st} />
         <span className={s.tileChip} data-asks={asking || undefined} data-live={live || undefined}>
           {live ? <LiveDot /> : <Icon name="boards" size={11} />}
           {word}

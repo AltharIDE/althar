@@ -68,7 +68,7 @@ lab.subscribe(() => {
 })
 
 function Bar() {
-  const { m, where, print, size, dark, still, flow, card } = useLab()
+  const { m, where, size, dark, still, flow } = useLab()
   const moments = flow === 'board' ? BOARD_MOMENTS : MOMENTS
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -111,20 +111,6 @@ function Bar() {
   }, [])
   return (
     <div className={s.bar} role="toolbar" aria-label="The lab’s choices">
-      <span className={s.group} title="How its first minutes print, in the room and small in the thread">
-        <span className={s.label}>Print</span>
-        {PRINTS.map((one) => (
-          <button
-            key={one.key}
-            type="button"
-            aria-pressed={print === one.key}
-            title={one.story}
-            onClick={() => lab.set({ print: one.key })}
-          >
-            <kbd>{one.kbd}</kbd> {one.label}
-          </button>
-        ))}
-      </span>
       <span className={s.group}>
         {moments.map((one, i) => (
           <button key={one.kbd} type="button" aria-pressed={m === i} onClick={() => lab.set({ m: i })}>
@@ -139,22 +125,6 @@ function Bar() {
           </button>
         ))}
       </span>
-      {where === 'board' && (
-        <span className={s.group} title="How the artifact’s card shows on the board">
-          <span className={s.label}>Card</span>
-          {CARDS.map((one) => (
-            <button
-              key={one.key}
-              type="button"
-              aria-pressed={card === one.key}
-              title={one.story}
-              onClick={() => lab.set({ card: one.key })}
-            >
-              <kbd>{one.kbd}</kbd> {one.label}
-            </button>
-          ))}
-        </span>
-      )}
       <span className={s.group} title="The window’s width: Fit follows the browser">
         <span className={s.label}>
           <kbd>N</kbd>
