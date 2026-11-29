@@ -104,7 +104,11 @@ describe('the private worker ledger', () => {
     }
     const reopened = await openWorkerStore(profile, homeId)
     try {
-      expect(reopened.agents.outstanding(worker)).toEqual(run)
+      expect(reopened.agents.outstanding(worker)).toEqual([run])
+      // What the home keeps of the run's folder, to take it up after a restart: kept while it is outstanding.
+      expect(reopened.folders.keep(run.runId, '{"entries":[]}')).toBe(true)
+      expect(reopened.folders.of(worker, run.runId)).toBe('{"entries":[]}')
+      expect(reopened.folders.of(other, run.runId)).toBeUndefined()
       expect(reopened.agents.permits(worker, run.projectId)).toBe(true)
       expect(reopened.agents.permitsRun(worker, run.runId)).toBe(false)
       expect(reopened.agents.bind(worker, `wjn_${'8'.repeat(32)}`)).toBe(false)
@@ -120,8 +124,13 @@ describe('the private worker ledger', () => {
       }
       expect(reopened.agents.finish(other, stopped)).toBe(false)
       expect(reopened.agents.finish(worker, { ...stopped, outcome: AgentRunOutcome.UNCONFIRMED })).toBe(false)
+      // One its worker stopped keeping is said so past its end, until its task opens again.
+      reopened.folders.lose(run.runId)
       expect(reopened.agents.finish(worker, stopped)).toBe(true)
-      expect(reopened.agents.outstanding(worker)).toBeUndefined()
+      expect(reopened.agents.outstanding(worker)).toEqual([])
+      expect(reopened.folders.lost().map(({ runId, workerId }) => ({ runId, workerId }))).toEqual([{ runId: run.runId, workerId: worker }])
+      reopened.folders.forget(run.runId)
+      expect(reopened.folders.lost()).toEqual([])
       expect(reopened.agents.begin(other, replaced)).toBe(true)
       expect(reopened.agents.permitsRun(other, replaced.runId)).toBe(true)
     } finally {

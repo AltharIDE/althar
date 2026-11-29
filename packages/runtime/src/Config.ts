@@ -164,6 +164,8 @@ export interface RuntimeOptions {
   readonly leftEvery?: Duration.Duration
   /** How full the disk a folder is on is read, in bytes: the system's own figures unless a test says, so none depends on the Mac it runs on. */
   readonly disk?: (path: string) => Effect.Effect<{ readonly total: number; readonly free: number; readonly used: number } | null>
+  /** Which device a path is on, so a clean-up for one disk takes only folders on it: the system's own unless a test says; null where unreadable. */
+  readonly device?: (path: string) => Effect.Effect<number | null>
   /**
    * How long after a change's work comes back its pull request may show no checks before Althar takes it to have none: a
    * host registers its checks a few seconds after a push. A minute unless a test says otherwise (ADR-040).

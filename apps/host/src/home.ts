@@ -95,27 +95,36 @@ export const serveHome = (
       let worker: Effect.Success<ReturnType<typeof listenWorkers>>
       let homeId: string | undefined
       const scope = yield* Effect.scope
+      /**
+       * The runs its workers kept going while it was away go to what takes them up, once each worker port is the home's, with
+       * its ledger: what takes them up reads that ledger as it does.
+       */
+      const keepRuns = () => {
+        if (worker !== undefined && workers.kept !== undefined) worker.agentWorkers.keepRuns(workers.kept)
+      }
+      const workers =
+        dependencies.workers ??
+        workerExecution(
+          () => worker?.agentWorkers,
+          () => worker,
+          // The person adds a worker from a window: the home opens its worker port then, as its own authority.
+          () =>
+            Effect.gen(function* () {
+              if (worker !== undefined) return worker
+              if (homeId === undefined) return yield* Effect.fail('The home isn’t ready yet. Try again in a moment.')
+              const opened = yield* openWorkers(options, homeId).pipe(
+                Scope.provide(scope),
+                Effect.mapError((error) => error.message),
+              )
+              worker = opened
+              keepRuns()
+              return opened
+            }),
+        )
       const context = yield* Layer.build(
         runtime(options, vault.secrets, {
           ...dependencies,
-          workers:
-            dependencies.workers ??
-            workerExecution(
-              () => worker?.agentWorkers,
-              () => worker,
-              // The person adds a worker from a window: the home opens its worker port then, as its own authority.
-              () =>
-                Effect.gen(function* () {
-                  if (worker !== undefined) return worker
-                  if (homeId === undefined) return yield* Effect.fail('The home isn’t ready yet. Try again in a moment.')
-                  const opened = yield* openWorkers(options, homeId).pipe(
-                    Scope.provide(scope),
-                    Effect.mapError((error) => error.message),
-                  )
-                  worker = opened
-                  return opened
-                }),
-            ),
+          workers,
         }),
       )
       const instance = Context.get(context, Instance)
@@ -140,6 +149,7 @@ export const serveHome = (
       // The home's own worker port falls back to a free one where it is taken; an operator's configured listener that
       // can't start stops the home, as it always has, rather than leave it serving without the workers it was set up for.
       worker = yield* listenWorkers(options, instance.homeId)
+      keepRuns()
       const endpoint = yield* listenLocalApi(options.profile, networkFingerprint).pipe(Effect.provideContext(context))
       yield* ready({
         homeId: endpoint.homeId,

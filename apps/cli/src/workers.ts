@@ -9,6 +9,7 @@ import { Effect } from 'effect'
 
 import { attachedClient } from './attachment'
 import { attachmentTarget, requireVerifiedHome } from './attachmentOptions'
+import { type WorktreesDefault, worktreesOf } from './options'
 import { testWorkerCopy } from './workerCopy'
 
 export const WORKER_USAGE = `Usage:
@@ -100,7 +101,7 @@ export const saveFetchedFile = async (
   return JSON.stringify({ path: out, bytes: bytes.length, sha256 })
 }
 
-export const runWorkers = (argv: ReadonlyArray<string>, defaults: { readonly profile: string; readonly worktrees: string }) => {
+export const runWorkers = (argv: ReadonlyArray<string>, defaults: { readonly profile: string; readonly worktrees: WorktreesDefault }) => {
   const [command, ...args] = argv
   if (command === undefined || !Object.hasOwn(flags, command))
     throw new Error('Choose configure, disable, enroll, revoke, fetch-file or test-copy.')
@@ -125,7 +126,7 @@ export const runWorkers = (argv: ReadonlyArray<string>, defaults: { readonly pro
             key: resolve(required(values.key, 'key')),
             ...(values.relay === undefined ? {} : { relay: resolve(values.relay) }),
           }
-    return configureWorkers({ profile, worktrees: resolve(values.worktrees ?? defaults.worktrees) }, config).pipe(
+    return configureWorkers({ profile, worktrees: resolve(values.worktrees ?? worktreesOf(defaults.worktrees, profile)) }, config).pipe(
       Effect.map(({ enabled }) => `Worker listener ${enabled ? 'configured' : 'disabled'}. Restart Desktop to apply it.`),
     )
   }

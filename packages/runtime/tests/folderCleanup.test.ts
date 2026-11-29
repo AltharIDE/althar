@@ -11,6 +11,7 @@ import { SqlClient } from 'effect/sql'
 import { attachmentsIn } from '../src/attachments'
 import { bringBack, folderOf, KEPT } from '../src/bringBack'
 import { FolderCleanup, goneWords, ownedBytes, sizeWords, waitDays } from '../src/FolderCleanup'
+import { RuntimeConfig } from '../src/Config'
 import { Instance } from '../src/Instance'
 import { Launches } from '../src/Launches'
 import { Projects } from '../src/Projects'
@@ -281,6 +282,54 @@ describe('finished tasks’ folders', () => {
       assert.isTrue(existsSync(newer.worktree))
       assert.match((yield* folderLines(older.threadId))[0]?.title ?? '', /^Folder removed when this computer ran low on space/)
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { disk })))))
+  })
+
+  describe('on the disk that runs low alone (DEV-145)', () => {
+    /** Another disk, where the person chose to put new tasks' folders: device 2, with plenty of room; the first is device 1. */
+    const other = mkdtempSync(join(tmpdir(), 'althar-other-disk-'))
+    const device = (path: string) => Effect.succeed(path.startsWith(other) ? 2 : 1)
+
+    it.live('takes nothing from another disk, as a folder made before the person chose a place on this one', () => {
+      // The new place's disk is low; the folder is on the first disk, where removing it frees nothing here.
+      const disk = (path: string) =>
+        Effect.succeed(path.startsWith(other) ? { total: 1000, free: 50, used: 950 } : { total: 1000, free: 900, used: 100 })
+      return Effect.gen(function* () {
+        const before = yield* finished('done', 2, 'Made before the move')
+        const config = (yield* RuntimeConfig) as { worktreeRoot: string }
+        config.worktreeRoot = other
+        yield* (yield* FolderCleanup).sweep
+        assert.isTrue(existsSync(before.worktree))
+      }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { disk, device })))))
+    })
+
+    it.live('keeps to the disk it began on, measured and stopped there, when the place changes during it', () => {
+      let watched: string | null = null
+      let config: { worktreeRoot: string } | null = null
+      // The first disk is low until the folder goes; the other is roomy.
+      const disk = (path: string) =>
+        Effect.sync(() => {
+          if (path.startsWith(other)) return { total: 1000, free: 900, used: 100 }
+          const gone = watched !== null && !existsSync(watched)
+          return { total: 1000, free: gone ? 500 : 50, used: gone ? 500 : 950 }
+        })
+      // The person chooses the roomy other disk once the pass has begun, as it looks at which disk it is on.
+      const changing = (path: string) =>
+        Effect.sync(() => {
+          if (config !== null) config.worktreeRoot = other
+          return path.startsWith(other) ? 2 : 1
+        })
+      return Effect.gen(function* () {
+        const older = yield* finished('done', 2, 'Older')
+        const newer = yield* finished('done', 1, 'Newer')
+        watched = older.worktree
+        config = (yield* RuntimeConfig) as { worktreeRoot: string }
+        yield* (yield* FolderCleanup).sweep
+        assert.strictEqual(config.worktreeRoot, other)
+        // On the disk it began on: the oldest went there, and it stopped once there was room there.
+        assert.isFalse(existsSync(older.worktree))
+        assert.isTrue(existsSync(newer.worktree))
+      }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { disk, device: changing })))))
+    })
   })
 
   it.live('keeps the person’s choice of wait, and with Only when I clean up removes nothing by itself', () =>

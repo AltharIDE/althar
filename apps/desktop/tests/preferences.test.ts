@@ -35,8 +35,19 @@ describe('the app’s preferences kept in the profile', () => {
       keepWorkingOnClose: false,
       browserLinks: 'local',
       browserCookies: 'task',
+      taskFolders: null,
+      taskFoldersEarlier: [],
       homesExperimentalSaid: false,
     })
+  })
+
+  it('hold where task folders go by a full path on any platform, and earlier places, at most five', () => {
+    for (const folder of [null, '/Volumes/Studio SSD/Althar', 'D:\\Althar', 'C:/Users/sam/Althar', '\\\\nas\\share\\Althar'])
+      expect(holds('taskFolders', folder)).toBe(true)
+    for (const folder of ['Althar', '~/Althar', '', 3]) expect(holds('taskFolders', folder)).toBe(false)
+    expect(holds('taskFoldersEarlier', ['/a', 'D:\\b'])).toBe(true)
+    expect(holds('taskFoldersEarlier', ['/a', 'b'])).toBe(false)
+    expect(holds('taskFoldersEarlier', ['/1', '/2', '/3', '/4', '/5', '/6'])).toBe(false)
   })
 
   it('hold the accent’s two sources, and nothing else', () => {

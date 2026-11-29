@@ -1,6 +1,6 @@
 import { Data, Duration } from 'effect'
 
-import type { WorkerExecutionPlatform } from './workerExecution'
+import type { WorkerExecutionPlatform, WorkerHeld } from './workerExecution'
 
 /**
  * What keeps a worker from taking a lead's run now, where something does. A worker runs one agent at a time: another
@@ -19,6 +19,9 @@ export const holdOn = (platform: WorkerExecutionPlatform, projectId: string, wor
   if (enrolled !== undefined) {
     const holding = enrolled.workspaceId === undefined ? {} : { workspaceId: enrolled.workspaceId }
     if (!enrolled.connected) return { kind: 'away', ...holding, ...(enrolled.seen === null ? { never: true } : {}) }
+    // At work on other tasks, one that runs them side by side takes this one too; it holds a start only while it updates.
+    if (enrolled.sideBySide === true)
+      return platform.list(projectId).find((one) => one.workerId === workerId)?.busy === true ? { kind: 'busy' } : undefined
     return enrolled.busy ? { kind: 'busy', ...holding } : undefined
   }
   const listed = platform.list(projectId).find((one) => one.workerId === workerId)
@@ -47,6 +50,8 @@ export const holdWords = (
   worker: string,
   hold: WorkerHold,
   holder: WorkerHolder | undefined,
+  /** What of the task holding it runs there now, where the home has its folder open. */
+  uses?: WorkerHeld,
 ): { readonly title: string; readonly description: string | null } => {
   if (hold.kind === 'away' && hold.never === true)
     return {
@@ -55,9 +60,20 @@ export const holdWords = (
     }
   if (hold.kind === 'away') return { title: `Waiting for ${worker} to connect again.`, description: null }
   if (holder?.own === true) return { title: `Waiting for ${worker} to stop this task’s last run there.`, description: null }
+  // Held only by what the person ran there, it holds it until they stop that: no lead's turn ends it.
+  if (uses !== undefined && uses.agents === 0 && uses.commands > 0)
+    return {
+      title:
+        holder === undefined
+          ? `Waiting for ${worker}: a run of another task holds it.`
+          : `Waiting for ${worker}: a run of “${holder.title}” holds it.`,
+      description:
+        'The lead starts there once that run is stopped: its release works on one task at a time. Update it to run tasks side by side.',
+    }
   return {
     title: holder === undefined ? `Waiting for ${worker}: another run holds it.` : `Waiting for ${worker}: “${holder.title}” runs there.`,
-    description: 'The lead starts there once that one is done. A worker runs one agent at a time.',
+    description:
+      'The lead starts there once that one is done: its release works on one task at a time. Update it to run tasks side by side.',
   }
 }
 
