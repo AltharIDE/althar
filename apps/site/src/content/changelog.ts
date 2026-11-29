@@ -36,16 +36,16 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 const WRITTEN: readonly Release[] = [
   {
     version: '0.11.0',
-    date: '2026-12-01',
+    date: '2026-11-29',
     title: 'Introducing Althar Design',
     changes: [
       {
         kind: 'new',
-        text: 'Designs in the chat: one your coordinator or a lead starts shows as a picture in its thread, while it’s drawn and at each new version, to open beside the conversation or in its room.',
+        text: 'Designs in the chat: a design your coordinator or a lead starts shows as a picture in its thread, while it’s drawn and at each new version, to open beside the conversation or in its room.',
       },
       {
         kind: 'new',
-        text: 'Designs on the board: one being drawn is in Running, and one with a question is in Needs you, where you pick your answer on the card.',
+        text: 'Designs on the board: a design being worked on is in Running, and one that asks you something is in Needs you, where you can pick your answer on the card.',
       },
       {
         kind: 'new',
@@ -61,6 +61,10 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
+        text: 'Delete an artifact: from its card’s menu, after a warning.',
+      },
+      {
+        kind: 'new',
         text: 'Merge when checks pass: press it on a task’s card, and Althar merges it once they’re green, through your code host’s merge queue where it has one.',
       },
       {
@@ -69,11 +73,11 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'Ask for a worker: have the coordinator or a lead put a task on a particular one, before it starts or while it’s under way.',
+        text: 'Tasks side by side on a worker: an updated worker runs several at once, opens terminals, and keeps their folders if the connection drops.',
       },
       {
         kind: 'new',
-        text: 'Task folders where you want them: choose where they go, in Settings.',
+        text: 'Ask for a worker: have the coordinator or a lead put a task on a particular one, before it starts or while it’s under way.',
       },
       {
         kind: 'new',
@@ -85,11 +89,11 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'new',
-        text: 'A home’s window has the status line, to run its projects and open terminals there.',
+        text: 'Task folders where you want them: choose where they go, in Settings.',
       },
       {
-        kind: 'improved',
-        text: 'Drag with the middle button, or while holding Space, to move around a canvas of boards from anywhere on it.',
+        kind: 'new',
+        text: 'A home’s window has the status line, to run its projects and open terminals there.',
       },
       {
         kind: 'improved',
@@ -109,7 +113,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'improved',
-        text: 'A task for a busy worker waits for it in Up next, and your computer’s memory no longer holds it back.',
+        text: 'Work on a worker is no longer held back by your computer’s memory or load.',
       },
       {
         kind: 'improved',
@@ -118,6 +122,10 @@ const WRITTEN: readonly Release[] = [
       {
         kind: 'improved',
         text: 'A board card names its task’s worker as you hover it.',
+      },
+      {
+        kind: 'improved',
+        text: 'Drag with the middle button, or while holding Space, to move around a canvas of boards from anywhere on it.',
       },
       {
         kind: 'improved',
@@ -157,7 +165,7 @@ const WRITTEN: readonly Release[] = [
       },
       {
         kind: 'fixed',
-        text: 'Agents busy counts only agents at work, not what an idle chat left running.',
+        text: 'A task with an agent at work no longer says it’s waiting, and cards and the load meter count the same agents.',
       },
       {
         kind: 'fixed',
