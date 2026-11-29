@@ -1915,7 +1915,9 @@ export class Runs extends Context.Service<
           // Reminded already, it ended again without its report: the step goes to another model, or needs the person.
           if (output.reminded === true) {
             // What it last did, said on the card and in the task's thread: its own thread, a review's, is out of sight (DEV-311).
-            const did = yield* lastDone(event.threadId, event).pipe(Effect.orElseSucceed(() => null))
+            const did = yield* lastDone(event.threadId, { attemptId: on.attemptId, turnId: event.turnId }, event).pipe(
+              Effect.orElseSucceed(() => null),
+            )
             return yield* noReport(on, event.turnId, output, info, did ?? event.failure ?? null)
           }
           yield* change('node_attempts', on.attemptId, { output: JSON.stringify({ ...output, reminded: true }) })

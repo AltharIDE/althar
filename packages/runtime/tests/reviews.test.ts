@@ -1324,7 +1324,9 @@ describe('reviewing someone else’s pull request', () => {
       )
       const ready = Effect.map(Effect.orDie(queries.projects), (list) => list.projects.find((one) => one.id === projectId)?.yours)
       const onBoard = Effect.map(Effect.orDie(queries.board(projectId)), (board) => board.tasks.find((one) => one.taskId === taskId))
-      yield* until(ready, (n) => n === 0)
+      // Its lead finished with nothing drafted to post: the person's already, to settle with Done or tell it more (DEV-315).
+      yield* until(onBoard, (card) => card?.phase === 'ready')
+      yield* until(ready, (n) => n === 1)
 
       yield* callTool(lead(projectId, threadId, taskId), 'draft_review', {
         verdict: 'changes',

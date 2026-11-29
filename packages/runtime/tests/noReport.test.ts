@@ -5,6 +5,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Automations } from '../src/Automations'
 import { Instance } from '../src/Instance'
+import { lastDone } from '../src/lastDone'
 import { missedReports, NO_REPORT } from '../src/missedReports'
 import { Plans } from '../src/Plans'
 import { Projects } from '../src/Projects'
@@ -187,6 +188,84 @@ describe('a step that ends without its report', () => {
       assert.isNotNull(notes[0]?.handedTo)
       assert.strictEqual(notes[1]?.agentId, notes[0]?.handedTo)
       assert.isNull(notes[1]?.handedTo)
+    }).pipe(
+      Effect.provide(
+        withQueries(
+          ':memory:',
+          {},
+          { each: { 'claude-code': { noReport: true }, codex: { noReport: true }, opencode: { noReport: true } } },
+        ),
+      ),
+    ),
+  )
+
+  it.live('says only what the agent it was handed to last did, not the refusal of the one before it', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const instance = yield* Instance
+      const { task } = yield* planned('Fix the heading. [lead:finish]', [{ key: 'implement', agentId: 'claude-code' }])
+      yield* stuckCall(task.taskId)
+      const [first, second] = yield* sql<{ id: string }>`
+        SELECT id FROM provider_sessions WHERE thread_id = ${task.threadId} ORDER BY started_at, rowid`
+      const [turn] = yield* sql<{ id: string; projectId: string }>`
+        SELECT id, project_id FROM turn_deliveries WHERE provider_session_id = ${second?.id ?? ''} ORDER BY requested_at DESC LIMIT 1`
+      const [attempt] = yield* sql<{ id: string }>`
+        SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+        JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${task.taskId} ORDER BY a.attempt_number DESC, a.rowid DESC LIMIT 1`
+      const projectId = turn?.projectId ?? ''
+      const hex = (n: number) => n.toString(16).padStart(32, '0')
+      let made = 0
+      /** A call in a session's part of the thread, now; refused for `reason`, where it was. */
+      const call = (sessionId: string, callId: string, title: string, status: string, reason?: string) =>
+        Effect.gen(function* () {
+          const at = new Date().toISOString()
+          made += 1
+          const [next] = yield* sql<{
+            n: number
+          }>`SELECT coalesce(max(sequence), 0) + 1 AS n FROM thread_items WHERE thread_id = ${task.threadId}`
+          yield* sql`INSERT INTO thread_items ${sql.insert({
+            id: `item_${hex(made)}`,
+            projectId,
+            threadId: task.threadId,
+            sequence: next?.n ?? 1,
+            kind: 'tool_call',
+            providerSessionId: sessionId,
+            toolCallId: callId,
+            content: JSON.stringify({ title, kind: 'other', status }),
+            createdAt: at,
+          })}`
+          if (reason === undefined) return
+          yield* sql`INSERT INTO permission_requests ${sql.insert({
+            id: `perm_${hex(made)}`,
+            projectId,
+            providerSessionId: sessionId,
+            toolCallId: callId,
+            toolKind: 'other',
+            title,
+            actionDigest: `digest-${made}`,
+            state: 'decided',
+            receivedAt: at,
+          })}`
+          yield* sql`INSERT INTO decisions ${sql.insert({
+            id: `dec_${hex(made)}`,
+            projectId,
+            permissionRequestId: `perm_${hex(made)}`,
+            outcome: 'reject',
+            scope: 'once',
+            reason,
+            decidedByActorId: instance.systemId,
+            decidedAt: at,
+          })}`
+        })
+      // The first agent's report was refused; the one it was handed to said nothing, and its own call, by the same id, failed.
+      yield* call(first?.id ?? '', 'c1', 'althar: finish_step', 'failed', "Althar can't tell what this does, and this role only reads.")
+      yield* call(second?.id ?? '', 'c1', 'npm test', 'failed')
+      yield* sql`UPDATE thread_items SET undone_at = created_at WHERE provider_session_id = ${second?.id ?? ''} AND kind = 'agent_message'`
+      const failed = { attemptId: attempt?.id ?? '', turnId: turn?.id ?? '' }
+      assert.strictEqual(yield* lastDone(task.threadId, failed), 'Its last call, npm test, failed.')
+      // Its own refusal, of its own call, is said.
+      yield* call(second?.id ?? '', 'c2', 'althar: finish_step', 'failed', 'Refused for this test.')
+      assert.strictEqual(yield* lastDone(task.threadId, failed), 'Althar refused its call althar: finish_step: Refused for this test.')
     }).pipe(
       Effect.provide(
         withQueries(

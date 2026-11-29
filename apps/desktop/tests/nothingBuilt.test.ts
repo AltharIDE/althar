@@ -38,13 +38,14 @@ describe('a change its lead built nothing for', () => {
 })
 
 describe('a review of a pull request whose lead finished with nothing drafted to post', () => {
-  const none = { posted: null, waiting: false, verdict: null } as const
+  const none = { posted: null, waiting: false, drafted: false } as const
 
   it('settles as Done, as where its draft couldn’t be saved, and one with a draft waits for it to be posted', () => {
     expect(isFinished({ kind: 'review', phase: 'ready', reviewing: none })).toBe(true)
     expect(takesDone({ kind: 'review', reviewing: none })).toBe(true)
-    expect(takesDone({ kind: 'review', reviewing: { ...none, verdict: 'changes' } })).toBe(false)
-    expect(takesDone({ kind: 'review', reviewing: { ...none, verdict: 'changes', waiting: true } })).toBe(false)
+    // One whose draft the person discarded, or one whose draft waits.
+    expect(takesDone({ kind: 'review', reviewing: { ...none, drafted: true } })).toBe(false)
+    expect(takesDone({ kind: 'review', reviewing: { ...none, drafted: true, waiting: true } })).toBe(false)
     expect(isFinished({ kind: 'review', phase: 'working', reviewing: none })).toBe(false)
   })
 })

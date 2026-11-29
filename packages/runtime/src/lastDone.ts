@@ -16,9 +16,6 @@ export interface Ended {
   readonly stopReason?: string | undefined
 }
 
-/** How many of its latest calls are looked through for one Althar refused. */
-const CALLS_READ = 20
-
 /** How much of its last words is said: about two lines of the card. */
 const SAID_AT_MOST = 240
 
@@ -57,34 +54,51 @@ const textOf = (content: string, key: string): string | undefined => {
 /** A sentence's end, where it has none. */
 const ended = (words: string) => (/[.!?…”]$/.test(words) ? words : `${words}.`)
 
-/** What the agent of `threadId` last did, in a sentence or three; null where its thread holds nothing to say. */
-export const lastDone = (threadId: string, turn: Ended = {}) =>
+/** Which work it is about: the step's attempt that failed, and the turn that just ended in it. */
+export interface Failed {
+  readonly attemptId: string
+  readonly turnId: string
+}
+
+/**
+ * What the step's agent last did in the attempt that failed, in a sentence or three; null where it did nothing to say. Only
+ * what the session of the turn that ended did since the attempt began, its reminder's turn included: a step's thread spans
+ * the agents it was handed to and the rounds before, whose calls and words aren't this one's.
+ */
+export const lastDone = (threadId: string, failed: Failed, turn: Ended = {}) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const calls = yield* sql<{ content: string; sessionId: string | null; toolCallId: string | null }>`
-      SELECT content, provider_session_id AS session_id, tool_call_id FROM thread_items
-      WHERE thread_id = ${threadId} AND kind = 'tool_call' AND undone_at IS NULL ORDER BY sequence DESC LIMIT ${CALLS_READ}`
-    const sessions = [...new Set(calls.flatMap((call) => (call.sessionId === null ? [] : [call.sessionId])))]
-    const ids = calls.flatMap((call) => (call.toolCallId === null ? [] : [call.toolCallId]))
-    const [refused] =
-      sessions.length === 0 || ids.length === 0
-        ? []
-        : yield* sql<{ toolCallId: string; reason: string | null }>`
-            SELECT r.tool_call_id, d.reason FROM permission_requests r JOIN decisions d ON d.permission_request_id = r.id
-            WHERE r.provider_session_id IN ${sql.in(sessions)} AND r.tool_call_id IN ${sql.in(ids)} AND d.outcome = 'reject'
-            ORDER BY d.decided_at DESC, d.id DESC LIMIT 1`
+    const [scope] = yield* sql<{ sessionId: string; since: string | null }>`
+      SELECT d.provider_session_id AS session_id,
+        (SELECT coalesce(a.started_at, a.admitted_at) FROM node_attempts a WHERE a.id = ${failed.attemptId}) AS since
+      FROM turn_deliveries d WHERE d.id = ${failed.turnId}`
+    if (scope === undefined) return null
+    const since = scope.since ?? ''
+    const [last] = yield* sql<{ content: string }>`
+      SELECT content FROM thread_items
+      WHERE thread_id = ${threadId} AND kind = 'tool_call' AND provider_session_id = ${scope.sessionId} AND created_at >= ${since}
+        AND undone_at IS NULL
+      ORDER BY sequence DESC LIMIT 1`
+    // Each refusal matched to its own call: the same session, and that call in it.
+    const [refused] = yield* sql<{ content: string; reason: string | null }>`
+      SELECT i.content, d.reason FROM thread_items i
+      JOIN permission_requests r ON r.provider_session_id = i.provider_session_id AND r.tool_call_id = i.tool_call_id
+      JOIN decisions d ON d.permission_request_id = r.id AND d.outcome = 'reject'
+      WHERE i.thread_id = ${threadId} AND i.kind = 'tool_call' AND i.provider_session_id = ${scope.sessionId}
+        AND i.created_at >= ${since} AND i.undone_at IS NULL
+      ORDER BY i.sequence DESC, d.decided_at DESC, d.id DESC LIMIT 1`
     const [said] = yield* sql<{ content: string }>`
-      SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'agent_message' AND undone_at IS NULL
+      SELECT content FROM thread_items
+      WHERE thread_id = ${threadId} AND kind = 'agent_message' AND provider_session_id = ${scope.sessionId} AND created_at >= ${since}
+        AND undone_at IS NULL
       ORDER BY sequence DESC LIMIT 1`
     const words: Array<string> = []
-    const refusedCall = refused === undefined ? undefined : calls.find((call) => call.toolCallId === refused.toolCallId)
     if (refused !== undefined) {
-      const title = refusedCall === undefined ? undefined : textOf(refusedCall.content, 'title')
+      const title = textOf(refused.content, 'title')
       const call = title === undefined ? 'a call of its' : `its call ${clipped(title, 80)}`
       const reason = refused.reason === null || refused.reason.trim() === '' ? undefined : clipped(refused.reason, SAID_AT_MOST)
       words.push(reason === undefined ? `Althar refused ${call}.` : `Althar refused ${call}: ${ended(reason)}`)
     } else {
-      const [last] = calls
       const title = last === undefined ? undefined : textOf(last.content, 'title')
       if (last !== undefined && title !== undefined)
         words.push(

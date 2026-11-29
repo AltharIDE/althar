@@ -2838,6 +2838,9 @@ export class Queries extends Context.Service<
             // A review has no run: drafted, it is the person's to post, as a change is to accept. Posted, and written to again, it
             // is open once more: its lead answered, it is finished as a quick task is, the person's to settle (ADR-051).
             if (task.state === 'open' && (draftWaits !== undefined || reviewing?.posted != null)) return 'ready'
+            // Its lead finished with nothing drafted to post, as where its draft couldn't be saved (DEV-315): nothing will post, so it
+            // is the person's, to settle with Done or to tell its lead more, not stopped.
+            if (task.state === 'open' && reviewing !== null && reviewing.drafted === false && task.turns > 0) return 'ready'
             // A review after one of its merges found something: the person's, Fix it or Leave it, whatever else of it stands.
             if (afterMerge?.state === 'found') return 'ready'
             // Held for Ship, it waits on the person's word, whatever its pushed head's checks say: Ship replaces that head. Not while

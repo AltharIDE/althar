@@ -133,6 +133,41 @@ export const baseOf = (worktree: string, baseRef: string | null, started: string
       )
 
 /**
+ * Where the change a reviewer reads starts in a copy of the task's worktree (DEV-311): where its head meets the branch the
+ * work goes into now (`target`), as the pull request's own diff starts, so upstream work the lead merged in isn't the task's,
+ * a base a rewritten history pruned is met again, and a stacked change retargeted after the one below it squash-merged still
+ * shows what that one brought, as its pull request does. Where it started after they meet, only where the target as known
+ * here is behind that start on the same line, as a branch for a task's next pull request starts from the target as its host
+ * has it, newer than here (ADR-034). Where it started, with no target, or where they never meet; null with neither.
+ */
+export const reviewBaseOf = (worktree: string, target: string | null, started: string | null): Effect.Effect<string | null> =>
+  target === null
+    ? Effect.succeed(started)
+    : git(worktree, 'merge-base', target, 'HEAD').pipe(
+        Effect.flatMap((met) =>
+          started === null || started === '' || met === started
+            ? Effect.succeed(met)
+            : Effect.all([
+                git(worktree, 'merge-base', '--is-ancestor', target, started),
+                git(worktree, 'merge-base', '--is-ancestor', started, 'HEAD'),
+              ]).pipe(
+                Effect.as(started),
+                Effect.orElseSucceed(() => met),
+              ),
+        ),
+        Effect.orElseSucceed(() => started),
+      )
+
+/** The ref of the branch a worktree's work goes into now: where it goes toward one, its remote's copy where there is one. */
+export const targetRefOf = (worktree: string, repository: { readonly toward: string | null; readonly baseRef: string }) =>
+  repository.toward === null
+    ? Effect.succeed(repository.baseRef)
+    : git(worktree, 'rev-parse', '--verify', '--quiet', `refs/remotes/origin/${repository.toward}`).pipe(
+        Effect.as(`origin/${repository.toward}`),
+        Effect.orElseSucceed(() => repository.toward as string),
+      )
+
+/**
  * The files git tracks that a task changed since `base`, committed or not:
  * without reading any of them. Names and sizes come from one diff. With `head`, a
  * commit, what changed between the two in a repository rather than a

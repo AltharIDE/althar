@@ -321,7 +321,7 @@ export class TaskActions extends Context.Service<
             pullOpen: number
             reviews: number
             answered: number
-            /** A review draft it keeps, posted or waiting: one with none has nothing ever to post. */
+            /** A review draft it had, whatever became of it: one that never had one has nothing ever to post. */
             drafted: number
           }>`
             SELECT k.id, k.slug, k.title, k.project_id, t.id AS thread_id,
@@ -330,7 +330,7 @@ export class TaskActions extends Context.Service<
               ${sql.unsafe(keepWaitsIn('k'))} AS pull_open,
               EXISTS (SELECT 1 FROM external_links l WHERE l.task_id = k.id AND l.kind = 'review') AS reviews,
               ${sql.unsafe(answeredIn('k'))} AS answered,
-              EXISTS (SELECT 1 FROM review_drafts r WHERE r.task_id = k.id AND r.state <> 'discarded') AS drafted
+              EXISTS (SELECT 1 FROM review_drafts r WHERE r.task_id = k.id) AS drafted
             FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
             WHERE k.project_id = ${projectId} AND (k.id = ${reference} OR k.slug = ${reference})`
           return task === undefined
