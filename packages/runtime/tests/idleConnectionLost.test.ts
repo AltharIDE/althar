@@ -4,6 +4,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { lostLeadKey } from '../src/lostLead'
 import { Queries } from '../src/Queries'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
@@ -142,6 +143,7 @@ describe('a connection lost after a clean turn', () => {
     }).pipe(Effect.provide(layer))
   })
 
+  // A lead lost mid-turn after its plan is started again by itself, once (lostLead.ts): the person needn't press Try again.
   it.live('a connection lost mid-turn still fails that turn and retries the person’s input in a fresh session', () => {
     const { controls, held, layer } = fixture()
     return Effect.gen(function* () {
@@ -151,12 +153,18 @@ describe('a connection lost after a clean turn', () => {
       controls[0]!.close()
       yield* until(sessionState(one.sessionId), ([row]) => row?.state === 'lost')
       assert.strictEqual((yield* turns(one.threadId))[1]?.state, 'failed')
-      const before = yield* (yield* Queries).thread(one.threadId)
-      assert.isTrue(before.retryable)
       held.open(scenarios.slow)
-      assert.isTrue(yield* (yield* Sessions).tryAgain(one.threadId))
       const retried = yield* until(turns(one.threadId), (all) => all[2]?.state === 'completed')
       assert.include(retried[2]?.prompt ?? '', scenarios.slow)
+      assert.isTrue(
+        (yield* items(one.threadId)).some(
+          (item) => item.kind === 'notice' && item.content.startedAgain === lostLeadKey(one.threadId) && item.content.severity === 'info',
+        ),
+      )
+      const after = yield* (yield* Queries).thread(one.threadId)
+      assert.notStrictEqual(after.session?.id, one.sessionId)
+      assert.deepInclude(after.session, { agentId: 'claude-code', model: 'large', effort: 'high' })
+      assert.isFalse(after.retryable)
     }).pipe(Effect.provide(layer))
   })
 })
