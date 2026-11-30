@@ -13,7 +13,7 @@ import { committerIdentity } from './commitIdentity'
 import { addDetachedWorktree, defaultBranch, git, gitOutcome, gitWith, gitWithInput, remoteHasRefs, signsCommits } from './git'
 import { redactCredentials } from './diagnostics'
 import { gitLine } from './gitSaid'
-import { ToolRefused } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 
 export const refuse = (message: string) => new ToolRefused({ message })
 

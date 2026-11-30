@@ -14,7 +14,7 @@ import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
 import { connection, services } from '../src/Api'
-import { listenDue } from '../src/Changes'
+import { listenDue } from '../src/changeRecords'
 import { Coordinator } from '../src/Coordinator'
 import { makeFollowing } from '../src/Follow'
 import { hasBranch, Projects, towardHere, towardIn } from '../src/Projects'
