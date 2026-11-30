@@ -1,0 +1,23 @@
+/* The lifecycle figure, at the reading column's size: ink on paper, cobalt for the work Althar runs, violet for what waits on a person. */
+
+.wrap { overflow-x: auto; scrollbar-width: thin; }
+.svg { display: block; width: 100%; max-width: 626px; min-width: 540px; height: auto; }
+
+.stage rect { fill: var(--paper); stroke: var(--line-3); stroke-width: 1; }
+.stage text { font: 600 14.5px var(--font); fill: var(--t-1); }
+.live rect { fill: var(--live-dim); stroke: var(--live); }
+.live text { fill: var(--live); }
+.you rect { fill: var(--signal-dim); stroke: var(--signal-line); }
+.you text { fill: var(--signal-ink); }
+
+.arrow { fill: none; stroke: var(--t-3); stroke-width: 1.3; }
+.head { fill: var(--t-3); }
+
+.move circle { fill: var(--n-1); stroke: var(--t-3); stroke-width: 1; }
+.move text { font: 600 11px var(--mono); fill: var(--t-1); }
+
+.label, .label text:not(.move text) { font: 400 14px var(--font); fill: var(--t-2); }
+.small { font: 400 13px var(--font); fill: var(--t-2); }
+.note { font: 400 13px var(--font); fill: var(--t-3); }
+.span path { fill: none; stroke: var(--line-3); stroke-width: 1; }
+.span text { font: 500 10.5px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; fill: var(--t-3); }
