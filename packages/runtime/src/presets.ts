@@ -6,6 +6,7 @@ import { ChangeRefused, NotFound } from './errors'
 import type { ModelPick, PresetModels } from './presetModels'
 import { fact, timestamp } from './records'
 import { touchCard } from './cards'
+import { thisDevice } from './device'
 
 /*
  * Presets (a task is a conversation plus parts): a named set of a task's
@@ -25,10 +26,11 @@ export const PresetParts = Schema.Struct({
   /** When its own work is reviewed: before it ships, after it merges, or not at all. */
   checked: Schema.Literals(['before', 'after', 'none']),
   /**
-   * How it ends: a draft pull request, one ready for review, or its branch alone, only where the person set it. Absent, the
+   * How it ends: a draft pull request, one ready for review, its branch alone, or kept on this Mac with nothing pushed
+   * (`here`), only where the person set it. Absent, the
    * task ends as the project's "How a task ends" says; the built-in Change and Small change leave it so.
    */
-  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none'])),
+  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none', 'here'])),
   shelf: Schema.Literals(['scratch', 'board']),
   /** Its lead and reviewer as `agent/model`, or null where they're picked as for any step: the person's defaults, the coordinator's choice. */
   lead: Schema.NullOr(Schema.String),
@@ -280,7 +282,14 @@ export const partsOfPlan = (
           ? 'after'
           : 'before',
     ...(parameters.endChosen === true
-      ? { end: parameters.end === 'draft' || parameters.end === 'ready' ? parameters.end : ('none' as const) }
+      ? {
+          end:
+            parameters.end === 'draft' || parameters.end === 'ready'
+              ? parameters.end
+              : parameters.end == null && parameters.here === true
+                ? ('here' as const)
+                : ('none' as const),
+        }
       : {}),
     shelf: shelf === 'scratch' ? 'scratch' : 'board',
     lead: named(lead),
@@ -405,7 +414,7 @@ export const plainName = (parts: PresetParts) => {
   const said = [
     parts.workspace === 'local' ? 'Local' : parts.workspace === 'copy' ? 'In a copy' : null,
     parts.checked === 'none' ? 'no review' : parts.checked === 'after' ? 'reviewed after merge' : null,
-    parts.end === 'ready' ? 'ready PR' : parts.end === 'none' ? 'no PR' : null,
+    parts.end === 'ready' ? 'ready PR' : parts.end === 'none' ? 'no PR' : parts.end === 'here' ? 'not pushed' : null,
   ].filter((one) => one !== null)
   const name = said.slice(0, 2).join(', ')
   return name === '' ? 'My change' : name.charAt(0).toUpperCase() + name.slice(1)
@@ -579,9 +588,11 @@ export const describe = (parts: PresetParts, models?: Omit<PresetModels, 'named'
       ? 'ends as the project says'
       : parts.end === 'none'
         ? 'ends here'
-        : parts.end === 'ready'
-          ? 'a pull request ready for review'
-          : 'a draft pull request',
+        : parts.end === 'here'
+          ? `kept on ${thisDevice()}, nothing pushed`
+          : parts.end === 'ready'
+            ? 'a pull request ready for review'
+            : 'a draft pull request',
     parts.lead === null
       ? `the coordinator picks its lead${parts.effort == null ? '' : `, at ${parts.effort} effort`}`
       : `led by ${whoOf(parts.lead, models)}${parts.effort == null ? '' : ` at ${parts.effort} effort`}`,
@@ -648,7 +659,7 @@ export const planFromPreset = <P extends PresetPlan>(
   before: P,
   parts: PresetParts,
   models?: PresetModels,
-  projectEnd?: PresetPlan['end'],
+  projectEnd?: PresetPlan['end'] | 'here',
 ): P => {
   const lead = before.steps.find((step) => step.key === 'implement')
   const review = before.steps.find((step) => step.key === 'review')
@@ -689,14 +700,18 @@ export const planFromPreset = <P extends PresetPlan>(
             skipped: parts.checked === 'after',
           }
   const { reviewAfterMerge: _after, smallChange: _small, here: _here, worksIn: _worksIn, endChosen: _chosen, ...rest } = before
+  const ending = parts.end ?? (projectEnd === undefined ? before.end : projectEnd)
   return {
     ...rest,
     steps: [...(implement === undefined ? [] : [implement]), ...(reviewing === undefined ? [] : [reviewing])],
-    // An ending the preset has is the person's own; without one, the project's, else the plan's as it was.
-    end: parts.end ?? (projectEnd === undefined ? before.end : projectEnd),
+    // An ending the preset has is the person's own; without one, the project's, else the plan's as it was. Kept on this Mac
+    // is `here`, below.
+    end: ending === 'here' ? null : ending,
     // Only a preset's own ending is chosen; one taken from the project follows it again when saved.
     ...(parts.end === undefined ? {} : { endChosen: true }),
     ...(parts.checked === 'after' ? { reviewAfterMerge: true } : {}),
-    ...(parts.workspace === 'copy' ? { here: true } : { worksIn: parts.workspace === 'local' ? 'checkout' : 'worktree' }),
+    ...(parts.workspace === 'copy'
+      ? { here: true }
+      : { ...(ending === 'here' ? { here: true } : {}), worksIn: parts.workspace === 'local' ? 'checkout' : 'worktree' }),
   } as unknown as P
 }

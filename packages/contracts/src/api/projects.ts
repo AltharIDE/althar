@@ -407,7 +407,7 @@ export const ProjectRulesView = Schema.Struct({
   alwaysAllow: Schema.Array(RuleKind),
   commands: Schema.Array(CommandRule),
   /** How a task ends when its plan doesn't say; null: a draft pull request where Althar is connected to the host, else its branch. */
-  end: Schema.NullOr(Schema.Literals(['draft', 'ready', 'none'])),
+  end: Schema.NullOr(Schema.Literals(['draft', 'ready', 'none', 'here'])),
   /** Where new tasks start: a worktree of their own, or Local, in each repository's checkout here (ADR-091). */
   worksIn: WorksIn,
   /** Whether a task's lead resolves a conflict with its default branch on its own, without the person asking it. */
@@ -678,7 +678,7 @@ export const ProjectsApi = RpcGroup.make(
       never: Schema.optional(Schema.Array(RuleKind)),
       alwaysAllow: Schema.optional(Schema.Array(RuleKind)),
       commands: Schema.optional(Schema.Array(CommandRule)),
-      end: Schema.optional(Schema.NullOr(Schema.Literals(['draft', 'ready', 'none']))),
+      end: Schema.optional(Schema.NullOr(Schema.Literals(['draft', 'ready', 'none', 'here']))),
       /** Where new tasks start; tasks under way stay where they are. */
       worksIn: Schema.optional(WorksIn),
       /** Turned on, the project's tasks that already conflict are resolved now, not at their next conflict. */

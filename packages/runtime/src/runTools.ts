@@ -579,7 +579,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         // A task that ends on its host pushes commits only: what isn't committed is the lead's to commit or clear away first.
         const ending = yield* stepsOf(current)
         const end = ending.end ?? (ending.here ? null : yield* changes.endFor(current.projectId, current.taskId))
-        if (end !== null) {
+        if (end !== null && end !== 'here') {
           // In a task of several repositories, each file by the repository it's in. A picture handed as evidence, now or at an
           // earlier step, needn't be committed.
           const pictures = evidenceFiles(evidence)

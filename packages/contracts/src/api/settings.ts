@@ -94,7 +94,7 @@ export const NewProjectDefaults = Schema.Struct({
   rotateAccounts: Schema.Boolean,
   accountStrategy: AccountStrategy,
   /** How a task ends when its plan doesn't say. */
-  end: Schema.Literals(['draft', 'ready', 'none']),
+  end: Schema.Literals(['draft', 'ready', 'none', 'here']),
   /** Whether a lead's commits go up to its pull request on their own. */
   pushCommits: Schema.Boolean,
   /** Whether a task's screenshots are posted to its pull request on their own. */

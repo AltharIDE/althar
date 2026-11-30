@@ -52,6 +52,11 @@ describe('a task that ends in a pull request', () => {
       assert.strictEqual(yield* changes.endFor(onHost.projectId), 'draft')
       yield* policies.set(onHost.projectId, { end: 'none' }, instance.personId)
       assert.strictEqual(yield* changes.endFor(onHost.projectId), 'none')
+      // Kept on this Mac needs no host, Althar's or any.
+      yield* policies.set(onHost.projectId, { end: 'here' }, instance.personId)
+      assert.strictEqual(yield* changes.endFor(onHost.projectId), 'here')
+      yield* policies.set(local.projectId, { end: 'here' }, instance.personId)
+      assert.strictEqual(yield* changes.endFor(local.projectId), 'here')
       // No host Althar knows: a project that wants a pull request still ends on the branch, as it always has.
       yield* policies.set(local.projectId, { end: 'ready' }, instance.personId)
       assert.isNull(yield* changes.endFor(local.projectId))
@@ -89,6 +94,42 @@ describe('a task that ends in a pull request', () => {
       yield* until(cards(project.projectId), (all) => all[0]?.phase === 'ready')
       assert.lengthOf(github.changes, 0)
       assert.include(git(bare, 'ls-tree', '--name-only', created.branch), 'change.txt')
+    }).pipe(Effect.provide(runtimeWith({ github })))
+  })
+
+  it.live('keeps the work on this Mac where the project says so, though the host is connected: nothing is pushed', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projects = yield* Projects
+      const plans = yield* Plans
+      const policies = yield* Policies
+      const instance = yield* Instance
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: working })
+      yield* policies.set(project.projectId, { end: 'here' }, instance.personId)
+      const created = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Keep it',
+        description: '[lead:finish] [lead:edit]',
+        draft: true,
+      })
+      const planId = yield* plans.propose({
+        projectId: project.projectId as ProjectId,
+        taskId: created.taskId,
+        steps: [{ key: 'implement', agentId: 'claude-code', model: null, skipped: false }],
+        reason: null,
+        actorId: instance.personId,
+        end: null,
+      })
+      yield* plans.start(planId, instance.personId)
+      yield* until(cards(project.projectId), (all) => all[0]?.phase === 'ready')
+      assert.lengthOf(github.changes, 0)
+      // Its work is committed on its branch here, and the remote has never heard of it.
+      assert.notInclude(git(bare, 'branch', '--list'), created.branch)
+      assert.include(git(working, 'ls-tree', '--name-only', created.branch), 'change.txt')
     }).pipe(Effect.provide(runtimeWith({ github })))
   })
 

@@ -271,6 +271,8 @@ export enum TaskEnd {
   ReadyPr = 'ready',
   /** Push the branch; no PR. */
   PushOnly = 'none',
+  /** Keep it on this computer: nothing pushed until the person ships it. */
+  KeepHere = 'here',
 }
 
 /** Who answers a step's permission requests in a project. */

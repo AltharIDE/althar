@@ -203,6 +203,8 @@ export const endOf = (end: ProjectRulesView['end']): TaskEnd => {
       return TaskEnd.ReadyPr
     case 'none':
       return TaskEnd.PushOnly
+    case 'here':
+      return TaskEnd.KeepHere
   }
 }
 const endsAs = (end: TaskEnd): NonNullable<ProjectRulesView['end']> => {
@@ -213,6 +215,8 @@ const endsAs = (end: TaskEnd): NonNullable<ProjectRulesView['end']> => {
       return 'ready'
     case TaskEnd.PushOnly:
       return 'none'
+    case TaskEnd.KeepHere:
+      return 'here'
     default:
       return unreachable(end)
   }

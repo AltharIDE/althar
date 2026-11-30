@@ -129,6 +129,8 @@ const statusOf = (end: TaskEnd.DraftPr | TaskEnd.ReadyPr, issues: boolean): Prev
 /** The pull request a finished task opens, as GitHub shows it, following a project's settings; or, pushing the branch only, GitHub's line for it. */
 export function PullRequestPreview({ end, screenshots, issues, seal, sample, text, className }: PullRequestPreviewProps) {
   const t = { ...pullRequestPreviewText, ...text }
+  // Kept on this computer, nothing reaches the host to show.
+  if (end === TaskEnd.KeepHere) return null
   if (end === TaskEnd.PushOnly)
     return (
       <figure className={cx(s.pushed, className)} aria-label={t.branch}>

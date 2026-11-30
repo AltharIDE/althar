@@ -877,13 +877,14 @@ export class Runs extends Context.Service<
           // A quick task whose lead changed nothing in the repository has no branch, and nothing to send anywhere: it is done.
           if (yield* unbranched(run.taskId)) return yield* finish(run, 'succeeded')
           const ending = yield* stepsOf(run)
-          // A Ship ends by sending up what waited, past the hold, as the plan ends, or as the project's, where it says none.
-          if (ending.ships !== undefined)
-            return yield* shipEnding(
-              run,
+          // A Ship ends by sending up what waited, past the hold, as the plan ends, or as the project's, where it says none. Work
+          // kept on this Mac goes up as a draft once the person ships it.
+          if (ending.ships !== undefined) {
+            const shipped =
               ending.end ??
-                (ending.here ? 'draft' : yield* changes.endFor(run.projectId, run.taskId, true).pipe(Effect.orElseSucceed(() => null))),
-            )
+              (ending.here ? 'draft' : yield* changes.endFor(run.projectId, run.taskId, true).pipe(Effect.orElseSucceed(() => null)))
+            return yield* shipEnding(run, shipped === 'here' ? 'draft' : shipped)
+          }
           // A round of work's commits go to the task's open pull request as its lead's turn ends (ADR-072); after its last merged
           // or closed, they open the next by themselves, a draft, as a plan's ending opens the first, where the project's rules
           // would have (ADR-034). But for the round a quick task was made a change in, which ends as the person asked.
@@ -941,9 +942,12 @@ export class Runs extends Context.Service<
           // The plan's ending, else the project's, as when a plan is made: one made while the host wasn't connected opens its pull request if it is by now.
           // A quick task's stays on this Mac, and says nothing of a host.
           // Its repositories' remotes as git has them now: one added since the repository was is where it ends.
-          const end = ending.end ?? (ending.here ? null : yield* changes.endFor(run.projectId, run.taskId, true))
+          const ruled = ending.end ?? (ending.here ? null : yield* changes.endFor(run.projectId, run.taskId, true))
+          // The project keeps its tasks' work on this Mac: nothing goes up, as for a plan that says so itself.
+          const kept = ending.here || ruled === 'here'
+          const end = ruled === 'here' ? null : ruled
           if (end === null) {
-            if (!ending.here) yield* onBranch(run)
+            if (!kept) yield* onBranch(run)
             return yield* finish(run, 'succeeded')
           }
           // Admitted and under way in one transaction, which a stop can't come between: once it is running, publishing has begun.

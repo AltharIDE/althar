@@ -13876,7 +13876,7 @@
           "$ref": "#/$defs/AfterMergeRule"
         },
         "end": {
-          "enum": ["draft", "ready", "none"],
+          "enum": ["draft", "ready", "none", "here"],
           "type": "string"
         },
         "moveIssues": {
@@ -15276,7 +15276,7 @@
         "end": {
           "anyOf": [
             {
-              "enum": ["draft", "ready", "none"],
+              "enum": ["draft", "ready", "none", "here"],
               "type": "string"
             },
             {
@@ -15777,7 +15777,7 @@
         "end": {
           "anyOf": [
             {
-              "enum": ["draft", "ready", "none"],
+              "enum": ["draft", "ready", "none", "here"],
               "type": "string"
             },
             {
@@ -21480,7 +21480,7 @@
       "type": "object"
     },
     "TaskEnd": {
-      "enum": ["draft", "ready", "none"],
+      "enum": ["draft", "ready", "none", "here"],
       "type": "string"
     },
     "TaskFinding": {
@@ -33112,7 +33112,7 @@
           "end": {
             "anyOf": [
               {
-                "enum": ["draft", "ready", "none"],
+                "enum": ["draft", "ready", "none", "here"],
                 "type": "string"
               },
               {
@@ -33459,7 +33459,7 @@
           "end": {
             "anyOf": [
               {
-                "enum": ["draft", "ready", "none"],
+                "enum": ["draft", "ready", "none", "here"],
                 "type": "string"
               },
               {

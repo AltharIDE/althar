@@ -192,13 +192,15 @@ export const taskShipRoute = (changes: Changes['Service'], taskId: string) =>
     const sql = yield* SqlClient.SqlClient
     const plan = Option.getOrUndefined(decodePlanned((yield* shipPlanOf(taskId)) ?? ''))
     const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
-    const end =
+    // Work kept on this Mac, by its plan or the project's, opens a draft once the person ships it.
+    const ruled =
       plan?.end ??
       (plan?.here === true
         ? 'draft'
         : task === undefined
           ? null
           : yield* changes.endFor(task.projectId, taskId).pipe(Effect.orElseSucceed(() => null)))
+    const end = ruled === 'here' ? 'draft' : ruled
     // What merging its open pull requests needs, as their hosts last said.
     const links = yield* sql<{ snapshot: string }>`SELECT snapshot FROM external_links WHERE task_id = ${taskId} AND kind = 'change'`
     const needs = links.flatMap((link) =>

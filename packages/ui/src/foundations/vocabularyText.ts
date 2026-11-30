@@ -6,6 +6,7 @@
  * task the same on every card. English defaults, like every component's
  * `text`; a consumer passes its own.
  */
+import { device } from './device'
 import { BlockerStands, BoardLane, FindingsReach, LimitPolicy, PermissionPolicy, RepositoryRole, TaskEnd, TaskStatus } from './vocabulary'
 
 export interface ChoiceWords {
@@ -49,6 +50,11 @@ export const taskEndText: Record<TaskEnd, ChoiceWords & { short: string }> = {
   [TaskEnd.DraftPr]: { title: 'Open a draft PR', note: 'CI runs on it; you mark it ready', short: 'Draft PR' },
   [TaskEnd.ReadyPr]: { title: 'Open a PR for review', note: 'Requests the usual reviewers', short: 'PR for review' },
   [TaskEnd.PushOnly]: { title: 'Push the branch only', note: 'No PR; you open it when you want one', short: 'Push branch' },
+  [TaskEnd.KeepHere]: {
+    title: `Keep it on ${device.this}`,
+    note: 'Nothing pushed; you push it when you want',
+    short: `On ${device.this}`,
+  },
 }
 
 export const limitPolicyText: Record<LimitPolicy, ChoiceWords> = {

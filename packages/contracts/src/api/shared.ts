@@ -79,7 +79,7 @@ export const PresetParts = Schema.Struct({
   workspace: Schema.Literals(['copy', 'worktree', 'local']),
   checked: Schema.Literals(['before', 'after', 'none']),
   /** How it ends; absent, as the project's "How a task ends" says. */
-  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none'])),
+  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none', 'here'])),
   shelf: Schema.Literals(['scratch', 'board']),
   /** Its lead and reviewer as `agent/model`; null, picked as for any step. A built-in names none. */
   lead: Schema.NullOr(Schema.String),
@@ -561,8 +561,11 @@ export const ChangeSummary = Schema.Struct({
 })
 export type ChangeSummary = typeof ChangeSummary.Type
 
-/** What a task does when its steps are done: open a draft pull request, open one for review, or push its branch only. */
-export const TaskEnd = Schema.Literals(['draft', 'ready', 'none'])
+/**
+ * What a task does when its steps are done: open a draft pull request, open one for review, push its branch only, or keep
+ * it on this Mac with nothing pushed (`here`), which the person can still ship later.
+ */
+export const TaskEnd = Schema.Literals(['draft', 'ready', 'none', 'here'])
 export type TaskEnd = typeof TaskEnd.Type
 
 /** The address as the message has it, which can differ from the one the tracker or host gives (`url`); none on a link unfurled before it was kept. */
