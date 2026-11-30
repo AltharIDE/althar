@@ -1,5 +1,6 @@
 import { createMemoryHistory, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ChangedFile, ThreadSnapshot } from '@althar/contracts'
@@ -7,11 +8,12 @@ import type { ChangedFile, ThreadSnapshot } from '@althar/contracts'
 import { settingsRoute } from '../src/renderer/features/settings/route'
 import { startRoute } from '../src/renderer/features/start/route'
 import { taskRoute } from '../src/renderer/features/task/route'
+import { projectRoute } from '../src/renderer/features/project/route'
 import { keptFrom } from '../src/renderer/features/tabs/tabs'
 import { keys } from '../src/renderer/data/reads'
 import { ServicesProvider } from '../src/renderer/data/services'
 import { rootRoute } from '../src/renderer/root'
-import { fakeClient, project, snapshot } from './fixtures'
+import { automationsSnapshot, card, coordinatorSnapshot, fakeClient, items, project, snapshot } from './fixtures'
 import { servicesFor } from './render'
 
 /*
@@ -104,6 +106,45 @@ describe('a coordinator’s thread', () => {
     )
     expect(await screen.findByText(`project ${project.id} talk`)).toBeTruthy()
     expect(getThread).not.toHaveBeenCalled()
+  })
+})
+
+describe('back from a task', () => {
+  it('opened from a card in the conversation, goes back to the conversation, not to an automation opened before', async () => {
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => taskIn('th1', 'p1', 'Add a retry', 'running')),
+      getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(card({ phase: 'running', plan: null }), 'c0')] })),
+      getAutomations: vi.fn(async () => automationsSnapshot()),
+    })
+    const services = servicesFor(client)
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([taskRoute, projectRoute]),
+      // An automation open in Automations, as its address keeps it.
+      history: createMemoryHistory({ initialEntries: ['/projects/p1?room=automations&automation=auto1'] }),
+      context: { client, cache: services.cache },
+    })
+    render(
+      <ServicesProvider value={services}>
+        <RouterProvider router={router} />
+      </ServicesProvider>,
+    )
+    expect(await screen.findByText('What it does')).toBeTruthy()
+    // To the conversation and the board, and into the task from its card there.
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'View' })).getByRole('radio', { name: 'Tasks' }))
+    const talk = await screen.findByRole('region', { name: 'Conversation' })
+    await userEvent.click(await within(talk).findByRole('button', { name: 'Open task' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/threads/th1'))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Back to p1' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/p1'))
+    // Settled, nothing puts Automations back in its address: it is on the conversation it was opened from.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(router.state.location.search).toEqual({})
+    expect(screen.queryByText('What it does')).toBeNull()
+    expect(await screen.findByRole('region', { name: 'Conversation' })).toBeTruthy()
+    // Automations, when the person goes there, still has the automation they had open.
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'View' })).getByRole('radio', { name: 'Automations' }))
+    expect(await screen.findByText('What it does')).toBeTruthy()
   })
 })
 

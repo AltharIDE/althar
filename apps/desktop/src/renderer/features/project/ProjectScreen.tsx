@@ -1,5 +1,5 @@
 import { useNavigate } from '@tanstack/react-router'
-import { memo, useCallback } from 'react'
+import { memo, useCallback, useRef } from 'react'
 
 import { Room } from '@althar/ui'
 
@@ -34,16 +34,23 @@ export const ProjectScreen = memo(function ProjectScreen({
     [navigate, projectId],
   )
   // The automation open in Automations is the address's, so it is open again after a reload; back on the tab, the view last on says.
+  // Only the person opening or closing one changes it: an address that comes without it (back from a task) asks for no view,
+  // and the automation the screen kept from before mustn't take it back to Automations.
+  const asked = useRef(automation ?? null)
+  asked.current = automation ?? null
+  const opened = useRef(automation ?? null)
   const keepAutomation = useCallback(
     (open: string | null) => {
-      if (open === (automation ?? null)) return
+      if (open === opened.current) return
+      opened.current = open
+      if (open === asked.current) return
       address(({ automation: _automation, room: was, ...rest }) =>
         open === null
           ? { ...rest, ...(was === undefined || was === Room.Automations ? {} : { room: was }) }
           : { ...rest, room: Room.Automations, automation: open },
       )
     },
-    [address, automation],
+    [address],
   )
   // The view it was last on, unless a task's bar, or a way to one of its settings, asked for one.
   const [last, keepView] = useLastRoom(projectId)
