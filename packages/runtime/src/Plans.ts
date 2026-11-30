@@ -17,7 +17,9 @@ import { postCard, touchCard } from './cards'
 import { ChangeRefused, NotFound } from './errors'
 import { backoff, keptGoing } from './Failures'
 import { Accounts } from './Accounts'
+import { Busy } from './Busy'
 import { Agents, RuntimeConfig } from './Config'
+import { withLoads } from './homeWorkers'
 import { Installs } from './Installs'
 import { Limits } from './Limits'
 import { ModelFacts } from './ModelFacts'
@@ -160,7 +162,7 @@ export class Plans extends Context.Service<
     applyPreset(planId: string, preset: string, actorId: ActorId, projectEnd?: TaskEnd | null): Effect.Effect<string, unknown>
   }
 >()('@althar/runtime/Plans') {
-  static readonly layer: Layer.Layer<Plans, never, Store> = Layer.effect(
+  static readonly layer: Layer.Layer<Plans, never, Store | Busy> = Layer.effect(
     Plans,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
@@ -169,6 +171,7 @@ export class Plans extends Context.Service<
       const reviews = yield* Reviews
       // The person's setting (plansAndReviews.ts), read as each plan is proposed; a test's own takes its place.
       const config = yield* RuntimeConfig
+      const busy = yield* Busy
       const testCountdown = config.countdown
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       /** Wakes the countdown when a plan changes. */
@@ -386,7 +389,8 @@ export class Plans extends Context.Service<
             homeOnly: homeOnlyOf(parameters),
             readOnly: parameters.reads === true,
           })
-          const available = config.workers?.list(plan.projectId) ?? []
+          // Judged as Runs on judges them: a side-by-side worker at its number takes no pick of any free worker.
+          const available = withLoads(config.workers?.list(plan.projectId) ?? [], yield* busy.workers.pipe(Effect.orDie))
           const worker =
             workerId === 'auto'
               ? automaticWorker(available, parameters.steps, requirements.repositoryCount)

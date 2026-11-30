@@ -106,7 +106,7 @@ import { localTasksIn } from './local'
 import { PARENT_KEPT, tellOf, toldOf } from './forks'
 import { namedRemotes } from './git'
 import { MachineLoad } from './MachineLoad'
-import { homeWorkers, offlineWorkers } from './homeWorkers'
+import { homeWorkers, offlineWorkers, withLoads } from './homeWorkers'
 import { modelRooms } from './modelRooms'
 import { PlanUsage } from './PlanUsage'
 import { Issues } from './Issues'
@@ -1373,12 +1373,7 @@ export const handlers = apiLayer(
         api(
           Effect.gen(function* () {
             // Each that runs tasks side by side says how busy it is against its own number, and is busy once full.
-            const loads = yield* busy.workers
-            const workers = (config.workers?.list(projectId) ?? []).map((worker) => {
-              const load = loads.get(worker.workerId)
-              if (worker.sideBySide !== true || load === undefined) return worker
-              return { ...worker, busy: worker.busy || load.full, load: { running: load.running.length, atOnce: load.atOnce.count } }
-            })
+            const workers = withLoads(config.workers?.list(projectId) ?? [], yield* busy.workers)
             // Those allowed on it and not connected now, so the window says so rather than leaving them out: never placed on.
             const away = offlineWorkers(config.workers, projectId, workers)
             // What the project's files need that each lacks, for a worker that has checked itself.
@@ -2050,7 +2045,8 @@ export const handlers = apiLayer(
               }
               let repositoryLimit: number | undefined
               if (workerId !== undefined) {
-                const available = config.workers?.list(projectId) ?? []
+                // Judged as Runs on judges them: a side-by-side worker at its number takes no pick of any free worker.
+                const available = withLoads(config.workers?.list(projectId) ?? [], yield* busy.workers.pipe(Effect.orDie))
                 const worker = workerId === 'auto' ? automaticWorker(available, steps) : available.find((one) => one.workerId === workerId)
                 const message = aside
                   ? 'An aside runs on the home.'

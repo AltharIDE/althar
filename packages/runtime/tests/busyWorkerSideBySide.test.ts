@@ -198,6 +198,87 @@ describe('a worker that runs tasks side by side', () => {
     )
   })
 
+  it.effect('places a task left to any free worker on one with room, never on one at its number with more memory free', () => {
+    const roomy = 'wrk_' + 'a'.repeat(32)
+    const full = 'wrk_' + 'b'.repeat(32)
+    const capacityOf = (freeGb: number) =>
+      ({
+        platform: 'linux',
+        architecture: 'x64',
+        cpuCores: 8,
+        freeMemoryMib: freeGb * 1024,
+        freeDiskMib: 50 * 1024,
+        totalMemoryMib: 32 * 1024,
+      }) as const
+    // The full one reports more memory free, which the pick of any free worker would otherwise prefer.
+    const capacity = new Map([
+      [roomy, capacityOf(8)],
+      [full, capacityOf(24)],
+    ])
+    const readiness = {
+      sandbox: { starts: true },
+      tools: [{ name: 'git', version: '2.43.0' }],
+      models: [],
+      agents: [{ providerId: 'codex', starts: true }],
+    } as const
+    const openedOn: Array<string> = []
+    const ids = [roomy, full]
+    const workers: NonNullable<RuntimeOptions['workers']> = {
+      list: () =>
+        ids.map((workerId) => ({
+          workerId,
+          providers: ['codex'],
+          busy: false,
+          sideBySide: true,
+          capacity: capacity.get(workerId)!,
+          readiness,
+        })),
+      enrolled: () =>
+        ids.map((workerId) => ({
+          workerId,
+          connected: true,
+          sideBySide: true,
+          busy: false,
+          capacity: capacity.get(workerId)!,
+          providers: ['codex'],
+          projectIds: [],
+        })),
+      open: (request) =>
+        Effect.gen(function* () {
+          openedOn.push(request.workerId)
+          const path = repository()
+          const transport = yield* fakeWorker(path)
+          return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }
+        }),
+    }
+    return onTestClock(
+      Effect.gen(function* () {
+        const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const projectId = project.projectId as ProjectId
+        const busy = yield* Busy
+        yield* busy.setWorker(full, 1)
+        yield* busy.setWorker(roomy, 1)
+        // One task at work on the full one, picked by name.
+        const there = yield* start(projectId, 'On the full one', full)
+        yield* running(there.taskId)
+        yield* until(busy.workers, (now) => now.get(full)?.full === true)
+        // Left to any free worker, the next goes where there is room, though the full one has more memory free.
+        const next = yield* start(projectId, 'Anywhere free', 'auto')
+        yield* running(next.taskId)
+        assert.deepStrictEqual(openedOn, [full, roomy])
+        yield* until(busy.workers, (now) => now.get(roomy)?.full === true)
+        // With both full, none is free: a pick of any free worker is refused, as Runs on says None free.
+        const exit = yield* Effect.exit(start(projectId, 'None free', 'auto'))
+        assert.isTrue(exit._tag === 'Failure', 'no worker is free for it')
+        assert.deepStrictEqual(openedOn, [full, roomy])
+      }).pipe(
+        Effect.provide(
+          runtime(':memory:', {}, { workers, busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: false } }),
+        ),
+      ),
+    )
+  })
+
   it('works its default out from its own cores and memory, and from what is free where it says no more', () => {
     const at = { platform: 'linux', architecture: 'arm64', cpuCores: 16, freeMemoryMib: 8 * 1024, freeDiskMib: 1 } as const
     // 16 cores and 32 GB: 6 by cores, 9 by memory.

@@ -127,6 +127,19 @@ export const homeWorkers = (
   })
 
 /**
+ * A project's connected workers as placement and Runs on judge them: each that runs tasks side by side says how busy it is
+ * against its own number (Busy's `workers`), and is busy, so a pick of any free worker passes over it, once it is full.
+ * The transport's own list says busy of one only while it updates; one place to read them keeps Runs on, a plan's
+ * acceptance and a draft's launch on one answer.
+ */
+export const withLoads = (workers: ReadonlyArray<ProjectWorker>, loads: ReadonlyMap<string, WorkerLoad>): ReadonlyArray<ProjectWorker> =>
+  workers.map((worker) => {
+    const load = loads.get(worker.workerId)
+    if (worker.sideBySide !== true || load === undefined) return worker
+    return { ...worker, busy: worker.busy || load.full, load: { running: load.running.length, atOnce: load.atOnce.count } }
+  })
+
+/**
  * The workers allowed on a project that aren't connected now, as the project's list gives them beside those that are: each
  * named, marked offline, with no agents, so Runs on lists it as Not connected and nothing is placed on it. Placement reads
  * only the connected (`list`), so these never take a task.
