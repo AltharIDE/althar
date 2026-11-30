@@ -138,6 +138,8 @@ export interface EnrolledWorkerState {
   readonly busy: boolean
   /** It runs tasks side by side: busy with one, it takes another. An older release runs one at a time. */
   readonly sideBySide?: boolean
+  /** Of one that runs tasks side by side, it updates now: it takes no task until that is done. */
+  readonly updating?: boolean
   /** What it reported last, while that is current. */
   readonly capacity?: ProjectWorker['capacity']
   /** The agents it can run, by id, for any project. */

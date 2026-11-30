@@ -2328,7 +2328,8 @@ export class Queries extends Context.Service<
        * What a task with work waiting says it waits for. None while one of its own agents is starting or in a turn: the task is at
        * work, and what else of it waits (a helper, say) goes on beside that. Else the count and holders are every agent at
        * work here, those on workers left out, as the load peek counts them. Held back for now, it says why. Waiting for the
-       * home's worker its plan placed it on, what holds it is that worker's task, by the worker's name.
+       * home's worker its plan placed it on, what holds it is the tasks at work there, against that worker's own number, by
+       * the worker's name.
        */
       const queuedNow = (taskId: string) =>
         Effect.gen(function* () {
@@ -2338,8 +2339,17 @@ export class Queries extends Context.Service<
           const held = (yield* busy.held).get(taskId)
           const worker = (yield* busy.waitsForWorker).get(taskId)
           const holders = now.holders.filter((_, i) => away[i] === worker)
-          if (worker !== undefined)
-            return { ...now, busy: holders.length, atOnce: 1, holders, worker: workerNamed(worker) } satisfies Queued
+          // Waiting for its worker, it waits for as many tasks at work there as the worker's own number.
+          if (worker !== undefined) {
+            const load = (yield* busy.workers).get(worker)
+            return {
+              ...now,
+              busy: load?.running.length ?? new Set(holders.map((holder) => holder.taskId)).size,
+              atOnce: load?.atOnce.count ?? 1,
+              holders,
+              worker: workerNamed(worker),
+            } satisfies Queued
+          }
           return { ...now, busy: holders.length, holders, ...(held === undefined ? {} : { held }) } satisfies Queued
         })
 

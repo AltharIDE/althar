@@ -2647,6 +2647,8 @@ export const WorkerCapacity = Schema.Struct({
   cpuCores: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })),
   freeMemoryMib: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffffffff })),
   freeDiskMib: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffffffff })),
+  /** All the memory its runs may use, free or not: what its default for tasks at once comes from. None from an older worker. */
+  totalMemoryMib: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 0xffffffff }))),
 })
 
 export const WorkerSelection = Schema.Union([Schema.Literal('auto'), Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/u))])

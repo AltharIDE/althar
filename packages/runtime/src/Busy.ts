@@ -17,6 +17,8 @@ import { timestamp } from './records'
 import { Sessions, type WorkerHeld } from './Sessions'
 import { readPressure } from './machine'
 import { PressureAdmission } from './resourcePressure'
+import type { EnrolledWorkerState } from './workerExecution'
+import { ownOf, workerAtOnceKey, workerAtOnceOf, workerDefault } from './workerAtOnce'
 
 /*
  * How many agents are at work at once on this machine, and what waits for a
@@ -83,16 +85,47 @@ import { PressureAdmission } from './resourcePressure'
  * A task whose accepted plan placed it on one of the home's workers runs its
  * lead there, and its lead's helpers with it: they take none of this
  * computer's places, and neither the number nor this computer's memory or CPU
- * holds them back. A worker runs one task at a time (its agent stream holds
- * one run), so that is what limits them instead: a task's lead waits while
- * another task's agent is at work on its worker, or the worker still holds
- * another task's workspace, and says it waits for that worker
- * (`waitsForWorker`); what waits for the same worker goes in Up next's order.
- * Its reviewer runs on the home and takes a place here as any does.
+ * holds them back. The worker's own number does instead (workerAtOnce.ts): a
+ * worker that runs tasks side by side takes as many tasks as its number, counted
+ * by the tasks whose agents are at work there, as this computer's are; a task's
+ * lead waits only while that many other tasks are at work there, or the worker
+ * updates. A folder a task still has open there takes no place, nor does a
+ * finished or stopped task's. A worker of an older release runs one task at a
+ * time (its agent stream holds one run): a lead waits there while another task's
+ * agent is at work on it, or it still holds another task's workspace. Either
+ * way it says it waits for that worker (`waitsForWorker`); what waits for the
+ * same worker goes in Up next's order. What the person did waits only for an
+ * older release's one task, or an update. Its reviewer runs on the home and takes
+ * a place here as any does.
  */
 
 /** The settings key the person's own number is kept under; none is kept for the default. */
 const KEY = 'agents_at_once'
+
+/**
+ * One of the home's workers as the queue reads it: whether it runs tasks side by side, and updates now; of an older
+ * release, the task whose workspace it holds (null where busy with none yet, undefined where it holds none); and what its
+ * number comes from, its own where the person set one, else its default from what it reported.
+ */
+interface WorkerSeat {
+  readonly sideBySide: boolean
+  readonly updating: boolean
+  readonly holds: string | null | undefined
+  readonly capacity: EnrolledWorkerState['capacity']
+  readonly own: number | null
+}
+
+/** How busy one of the home's workers is, by its own number: the tasks at work there, and how many it takes. */
+export interface WorkerLoad {
+  /** The tasks whose agents are at work there now. */
+  readonly running: ReadonlyArray<string>
+  /** Its number: as many as it runs at once, its own or its default, and why. One for an older release, whatever. */
+  readonly atOnce: AtOnce
+  /** It runs tasks side by side: an older release runs one at a time. */
+  readonly sideBySide: boolean
+  /** It takes no more now: as many at work there as its number, or it updates; an older release, one at work or held. */
+  readonly full: boolean
+}
 
 /** How many may be at once, and why. */
 export interface AtOnce {
@@ -276,6 +309,10 @@ export class Busy extends Context.Service<
      * another task now. As the queue was last looked at.
      */
     readonly waitsForWorker: Effect.Effect<ReadonlyMap<string, string>>
+    /** How busy each of the home's workers is, by its id, against its own number: the tasks at work there, and how many it takes. */
+    readonly workers: Effect.Effect<ReadonlyMap<string, WorkerLoad>, SqlError.SqlError>
+    /** Sets a worker's own number, or, null, goes back to its default. It takes effect at once: what waits for it starts if there is room. */
+    setWorker(workerId: string, count: number | null): Effect.Effect<void, SqlError.SqlError>
     /**
      * Starts a task's work that waits for a place now, as the person's own start, which never waits (ADR-037): their Start
      * anyway on a task held back. False, and nothing changes, where nothing of the task waits.
@@ -404,73 +441,114 @@ export class Busy extends Context.Service<
       const here = (at: ReadonlySet<string>, placed: ReadonlyMap<string, string>) =>
         [...at].filter((key) => workerOf(agentOf(key), placed) === undefined).length
       /**
-       * The task each of the home's busy workers runs, by worker, as the worker says: the task whose workspace it holds, or
-       * null where it says it is busy with none yet (readied for a task). It runs one task at a time, and stays that task's
-       * until its run ends, between turns too. None where it can't be read.
+       * Each of the home's workers as the queue reads it (`WorkerSeat`), by id: whether it runs tasks side by side, and of an
+       * older release the task whose workspace it holds, which it runs until that run ends, between turns too; and what its
+       * number comes from. None where it can't be read.
        */
       const occupied = Effect.gen(function* () {
-        const busy = (config.workers?.enrolled?.() ?? []).filter((worker) => worker.busy)
-        if (busy.length === 0) return new Map<string, string | null>() as ReadonlyMap<string, string | null>
-        const held = busy.flatMap((worker) => (worker.workspaceId === undefined ? [] : [worker.workspaceId]))
+        const enrolled = config.workers?.enrolled?.() ?? []
+        if (enrolled.length === 0) return new Map<string, WorkerSeat>() as ReadonlyMap<string, WorkerSeat>
+        // Only an older release's workspace holds it: one that runs tasks side by side holds a folder for none to wait for.
+        const held = enrolled.flatMap((worker) =>
+          worker.sideBySide !== true && worker.busy && worker.workspaceId !== undefined ? [worker.workspaceId] : [],
+        )
         const rows =
           held.length === 0
             ? []
             : yield* sql<{ id: string; taskId: string }>`
                 SELECT id, task_id FROM workspaces WHERE id IN (SELECT value FROM json_each(${JSON.stringify(held)}))`
         const taskOf = new Map(rows.map((row) => [row.id, row.taskId]))
+        const kept = yield* sql<{ key: string; value: string }>`SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'`
+        const own = new Map(kept.map((row) => [row.key, ownOf(row.value)]))
         return new Map(
-          busy.map(
-            (worker) => [worker.workerId, worker.workspaceId === undefined ? null : (taskOf.get(worker.workspaceId) ?? null)] as const,
-          ),
-        ) as ReadonlyMap<string, string | null>
+          enrolled.map((worker) => {
+            const sideBySide = worker.sideBySide === true
+            const seat: WorkerSeat = {
+              sideBySide,
+              updating: worker.updating === true,
+              holds:
+                sideBySide || !worker.busy ? undefined : worker.workspaceId === undefined ? null : (taskOf.get(worker.workspaceId) ?? null),
+              capacity: worker.capacity,
+              own: own.get(workerAtOnceKey(worker.workerId)) ?? null,
+            }
+            return [worker.workerId, seat] as const
+          }),
+        ) as ReadonlyMap<string, WorkerSeat>
       }).pipe(
         Effect.catchCause((cause) =>
           Effect.as(
             Effect.logWarning('Could not read what the home’s workers run', cause),
-            new Map<string, string | null>() as ReadonlyMap<string, string | null>,
+            new Map<string, WorkerSeat>() as ReadonlyMap<string, WorkerSeat>,
           ),
         ),
       )
+      /** A worker's number, with this many tasks at work there: its own, else its default; one for an older release. */
+      const seatAtOnce = (seat: WorkerSeat, running: number) =>
+        workerAtOnceOf(seat.sideBySide ? seat.own : 1, seat.sideBySide ? workerDefault(seat.capacity, running) : workerDefault(undefined))
       /**
-       * The task whose lead's session is starting on each of the home's workers, from the moment it was let start there
-       * (`gateStarts`) until its start ends: a worker says it is busy only once it is asked to ready the task, so two leads
-       * let start at once must not both find it free.
+       * The tasks whose leads' sessions are starting on each of the home's workers, from the moment each was let start there
+       * (`gateStarts`) until its start ends: a worker says it runs a task only once it is asked to ready it, so leads let
+       * start at once must not all find room there.
        */
-      const claims = new Map<string, string>()
+      const claims = new Map<string, Set<string>>()
+      const claimsOn = (workerId: string): ReadonlySet<string> => claims.get(workerId) ?? new Set()
+      /** The tasks with an agent at work on a worker, or a lead starting there. */
+      const tasksOn = (workerId: string, at: ReadonlySet<string>, placed: ReadonlyMap<string, string>) =>
+        new Set([
+          ...[...at].flatMap((key) => {
+            const one = agentOf(key)
+            return workerOf(one, placed) === workerId ? [one.taskId] : []
+          }),
+          ...claimsOn(workerId),
+        ])
       /**
-       * Whether a worker runs another task than this one: one of its agents is at work there, a lead of another is starting
-       * there, or the worker holds its workspace, or says it is busy with none, while nothing of this task is at work or
-       * starting there.
+       * Whether a worker has no room for this task now. One that runs tasks side by side: it updates, or as many other tasks
+       * are at work or starting there as its number, while nothing of this task is. An older release: another task's agent is
+       * at work there, another's lead is starting there, or it holds another's workspace, or says it is busy with none, while
+       * nothing of this task is at work or starting there.
        */
       const workerTaken = (
         workerId: string,
         taskId: string,
         at: ReadonlySet<string>,
         placed: ReadonlyMap<string, string>,
-        held: ReadonlyMap<string, string | null>,
+        held: ReadonlyMap<string, WorkerSeat>,
       ) => {
-        const claimed = claims.get(workerId)
-        if (claimed !== undefined && claimed !== taskId) return true
-        const there = [...at].map(agentOf).filter((one) => workerOf(one, placed) === workerId)
-        if (there.some((one) => one.taskId !== taskId)) return true
-        if (!held.has(workerId)) return false
-        const holds = held.get(workerId)
-        return holds === null ? claimed !== taskId && !there.some((one) => one.taskId === taskId) : holds !== taskId
+        const seat = held.get(workerId)
+        const there = tasksOn(workerId, at, placed)
+        if (seat?.sideBySide === true) {
+          if (there.has(taskId)) return false
+          return seat.updating || there.size >= seatAtOnce(seat, there.size).count
+        }
+        if ([...there].some((one) => one !== taskId)) return true
+        if (seat === undefined || seat.holds === undefined) return false
+        return seat.holds === null ? !there.has(taskId) : seat.holds !== taskId
       }
-      /** The other task a worker taken from this one runs (`workerTaken`), as far as it is known: null where it says none. */
+      /** Another task a worker taken from this one runs (`workerTaken`), as far as it is known: null where it says none. */
       const takenBy = (
         workerId: string,
         taskId: string,
         at: ReadonlySet<string>,
         placed: ReadonlyMap<string, string>,
-        held: ReadonlyMap<string, string | null>,
+        held: ReadonlyMap<string, WorkerSeat>,
       ) => {
-        const claimed = claims.get(workerId)
-        if (claimed !== undefined && claimed !== taskId) return claimed
-        const there = [...at].map(agentOf).find((one) => workerOf(one, placed) === workerId && one.taskId !== taskId)
-        if (there !== undefined) return there.taskId
-        const holds = held.get(workerId)
+        const other = [...tasksOn(workerId, at, placed)].find((one) => one !== taskId)
+        if (other !== undefined) return other
+        const holds = held.get(workerId)?.holds
         return holds === undefined || holds === taskId ? null : holds
+      }
+      /** Whether what the person did waits for a worker: an older release that runs another task, or one that updates. */
+      const personWaits = (
+        workerId: string,
+        taskId: string,
+        at: ReadonlySet<string>,
+        placed: ReadonlyMap<string, string>,
+        held: ReadonlyMap<string, WorkerSeat>,
+      ) => {
+        const seat = held.get(workerId)
+        return seat?.sideBySide === true
+          ? seat.updating && !tasksOn(workerId, at, placed).has(taskId)
+          : workerTaken(workerId, taskId, at, placed, held)
       }
       /** The tasks automations' runs started that are under way; none where they can't be read, so nothing waits for that. */
       const automated = provide(automatedTasks).pipe(
@@ -956,12 +1034,12 @@ export class Busy extends Context.Service<
           const tasks = yield* automated
           const order = orderIn(asked, agent.taskId, tasks)
           if (at.has(key)) return true
-          // What the person did never waits for a place, but a worker runs one task at a time, whoever asks: on one that runs
-          // another task, it waits for it.
+          // What the person did never waits for a place: on a worker, only for an older release's one task, whoever asks, or
+          // for an update.
           if (order === 'person') {
             const placed = yield* placedWith(work, [agent])
             const worker = workerOf(agent, placed)
-            return worker === undefined || !workerTaken(worker, agent.taskId, at, placed, yield* occupied)
+            return worker === undefined || !personWaits(worker, agent.taskId, at, placed, yield* occupied)
           }
           // Offline, it waits for the computer to be back rather than start into a dead connection.
           if (!(yield* connectivity.online)) return false
@@ -984,7 +1062,7 @@ export class Busy extends Context.Service<
           const worker = workerOf(agent, placed)
           if (worker !== undefined) {
             // On the home's worker its plan placed it on: none of this computer's places, nor its memory or CPU, holds it, only
-            // its worker running another task, and the work that waits for that worker before it.
+            // its worker having no room for it, and the work that waits for that worker before it.
             if (workerTaken(worker, agent.taskId, at, placed, yield* occupied)) return false
             const queue = yield* rank([...others, asking])
             const mine = standing(queue)
@@ -1043,7 +1121,7 @@ export class Busy extends Context.Service<
           // What the home's workers run, read only where something waits for one.
           const onWorkers = queue.some(({ waiter }) => workerOf(waiter, on) !== undefined)
             ? yield* occupied
-            : (new Map() as ReadonlyMap<string, string | null>)
+            : (new Map() as ReadonlyMap<string, WorkerSeat>)
           const settings = yield* atOnce
           const most = capacity(settings)
           const tasks = yield* automated
@@ -1079,8 +1157,8 @@ export class Busy extends Context.Service<
             const kept = taken.has(waiter.taskId) ? undefined : keptPlace(waiter.taskId, holders, pool)
             // Owed its task's place, in its pool, which its agent has freed since: it takes that place, though others hold every one.
             const back = (owed.get(waiter.taskId)?.has(pool) ?? false) && !holders.some((holder) => holder.taskId === waiter.taskId)
-            // On the home's worker its plan placed it on, it takes none of the places here: only that worker running another task
-            // keeps it waiting, never this computer's number, memory or CPU.
+            // On the home's worker its plan placed it on, it takes none of the places here: only that worker having no room
+            // keeps it waiting, its own number, never this computer's number, memory or CPU.
             const worker = workerOf(waiter, on)
             const full =
               worker === undefined
@@ -1088,11 +1166,12 @@ export class Busy extends Context.Service<
                 : workerTaken(worker, waiter.taskId, busy, on, onWorkers)
             // Its task's own place, kept or owed, is no new one: an automation's run takes it beyond how many may be at work. A new
             // place it takes only while fewer automations than it may have are at work, wherever the person put it in Up next.
-            // What the person did never waits for a place, but waits for a worker that runs another task, whoever asks.
+            // What the person did never waits for a place, but waits for an older release's worker that runs another task,
+            // whoever asks, or one that updates.
             const waits =
               !busy.has(key) &&
               (order === 'person'
-                ? worker !== undefined && full
+                ? worker !== undefined && personWaits(worker, waiter.taskId, busy, on, onWorkers)
                 : kept === undefined && !back && (full || automationsFull(order, busy, tasks)))
             if (waits) {
               if (worker !== undefined) {
@@ -1149,9 +1228,10 @@ export class Busy extends Context.Service<
           }
           heldBack = held
           forWorker = waitsOn
-          // A worker held only by a finished task's session, nothing of it at work there: that session lets the worker go.
+          // An older release held only by a finished task's session, nothing of it at work there: that session lets the worker
+          // go. One that runs tasks side by side is never held by a session at rest.
           const done = [...new Set(waitsOn.values())].flatMap((workerId) => {
-            const taskId = onWorkers.get(workerId)
+            const taskId = onWorkers.get(workerId)?.holds
             if (taskId === undefined || taskId === null || releasing.has(taskId) || holders.some((holder) => holder.taskId === taskId))
               return []
             return [...busy].some((key) => workerOf(agentOf(key), on) === workerId) ? [] : [taskId]
@@ -1386,9 +1466,16 @@ export class Busy extends Context.Service<
               if (worker === undefined) return Effect.void
               const onWorker = yield* occupied
               if (!workerTaken(worker, taskId, work.at, placed, onWorker)) {
-                claims.set(worker, taskId)
+                const claimed = claims.get(worker) ?? new Set<string>()
+                // Its own start already under way there: this one takes nothing more.
+                const mine = !claimed.has(taskId)
+                claimed.add(taskId)
+                claims.set(worker, claimed)
                 return Effect.suspend(() => {
-                  if (claims.get(worker) === taskId) claims.delete(worker)
+                  if (mine) {
+                    claims.get(worker)?.delete(taskId)
+                    if (claims.get(worker)?.size === 0) claims.delete(worker)
+                  }
                   return wake
                 })
               }
@@ -1601,6 +1688,35 @@ export class Busy extends Context.Service<
           ),
         held: Effect.sync(() => heldBack),
         waitsForWorker: Effect.sync(() => forWorker),
+        workers: Effect.gen(function* () {
+          const seats = yield* occupied
+          if (seats.size === 0) return new Map<string, WorkerLoad>() as ReadonlyMap<string, WorkerLoad>
+          const { at, placed } = yield* atWork
+          return new Map(
+            [...seats].map(([workerId, seat]) => {
+              const running = [...tasksOn(workerId, at, placed)]
+              const atOnce = seatAtOnce(seat, running.length)
+              const full = seat.sideBySide
+                ? seat.updating || running.length >= atOnce.count
+                : running.length > 0 || seat.holds !== undefined
+              return [workerId, { running, atOnce, sideBySide: seat.sideBySide, full } satisfies WorkerLoad] as const
+            }),
+          ) as ReadonlyMap<string, WorkerLoad>
+        }),
+        setWorker: (workerId, count) =>
+          Effect.gen(function* () {
+            const key = workerAtOnceKey(workerId)
+            if (count === null) yield* sql`DELETE FROM settings WHERE key = ${key}`
+            else {
+              const at = yield* timestamp
+              yield* sql`
+                INSERT INTO settings ${sql.insert({ key, value: String(clamp(count)), updatedAt: at })}
+                ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+            }
+            // What waits for it is read again: its card may say otherwise now.
+            said = ''
+            yield* wake
+          }),
         startNow: (taskId) =>
           Effect.gen(function* () {
             if (!(yield* everything).some((waiter) => waiter.taskId === taskId)) return false

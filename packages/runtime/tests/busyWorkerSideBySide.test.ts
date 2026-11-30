@@ -1,0 +1,211 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { Readable, Writable } from 'node:stream'
+
+import { fakeAgentMain } from '@althar/provider-adapters/testing'
+import { assert, describe, it } from '@effect/vitest'
+import type { ProjectId } from '@althar/domain'
+import { Duration, Effect, Layer } from 'effect'
+import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
+
+import { Busy } from '../src/Busy'
+import type { RuntimeOptions } from '../src/Config'
+import { Instance } from '../src/Instance'
+import { Plans } from '../src/Plans'
+import { Projects } from '../src/Projects'
+import { Queries } from '../src/Queries'
+import * as Runtime from '../src/Runtime'
+import { Sessions } from '../src/Sessions'
+import type { WorkerExecution } from '../src/workerExecution'
+import { workerDefault } from '../src/workerAtOnce'
+import { onTestClock, repository, runtime, until } from './support'
+
+/*
+ * A worker that runs tasks side by side (DEV-289) takes as many of the home's tasks at once as its own number: a task
+ * placed on it waits only while that many other tasks are at work there, never for a folder a finished task still has
+ * open there.
+ */
+
+const attempt = (taskId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    return yield* sql<{ state: string; holdReason: string | null }>`SELECT a.state, a.hold_reason FROM node_attempts a
+      JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
+      JOIN runs r ON r.id = e.run_id WHERE r.task_id = ${taskId} ORDER BY a.rowid`
+  })
+const running = (id: string) => until(attempt(id), (rows) => rows.at(-1)?.state === 'running')
+const queued = (id: string) => until(attempt(id), (rows) => rows.at(-1)?.state === 'held' && rows.at(-1)?.holdReason === 'machine_busy')
+
+const start = (projectId: ProjectId, title: string, workerId: string) =>
+  Effect.gen(function* () {
+    const created = yield* (yield* Projects).createTask({
+      envelope: yield* Runtime.envelope('task.create', { title }),
+      projectId,
+      title,
+      description: 'Work on this. [lead:wait]',
+      draft: true,
+    })
+    const plans = yield* Plans
+    const actor = (yield* Instance).personId
+    const plan = yield* plans.propose({
+      projectId,
+      taskId: created.taskId,
+      steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+      reason: null,
+      actorId: actor,
+      end: null,
+      held: true,
+    })
+    yield* plans.start(plan, actor, workerId)
+    return created
+  })
+
+const say = (threadId: string, body: string) =>
+  Effect.gen(function* () {
+    yield* (yield* Sessions).send({
+      envelope: yield* Runtime.envelope('thread.send', { threadId, body }),
+      threadId,
+      body,
+      disposition: 'interrupt_and_continue',
+    })
+  })
+
+/** A worker's agent: the fake agent in the task's folder there, as a worker runs it. */
+const fakeWorker = (cwd: string) =>
+  Effect.gen(function* () {
+    const child = spawn('bun', [fakeAgentMain], { cwd, stdio: ['pipe', 'pipe', 'ignore'] })
+    const exited = once(child, 'exit')
+    const stop = Effect.promise(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill()
+      await exited
+    })
+    yield* Effect.addFinalizer(() => stop)
+    return {
+      _tag: 'Remote',
+      stdin: Writable.toWeb(child.stdin),
+      stdout: Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+      exited: Effect.promise(() => exited.then(([code, signal]) => ({ code: code as number | null, signal: signal as string | null }))),
+      stop,
+    } satisfies WorkerExecution['transport']
+  })
+
+describe('a worker that runs tasks side by side', () => {
+  it.effect('starts two tasks together on one worker, and a third waits only while the worker is full', () => {
+    const workerId = 'wrk_' + '7'.repeat(32)
+    // Each task's folder opened there, kept open after its lead is done, as a side-by-side worker keeps it.
+    const opened: Array<string> = []
+    const capacity = {
+      platform: 'linux',
+      architecture: 'x64',
+      cpuCores: 8,
+      freeMemoryMib: 12 * 1024,
+      freeDiskMib: 50 * 1024,
+      totalMemoryMib: 16 * 1024,
+    } as const
+    const readiness = {
+      sandbox: { starts: true },
+      tools: [{ name: 'git', version: '2.43.0' }],
+      models: [],
+      agents: [{ providerId: 'codex', starts: true }],
+    } as const
+    const workers: NonNullable<RuntimeOptions['workers']> = {
+      list: () => [{ workerId, providers: ['codex'], busy: false, sideBySide: true, capacity, readiness }],
+      enrolled: () => [
+        {
+          workerId,
+          name: 'hermes-box',
+          connected: true,
+          sideBySide: true,
+          // It holds every folder it opened, finished tasks' too: none of them is what a start waits for.
+          busy: opened.length > 0,
+          ...(opened[0] === undefined ? {} : { workspaceId: opened[0] }),
+          capacity,
+          providers: ['codex'],
+          projectIds: [],
+        },
+      ],
+      open: (request) =>
+        Effect.gen(function* () {
+          opened.push(request.workspaceId)
+          const path = repository()
+          const transport = yield* fakeWorker(path)
+          return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }
+        }),
+    }
+    return onTestClock(
+      Effect.gen(function* () {
+        const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const projectId = project.projectId as ProjectId
+        const busy = yield* Busy
+        // Its default comes from its own 8 cores and 16 GB, as this computer's would: 3 at once.
+        assert.strictEqual(workerDefault(capacity).count, 3)
+        assert.strictEqual((yield* busy.workers).get(workerId)?.atOnce.count, 3)
+        // The person sets it to two.
+        yield* busy.setWorker(workerId, 2)
+        assert.deepInclude((yield* busy.workers).get(workerId)?.atOnce, { count: 2, own: 2 })
+        // This computer takes one at a time: what runs on the worker takes none of its places.
+        yield* busy.set(1)
+
+        const first = yield* start(projectId, 'First', workerId)
+        const second = yield* start(projectId, 'Second', workerId)
+        // Two tasks start together on the one worker.
+        yield* running(first.taskId)
+        yield* running(second.taskId)
+        assert.lengthOf(opened, 2)
+        yield* until(busy.workers, (now) => now.get(workerId)?.running.length === 2)
+        assert.isTrue((yield* busy.workers).get(workerId)?.full)
+
+        // A third waits: the worker is at its number.
+        const third = yield* start(projectId, 'Third', workerId)
+        yield* queued(third.taskId)
+        yield* until(busy.waitsForWorker, (now) => now.get(third.taskId) === workerId)
+        assert.lengthOf(opened, 2, 'never sent to the full worker')
+        const queries = yield* Queries
+        const card = (taskId: string) =>
+          Effect.map(Effect.orDie(queries.board(projectId)), (board) => board.tasks.find((one) => one.taskId === taskId)?.queued)
+        assert.deepInclude(yield* card(third.taskId), { worker: 'hermes-box', busy: 2, atOnce: 2 })
+
+        // The first's lead is done. Its folder stays open on the worker, which takes nothing from the third: it starts.
+        yield* say(first.threadId, '[lead:finish]')
+        yield* until(attempt(first.taskId), (rows) => rows.at(-1)?.state === 'succeeded')
+        yield* running(third.taskId)
+        assert.lengthOf(opened, 3)
+        assert.strictEqual(opened[0], workers.enrolled?.()?.[0]?.workspaceId, 'the finished task’s folder is still open there')
+        yield* until(busy.waitsForWorker, (now) => !now.has(third.taskId))
+        yield* until(busy.workers, (now) => now.get(workerId)?.running.length === 2)
+
+        // A fourth waits for it in turn; raising its number starts it at once, without waiting for either.
+        const fourth = yield* start(projectId, 'Fourth', workerId)
+        yield* until(busy.waitsForWorker, (now) => now.get(fourth.taskId) === workerId)
+        yield* busy.setWorker(workerId, 3)
+        yield* running(fourth.taskId)
+        yield* until(busy.workers, (now) => now.get(workerId)?.running.length === 3)
+        assert.isTrue((yield* busy.workers).get(workerId)?.full)
+        // Back to its default, the same three here.
+        yield* busy.setWorker(workerId, null)
+        assert.deepInclude((yield* busy.workers).get(workerId)?.atOnce, { count: 3, own: null })
+        yield* TestClock.adjust(Duration.seconds(1))
+      }).pipe(
+        Effect.provide(
+          Queries.layer.pipe(
+            Layer.provideMerge(
+              runtime(':memory:', {}, { workers, busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: false } }),
+            ),
+          ),
+        ),
+      ),
+    )
+  })
+
+  it('works its default out from its own cores and memory, and from what is free where it says no more', () => {
+    const at = { platform: 'linux', architecture: 'arm64', cpuCores: 16, freeMemoryMib: 8 * 1024, freeDiskMib: 1 } as const
+    // 16 cores and 32 GB: 6 by cores, 9 by memory.
+    assert.strictEqual(workerDefault({ ...at, totalMemoryMib: 32 * 1024 }).count, 6)
+    // An older worker says only what is free: what runs there takes it back on.
+    assert.strictEqual(workerDefault(at).count, 2)
+    assert.strictEqual(workerDefault(at, 2).count, 4)
+    // One that says nothing of itself takes one.
+    assert.strictEqual(workerDefault(undefined).count, 1)
+  })
+})
