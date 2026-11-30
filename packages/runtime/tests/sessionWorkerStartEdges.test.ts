@@ -1,0 +1,156 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { Readable, Writable } from 'node:stream'
+
+import type { ProjectId } from '@althar/domain'
+import { fakeAgentMain } from '@althar/provider-adapters/testing'
+import { assert, describe, it } from '@effect/vitest'
+import { Duration, Effect, Option } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { Instance } from '../src/Instance'
+import { Plans } from '../src/Plans'
+import { Sessions } from '../src/Sessions'
+import type { ProjectWorker, WorkerExecution, WorkerExecutionPlatform } from '../src/workerExecution'
+import { WorkerTaken } from '../src/workerWait'
+import { notices, repository, runtime, task, turns, until } from './support'
+
+const workerId = 'wrk_' + '7'.repeat(32)
+const ready: ProjectWorker = {
+  workerId,
+  name: 'build-box',
+  providers: ['codex'],
+  busy: false,
+  readiness: { sandbox: { starts: true }, tools: [], models: [], agents: [{ providerId: 'codex', starts: true }] },
+}
+
+const openAgent = (cwd: string) =>
+  Effect.gen(function* () {
+    const child = spawn('bun', [fakeAgentMain], { cwd, stdio: ['pipe', 'pipe', 'ignore'] })
+    const exited = once(child, 'exit')
+    const stop = Effect.promise(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill()
+      await exited
+    })
+    yield* Effect.addFinalizer(() => stop)
+    return {
+      _tag: 'Remote',
+      stdin: Writable.toWeb(child.stdin),
+      stdout: Readable.toWeb(child.stdout) as ReadableStream<Uint8Array>,
+      exited: Effect.promise(() => exited.then(([code, signal]) => ({ code: code as number | null, signal: signal as string | null }))),
+      stop,
+    } satisfies WorkerExecution['transport']
+  })
+
+/** A ready task, placed by its accepted plan before the person opens a follow-up session. */
+const placed = Effect.gen(function* () {
+  const { project, task: created } = yield* task('Check the worker’s build')
+  const sql = yield* SqlClient.SqlClient
+  const planId = yield* (yield* Plans).propose({
+    projectId: project.projectId as ProjectId,
+    taskId: created.taskId,
+    steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }],
+    reason: null,
+    actorId: (yield* Instance).personId,
+    end: null,
+    held: true,
+  })
+  yield* sql`UPDATE task_plans
+    SET state = 'accepted', parameters = json_set(parameters, '$.workerId', ${workerId})
+    WHERE id = ${planId}`
+  return { ...created, projectId: project.projectId }
+})
+
+const sessionRows = (threadId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    return yield* sql<{ state: string; model: string | null; effort: string | null }>`
+      SELECT state, model, effort FROM provider_sessions WHERE thread_id = ${threadId} ORDER BY rowid`
+  })
+
+describe('reopening a lead on its worker', () => {
+  it.live('releases a reservation on a taken race and retries without showing an unsent failure', () => {
+    const remote = repository()
+    const reservations: Array<{ workerId: string; workspaceId: string }> = []
+    let releases = 0
+    let starts = 0
+    const workers: WorkerExecutionPlatform = {
+      list: () => [ready],
+      reserve: (workerId, workspaceId) => {
+        reservations.push({ workerId, workspaceId })
+        return () => {
+          releases += 1
+        }
+      },
+      open: (input) =>
+        Effect.gen(function* () {
+          starts += 1
+          if (starts === 1) return yield* new WorkerTaken({ workerId, reason: 'Another session took the worker.' })
+          return {
+            path: remote,
+            toolPort: input.toolPort,
+            transport: yield* openAgent(remote),
+            checkpoint: Effect.void,
+            joined: true,
+            sent: { bytes: 4_096, thin: true, keeps: true },
+          }
+        }),
+    }
+    return Effect.gen(function* () {
+      const { threadId } = yield* placed
+      const sessions = yield* Sessions
+      yield* sessions.start({ threadId, agentId: 'codex', model: 'large' })
+      yield* until(turns(threadId), (rows) => rows.some((row) => row.state === 'completed'))
+      assert.deepEqual(
+        (yield* sessionRows(threadId)).map((one) => one.state),
+        ['failed', 'active'],
+      )
+      assert.strictEqual(reservations.length, 2)
+      assert.deepEqual(reservations[0], reservations[1])
+      assert.strictEqual(releases, 2)
+      assert.isFalse((yield* notices(threadId)).some((notice) => notice.startFailed !== undefined))
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+
+  it.live('stops a start waiting on an unnamed job and retries the same model and effort once the worker is free', () => {
+    const remote = repository()
+    let busy = true
+    let opened = 0
+    let inspected = 0
+    const workers: WorkerExecutionPlatform = {
+      list: () => [{ ...ready, busy }],
+      settle: () => {
+        inspected += 1
+        return false
+      },
+      open: (input) =>
+        Effect.gen(function* () {
+          opened += 1
+          return { path: remote, toolPort: input.toolPort, transport: yield* openAgent(remote), checkpoint: Effect.void }
+        }),
+    }
+    return Effect.gen(function* () {
+      const { threadId } = yield* placed
+      const sessions = yield* Sessions
+      const waiting = yield* sessions.start({ threadId, agentId: 'codex', model: 'large', effort: 'high', waitsAside: true })
+      assert.strictEqual(waiting, '')
+      assert.strictEqual(opened, 0)
+      yield* until(
+        Effect.sync(() => inspected),
+        (n) => n > 0,
+      )
+      yield* sessions.stop(threadId)
+      yield* until(notices(threadId), (rows) => rows.some((notice) => notice.description === 'Stopped while it waited for its worker.'))
+      assert.isTrue(yield* sessions.retryable(threadId))
+      assert.isEmpty(yield* sessionRows(threadId))
+      assert.isTrue(Option.isNone(yield* sessions.running(threadId)))
+
+      busy = false
+      assert.isTrue(yield* sessions.tryAgain(threadId))
+      yield* until(turns(threadId), (rows) => rows.some((row) => row.state === 'completed'))
+      assert.strictEqual(opened, 1)
+      assert.deepEqual(yield* sessionRows(threadId), [{ state: 'active', model: 'large', effort: 'high' }])
+      assert.strictEqual(yield* sessions.untilIdle(threadId, Duration.seconds(1)), 'idle')
+    }).pipe(Effect.provide(runtime(':memory:', {}, { workers })))
+  })
+})

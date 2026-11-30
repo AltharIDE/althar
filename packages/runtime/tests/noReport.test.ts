@@ -5,7 +5,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Automations } from '../src/Automations'
 import { Instance } from '../src/Instance'
-import { lastDone } from '../src/lastDone'
+import { clipped, lastDone } from '../src/lastDone'
 import { missedReports, NO_REPORT } from '../src/missedReports'
 import { Plans } from '../src/Plans'
 import { Projects } from '../src/Projects'
@@ -263,9 +263,25 @@ describe('a step that ends without its report', () => {
       yield* sql`UPDATE thread_items SET undone_at = created_at WHERE provider_session_id = ${second?.id ?? ''} AND kind = 'agent_message'`
       const failed = { attemptId: attempt?.id ?? '', turnId: turn?.id ?? '' }
       assert.strictEqual(yield* lastDone(task.threadId, failed), 'Its last call, npm test, failed.')
+      // A real turn with neither a useful last call nor words can still say how it ended.
+      yield* sql`UPDATE thread_items SET content = 'null' WHERE provider_session_id = ${second?.id ?? ''} AND kind = 'tool_call'`
+      assert.isNull(yield* lastDone(task.threadId, { ...failed, turnId: 'missing' }))
+      assert.isNull(yield* lastDone(task.threadId, failed, { failure: ' ', errorClass: 'unknown', stopReason: 'end_turn' }))
+      assert.strictEqual(yield* lastDone(task.threadId, failed, { errorClass: 'context_full' }), 'Its context filled up.')
+      assert.strictEqual(yield* lastDone(task.threadId, failed, { stopReason: 'max_tokens' }), 'Its output ran out.')
+      assert.strictEqual(
+        yield* lastDone(task.threadId, { ...failed, attemptId: 'missing' }, { failure: ' API   refused ', errorClass: 'context_full' }),
+        'It ended on: API refused.',
+      )
+      yield* sql`UPDATE thread_items SET content = ${JSON.stringify({ title: '  git status  ' })} WHERE provider_session_id = ${second?.id ?? ''} AND kind = 'tool_call'`
+      assert.strictEqual(yield* lastDone(task.threadId, failed), 'Its last call was git status.')
       // Its own refusal, of its own call, is said.
       yield* call(second?.id ?? '', 'c2', 'althar: finish_step', 'failed', 'Refused for this test.')
       assert.strictEqual(yield* lastDone(task.threadId, failed), 'Althar refused its call althar: finish_step: Refused for this test.')
+      yield* sql`UPDATE decisions SET reason = '   ' WHERE permission_request_id IN
+        (SELECT id FROM permission_requests WHERE provider_session_id = ${second?.id ?? ''} AND tool_call_id = 'c2')`
+      yield* sql`UPDATE thread_items SET content = ${JSON.stringify({ title: '  ' })} WHERE provider_session_id = ${second?.id ?? ''} AND tool_call_id = 'c2'`
+      assert.strictEqual(yield* lastDone(task.threadId, failed), 'Althar refused a call of its.')
     }).pipe(
       Effect.provide(
         withQueries(
@@ -328,5 +344,15 @@ describe('a step that ends without its report', () => {
         ),
       ),
     ),
+  )
+})
+
+describe('the last words on a missing report', () => {
+  it.effect('fits prose on one line and ends long words with an ellipsis', () =>
+    Effect.sync(() => {
+      assert.strictEqual(clipped('  Agent\n ran\t tests.  ', 30), 'Agent ran tests.')
+      assert.strictEqual(clipped('It ran tests, then stopped', 17), 'It ran tests…')
+      assert.strictEqual(clipped('checksum0123456789', 10), 'checksum01…')
+    }),
   )
 })

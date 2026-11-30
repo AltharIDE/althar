@@ -1,11 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { codexLogSaid, inRepository, localCauseOf, stillThere, strayIn } from '../src/localCause'
+import { codexHome, codexLogSaid, inRepository, localCauseOf, stillThere, strayIn } from '../src/localCause'
 
 /*
  * A local reason an agent couldn't go on (DEV-285), read from what each agent
@@ -224,5 +224,43 @@ describe('Codex’s own log', () => {
     const home = mkdtempSync(join(tmpdir(), 'codex-home-'))
     made.push(home)
     expect(await codexLogSaid(home, { id: 'x', since: 0 })).toBe('')
+  })
+})
+
+describe('a cause still in the way', () => {
+  it('reads a folder, a file, a disk and a coloured line, and drops the punctuation after a path', () => {
+    expect(localCauseOf("\u001b[31mEISDIR: is a directory, open '/repo/notes'\u001b[0m")).toMatchObject({
+      kind: 'is_a_folder',
+      path: '/repo/notes',
+    })
+    expect(localCauseOf('EROFS: read-only file system, open /repo/file.')).toMatchObject({ kind: 'read_only', path: '/repo/file' })
+    expect(localCauseOf('failed (os error 21): /var/log')).toMatchObject({ kind: 'is_a_folder', path: '/var/log' })
+    expect(localCauseOf('failed (os error 30)')).toMatchObject({ kind: 'read_only' })
+    expect(localCauseOf("EPERM: operation not permitted, open 'C:\\repo\\lock'")).toMatchObject({
+      kind: 'no_permission',
+      path: 'C:\\repo\\lock',
+    })
+    // A hook's own refusal is left alone, and the next line is the agent's.
+    expect(localCauseOf("PreToolUse hook failed: EISDIR\nENOTDIR: not a directory, open '/repo/.codex'")).toMatchObject({
+      kind: 'not_a_folder',
+      path: '/repo/.codex',
+    })
+    // JSON that isn't a settings file is the provider's page, not the agent's config.
+    expect(localCauseOf('Unexpected token < in JSON at position 0')).toBeUndefined()
+    expect(codexHome({ CODEX_HOME: '/tmp/codex-home' })).toBe('/tmp/codex-home')
+    expect(codexHome({})).toBe(join(homedir(), '.codex'))
+  })
+
+  it('says whether the file or folder it named is still what it was', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'still-there-'))
+    const file = join(folder, 'blocked')
+    writeFileSync(file, 'x')
+    expect(await stillThere({ kind: 'not_a_folder', path: file, said: 'not a directory' })).toBe(true)
+    expect(await stillThere({ kind: 'is_a_folder', path: file, said: 'is a directory' })).toBe(false)
+    expect(await stillThere({ kind: 'is_a_folder', path: folder, said: 'is a directory' })).toBe(true)
+    expect(await stillThere({ kind: 'config', said: 'invalid settings' })).toBeUndefined()
+    expect(await stillThere({ kind: 'read_only', path: file, said: 'read-only' })).toBeUndefined()
+    expect(await stillThere({ kind: 'not_a_folder', path: '~/no/such', said: 'not a directory' })).toBe(false)
+    rmSync(folder, { recursive: true, force: true })
   })
 })

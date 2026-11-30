@@ -9,6 +9,7 @@ import { Effect } from 'effect'
 import {
   CODE_AROUND,
   CODE_WHOLE,
+  IMAGE_AT_MOST,
   type CodeRoot,
   type CodeRoots,
   codeRootOf,
@@ -319,6 +320,25 @@ describe('reading a file a message names', () => {
       assert.deepInclude(around, { from: 30_000 - CODE_AROUND, total: 60_000, cut: true })
       assert.strictEqual(around.text.split('\n').length, CODE_AROUND * 2)
       assert.deepInclude(yield* readCode(place, 'big.ts', undefined, 59_999), { from: 60_000 - CODE_AROUND * 2 + 1 })
+      assert.deepInclude(yield* readCode(place, 'big.ts'), { from: 1, cut: true })
+    }),
+  )
+
+  it.effect('refuses picture directories and oversized pictures in both a checkout and a commit', () =>
+    Effect.gen(function* () {
+      const { root, write } = repository()
+      write('brand/LARGE.PNG', Buffer.alloc(IMAGE_AT_MOST + 1))
+      write('brand/folder.png/inside.txt', 'A directory whose name ends in .png')
+      execFileSync('git', ['add', '.'], { cwd: root })
+      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', 'commit', '-q', '-m', 'Picture fixtures'], { cwd: root })
+      const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root }).toString().trim()
+      const checkout: CodeRoots = { kind: 'task', roots: [rootOf(root)] }
+      for (const place of [checkout, onMain(root, commit)]) {
+        for (const file of ['brand/LARGE.PNG', 'brand/folder.png']) {
+          assert.instanceOf(yield* Effect.flip(readCodeImage(place, file)), NotFound, file)
+        }
+      }
+      assert.strictEqual((yield* readCodeImage(checkout, 'brand/mark.png')).image?.type, 'image/png')
     }),
   )
 })

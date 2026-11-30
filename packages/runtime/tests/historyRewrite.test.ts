@@ -11,7 +11,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../src/Changes'
 import { Connections } from '../src/Connections'
-import { findBasesAgain } from '../src/baseAgain'
+import { baseFoundAgain, findBasesAgain } from '../src/baseAgain'
 import { Coordinator } from '../src/Coordinator'
 import { Instance } from '../src/Instance'
 import { Plans } from '../src/Plans'
@@ -369,5 +369,46 @@ describe('a task after a history rewrite of its base', () => {
       )
       assert.strictEqual(yield* baseOf(task.taskId), parent)
     }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime())))),
+  )
+})
+
+describe('finding a base after history changes', () => {
+  it.live('uses the oldest shared base when the fetched and remote-tracking refs disagree', () =>
+    Effect.gen(function* () {
+      const root = repository()
+      identify(root, 'Test', 'test@althar.test')
+      const first = git(root, 'rev-parse', 'HEAD')
+      git(root, 'commit', '--allow-empty', '-qm', 'Prepare retries')
+      const second = git(root, 'rev-parse', 'HEAD')
+      git(root, 'update-ref', 'refs/remotes/origin/main', second)
+      git(root, 'update-ref', 'refs/althar/base/main', first)
+      const recorded = { baseCommit: 'f'.repeat(40), baseRef: 'origin/main', toward: null, changeTarget: null }
+      assert.deepStrictEqual(yield* baseFoundAgain(root, recorded), { base: first, toward: 'main', gone: true })
+      git(root, 'update-ref', 'refs/althar/base/main', second)
+      assert.deepStrictEqual(yield* baseFoundAgain(root, recorded), { base: second, toward: 'main', gone: true })
+      assert.isUndefined(yield* baseFoundAgain(root, { ...recorded, baseCommit: second }, true))
+      assert.isUndefined(yield* baseFoundAgain(root, { ...recorded, baseRef: null }))
+      assert.isUndefined(yield* baseFoundAgain(root, { ...recorded, baseRef: 'missing' }))
+      assert.deepStrictEqual(yield* baseFoundAgain(root, { ...recorded, baseRef: 'main' }), { base: second, toward: 'main', gone: true })
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('leaves a missing worktree alone when checking every task on this device', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Find the task’s starting point',
+      })
+      const original = yield* baseOf(task.taskId)
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE workspaces SET path = ${join(tmpdir(), task.taskId, 'missing')} WHERE task_id = ${task.taskId}`
+      const { deviceId, personId } = yield* Instance
+      assert.deepStrictEqual(yield* findBasesAgain({ deviceId }, personId, { always: true }), [])
+      assert.strictEqual(yield* baseOf(task.taskId), original)
+      assert.deepStrictEqual(yield* notices(task.threadId), [])
+    }).pipe(Effect.provide(runtime())),
   )
 })

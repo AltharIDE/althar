@@ -83,9 +83,9 @@ export const PAGE_META = {
   '/privacy': {
     path: '/privacy',
     name: 'Privacy',
-    title: 'Privacy · Althar',
+    title: 'Privacy policy · Althar',
     description:
-      'What Althar sends and to whom: anonymous usage data and crash reports you can turn off, problem reports only when you send one, no cookies.',
+      'What the Althar apps and this site collect, who gets it, how long it’s kept and how to delete it. No accounts, no cookies, no advertising.',
     image: '/og/home.jpg',
     index: true,
   },

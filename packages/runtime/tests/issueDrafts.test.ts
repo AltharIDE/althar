@@ -95,6 +95,25 @@ const MERIDIAN = { id: 'team-1', key: 'MER', name: 'Meridian' }
 const PLATFORM = { id: 'team-2', key: 'PLT', name: 'Platform' }
 
 describe('issue drafts', () => {
+  it.live('gives the coordinator actionable errors for an absent title, tracker, or issue container', () => {
+    const linear = linearWith()
+    return Effect.gen(function* () {
+      yield* connect('linear')
+      const { projectId, access } = yield* project()
+      assert.include(yield* callTool(access, 'draft_issue', { title: '  ' }), 'Give the issue a title.')
+      assert.include(
+        yield* callTool(access, 'draft_issue', { title: 'Retry the webhook', tracker: 'GitHub' }),
+        'No tracker called GitHub is connected. Connected: Linear.',
+      )
+      assert.include(
+        yield* callTool(access, 'draft_issue', { title: 'Retry the webhook', tracker: 'Linear', container: 'Meridian' }),
+        "This account can't file issues anywhere on Linear.",
+      )
+      assert.deepStrictEqual(yield* cardsOf(projectId), [])
+      assert.deepStrictEqual(linear.created, [])
+    }).pipe(Effect.provide(withQueries({ linear })))
+  })
+
   it.live('are drafted with every field their tracker has, read against where they go, and say what they left off', () => {
     const linear = linearWith(MERIDIAN)
     return Effect.gen(function* () {

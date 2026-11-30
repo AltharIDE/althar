@@ -183,6 +183,91 @@ describe('what the client sends', () => {
     })
   })
 
+  it('keeps chosen clone destinations and repository grants distinct from runtime defaults', async () => {
+    const { client, heard } = await standIn()
+    expect(await sent(heard, client.prepareFolder('grant_1'))).toEqual({
+      tag: 'PrepareFolder',
+      payload: { grant: 'grant_1' },
+    })
+    expect((await sent(heard, client.prepareFolder('grant_1', '/code/api'))).payload).toEqual({
+      grant: 'grant_1',
+      path: '/code/api',
+    })
+    const from = { url: 'https://github.com/meridian/api.git' }
+    expect(await sent(heard, client.cloneRepository('grant_1', from))).toEqual({
+      tag: 'CloneRepository',
+      payload: { grant: 'grant_1', from },
+    })
+    expect((await sent(heard, client.cloneRepository('grant_1', from, 'backend'))).payload).toEqual({
+      grant: 'grant_1',
+      from,
+      folder: 'backend',
+    })
+    const repositories = [{ grant: 'grant_2', path: '/code/api' }]
+    expect((await sent(heard, client.openProject('grant_1', { name: 'Meridian', repositories }))).payload).toEqual({
+      grant: 'grant_1',
+      name: 'Meridian',
+      repositories,
+    })
+  })
+
+  it('reads working changes by default and named revisions or untouched files on request', async () => {
+    const { client, heard } = await standIn()
+    const path = 'src/index.ts'
+    expect(await sent(heard, client.getFileDiff('t1', path, false))).toEqual({
+      tag: 'GetFileDiff',
+      payload: { taskId: 't1', path },
+    })
+    expect((await sent(heard, client.getFileDiff('t1', path, true))).payload).toEqual({ taskId: 't1', path, untouched: true })
+    expect(await sent(heard, client.readCode('th1', path))).toEqual({ tag: 'ReadCode', payload: { threadId: 'th1', path } })
+    expect((await sent(heard, client.readCode('th1', path, { commit: 'abc', line: 42 }))).payload).toEqual({
+      threadId: 'th1',
+      path,
+      commit: 'abc',
+      line: 42,
+    })
+    expect((await sent(heard, client.readCode('th1', 'icon.png', { image: true }))).payload).toEqual({
+      threadId: 'th1',
+      path: 'icon.png',
+      image: true,
+    })
+    expect(await sent(heard, client.getTaskFindings('t1'))).toEqual({ tag: 'GetTaskFindings', payload: { taskId: 't1' } })
+    expect((await sent(heard, client.getTaskFindings('t1', 'review_2'))).payload).toEqual({ taskId: 't1', review: 'review_2' })
+  })
+
+  it('lists archived artifacts only on request and sets a project default only when saving asks for it', async () => {
+    const { client, heard } = await standIn()
+    expect(await sent(heard, client.listCanvases('p1', true))).toEqual({
+      tag: 'ListCanvases',
+      payload: { projectId: 'p1', archived: true },
+    })
+    expect((await sent(heard, client.listCanvases('p1', false))).payload).toEqual({ projectId: 'p1' })
+    const save = { canvasId: 'cv1', repositoryId: 'repo_1', path: 'docs/design.md', how: 'pr', follow: false } as const
+    expect(await sent(heard, client.saveCanvas(save))).toEqual({ tag: 'SaveCanvas', payload: save })
+    expect((await sent(heard, client.saveCanvas({ ...save, follow: true, makeHome: true }))).payload).toEqual({
+      ...save,
+      follow: true,
+      makeHome: true,
+    })
+    expect(await sent(heard, client.stopSavingCanvas('cv1'))).toEqual({ tag: 'StopSavingCanvas', payload: { canvasId: 'cv1' } })
+  })
+
+  it('keeps terminal keystrokes out of the command retry path', async () => {
+    const { client, heard } = await standIn()
+    expect(await sent(heard, client.writeTerminal('term_1', 'ls\n'))).toEqual({
+      tag: 'WriteTerminal',
+      payload: { id: 'term_1', data: 'ls\n' },
+    })
+    expect(await sent(heard, client.resizeTerminal('term_1', 120, 35))).toEqual({
+      tag: 'ResizeTerminal',
+      payload: { id: 'term_1', cols: 120, rows: 35 },
+    })
+    expect(await sent(heard, client.closeTerminal('term_1'))).toEqual({ tag: 'CloseTerminal', payload: { id: 'term_1' } })
+    expect(heard.map(({ tag }) => tag)).toEqual(['WriteTerminal', 'ResizeTerminal', 'CloseTerminal'])
+    expect(heard[0]?.payload).not.toHaveProperty('commandId')
+    expect(heard[2]?.payload.commandId).toMatch(/^cmd_/)
+  })
+
   it('watches from the start when it has heard nothing yet, its streamed words as they grow', async () => {
     const { client, heard } = await standIn()
     const events: Array<WatchEvent> = []

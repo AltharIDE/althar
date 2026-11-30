@@ -104,6 +104,16 @@ describe('the lead and coordinator’s integrations over MCP', () => {
       const at = yield* timestamp
       yield* sql`INSERT INTO review_drafts ${sql.insert({ id: draft, projectId: access.projectId, taskId: task.taskId, threadId: task.threadId, connectionId: connection?.id ?? '', product: 'github', repository: 'meridian/api', number: h.pull.number, url: h.pull.url, title: h.pull.title, author: 'colleague', outside: 0, headCommit: h.pull.headSha, drafter: null, account: null, suggested: 'approve', verdict: null, summary: 'Reviewed retries', comments: '[]', state: 'pending', draftedByActorId: instance.systemId, createdAt: at, updatedAt: at })}`
       const message = yield* turn('Post the review card')
+      assert.include(
+        yield* callTool(access, 'post_review', {
+          pull_request: h.pull.url,
+          verdict: 'comment',
+          body: 'Do not post a separate review',
+          commit: h.pull.headSha,
+          message,
+        }),
+        `This pull request has review draft ${draft}`,
+      )
       assert.include(yield* callTool(access, 'post_review', { draft, message }), '"state":"posted"')
       assert.include(yield* callTool(access, 'post_review', { draft, message }), '"state":"posted"')
       assert.lengthOf(h.github.reviewsPosted, 1)
@@ -412,5 +422,123 @@ describe('the lead and coordinator’s integrations over MCP', () => {
       assert.include(denied, 'working folder')
       assert.lengthOf(h.sent, 0)
     }).pipe(Effect.provide(h.layer), Effect.ensuring(Effect.sync(() => removeTreeSync(outside))))
+  })
+})
+
+describe('integration reads and checked writes', () => {
+  it.live('creates a Linear document and removes a relation, refusing missing data before contacting Linear', () => {
+    const h = harness((call) => {
+      const query = String(call.body['query'])
+      if (query.includes('documentCreate')) return { data: { result: { success: true, document: { id: 'new-doc' } } } }
+      if (query.includes('issueRelationDelete')) return { data: { result: { success: true } } }
+      if (query.includes('issueRelations')) return { data: { result: { nodes: [{ id: 'old-relation' }] } } }
+      return { data: { viewer: { id: 'me' } } }
+    })
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const message = yield* turn('Create the release notes and remove the obsolete relation')
+      assert.include(yield* callTool(access, 'save_linear_resource', { entity: 'document', message }), 'Give data')
+      assert.include(yield* callTool(access, 'save_linear_resource', { entity: 'document', data: {}, message }), 'Give data')
+      assert.include(
+        yield* callTool(access, 'change_issue_relation', { issue: 'MER-1', related: 'MER-2', message }),
+        'Give related and type',
+      )
+      assert.lengthOf(h.sent, 0)
+      assert.include(
+        yield* callTool(access, 'save_linear_resource', {
+          entity: 'document',
+          data: { title: 'Release notes' },
+          message,
+        }),
+        'new-doc',
+      )
+      assert.include(yield* callTool(access, 'change_issue_relation', { issue: 'MER-1', remove: 'old-relation', message }), 'success')
+      yield* callTool(access, 'read_issue_relations', { issue: 'MER-1' })
+      yield* callTool(access, 'list_linear_resource', { entity: 'document', filter: { title: { eq: 'Release notes' } } })
+      const calls = h.sent.map(({ body }) => body)
+      assert.isTrue(
+        calls.some(
+          ({ query, variables }) => String(query).includes('documentCreate') && JSON.stringify(variables).includes('Release notes'),
+        ),
+      )
+      assert.isTrue(
+        calls.some(
+          ({ query, variables }) => String(query).includes('issueRelationDelete') && JSON.stringify(variables).includes('old-relation'),
+        ),
+      )
+      assert.isTrue(calls.some(({ query }) => String(query).includes('relations(')))
+      assert.isTrue(calls.some(({ variables }) => JSON.stringify(variables)?.includes('"filter":{"title":{"eq":"Release notes"}}')))
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('reads attachments as a paged resource or as links in GitHub comments', () => {
+    const h = harness((call) =>
+      call.url.includes('/comments')
+        ? [{ id: 42, body: '[Report](https://files.test/report)', user: { login: 'ada' } }]
+        : { data: { issue: { attachments: { nodes: [{ id: 'a1', title: 'Report' }], pageInfo: { hasNextPage: false } } } } },
+    )
+    const issue = h.github.addIssue({ ref: 'meridian/api#12', title: 'Retry once' })
+    return Effect.gen(function* () {
+      const { access } = yield* coordinator
+      assert.include(yield* callTool(access, 'read_issue_attachments', { issue: issue.url }), '"source":"comments"')
+      assert.include(yield* callTool(access, 'read_issue_attachments', { issue: issue.url }), '[Report]')
+      assert.include(yield* callTool(access, 'read_issue_attachments', { issue: 'MER-1' }), '"title":"Report"')
+      assert.deepStrictEqual(h.sent.at(-1)?.body['variables'], { id: 'issue-1', first: 50, after: null })
+      assert.include(yield* callTool(access, 'read_issue_attachments', { issue: 'MER-1', cursor: 'last', limit: 1 }), '"id":"a1"')
+      assert.deepStrictEqual(h.sent.at(-1)?.body['variables'], { id: 'issue-1', first: 1, after: 'last' })
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('refuses to edit a comment from another issue or a comment that no longer has an issue', () => {
+    const h = harness((call) =>
+      call.url.includes('/comments/')
+        ? { issue_url: 'https://api.github.com/repos/meridian/api/issues/99' }
+        : { data: { comment: { issue: null } } },
+    )
+    const issue = h.github.addIssue({ ref: 'meridian/api#12', title: 'Retry once' })
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const message = yield* turn('Correct the retry comment')
+      for (const target of [issue.url, 'MER-1']) {
+        assert.include(
+          yield* callTool(access, 'edit_issue_comment', {
+            issue: target,
+            comment: '42',
+            body: 'Retry once',
+            message,
+          }),
+          'That comment belongs to another issue',
+        )
+      }
+      assert.lengthOf(h.sent, 2)
+      assert.isFalse(h.sent.some(({ body, method }) => method === 'PATCH' || String(body['query']).includes('mutation')))
+    }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('explains when a conversation has no attachment folder and rejects folders or oversized files', () => {
+    const h = harness()
+    return Effect.gen(function* () {
+      const { access, turn } = yield* coordinator
+      const message = yield* turn('Attach the report')
+      const task = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: access.projectId,
+        title: 'Draft without a workspace',
+        draft: true,
+      })
+      const sql = yield* SqlClient.SqlClient
+      yield* sql`UPDATE workspaces SET path = ${join(tmpdir(), task.taskId, 'missing')} WHERE task_id = ${task.taskId}`
+      const lead = yield* turnsFor({ ...access, role: 'lead', taskId: task.taskId, threadId: task.threadId, sessionId: 'none' })
+      const upload = (path: string) => callTool(access, 'upload_issue_attachment', { issue: 'MER-1', path, message })
+      assert.include(yield* callTool(lead.access, 'upload_issue_attachment', { issue: 'MER-1', path: 'report.txt' }), 'no working folder')
+      const { folder } = yield* agentFolderOf(access.threadId)
+      if (folder === null) return assert.fail('the coordinator should have a folder')
+      mkdirSync(folder, { recursive: true })
+      assert.include(yield* upload('.'), 'Choose a regular file')
+      writeFileSync(join(folder, 'oversized.txt'), Buffer.alloc(5 * 1024 * 1024 + 1))
+      assert.include(yield* upload('oversized.txt'), 'at most 5 MiB')
+      assert.include(yield* upload('missing.txt'), 'ENOENT')
+      assert.lengthOf(h.sent, 0)
+    }).pipe(Effect.provide(h.layer))
   })
 })

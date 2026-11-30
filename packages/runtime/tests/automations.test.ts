@@ -4,14 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import type { AutomationCard, AutomationDefinition } from '@althar/contracts'
+import { ConnectorFailed } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
-import type { ProjectId } from '@althar/domain'
+import { Ids, newId, type ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Clock, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../src/Accounts'
-import { AutomationRefused, Automations } from '../src/Automations'
+import { AutomationRefused, Automations, OPEN_AT_ONCE, REVIEWS_A_RUN, RUNS_A_DAY } from '../src/Automations'
 import type { AutomationOptions } from '../src/Config'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
@@ -21,6 +22,7 @@ import { Plans } from '../src/Plans'
 import { Policies } from '../src/Policies'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
+import { timestamp } from '../src/records'
 import { Reviews } from '../src/Reviews'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
@@ -502,6 +504,288 @@ describe('automations', () => {
       }).pipe(Effect.provide(clock.on(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { automations: clock.options }))))))
     },
   )
+
+  it.live('restores paused and unchanged definitions on Undo and leaves a proposal’s first card alone', () => {
+    const clock = clockAt('2026-10-21T10:00:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const cards = sql<{ id: string; content: string }>`
+        SELECT id, content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation' ORDER BY sequence`
+      const automationId = yield* automations.propose({ projectId, threadId, actorId, definition: NOTES })
+      const original = (yield* cards)[0]?.id ?? ''
+      assert.deepInclude(yield* Effect.flip(automations.undo('missing', actorId)), { _tag: 'NotFound', kind: 'thread item' })
+      assert.deepInclude(yield* Effect.flip(automations.read('missing')), { _tag: 'NotFound', kind: 'automation' })
+      assert.deepInclude(yield* Effect.flip(automations.make({ projectId: 'missing', actorId, definition: NOTES })), {
+        _tag: 'NotFound',
+        kind: 'project',
+      })
+      yield* automations.pause(automationId, actorId)
+      yield* automations.undo(original, actorId)
+      assert.deepInclude(yield* automationRow(automationId), { definition: 1, state: 'proposed' })
+
+      // Answering an old card keeps the original start time and doesn't attach an answer to an ordinary proposal.
+      yield* automations.turnOn(automationId, actorId, original)
+      const started = sql<{ since: string; revision: number }>`SELECT since, revision FROM automations WHERE id = ${automationId}`
+      const before = yield* started
+      clock.set('2026-10-21T11:00:00Z')
+      yield* automations.turnOn(automationId, actorId, 'missing')
+      assert.deepStrictEqual(yield* started, before)
+      assert.isNull((JSON.parse((yield* cards)[0]?.content ?? '{}') as AutomationCard).ask)
+
+      yield* automations.pause(automationId, actorId)
+      yield* automations.pause(automationId, actorId)
+      const change = (definition: AutomationDefinition) => automations.changeFor({ automationId, threadId, actorId, definition })
+      assert.deepStrictEqual(yield* change({ ...NOTES, prompt: 'Write more.' }), { again: true })
+      assert.strictEqual((yield* automations.read(automationId)).state, 'proposed')
+      yield* automations.undo((yield* cards).at(-1)?.id ?? '', actorId)
+      assert.deepInclude(yield* automations.read(automationId), { definition: NOTES, state: 'paused', pausedBy: 'person', nextAt: null })
+      assert.deepStrictEqual(yield* change({ ...NOTES, minutes: 30 }), { again: false })
+      yield* automations.undo((yield* cards).at(-1)?.id ?? '', actorId)
+      assert.deepInclude(yield* automations.read(automationId), { definition: NOTES, state: 'paused' })
+      yield* automations.setPostsReviews(automationId, true, actorId)
+      assert.isTrue((yield* automations.read(automationId)).postsReviews)
+      yield* automations.setPostsReviews(automationId, false, actorId)
+      assert.isFalse((yield* automations.read(automationId)).postsReviews)
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('leaves an unreadable saved definition out of the list and clears its scheduled time on the card', () =>
+    Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const automationId = yield* automations.propose({ projectId, threadId, actorId, definition: NOTES })
+      yield* sql`UPDATE automation_definitions SET parts = '{}' WHERE automation_id = ${automationId}`
+      yield* automations.turnOn(automationId, actorId)
+      const [card] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation'`
+      assert.deepInclude(JSON.parse(card?.content ?? '{}'), { state: 'on', nextAt: null, definition: NOTES })
+      assert.deepStrictEqual(yield* automations.list(projectId), [])
+      assert.deepInclude(yield* Effect.flip(automations.read(automationId)), { message: "“Release notes” can't be read; make it again." })
+      assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+    }).pipe(Effect.provide(runtime())),
+  )
+
+  it.live('refuses a run at the open pull request limit and the day’s run limit', () => {
+    const clock = clockAt('2026-10-21T10:00:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const automationId = yield* automations.make({
+        projectId,
+        actorId,
+        definition: { ...NOTES, work: { kind: 'task', review: null, end: 'draft' } },
+      })
+      const task = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId,
+        title: 'Open changes',
+      })
+      const at = yield* timestamp
+      for (let index = 1; index <= OPEN_AT_ONCE; index++) {
+        yield* sql`INSERT INTO external_links ${sql.insert({
+          id: yield* newId(Ids.externalLink),
+          projectId,
+          taskId: task.taskId,
+          product: 'github',
+          kind: 'change',
+          externalId: String(index),
+          ref: `#${index}`,
+          key: `meridian/api#${index}`,
+          url: `${HOST}/meridian/api/pull/${index}`,
+          snapshot: '{"state":"open"}',
+          createdAt: at,
+          updatedAt: at,
+        })}`
+      }
+      const history = yield* Effect.forEach(
+        Array.from({ length: RUNS_A_DAY }, (_, index) => index),
+        (index) =>
+          Effect.map(newId(Ids.automationOccurrence), (id) => ({
+            id,
+            projectId,
+            automationId,
+            definition: 1,
+            cause: 'now',
+            slot: `now:${id}`,
+            state: 'made',
+            taskId: index === 0 ? task.taskId : null,
+            dueAt: at,
+            firedAt: at,
+            endedAt: at,
+          })),
+      )
+      yield* sql`INSERT INTO automation_occurrences ${sql.insert(history)}`
+      const run = automations.runNow(automationId, actorId)
+      assert.deepInclude(yield* Effect.flip(run), { message: `${OPEN_AT_ONCE} of its pull requests were open.` })
+      yield* sql`UPDATE external_links SET snapshot = '{"state":"merged"}' WHERE task_id = ${task.taskId}`
+      assert.deepInclude(yield* Effect.flip(run), { message: `Automations had run ${RUNS_A_DAY} times today.` })
+      assert.lengthOf(yield* occurrencesOf(automationId), RUNS_A_DAY)
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
+
+  it.live('distinguishes a review listing the host refused from a project with no connected review host', () => {
+    const clock = clockAt('2026-10-21T10:00:00Z')
+    const { at, github } = withOneToReview()
+    const connectors = fakeConnectors({
+      github: {
+        ...github,
+        listChanges: () => Effect.fail(new ConnectorFailed({ product: 'github', reason: 'forbidden', message: 'Listing denied.' })),
+      },
+    })
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const disconnected = yield* opened
+      const connected = yield* openedOn(at.working)
+      for (const [projectId, reason] of [
+        [disconnected, 'None of the project’s repositories is on a host connected for pull request reviews.'],
+        [connected, 'Listing denied.'],
+      ] as const) {
+        const automationId = yield* automations.make({ projectId, actorId, definition: REVIEW })
+        yield* automations.runNow(automationId, actorId)
+        const [run] = yield* occurrencesOf(automationId)
+        assert.deepInclude(run, { state: 'failed', taskId: null })
+        assert.include(run?.reason ?? '', reason)
+      }
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options, connectors }))))
+  })
+
+  it.live('reports reviews left for another run and records which listed pull requests closed before review', () => {
+    const clock = clockAt('2026-10-21T10:00:00Z')
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    const path = ['meridian', 'api']
+    github.addRepository(path)
+    for (let index = 1; index <= REVIEWS_A_RUN + 1; index++)
+      github.addPullRequest({ path, title: `Fix ${index}`, author: 'teammate', body: '' })
+    const connectors = fakeConnectors({
+      github: {
+        ...github,
+        listChanges: (...args) =>
+          Effect.tap(github.listChanges(...args), ({ changes }) =>
+            Effect.sync(() => {
+              // The teammates close their pull requests after the listing, before the automation reads each.
+              for (const change of changes) github.close(change.number)
+            }),
+          ),
+      },
+    })
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const projectId = yield* openedOn(at.working)
+      const automationId = yield* automations.make({ projectId, actorId, definition: REVIEW })
+      yield* automations.runNow(automationId, actorId)
+      const [listing, ...reviews] = yield* occurrencesOf(automationId)
+      assert.deepInclude(listing, { state: 'made', reason: `Found ${REVIEWS_A_RUN} new pull requests; 1 more wait for its next run.` })
+      assert.lengthOf(reviews, REVIEWS_A_RUN)
+      for (const [index, review] of reviews.entries()) {
+        assert.deepInclude(review, { state: 'failed', taskId: null, subjectTitle: `#${index + 1} Fix ${index + 1}` })
+        assert.include(review.reason, 'is closed, so there’s nothing to review.')
+      }
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options, connectors }))))
+  })
+
+  it.live('waits for the computer to settle before taking a late slot', () => {
+    const clock = clockAt('2026-10-21T07:59:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const projectId = yield* opened
+      const automationId = yield* automations.make({ projectId, actorId, definition: NOTES, on: true })
+      clock.set('2026-10-21T08:08:00Z')
+      yield* automations.setAllPaused(false)
+      yield* Effect.sleep('300 millis')
+      assert.deepStrictEqual(yield* occurrencesOf(automationId), [])
+      clock.set('2026-10-21T08:11:00Z')
+      yield* automations.setAllPaused(false)
+      const [run] = yield* until(occurrencesOf(automationId), (rows) => rows[0]?.taskId != null)
+      assert.deepInclude(run, { cause: 'schedule', slot: '2026-10-21T09:00' })
+      assert.lengthOf(yield* occurrencesOf(automationId), 1)
+    }).pipe(
+      Effect.provide(
+        clock.on(runtime(':memory:', {}, { automations: { ...clock.options, tick: Duration.minutes(1), settle: Duration.minutes(2) } })),
+      ),
+    )
+  })
+
+  it.live('keeps failure streaks by slot even when one of the slot’s reviews is unfinished or made something', () => {
+    const clock = clockAt('2026-10-21T10:00:00Z')
+    return Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const automationId = yield* automations.make({ projectId, actorId, definition: REVIEW, on: true })
+      const at = yield* timestamp
+      const previous = [
+        ['monday', '', 'failed'],
+        ['tuesday', 'first', 'failed'],
+        ['tuesday', 'second', 'made'],
+        ['wednesday', 'first', 'failed'],
+        ['wednesday', 'second', 'skipped'],
+        ['thursday', 'first', 'failed'],
+        ['thursday', 'second', 'nothing'],
+      ] as const
+      const rows = yield* Effect.forEach(previous, ([slot, subject, state], index) =>
+        Effect.map(newId(Ids.automationOccurrence), (id) => ({
+          id,
+          projectId,
+          automationId,
+          definition: 1,
+          cause: 'now',
+          slot,
+          subject,
+          state,
+          dueAt: at,
+          firedAt: new Date(Date.parse(at) - (previous.length - index) * 1000).toISOString(),
+          endedAt: at,
+        })),
+      )
+      yield* sql`INSERT INTO automation_occurrences ${sql.insert(rows)}`
+      // With the newest slot mixed, two failed slots can be ignored by the older made slot.
+      yield* automations.runNow(automationId, actorId)
+      assert.strictEqual((yield* automations.read(automationId)).state, 'on')
+
+      // A sibling still starting leaves the slot without an outcome, even with a failed sibling.
+      const orphan = yield* (yield* Projects).createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId,
+        title: 'Review stopped before starting',
+      })
+      yield* (yield* Tasks).abandon({ envelope: yield* Runtime.envelope('task.abandon', {}), taskId: orphan.taskId })
+      yield* sql`UPDATE automation_occurrences SET state = 'starting', ended_at = NULL
+        WHERE automation_id = ${automationId} AND slot = 'thursday' AND subject = 'second'`
+      const failed = yield* newId(Ids.automationOccurrence)
+      yield* sql`INSERT INTO automation_occurrences ${sql.insert({
+        id: failed,
+        projectId,
+        automationId,
+        definition: 1,
+        cause: 'now',
+        slot: 'friday',
+        subject: 'first',
+        state: 'running',
+        taskId: orphan.taskId,
+        dueAt: at,
+        firedAt: yield* timestamp,
+      })}`
+      const [run] = yield* until(
+        sql<{ state: string; reason: string }>`SELECT state, reason FROM automation_occurrences WHERE id = ${failed}`,
+        (runs) => runs[0]?.state === 'failed',
+      )
+      assert.deepStrictEqual(run, { state: 'failed', reason: 'Its task was abandoned.' })
+      assert.deepInclude(yield* automations.read(automationId), { state: 'paused', pausedBy: 'itself' })
+    }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))
+  })
 
   it.live('run on an agent that pays per use, as on any other', () => {
     const clock = clockAt('2026-10-21T07:59:00Z')

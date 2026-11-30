@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -8,7 +8,16 @@ import { MessageChannel } from 'node:worker_threads'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ledger } from '@althar/persistence-sqlite'
 import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
-import { Api, CANVASES_FOLDER, clientProtocol, emitterPort, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
+import {
+  Api,
+  CANVAS_LIMITS,
+  CANVASES_FOLDER,
+  clientProtocol,
+  emitterPort,
+  manifestBytes,
+  type ThreadItem,
+  type ThreadSnapshot,
+} from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -16,10 +25,10 @@ import { SqlClient } from 'effect/sql'
 import { until } from '@althar/testing/effect'
 
 import { connection, services } from '../src/Api'
-import type { Artifacts } from '../src/Artifacts'
+import { artifactPath, Artifacts } from '../src/Artifacts'
 import type { RuntimeOptions, Shot } from '../src/Config'
 import { asideFor, canvasesIn, holdsOnly, isCopyPath, manifestOf, readCopy, readVersionFiles } from '../src/canvasFiles'
-import { entryAmong, titleFromName } from '../src/Canvases'
+import { Canvases, entryAmong, titleFromName } from '../src/Canvases'
 import { Connections } from '../src/Connections'
 import { Folders } from '../src/Folders'
 import { git, gitExactly, gitOutcome, gitWithInput } from '../src/git'
@@ -421,6 +430,218 @@ describe('a project’s canvases', () => {
         assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'three' }), 'No canvas is called three in this project.')
         assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'two', version: 4 }), 'two has no v4: its latest is v1.')
         assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'two', version: 0 }), 'version should be a version’s number')
+      }),
+    ),
+  )
+
+  it.live('refuses malformed descriptions and resolution requests without writing a version or an answer', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first } = yield* project(setup)
+        const askAsLead = (name: string, input: Record<string, unknown>) => ask(setup, first.access, name, input)
+        draw(first.folder, 'flow', { 'README.md': '# Flow' })
+        for (const [input, reason] of [
+          [{ title: 42 }, 'title should be text'],
+          [{ entry: 'a'.repeat(501) }, 'entry is 501 characters long'],
+          [{ note: 'before\u0000after' }, 'note can’t hold a null character'],
+          [{ name: '   ' }, 'Give the canvas’s name'],
+        ] as const) {
+          assert.include(yield* askAsLead('canvas_publish', { name: 'flow', ...input }), reason)
+        }
+        assert.deepStrictEqual(yield* setup.client.ListCanvases({ projectId: first.access.projectId }), [])
+        assert.include(yield* askAsLead('canvas_publish', { name: 'flow', title: ' ' }), 'Flow, 1 file')
+        const comment = 'ccm_' + '1'.repeat(32)
+        for (const [input, reason] of [
+          [{ comments: [] }, 'Give comments'],
+          [{ comments: ['#1'] }, 'Each of comments is an id'],
+          [{ comments: [comment], version: 9 }, 'flow has no v9'],
+        ] as const) {
+          assert.include(yield* askAsLead('canvas_resolve', { name: 'flow', ...input }), reason)
+        }
+        assert.deepStrictEqual(yield* setup.sql`SELECT * FROM canvas_resolutions`, [])
+      }),
+    ),
+  )
+
+  it.live('keeps a canvas’s history when its manifest or entry goes missing from the artifact store', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, second } = yield* project(setup)
+        const canvases = Context.get(setup.context, Canvases)
+        const root = Context.get(setup.context, Artifacts).root ?? ''
+        draw(first.folder, 'flow', { 'README.md': '# Flow' })
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name: 'flow' }), 'Published flow v1')
+        const [version] = yield* setup.sql<{ canvasId: string; manifest: string; entrySha256: string }>`
+          SELECT canvas_id, manifest, entry_sha256 FROM canvas_versions`
+        if (version === undefined) throw new Error('Expected the published canvas version.')
+        const missing = yield* Effect.flip(canvases.get('cnv_' + '0'.repeat(32)))
+        assert.deepInclude(missing, { _tag: 'NotFound', kind: 'canvas' })
+        const manifest = artifactPath(root, version.manifest)
+        rmSync(artifactPath(root, version.entrySha256))
+        assert.deepInclude(yield* Effect.flip(canvases.text(version.canvasId, 1)), { _tag: 'NotFound', kind: 'canvas_text' })
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'flow' }), 'files aren’t in Althar’s store')
+        assert.isFalse(existsSync(join(second.folder, CANVASES_FOLDER, 'flow')))
+        rmSync(manifest)
+        assert.deepInclude(yield* Effect.flip(canvases.text(version.canvasId, 1)), { _tag: 'NotFound', kind: 'canvas_text' })
+        assert.lengthOf((yield* canvases.get(version.canvasId)).versions, 1)
+        // The agent holding the original can restore the bytes by publishing again.
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name: 'flow' }), 'Published flow v2 on v1')
+        assert.strictEqual((yield* canvases.text(version.canvasId, 2)).text, '# Flow')
+      }),
+    ),
+  )
+
+  it.live('reports when a restored canvas has no versions and lets the original author publish it again', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, second } = yield* project(setup)
+        const canvases = Context.get(setup.context, Canvases)
+        const name = 'flow'
+        draw(first.folder, name, { 'README.md': '# Flow' })
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name, title: 'Checkout flow' }), 'Published flow v1')
+        const [canvas] = yield* setup.client.ListCanvases({ projectId: first.access.projectId })
+        if (canvas === undefined) throw new Error('Expected the published canvas.')
+        // A partial restore kept the canvas and the lead’s copy, but none of its version rows.
+        yield* setup.sql`DELETE FROM canvas_versions WHERE canvas_id = ${canvas.id}`
+        assert.deepStrictEqual(yield* canvases.list(first.access.projectId, false), [])
+        assert.deepInclude(yield* Effect.flip(canvases.get(canvas.id)), { _tag: 'NotFound', kind: 'canvas' })
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name }), 'flow has no v?: its latest is v0.')
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name, version: 1 }), 'flow has no v1: its latest is v0.')
+        yield* setup.sql`DELETE FROM canvas_copies WHERE canvas_id = ${canvas.id}`
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name }), 'Published flow v1')
+        assert.strictEqual((yield* canvases.get(canvas.id)).summary.latest.title, 'Checkout flow')
+
+        rmSync(second.folder, { recursive: true })
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name }), 'Your folder isn’t on this computer right now')
+        assert.isFalse(existsSync(second.folder))
+      }),
+    ),
+  )
+
+  it.live('publishes only when both its files and the manifest can be stored', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first } = yield* project(setup)
+        const root = Context.get(setup.context, Artifacts).root
+        if (root === null) throw new Error('Expected a local artifact store.')
+        draw(first.folder, 'flow', { 'README.md': '# Flow' })
+        const read = readCopy(join(first.folder, CANVASES_FOLDER, 'flow'))
+        if (!read.ok) throw new Error(read.why)
+        const [entry] = read.files
+        if (entry === undefined) throw new Error('Expected README.md.')
+        const digest = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
+        const file = artifactPath(root, digest(entry.bytes))
+        const manifest = artifactPath(root, digest(manifestBytes(manifestOf('README.md', read.files))))
+        const publish = ask(setup, first.access, 'canvas_publish', { name: 'flow' })
+        for (const obstructed of [file, manifest]) {
+          mkdirSync(obstructed, { recursive: true })
+          assert.include(yield* publish, 'Althar couldn’t keep the canvas’s files on this computer.')
+          assert.deepStrictEqual(yield* setup.client.ListCanvases({ projectId: first.access.projectId }), [])
+          assert.deepStrictEqual(yield* setup.sql`SELECT canvas_id FROM canvas_versions`, [])
+          rmSync(obstructed, { recursive: true })
+        }
+        assert.include(yield* publish, 'Published flow v1')
+        assert.isTrue(existsSync(file))
+        assert.isTrue(existsSync(manifest))
+      }),
+    ),
+  )
+
+  it.live('keeps the old revision readable when a new title is chosen and refuses to read an oversized entry as text', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, second } = yield* project(setup)
+        const publish = (access: ToolAccess, args: Record<string, unknown>) =>
+          ask(setup, access, 'canvas_publish', { name: 'flow', ...args })
+        draw(first.folder, 'flow', { 'README.md': '# Flow' })
+        assert.include(yield* publish(first.access, {}), 'Published flow v1')
+        assert.include(yield* ask(setup, second.access, 'canvas_get', { name: 'flow' }), 'Put v1 in')
+        assert.include(yield* publish(first.access, { title: 'Checkout flow', note: 'Title only.' }), 'Published flow v2 on v1')
+        draw(second.folder, 'flow', { 'README.md': '# Draft' })
+        const stale = yield* publish(second.access, {})
+        assert.include(stale, 'has published v2 since (“Title only.”)')
+        assert.strictEqual(readFileSync(join(second.folder, CANVASES_FOLDER, 'flow', 'README.md'), 'utf8'), '# Draft')
+        draw(first.folder, 'flow', { 'README.md': 'X'.repeat(CANVAS_LIMITS.text + 1) })
+        assert.include(yield* publish(first.access, {}), 'Published flow v3 on v2')
+        const [canvas] = yield* setup.client.ListCanvases({ projectId: first.access.projectId })
+        if (canvas === undefined) throw new Error('Expected the published canvas.')
+        const canvases = Context.get(setup.context, Canvases)
+        assert.strictEqual((yield* canvases.text(canvas.id, 1)).text, '# Flow')
+        assert.deepInclude(yield* Effect.flip(canvases.text(canvas.id, 3)), { _tag: 'NotFound', kind: 'canvas_text' })
+        const detail = yield* canvases.get(canvas.id)
+        assert.deepStrictEqual(
+          detail.versions.map((version) => version.title),
+          ['Flow', 'Checkout flow', 'Checkout flow'],
+        )
+      }),
+    ),
+  )
+
+  it.live('lists grouped canvases and reads the person’s element anchors and unanswered notes in words', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const setup = yield* connected
+        const { first, second, coordinatorThread } = yield* project(setup)
+        draw(first.folder, 'flow', { 'index.html': '<h1>Checkout</h1>' })
+        assert.include(yield* ask(setup, first.access, 'canvas_publish', { name: 'flow', group: 'checkout' }), 'Published flow v1')
+        const [canvas] = yield* setup.client.ListCanvases({ projectId: first.access.projectId })
+        if (canvas === undefined) throw new Error('Expected the published canvas.')
+        yield* setup.client.Send({
+          commandId: commandId(),
+          threadId: coordinatorThread,
+          body: 'Review the checkout',
+          disposition: 'after_current',
+          canvasComments: [
+            { canvasId: canvas.id, version: 1, anchor: { kind: 'whole' }, body: 'Check contrast' },
+            { canvasId: canvas.id, version: 1, anchor: { kind: 'passage', text: 'Checkout', heading: 'Start' }, body: 'Rename this' },
+            {
+              canvasId: canvas.id,
+              version: 1,
+              anchor: { kind: 'element', label: 'Checkout button', selector: '#buy', text: '' },
+              body: 'Left align',
+            },
+            {
+              canvasId: canvas.id,
+              version: 1,
+              anchor: { kind: 'element', label: 'Header', selector: 'h1', text: 'Checkout', board: 'Desktop' },
+              body: 'More space',
+            },
+            {
+              canvasId: canvas.id,
+              version: 1,
+              anchor: { kind: 'element', label: 'Total', selector: '#total', text: '$5', board: 'Mobile', page: 'Cart' },
+              body: 'Make this larger',
+            },
+          ],
+        })
+        const get = yield* ask(setup, second.access, 'canvas_get', { name: 'flow' })
+        assert.include(get, 'It has 5 open comments')
+        const list = yield* ask(setup, second.access, 'canvas_list')
+        for (const words of ['in the group checkout', '5 open comments', 'the lead of Redesign sign-in has a copy of v1'])
+          assert.include(list, words)
+        const detail = yield* setup.client.GetCanvas({ canvasId: canvas.id })
+        const [firstComment, secondComment] = detail.comments
+        assert.include(
+          yield* ask(setup, second.access, 'canvas_resolve', { name: 'flow', version: 1, comments: [firstComment?.id, secondComment?.id] }),
+          'Marked 2 comments on flow as answered by v1',
+        )
+        yield* ask(setup, first.access, 'canvas_archive', { name: 'flow' })
+        const read = yield* ask(setup, second.access, 'canvas_read', { name: 'flow' })
+        for (const words of [
+          'Flow (archived), in the group checkout',
+          'on the whole canvas: Check contrast',
+          'on “Checkout” under Start: Rename this',
+          'on Checkout button (#buy): Left align',
+          'on Header (h1): “Checkout” on the board Desktop: More space',
+          'on Total (#total): “$5” on the board Mobile of the page Cart: Make this larger',
+          'answered by v1',
+        ])
+          assert.include(read, words)
       }),
     ),
   )

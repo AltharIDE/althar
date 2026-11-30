@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -79,6 +79,23 @@ describe('where new tasks’ folders go, as the app and the command line both re
     )
   })
 
+  it('reads the actual desktop profile and disregards a relative path or a non-object setting', () => {
+    const profile = mkdtempSync(join(tmpdir(), 'althar-folders-profile-'))
+    try {
+      const choice = join(profile, 'Task folders')
+      const settings = join(profile, 'desktop.json')
+      assert.isNull(chosenWorktrees(profile))
+      writeFileSync(settings, JSON.stringify({ taskFolders: choice }))
+      assert.strictEqual(chosenWorktrees(profile), choice)
+      for (const kept of [null, 'Task folders', { taskFolders: 'Task folders' }, { taskFolders: 42 }]) {
+        writeFileSync(settings, JSON.stringify(kept))
+        assert.isNull(chosenWorktrees(profile))
+      }
+    } finally {
+      rmSync(profile, { recursive: true, force: true })
+    }
+  })
+
   it('goes by ALTHAR_WORKTREES, then the chosen folder where it is there, then the default', () => {
     const there = only('/Volumes/SSD/Althar')
     assert.deepStrictEqual(worktreesFrom({ ALTHAR_WORKTREES: '/w' }, '/Volumes/SSD/Althar', '/d', there), {
@@ -93,6 +110,24 @@ describe('where new tasks’ folders go, as the app and the command line both re
 })
 
 describe('where a new task’s folder goes as it is made, the drive taken out and put back with no one looking', () => {
+  it('uses a new choice immediately while the previous drive is still marked missing', () => {
+    const looked: string[] = []
+    const roots = taskRoot(
+      '/default',
+      '/unplugged',
+      () => 100,
+      (folder) => {
+        looked.push(folder)
+        return folder === '/connected'
+      },
+    )
+    assert.strictEqual(roots.root(), '/default')
+    roots.choose('/connected')
+    assert.strictEqual(roots.chosen, '/connected')
+    assert.strictEqual(roots.root(), '/connected')
+    assert.deepStrictEqual(looked, ['/unplugged', '/connected'])
+  })
+
   it('checks the chosen folder for each new task: a drive taken out just after a check that found it is found gone by the next', () => {
     let plugged = true
     let clock = 0

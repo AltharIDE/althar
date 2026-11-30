@@ -576,6 +576,195 @@ describe('the person’s word through the tool boundary', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('refuses malformed task merge and release waits before keeping any step', () =>
+    Effect.gen(function* () {
+      const s = yield* setup('lead')
+      const message = yield* s.say()
+      const taskId = s.access.taskId ?? ''
+      const merge: ErrandStep = {
+        key: 'merge',
+        tool: 'merge_pull_request',
+        taskId,
+        target: `task:${taskId}`,
+        request: {},
+        waits: [{ kind: 'task_pull_request', target: taskId }],
+      }
+      for (const [steps, reason] of [
+        [[], 'distinct keys'],
+        [[merge, merge], 'distinct keys'],
+        [[{ ...merge, key: '' }], 'needs a tool, target and what it waits on'],
+        [[{ ...merge, tool: '' }], 'needs a tool, target and what it waits on'],
+        [[{ ...merge, target: '' }], 'needs a tool, target and what it waits on'],
+        [[{ ...merge, waits: [] }], 'needs a tool, target and what it waits on'],
+        [[{ ...merge, tool: 'test_asked' }], 'A task PR merge uses tool'],
+        [[{ ...merge, taskId: undefined }], 'A task PR merge uses tool'],
+        [[{ ...merge, head: 'head-a' }], 'A task PR merge uses tool'],
+        [[{ ...merge, branch: 'main' }], 'A task PR merge uses tool'],
+        [[{ ...merge, target: 'task:no-such-task' }], 'task target must name the same task'],
+        [[{ ...merge, request: { title: 'New title' } }], 'A task PR merge request is'],
+        [[{ ...merge, request: { method: 3 } }], 'A task PR merge request is'],
+        [[{ ...merge, request: { method: 'fast-forward' } }], 'A task PR merge request is'],
+        [[{ ...merge, request: { method: 'squash', now: 'yes' } }], 'A task PR merge request is'],
+        [[{ ...merge, waits: [{ kind: 'checks', target: 'head-a' }] }], 'A task PR merge waits on task_pull_request'],
+        [[{ ...merge, waits: [{ kind: 'task_pull_request', target: '   ' }] }], 'nonempty target'],
+        [[{ ...merge, waits: [{ kind: 'task_pull_request', target: 'missing' }] }], 'wait must name this step’s task'],
+        [[{ ...merge, target: 'repo/#1' }], 'task_pull_request watches a merge_pull_request step'],
+        [[{ ...s.step, waits: [{ kind: 'task_merged', target: taskId }] }], 'task_merged watches a push_tag step'],
+        [[{ ...s.step, tool: 'publish_release', waits: s.step.waits }], 'Use: draft'],
+        [[{ ...s.step, waits: [{ kind: 'run', target: 'v1' }] }], 'run watches a release step'],
+      ] satisfies ReadonlyArray<readonly [ReadonlyArray<ErrandStep>, string]>) {
+        const refused = yield* Effect.flip(s.errands.keep(s.access, message, steps))
+        assert.include(refused.message, reason)
+      }
+      assert.deepStrictEqual(yield* s.sql`SELECT id FROM errands`, [])
+      assert.deepStrictEqual(yield* s.sql`SELECT errand_id FROM errand_steps`, [])
+      const valid = { ...merge, request: { method: 'squash', now: false } }
+      const id = yield* s.errands.keep(s.access, message, [valid])
+      assert.strictEqual(yield* s.errands.keep(s.access, message, [valid]), id)
+      assert.deepStrictEqual(yield* s.sql`SELECT errand_id FROM errand_steps`, [{ errandId: id }])
+    }).pipe(Effect.provide(slowDays())),
+  )
+
+  it.live('needs a live turn or a recorded press and leaves closed errands closed', () =>
+    Effect.gen(function* () {
+      const s = yield* setup('lead')
+      const message = yield* s.say()
+      const id = yield* s.errands.keep(s.access, message, [s.step])
+      const ask = (errandId: string, read: FreshAction) =>
+        s.errands.execute(s.step.tool, s.access, {
+          errandId,
+          step: s.step.key,
+          target: s.step.target,
+          request: s.step.request,
+          ...(s.step.head === undefined ? {} : { head: s.step.head }),
+          ...(s.step.branch === undefined ? {} : { branch: s.step.branch }),
+          read: Effect.succeed(read),
+          act: () => Effect.die('An already finished action must not run again.'),
+        })
+      const project = s.access.projectId as ProjectId
+      const taskId = s.access.taskId ?? ''
+      assert.match((yield* errandLines(project, taskId))[0] ?? '', /^Waiting for repo\/#1: checks head-a/)
+      assert.include((yield* Effect.flip(s.errands.resume(s.access, id, message))).message, 'Only a paused errand')
+      assert.include((yield* Effect.flip(s.errands.pause({ ...s.access, role: 'reviewer' }, id, 'Hold it.'))).message, 'does not belong')
+      assert.include((yield* Effect.flip(s.errands.pause(s.access, 'missing', 'Hold it.'))).message, 'does not belong')
+      assert.strictEqual(yield* s.errands.pause(s.access, id, 'Hold this for now.'), 'Paused the errand.')
+      assert.strictEqual(yield* s.errands.pause(s.access, id, 'Another reason.'), 'This errand is paused.')
+      assert.match((yield* errandLines(project, taskId))[0] ?? '', /^Paused for repo\/#1: Hold this for now/)
+      assert.strictEqual(yield* s.errands.cancel(s.access, id, message), 'Called off the errand.')
+      assert.strictEqual(yield* s.errands.cancel(s.access, id, message), 'This errand is cancelled.')
+      yield* s.errands.callOff('missing', 'Nothing to close.')
+      yield* s.errands.callOff(id, 'Keep the original reason.')
+      const press = yield* s.errands.keepPressed(project, s.access.threadId, 'test-press', 'Do this now.', [s.step])
+      yield* s.sql`UPDATE turn_deliveries SET state = 'completed' WHERE thread_id = ${s.access.threadId}`
+      const done = { state: 'done', head: 'head-a', branch: 'main' } satisfies FreshAction
+      assert.include((yield* Effect.flip(ask(id, done))).message, 'only during a live turn')
+      assert.strictEqual(yield* ask(press, done), 'Already done.')
+      yield* s.errands.callOff(press, 'Keep the completed step.')
+      assert.deepStrictEqual(yield* s.sql`SELECT state, reason FROM errands WHERE id = ${press}`, [{ state: 'done', reason: null }])
+      assert.deepStrictEqual(yield* errandLines(project, taskId), [])
+    }).pipe(Effect.provide(slowDays())),
+  )
+
+  it.live('reads back an uncertain answer before retrying and gives a recurring action a new receipt', () =>
+    Effect.gen(function* () {
+      const s = yield* setup()
+      const messageId = yield* s.say()
+      const id = yield* s.errands.keep(s.access, messageId, [s.step])
+      let made = 0
+      let reads = 0
+      let readBacks = 0
+      let found: FreshAction = { state: 'waiting', head: 'head-a', branch: 'main', reason: 'The host still has it queued.' }
+      const read = Effect.sync(() => {
+        reads++
+        return { state: 'ready', head: 'head-a', branch: 'main' } satisfies FreshAction
+      })
+      const readBack = Effect.sync(() => {
+        readBacks++
+        return found
+      })
+      const action = {
+        target: s.step.target,
+        request: s.step.request,
+        head: 'head-a',
+        branch: 'main',
+        read,
+        readBack,
+        act: () =>
+          Effect.sync(() => {
+            made++
+            return made === 1 ? { pending: true as const, answer: 'Queued.' } : 'Applied.'
+          }),
+      }
+      const run = (binding: { readonly errandId: string; readonly step: string } | { readonly messageId: string; readonly recurs: true }) =>
+        s.errands.execute(s.step.tool, s.access, { ...action, ...binding })
+      const kept = { errandId: id, step: s.step.key }
+      assert.strictEqual(yield* run(kept), 'Queued.')
+      assert.include((yield* Effect.flip(run(kept))).message, 'host still has it queued')
+      found = { state: 'done', head: 'head-a', branch: 'main' }
+      assert.strictEqual(yield* run(kept), 'Already done.')
+      assert.deepStrictEqual({ made, reads, readBacks }, { made: 1, reads: 1, readBacks: 2 })
+      const later = { messageId, recurs: true as const }
+      assert.strictEqual(yield* run(later), 'Applied.')
+      assert.deepStrictEqual({ made, reads, readBacks }, { made: 2, reads: 2, readBacks: 2 })
+      const receipts = yield* s.sql<{ state: string; response: string }>`
+        SELECT state, response FROM mutation_receipts WHERE operation = ${s.step.tool} ORDER BY rowid`
+      assert.deepStrictEqual(receipts, [
+        { state: 'confirmed', response: JSON.stringify('Already done.') },
+        { state: 'confirmed', response: JSON.stringify('Applied.') },
+      ])
+    }).pipe(Effect.provide(slowDays())),
+  )
+
+  it.live('checks fresh objections, heads and task waits before making any outward write', () =>
+    Effect.gen(function* () {
+      const s = yield* setup('lead')
+      const projectId = s.access.projectId as ProjectId
+      const messageId = yield* s.say()
+      const taskId = s.access.taskId ?? ''
+      const waiting = { ...s.step, waits: [{ kind: 'lead_done', target: taskId }] }
+      const id = yield* s.errands.keep(s.access, messageId, [waiting])
+      const direct = { messageId }
+      const kept = { errandId: id, step: s.step.key }
+      s.set({ state: 'objection' })
+      assert.include(yield* callTool(s.access, s.step.tool, direct), 'A new objection needs the person’s word again.')
+      s.set({ state: 'ended' })
+      assert.include(yield* callTool(s.access, s.step.tool, direct), 'The target changed or someone else acted on it.')
+      s.set({ state: 'ready', branch: 'main', head: 'new-head', pushedBy: 'lead' })
+      assert.include(yield* callTool(s.access, s.step.tool, direct), 'The head moved. Read it again')
+      s.set({ state: 'unknown', branch: 'main', head: 'head-a' })
+      assert.include(yield* callTool(s.access, s.step.tool, direct), 'This step still waits')
+      assert.include(yield* callTool(s.access, s.step.tool, kept), 'This step still waits for its task')
+      yield* s.sql`UPDATE tasks SET state = 'abandoned', settled_at = ${yield* timestamp} WHERE id = ${taskId}`
+      assert.include(yield* callTool(s.access, s.step.tool, kept), 'was discarded without a record of a finished lead step')
+      // The reminder leaves a terminal wait for the task watcher to pause with its specific reason.
+      yield* s.sql`UPDATE errands SET news_at = '2000-01-01T00:00:00.000Z' WHERE id = ${id}`
+      yield* s.errands.remind(projectId)
+      assert.deepStrictEqual(yield* s.sql`SELECT reminded_at FROM errands WHERE id = ${id}`, [{ remindedAt: null }])
+      assert.deepStrictEqual(yield* s.sql`SELECT id FROM mutation_receipts WHERE operation = ${s.step.tool}`, [])
+      assert.deepStrictEqual(s.counts(), { acts: 0, reads: 4 })
+    }).pipe(Effect.provide(slowDays())),
+  )
+
+  it.live('ignores a stale read of a held errand and leaves a later hold for the next sweep', () =>
+    Effect.gen(function* () {
+      const s = yield* setup()
+      const errand = yield* s.errands.keep(s.access, yield* s.say(), [s.step])
+      const row = s.sql<{ state: string; revision: number; reason: string | null }>`
+        SELECT state, revision, reason FROM errands WHERE id = ${errand}`
+      yield* s.errands.pause(s.access, errand, 'Waiting for the reviewer.')
+      const [held] = yield* row
+      if (held === undefined) throw new Error('Expected a held errand.')
+      yield* s.errands.resume(s.access, errand, yield* s.say({ kind: 'window' }, 'Carry on.'))
+      const closing = { revision: held.revision, done: [s.step.key], happened: [], left: undefined }
+      yield* s.errands.settle(errand, closing)
+      assert.strictEqual((yield* row)[0]?.state, 'open')
+      yield* s.errands.pause(s.access, errand, 'Wait for security review.')
+      yield* s.errands.settle(errand, closing)
+      assert.deepInclude((yield* row)[0], { state: 'paused', reason: 'Wait for security review.' })
+      assert.deepStrictEqual(yield* s.sql`SELECT state FROM errand_steps WHERE errand_id = ${errand}`, [{ state: 'waiting' }])
+    }).pipe(Effect.provide(slowDays())),
+  )
+
   it.live('a person’s objection pauses even during a fresh read, and only fresh word resumes', () =>
     Effect.gen(function* () {
       const s = yield* setup()

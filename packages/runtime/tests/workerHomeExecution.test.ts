@@ -187,6 +187,26 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       })
       yield* running.checkpoint
       assert.deepStrictEqual(checkpoints, [input.workspaceId, webId])
+      const readFile = service.readFile ?? assert.fail('The home can read worker files')
+      const putFiles = service.putFiles ?? assert.fail('The home can mirror canvas files')
+      const openTerminal = service.openTerminal ?? assert.fail('The home can open worker terminals')
+      // An older worker can only checkpoint a folder, which still lets the home read a file in the chosen repository.
+      const onWeb = { ...input, worktree: web }
+      const readme = yield* readFile({ ...onWeb, path: 'README.md' })
+      assert.strictEqual(Buffer.from(readme.bytes).toString(), '# Meridian\n')
+      assert.include((yield* Effect.flip(readFile({ ...onWeb, path: 'lost.md' }))).message, 'no file at lost.md')
+      assert.include(
+        (yield* Effect.flip(readFile({ ...onWeb, projectId: 'another project', path: 'README.md' }))).message,
+        'nothing open on its worker',
+      )
+      assert.include(
+        (yield* Effect.flip(putFiles({ ...onWeb, files: [{ path: '.althar/canvas.json', bytes: Buffer.from('{}') }] }))).message,
+        'Update',
+      )
+      assert.include(
+        (yield* Effect.flip(openTerminal({ ...onWeb, directory: '', cols: 80, rows: 24, output: () => {}, front: () => {} }))).reason,
+        'to open terminals',
+      )
       const start = service.startCommand
       if (start === undefined) return assert.fail('The assigned worker supports managed commands')
       const command = {
