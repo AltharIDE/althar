@@ -7,8 +7,11 @@
 #![warn(missing_docs)]
 
 pub mod canonical;
+pub mod client_hello;
+pub mod frames;
 pub mod keys;
 pub mod names;
 pub mod pass;
+pub mod proxy;
 pub mod time;
 pub mod trust;

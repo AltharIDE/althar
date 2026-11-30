@@ -1,0 +1,44 @@
+# Fuzz targets for what the relay reads from strangers, before anything is authenticated. Not in the workspace:
+# cargo-fuzz needs a nightly toolchain. Run one with `cargo +nightly fuzz run client_hello` from apps/relay.
+[package]
+name = "althar-relay-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+althar-relay = { path = ".." }
+libfuzzer-sys = "=0.4.13"
+
+[[bin]]
+name = "client_hello"
+path = "fuzz_targets/client_hello.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proxy"
+path = "fuzz_targets/proxy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "names"
+path = "fuzz_targets/names.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frames"
+path = "fuzz_targets/frames.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
