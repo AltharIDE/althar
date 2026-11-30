@@ -16,11 +16,33 @@ describe('a save failure Althar doesn’t know', () => {
 
   it('takes git’s error over its hints and remarks, and cuts a long one short', () => {
     assert.strictEqual(gitSaid('remote: Enumerating objects\nerror: object file is empty.\nhint: run git fsck\n'), 'object file is empty')
-    assert.strictEqual(gitSaid('warning: something\nhint: try again\n'), 'warning: something')
+    assert.strictEqual(gitSaid('remote: something went wrong\nhint: try again\n'), 'something went wrong')
     const long = gitSaid(`fatal: ${'x'.repeat(400)}`)
-    assert.lengthOf(long ?? '', 160)
-    assert.isTrue(long?.endsWith('…'))
-    assert.isNull(gitSaid('\nhint: only a hint\n'))
+    assert.lengthOf(long, 240)
+    assert.isTrue(long.endsWith('…'))
+    assert.strictEqual(gitSaid('\nhint: only a hint\n'), '')
+  })
+
+  it('never says a credential git echoed, keeping its reason', () => {
+    const problem = problemIn(
+      'althar-brand',
+      'main',
+      'fetch',
+      failed(
+        "fatal: unable to access 'https://x-access-token:ghs_abcdefghijklmnopqrstuvwxyz0123@github.com/a/b.git/': Could not resolve host: github.com\n",
+      ),
+    )
+    assert.include(problem, 'Could not resolve host: github.com')
+    assert.include(problem, 'https://[redacted]@github.com/a/b.git/')
+    assert.notInclude(problem, 'ghs_')
+    assert.notInclude(problem, 'x-access-token')
+    const header = problemIn(
+      'althar-brand',
+      'main',
+      'fetch',
+      failed('', { reason: 'spawn failed: Authorization: Bearer abcdefgh12345678' }),
+    )
+    assert.notInclude(header, 'abcdefgh12345678')
   })
 
   it('says git took too long where it did, and keeps the plain line where git said nothing', () => {

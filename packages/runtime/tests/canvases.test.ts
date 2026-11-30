@@ -874,6 +874,13 @@ const atOrigin = Effect.gen(function* () {
   return { checkout, bare }
 })
 
+/** A bare repository with no commits, as one just made on its host, its HEAD on `branch`. */
+const emptyRemote = (branch = 'main') => {
+  const bare = mkdtempSync(join(tmpdir(), 'althar-artifact-empty-'))
+  execFileSync('git', ['init', '-q', '--bare', '-b', branch, bare])
+  return bare
+}
+
 const publishedAt = (setup: Setup, checkout: string) =>
   Effect.gen(function* () {
     const { first, project: opened } = yield* project(setup, checkout)
@@ -1192,14 +1199,19 @@ describe('saving a canvas to its repository', () => {
     ),
   )
 
-  it.live('makes the default branch of a repository with no commits yet, leaving out what was never pushed', () =>
+  it.live('makes the default branch of a repository with no commits yet, signed, leaving out what was never pushed', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        // A checkout with a commit of its own whose origin, just made on its host, has none.
+        // A checkout with a commit of its own whose origin, just made on its host, has none, and which signs every commit.
         const checkout = repository()
-        const bare = mkdtempSync(join(tmpdir(), 'althar-artifact-empty-'))
-        yield* git(bare, 'init', '-q', '--bare', '-b', 'main')
+        const bare = emptyRemote()
         yield* git(checkout, 'remote', 'add', 'origin', bare)
+        yield* git(checkout, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        const key = join(mkdtempSync(join(tmpdir(), 'althar-signing-')), 'key')
+        execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
+        yield* git(checkout, 'config', 'gpg.format', 'ssh')
+        yield* git(checkout, 'config', 'user.signingkey', key)
+        yield* git(checkout, 'config', 'commit.gpgsign', 'true')
         const setup = yield* connected
         const { folder, save, settled, detail, publish } = yield* publishedAt(setup, checkout)
 
@@ -1209,6 +1221,7 @@ describe('saving a canvas to its repository', () => {
         assert.include(first, { state: 'saved', version: 1, how: 'main', problem: null })
         assert.strictEqual(first?.commit, yield* git(bare, 'rev-parse', 'main'))
         assert.strictEqual(yield* git(bare, 'rev-list', '--count', 'main'), '1')
+        assert.include(yield* git(bare, 'cat-file', 'commit', 'main'), 'gpgsig')
         assert.strictEqual(yield* git(bare, 'show', '-s', '--format=%s', 'main'), 'Save Sign in v1 from Althar')
         assert.strictEqual(
           yield* git(bare, 'ls-tree', '-r', '--name-only', 'main'),
@@ -1228,8 +1241,7 @@ describe('saving a canvas to its repository', () => {
       Effect.gen(function* () {
         const working = repository()
         execFileSync('git', ['remote', 'add', 'origin', `${HOST}/meridian/api.git`], { cwd: working })
-        const bare = mkdtempSync(join(tmpdir(), 'althar-remote-empty-'))
-        yield* git(bare, 'init', '-q', '--bare', '-b', 'main')
+        const bare = emptyRemote()
         const github = makeFakeService({ pushUrl: () => bare })
         github.addRepository(['meridian', 'api'])
         const setup = yield* connectedWith(github)
@@ -1266,6 +1278,61 @@ describe('saving a canvas to its repository', () => {
           refused?.problem,
           `Couldn’t fetch from ${basename(checkout)}. Git said: “couldn't find remote ref refs/heads/main”.`,
         )
+      }),
+    ),
+  )
+
+  it.live('makes no first commit where git can’t tell the branch an empty repository starts on', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Made for trunk, with nothing cached in the checkout to say so: its local main says nothing of the remote's.
+        const checkout = repository()
+        const bare = emptyRemote('trunk')
+        yield* git(checkout, 'remote', 'add', 'origin', bare)
+        const setup = yield* connected
+        const { save, settled } = yield* publishedAt(setup, checkout)
+        yield* save('designs/sign-in/')
+        const refused = (yield* settled()).summary.saved
+        assert.include(refused, { state: 'failed' })
+        assert.strictEqual(
+          refused?.problem,
+          `${basename(checkout)} has no commits yet, and git can’t tell which branch it starts on. Push a first commit to it from your checkout, or connect its code host in Settings, then try again.`,
+        )
+        assert.strictEqual(yield* git(bare, 'for-each-ref'), '')
+      }),
+    ),
+  )
+
+  it.live('takes a repository for empty only where nothing is where it pushes to, nor any tag', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const notFound = (checkout: string) =>
+          `Couldn’t fetch from ${basename(checkout)}. Git said: “couldn't find remote ref refs/heads/main”.`
+        const setup = yield* connected
+
+        // It fetches from an empty repository but pushes to one with history on another branch.
+        const split = repository()
+        const fetched = emptyRemote()
+        const pushed = emptyRemote()
+        yield* git(split, 'push', '-q', pushed, 'HEAD:refs/heads/other')
+        yield* git(split, 'remote', 'add', 'origin', fetched)
+        yield* git(split, 'remote', 'set-url', '--push', 'origin', pushed)
+        yield* git(split, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        const first = yield* publishedAt(setup, split)
+        yield* first.save('designs/sign-in/')
+        assert.strictEqual((yield* first.settled()).summary.saved?.problem, notFound(split))
+        assert.strictEqual(yield* git(pushed, 'for-each-ref', '--format=%(refname)'), 'refs/heads/other')
+
+        // Its branches are gone, and a tag still keeps a commit.
+        const tagged = repository()
+        const kept = emptyRemote()
+        yield* git(tagged, 'push', '-q', kept, 'HEAD:refs/tags/v1')
+        yield* git(tagged, 'remote', 'add', 'origin', kept)
+        yield* git(tagged, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        const second = yield* publishedAt(setup, tagged)
+        yield* second.save('designs/sign-in/')
+        assert.strictEqual((yield* second.settled()).summary.saved?.problem, notFound(tagged))
+        assert.strictEqual(yield* git(kept, 'for-each-ref', '--format=%(refname)'), 'refs/tags/v1')
       }),
     ),
   )

@@ -14,6 +14,9 @@ import {
   commitCanvas,
   emptyForPullRequest,
   emptyStart,
+  remoteIsEmpty,
+  startsOn,
+  unknownStart,
   folderPath,
   problemIn,
   refuse,
@@ -26,7 +29,7 @@ import { RuntimeConfig } from './Config'
 import { Connections } from './Connections'
 import { coAuthorOn, creditedMessage } from './credit'
 import { NotFound } from './errors'
-import { askedRemoteTip, commitOf, fetchedInto, gitExactly, gitOutcome, pushTo, remoteHasBranches } from './git'
+import { askedRemoteTip, commitOf, fetchedInto, gitExactly, gitOutcome, pushTo } from './git'
 import { Instance } from './Instance'
 import { makeKeyedLock } from './keyedLock'
 import { outward } from './outward'
@@ -304,18 +307,17 @@ const make = Effect.gen(function* () {
         `${row.repository} has a pull request open from ${branch} that Althar didn’t open for this artifact. Close it or rename its branch, then try again.`,
       )
       const fault = (step: string) => Effect.mapError((error: unknown) => refuse(problemIn(row.repository, branch, step, error)))
-      // A repository with no commits yet has no branch to fetch: a save straight to its default branch makes it, as its
-      // first commit; a pull request has nothing to go into until it has one.
+      // A repository with no commits yet, nothing at all where it fetches from or pushes to, has no branch to fetch: a save
+      // straight to its default branch makes it, as its first commit, where that branch is known to be its own; a pull
+      // request has nothing to go into until it has one.
       const base = yield* fetchedInto(checkout, remote.fetch, remote.branch, baseRef).pipe(
         Effect.catch((failed) =>
-          Effect.flatMap(
-            Effect.orElseSucceed(remoteHasBranches(checkout, remote.fetch), () => true),
-            (some) => (some ? Effect.fail(failed) : Effect.succeed(null)),
-          ),
+          Effect.flatMap(remoteIsEmpty(checkout, remote), (empty) => (empty ? Effect.succeed(null) : Effect.fail(failed))),
         ),
         fault('fetch'),
       )
       if (base === null && row.how === 'pr') return yield* refuse(emptyForPullRequest(row.repository))
+      if (base === null && !(yield* startsOn(checkout, remote.branch, pr !== null))) return yield* refuse(unknownStart(row.repository))
       const open =
         row.how === 'pr' && pr !== null ? yield* pr.host.findChange(pr.repository, branch).pipe(fault('read the pull request')) : null
       const remoteHead = row.how === 'pr' ? yield* askedRemoteTip(checkout, remote.target, branch).pipe(fault('read the branch')) : null

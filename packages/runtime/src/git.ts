@@ -575,9 +575,12 @@ export const askedRemoteTip = (cwd: string, target: { readonly url: string; read
     Effect.map((listed) => /^[0-9a-f]{40,64}/.exec(listed)?.[0] ?? null),
   )
 
-/** Whether a remote, by URL, has any branch at all: a repository just made on its host, with no commits yet, has none. */
-export const remoteHasBranches = (cwd: string, target: { readonly url: string; readonly header: string | null }) =>
-  run(60_000, cwd, ['ls-remote', '--heads', target.url], signedIn(target)).pipe(Effect.map((listed) => listed.trim() !== ''))
+/**
+ * Whether a remote, by URL, advertises any ref at all, a branch, a tag or any other: a repository just made on its host,
+ * with no commits yet, advertises none.
+ */
+export const remoteHasRefs = (cwd: string, target: { readonly url: string; readonly header: string | null }) =>
+  run(60_000, cwd, ['ls-remote', target.url], signedIn(target)).pipe(Effect.map((listed) => listed.trim() !== ''))
 
 /**
  * Fetches a remote's branch by URL into a ref here, as a push is signed in:

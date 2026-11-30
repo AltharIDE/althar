@@ -10,7 +10,8 @@ import { type CopyFile, writeCopy } from './canvasFiles'
 import type { Connections } from './Connections'
 import { GitFailed } from './errors'
 import { committerIdentity } from './commitIdentity'
-import { addDetachedWorktree, defaultBranch, git, gitOutcome, gitWith, gitWithInput } from './git'
+import { addDetachedWorktree, defaultBranch, git, gitOutcome, gitWith, gitWithInput, remoteHasRefs, signsCommits } from './git'
+import { gitLine } from './gitSaid'
 import { ToolRefused } from './ToolServer'
 
 export const refuse = (message: string) => new ToolRefused({ message })
@@ -41,31 +42,58 @@ export const problemIn = (name: string, branch: string, step: string, failed: un
     if (step === 'push' && /remote rejected|pre-receive hook declined|not permitted|permission denied/i.test(failed.stderr))
       return `${name} refused the push to ${branch}. Check the branch’s rules and your write access, then try again.`
     if (failed.timedOut === true) return `Couldn’t ${step} ${where} ${name}: git took too long. Check your connection, then try again.`
-    const said = gitSaid(failed.stderr) ?? gitSaid(failed.reason ?? '')
-    if (said !== null) return `Couldn’t ${step} ${where} ${name}. Git said: “${said}”.`
+    const said = gitSaid(failed.stderr) || gitSaid(failed.reason ?? '')
+    if (said !== '') return `Couldn’t ${step} ${where} ${name}. Git said: “${said}”.`
   }
   return `Couldn’t ${step} ${where} ${name}. Check that the repository is reachable and you can write to it, then try again.`
 }
 
 /**
- * What git said, in a line: its first `fatal:` or `error:` line, else its last that isn't a hint, without its prefix and
- * cut short where long. Null where it said nothing.
+ * What git said, in a line (`gitLine`): its hints left out, credentials and tokens redacted, the home folder as `~`, cut
+ * short where long, and without a full stop of its own. Empty where it said nothing.
  */
-export const gitSaid = (stderr: string) => {
-  const lines = stderr
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '' && !/^hint:/i.test(line))
-  const line = lines.find((one) => /^(?:fatal|error):/i.test(one)) ?? lines.at(-1)
-  if (line === undefined) return null
-  const said = line.replace(/^(?:fatal|error|remote):\s*/i, '').replace(/[\s.]+$/, '')
-  if (said === '') return null
-  return said.length > 160 ? `${said.slice(0, 159).trimEnd()}…` : said
-}
+export const gitSaid = (stderr: string) =>
+  gitLine(stderr.replace(/^\s*hint:.*$/gim, ''))
+    .replace(/^remote:\s*/i, '')
+    .replace(/[\s.]+$/, '')
 
 /** Why a save can't make a pull request in a repository with no commits yet, and what will work: saving its first version straight to the default branch. */
 export const emptyForPullRequest = (name: string) =>
   `${name} has no commits yet, so there’s nothing for a pull request to go into. Choose “Straight to its default branch” in Settings to save this first version, then try again.`
+
+/** Why a save can't make the first commit where git can't tell which branch the repository starts on, and what will work. */
+export const unknownStart = (name: string) =>
+  `${name} has no commits yet, and git can’t tell which branch it starts on. Push a first commit to it from your checkout, or connect its code host in Settings, then try again.`
+
+/**
+ * Whether a save's remote has nothing in it at all, where it fetches from and where it pushes to alike: no branch, no
+ * tag, no ref of any kind. Where either can't be read, it isn't taken for empty.
+ */
+export const remoteIsEmpty = (
+  checkout: string,
+  remote: {
+    readonly fetch: { readonly url: string; readonly header: string | null }
+    readonly target: { readonly url: string; readonly header: string | null }
+  },
+) =>
+  Effect.gen(function* () {
+    for (const end of remote.fetch.url === remote.target.url ? [remote.fetch] : [remote.fetch, remote.target])
+      if (yield* Effect.orElseSucceed(remoteHasRefs(checkout, end), () => true)) return false
+    return true
+  })
+
+/**
+ * Whether the branch a first save would make is the repository's own: its code host says so, or, with none connected,
+ * the checkout's `origin/HEAD` names it. Git can't ask a remote with no commits which branch it starts on, and the
+ * branches the checkout happens to have don't say.
+ */
+export const startsOn = (checkout: string, branch: string, hosted: boolean) =>
+  hosted
+    ? Effect.succeed(true)
+    : Effect.map(
+        gitOutcome(checkout, 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'),
+        (outcome) => outcome.code === 0 && outcome.stdout.trim() === `origin/${branch}`,
+      )
 
 /**
  * A commit with nothing in it and no parent, for a save into a repository with no commits yet to start from: its worktree
@@ -263,11 +291,17 @@ export const stageCanvas = (
     yield* gitWithInput(worktree, index, 'update-index', '-z', '--index-info')
   })
 
-/** Commits what is staged; as the repository's first commit, with no parent, where it starts from `emptyStart` (`root`). */
+/**
+ * Commits what is staged; as the repository's first commit, with no parent, where it starts from `emptyStart` (`root`),
+ * signed there as `git commit` would sign it, where the person has git sign every commit.
+ */
 export const commitCanvas = (worktree: string, message: string, root = false) =>
   Effect.gen(function* () {
     const { as } = yield* committerIdentity(worktree)
-    if (root) return yield* gitWith(as, worktree, 'commit-tree', yield* git(worktree, 'write-tree'), '-m', message)
+    if (root) {
+      const sign = (yield* signsCommits(worktree)) ? ['-S'] : []
+      return yield* gitWith(as, worktree, 'commit-tree', ...sign, yield* git(worktree, 'write-tree'), '-m', message)
+    }
     yield* gitWith(as, worktree, 'commit', '--allow-empty', '-q', '-m', message)
     return yield* git(worktree, 'rev-parse', 'HEAD')
   })
