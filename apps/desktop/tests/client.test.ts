@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  API_VERSION,
   apiLayer,
   type ApiHandlers,
+  type ClientIdentity,
+  type ConnectionInfo,
   BACKGROUND,
   LANE_HEADER,
   THREAD_ITEMS_AT_ONCE,
@@ -52,6 +55,19 @@ const handling = (given: Partial<ApiHandlers>): ApiHandlers =>
     get: (target, tag) =>
       typeof tag === 'string' && Api.requests.has(tag) && !(tag in target) ? () => Effect.die('unused') : Reflect.get(target, tag),
   }) as ApiHandlers
+
+/** The window's client of a stand-in runtime with the calls given: this computer's own, or with `identity`, a home's. */
+const standIn = async (given: Partial<ApiHandlers>, identity?: ClientIdentity) => {
+  const channel = new MessageChannel()
+  await serving(
+    RpcServer.layer(Api).pipe(
+      Layer.provide(Layer.succeed(ClientAuthority, (effect) => effect)),
+      Layer.provide(apiLayer(Effect.succeed(handling(given)))),
+      Layer.provide(serverProtocol(emitterPort(channel.port1 as never, (data) => data))),
+    ),
+  )
+  return connect(channel.port2 as unknown as DomMessagePort, identity)
+}
 
 const connected = async () => {
   const channel = new MessageChannel()
@@ -225,47 +241,35 @@ describe('the client', () => {
   })
 
   it('tries a command once more, under the same id, when the runtime gave no answer; and watches again from the last change', async () => {
-    const channel = new MessageChannel()
     const commands: Array<string> = []
     const watches: Array<number | undefined> = []
     const refuse = (): Effect.Effect<never, ApiError> =>
       Effect.fail(new ApiError({ reason: 'NoSession', message: 'No agent is working on this task.' }))
-    const handlers = apiLayer(
-      Effect.succeed(
-        handling({
-          // The first try gets no answer the client can read; the second works.
-          StartSession: ({ commandId }) => {
-            commands.push(commandId)
-            return commands.length === 1 ? Effect.die('lost on the way') : Effect.succeed('s1')
-          },
-          // A refusal is an answer: it isn't tried again.
-          Interrupt: ({ commandId }) => {
-            commands.push(commandId)
-            return refuse()
-          },
-          Watch: ({ since }) => {
-            watches.push(since)
-            return Stream.make({
-              _tag: 'Changed' as const,
-              cursor: (since ?? 0) + 5,
-              aggregateType: 'task',
-              aggregateId: 't1',
-              projectId: 'p1',
-              threadId: 'th1',
-            })
-          },
-        }),
-      ),
-    )
-    await serving(
-      RpcServer.layer(Api).pipe(
-        Layer.provide(Layer.succeed(ClientAuthority, (effect) => effect)),
-        Layer.provide(handlers),
-        Layer.provide(serverProtocol(emitterPort(channel.port1 as never, (data) => data))),
-      ),
-    )
-    const client = await connect(channel.port2 as unknown as DomMessagePort)
+    const client = await standIn({
+      // The first try gets no answer the client can read; the second works.
+      StartSession: ({ commandId }) => {
+        commands.push(commandId)
+        return commands.length === 1 ? Effect.die('lost on the way') : Effect.succeed('s1')
+      },
+      // A refusal is an answer: it isn't tried again.
+      Interrupt: ({ commandId }) => {
+        commands.push(commandId)
+        return refuse()
+      },
+      Watch: ({ since }) => {
+        watches.push(since)
+        return Stream.make({
+          _tag: 'Changed' as const,
+          cursor: (since ?? 0) + 5,
+          aggregateType: 'task',
+          aggregateId: 't1',
+          projectId: 'p1',
+          threadId: 'th1',
+        })
+      },
+    })
 
+    // Made from the contract, as `interrupt` is written by hand: tried again alike.
     expect(await client.startSession({ threadId: 'th1', agentId: 'codex' })).toBe('s1')
     expect(commands).toHaveLength(2)
     expect(commands[0]).toBe(commands[1])
@@ -290,6 +294,81 @@ describe('the client', () => {
     expect(watches.slice(0, 2)).toEqual([10, 15])
     expect(heard[0]?._tag === 'Changed' && heard[0].cursor).toBe(15)
     await client.close()
+  })
+
+  it('makes a call nothing here writes as the contract has it: a query settles, a command goes under an id of its own', async () => {
+    const stopped: Array<string> = []
+    const client = await standIn({
+      ListEditors: () => Effect.succeed([{ id: 'code', name: 'Visual Studio Code' }]),
+      GetLoad: () => Effect.fail(new ApiError({ reason: 'NoLoad', message: 'This computer didn’t say how hard it works.' })),
+      // No answer the client can read the first time: tried once more, under the same id.
+      StopSession: ({ commandId, threadId }) => {
+        stopped.push(`${threadId} ${commandId}`)
+        return stopped.length === 1 ? Effect.die('lost on the way') : Effect.void
+      },
+    })
+    expect(await client.listEditors()).toEqual([{ id: 'code', name: 'Visual Studio Code' }])
+    // The runtime's own refusal, not Effect's wrapper around it.
+    const refused = await client.getLoad().catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(ApiError)
+    expect(messageOf(refused)).toBe('This computer didn’t say how hard it works.')
+    await client.stopSession({ threadId: 'th1' })
+    expect(stopped).toHaveLength(2)
+    expect(stopped[0]).toMatch(/^th1 cmd_[0-9a-f]{32}$/)
+    expect(stopped[1]).toBe(stopped[0])
+    // What the window never calls isn't its client's: what a worker serves, a picture main reads, a pairing, a stream.
+    expect(
+      ['readWorkerFile', 'readLaunchPreview', 'readPicture', 'issueDevicePairing', 'watchAttention', 'watchFrom'].filter(
+        (name) => name in client,
+      ),
+    ).toEqual([])
+    await client.close()
+  })
+
+  it('refuses on a home a call made from the contract that its connection may not make, before it goes', async () => {
+    const identity: ClientIdentity = {
+      homeId: `home_${'1'.repeat(32)}`,
+      actorId: `act_${'2'.repeat(32)}`,
+      deviceId: `dev_${'3'.repeat(32)}`,
+      role: 'socket',
+    }
+    const info: ConnectionInfo = {
+      identity,
+      hostDeviceId: identity.deviceId,
+      apiVersion: API_VERSION,
+      appVersion: 'fixture',
+      position: { homeId: identity.homeId, cursor: 0, checkpoint: null },
+    }
+    const machine = { system: 'Ubuntu 24.04.1 LTS', cores: 8, memory: 32 * 1024 ** 3, disk: null, git: '2.43.0' }
+    const heard: Array<string> = []
+    const answering = (says: ConnectionInfo) =>
+      standIn(
+        {
+          GetConnectionInfo: () => Effect.succeed(says),
+          GetMachine: () =>
+            Effect.sync(() => {
+              heard.push('GetMachine')
+              return machine
+            }),
+          ListEditors: () =>
+            Effect.sync(() => {
+              heard.push('ListEditors')
+              return []
+            }),
+        },
+        identity,
+      )
+    // What this app's contract lets a socket make, where the home doesn't say.
+    const home = await answering(info)
+    await expect(home.listEditors()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'ListEditors' })
+    expect((await home.getMachine()).cores).toBe(8)
+    await home.close()
+    // What the home says, where it does.
+    const saying = await answering({ ...info, calls: ['ListEditors'] })
+    await expect(saying.getMachine()).rejects.toMatchObject({ reason: 'HomeKeeps', detail: 'GetMachine' })
+    expect(await saying.listEditors()).toEqual([])
+    await saying.close()
+    expect(heard).toEqual(['GetMachine', 'ListEditors'])
   })
 })
 
@@ -462,6 +541,7 @@ describe('the client’s calls', () => {
       GetBoard: { cursor: 1, tasks: [], calls: [], settledTotal: 0 },
     })
     await client.listProjects()
+    // `getBoard` written by hand and `listProjects` made from the contract, alike.
     const reading = client.behind(() => Promise.all([client.getBoard('p1'), client.listProjects()]))
     // Started after it returns, a read is the person's again.
     await client.getBoard('p1')
