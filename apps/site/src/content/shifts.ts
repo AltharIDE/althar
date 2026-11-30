@@ -1,17 +1,26 @@
 /*
  * Shifts: what changed under developers who code with agents, dated and
- * sourced. New models, new limits, new owners, new terms. The page links the
- * reporting; it doesn't host it. Each entry says what happened in a line, and
- * the page makes the argument once, at the top, not in every entry.
+ * sourced. New models, new limits, new owners, new terms, new security
+ * incidents. The page links the reporting; it doesn't host it. Each entry
+ * says what happened in a line, and the page makes the argument once, at the
+ * top, not in every entry.
  *
  * Collected on 1 October 2026 from search results, covering 1 August to 30
  * September. Topped up on 8 October with 1 to 8 October, and one September
- * item that was missed. Topped up on 19 October with 9 to 19 October, and on 20 October with the
- * Copilot removals that landed on the 19th, and on 21 October with Cursor's new plans, and on 24 October with OpenAI's legacy models leaving the API, and on 25 October with the date of the ChatGPT Pro cut corrected to 30 October, and on 26 October with Anthropic's API dropping sampling parameters; pure
- * feature launches were dropped, since a shift is a change that costs
- * developers something or moves the whole field. Before launch, open every source and check the date
- * and the line against it; replace secondary sources with the company's own
- * post where there is one.
+ * item that was missed. Topped up on 19 October with 9 to 19 October, on 20
+ * October with the Copilot removals that landed on the 19th, on 21 October
+ * with Cursor's new plans, on 24 October with OpenAI's legacy models leaving
+ * the API, on 25 October with the date of the ChatGPT Pro cut corrected to 30
+ * October, on 26 October with Anthropic's API dropping sampling parameters,
+ * and on 30 November with 27 October to 30 November: the cancelled Pro cut,
+ * Claude's Ultra plan and Fable 5.2, GPT-6.2, Gemini 4 Carbon, Hydrogen and
+ * Neon, Qwen4-Max, Mistral's and Kimi's open weights, Cursor's breach,
+ * extension and rebrand, Google's Jules turndown, and November's deprecations,
+ * terms and outages. Pure feature
+ * launches were dropped, since a shift is a change that costs developers
+ * something or moves the whole field. Before launch, open every source and
+ * check the date and the line against it; replace secondary sources with the
+ * company's own post where there is one.
  */
 
 export enum ShiftKind {
@@ -22,6 +31,7 @@ export enum ShiftKind {
   Access = 'access',
   Tools = 'tools',
   Outage = 'outage',
+  Security = 'security',
 }
 
 export const KIND_WORD: Record<ShiftKind, string> = {
@@ -32,6 +42,7 @@ export const KIND_WORD: Record<ShiftKind, string> = {
   [ShiftKind.Access]: 'Access',
   [ShiftKind.Tools]: 'Tools',
   [ShiftKind.Outage]: 'Outage',
+  [ShiftKind.Security]: 'Security',
 }
 
 export interface Shift {
@@ -52,9 +63,230 @@ export interface Shift {
 export interface Upcoming extends Shift {
   /** The day it was announced, YYYY-MM-DD. */
   announced: string
+  /** Where only a month was named: how to say when, such as "in December". `date` is then its last day. */
+  when?: string
 }
 
 export const SHIFTS: readonly Shift[] = [
+  {
+    id: 'cursor-grok-build',
+    date: '2026-11-30',
+    kind: ShiftKind.Access,
+    who: 'Cursor',
+    title: 'Cursor becomes Grok Build',
+    what: 'SpaceXSI put Cursor and its own coding tools under the Grok brand. The IDE and third-party models stay; @Cursor becomes @Build on 7 December.',
+    source: { name: 'Cursor Forum', url: 'https://forum.cursor.com/t/cursor-is-now-grok-build/179623' },
+  },
+  {
+    id: 'sonnet-4-5-retires',
+    date: '2026-11-30',
+    kind: ShiftKind.Access,
+    who: 'Anthropic',
+    title: 'Claude Sonnet 4.5 retires from the Claude API',
+    what: 'Requests to it now fail with a 404. Bedrock keeps it until April 2027, and Anthropic’s replacement is Sonnet 5.5.',
+    source: { name: 'Claude Platform release notes', url: 'https://platform.claude.com/docs/en/release-notes/overview' },
+  },
+  {
+    id: 'opus-4-8-fast-mode-ends',
+    date: '2026-11-30',
+    kind: ShiftKind.Access,
+    who: 'Anthropic',
+    title: 'Fast mode leaves Claude Opus 4.8',
+    what: 'Requests to claude-opus-4-8 with speed fast now return an error. Standard-speed Opus 4.8 keeps working; fast mode stays on Opus 5.5.',
+    source: { name: 'Claude Platform release notes', url: 'https://platform.claude.com/docs/en/release-notes/overview' },
+  },
+  {
+    id: 'openai-evals-prompts-agent-builder',
+    date: '2026-11-30',
+    kind: ShiftKind.Tools,
+    who: 'OpenAI',
+    title: 'OpenAI’s evals, prompts and Agent Builder close',
+    what: 'Evals turns read-only, reusable prompts stop working, and Agent Builder is shut down. OpenAI points to Promptfoo and the Agents SDK.',
+    source: { name: 'OpenAI API deprecations', url: 'https://developers.openai.com/api/docs/deprecations' },
+  },
+  {
+    id: 'github-outage-november',
+    date: '2026-11-25',
+    kind: ShiftKind.Outage,
+    who: 'GitHub',
+    title: 'GitHub’s database load stalls pull requests',
+    what: 'Actions, webhooks, pull requests and git operations failed for 57 minutes. Copilot code completions had failed for an hour earlier that day.',
+    source: { name: 'GitHub Status', url: 'https://stspg.io/5qj9j0p5g4cr' },
+  },
+  {
+    id: 'gemini-4-neon',
+    date: '2026-11-18',
+    kind: ShiftKind.Model,
+    who: 'Google',
+    title: 'Gemini 4 Neon, at $3 in and $15 out',
+    what: 'A 1M-token model for complex software engineering, with four thinking levels and up to 1M output tokens. It is not on the free tier.',
+    source: { name: 'Gemini API changelog', url: 'https://ai.google.dev/gemini-api/docs/changelog' },
+  },
+  {
+    id: 'gpt-6-2-astra-sol',
+    date: '2026-11-17',
+    kind: ShiftKind.Model,
+    who: 'OpenAI',
+    title: 'GPT-6.2 Astra and Sol arrive',
+    what: 'Astra drops to $8 in and $40 out per million tokens, 20% below GPT-6 Astra, and OpenAI says it uses fewer tokens per task. Sol stays at $2 and $10.',
+    source: { name: 'OpenAI API changelog', url: 'https://developers.openai.com/api/docs/changelog' },
+  },
+  {
+    id: 'openai-background-discount',
+    date: '2026-11-17',
+    kind: ShiftKind.Pricing,
+    who: 'OpenAI',
+    title: 'OpenAI cuts slow background runs by 30 to 40%',
+    what: 'Two- and eight-hour completion windows on GPT-6.2, Terra and Luna cost 30% and 40% less than standard. Flex processing is winding down.',
+    source: { name: 'OpenAI API changelog', url: 'https://developers.openai.com/api/docs/changelog' },
+  },
+  {
+    id: 'qwen4-max',
+    date: '2026-11-16',
+    kind: ShiftKind.Model,
+    who: 'Alibaba',
+    title: 'Qwen4-Max, 2.4T parameters and 1M context',
+    what: 'Alibaba’s flagship activates 71B per token and costs $1.50 in and $4.50 out per million, 25% below Qwen3.8-Max. The weights stay closed.',
+    source: {
+      name: 'Alibaba Cloud',
+      url: 'https://www.alibabacloud.com/blog/qwen4-max-one-flagship-for-complex-work-at-a-price-that-scales%5F603806',
+    },
+  },
+  {
+    id: 'copilot-opus-5-terra-leave',
+    date: '2026-11-16',
+    kind: ShiftKind.Access,
+    who: 'GitHub',
+    title: 'Claude Opus 5, Opus 4.8 and GPT-5.6 Terra leave Copilot',
+    what: 'They are gone from most Copilot experiences; Opus 4.8 stays for individual annual plans. Replacements are Opus 5.5, GPT-6.1 Sol or GPT-6 Luna.',
+    source: {
+      name: 'GitHub Changelog',
+      url: 'https://github.blog/changelog/2026-11-16-github-copilot-models-deprecated-on-november-16-2026',
+    },
+  },
+  {
+    id: 'cursor-openai-access-ends',
+    date: '2026-11-12',
+    kind: ShiftKind.Access,
+    who: 'OpenAI',
+    title: 'OpenAI extends Cursor’s access past 12 November',
+    what: 'OpenAI extended access past 12 November; Cursor’s forum later put the extension through 25 November. No later end date was announced.',
+    source: {
+      name: 'Cursor Forum',
+      url: 'https://forum.cursor.com/t/i-heard-openai-is-about-to-cut-off-gpt-access-for-cursor-is-this-true/169876/58',
+    },
+  },
+  {
+    id: 'usage-policy-takes-effect',
+    date: '2026-11-12',
+    kind: ShiftKind.Access,
+    who: 'Anthropic',
+    title: 'Anthropic’s revised usage policy takes effect',
+    what: 'It bans sustained abuse of Claude, tightens election and surveillance rules, and adds human-review duties for high-risk advice. Announced 8 October.',
+    source: { name: 'Anthropic', url: 'https://www.anthropic.com/news/2026-usage-policy-update' },
+  },
+  {
+    id: 'gemini-4-hydrogen',
+    date: '2026-11-12',
+    kind: ShiftKind.Model,
+    who: 'Google',
+    title: 'Gemini 4 Hydrogen, free tier included',
+    what: 'A 1M-token model for everyday coding at $1.50 in and $7.50 out per million, with an xhigh thinking level. It is now the default Antigravity model.',
+    source: { name: 'Gemini API changelog', url: 'https://ai.google.dev/gemini-api/docs/changelog' },
+  },
+  {
+    id: 'google-jules-read-only',
+    date: '2026-11-12',
+    kind: ShiftKind.Access,
+    who: 'Google',
+    title: 'Google’s Jules turns read-only',
+    what: 'After 11 November, Jules stopped running new sessions; existing sessions, settings and history stay readable until it closes on 31 December. Google offers an export tool.',
+    source: { name: 'Jules changelog', url: 'https://jules.google/docs/changelog/2026-10-29' },
+  },
+  {
+    id: 'gemini-4-carbon',
+    date: '2026-11-10',
+    kind: ShiftKind.Model,
+    who: 'Google',
+    title: 'Gemini 4 Carbon, Google’s new reasoning flagship',
+    what: 'Built for sustained agentic coding, at an introductory $2 in and $10 out per million through 30 November; $4 and $20 from 1 December.',
+    source: { name: 'Gemini API changelog', url: 'https://ai.google.dev/gemini-api/docs/changelog' },
+  },
+  {
+    id: 'claude-fable-5-2-retention',
+    date: '2026-11-09',
+    kind: ShiftKind.Access,
+    who: 'Anthropic',
+    title: 'Fable 5.2 requires 30-day data retention',
+    what: 'Anthropic keeps prompts and outputs for its safety classifiers, not for training. Zero retention is only for approved organisations; GitHub’s exemption ends with 2026.',
+    source: { name: 'Claude Platform release notes', url: 'https://platform.claude.com/docs/en/release-notes/overview' },
+  },
+  {
+    id: 'claude-fable-5-2',
+    date: '2026-11-09',
+    kind: ShiftKind.Model,
+    who: 'Anthropic',
+    title: 'Claude Fable 5.2 costs 20% less than 5.1',
+    what: 'A 1M-token model for long agent work at $8 in and $40 out per million, with fast mode at $16 and $80. Mythos 5.2 matches it for verified organisations.',
+    source: { name: 'Claude Platform release notes', url: 'https://platform.claude.com/docs/en/release-notes/overview' },
+  },
+  {
+    id: 'kimi-k3-1-pro-weights',
+    date: '2026-11-04',
+    kind: ShiftKind.OpenModel,
+    who: 'Moonshot',
+    title: 'Kimi K3.1 Pro’s weights are out',
+    what: 'A 2.8T-parameter model with 104B active and a 1M-token window, under a custom licence: model-as-a-service firms over $20M revenue need a deal.',
+    source: { name: 'Kimi model card', url: 'https://huggingface.co/moonshotai/Kimi-K3.1-Pro' },
+  },
+  {
+    id: 'claude-ultra-plan',
+    date: '2026-10-30',
+    kind: ShiftKind.Limits,
+    who: 'Anthropic',
+    title: 'Claude’s Max 20x is now Ultra, without a 5-hour limit',
+    what: 'At the same $200, verified Ultra accounts get 10x Pro’s weekly usage and no five-hour window. Max 5x is now Max at $100.',
+    source: { name: 'Claude Help Center', url: 'https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan' },
+  },
+  {
+    id: 'mistral-large-4-weights',
+    date: '2026-10-29',
+    kind: ShiftKind.OpenModel,
+    who: 'Mistral',
+    title: 'Mistral Large 4’s weights are out',
+    what: 'A 1.05T-parameter multimodal model with 52B active and a 1M-token window, at $0.70 in and $2.10 out per million. Its modified MIT licence needs a separate deal for model-as-a-service.',
+    source: { name: 'Mistral', url: 'https://mistral.ai/news/mistral-large-4-oss/' },
+  },
+  {
+    id: 'cursor-marketplace-breach',
+    date: '2026-10-29',
+    kind: ShiftKind.Security,
+    who: 'Cursor',
+    title: 'Cursor served a tampered Claude Code extension',
+    what: 'A stolen key put malicious 2.1.312 and 2.1.313 builds in Cursor’s marketplace for about 11 hours. Up to 5,000 users may have received them; uninstalling alone may not be enough.',
+    source: { name: 'Cursor', url: 'https://cursor.com/blog/security-incident-update' },
+  },
+  {
+    id: 'chatgpt-pro-allowance-ends',
+    date: '2026-10-29',
+    kind: ShiftKind.Limits,
+    who: 'OpenAI',
+    title: 'OpenAI cancels the Pro 200 usage cut',
+    what: 'The cut due on 30 October is off, and Pro 200 keeps 20x Plus. Pro 100 and Pro 500 double their Work and Codex allowances instead.',
+    source: { name: 'ChatGPT release notes', url: 'https://help.openai.com/en/articles/6825453-chatgpt-release-notes' },
+  },
+  {
+    id: 'github-enterprise-copilot',
+    date: '2026-10-28',
+    kind: ShiftKind.Pricing,
+    who: 'GitHub',
+    title: 'GitHub Enterprise now includes Copilot',
+    what: 'Enterprises on the new model get Copilot for every licensed user, metered from the first request with no monthly credits. Others pay $10 a month for Copilot Standalone.',
+    source: {
+      name: 'GitHub Changelog',
+      url: 'https://github.blog/changelog/2026-10-28-github-enterprise-now-includes-access-to-github-copilot',
+    },
+  },
   {
     id: 'claude-api-sampling-removed',
     date: '2026-10-21',
@@ -142,7 +374,7 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Access,
     who: 'Anthropic',
     title: 'Claude Sonnet 4.5 is deprecated',
-    what: 'It retires from the Claude API on 30 November 2026. Anthropic’s replacement is Sonnet 5.5.',
+    what: 'It retired from the Claude API on 30 November 2026. Anthropic’s replacement is Sonnet 5.5.',
     source: { name: 'Claude Platform docs', url: 'https://platform.claude.com/docs/en/about-claude/model-deprecations' },
   },
   {
@@ -152,10 +384,7 @@ export const SHIFTS: readonly Shift[] = [
     who: 'Anthropic',
     title: 'Revised usage policy takes effect 12 November',
     what: 'It bans sustained, needless abuse of Claude and tightens the rules on influence operations. Anthropic says the abuse rule targets only extreme cases.',
-    source: {
-      name: 'The Register',
-      url: 'https://www.theregister.com/ai-and-ml/2026/10/09/anthropic-asks-users-to-stop-being-mean-to-claude/5302218',
-    },
+    source: { name: 'Anthropic', url: 'https://www.anthropic.com/news/2026-usage-policy-update' },
   },
   {
     id: 'claude-haiku-5-5-api',
@@ -172,7 +401,7 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.OpenModel,
     who: 'Reflection AI',
     title: 'Reflection announces Beam, an open-weight model',
-    what: '501 billion parameters, 23 billion active, with a 1M-token window, for coding and agent work. Weights are due later this month; the claims are unverified.',
+    what: '501 billion parameters, 23 billion active, with a 1M-token window, for coding and agent work. Weights arrived on 16 October under Apache 2.0.',
     source: { name: 'AI Business', url: 'https://aibusiness.com/foundation-models/reflection-s-beam-model-signals-deepening-split' },
   },
   {
@@ -202,7 +431,7 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Model,
     who: 'Mistral',
     title: 'Mistral Large 4, a trillion-parameter model',
-    what: 'A preview of Mistral’s largest model, reachable through a guardrail endpoint for now. Weights follow about three weeks later, after safety testing.',
+    what: 'A preview of Mistral’s largest model, reachable through a guardrail endpoint. Its weights arrived on 29 October under a modified MIT licence.',
     source: {
       name: 'TechCrunch',
       url: 'https://techcrunch.com/2026/10/06/mistrals-new-1t-model-aims-to-leapfrog-closed-and-open-rivals/',
@@ -226,7 +455,7 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Model,
     who: 'Google',
     title: 'Gemini 4 Argon is announced',
-    what: 'Google’s first Gemini 4 frontier model, built for long-horizon coding. Cyber defenders get it first; paid API access comes later.',
+    what: 'Google’s first Gemini 4 frontier model, built for long-horizon coding. Cyber defenders got it first; paid API access opened on 13 October.',
     source: {
       name: 'Yahoo Finance',
       url: 'https://finance.yahoo.com/technology/article/google-debuts-gemini-4-argon-its-latest-frontier-model-204002322.html',
@@ -238,8 +467,8 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Pricing,
     who: 'OpenAI',
     title: 'ChatGPT Pro reopens with less usage',
-    what: 'The $200 plan comes back with roughly half its old allowance, beside a new $500 tier. Existing subscribers keep the old allowance until 29 October.',
-    source: { name: 'Kingy AI', url: 'https://kingy.ai/news/chatgpt-pro-200-usage-cut/' },
+    what: 'The $200 plan reopens beside a new $500 tier. Later subscribers got half the old allowance; earlier ones kept 20x until 29 October, when OpenAI canceled the cut and doubled the lower allowance.',
+    source: { name: 'ChatGPT release notes', url: 'https://help.openai.com/en/articles/6825453-chatgpt-release-notes' },
   },
   {
     id: 'gpt-6-1-sol',
@@ -349,7 +578,7 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Access,
     who: 'OpenAI',
     title: 'OpenAI ends Cursor’s direct model access',
-    what: 'After SpaceX bought Cursor, OpenAI said Cursor’s direct access to its models ends on 12 November, and its upcoming models won’t go there.',
+    what: 'After SpaceX bought Cursor, OpenAI said Cursor’s direct access to its models would end on 12 November, and that its upcoming models would not go there. It later extended access.',
     source: { name: 'CNBC', url: 'https://www.cnbc.com/2026/08/29/openai-cursor-spacex-model-access.html' },
   },
   {
@@ -400,73 +629,28 @@ export const SHIFTS: readonly Shift[] = [
  */
 export const UPCOMING: readonly Upcoming[] = [
   {
-    id: 'chatgpt-pro-allowance-ends',
-    date: '2026-10-30',
-    announced: '2026-09-29',
+    id: 'chatgpt-codex-shared-allowance',
+    date: '2026-12-31',
+    announced: '2026-11-02',
+    when: 'in December',
     kind: ShiftKind.Limits,
     who: 'OpenAI',
-    title: 'ChatGPT Pro $200 subscribers lose the old allowance',
-    what: 'People already on the plan keep 20x Plus usage through 29 October, then get the reopened plan’s 10x, roughly half, in Codex and Work.',
+    title: 'ChatGPT and Codex begin sharing one allowance',
+    what: 'Plus, Pro and Business plans draw ChatGPT, Work and Codex from one token pool from December. Instant chat is exempt; OpenAI has not named the day or the size.',
     source: {
-      name: 'Engadget',
-      url: 'https://www.engadget.com/2272106/openai-adds-dollar500-pro-subscription-nerfs-its-existing-dollar200-tier/',
+      name: 'OpenAI Help Center',
+      url: 'https://help.openai.com/en/articles/20001625-understanding-chatgpt-and-codex-usage-limits',
     },
   },
   {
-    id: 'usage-policy-takes-effect',
-    date: '2026-11-12',
-    announced: '2026-10-09',
+    id: 'gemini-2-5-reroute',
+    date: '2026-12-01',
+    announced: '2026-11-02',
     kind: ShiftKind.Access,
-    who: 'Anthropic',
-    title: 'Anthropic’s revised usage policy takes effect',
-    what: 'It bans sustained, needless abuse of Claude and tightens the rules on influence operations.',
-    source: {
-      name: 'The Register',
-      url: 'https://www.theregister.com/ai-and-ml/2026/10/09/anthropic-asks-users-to-stop-being-mean-to-claude/5302218',
-    },
-  },
-  {
-    id: 'cursor-openai-access-ends',
-    date: '2026-11-12',
-    announced: '2026-08-29',
-    kind: ShiftKind.Access,
-    who: 'OpenAI',
-    title: 'Cursor loses direct access to OpenAI’s models',
-    what: 'OpenAI’s upcoming models won’t go to Cursor either, now that SpaceX owns it.',
-    source: { name: 'CNBC', url: 'https://www.cnbc.com/2026/08/29/openai-cursor-spacex-model-access.html' },
-  },
-  {
-    id: 'copilot-opus-5-terra-leave',
-    date: '2026-11-16',
-    announced: '2026-10-15',
-    kind: ShiftKind.Access,
-    who: 'GitHub',
-    title: 'Claude Opus 5, Opus 4.8 and GPT-5.6 Terra leave Copilot',
-    what: 'Replacements are Claude Opus 5.5 and GPT-6.1 Sol or GPT-6 Luna. Anthropic’s API is not affected.',
-    source: {
-      name: 'GitHub Changelog',
-      url: 'https://github.blog/changelog/2026-10-15-upcoming-deprecation-of-selected-github-copilot-models-in-mid-november',
-    },
-  },
-  {
-    id: 'sonnet-4-5-retires',
-    date: '2026-11-30',
-    announced: '2026-09-30',
-    kind: ShiftKind.Access,
-    who: 'Anthropic',
-    title: 'Claude Sonnet 4.5 retires from the Claude API',
-    what: 'Requests to it will fail after this day. Anthropic’s replacement is Sonnet 5.5.',
-    source: { name: 'Claude Platform docs', url: 'https://platform.claude.com/docs/en/about-claude/model-deprecations' },
-  },
-  {
-    id: 'openai-evals-prompts-agent-builder',
-    date: '2026-11-30',
-    announced: '2026-06-03',
-    kind: ShiftKind.Tools,
-    who: 'OpenAI',
-    title: 'Evals, reusable prompts and Agent Builder shut down',
-    what: 'Existing evals turn read-only on 31 October. OpenAI points to Promptfoo for evals and the Agents SDK for Agent Builder.',
-    source: { name: 'OpenAI API deprecations', url: 'https://developers.openai.com/api/docs/deprecations' },
+    who: 'Google',
+    title: 'Gemini 2.5 Pro and Flash reroute to newer models',
+    what: 'Requests to either model go to Gemini 3.8 Flash and 3.5 Flash-Lite and bill at those rates. Function calling and thinking parameters change with the swap.',
+    source: { name: 'Gemini API changelog', url: 'https://ai.google.dev/gemini-api/docs/changelog' },
   },
   {
     id: 'gemini-4-argon-price-doubles',
@@ -474,9 +658,22 @@ export const UPCOMING: readonly Upcoming[] = [
     announced: '2026-10-13',
     kind: ShiftKind.Pricing,
     who: 'Google',
-    title: 'Gemini 4 Argon’s API price doubles',
-    what: 'Opened to paying users on 13 October at an introductory $2 in and $10 out per million tokens; from 1 December it is $4 and $20.',
-    source: { name: 'SmartScope', url: 'https://smartscope.blog/en/blog/gemini-4-argon-access-introductory-pricing-2026/' },
+    title: 'Gemini 4 Argon and Carbon prices double',
+    what: 'Both cost $2 in and $10 out per million until 30 November, then $4 and $20 from 1 December. Argon’s rate was announced in October; Carbon’s at its launch.',
+    source: { name: 'Gemini API pricing', url: 'https://ai.google.dev/gemini-api/docs/pricing' },
+  },
+  {
+    id: 'github-actions-pr-target',
+    date: '2026-12-02',
+    announced: '2026-11-02',
+    kind: ShiftKind.Tools,
+    who: 'GitHub',
+    title: 'GitHub Actions blocks pull_request_target by default',
+    what: 'Public repositories must explicitly allow the event from 2 December. Private and internal repositories are unaffected; two brownouts ran in November.',
+    source: {
+      name: 'GitHub Changelog',
+      url: 'https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2/',
+    },
   },
   {
     id: 'gpt-5-o3-snapshots-leave',
@@ -485,18 +682,74 @@ export const UPCOMING: readonly Upcoming[] = [
     kind: ShiftKind.Access,
     who: 'OpenAI',
     title: 'GPT-5 and o3 snapshots leave the API',
-    what: 'Covers gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, o3 and o3-pro. OpenAI’s replacements are GPT-5.6 models.',
+    what: 'Covers gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, o3 and o3-pro. OpenAI points to GPT-6.1 Sol, GPT-6.1 Terra or GPT-6 Luna by model; gpt-5-pro and o3-pro move to Sol’s pro reasoning mode.',
     source: { name: 'OpenAI API deprecations', url: 'https://developers.openai.com/api/docs/deprecations' },
   },
   {
+    id: 'copilot-december-deprecations',
+    date: '2026-12-14',
+    announced: '2026-11-13',
+    kind: ShiftKind.Access,
+    who: 'GitHub',
+    title: 'Six models leave Copilot, Fable 5 among them',
+    what: 'Also Haiku 4.5, Gemini 3.8 Flash, Gemini 4 Argon, Grok 4.6 and Kimi K3; Haiku 4.5 stays on individual annual plans. Replacements: Fable 5.2, Haiku 5.5, Hydrogen, Carbon, Grok 4.7.',
+    source: {
+      name: 'GitHub Changelog',
+      url: 'https://github.blog/changelog/2026-11-13-upcoming-deprecation-of-selected-github-copilot-models-in-december',
+    },
+  },
+  {
     id: 'openai-fine-tuning-ends',
-    date: '2027-01-06',
-    announced: '2026-05-07',
+    date: '2026-12-15',
+    announced: '2026-11-25',
     kind: ShiftKind.Access,
     who: 'OpenAI',
-    title: 'OpenAI stops new fine-tuning jobs',
-    what: 'Existing customers can no longer create fine-tuning jobs. Fine-tuned models keep running until their base model is deprecated.',
+    title: 'OpenAI moves the fine-tuning cutoff to 15 December',
+    what: 'No organisation can create new self-serve fine-tuning jobs from that day, 22 days earlier than the January date OpenAI first gave. Existing models keep running.',
     source: { name: 'OpenAI API deprecations', url: 'https://developers.openai.com/api/docs/deprecations' },
+  },
+  {
+    id: 'copilot-code-review-billing',
+    date: '2026-12-30',
+    announced: '2026-11-25',
+    kind: ShiftKind.Pricing,
+    who: 'GitHub',
+    title: 'Copilot code review bills the organisation by default',
+    what: 'From 30 December, an unset Copilot Business or Enterprise policy bills licensed members’ reviews to the organisation with paid AI Credits. Billing locks or no billable customer keep member billing.',
+    source: {
+      name: 'GitHub Changelog',
+      url: 'https://github.blog/changelog/2026-11-25-copilot-code-review-billing-will-default-to-the-organization',
+    },
+  },
+  {
+    id: 'google-jules-shutdown',
+    date: '2026-12-31',
+    announced: '2026-10-29',
+    kind: ShiftKind.Access,
+    who: 'Google',
+    title: 'Google’s Jules shuts down',
+    what: 'The coding agent closes on 31 December. Export settings, environment variables, scheduled tasks, repositories, memories and every session first; code and pull requests stay on GitHub.',
+    source: { name: 'Jules changelog', url: 'https://jules.google/docs/changelog/2026-10-29' },
+  },
+  {
+    id: 'openai-gpt-4o-retires',
+    date: '2027-01-14',
+    announced: '2026-10-14',
+    kind: ShiftKind.Access,
+    who: 'OpenAI',
+    title: 'GPT-4o, GPT-4.1 and their minis leave the API',
+    what: 'Announced on 14 October, they shut down on 14 January 2027. OpenAI points to GPT-6 Luna; fine-tuned versions follow their base models.',
+    source: { name: 'OpenAI API deprecations', url: 'https://developers.openai.com/api/docs/deprecations' },
+  },
+  {
+    id: 'claude-opus-4-5-retires',
+    date: '2027-01-22',
+    announced: '2026-11-23',
+    kind: ShiftKind.Access,
+    who: 'Anthropic',
+    title: 'Claude Opus 4.5 retires from the Claude API',
+    what: 'Anthropic gave 60 days’ notice. Requests fail with a 404 after 22 January; the replacement is Opus 5.5. Bedrock sets its own date.',
+    source: { name: 'Claude Platform docs', url: 'https://platform.claude.com/docs/en/about-claude/model-deprecations' },
   },
   {
     id: 'gpt-5-3-codex-leaves',
