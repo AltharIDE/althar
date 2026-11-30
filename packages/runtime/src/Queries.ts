@@ -85,15 +85,17 @@ import { enrolledName } from './homeWorkers'
 import { taskOfChange } from './taskOf'
 import { unstartedIn } from './waits'
 import { markOf, openItem, viewOf } from './chatView'
-import { ModelFacts } from './ModelFacts'
-import { PlanUsage } from './PlanUsage'
+import type { ModelFacts } from './ModelFacts'
+import type { PlanUsage } from './PlanUsage'
 import { placedOn } from './placedOn'
-import { beforeFirstStep, checkoutWaitOf, PlanParameters, planWaits, reviewerChange } from './Runs'
+import { beforeFirstStep, checkoutWaitOf, planWaits, reviewerChange } from './runRecords'
+import { PlanParameters } from './planParameters'
 import { localTakenFor } from './local'
 import { planTowardChoices } from './towards'
 import { Agents, RuntimeConfig } from './Config'
 import { backgroundOf, questionTitle } from './Questions'
-import { Changes, STUCK_AFTER } from './Changes'
+import { Changes } from './Changes'
+import { STUCK_AFTER } from './changeRecords'
 import { checksAppearing } from './checksAppear'
 import { Coordinator } from './Coordinator'
 import { PullRequestScreenshots } from './PullRequestScreenshots'
@@ -124,7 +126,8 @@ import { Launches } from './Launches'
 import type { ChangeTarget } from '@althar/domain'
 import { commitOf, commitsAhead, commitsOf, git, gitOutcome, indexStamp, namedRemotes, PUSHED, branchRemoteIn } from './git'
 import { reachedRemote } from './sshHosts'
-import { commandIn, shortCommand } from './rules'
+import { commandIn } from './toolCalls'
+import { shortCommand } from './shellCommands'
 import { reviewBriefOf } from './Reviews'
 import { partsOfPlan, presetOfferOn, presetOfPlan, presetsIn } from './presets'
 import { Sessions } from './Sessions'
@@ -1059,8 +1062,6 @@ const ReadAt = Context.Reference<{
  * How long a kept card is given out at most before it is worked out again whatever else holds: what moves it with nothing
  * that says so (Althar's own state no change followed, a write that told no one) shows within this, unless a test says.
  */
-export { changeOf, field, parse, text } from './changeSnapshot'
-
 export const KEPT_FOR = Duration.seconds(10)
 
 /** How many tasks' cards are kept: more than any screen shows. */
@@ -3047,7 +3048,7 @@ export class Queries extends Context.Service<
                       ? { startsAfter: Math.max(0, Math.round((Date.parse(task.startsAt) - Date.parse(task.proposedAt)) / 1000)) }
                       : {}),
                     reason: text(parameters, 'reason') || null,
-                    end: end === 'draft' || end === 'ready' || end === 'none' ? end : null,
+                    end: end === 'draft' || end === 'ready' || end === 'none' ? end : field(parameters, 'here') === true ? 'here' : null,
                     ...(field(parameters, 'reviewAfterMerge') === true ? { reviewAfterMerge: true } : {}),
                     // The preset its parts are, which the card's kicker names first (a task is a conversation plus parts).
                     // The one it was planned from, while its parts keep that preset's shape; else the one they are.
@@ -4186,9 +4187,7 @@ export class Queries extends Context.Service<
           const isKey = Schema.is(NodeKey)
           const shaped = yield* Effect.forEach(runs, (run, index) =>
             Effect.gen(function* () {
-              const parameters = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(run.parameters).pipe(
-                Effect.orElseSucceed(() => null),
-              )
+              const parameters = Option.getOrNull(Schema.decodeUnknownOption(Schema.fromJsonString(PlanParameters))(run.parameters))
               const mine = revisions.filter((one) => one.executionId === run.executionId)
               const began = Option.match(decodeSteps(mine[0]?.graph), {
                 onNone: () => [],
@@ -4201,7 +4200,8 @@ export class Queries extends Context.Service<
                 parameters !== null &&
                 (run.planId !== null || parameters.publishes === true || parameters.ships !== undefined) &&
                 (parameters.end ??
-                  (here ? null : yield* (yield* Changes).endFor(projectId, taskId).pipe(Effect.orElseSucceed(() => null)))) !== null
+                  (here ? null : yield* (yield* Changes).endFor(projectId, taskId).pipe(Effect.orElseSucceed(() => null))) ??
+                  'here') !== 'here'
               // What started a follow-up: the person's message, or what the coordinator passed on, after the round before began.
               const before = runs[index - 1]?.createdAt ?? ''
               const ships = parameters?.ships !== undefined

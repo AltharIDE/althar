@@ -42,11 +42,9 @@ import { unreviewedLine } from './pullRequestReview'
 import { DESCRIPTION_SHAPE, type Undescribed, descriptionAsk, filesLine } from './pullRequestWords'
 import { change, fact, timestamp } from './records'
 import {
-  Finding,
+  type Finding,
   Finished,
   type Lead,
-  type PlanParameters,
-  type PlanStep,
   Reviewed,
   type RoundBack,
   type RoundStart,
@@ -54,14 +52,15 @@ import {
   Shown,
   type Store,
   type StuckInfo,
-  type TaskEnd,
   WaitingForPerson,
   read,
   roundOf,
   titleOf,
 } from './runRecords'
+import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import { addItem } from './threads'
-import { POOL, type Tool, type ToolAccess, ToolRefused, type ToolServer } from './ToolServer'
+import { POOL, type Tool, type ToolAccess, type ToolServer } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 import { toolRefusalOf } from './toolRefusal'
 
 interface RunToolsDependencies {
@@ -580,7 +579,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         // A task that ends on its host pushes commits only: what isn't committed is the lead's to commit or clear away first.
         const ending = yield* stepsOf(current)
         const end = ending.end ?? (ending.here ? null : yield* changes.endFor(current.projectId, current.taskId))
-        if (end !== null) {
+        if (end !== null && end !== 'here') {
           // In a task of several repositories, each file by the repository it's in. A picture handed as evidence, now or at an
           // earlier step, needn't be committed.
           const pictures = evidenceFiles(evidence)

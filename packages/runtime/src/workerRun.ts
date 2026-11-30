@@ -3,10 +3,9 @@ import { AgentStartFailed } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { unreadyFor, workerRefusal } from './sessionConnections'
 import type { Setups } from './Setups'
 import type { WorkerExecutionPlatform, WorkerOpening } from './workerExecution'
-import { workerOpeningOf, type TaskRepository } from './workerOpening'
+import { unreadyFor, workerOpeningOf, workerRefusal, type TaskRepository } from './workerOpening'
 
 /** The worker as the person named it, connected or not. */
 export const workerCalled = (platform: WorkerExecutionPlatform | undefined, projectId: string, workerId: string) => {

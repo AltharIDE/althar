@@ -31,7 +31,7 @@ const PLAN = {
   steps: PLAN_PREVIEW_SAMPLE.steps.map((step) => ({ ...step, who: step.id === 'review' ? CODEX : OPUS })),
 }
 const glyph = (name: Parameters<typeof Icon>[0]['name']) => <Icon name={name} size={15} />
-const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly] as const
+const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly, TaskEnd.KeepHere] as const
 
 function AltharTasks() {
   const [countdown, setCountdown] = useState<Countdown>(25)

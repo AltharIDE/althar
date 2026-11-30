@@ -11,7 +11,7 @@ import { TOOLCHAINS } from './locations'
 import { GitFailed, NotFound } from './errors'
 import { commitOf, git, gitWithin } from './git'
 import { Instance } from './Instance'
-import { startOf } from './Projects'
+import { startOf } from './startsFrom'
 import { makeKeyedLock } from './keyedLock'
 
 /*
@@ -53,8 +53,6 @@ export interface CoordinatorFolder {
    */
   readonly reads: { readonly allowed: ReadonlyArray<string>; readonly denied: ReadonlyArray<string> }
 }
-
-export { TOOLCHAINS }
 
 /**
  * Git's files in its config folder a command may read, named one by one:

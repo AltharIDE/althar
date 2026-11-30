@@ -71,26 +71,8 @@ import { RECENT, refreshRemotes } from './recordedRemotes'
 import { change, fact, timestamp } from './records'
 import { Sessions } from './Sessions'
 import { afterOpen, startup } from './startup'
-import { ToolRefused, ToolServer } from './ToolServer'
-
-export {
-  type AttachInput,
-  type Attached,
-  type ChangeSummary,
-  type ConflictStanding,
-  FIX_ROUNDS,
-  type Fixing,
-  type Hands,
-  type Held,
-  type Host,
-  OFF_FOR_PROJECT,
-  OFF_FOR_TASK,
-  type OnHost,
-  type Published,
-  STUCK_AFTER,
-  type Unshipped,
-  listenDue,
-} from './changeRecords'
+import { ToolRefused } from './toolErrors'
+import { ToolServer } from './ToolServer'
 
 /*
  * A task's change on its code host (docs/architecture/06; docs/plans/
@@ -494,7 +476,7 @@ export class Changes extends Context.Service<
      * the repositories' remotes from git first, and waits for them: where a
      * run's ending is decided, never where a screen reads it.
      */
-    endFor(projectId: string, taskId?: string, fresh?: boolean): Effect.Effect<'draft' | 'ready' | 'none' | null, unknown>
+    endFor(projectId: string, taskId?: string, fresh?: boolean): Effect.Effect<'draft' | 'ready' | 'none' | 'here' | null, unknown>
     /**
      * The code host the project's repositories are on, and whether Althar is
      * connected to it: the first connected, else the first Althar knows; null
@@ -1894,7 +1876,8 @@ export class Changes extends Context.Service<
               if (fresh === true) yield* refreshRemotes(instance.deviceId, taskId === undefined ? { projectId } : { taskId })
               const hosts = yield* hostsFor(projectId, taskId)
               const wanted = (yield* (yield* Policies).current(project.id)).rules.end
-              if (wanted === 'none') return wanted
+              // Its branch pushed, or kept on this Mac: neither needs a host.
+              if (wanted === 'none' || wanted === 'here') return wanted
               if (wanted !== undefined) return hosts.some((host) => host !== null) ? wanted : null
               return hosts.some((host) => host?.connected === true) ? ('draft' as const) : null
             }),

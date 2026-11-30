@@ -6,7 +6,6 @@ import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import {
   acceptWorkerPatch,
   prepareWorkerWorkspace,
-  sendSizeWords,
   verifyWorkerIndex,
   type WorkerGitState,
   type WorkerSendLimits,
@@ -31,6 +30,7 @@ import {
   type WorkerAgentProcess,
   type WorkerManagedCommand,
   type WorkerManagedProcess,
+  sendSizeWords,
   type WorkerSetup,
   type WorkerSkillFile,
   WORKER_UPDATE_UNSUPPORTED,

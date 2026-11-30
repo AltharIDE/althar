@@ -34,7 +34,7 @@ export const PAGE_META = {
     name: 'Shifts',
     title: 'Shifts · Althar',
     description:
-      'New models, limits, owners and terms for people who code with agents, since August 2026. Each one dated, with its source.',
+      'New models, limits, owners, terms and security incidents for people who code with agents, since August 2026. Each one dated, with its source.',
     image: '/og/shifts.jpg',
     index: true,
   },

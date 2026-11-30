@@ -9,7 +9,18 @@ import { cx } from '../lib/cx'
 import { Footer } from '../shared/footer/Footer'
 import { SiteNav } from '../shared/Bar'
 import { Night, night as n, Readout, Window } from '../shared/night/Night'
-import { byMonth, countByKind, daysCovered, newestFirst, onlyKind, shortDate, soonestFirst, stillAhead, untilWord } from './group'
+import {
+  byMonth,
+  countByKind,
+  daysCovered,
+  monthYear,
+  newestFirst,
+  onlyKind,
+  shortDate,
+  soonestFirst,
+  stillAhead,
+  untilWord,
+} from './group'
 import s from './Shifts.module.css'
 
 /*
@@ -95,10 +106,11 @@ function viewOf(hash: string): View {
 
 function Entry({ shift, ahead }: { shift: Shift | Upcoming; ahead?: { announced: string; until: string } }) {
   const mark = MARK_OF[shift.who]
+  const monthOnly = isUpcoming(shift) && shift.when !== undefined
   return (
     <li id={shift.id} className={s.entry}>
-      <time className={s.date} dateTime={shift.date}>
-        {shortDate(shift.date)}
+      <time className={s.date} dateTime={monthOnly ? shift.date.slice(0, 7) : shift.date}>
+        {monthOnly ? monthYear(shift.date) : shortDate(shift.date)}
       </time>
       <p className={s.who}>
         {mark && <BrandMark brand={mark} size={18} />}
@@ -191,8 +203,8 @@ export function Shifts() {
             </p>
             <h1 className={n.headline}>The ground keeps moving.</h1>
             <p className={n.why}>
-              New models, new limits, new owners, new terms: what changed for people who code with agents, since August. Each one is a
-              reason not to tie your work to a single agent.
+              New models, new limits, new owners, new terms, new security incidents: what changed for people who code with agents, since
+              August. Each one is a reason not to tie your work to a single agent.
             </p>
           </div>
           <div className={s.stripPic}>
@@ -237,7 +249,7 @@ export function Shifts() {
                     <Entry
                       key={x.id}
                       shift={x}
-                      ahead={isUpcoming(x) ? { announced: x.announced, until: untilWord(x.date, now) } : undefined}
+                      ahead={isUpcoming(x) ? { announced: x.announced, until: x.when ?? untilWord(x.date, now) } : undefined}
                     />
                   ))}
                 </ol>

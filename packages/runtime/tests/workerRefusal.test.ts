@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { workerRefusal } from '../src/sessionConnections'
+import { workerRefusal } from '../src/workerOpening'
 
 /* Why a lead's run doesn't open on its worker, decided as it starts (ADR-103): fail closed where nothing is known. */
 
