@@ -51,7 +51,7 @@ const fakeWindows = (
   return { trees: windowsTrees(dependencies), running, killed, asked }
 }
 
-describe('a process tree on Unix', () => {
+describe.skipIf(process.platform === 'win32')('a process tree on Unix', () => {
   it.live('says a group still runs, stops it, and finds it gone, with a second stop doing nothing', () =>
     Effect.gen(function* () {
       const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' })

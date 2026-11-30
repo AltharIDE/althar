@@ -156,9 +156,7 @@ describe('installing a skill from GitHub as a person reviews it', () => {
     const theirs = await run(stageFromGitHub(root, access, { repo: 'o/r', subpath: 'skills/alpha', ref: 'main' }))
     await run(approve(root, { id: 'alpha', ...theirs.source, treeHash: theirs.treeHash }))
     const mine = await run(stageFromGitHub(root, access, { repo: 'me/mine', subpath: 'alpha', ref: 'dev' }))
-    await expect(run(approve(root, { id: 'alpha', ...mine.source, treeHash: mine.treeHash }))).rejects.toThrow(
-      'already installed from o/r',
-    )
+    await expect(run(approve(root, { id: 'alpha', ...mine.source, treeHash: mine.treeHash }))).rejects.toThrow('already installed from o/r')
     await run(approve(root, { id: 'alpha', ...mine.source, treeHash: mine.treeHash, replace: true }))
     const back = await run(rollBack(root, 'alpha'))
     expect(back).toMatchObject({ source: 'github', repo: 'o/r', subpath: 'skills/alpha', ref: 'main', sha: A, treeHash: theirs.treeHash })

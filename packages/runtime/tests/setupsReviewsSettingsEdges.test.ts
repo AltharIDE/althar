@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { randomBytes } from 'node:crypto'
 
@@ -110,7 +110,8 @@ describe('the files a setup copies', () => {
       chmodSync(worktree, 0o500)
       const blocked = yield* copyInto(checkout, worktree, ['.env'])
       chmodSync(worktree, 0o700)
-      if (process.getuid?.() !== 0) assert.deepStrictEqual(blocked.said, ["Couldn't copy .env"])
+      // Windows has no folder modes to refuse a write by, and root writes through them.
+      if (process.platform !== 'win32' && process.getuid?.() !== 0) assert.deepStrictEqual(blocked.said, ["Couldn't copy .env"])
       for (const one of [checkout, worktree]) rmSync(one, { recursive: true, force: true })
     }),
   )
@@ -547,7 +548,7 @@ describe('the tools that set a folder up and record how', () => {
       const { lead } = yield* taskIn(path)
       assert.strictEqual(
         yield* callTool(lead, 'record_setup', { commands: [], copy: [] }),
-        'Recorded that ' + (path.split('/').at(-1) ?? '') + " needs nothing set up: later tasks' leads won't be asked again.",
+        'Recorded that ' + basename(path) + " needs nothing set up: later tasks' leads won't be asked again.",
       )
       const said = yield* callTool(lead, 'record_setup', { commands: ['true'], copy: ['.env'] })
       assert.include(said, 'In your folder now: Not in the checkout: .env.')

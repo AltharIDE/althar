@@ -1,3 +1,4 @@
+import { isoAfter } from '@althar/testing'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -872,7 +873,7 @@ describe('the coordinator’s merge line', () => {
         activity: (...args) =>
           Effect.map(service.activity(...args), (activity) => ({
             ...activity,
-            reviews: activity.reviews.map((review) => ({ ...review, at: '2099-01-01T00:00:00.000Z' })),
+            reviews: activity.reviews.map((review) => ({ ...review, at: isoAfter(365 * 24 * 3_600_000) })),
           })),
       }
       return Effect.gen(function* () {

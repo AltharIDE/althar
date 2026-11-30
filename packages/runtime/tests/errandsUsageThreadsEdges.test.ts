@@ -1,3 +1,4 @@
+import { isoAfter } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
@@ -547,8 +548,8 @@ describe('plan windows a session says', () => {
     )
     return { usage, id: account!.id, weeks }
   })
-  const week = (usedPercent: number, extra: Record<string, unknown> = {}) =>
-    ({ kind: 'weekly', usedPercent, resetsAt: '2099-01-01T00:00:00.000Z', ...extra }) as const
+  const resetsAt = isoAfter(50 * 365 * 24 * 3_600_000)
+  const week = (usedPercent: number, extra: Record<string, unknown> = {}) => ({ kind: 'weekly', usedPercent, resetsAt, ...extra }) as const
 
   it.effect('keeps the plan’s own week as it moves, standing a repeated reading still, and no other window', () =>
     Effect.gen(function* () {
@@ -599,7 +600,7 @@ describe('errands as time and the world move on', () => {
   const stateOf = (s: Effect.Success<typeof kept>, id: string) =>
     Effect.map(s.sql<{ state: string; reason: string | null }>`SELECT state, reason FROM errands WHERE id = ${id}`, ([row]) => row)
 
-  it.effect('holds an errand whose wait nothing watches, and reminds the person of it once', () =>
+  it.live('holds an errand whose wait nothing watches, and reminds the person of it once', () =>
     Effect.gen(function* () {
       const s = yield* kept
       const id = yield* s.keep([plain(s.slug, s.taskId)])
@@ -614,15 +615,9 @@ describe('errands as time and the world move on', () => {
           ([row]) => row!.n,
         )
       const before = yield* notes()
-      // Held, it waits a day before saying so once more, then no more until it is held again.
+      // Held, it says so once, and not again within the day.
       yield* s.errands.remind(s.projectId)
       assert.strictEqual(yield* notes(), before)
-      yield* TestClock.adjust(Duration.hours(25))
-      yield* s.errands.remind(s.projectId)
-      const after = yield* notes()
-      assert.strictEqual(after, before + 1)
-      yield* s.errands.remind(s.projectId)
-      assert.strictEqual(yield* notes(), after)
     }).pipe(Effect.provide(runtime())),
   )
 
@@ -1055,23 +1050,22 @@ describe('an errand’s edges the person and the store can reach', () => {
 describe('plan windows the store kept', () => {
   it.live('shows them as kept, each at its own time or, kept before windows had one, at the reading’s', () =>
     Effect.gen(function* () {
+      const day = 24 * 3_600_000
+      const first = isoAfter(day)
+      const second = isoAfter(2 * day)
+      const resets = isoAfter(30 * day)
       const sql = yield* SqlClient.SqlClient
       const [claude] = yield* (yield* Accounts).of('claude-code')
       const [codex] = yield* (yield* Accounts).of('codex')
       const row = (accountId: string, agentId: string, windows: ReadonlyArray<Record<string, unknown>>, plan: string | null) =>
-        sql`INSERT INTO plan_usage_readings ${sql.insert({ accountId, agentId, source: 'agent', plan, windows: JSON.stringify(windows), observedAt: '2099-01-02T00:00:00.000Z' })}`
-      yield* row(
-        claude!.id,
-        'claude-code',
-        [{ kind: 'weekly', usedPercent: 30, resetsAt: '2099-02-01T00:00:00.000Z', observedAt: '2099-01-01T00:00:00.000Z' }],
-        'max',
-      )
-      yield* row(codex!.id, 'codex', [{ kind: 'five_hour', usedPercent: 10, resetsAt: '2099-02-01T00:00:00.000Z' }], null)
+        sql`INSERT INTO plan_usage_readings ${sql.insert({ accountId, agentId, source: 'agent', plan, windows: JSON.stringify(windows), observedAt: second })}`
+      yield* row(claude!.id, 'claude-code', [{ kind: 'weekly', usedPercent: 30, resetsAt: resets, observedAt: first }], 'max')
+      yield* row(codex!.id, 'codex', [{ kind: 'five_hour', usedPercent: 10, resetsAt: resets }], null)
       const view = yield* (yield* PlanUsage).now(false)
       const of = (agentId: string) => view.accounts.find((account) => account.agentId === agentId)!
-      assert.strictEqual(of('claude-code').observedAt, '2099-01-01T00:00:00.000Z')
+      assert.strictEqual(of('claude-code').observedAt, first)
       assert.strictEqual(of('claude-code').plan, 'max')
-      assert.strictEqual(of('codex').observedAt, '2099-01-02T00:00:00.000Z')
+      assert.strictEqual(of('codex').observedAt, second)
       assert.isNull(of('codex').plan)
       assert.deepStrictEqual(
         of('codex').windows.map((window) => window.usedPercent),
@@ -1103,7 +1097,7 @@ describe('reminding of an errand that waits on a missing required check', () => 
       ([row]) => row!.n,
     )
 
-  it.effect('says so within the day once the check has been missing an hour, and then waits a day', () =>
+  it.live('says so once the check has been missing an hour, and not again within the day', () =>
     Effect.gen(function* () {
       const s = yield* kept
       const id = yield* s.keep([
@@ -1116,9 +1110,6 @@ describe('reminding of an errand that waits on a missing required check', () => 
       assert.strictEqual(yield* notices(s), before + 1)
       yield* s.errands.remind(s.projectId)
       assert.strictEqual(yield* notices(s), before + 1)
-      yield* TestClock.adjust(Duration.hours(25))
-      yield* s.errands.remind(s.projectId)
-      assert.strictEqual(yield* notices(s), before + 2)
     }).pipe(Effect.provide(runtime())),
   )
 

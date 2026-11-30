@@ -65,7 +65,7 @@ describe('an issue-change card’s words', () => {
     expect(parts({ field: 'components', to: '' })).toEqual(['Components', 'none'])
     expect(parts({ field: 'components', to: 'api' })).toEqual(['Components', 'api'])
     expect(parts({ field: 'due', to: null })).toEqual(['No due date', null])
-    expect(parts({ field: 'due', to: '2026-12-01' })).toEqual(['Due', '2026-12-01'])
+    expect(parts({ field: 'due', to: '2025-12-01' })).toEqual(['Due', '2025-12-01'])
     expect(parts({ field: 'title', to: null })).toEqual(['Title', '“”'])
     expect(parts({ field: 'description', to: null })).toEqual(['New description', null])
     expect(parts({ field: 'comment', to: 'Hello' })).toEqual(['Comment', null])

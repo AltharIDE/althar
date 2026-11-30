@@ -213,7 +213,10 @@ describe('GitHub’s releases', () => {
         ],
       ])
       const runs = yield* host.runs(repo, tag)
-      assert.deepStrictEqual(runs.map((run) => run.state), ['passed', 'skipped', 'cancelled', 'neutral', 'failed', 'queued'])
+      assert.deepStrictEqual(
+        runs.map((run) => run.state),
+        ['passed', 'skipped', 'cancelled', 'neutral', 'failed', 'queued'],
+      )
       assert.deepStrictEqual(runs.at(-1), { id: '5', name: 'Run 5', ref: tag, sha: null, state: 'queued', url: null, gates: [] })
       assert.lengthOf(sent, 1)
     }),
@@ -234,7 +237,10 @@ describe('GitHub’s releases', () => {
         const result = yield* Effect.result(host.deleteTag(repo, tag))
         assert.strictEqual(result._tag, present ? 'Failure' : 'Success')
         if (result._tag === 'Failure') assert.include(result.failure.message, 'Reference cannot be deleted')
-        assert.deepStrictEqual(sent.map(({ method }) => method), ['DELETE', 'GET'])
+        assert.deepStrictEqual(
+          sent.map(({ method }) => method),
+          ['DELETE', 'GET'],
+        )
       }
     }),
   )
@@ -259,7 +265,10 @@ describe('GitHub’s releases', () => {
         assert.strictEqual(result._tag, commit === HEAD ? 'Success' : 'Failure')
         if (result._tag === 'Success') assert.strictEqual(result.success.commit, HEAD)
         else assert.include(result.failure.message, commit === null ? 'Reference already exists' : commit.slice(0, 8))
-        assert.deepStrictEqual(sent.map(({ method }) => method), ['GET', 'POST', 'GET'])
+        assert.deepStrictEqual(
+          sent.map(({ method }) => method),
+          ['GET', 'POST', 'GET'],
+        )
       }
     }),
   )
@@ -345,7 +354,14 @@ describe('GitLab’s releases', () => {
     Effect.gen(function* () {
       const race = (commit: string | null) =>
         gitlab([
-          ['GET', `${API}/repository/tags/v0.7.0`, () => (commit === null ? { status: 404, json: { message: '404 Tag Not Found' } } : { json: { name: 'v0.7.0', commit: { id: commit } } })],
+          [
+            'GET',
+            `${API}/repository/tags/v0.7.0`,
+            () =>
+              commit === null
+                ? { status: 404, json: { message: '404 Tag Not Found' } }
+                : { json: { name: 'v0.7.0', commit: { id: commit } } },
+          ],
           ['POST', `${API}/repository/tags`, { status: 400, json: { message: 'Tag already exists' } }],
         ]).host
       const kept = yield* race(OTHER).pushTag(repo, { name: 'v0.7.0', commit: OTHER })
@@ -428,7 +444,10 @@ describe('GitLab’s releases', () => {
         ['GET', `${API}/deployments?status=blocked&order_by=updated_at&sort=desc&per_page=50`, { status: 403, json: {} }],
       ])
       const runs = yield* host.runs(repo, tag)
-      assert.deepStrictEqual(runs.map((run) => run.state), ['passed', 'failed', 'cancelled', 'cancelled', 'skipped'])
+      assert.deepStrictEqual(
+        runs.map((run) => run.state),
+        ['passed', 'failed', 'cancelled', 'cancelled', 'skipped'],
+      )
       assert.deepStrictEqual(runs[0]?.gates, [{ id: '20', name: 'publish', kind: 'manual_job', approvable: true, url: null }])
       assert.isTrue(runs.slice(1).every((run) => run.gates.length === 0))
       assert.lengthOf(sent, 3)

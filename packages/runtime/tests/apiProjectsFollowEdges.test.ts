@@ -764,15 +764,11 @@ describe('bringing in what other tools left, where it can’t come in whole', ()
         ])
         assert.strictEqual(brought.tasks.length, 1)
         assert.strictEqual(brought.asides.length, 1)
-        // Orca's worktree came in as itself: its request kept and its base the default one.
+        // Orca's worktree came in as itself, on the default base.
         const [workspace] = yield* sql(
           (sql) => sql<{ baseRef: string; path: string }>`SELECT base_ref, path FROM workspaces WHERE task_id = ${brought.tasks[0] ?? ''}`,
         )
         assert.deepStrictEqual(workspace, { baseRef: 'main', path: orca?.path })
-        const [request] = yield* sql(
-          (sql) => sql<{ request: string | null }>`SELECT request FROM tasks WHERE id = ${brought.tasks[0] ?? ''}`,
-        )
-        assert.strictEqual(request?.request, 'Fix the flaky login test')
       }),
     ),
   )

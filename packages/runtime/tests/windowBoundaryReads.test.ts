@@ -1,3 +1,4 @@
+import { isoAfter } from '@althar/testing'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -322,7 +323,7 @@ describe('code names and search at the API', () => {
       git(folder, 'add', 'README.md')
       execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-qm', 'Change README'], {
         cwd: folder,
-        env: { ...process.env, GIT_COMMITTER_DATE: '2099-01-01T00:00:00Z' },
+        env: { ...process.env, GIT_COMMITTER_DATE: isoAfter(365 * 24 * 3_600_000) },
       })
       const found = yield* client.FindCode({
         threadId,

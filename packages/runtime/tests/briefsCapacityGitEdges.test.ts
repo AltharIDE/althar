@@ -668,11 +668,11 @@ describe('the brief of an artifact chat', () => {
   )
 
   it('keeps canvases in the folder that holds the copies where there are several, and in the copy where there is one', () => {
-    assert.strictEqual(canvasesFolderOf({ cwd: '/a', repositories: [] }), '/a/.althar/canvases')
-    assert.strictEqual(canvasesFolderOf({ cwd: '/a', repositories: [copyOf()] }), '/nowhere/meridian/.althar/canvases')
+    assert.strictEqual(canvasesFolderOf({ cwd: '/a', repositories: [] }), join('/a', '.althar', 'canvases'))
+    assert.strictEqual(canvasesFolderOf({ cwd: '/a', repositories: [copyOf()] }), join('/nowhere/meridian', '.althar', 'canvases'))
     assert.strictEqual(
       canvasesFolderOf({ cwd: '/a', repositories: [copyOf(), copyOf({ worktree: '/nowhere/api' })] }),
-      '/nowhere/.althar/canvases',
+      join('/nowhere', '.althar', 'canvases'),
     )
   })
 })
