@@ -9,7 +9,7 @@ import { RuntimeConfig } from './Config'
 import { NotFound } from './errors'
 import { Launches } from './Launches'
 import { Live } from './Live'
-import type { AssignedTerminal } from './workerExecution'
+import type { AssignedTerminal, WorkerTerminal } from './workerExecution'
 
 /*
  * The person's own terminals ([decisions](../../../docs/decisions/workspaces-and-runs.md#terminals)): a shell in a pseudo-terminal, as an
@@ -210,7 +210,7 @@ interface Terminal {
  * closes it there, as its shell ending ends it here.
  */
 const workerPty = (
-  open: ((input: AssignedTerminal) => Effect.Effect<import('./workerExecution').WorkerTerminal, unknown, Scope.Scope>) | undefined,
+  open: ((input: AssignedTerminal) => Effect.Effect<WorkerTerminal, unknown, Scope.Scope>) | undefined,
   worker: Omit<AssignedTerminal, 'cols' | 'rows' | 'output' | 'front'>,
   cols: number,
   rows: number,
