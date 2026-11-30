@@ -25,6 +25,8 @@ export * from './attention'
 export * from './agentCatalog'
 
 export * from './pairing'
+export * from './relayNames'
+export * from './relayPass'
 export * from './workerPlacement'
 export * from './workerPreview'
 export * from './workerSnapshot'

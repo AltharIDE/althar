@@ -1,0 +1,99 @@
+import { Schema } from 'effect'
+
+import { HomeId, ProjectOwner } from './identities'
+import { RelayRegion } from './relayNames'
+
+/*
+ * A relay pass (apps/relay/PROTOCOL.md, section 5): Althar Cloud's signed
+ * statement that a home may hold its relay names, with the key its link
+ * proves. The home doesn't check the cloud's signature, the relay does; the
+ * home checks that a pass is for itself and its key, and unexpired, before
+ * it links with it, and sends it on exactly as it was given.
+ */
+
+/**
+ * JSON with object keys sorted by UTF-16 code unit at every depth, no
+ * whitespace, and values as JSON.stringify writes them: the bytes a pass's
+ * signature covers, the same encoding as @althar/access's signed lists.
+ */
+export const canonicalJson = (value: unknown): string => {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`
+  if (value !== null && typeof value === 'object')
+    return `{${Object.entries(value)
+      .filter(([, inner]) => inner !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([key, inner]) => `${JSON.stringify(key)}:${canonicalJson(inner)}`)
+      .join(',')}}`
+  return JSON.stringify(value)
+}
+
+/** An instant as the cloud writes one: UTC, to the millisecond at most. */
+const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/))
+
+export const RelayPass = Schema.Struct({
+  v: Schema.Literal(1),
+  home: HomeId,
+  /** The relay key's public half: 32 raw Ed25519 bytes, unpadded base64url. */
+  key: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{43}$/)),
+  owner: ProjectOwner,
+  /** Where the home may link, in the order its clients try them. */
+  regions: Schema.Array(RelayRegion).check(Schema.isMinLength(1), Schema.isMaxLength(8)),
+  serial: Schema.String.check(Schema.isPattern(/^(?:0|[1-9][0-9]{0,19})$/)),
+  issuedAt: Instant,
+  notBefore: Instant,
+  notAfter: Instant,
+})
+export type RelayPass = typeof RelayPass.Type
+
+export const SignedRelayPass = Schema.Struct({
+  pass: RelayPass,
+  kid: Schema.String.check(Schema.isPattern(/^rk_[0-9a-f]{32}$/)),
+  sig: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{86}$/)),
+})
+export type SignedRelayPass = typeof SignedRelayPass.Type
+
+/** What the cloud signs: this, then the pass in canonical JSON, as UTF-8. */
+export const RELAY_PASS_DOMAIN = 'althar.relay-pass.v1\n'
+export const relayPassSigningInput = (pass: unknown): string => RELAY_PASS_DOMAIN + canonicalJson(pass)
+
+export type RelayPassRefusal = 'malformed' | 'other_home' | 'other_key' | 'expired'
+
+export type RelayPassCheck =
+  | {
+      readonly ok: true
+      readonly signed: SignedRelayPass
+      /** When it starts and ends, in ms since the epoch. */
+      readonly notBefore: number
+      readonly notAfter: number
+    }
+  | { readonly ok: false; readonly reason: RelayPassRefusal }
+
+/**
+ * What a home checks before it links with a pass: that it reads, is for this
+ * home and this key, and hasn't ended. One that hasn't started yet passes:
+ * the link waits for it.
+ */
+export const checkRelayPass = (
+  input: unknown,
+  expected: { readonly home: string; readonly key: string; readonly now: number },
+): RelayPassCheck => {
+  const decoded = Schema.decodeUnknownOption(SignedRelayPass)(input)
+  if (decoded._tag === 'None') return { ok: false, reason: 'malformed' }
+  const { pass } = decoded.value
+  const issuedAt = Date.parse(pass.issuedAt)
+  const notBefore = Date.parse(pass.notBefore)
+  const notAfter = Date.parse(pass.notAfter)
+  if (
+    new Set(pass.regions).size !== pass.regions.length ||
+    !Number.isFinite(issuedAt) ||
+    !Number.isFinite(notBefore) ||
+    !Number.isFinite(notAfter) ||
+    notBefore >= notAfter ||
+    issuedAt >= notAfter
+  )
+    return { ok: false, reason: 'malformed' }
+  if (pass.home !== expected.home) return { ok: false, reason: 'other_home' }
+  if (pass.key !== expected.key) return { ok: false, reason: 'other_key' }
+  if (expected.now >= notAfter) return { ok: false, reason: 'expired' }
+  return { ok: true, signed: decoded.value, notBefore, notAfter }
+}
