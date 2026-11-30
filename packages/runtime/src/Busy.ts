@@ -1430,6 +1430,7 @@ export class Busy extends Context.Service<
                   Effect.gen(function* () {
                     const room = yield* roomFor(agent, yield* atWork, order)
                     if (room) {
+                      if (options.letIn !== undefined) yield* options.letIn(agent.taskId)
                       yield* unplace(agent.taskId)
                       turns.delete(agent.threadId)
                       yield* sql`UPDATE threads SET waits_for_place = NULL WHERE id = ${agent.threadId} AND waits_for_place IS NOT NULL`
@@ -1463,45 +1464,49 @@ export class Busy extends Context.Service<
        * A task's lead whose session starts while the home's worker its plan placed it on has no room for it, as one let go
        * when its task finished, started again by what is said to it: it waits for that worker in Up next, kept on its thread
        * (`waits_for_place`), and starts there once the worker has room. Let start, it claims its place there until its start
-       * ends, one lead at a time, so leads starting meanwhile find that place taken rather than all being sent there.
+       * ends, one lead at a time, so leads starting meanwhile find that place taken rather than all being sent there. It is
+       * decided under the queue's lock, as a turn is (`turn`): a turn let in holds its place before a start can look, and the
+       * other way round, so two can never both take a worker's last place.
        */
       const claiming = yield* Semaphore.make(1)
       yield* sessions.gateStarts(({ taskId, threadId }) =>
         claiming
           .withPermit(
-            Effect.gen(function* () {
-              const work = yield* atWork
-              const placed = yield* placedWith(work, [{ taskId }])
-              const worker = workerOf({ taskId }, placed)
-              if (worker === undefined) return Effect.void
-              const onWorker = yield* occupied
-              if (!workerTaken(worker, taskId, work.at, placed, onWorker)) {
-                const claimed = claims.get(worker) ?? new Set<string>()
-                // Its own start already under way there: this one takes nothing more.
-                const mine = !claimed.has(taskId)
-                claimed.add(taskId)
-                claims.set(worker, claimed)
-                return Effect.suspend(() => {
-                  if (mine) {
-                    claims.get(worker)?.delete(taskId)
-                    if (claims.get(worker)?.size === 0) claims.delete(worker)
-                  }
-                  return wake
-                })
-              }
-              yield* sql`UPDATE threads SET waits_for_place = coalesce(waits_for_place, ${yield* timestamp}) WHERE id = ${threadId}`
-              yield* Effect.ignore(provide(touchTask(taskId)))
-              yield* wake
-              const seat = onWorker.get(worker)
-              const there = tasksOn(worker, work.at, placed).size
-              return {
-                workerId: worker,
-                heldBy: takenBy(worker, taskId, work.at, placed, onWorker),
-                ...(seat?.sideBySide === true
-                  ? { full: seat.updating ? ('updating' as const) : { running: there, atOnce: seatAtOnce(seat).count } }
-                  : {}),
-              } satisfies WorkerHeld
-            }),
+            lock.withPermits(1)(
+              Effect.gen(function* () {
+                const work = yield* atWork
+                const placed = yield* placedWith(work, [{ taskId }])
+                const worker = workerOf({ taskId }, placed)
+                if (worker === undefined) return Effect.void
+                const onWorker = yield* occupied
+                if (!workerTaken(worker, taskId, work.at, placed, onWorker)) {
+                  const claimed = claims.get(worker) ?? new Set<string>()
+                  // Its own start already under way there: this one takes nothing more.
+                  const mine = !claimed.has(taskId)
+                  claimed.add(taskId)
+                  claims.set(worker, claimed)
+                  return Effect.suspend(() => {
+                    if (mine) {
+                      claims.get(worker)?.delete(taskId)
+                      if (claims.get(worker)?.size === 0) claims.delete(worker)
+                    }
+                    return wake
+                  })
+                }
+                yield* sql`UPDATE threads SET waits_for_place = coalesce(waits_for_place, ${yield* timestamp}) WHERE id = ${threadId}`
+                yield* Effect.ignore(provide(touchTask(taskId)))
+                yield* wake
+                const seat = onWorker.get(worker)
+                const there = tasksOn(worker, work.at, placed).size
+                return {
+                  workerId: worker,
+                  heldBy: takenBy(worker, taskId, work.at, placed, onWorker),
+                  ...(seat?.sideBySide === true
+                    ? { full: seat.updating ? ('updating' as const) : { running: there, atOnce: seatAtOnce(seat).count } }
+                    : {}),
+                } satisfies WorkerHeld
+              }),
+            ),
           )
           .pipe(
             Effect.catchCause((cause) =>

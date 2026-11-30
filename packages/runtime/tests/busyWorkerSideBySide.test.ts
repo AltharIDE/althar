@@ -5,7 +5,7 @@ import { Readable, Writable } from 'node:stream'
 import { fakeAgentMain } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import type { ProjectId } from '@althar/domain'
-import { Duration, Effect, Layer, Option } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -392,6 +392,103 @@ describe('a worker that runs tasks side by side', () => {
       }).pipe(
         Effect.provide(
           runtime(':memory:', {}, { workers, busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: false } }),
+        ),
+      ),
+    )
+  })
+
+  it.effect('gives a worker’s last place to one of a follow-up and a restart asking at once, never to both', () => {
+    const workerId = 'wrk_' + 'e'.repeat(32)
+    const capacity = {
+      platform: 'linux',
+      architecture: 'x64',
+      cpuCores: 8,
+      freeMemoryMib: 12 * 1024,
+      freeDiskMib: 50 * 1024,
+      totalMemoryMib: 16 * 1024,
+    } as const
+    const readiness = {
+      sandbox: { starts: true },
+      tools: [{ name: 'git', version: '2.43.0' }],
+      models: [],
+      agents: [{ providerId: 'codex', starts: true }],
+    } as const
+    const workers: NonNullable<RuntimeOptions['workers']> = {
+      list: () => [{ workerId, providers: ['codex'], busy: false, sideBySide: true, capacity, readiness }],
+      enrolled: () => [{ workerId, connected: true, sideBySide: true, busy: false, capacity, providers: ['codex'], projectIds: [] }],
+      open: (request) =>
+        Effect.gen(function* () {
+          const path = repository()
+          const transport = yield* fakeWorker(path)
+          return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }
+        }),
+    }
+    // The follow-up, held just as it is let in, before it holds its place.
+    let holding: { readonly taskId: string; readonly reached: Deferred.Deferred<void>; readonly go: Deferred.Deferred<void> } | undefined
+    const letIn = (taskId: string) => {
+      const hold = holding
+      if (hold?.taskId !== taskId) return Effect.void
+      holding = undefined
+      return Effect.andThen(Deferred.succeed(hold.reached, undefined), Deferred.await(hold.go))
+    }
+    // What each lead's start was told of its worker, once the race begins: let start there, or not.
+    const decided: Array<{ readonly taskId: string; readonly admitted: boolean }> = []
+    let racing = false
+    const gated = (taskId: string, admitted: boolean) => Effect.sync(() => void (racing && decided.push({ taskId, admitted })))
+    return onTestClock(
+      Effect.gen(function* () {
+        const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const projectId = project.projectId as ProjectId
+        const busy = yield* Busy
+        const sessions = yield* Sessions
+        yield* busy.setWorker(workerId, 1)
+        const done = (taskId: string) => until(attempt(taskId), (rows) => rows.at(-1)?.state === 'succeeded')
+        const idle = (threadId: string) =>
+          until(sessions.running(threadId), (one) => Option.isSome(one) && !one.value.turnRunning).pipe(
+            Effect.map((one) => Option.getOrThrow(one).sessionId),
+          )
+        const open = yield* start(projectId, 'Session open', workerId)
+        yield* running(open.taskId)
+        yield* say(open.threadId, '[lead:finish]')
+        yield* done(open.taskId)
+        const closed = yield* start(projectId, 'Session closed', workerId)
+        yield* running(closed.taskId)
+        yield* say(closed.threadId, '[lead:finish]')
+        yield* done(closed.taskId)
+        assert.isTrue(yield* sessions.retireIdle(closed.threadId, yield* idle(closed.threadId)))
+        yield* idle(open.threadId)
+        yield* until(busy.workers, (now) => now.get(workerId)?.running.length === 0)
+        // The one place free: the follow-up is let in and held there; the restart asks meanwhile.
+        const reached = yield* Deferred.make<void>()
+        const go = yield* Deferred.make<void>()
+        holding = { taskId: open.taskId, reached, go }
+        racing = true
+        yield* say(open.threadId, 'One more thing. [lead:wait]')
+        yield* Deferred.await(reached)
+        // The window starts the closed task's lead as the person sends to it, which asks its worker apart from the queue.
+        const restarting = yield* Effect.forkChild(Effect.exit(sessions.start({ threadId: closed.threadId, agentId: 'codex' })))
+        yield* say(closed.threadId, 'One more thing. [lead:wait]')
+        yield* Effect.sleep(Duration.millis(500))
+        yield* Deferred.succeed(go, undefined)
+        yield* Fiber.join(restarting)
+        // Asked while the follow-up held the last place, the restart was told the worker has no room, never let start too.
+        assert.deepStrictEqual(
+          decided.filter((one) => one.taskId === closed.taskId).map((one) => one.admitted),
+          [false],
+        )
+        // The follow-up has the place; the restart waits for it.
+        yield* until(busy.workers, (now) => (now.get(workerId)?.running ?? []).includes(open.taskId))
+        yield* until(busy.waitsForWorker, (now) => now.get(closed.taskId) === workerId)
+        yield* TestClock.adjust(Duration.seconds(5))
+        yield* Effect.sleep(Duration.millis(500))
+        assert.deepStrictEqual((yield* busy.workers).get(workerId)?.running, [open.taskId], 'never both')
+      }).pipe(
+        Effect.provide(
+          runtime(
+            ':memory:',
+            {},
+            { workers, busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: false, letIn, gated } },
+          ),
         ),
       ),
     )

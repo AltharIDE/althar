@@ -344,6 +344,11 @@ export interface BusyOptions {
    * there (`admitted`) before it goes on, or not, before it keeps what it was asked for.
    */
   readonly gated?: (taskId: string, admitted: boolean) => Effect.Effect<void>
+  /**
+   * Holds a turn let in, under the queue's lock, just after it was found room and before it holds it, in a race test: what
+   * else asks for the same room meanwhile must wait for it.
+   */
+  readonly letIn?: (taskId: string) => Effect.Effect<void>
 }
 
 export interface SetupOptions {
