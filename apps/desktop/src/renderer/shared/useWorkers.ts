@@ -267,8 +267,21 @@ const withAtOnce = (worker: HomeWorker, count: number | null): HomeWorker =>
  */
 export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel => {
   const { client, cache } = useServices()
+  // How many reads of the workers have come back from the home, by this window: never a change written into what was read
+  // (`setQueryData`), as picking a worker's projects writes, which says nothing of what the home has.
+  const [reads, setReads] = useState(0)
+  const readsNow = useRef(0)
+  useEffect(() => {
+    const workersKey = JSON.stringify(keys.workers)
+    return cache.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual === true) return
+      if (JSON.stringify(event.query.queryKey) !== workersKey) return
+      readsNow.current += 1
+      setReads(readsNow.current)
+    })
+  }, [cache])
   // The choices on their way, by worker: the number, which change it was, so only the latest counts, and once the runtime
-  // kept it, how many reads had landed by then (`keptAfter`): a read landing after those was made after it was kept.
+  // kept it, how many reads had come back by then (`keptAfter`): one coming back after those was made after it was kept.
   const [pending, setPending] = useState<
     ReadonlyMap<string, { readonly count: number | null; readonly at: number; readonly keptAfter?: number }>
   >(new Map())
@@ -291,7 +304,7 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
         // it was kept, and settles it.
         () => {
           if (latest.current.get(workerId) !== at) return
-          const keptAfter = cache.getQueryState(keys.workers)?.dataUpdateCount ?? 0
+          const keptAfter = readsNow.current
           setPending((was) => {
             const one = was.get(workerId)
             return one?.at === at ? new Map(was).set(workerId, { ...one, keptAfter }) : was
@@ -316,8 +329,7 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
     },
     [cache, client],
   )
-  // A read landing after a choice was kept says what the home has: the choice, or a later one made elsewhere.
-  const reads = cache.getQueryState(keys.workers)?.dataUpdateCount ?? 0
+  // A read coming back after a choice was kept says what the home has: the choice, or a later one made elsewhere.
   useEffect(() => {
     const settled = [...pending].filter(([, one]) => one.keptAfter !== undefined && reads > one.keptAfter)
     if (settled.length === 0) return

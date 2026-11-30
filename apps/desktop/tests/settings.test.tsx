@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { type AgentStatus, ApiError, type HomeWorker } from '@althar/contracts'
+import { type AgentStatus, ApiError, type HomeWorker, type HomeWorkers } from '@althar/contracts'
 import { EdgeSpot } from '@althar/ui'
 
 import { DEFAULT_PREFERENCES } from '../src/main/appPreferences'
@@ -756,11 +756,17 @@ describe('the Settings tab', () => {
       task: login,
     }
     const away = { workerId: `wrk_${'3'.repeat(32)}`, connected: false, busy: false, providers: [], projects: [], task: null }
-    let workers = [free, working, away]
+    let workers: Array<HomeWorker> = [free, working, away]
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => ({ enabled: true, workers })),
       removeWorker: vi.fn(async (id: string) => {
         workers = workers.filter((one) => one.workerId !== id)
+      }),
+      // The home keeps a worker's number, and reads say it from then on.
+      setWorkerAgentsAtOnce: vi.fn(async (id: string, count: number | null) => {
+        workers = workers.map((one) =>
+          one.workerId !== id || one.atOnce === undefined ? one : { ...one, atOnce: { ...one.atOnce, own: count, count: count ?? 3 } },
+        )
       }),
     })
     withServices(<Settings at="computers" />, client)
@@ -953,6 +959,16 @@ describe('the Settings tab', () => {
     await userEvent.keyboard('{ArrowRight}')
     expect(slider().getAttribute('aria-valuenow')).toBe('4')
     await waitFor(() => expect(client.getWorkers).toHaveBeenCalledTimes(2))
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    // Its projects picked meanwhile, written into what was last read, which still says three, as picking projects does: no
+    // read of the home's, so the slider stays at four.
+    await act(async () => {
+      services.cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
+        was === undefined ? was : { ...was, workers: was.workers.map((one) => ({ ...one, projects: [{ id: 'p1', name: 'Meridian' }] })) },
+      )
+      // The cache tells what reads it on a timer of its own: let that go.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
     expect(slider().getAttribute('aria-valuenow')).toBe('4')
     // The next read lands: it says four, as kept.
     readFails = false
