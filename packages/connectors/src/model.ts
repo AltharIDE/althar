@@ -693,10 +693,11 @@ export interface CodeHost extends HostReleases {
    * keeps but won't give (refused, expired, out of reach) fails, with why.
    */
   checkLog(repository: Repository, check: Check, whole?: boolean): Effect.Effect<string | null, ConnectorFailed>
+  /** A check's file and line messages; a test runner's failure has its test as `title` (Vitest's "file > test"), at level failure. */
   checkAnnotations?(
     repository: Repository,
     check: Check,
-  ): Effect.Effect<ReadonlyArray<{ path: string; line: number; message: string }>, ConnectorFailed>
+  ): Effect.Effect<ReadonlyArray<{ path: string; line: number; message: string; title?: string; level?: string }>, ConnectorFailed>
   checkArtifacts?(
     repository: Repository,
     check: Check,

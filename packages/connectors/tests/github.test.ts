@@ -484,7 +484,11 @@ describe('GitHub as a code host', () => {
       const reading = github([
         ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks', beforeCommit: { oid: 'queue-sha' } }] } })],
-        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100`, { json: { workflow_runs: [groupRun('queue-sha')] } }],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&head_sha=queue-sha&per_page=20&exclude_pull_requests=true`,
+          { json: { workflow_runs: [groupRun('queue-sha')] } },
+        ],
       ])
       assert.notProperty(yield* reading.host.change(repository, 12), 'queued')
       assert.lengthOf(
@@ -496,11 +500,34 @@ describe('GitHub as a code host', () => {
         leftQueue: 'checks',
         queueSha: 'queue-sha',
       })
+      // As #1327's: the removal's commit is asked about by itself, never by listing the latest 100 runs, and GitHub out of
+      // reach for that question leaves the removal's commit standing, so the build's jobs are still read.
+      const timedOut = github([
+        ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
+        [
+          'POST',
+          `${API}/graphql`,
+          queue({
+            timelineItems: { nodes: [{ reason: 'failed_checks', createdAt: '2026-11-30T22:43:33Z', beforeCommit: { oid: '9103cf7' } }] },
+          }),
+        ],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&head_sha=9103cf7&per_page=20&exclude_pull_requests=true`,
+          { status: 504, json: { message: 'The service did not answer in time' } },
+        ],
+      ])
+      assert.deepInclude(yield* timedOut.host.change(repository, 12, { queue: true }), {
+        leftQueue: 'checks',
+        queueSha: '9103cf7',
+        queueError: null,
+      })
+      assert.isFalse(timedOut.sent.some((request) => request.url.includes('per_page=100')))
       // Without its before commit, a sendback still says why, with none named.
       const unnamed = github([
         ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks' }] } })],
-        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100`, { json: { workflow_runs: [] } }],
+        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100&exclude_pull_requests=true`, { json: { workflow_runs: [] } }],
       ])
       assert.deepInclude(yield* unnamed.host.change(repository, 12, { queue: true }), {
         queued: false,
@@ -538,7 +565,7 @@ describe('GitHub as a code host', () => {
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks', beforeCommit: { oid: 'abc' } }] } })],
         [
           'GET',
-          `${REPO}/actions/runs?event=merge_group&per_page=100`,
+          `${REPO}/actions/runs?event=merge_group&per_page=100&exclude_pull_requests=true`,
           { json: { workflow_runs: [groupRun('wrong-pr', 120), groupRun('group-sha')] } },
         ],
         ['GET', `${REPO}/commits/group-sha`, { json: { parents: [{ sha: 'base-sha' }, { sha: 'abc' }] } }],
@@ -558,7 +585,7 @@ describe('GitHub as a code host', () => {
         ],
         [
           'GET',
-          `${REPO}/actions/runs?event=merge_group&per_page=100`,
+          `${REPO}/actions/runs?event=merge_group&per_page=100&created=${encodeURIComponent('>=2026-10-01T09:59:00Z')}&exclude_pull_requests=true`,
           { json: { workflow_runs: [{ ...groupRun('old-group'), created_at: '2026-10-01T09:00:00Z' }, groupRun('group-sha')] } },
         ],
         ['GET', `${REPO}/commits/group-sha`, { json: { parents: [{ sha: 'abc' }] } }],
@@ -567,7 +594,11 @@ describe('GitHub as a code host', () => {
       const deniedBuild = github([
         ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks', beforeCommit: { oid: 'abc' } }] } })],
-        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100`, { status: 403, json: { message: 'Actions read denied' } }],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&per_page=100&exclude_pull_requests=true`,
+          { status: 403, json: { message: 'Actions read denied' } },
+        ],
       ])
       const denied = yield* deniedBuild.host.change(repository, 12, { queue: true })
       assert.isFalse(denied.queued)
@@ -578,7 +609,11 @@ describe('GitHub as a code host', () => {
       const noMatch = github([
         ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks', beforeCommit: { oid: 'abc' } }] } })],
-        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100`, { json: { workflow_runs: [groupRun('other-sha')] } }],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&per_page=100&exclude_pull_requests=true`,
+          { json: { workflow_runs: [groupRun('other-sha')] } },
+        ],
         ['GET', `${REPO}/commits/other-sha`, { json: { parents: [{ sha: 'base-sha' }] } }],
       ])
       assert.deepInclude(yield* noMatch.host.change(repository, 12, { queue: true }), {

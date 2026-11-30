@@ -982,24 +982,37 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
     enqueuedAt?: string,
   ) =>
     Effect.gen(function* () {
-      const runs = yield* http.json(
-        Schema.Struct({
-          workflow_runs: Schema.Array(
-            Schema.Struct({
-              head_sha: Schema.String,
-              head_branch: Schema.NullOr(Schema.String),
-              event: Schema.String,
-              created_at: Schema.String,
-            }),
-          ),
-        }),
-        'GET',
-        `${repo(repository)}/actions/runs?event=merge_group&per_page=100`,
+      const listed = (query: string) =>
+        http.json(
+          Schema.Struct({
+            workflow_runs: Schema.Array(
+              Schema.Struct({
+                head_sha: Schema.String,
+                head_branch: Schema.NullOr(Schema.String),
+                event: Schema.String,
+                created_at: Schema.String,
+              }),
+            ),
+          }),
+          'GET',
+          `${repo(repository)}/actions/runs?event=merge_group&${query}exclude_pull_requests=true`,
+        )
+      const ours = (run: { readonly head_branch: string | null; readonly event: string }) =>
+        run.event === 'merge_group' &&
+        run.head_branch?.replace(/^refs\/heads\//, '').startsWith(`gh-readonly-queue/${target}/pr-${number}-`) === true
+      // The candidate first, by its own commit: a handful of runs. A busy repository's latest 100, each run's whole record, can
+      // take GitHub longer than it is given to answer (#1327's did), and the candidate is the build as a rule.
+      if (candidate !== null && candidate !== headSha) {
+        const own = yield* listed(`head_sha=${encodeURIComponent(candidate)}&per_page=20&`)
+        if (own.workflow_runs.some(ours)) return candidate
+      }
+      const within = removedAt ?? enqueuedAt
+      const runs = yield* listed(
+        `per_page=100&${within === undefined ? '' : `created=${encodeURIComponent(`${removedAt === undefined ? '>=' : '<='}${within}`)}&`}`,
       )
       const matching = runs.workflow_runs.filter(
         (run) =>
-          run.event === 'merge_group' &&
-          run.head_branch?.replace(/^refs\/heads\//, '').startsWith(`gh-readonly-queue/${target}/pr-${number}-`) &&
+          ours(run) &&
           (removedAt === undefined || run.created_at <= removedAt) &&
           (enqueuedAt === undefined || run.created_at >= enqueuedAt) &&
           run.head_sha !== headSha,
@@ -1578,10 +1591,19 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
                       queueSha === null ? 'No matching merge-group build was found among the latest 100 merge-group workflow runs.' : null,
                   })),
                   Effect.catch((error) =>
-                    Effect.succeed({
-                      queueSha: null,
-                      queueError: `GitHub couldn't identify the merge-group build (${error.reason}${error.status === undefined ? '' : `, ${error.status}`}): ${error.message}`,
-                    }),
+                    Effect.succeed(
+                      // GitHub out of reach or busy for the check, the removal's own commit stands: it is the build GitHub
+                      // judged, and only the pull request's own head is ever mistaken for it. Refused, nothing is guessed.
+                      (error.reason === 'unreachable' || error.reason === 'rate_limited') &&
+                        candidate !== null &&
+                        candidate !== change.headSha &&
+                        !queue.isInMergeQueue
+                        ? { queueSha: candidate, queueError: null }
+                        : {
+                            queueSha: null,
+                            queueError: `GitHub couldn't identify the merge-group build (${error.reason}${error.status === undefined ? '' : `, ${error.status}`}): ${error.message}`,
+                          },
+                    ),
                   ),
                 )
         if (!queue.isInMergeQueue && build.queueSha !== null) {
@@ -1955,11 +1977,29 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
       if (match === null) return Effect.succeed([])
       return http
         .json(
-          Schema.Array(Schema.Struct({ path: Schema.String, start_line: Schema.Number, message: Schema.String })),
+          Schema.Array(
+            Schema.Struct({
+              path: Schema.String,
+              start_line: Schema.Number,
+              message: Schema.String,
+              title: Schema.optional(Schema.NullOr(Schema.String)),
+              annotation_level: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+          ),
           'GET',
           `${repo(repository)}/check-runs/${match[1]}/annotations?per_page=100`,
         )
-        .pipe(Effect.map((rows) => rows.map((row) => ({ path: row.path, line: row.start_line, message: row.message }))))
+        .pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              path: row.path,
+              line: row.start_line,
+              message: row.message,
+              ...(row.title == null || row.title === '' ? {} : { title: row.title }),
+              ...(row.annotation_level == null ? {} : { level: row.annotation_level }),
+            })),
+          ),
+        )
     },
     checkArtifacts: (repository, check) =>
       Effect.gen(function* () {
