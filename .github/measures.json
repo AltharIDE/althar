@@ -47,6 +47,10 @@
     "runtime-task-writers": {
       "what": "Places in packages/runtime/src that write a task's state, counted as for runtime-node-attempt-writers, of tasks.",
       "baseline": 12
+    },
+    "desktop-client-methods": {
+      "what": "Methods written by hand in the window's client: the properties of the object `connect` writes (`const written`) in apps/desktop/src/renderer/data/client.ts, one a line as its formatter puts them, comments and strings apart. Every other call of the API the window makes comes from the contract, with nothing written (`Calls`). One written takes its arguments its own way, has another name or does more than pass them on; a call that only passes its payload on, written again, raises it.",
+      "baseline": 233
     }
   },
   "tracked": {

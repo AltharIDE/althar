@@ -69,6 +69,30 @@ RUNTIME = {
     ]),
 }
 
+CLIENT = {
+    # Four written by hand; the calls made from the contract, the spread, the comment and the string's words aren't.
+    'apps/desktop/src/renderer/data/client.ts': "\n".join([
+        "const contractCalls = (api: object): Calls => ({ getHome: () => settle(api.GetHome({})) })",
+        "export const connect = async (): Promise<Client> => {",
+        "  const written: Written = {",
+        "    ...(connection === undefined ? {} : { connection }),",
+        "    // Each key: as it is pressed (a bracket this comment doesn't close.",
+        "    status: (options = {}) => settle(api.Status(options)),",
+        "    answer: (input) =>",
+        "      answerPermission === undefined",
+        "        ? command((commandId) => api.Answer({ commandId, ...input }))",
+        "        : answerPermission({ commandId: newCommandId(), ...input }),",
+        "    behind: (start) => {",
+        "      behindNow += 1",
+        "      return { said: start() }",
+        "    },",
+        "    readCode: (threadId) => settle(api.ReadCode({ threadId, path: 'notes: a { left open' })),",
+        "  }",
+        "  return { ...contractCalls(api), ...written }",
+        "}",
+    ]),
+}
+
 
 class Counts(unittest.TestCase):
     def test_counts_each_measure_over_the_tree(self):
@@ -82,7 +106,11 @@ class Counts(unittest.TestCase):
             'runtime-node-attempt-writers': 1,
             'runtime-attention-writers': 1,
             'runtime-task-writers': 1,
+            'desktop-client-methods': 0,
         })
+
+    def test_counts_the_methods_the_desktop_client_writes_by_hand(self):
+        self.assertEqual(Tree({**RUNTIME, **CLIENT}).count()['desktop-client-methods'], 4)
 
     def test_gives_each_cycles_size_and_each_kind_of_test(self):
         found = measures.count(measures.Tree(Tree({
