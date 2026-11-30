@@ -279,13 +279,56 @@ describe('a worker that runs tasks side by side', () => {
     )
   })
 
+  it.effect('holds a burst at the default a worker’s one report of free memory gives, however many start against it', () => {
+    const workerId = 'wrk_' + 'c'.repeat(32)
+    // 16 cores, and 6 GB free said once, with no total: two at once, by memory.
+    const capacity = { platform: 'linux', architecture: 'x64', cpuCores: 16, freeMemoryMib: 6 * 1024, freeDiskMib: 50 * 1024 } as const
+    const readiness = {
+      sandbox: { starts: true },
+      tools: [{ name: 'git', version: '2.43.0' }],
+      models: [],
+      agents: [{ providerId: 'codex', starts: true }],
+    } as const
+    const opened: Array<string> = []
+    const workers: NonNullable<RuntimeOptions['workers']> = {
+      list: () => [{ workerId, providers: ['codex'], busy: false, sideBySide: true, capacity, readiness }],
+      enrolled: () => [{ workerId, connected: true, sideBySide: true, busy: false, capacity, providers: ['codex'], projectIds: [] }],
+      open: (request) =>
+        Effect.gen(function* () {
+          opened.push(request.workspaceId)
+          const path = repository()
+          const transport = yield* fakeWorker(path)
+          return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }
+        }),
+    }
+    return onTestClock(
+      Effect.gen(function* () {
+        const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const projectId = project.projectId as ProjectId
+        const busy = yield* Busy
+        assert.strictEqual((yield* busy.workers).get(workerId)?.atOnce.count, 2)
+        const tasks = yield* Effect.forEach(['One', 'Two', 'Three', 'Four'], (title) => start(projectId, title, workerId))
+        yield* until(busy.workers, (now) => now.get(workerId)?.running.length === 2)
+        yield* until(busy.waitsForWorker, (now) => tasks.filter((task) => now.get(task.taskId) === workerId).length === 2)
+        yield* TestClock.adjust(Duration.seconds(10))
+        assert.lengthOf(opened, 2, 'the burst stops at two')
+        assert.strictEqual((yield* busy.workers).get(workerId)?.atOnce.count, 2, 'what started never raised it')
+      }).pipe(
+        Effect.provide(
+          runtime(':memory:', {}, { workers, busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: false } }),
+        ),
+      ),
+    )
+  })
+
   it('works its default out from its own cores and memory, and from what is free where it says no more', () => {
     const at = { platform: 'linux', architecture: 'arm64', cpuCores: 16, freeMemoryMib: 8 * 1024, freeDiskMib: 1 } as const
     // 16 cores and 32 GB: 6 by cores, 9 by memory.
     assert.strictEqual(workerDefault({ ...at, totalMemoryMib: 32 * 1024 }).count, 6)
-    // An older worker says only what is free: what runs there takes it back on.
+    // An older worker says only what is free: its default comes from the most it has said free, never from what runs there.
     assert.strictEqual(workerDefault(at).count, 2)
-    assert.strictEqual(workerDefault(at, 2).count, 4)
+    assert.strictEqual(workerDefault(at, 14 * 1024).count, 4)
+    assert.strictEqual(workerDefault({ ...at, freeMemoryMib: 2 * 1024 }, 8 * 1024).count, 2, 'what it said free at most stays')
     // One that says nothing of itself takes one.
     assert.strictEqual(workerDefault(undefined).count, 1)
   })

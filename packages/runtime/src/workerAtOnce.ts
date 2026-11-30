@@ -1,7 +1,7 @@
 import type { WorkerCapacity } from '@althar/contracts'
 
 import type { AtOnce } from './Busy'
-import { type AtOnceDefault, atOnceFor, clamp, MEMORY_EACH, MEMORY_KEPT } from './atOnce'
+import { type AtOnceDefault, atOnceFor, clamp, MEMORY_KEPT } from './atOnce'
 
 /*
  * How many of the home's tasks one of its workers runs at once (DEV-289): its own number, as the person set it in
@@ -18,12 +18,14 @@ const MIB_PER_GB = 1024
 
 /**
  * A worker's default and what it came from: its cores, and all the memory its runs may use. A worker that doesn't say its
- * memory in all (an older release says only what is free) has it worked out from what is free, with what the tasks it runs
- * take back on: the default then moves a little with what runs there. One that says nothing of itself takes one task.
+ * memory in all (an older release says only what is free) has it worked out from the most it has said free since this home
+ * started (`seenFreeMib`), as though that were all of it but what is kept for its system: never from the tasks counted
+ * there, so reservations and starts against one report don't raise it, and a burst stops at it. One that says nothing of
+ * itself takes one task.
  */
-export const workerDefault = (capacity: WorkerCapacity | undefined, running = 0): AtOnceDefault => {
+export const workerDefault = (capacity: WorkerCapacity | undefined, seenFreeMib = 0): AtOnceDefault => {
   if (capacity === undefined) return { count: 1, cores: 0, memory: 0, byCores: 1, byMemory: 1 }
-  const memoryMib = capacity.totalMemoryMib ?? capacity.freeMemoryMib + (MEMORY_KEPT + Math.max(0, running) * MEMORY_EACH) * MIB_PER_GB
+  const memoryMib = capacity.totalMemoryMib ?? Math.max(seenFreeMib, capacity.freeMemoryMib) + MEMORY_KEPT * MIB_PER_GB
   return atOnceFor({ cores: capacity.cpuCores, memory: memoryMib * 1024 * 1024 })
 }
 

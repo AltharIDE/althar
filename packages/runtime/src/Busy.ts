@@ -112,6 +112,8 @@ interface WorkerSeat {
   readonly updating: boolean
   readonly holds: string | null | undefined
   readonly capacity: EnrolledWorkerState['capacity']
+  /** The most memory it has said free since this home started, for one that doesn't say all of it (`workerDefault`). */
+  readonly seenFreeMib: number
   readonly own: number | null
 }
 
@@ -445,6 +447,8 @@ export class Busy extends Context.Service<
        * older release the task whose workspace it holds, which it runs until that run ends, between turns too; and what its
        * number comes from. None where it can't be read.
        */
+      /** The most memory each worker has said free since this home started, by id (`WorkerSeat.seenFreeMib`). */
+      const seenFree = new Map<string, number>()
       const occupied = Effect.gen(function* () {
         const enrolled = config.workers?.enrolled?.() ?? []
         if (enrolled.length === 0) return new Map<string, WorkerSeat>() as ReadonlyMap<string, WorkerSeat>
@@ -460,6 +464,11 @@ export class Busy extends Context.Service<
         const taskOf = new Map(rows.map((row) => [row.id, row.taskId]))
         const kept = yield* sql<{ key: string; value: string }>`SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'`
         const own = new Map(kept.map((row) => [row.key, ownOf(row.value)]))
+        // What each has said free at most, for a default that stays put as tasks start against one report.
+        for (const worker of enrolled) {
+          const free = worker.capacity?.freeMemoryMib
+          if (free !== undefined && free > (seenFree.get(worker.workerId) ?? -1)) seenFree.set(worker.workerId, free)
+        }
         return new Map(
           enrolled.map((worker) => {
             const sideBySide = worker.sideBySide === true
@@ -469,6 +478,7 @@ export class Busy extends Context.Service<
               holds:
                 sideBySide || !worker.busy ? undefined : worker.workspaceId === undefined ? null : (taskOf.get(worker.workspaceId) ?? null),
               capacity: worker.capacity,
+              seenFreeMib: seenFree.get(worker.workerId) ?? 0,
               own: own.get(workerAtOnceKey(worker.workerId)) ?? null,
             }
             return [worker.workerId, seat] as const
@@ -482,9 +492,12 @@ export class Busy extends Context.Service<
           ),
         ),
       )
-      /** A worker's number, with this many tasks at work there: its own, else its default; one for an older release. */
-      const seatAtOnce = (seat: WorkerSeat, running: number) =>
-        workerAtOnceOf(seat.sideBySide ? seat.own : 1, seat.sideBySide ? workerDefault(seat.capacity, running) : workerDefault(undefined))
+      /** A worker's number: its own, else its default; one for an older release. */
+      const seatAtOnce = (seat: WorkerSeat) =>
+        workerAtOnceOf(
+          seat.sideBySide ? seat.own : 1,
+          seat.sideBySide ? workerDefault(seat.capacity, seat.seenFreeMib) : workerDefault(undefined),
+        )
       /**
        * The tasks whose leads' sessions are starting on each of the home's workers, from the moment each was let start there
        * (`gateStarts`) until its start ends: a worker says it runs a task only once it is asked to ready it, so leads let
@@ -518,7 +531,7 @@ export class Busy extends Context.Service<
         const there = tasksOn(workerId, at, placed)
         if (seat?.sideBySide === true) {
           if (there.has(taskId)) return false
-          return seat.updating || there.size >= seatAtOnce(seat, there.size).count
+          return seat.updating || there.size >= seatAtOnce(seat).count
         }
         if ([...there].some((one) => one !== taskId)) return true
         if (seat === undefined || seat.holds === undefined) return false
@@ -1488,7 +1501,7 @@ export class Busy extends Context.Service<
                 workerId: worker,
                 heldBy: takenBy(worker, taskId, work.at, placed, onWorker),
                 ...(seat?.sideBySide === true
-                  ? { full: seat.updating ? ('updating' as const) : { running: there, atOnce: seatAtOnce(seat, there).count } }
+                  ? { full: seat.updating ? ('updating' as const) : { running: there, atOnce: seatAtOnce(seat).count } }
                   : {}),
               } satisfies WorkerHeld
             }),
@@ -1703,7 +1716,7 @@ export class Busy extends Context.Service<
           return new Map(
             [...seats].map(([workerId, seat]) => {
               const running = [...tasksOn(workerId, at, placed)]
-              const atOnce = seatAtOnce(seat, running.length)
+              const atOnce = seatAtOnce(seat)
               const full = seat.sideBySide
                 ? seat.updating || running.length >= atOnce.count
                 : running.length > 0 || seat.holds !== undefined
