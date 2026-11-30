@@ -861,7 +861,7 @@ export class Busy extends Context.Service<
         )
 
       /**
-       * Lets go of the worker a finished task's lead still holds, for what waits for that worker: a worker runs one task at a
+       * Lets go of the older release's worker a finished task's lead still holds, for what waits for that worker: it runs one task at a
        * time, and keeps its task's session between turns, after its run too. Only where its run is no longer under way, its
        * lead is idle with nothing left running, and nothing of it asks the person; the next thing said to its lead starts it
        * again (`Sessions.startLast`), on its worker, waiting for it as any.
@@ -1450,10 +1450,10 @@ export class Busy extends Context.Service<
       yield* sessions.gateTurns((agent, work) => turn(agent, work))
 
       /*
-       * A task's lead whose session starts while the home's worker its plan placed it on runs another task, as one let go
+       * A task's lead whose session starts while the home's worker its plan placed it on has no room for it, as one let go
        * when its task finished, started again by what is said to it: it waits for that worker in Up next, kept on its thread
-       * (`waits_for_place`), and starts there once the worker is free. Let start, it claims the worker until its start ends,
-       * one lead at a time, so another lead starting meanwhile waits for it rather than both being sent there.
+       * (`waits_for_place`), and starts there once the worker has room. Let start, it claims its place there until its start
+       * ends, one lead at a time, so leads starting meanwhile find that place taken rather than all being sent there.
        */
       const claiming = yield* Semaphore.make(1)
       yield* sessions.gateStarts(({ taskId, threadId }) =>

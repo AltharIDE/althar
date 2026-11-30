@@ -186,7 +186,7 @@ export const workerUnfitWords = (unfit: WorkerUnfit, name: string): string => {
     case 'gone':
       return `${name} isn’t connected to this project now.`
     case 'busy':
-      return `${name} is at work on another task.`
+      return `${name} has no room for another task now.`
     case 'full':
       return `${name} is out of disk space or memory.`
     case 'lead':

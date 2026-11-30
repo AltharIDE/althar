@@ -395,7 +395,7 @@ export class Plans extends Context.Service<
             workerPlanProblem(requirements, parameters.worksIn, parameters.steps) ??
             (workerId === 'auto' && worker === undefined
               ? automaticWorkerUnavailable
-              : // Picked by name, a worker at work on another task takes it anyway: it waits in Up next for the worker.
+              : // Picked by name, a worker with no room now takes it anyway: it waits in Up next for the worker.
                 workerProblem(worker, parameters.steps, requirements.repositoryCount, workerId !== 'auto'))
           if (worker === undefined || message !== undefined)
             return yield* new ApiError({ reason: 'Invalid', message: message ?? automaticWorkerUnavailable })

@@ -267,7 +267,7 @@ export const WorkerTaken: Story = {
           value: place,
           places: PLACES,
           onChange: choose,
-          ...(place === 'home' ? {} : { problem: 'Linux worker 3f9a2c is at work on another task.' }),
+          ...(place === 'home' ? {} : { problem: 'Linux worker 3f9a2c has no room for another task now.' }),
         }}
         startDisabled={place !== 'home'}
       />
