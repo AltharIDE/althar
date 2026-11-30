@@ -237,7 +237,7 @@ export function Shifts() {
                     <Entry
                       key={x.id}
                       shift={x}
-                      ahead={isUpcoming(x) ? { announced: x.announced, until: untilWord(x.date, now) } : undefined}
+                      ahead={isUpcoming(x) ? { announced: x.announced, until: x.when ?? untilWord(x.date, now) } : undefined}
                     />
                   ))}
                 </ol>
