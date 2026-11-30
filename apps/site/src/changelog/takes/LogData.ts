@@ -11,6 +11,7 @@ export { PUBLISHED } from '../../content/published'
 
 /** The pictures the highlights are shown with (LogPictures.tsx). */
 export type Picture =
+  | 'design'
   | 'home'
   | 'undo'
   | 'browser'
@@ -40,6 +41,15 @@ export interface Highlight {
  * opens the page, so its entry shows the rest and keeps the lead's lines.
  */
 export const HIGHLIGHTS: Record<string, readonly Highlight[]> = {
+  // A launch: the headline is the release's own title, said once, and it stands for no one line.
+  '0.11.0': [
+    {
+      title: 'Introducing Althar Design',
+      why: 'Ask for a screen, a page or a few directions, and an agent draws them in a room of their own. Point at what you’d change and the next version answers, then download the board you want.',
+      picture: 'design',
+      covers: [],
+    },
+  ],
   '0.10.0': [
     {
       title: 'Your own workers',
