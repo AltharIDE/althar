@@ -26,11 +26,12 @@ This package holds Althar's interface components: the primitives (buttons, menus
 
 The rules between them:
 
-- `foundations` ← `primitives` ← the ten middle layers ← `screens`. A layer imports only from layers before it in that chain.
+- `lib` ← `foundations` ← `primitives` ← the ten middle layers ← `screens`. A layer imports only from its own and those before it in that chain. `lib` is the helpers, which know nothing of Althar (see **Shared building blocks**); the review seal, `seal`, sits with `foundations`.
 - The ten middle layers don't import each other. Where one needs another's part inside it, it takes a slot and the consumer fills it: TaskFace's composer is a slot.
 - Nothing imports `screens`. It is exported on its own entry (see **Public API**).
-- `fixtures` and `storybook` serve stories and tests. Nothing else in `src` imports them. `fixtures/models.ts` stands in for what a consumer owns: the demo models, runtimes, pins and default efforts.
+- `fixtures` and `storybook` serve stories and tests. Nothing else in `src` imports them, and a story may import any layer. `fixtures/models.ts` stands in for what a consumer owns: the demo models, runtimes, pins and default efforts.
 - A screen is made of the real components, not pictures of them. Content a screen ships with, like the welcome's demo project, lives beside it, not in `fixtures`.
+- Lint holds the chain. `layers.js` places every module of `src` in it, by its folder, and `althar/layers` (`lint/layers.js`) fails an import up it or from one middle layer into another, and a module it doesn't place: a new folder picks its layer. An `import type` loads nothing and may point anywhere. The imports across the middle layers that are still there are listed in `layers.js` with why; each is paid off by moving what both need down a layer.
 
 ## Principles
 
@@ -223,6 +224,8 @@ The target is WCAG 2.2 AA, per the root document. In a component that means:
 ## Gaps
 
 These are known departures from the principles above, with the way back:
+
+- **Imports across the middle layers.** `outputs` draws what a task made with the thread's Markdown, Diff, Lightbox and Checked, as do a project's notes in `setup`; `setup` draws a computer's load with the chrome's LoadMeter parts; the composer's ContextRing and MergingPill take words from `outputs` and `thread`; and the thread's CheckoutAsk and ArtifactHead take a board card's FileChips and the chrome's TitleBar and BackCrumb. They are the exceptions in `layers.js`. The way back is to move what both use into `primitives` or `foundations`, or to give the part a slot.
 
 - **Plays that need a browser.** Testing Library in jsdom does not know `inert`, and cannot click a label that forwards a pointer event. Those plays run in Storybook only; `BROWSER_ONLY` in `tests/stories.ts` lists them.
 - **The marks generator is not in the repository.** `brands.ts` says to regenerate rather than edit by hand, but the script that writes it lives outside the repo. It should move to `packages/ui/scripts/marks` as a Bun script that reads `simple-icons` and `@lobehub/icons-static-svg`.
