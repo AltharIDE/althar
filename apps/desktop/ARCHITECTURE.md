@@ -108,7 +108,7 @@ Each feature holds its route (`route.tsx`, with what it reads before it shows), 
 
 ## Principles
 
-- **The kit draws; the app arranges.** Views compose `@althar/ui` and add layout and page margins, nothing that looks like a component of its own. When a view needs something the kit lacks, it goes into the kit, with its stories.
+- **The kit draws; the app arranges.** Views compose `@althar/ui` and add layout and page margins, nothing that looks like a component of its own. Each part is imported from the entry of the kit's area that makes it, `@althar/ui/thread`, `@althar/ui/setup` and the rest; the kit has no entry for all of it. When a view needs something the kit lacks, it goes into the kit, with its stories.
 - **The runtime owns the state; the window keeps what it last said** ([ADR-014](../../docs/decisions/desktop-app.md#how-the-window-reads)). View models read from the window's cache and hold what is streaming. A change reads again the whole reads it touches (the projects, the home, a board, the connections), on screen or not; a thread on screen reads what changed item by item, and one off screen is marked and read when next opened. Nothing goes out of date by age, and nothing is patched but a thread's items as they are read.
 - **A screen opens whole.** Its route reads what it shows first, from the cache when nothing changed, and the screen being left stays until then. A read slower than 150 ms shows the place's outline, never a spinner, for at least 300 ms; what hasn't been read is never drawn as empty.
 - **Each agent is asked again** once a launch, whenever the window comes back to the front, and as Settings opens. Everywhere else shows what the runtime last knew.
