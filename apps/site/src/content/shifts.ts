@@ -715,7 +715,7 @@ export const UPCOMING: readonly Upcoming[] = [
     kind: ShiftKind.Pricing,
     who: 'GitHub',
     title: 'Copilot code review bills the organisation by default',
-    what: 'From 30 December, an unset Copilot Business or Enterprise policy bills members’ reviews to the organisation when it has paid AI Credits. Billing locks or no billable customer keep member billing.',
+    what: 'From 30 December, an unset Copilot Business or Enterprise policy bills licensed members’ reviews to the organisation with paid AI Credits. Billing locks or no billable customer keep member billing.',
     source: {
       name: 'GitHub Changelog',
       url: 'https://github.blog/changelog/2026-11-25-copilot-code-review-billing-will-default-to-the-organization',
