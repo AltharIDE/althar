@@ -64,6 +64,8 @@ export interface ComputerWorker {
    * own, and the default from its own cores and memory. None for an older release, which runs one at a time.
    */
   atOnce?: { count: number; own: boolean; machine: AtOnceMachine } | undefined
+  /** Something of a task is open there, at work or not, a kept folder too: it can't be taken out until that closes. */
+  inUse?: boolean | undefined
   /** What it has free, formatted: 12.4 GB; null while it hasn't said. */
   memoryFree: string | null
   diskFree: string | null
@@ -296,7 +298,7 @@ export const computersText: ComputersText = {
   connected: (connected, all) => `${connected} of ${all} connected`,
   noWorkers: 'None',
   remove: (name) => `Remove ${name}`,
-  removeLater: 'You can remove it once nothing is at work there.',
+  removeLater: 'You can remove it once no task has anything open there.',
   removeStranded: 'It went offline during a task. Start it again so it can stop that work, then remove it.',
   removeElsewhere: (home) => `From a paired device, this window can’t remove workers. A window on ${home} itself, or over SSH, can.`,
   removeTitle: (name) => `Remove ${name}?`,
@@ -718,7 +720,7 @@ function WorkerSheet({
   const tasks = worker.state === 'offline' ? [] : worker.tasks
   // A worker at work keeps its tasks: taking it out under them would leave them without their checkouts. So does one gone
   // offline during a task, until it says that work stopped.
-  const working = worker.state === 'working'
+  const working = worker.state === 'working' || worker.inUse === true
   const stranded = !working && worker.stranded === true
   const why = onRemove === null ? t.removeElsewhere(home) : working ? t.removeLater : stranded ? t.removeStranded : null
   const update = fleetUpdate([worker])

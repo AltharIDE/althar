@@ -90,13 +90,19 @@ export const homeWorkers = (
           const task = byTask.get(taskId)
           return task === undefined ? [] : [task]
         })
-        return { busy: load?.full ?? worker.updating === true, tasks, ...(load === undefined ? {} : { atOnce: load.atOnce }) }
+        return {
+          busy: load?.full ?? worker.updating === true,
+          tasks,
+          ...(load === undefined ? {} : { atOnce: load.atOnce }),
+          // What its transport holds open, a run or a kept folder: what keeps it from being taken out (`revoke`).
+          ...(worker.busy ? { inUse: true as const } : {}),
+        }
       }
       const task = worker.busy ? taskOf(worker) : null
       return { busy: worker.busy, tasks: task === null ? [] : [task] }
     }
     const workers = enrolled.map((worker): HomeWorker => {
-      const { busy, tasks, ...number } = runs(worker)
+      const { busy, tasks, ...more } = runs(worker)
       return {
         workerId: worker.workerId,
         ...(worker.name === undefined ? {} : { name: worker.name }),
@@ -110,7 +116,8 @@ export const homeWorkers = (
         connected: worker.connected,
         busy,
         tasks,
-        ...(number.atOnce === undefined ? {} : { atOnce: number.atOnce }),
+        ...(more.atOnce === undefined ? {} : { atOnce: more.atOnce }),
+        ...(more.inUse === undefined ? {} : { inUse: more.inUse }),
         ...(worker.capacity === undefined ? {} : { capacity: worker.capacity }),
         providers: worker.providers,
         projects: worker.projectIds.flatMap((id) => {

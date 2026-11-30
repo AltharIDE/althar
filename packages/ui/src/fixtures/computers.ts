@@ -6,7 +6,7 @@ import type { WorkerReachView } from '../setup/Computers/WorkerReachStrip'
 
 /*
  * The home's workers on a Tuesday afternoon: a build box at work on two of
- * its four tasks at once, a spare one free, one out of disk space, and one that
+ * the six tasks it takes at once, a spare one free, one out of disk space, and one that
  * hasn't connected since the weekend. And Althar Cloud's use this month, for
  * when a home has it. Every number is made up, and the same on every run.
  */
@@ -23,7 +23,7 @@ export const WORKER_AT_WORK: ComputerWorker = {
     { id: 'task_418', title: 'Repair token refresh on privilege change', project: 'Meridian' },
     { id: 'task_421', title: 'Sidebar row shows a worker’s load', project: 'Halyard' },
   ],
-  atOnce: { count: 4, own: false, machine: { count: 4, memory: 64, cores: 16 } },
+  atOnce: { count: 6, own: false, machine: { count: 6, memory: 64, cores: 16 } },
   memoryFree: '41.2 GB',
   diskFree: '186 GB',
   agents: [claude, codex],
@@ -107,7 +107,7 @@ export const WORKERS = [WORKER_AT_WORK, WORKER_FREE, WORKER_FULL, WORKER_OFFLINE
 
 /** The same workers, as the load popover lists them. */
 export const LOAD_WORKERS: LoadWorker[] = [
-  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', detail: '2 of 4 at work · 41.2 GB free' },
+  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', detail: '2 of 6 at work · 41.2 GB free' },
   { id: WORKER_FREE.id, name: WORKER_FREE.name, state: 'free', detail: '12.4 GB memory free' },
   { id: WORKER_OFFLINE.id, name: WORKER_OFFLINE.name, state: 'offline', detail: 'Not connected' },
 ]

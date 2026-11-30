@@ -136,6 +136,7 @@ export const computerWorkerOf = (worker: HomeWorker, agentName: (id: string) => 
     state: workerStateOf(worker),
     tasks: tasksOf(worker).map((task) => ({ id: task.threadId, title: task.title, project: task.project })),
     ...(atOnce === undefined ? {} : { atOnce: { count: atOnce.count, own: atOnce.own !== null, machine: atOnce.machine } }),
+    ...(worker.connected && worker.inUse === true ? { inUse: true } : {}),
     memoryFree: capacity === undefined ? null : mibOf(capacity.freeMemoryMib),
     diskFree: capacity === undefined ? null : mibOf(capacity.freeDiskMib),
     agents: worker.providers.map((id) => {

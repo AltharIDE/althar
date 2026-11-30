@@ -2779,6 +2779,11 @@ export const HomeWorker = Schema.Struct({
    * else its default from its own cores and memory. Only of one that runs tasks side by side: an older release runs one.
    */
   atOnce: Schema.optionalKey(AgentsAtOnce),
+  /**
+   * Something of a task is open there: a run, or a folder it keeps, idle or not, which takes it no place against its number
+   * but keeps it from being taken out until it closes. Only of one that runs tasks side by side; an older release's `busy`.
+   */
+  inUse: Schema.optionalKey(Schema.Literal(true)),
   /** What it reported last, while that is current; none while it is offline or hasn't said. */
   capacity: Schema.optionalKey(WorkerCapacity),
   /** The agents it can run, by id; empty while it is offline. */

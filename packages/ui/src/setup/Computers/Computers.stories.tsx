@@ -199,20 +199,31 @@ export const RemovesAnOfflineWorker: Story = {
 }
 
 /**
- * A worker at work on two tasks at once, of the four it takes: Remove waits for them, each opens from its sheet, and its
+ * A worker at work on two tasks at once, of the six it takes: Remove waits for them, each opens from its sheet, and its
  * own Agents at once, worked out from its cores and memory, sits under them.
  */
 export const AtWorkOnSeveral: Story = {
   args: { opened: WORKER_AT_WORK.id },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
-    await expect(c.getByText('2 of 4 at work')).toBeInTheDocument()
+    await expect(c.getByText('2 of 6 at work')).toBeInTheDocument()
     await expect(c.getByRole('button', { name: 'Remove Linux worker 3c3f9a' })).toBeDisabled()
-    await expect(c.getByText('You can remove it once nothing is at work there.')).toBeInTheDocument()
+    await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Repair token refresh on privilege change · Meridian' }))
     await expect(onTask).toHaveBeenCalledWith('task_418')
     await expect(c.getByRole('button', { name: 'Sidebar row shows a worker’s load · Halyard' })).toBeInTheDocument()
     await expect(c.getByText('Default for its 64 GB and 16 cores')).toBeInTheDocument()
+  },
+}
+
+/** Free, nothing at work there, but it keeps a task's folder open: Remove waits for that, as `revoke` would refuse it. */
+export const FreeKeepingAFolder: Story = {
+  args: { opened: WORKER_FREE.id, workers: { enabled: true, list: [{ ...WORKER_FREE, inUse: true }] } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Takes 3 tasks at once')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Remove Linux worker 98b21d' })).toBeDisabled()
+    await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
   },
 }
 

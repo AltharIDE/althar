@@ -171,6 +171,7 @@ describe('a worker that runs tasks side by side, as Settings › Computers lists
       assert.deepStrictEqual(none?.tasks, [], 'the folder it keeps open is no task at work')
       assert.isNull(none?.task ?? null)
       assert.isFalse(none?.busy)
+      assert.isTrue(none?.inUse, 'the folder it keeps open keeps it from being taken out')
       assert.isTrue((yield* listed([first.taskId, second.taskId], true))?.busy, 'at its number, it is full')
     }).pipe(Effect.provide(runtime(':memory:'))),
   )
