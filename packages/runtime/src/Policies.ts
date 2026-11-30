@@ -67,8 +67,8 @@ export const ProjectRules = Schema.Struct({
       }),
     ),
   ),
-  /** How a task ends when its plan doesn't say: a draft pull request, one ready for review, or its branch alone. */
-  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none'])),
+  /** How a task ends when its plan doesn't say: a draft pull request, one ready for review, its branch alone, or kept on this Mac (`here`). */
+  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none', 'here'])),
   /**
    * Whether a task's lead resolves a conflict with its default branch on its
    * own, found merging here or said by the pull request's host, rather than

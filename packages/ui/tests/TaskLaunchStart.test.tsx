@@ -55,4 +55,18 @@ describe('a plan about to start', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     expect(onStart).toHaveBeenCalledWith(PLAN_432, TaskEnd.PushOnly)
   })
+
+  it('offers keeping the work on this Mac, with nothing pushed, and starts so', async () => {
+    const onStart = launch({ defaultHeld: true })
+    await userEvent.click(screen.getByRole('button', { name: /Open a draft PR/ }))
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /Keep it on this Mac/ }))
+    expect(screen.getByRole('button', { name: 'When the work is done: Keep it on this Mac' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    expect(onStart).toHaveBeenCalledWith(PLAN_432, TaskEnd.KeepHere)
+  })
+
+  it('shows a plan that keeps its work here as it is', () => {
+    launch({ defaultHeld: true, defaultEnd: TaskEnd.KeepHere })
+    expect(screen.getByRole('button', { name: 'When the work is done: Keep it on this Mac' })).toBeInTheDocument()
+  })
 })
