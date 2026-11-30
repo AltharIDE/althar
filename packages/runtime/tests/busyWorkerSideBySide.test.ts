@@ -5,7 +5,7 @@ import { Readable, Writable } from 'node:stream'
 import { fakeAgentMain } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import type { ProjectId } from '@althar/domain'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -313,6 +313,82 @@ describe('a worker that runs tasks side by side', () => {
         yield* TestClock.adjust(Duration.seconds(10))
         assert.lengthOf(opened, 2, 'the burst stops at two')
         assert.strictEqual((yield* busy.workers).get(workerId)?.atOnce.count, 2, 'what started never raised it')
+      }).pipe(
+        Effect.provide(
+          runtime(':memory:', {}, { workers, busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: false } }),
+        ),
+      ),
+    )
+  })
+
+  it.effect('a follow-up to a task at rest waits for a full worker, its lead’s session still open or closed', () => {
+    const workerId = 'wrk_' + 'd'.repeat(32)
+    const capacity = {
+      platform: 'linux',
+      architecture: 'x64',
+      cpuCores: 8,
+      freeMemoryMib: 12 * 1024,
+      freeDiskMib: 50 * 1024,
+      totalMemoryMib: 16 * 1024,
+    } as const
+    const readiness = {
+      sandbox: { starts: true },
+      tools: [{ name: 'git', version: '2.43.0' }],
+      models: [],
+      agents: [{ providerId: 'codex', starts: true }],
+    } as const
+    const workers: NonNullable<RuntimeOptions['workers']> = {
+      list: () => [{ workerId, providers: ['codex'], busy: false, sideBySide: true, capacity, readiness }],
+      enrolled: () => [{ workerId, connected: true, sideBySide: true, busy: false, capacity, providers: ['codex'], projectIds: [] }],
+      open: (request) =>
+        Effect.gen(function* () {
+          const path = repository()
+          const transport = yield* fakeWorker(path)
+          return { path, toolPort: request.toolPort, transport, checkpoint: Effect.void }
+        }),
+    }
+    return onTestClock(
+      Effect.gen(function* () {
+        const project = yield* (yield* Projects).open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+        const projectId = project.projectId as ProjectId
+        const busy = yield* Busy
+        const sessions = yield* Sessions
+        yield* busy.setWorker(workerId, 1)
+        const done = (taskId: string) => until(attempt(taskId), (rows) => rows.at(-1)?.state === 'succeeded')
+        const idle = (threadId: string) =>
+          until(sessions.running(threadId), (one) => Option.isSome(one) && !one.value.turnRunning).pipe(
+            Effect.map((one) => Option.getOrThrow(one).sessionId),
+          )
+        // Two tasks at rest on the worker: one's lead session still open, the other's closed.
+        const open = yield* start(projectId, 'At rest, session open', workerId)
+        yield* running(open.taskId)
+        yield* say(open.threadId, '[lead:finish]')
+        yield* done(open.taskId)
+        const closed = yield* start(projectId, 'At rest, session closed', workerId)
+        yield* running(closed.taskId)
+        yield* say(closed.threadId, '[lead:finish]')
+        yield* done(closed.taskId)
+        assert.isTrue(yield* sessions.retireIdle(closed.threadId, yield* idle(closed.threadId)))
+        yield* idle(open.threadId)
+        // A third takes the worker's one place: neither at rest holds it.
+        const third = yield* start(projectId, 'At work', workerId)
+        yield* running(third.taskId)
+        yield* until(busy.workers, (now) => now.get(workerId)?.full === true)
+        // The person follows both up: each waits for the worker, the open session as the closed one.
+        yield* say(open.threadId, 'One more thing. [lead:wait]')
+        yield* say(closed.threadId, 'One more thing. [lead:wait]')
+        yield* until(busy.waitsForWorker, (now) => now.get(open.taskId) === workerId && now.get(closed.taskId) === workerId)
+        yield* TestClock.adjust(Duration.seconds(5))
+        assert.deepStrictEqual((yield* busy.workers).get(workerId)?.running, [third.taskId], 'the limit holds')
+        // The third done, one of them takes its place, and the other waits on.
+        yield* say(third.threadId, '[lead:finish]')
+        yield* until(busy.workers, (now) => {
+          const there = now.get(workerId)?.running ?? []
+          return there.length === 1 && there[0] !== third.taskId
+        })
+        yield* TestClock.adjust(Duration.seconds(5))
+        assert.lengthOf((yield* busy.workers).get(workerId)?.running ?? [], 1)
+        assert.strictEqual([...(yield* busy.waitsForWorker).values()].filter((one) => one === workerId).length, 1)
       }).pipe(
         Effect.provide(
           runtime(':memory:', {}, { workers, busy: { machine: { cores: 8, memory: 16 * 2 ** 30 }, quick: 0, pressure: false } }),

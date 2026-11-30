@@ -94,9 +94,10 @@ import { ownOf, workerAtOnceKey, workerAtOnceOf, workerDefault } from './workerA
  * time (its agent stream holds one run): a lead waits there while another task's
  * agent is at work on it, or it still holds another task's workspace. Either
  * way it says it waits for that worker (`waitsForWorker`); what waits for the
- * same worker goes in Up next's order. What the person did waits only for an
- * older release's one task, or an update. Its reviewer runs on the home and takes
- * a place here as any does.
+ * same worker goes in Up next's order. What the person did waits for a worker
+ * as anything does, so a follow-up to a task at rest there takes a place as its
+ * fresh start would. Its reviewer runs on the home and takes a place here as
+ * any does.
  */
 
 /** The settings key the person's own number is kept under; none is kept for the default. */
@@ -550,19 +551,6 @@ export class Busy extends Context.Service<
         const holds = held.get(workerId)?.holds
         return holds === undefined || holds === taskId ? null : holds
       }
-      /** Whether what the person did waits for a worker: an older release that runs another task, or one that updates. */
-      const personWaits = (
-        workerId: string,
-        taskId: string,
-        at: ReadonlySet<string>,
-        placed: ReadonlyMap<string, string>,
-        held: ReadonlyMap<string, WorkerSeat>,
-      ) => {
-        const seat = held.get(workerId)
-        return seat?.sideBySide === true
-          ? seat.updating && !tasksOn(workerId, at, placed).has(taskId)
-          : workerTaken(workerId, taskId, at, placed, held)
-      }
       /** The tasks automations' runs started that are under way; none where they can't be read, so nothing waits for that. */
       const automated = provide(automatedTasks).pipe(
         Effect.catchCause((cause) =>
@@ -818,13 +806,17 @@ export class Busy extends Context.Service<
             SELECT DISTINCT i.thread_id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
             WHERE i.state = 'queued' AND a.kind = 'person'`).map((row) => row.threadId),
         )
+        // Held only by what the person said, not yet let in: on a worker, that is no place there until it is let in (`toldOnly`).
+        const toldOnly = new Set<string>()
         for (const session of taskSessions) {
           const helper = session.helper ? session.threadId : undefined
           if (session.turnRunning && !asking.has(session.sessionId))
             take(session.taskId, session.reviewer, session.threadId, 'turn', helper)
-          else if (!session.turnRunning && session.acceptingTurns !== false && told.has(session.threadId))
+          else if (!session.turnRunning && session.acceptingTurns !== false && told.has(session.threadId)) {
+            const key = keyOf(session.taskId, session.reviewer, helper)
+            if (!holders.has(key)) toldOnly.add(key)
             take(session.taskId, session.reviewer, session.threadId, 'starting', helper)
-          else if (!finished.has(session.taskId) && session.background && (sampled.get(session.threadId)?.working ?? true))
+          } else if (!finished.has(session.taskId) && session.background && (sampled.get(session.threadId)?.working ?? true))
             take(session.taskId, session.reviewer, session.threadId, 'background', helper)
         }
         // One task, one place: what its agents left running counts once, and not at all beside an agent of its at work.
@@ -837,9 +829,15 @@ export class Busy extends Context.Service<
         })
         // Where each runs: on the home's worker its task's plan placed it on, or here.
         const on = yield* placedOf(held.map((holder) => holder.taskId))
+        // What the person said to a lead at rest on a worker waits to be let in there, as its fresh start would: it takes
+        // the worker's room only once let in (`turn`), so a follow-up never runs past a full worker. Here it keeps its place.
+        const counted = held.filter((holder) => {
+          const key = keyOf(holder.taskId, holder.review, holder.helper)
+          return !toldOnly.has(key) || starting.has(key) || workerOf(holder, on) === undefined
+        })
         return {
-          at: new Set(held.map((holder) => keyOf(holder.taskId, holder.review, holder.helper))),
-          holders: held.map((holder): Holder => {
+          at: new Set(counted.map((holder) => keyOf(holder.taskId, holder.review, holder.helper))),
+          holders: counted.map((holder): Holder => {
             const workerId = workerOf(holder, on)
             return workerId === undefined ? holder : { ...holder, workerId }
           }),
@@ -1047,12 +1045,12 @@ export class Busy extends Context.Service<
           const tasks = yield* automated
           const order = orderIn(asked, agent.taskId, tasks)
           if (at.has(key)) return true
-          // What the person did never waits for a place: on a worker, only for an older release's one task, whoever asks, or
-          // for an update.
+          // What the person did never waits for a place here; on a worker it waits as anything placed there does, for the
+          // worker to have room: a lead whose session is still open takes a place there as one started afresh would.
           if (order === 'person') {
             const placed = yield* placedWith(work, [agent])
             const worker = workerOf(agent, placed)
-            return worker === undefined || !personWaits(worker, agent.taskId, at, placed, yield* occupied)
+            return worker === undefined || !workerTaken(worker, agent.taskId, at, placed, yield* occupied)
           }
           // Offline, it waits for the computer to be back rather than start into a dead connection.
           if (!(yield* connectivity.online)) return false
@@ -1179,12 +1177,11 @@ export class Busy extends Context.Service<
                 : workerTaken(worker, waiter.taskId, busy, on, onWorkers)
             // Its task's own place, kept or owed, is no new one: an automation's run takes it beyond how many may be at work. A new
             // place it takes only while fewer automations than it may have are at work, wherever the person put it in Up next.
-            // What the person did never waits for a place, but waits for an older release's worker that runs another task,
-            // whoever asks, or one that updates.
+            // What the person did never waits for a place here, but waits for its worker to have room, as anything does.
             const waits =
               !busy.has(key) &&
               (order === 'person'
-                ? worker !== undefined && personWaits(worker, waiter.taskId, busy, on, onWorkers)
+                ? worker !== undefined && workerTaken(worker, waiter.taskId, busy, on, onWorkers)
                 : kept === undefined && !back && (full || automationsFull(order, busy, tasks)))
             if (waits) {
               if (worker !== undefined) {

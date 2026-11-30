@@ -61,7 +61,9 @@ capacity adds up: this computer's number, plus each worker's own.
   worker takes no place, nor does a finished, kept, stopped or abandoned task's.
   A lead placed there waits only while as many other tasks are at work there as
   the worker's number, or while the worker updates, and Up next says "Waits for
-  hermes-box · 3 of 3 at work". What the person does waits only for an update.
+  hermes-box · 3 of 3 at work". What the person says to a task at rest there
+  takes a place as its fresh start would, so it waits too while the worker is
+  full, whether its lead's session is still open or not.
 - **A worker of an older release runs one task at a time** (its agent stream
   holds one run). A lead placed on it waits while another task's agent is at
   work there, or while it still holds another task's workspace, and Settings
