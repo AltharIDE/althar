@@ -588,6 +588,8 @@ const workers = {
 describe('moving a task to and from workers', () => {
   it.live('moves it out, refuses a model the worker lacks and a worker not listed, and brings its work home as asked', () =>
     Effect.gen(function* () {
+      // Each run starts from a fresh worker, as a repeated run does too.
+      Object.assign(wandering, { placedOn: [], unbarred: [], checkpointFails: true, closing: 'stops' })
       const sessions = yield* Sessions
       const instance = yield* Instance
       const sql = yield* SqlClient.SqlClient
