@@ -1001,10 +1001,18 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
         run.event === 'merge_group' &&
         run.head_branch?.replace(/^refs\/heads\//, '').startsWith(`gh-readonly-queue/${target}/pr-${number}-`) === true
       // The candidate first, by its own commit: a handful of runs. A busy repository's latest 100, each run's whole record, can
-      // take GitHub longer than it is given to answer (#1327's did), and the candidate is the build as a rule.
+      // take GitHub longer than it is given to answer (#1327's did), and the candidate is the build as a rule. GitHub out of
+      // reach or busy for that question alone, the candidate stands, provisionally: it is never kept as confirmed, so the next
+      // read asks again. Answered without it, it is no build of this pull request's, and only the wider search can name one.
       if (candidate !== null && candidate !== headSha) {
-        const own = yield* listed(`head_sha=${encodeURIComponent(candidate)}&per_page=20&`)
-        if (own.workflow_runs.some(ours)) return candidate
+        const own = yield* listed(`head_sha=${encodeURIComponent(candidate)}&per_page=20&`).pipe(
+          Effect.map((runs) => (runs.workflow_runs.some(ours) ? ('confirmed' as const) : ('not ours' as const))),
+          Effect.catchIf(
+            (error) => error.reason === 'unreachable' || error.reason === 'rate_limited',
+            () => Effect.succeed('unanswered' as const),
+          ),
+        )
+        if (own !== 'not ours') return { sha: candidate, provisional: own === 'unanswered' }
       }
       const within = removedAt ?? enqueuedAt
       const runs = yield* listed(
@@ -1017,7 +1025,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
           (enqueuedAt === undefined || run.created_at >= enqueuedAt) &&
           run.head_sha !== headSha,
       )
-      if (candidate !== null && matching.some((run) => run.head_sha === candidate)) return candidate
+      if (candidate !== null && matching.some((run) => run.head_sha === candidate)) return { sha: candidate, provisional: false }
       const seen = new Set<string>()
       for (const run of matching.toSorted((a, b) => b.created_at.localeCompare(a.created_at))) {
         if (seen.has(run.head_sha)) continue
@@ -1027,9 +1035,10 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
           'GET',
           `${repo(repository)}/commits/${encodeURIComponent(run.head_sha)}`,
         )
-        if (parents.parents.some((parent) => parent.sha === headSha || parent.sha === candidate)) return run.head_sha
+        if (parents.parents.some((parent) => parent.sha === headSha || parent.sha === candidate))
+          return { sha: run.head_sha, provisional: false }
       }
-      return null as string | null
+      return { sha: null as string | null, provisional: false }
     })
 
   /** Whether a commit is the merge GitHub's update-branch made from `from`: two parents, the first of them `from`, the second `base` where given. */
@@ -1573,9 +1582,9 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
         const knownBuild = queue.isInMergeQueue ? undefined : removedBuilds.get(key)
         const build =
           knownBuild !== undefined
-            ? { queueSha: knownBuild, queueError: null }
+            ? { queueSha: knownBuild, provisional: false, queueError: null }
             : (queue.isInMergeQueue && candidate !== change.headSha) || (!queue.isInMergeQueue && leftQueueOf(removed?.reason) !== 'checks')
-              ? { queueSha: queue.isInMergeQueue ? candidate : null, queueError: null }
+              ? { queueSha: queue.isInMergeQueue ? candidate : null, provisional: false, queueError: null }
               : yield* mergeGroupShaOf(
                   repository,
                   number,
@@ -1585,32 +1594,32 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
                   queue.isInMergeQueue ? undefined : removed?.createdAt,
                   queue.isInMergeQueue ? queue.mergeQueueEntry?.enqueuedAt : undefined,
                 ).pipe(
-                  Effect.map((queueSha) => ({
-                    queueSha,
+                  Effect.map((found) => ({
+                    queueSha: found.sha,
+                    provisional: found.provisional,
                     queueError:
-                      queueSha === null ? 'No matching merge-group build was found among the latest 100 merge-group workflow runs.' : null,
+                      found.sha === null ? 'No matching merge-group build was found among the latest 100 merge-group workflow runs.' : null,
                   })),
                   Effect.catch((error) =>
-                    Effect.succeed(
-                      // GitHub out of reach or busy for the check, the removal's own commit stands: it is the build GitHub
-                      // judged, and only the pull request's own head is ever mistaken for it. Refused, nothing is guessed.
-                      (error.reason === 'unreachable' || error.reason === 'rate_limited') &&
-                        candidate !== null &&
-                        candidate !== change.headSha &&
-                        !queue.isInMergeQueue
-                        ? { queueSha: candidate, queueError: null }
-                        : {
-                            queueSha: null,
-                            queueError: `GitHub couldn't identify the merge-group build (${error.reason}${error.status === undefined ? '' : `, ${error.status}`}): ${error.message}`,
-                          },
-                    ),
+                    Effect.succeed({
+                      queueSha: null,
+                      provisional: false,
+                      queueError: `GitHub couldn't identify the merge-group build (${error.reason}${error.status === undefined ? '' : `, ${error.status}`}): ${error.message}`,
+                    }),
                   ),
                 )
-        if (!queue.isInMergeQueue && build.queueSha !== null) {
+        // Only a build GitHub confirmed is kept: one taken while it couldn't answer is asked about again on the next read.
+        if (!queue.isInMergeQueue && build.queueSha !== null && !build.provisional) {
           removedBuilds.set(key, build.queueSha)
           if (removedBuilds.size > 100) removedBuilds.delete(removedBuilds.keys().next().value!)
         }
-        return { ...change, queued: queue.isInMergeQueue, leftQueue: leftQueueOf(removed?.reason), ...build }
+        return {
+          ...change,
+          queued: queue.isInMergeQueue,
+          leftQueue: leftQueueOf(removed?.reason),
+          queueSha: build.queueSha,
+          queueError: build.queueError,
+        }
       }),
     listChanges: (repository, query) =>
       Effect.gen(function* () {
@@ -2000,6 +2009,24 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
             })),
           ),
         )
+    },
+    checkSteps: (repository, check) => {
+      // Only a GitHub Actions job has steps to read; a check run's id is its job's.
+      const match = /^run:(\d+):github-actions$/.exec(check.id)
+      if (match === null) return Effect.succeed(null)
+      return http
+        .json(
+          Schema.Struct({
+            steps: Schema.optional(
+              Schema.NullOr(
+                Schema.Array(Schema.Struct({ name: Schema.String, conclusion: Schema.optional(Schema.NullOr(Schema.String)) })),
+              ),
+            ),
+          }),
+          'GET',
+          `${repo(repository)}/actions/jobs/${match[1]}`,
+        )
+        .pipe(Effect.map((job) => (job.steps ?? []).map((step) => ({ name: step.name, conclusion: step.conclusion ?? null }))))
     },
     checkArtifacts: (repository, check) =>
       Effect.gen(function* () {

@@ -698,6 +698,14 @@ export interface CodeHost extends HostReleases {
     repository: Repository,
     check: Check,
   ): Effect.Effect<ReadonlyArray<{ path: string; line: number; message: string; title?: string; level?: string }>, ConnectorFailed>
+  /**
+   * A job's steps in order, each by its name ("Run actions/checkout@v5", "Run echo …") with how it ended (success, failure,
+   * skipped), or null for a check that isn't a job with steps.
+   */
+  checkSteps?(
+    repository: Repository,
+    check: Check,
+  ): Effect.Effect<ReadonlyArray<{ name: string; conclusion: string | null }> | null, ConnectorFailed>
   checkArtifacts?(
     repository: Repository,
     check: Check,

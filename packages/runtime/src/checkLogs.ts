@@ -2,7 +2,8 @@ import { type Check, type CodeHost, type ConnectorFailed, products, type Reposit
 import { stripVTControlCharacters } from 'node:util'
 import { Effect } from 'effect'
 
-import { failingOnBase, listed, passingOnBase, queueMainLine, type QueueDetail } from './pullRequestWords'
+import { failingOnBase, passingOnBase, queueMainLine, type QueueDetail } from './pullRequestWords'
+import { type FailedTest, isRollUp, jobTests, type JobTests, sameTest, TESTS_FROM_JOBS } from './queueTests'
 
 /*
  * A failed check's log, as Althar reads it for the thread's card and for
@@ -142,37 +143,6 @@ export const logForLead = (read: LogRead): string => {
   return `Althar couldn't read ${read.name}'s log: ${read.missing ?? 'its host keeps none'}.${again}${page}${report}`
 }
 
-/** How many of a queue build's failed jobs have their annotations read for the tests they failed. */
-const TESTS_FROM_JOBS = 6
-
-/** The tests a job's annotations name as failing: a runner's failure annotation is titled by its test (Vitest's "file > test"). */
-export const testsAnnotated = (annotations: ReadonlyArray<{ readonly title?: string; readonly level?: string }>) => [
-  ...new Set(
-    annotations.flatMap((annotation) =>
-      annotation.level === 'failure' && annotation.title !== undefined && annotation.title.trim() !== '' ? [annotation.title.trim()] : [],
-    ),
-  ),
-]
-
-/**
- * The tests a log names as failing, its terminal colours and timestamps aside: Vitest's "FAIL  file > test", bun's "(fail) test" and Playwright's "✘ … › file › test". Each once, in the order the log has them.
- */
-export const testsInLog = (log: string): ReadonlyArray<string> => {
-  const found = stripVTControlCharacters(log)
-    .split('\n')
-    .flatMap((raw) => {
-      const line = raw.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z\s*/, '').trim()
-      // A project's label before the file, "|name|" or, its colours gone, "name", is passed over.
-      const vitest = /^(?:×|✗|FAIL)\s+(?:.*?\s)?(\S+ > .+?)(?:\s+\d+(?:\.\d+)?m?s)?$/.exec(line)
-      if (vitest?.[1] !== undefined) return [vitest[1]]
-      const bun = /^\(fail\)\s+(.+?)(?:\s+\[\d+(?:\.\d+)?m?s\])?$/.exec(line)
-      if (bun?.[1] !== undefined) return [bun[1]]
-      const playwright = /^✘\s+\d+\s+(?:\[[^\]]+\]\s+›\s+)?(.+? › .+?)(?:\s+\(\d+(?:\.\d+)?m?s\))?$/.exec(line)
-      return playwright?.[1] === undefined ? [] : [playwright[1]]
-    })
-  return [...new Set(found)]
-}
-
 /**
  * What the queue's build failed: its jobs on its merge-group commit, the ends
  * of a few of their logs (LOGS_TO_LEAD) and how many more failed, and the
@@ -197,29 +167,47 @@ export const queueDetailOf = (host: CodeHost, repository: Repository, queueSha: 
     if (built.error !== null) return unavailable(built.error)
     const failed = built.checks.filter((check) => check.state === 'failed')
     const failing = failed.map((check) => check.name)
-    // The tests each failed job names as failing, as its runner annotated them.
+    // Each failed job's log end, read once whether for its tests or to give it.
+    const logs = new Map<Check, LogRead>()
+    const logOf = (check: Check) =>
+      Effect.gen(function* () {
+        const known = logs.get(check)
+        if (known !== undefined) return known
+        const read = yield* readLog(host, repository, check).pipe(
+          Effect.map((read) => ({
+            ...read,
+            // Without its terminal colours, which only stand in the way of reading it, a person's or a lead's.
+            log: read.log === null ? null : stripVTControlCharacters(read.log).trimEnd().split('\n').slice(-150).join('\n').slice(-12_000),
+          })),
+        )
+        logs.set(check, read)
+        return read
+      })
     const testsOf = (checks: ReadonlyArray<Check>) =>
       Effect.forEach(
         checks.slice(0, TESTS_FROM_JOBS),
-        (check) =>
-          (host.checkAnnotations?.(repository, check) ?? Effect.succeed([])).pipe(
-            Effect.map(testsAnnotated),
-            Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
-          ),
+        (check) => jobTests(host, repository, check, (one) => Effect.map(logOf(one), (read) => read.log)),
         { concurrency: LOGS_TO_LEAD },
-      ).pipe(Effect.map((tests) => new Map(checks.slice(0, TESTS_FROM_JOBS).map((check, index) => [check, tests[index] ?? []]))))
-    const annotated = yield* testsOf(failed)
+      ).pipe(Effect.map((tests) => new Map(checks.slice(0, TESTS_FROM_JOBS).map((check, index) => [check, tests[index] as JobTests]))))
+    const evidence = yield* testsOf(failed)
     const compared = yield* host.branchHead(repository, base).pipe(
       Effect.flatMap((tip) =>
         host.checks(repository, tip, { strict: true }).pipe(
-          Effect.flatMap((checks) =>
-            Effect.map(testsOf(checks.filter((check) => check.state === 'failed')), (onBase) => ({
+          Effect.flatMap((checks) => {
+            const broken = checks.filter((check) => check.state === 'failed')
+            return Effect.map(testsOf(broken), (onBase) => ({
               main: queueMainLine(`${base} (${tip.slice(0, 7)})`, failing, checks),
               onBaseToo: failingOnBase(failing, checks),
               passedOnBase: passingOnBase(failing, checks),
-              baseTests: new Set([...onBase.values()].flat()),
-            })),
-          ),
+              baseTests: [...onBase.values()].flatMap((one) => one.tests),
+              // Every check on it finished and every failure's tests read: a test not among them doesn't fail there.
+              settled:
+                checks.length > 0 &&
+                checks.every((check) => check.state !== 'queued' && check.state !== 'running') &&
+                broken.length <= TESTS_FROM_JOBS &&
+                [...onBase.values()].every((one) => one.read),
+            }))
+          }),
         ),
       ),
       Effect.catch((error) =>
@@ -227,67 +215,69 @@ export const queueDetailOf = (host: CodeHost, repository: Repository, queueSha: 
           main: `Couldn't compare with ${base}'s latest commit: ${lookupFailure(host, error)}.`,
           onBaseToo: [] as ReadonlyArray<string>,
           passedOnBase: [] as ReadonlyArray<string>,
-          baseTests: new Set<string>(),
+          baseTests: [] as ReadonlyArray<FailedTest>,
+          settled: false,
         }),
       ),
     )
-    // A job's failing tests all failing on the default branch too, under whatever name its own CI gives the job there, the
-    // failure is the branch's. A job that failed with no test of its own, started only once every other failed job was done,
-    // is their roll-up: theirs, the branch's where they all are, and never the pull request's by itself.
-    const testsOn = (check: Check) => annotated.get(check) ?? []
-    const byTests = failed.filter((check) => testsOn(check).length > 0 && testsOn(check).every((test) => compared.baseTests.has(test)))
-    const others = (check: Check) => failed.filter((other) => other !== check)
-    const rollUps = failed.filter((check) => {
-      const started = check.startedAt
-      return (
-        testsOn(check).length === 0 &&
-        others(check).length > 0 &&
-        started != null &&
-        others(check).every((other) => other.completedAt != null && other.completedAt <= started)
-      )
-    })
-    const mainsAll = failed.every((check) => compared.onBaseToo.includes(check.name) || byTests.includes(check) || rollUps.includes(check))
-    const onBaseToo = failing.filter(
-      (name, index) =>
-        compared.onBaseToo.includes(name) ||
-        byTests.includes(failed[index] as Check) ||
-        (mainsAll && rollUps.includes(failed[index] as Check)),
+    // Whose each failure is. By its tests where they were read, under whatever name the default branch's own CI gives the job:
+    // every one failing the same way there too, the branch's; any that doesn't, the pull request's where the branch passes the
+    // job, fails it otherwise, or has finished every check and failed none of them. Else by name, as the branch reports it.
+    const testsOn = (check: Check) => evidence.get(check)?.tests ?? []
+    const onMain = (test: FailedTest) => compared.baseTests.some((there) => sameTest(test, there))
+    const allOnMain = (check: Check) => testsOn(check).length > 0 && testsOn(check).every(onMain)
+    const newTests = (check: Check) => testsOn(check).some((test) => !onMain(test))
+    const steps = yield* Effect.forEach(
+      failed.slice(0, TESTS_FROM_JOBS),
+      (check) => (host.checkSteps?.(repository, check) ?? Effect.succeed(null)).pipe(Effect.orElseSucceed(() => null)),
+      { concurrency: LOGS_TO_LEAD },
     )
-    const passedOnBase = compared.passedOnBase.filter((name) => !onBaseToo.includes(name) && !rollUps.some((check) => check.name === name))
-    const testsOnBase = [...new Set(byTests.flatMap(testsOn))]
+    // A roll-up of the other failures follows them: the branch's where they all are, never the pull request's by itself.
+    const rollUps = failed.filter((check, index) =>
+      isRollUp(
+        check,
+        failed.filter((other) => other !== check),
+        evidence.get(check),
+        steps[index] ?? null,
+      ),
+    )
+    const mains = failed.filter(
+      (check) => allOnMain(check) || (compared.onBaseToo.includes(check.name) && !newTests(check) && !rollUps.includes(check)),
+    )
+    const theirs = rollUps.length > 0 && failed.every((check) => mains.includes(check) || rollUps.includes(check))
+    const onBaseToo = failed.filter((check) => mains.includes(check) || (theirs && rollUps.includes(check))).map((check) => check.name)
+    const passedOnBase = failed
+      .filter(
+        (check) =>
+          !mains.includes(check) &&
+          !rollUps.includes(check) &&
+          (compared.passedOnBase.includes(check.name) ||
+            (newTests(check) && (compared.onBaseToo.includes(check.name) || compared.settled))),
+      )
+      .map((check) => check.name)
+    const testsOnBase = [
+      ...new Set(
+        failed.flatMap((check) =>
+          testsOn(check)
+            .filter(onMain)
+            .map((test) => test.title),
+        ),
+      ),
+    ]
     const main = [
       compared.main,
       ...(testsOnBase.length === 0
         ? []
-        : [`${listed(testsOnBase)} fail${testsOnBase.length === 1 ? 's' : ''} on ${base}'s latest commit too.`]),
+        : [
+            `${testsOnBase.length === 1 ? 'Its failing test fails' : `${testsOnBase.length} of its failing tests fail`} the same way on ${base}'s latest commit too.`,
+          ]),
     ].join(' ')
-    // Only a few logs are read, as on every other path that tells of failed checks: first those of jobs the default branch
+    // Only a few logs are given, as on every other path that tells of failed checks: first those of jobs the default branch
     // passes, which name the pull request, then those it hasn't reported on, then those it fails too.
     const rank = (check: Check) => (passedOnBase.includes(check.name) ? 0 : onBaseToo.includes(check.name) ? 2 : 1)
     const toRead = failed.toSorted((a, b) => rank(a) - rank(b)).slice(0, LOGS_TO_LEAD)
-    const reads = yield* Effect.forEach(
-      toRead,
-      (check) =>
-        readLog(host, repository, check).pipe(
-          Effect.map((read) => ({
-            ...read,
-            // Without its terminal colours, which only stand in the way of reading it, a person's or a lead's.
-            log: read.log === null ? null : stripVTControlCharacters(read.log).trimEnd().split('\n').slice(-150).join('\n').slice(-12_000),
-          })),
-        ),
-      { concurrency: LOGS_TO_LEAD },
-    )
-    // The tests they failed: each failed job's annotations as its runner left them, else the end of its log where it was read.
-    const tests = [
-      ...new Set(
-        failed.flatMap((check) => {
-          const named = testsOn(check)
-          if (named.length > 0) return named
-          const log = reads[toRead.indexOf(check)]?.log
-          return log == null ? [] : testsInLog(log)
-        }),
-      ),
-    ]
+    const reads = yield* Effect.forEach(toRead, logOf, { concurrency: LOGS_TO_LEAD })
+    const tests = [...new Set(failed.flatMap((check) => testsOn(check).map((test) => test.title)))]
     const more = failed.length - reads.length
     return {
       queueSha,
