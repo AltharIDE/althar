@@ -917,6 +917,57 @@ describe('the Settings tab', () => {
     expect(slider().getAttribute('aria-valuenow')).toBe('3')
   })
 
+  it('settle a worker’s Agents at once on the next read after a missed one, and follow a change made elsewhere', async () => {
+    const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
+    const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
+    const worker: HomeWorker = {
+      workerId: `wrk_${'7'.repeat(32)}`,
+      connected: true,
+      busy: false,
+      tasks: [],
+      atOnce,
+      capacity,
+      providers: ['codex'],
+      projects: [],
+      task: null,
+    }
+    let kept: HomeWorker = worker
+    let readFails = false
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => {
+        if (readFails) throw new Error('The home didn’t answer.')
+        return { enabled: true, workers: [kept] }
+      }),
+      setWorkerAgentsAtOnce: vi.fn(async (_workerId: string, count: number | null) => {
+        kept = { ...worker, atOnce: { ...atOnce, own: count, count: count ?? 3 } }
+        // The read right after it is kept fails.
+        readFails = true
+      }),
+    })
+    const services = servicesFor(client, fakeHost())
+    render(<ServicesProvider value={services}>{<Settings at="computers" />}</ServicesProvider>)
+    const page = screen.getByRole('main')
+    await userEvent.click(await within(page).findByRole('button', { name: /777777/ }))
+    const slider = () => within(page).getByRole('slider', { name: 'Agents at once' })
+    slider().focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    await waitFor(() => expect(client.getWorkers).toHaveBeenCalledTimes(2))
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    // The next read lands: it says four, as kept.
+    readFails = false
+    await act(async () => {
+      await services.cache.refetchQueries({ queryKey: keys.workers })
+    })
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    // Changed to two elsewhere, by another window or an agent: the next read shows it.
+    kept = { ...worker, atOnce: { ...atOnce, own: 2, count: 2 } }
+    await act(async () => {
+      await services.cache.refetchQueries({ queryKey: keys.workers })
+    })
+    await waitFor(() => expect(slider().getAttribute('aria-valuenow')).toBe('2'))
+  })
+
   it('in a window on a Linux home over SSH, name that home, take workers out as its operator, and give its own commands', async () => {
     const studio = onLinuxHome('studio')
     const worker = {

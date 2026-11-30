@@ -260,14 +260,18 @@ const withAtOnce = (worker: HomeWorker, count: number | null): HomeWorker =>
 
 /**
  * A worker's Agents at once, as Settings › Computers changes it: shown at once, over every read until the runtime has
- * kept it and a read made after that says so, so an older read, or one of an earlier change, never moves it back. Each worker's apart: where its latest change
- * can't be kept, it goes back to what the runtime has, read again, with a line for that worker; a change to another
- * worker meanwhile hides nothing.
+ * kept it, and then until a read made after that lands, which says what the home has from then on, whether that is the
+ * choice or a later one made elsewhere. A read from before, one of an earlier change, or one that fails moves nothing
+ * back; the next read that lands settles it. Each worker's apart: where its latest change can't be kept, it goes back to
+ * what the runtime has, read again, with a line for that worker; a change to another worker meanwhile hides nothing.
  */
 export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel => {
   const { client, cache } = useServices()
-  // The choices on their way, by worker: the number, and which change it was, so only the latest counts.
-  const [pending, setPending] = useState<ReadonlyMap<string, { readonly count: number | null; readonly at: number }>>(new Map())
+  // The choices on their way, by worker: the number, which change it was, so only the latest counts, and once the runtime
+  // kept it, how many reads had landed by then (`keptAfter`): a read landing after those was made after it was kept.
+  const [pending, setPending] = useState<
+    ReadonlyMap<string, { readonly count: number | null; readonly at: number; readonly keptAfter?: number }>
+  >(new Map())
   const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map())
   const made = useRef(0)
   const latest = useRef(new Map<string, number>())
@@ -283,20 +287,17 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
         return next
       })
       client.setWorkerAgentsAtOnce(workerId, count).then(
-        // Kept: read afresh, from after it was kept, and shown as chosen until that read says it, while it is still the
-        // worker's latest change; a read from before, or a change after it, confirms nothing.
-        () =>
-          void cache.refetchQueries({ queryKey: keys.workers }).then(() => {
-            if (latest.current.get(workerId) !== at) return
-            const read = cache.getQueryData<HomeWorkers>(keys.workers)?.workers.find((one) => one.workerId === workerId)
-            if (read !== undefined && read.atOnce !== undefined && read.atOnce.own !== count) return
-            setPending((was) => {
-              if (was.get(workerId)?.at !== at) return was
-              const next = new Map(was)
-              next.delete(workerId)
-              return next
-            })
-          }),
+        // Kept: read afresh. Reads on their way are called off as it starts, so any that lands from now on was made after
+        // it was kept, and settles it.
+        () => {
+          if (latest.current.get(workerId) !== at) return
+          const keptAfter = cache.getQueryState(keys.workers)?.dataUpdateCount ?? 0
+          setPending((was) => {
+            const one = was.get(workerId)
+            return one?.at === at ? new Map(was).set(workerId, { ...one, keptAfter }) : was
+          })
+          void cache.refetchQueries({ queryKey: keys.workers })
+        },
         (error: unknown) => {
           // Only this worker's latest change goes back.
           if (latest.current.get(workerId) !== at) return
@@ -315,6 +316,17 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
     },
     [cache, client],
   )
+  // A read landing after a choice was kept says what the home has: the choice, or a later one made elsewhere.
+  const reads = cache.getQueryState(keys.workers)?.dataUpdateCount ?? 0
+  useEffect(() => {
+    const settled = [...pending].filter(([, one]) => one.keptAfter !== undefined && reads > one.keptAfter)
+    if (settled.length === 0) return
+    setPending((was) => {
+      const next = new Map(was)
+      for (const [workerId, { at }] of settled) if (next.get(workerId)?.at === at) next.delete(workerId)
+      return next
+    })
+  }, [pending, reads, workers])
   const shown = useMemo(
     () =>
       workers === null || pending.size === 0
