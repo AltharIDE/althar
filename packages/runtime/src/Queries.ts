@@ -3047,13 +3047,7 @@ export class Queries extends Context.Service<
                       ? { startsAfter: Math.max(0, Math.round((Date.parse(task.startsAt) - Date.parse(task.proposedAt)) / 1000)) }
                       : {}),
                     reason: text(parameters, 'reason') || null,
-                    // Nothing of it goes up when it is done (`here`): its card says it stays on this Mac.
-                    end:
-                      end === 'draft' || end === 'ready' || end === 'none'
-                        ? end
-                        : field(parameters, 'here') === true
-                          ? ('here' as const)
-                          : null,
+                    end: end === 'draft' || end === 'ready' || end === 'none' ? end : field(parameters, 'here') === true ? 'here' : null,
                     ...(field(parameters, 'reviewAfterMerge') === true ? { reviewAfterMerge: true } : {}),
                     // The preset its parts are, which the card's kicker names first (a task is a conversation plus parts).
                     // The one it was planned from, while its parts keep that preset's shape; else the one they are.
@@ -4192,9 +4186,7 @@ export class Queries extends Context.Service<
           const isKey = Schema.is(NodeKey)
           const shaped = yield* Effect.forEach(runs, (run, index) =>
             Effect.gen(function* () {
-              const parameters = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(run.parameters).pipe(
-                Effect.orElseSucceed(() => null),
-              )
+              const parameters = Option.getOrNull(Schema.decodeUnknownOption(Schema.fromJsonString(PlanParameters))(run.parameters))
               const mine = revisions.filter((one) => one.executionId === run.executionId)
               const began = Option.match(decodeSteps(mine[0]?.graph), {
                 onNone: () => [],
@@ -4206,10 +4198,9 @@ export class Queries extends Context.Service<
                 run.endedAt === null &&
                 parameters !== null &&
                 (run.planId !== null || parameters.publishes === true || parameters.ships !== undefined) &&
-                ((end) => end !== null && end !== 'here')(
-                  parameters.end ??
-                    (here ? null : yield* (yield* Changes).endFor(projectId, taskId).pipe(Effect.orElseSucceed(() => null))),
-                )
+                (parameters.end ??
+                  (here ? null : yield* (yield* Changes).endFor(projectId, taskId).pipe(Effect.orElseSucceed(() => null))) ??
+                  'here') !== 'here'
               // What started a follow-up: the person's message, or what the coordinator passed on, after the round before began.
               const before = runs[index - 1]?.createdAt ?? ''
               const ships = parameters?.ships !== undefined

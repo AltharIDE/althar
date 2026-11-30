@@ -1371,7 +1371,8 @@ describe("the coordinator's tools", () => {
         [['implement', 'claude-code', 'small']],
       )
       assert.isNull(card?.plan?.startsAt)
-      assert.isNull(card?.plan?.end)
+      // Nothing goes up when it is done: its card says it stays on this Mac.
+      assert.strictEqual(card?.plan?.end, 'here')
       // Called again, unsure the first worked, it starts nothing more.
       assert.strictEqual(yield* callTool(access, 'start_task', asked), 'try-the-double-jump has started already.')
       assert.strictEqual((yield* sql<{ n: number }>`SELECT count(*) AS n FROM tasks`)[0]?.n, 1)

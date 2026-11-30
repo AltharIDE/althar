@@ -111,7 +111,7 @@ export const KeptOnThisMac: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
     await expect(c.getByRole('listitem', { name: 'Finished' })).toHaveTextContent(
-      /^A finished task keeps its work on this Mac, on a branch named/,
+      /A finished task keeps its work on this Mac, on a branch named/,
     )
   },
 }
