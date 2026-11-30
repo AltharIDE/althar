@@ -1,0 +1,320 @@
+# Althar relay protocol, version 1
+
+The relay lets a phone, or another computer, reach a home behind a router or a
+firewall without an open port or a VPN. It is a blind pipe: the client's TLS
+session runs end to end to the home and is pinned to the home's key, so the
+relay never holds a key that can read or change what it carries. This file is
+the contract the relay (`apps/relay`, Rust), the home's link (`@althar/transport-node`
+and the runtime) and Althar Cloud (which signs passes and trust bundles) are
+built and tested against. `MUST`, `MUST NOT` and `SHOULD` are as in RFC 2119.
+
+## 1. Names
+
+The relay serves one DNS zone, `<domain>`: `althar-relay.net` in production, a
+registrable domain of its own and never a name under `althar.ai`, so nothing
+reached through it can obtain a certificate or set a cookie for Althar's own
+sites. The zone carries CAA records allowing only `dns-01` validation by
+Althar's own ACME account.
+
+| Name | What it is | Resolved by |
+| --- | --- | --- |
+| `<region>.<domain>` | The region's nodes (one A/AAAA record each, TTL 30 s, health-checked) | Phones and homes |
+| `link.<region>.<domain>` | The name a home's link uses in TLS (SNI); the relay holds a public certificate for it | Never resolved: SNI only |
+| `h-<home>.<region>.<domain>` | One home's name, in TLS (SNI) only | Never resolved: SNI only |
+
+- `<region>` is `eu` or `na` (lower-case letters, 2 to 8).
+- `<home>` is the home id's 32 lower-case hex digits: home `home_0f3a…` is
+  `h-0f3a…`. The home's own id is the one used everywhere; Althar Cloud adopts
+  it when the home registers.
+- A client MUST connect to `<region>.<domain>` and put the home's name only in
+  the TLS server name. Per-home names never appear in DNS, so a resolver or a
+  network learns no home id from a lookup.
+- A self-hosted relay uses its own `<domain>` and its own trust root (section 6).
+
+## 2. The listener
+
+A node listens on TCP 443 for both clients and links.
+
+1. **PROXY protocol.** With `proxy_protocol = "required"`, every connection
+   MUST start with a PROXY protocol v2 header, which gives the client's
+   address; anything else is closed. With `"off"` (no load balancer in front),
+   none is read and the socket's peer address is the client's.
+2. **ClientHello.** The node reads TLS records until it holds the whole
+   ClientHello: at most 16 KiB of handshake message, within 5 seconds. It
+   parses the record and handshake layers strictly (RFC 8446 §4.1.2) and
+   extracts the server name (exactly one `host_name`) and the ALPN list.
+   Anything malformed is closed without a reply.
+3. **Routing by name.**
+   - `link.<region>.<domain>`, with this node's region: the node terminates TLS
+     (section 3).
+   - `h-<home>.<region>.<domain>`, with this node's region: passthrough
+     (section 4).
+   - Anything else, or a name in another region: the node answers with a fatal
+     TLS alert `unrecognized_name` (112) and closes.
+4. **ALPN on passthrough.** A client MAY offer no ALPN, or any of `http/1.1`
+   and `h2`. Any other protocol (for example `acme-tls/1`) is refused with a
+   fatal alert `no_application_protocol` (120). This keeps the relay from
+   carrying anything but the home's HTTPS, and from answering a certificate
+   authority's TLS-ALPN-01 challenge.
+
+Clients MUST NOT read meaning into an alert: it is unauthenticated and
+anyone on the path could forge it. Every relay failure reads as "can't be
+reached right now".
+
+## 3. The link
+
+A home that may be reached holds one link: TLS 1.3 to `link.<region>.<domain>`
+with ALPN `althar-link/1`, which the relay terminates with its public
+certificate. Anything but TLS 1.3 or that ALPN is refused.
+
+### 3.1 Frames
+
+Before HTTP/2 starts, and on the control stream, both sides speak in frames:
+a four-byte big-endian length, then that many bytes of UTF-8 JSON. A frame
+MUST be at most 65,536 bytes. A frame that's too long, malformed or of an
+unknown `type` closes the link (on the control stream, unknown types are
+ignored, so either side can add messages).
+
+### 3.2 Hello and welcome
+
+Immediately after the TLS handshake, the home sends the 14 bytes
+`ALTHAR-LINK/1\n` and one frame:
+
+```json
+{ "type": "hello", "protocols": [1], "pass": { … }, "proof": "<base64url>", "software": "althar 0.11.0" }
+```
+
+- `pass` is the home's signed relay pass (section 5).
+- `proof` is the unpadded base64url Ed25519 signature, by the pass's key, over
+  the bytes `althar.relay-link.v1\n` followed by 32 bytes of TLS keying
+  material exported with label `EXPORTER-althar-relay-link` and no context
+  (RFC 8446 §7.5). The proof is bound to this TLS session: it can't be replayed
+  on another connection, and no challenge round trip is needed.
+
+The relay checks, in order: the protocol range includes 1; the pass's
+signature, `kid` and window against its trust bundle; the pass isn't revoked;
+this node's region is in `pass.regions`; the proof. It answers with one frame:
+
+```json
+{ "type": "welcome", "protocol": 1, "link": "lnk_<32 hex>", "node": "eu-2", "pingSeconds": 15 }
+```
+
+or `{ "type": "refused", "reason": "<reason>" }` and closes. Reasons:
+`protocol`, `pass`, `expired`, `revoked`, `region`, `proof`, `trust`
+(this node's trust bundle has lapsed), `busy`. A home SHOULD NOT relink
+sooner than its backoff after a refusal, and MUST NOT relink after `revoked`
+until it holds a new pass.
+
+### 3.3 HTTP/2, with the roles turned round
+
+After the welcome, the link carries HTTP/2 (RFC 9113) with the **relay as
+the client** (it sends the connection preface and opens every stream) and the
+**home as the server**. Settings: the home sends `ENABLE_PUSH = 0`,
+`MAX_CONCURRENT_STREAMS = 256`, `INITIAL_WINDOW_SIZE = 1 MiB`; both sides
+raise the connection window to 16 MiB. A stream's window is sized for a home
+far from its region: 1 MiB over a 100 ms round trip carries 10 MB/s.
+
+### 3.4 The control stream
+
+The relay's first stream is `CONNECT` with `:authority` `control.althar-link:0`.
+The home answers `200`. Then both sides send frames on it:
+
+| From | `type` | Fields | Meaning |
+| --- | --- | --- | --- |
+| home | `pass` | `pass` | A renewed pass for the same home and key; the relay replaces the one it holds |
+| relay | `expiring` | `notAfter` | The pass ends within 6 hours and no renewal has arrived |
+| relay | `draining` | | This node is going away: link again elsewhere now |
+| relay | `displaced` | `at` | A newer link for this home has authenticated; this one closes |
+
+### 3.5 Client streams
+
+For each client connection, the relay opens `CONNECT` with `:authority`
+`h-<home>.<region>.<domain>:443` and these headers:
+
+- `althar-client`: the client's address, IPv4 dotted or IPv6, as the relay
+  sees it. The home treats it as asserted by the relay, for limits and logs,
+  never as proof of anything.
+- `althar-relay-node`: the node the client reached.
+
+The home answers `200` to take the connection, `429` when this client is over
+its limits, or `503` when it is full. After `200`, DATA frames carry the
+client's TLS bytes both ways, starting with the ClientHello the relay already
+read. `END_STREAM` half-closes a direction; `RST_STREAM` (`CANCEL`) aborts.
+When the home refuses, the relay closes the client's TCP connection.
+
+### 3.6 Liveness
+
+Each side sends an HTTP/2 PING every `pingSeconds` (15). A side that has
+seen no PING acknowledgement for two intervals (30 seconds) treats the link as
+dead and closes it. The relay then routes no client to it; a client that was
+mid-connect fails and retries.
+
+### 3.7 Passes on a live link
+
+The relay checks the pass's `notAfter` while the link is up. Six hours
+before it, it sends `expiring`; at it, unless a `pass` message has arrived,
+it closes the link with the `refused` reason `expired`, sent as a final
+control frame. When a node learns that a pass was revoked (section 6), it
+closes that home's links at once.
+
+### 3.8 One link per home
+
+The newest authenticated link wins. When a link authenticates, its node
+records `(home, link, epoch)` with the epoch in milliseconds, and announces it
+to its peers (section 7); any node holding an older link for that home sends
+`displaced` and closes it. A displaced home MUST NOT relink for 60 seconds
+and SHOULD tell its person: two homes holding one relay key means the key was
+copied. The relay logs the displacement as a security event with both links'
+addresses.
+
+### 3.9 Backoff and draining
+
+A home relinks after a lost link with full-jitter backoff: a random delay up
+to 1 s, doubling to at most 60 s. The backoff resets after a link has been up
+for 60 seconds, and on `draining`. A draining node first fails its readiness
+check and, after `drain_grace` (20 s, so DNS and any balancer have stopped
+sending to it), sends `draining` and HTTP/2 `GOAWAY` on every link and stops
+taking new connections. After `drain_timeout` (60 s) it closes what's left.
+A home that was told `draining` avoids that node's address for 5 minutes.
+
+## 4. Passthrough
+
+A client's connection to `h-<home>…` is joined to a stream on that home's
+link: the node opens the stream on its own link if it holds one, or forwards
+the connection to the node that does (section 7). If no node holds a link for
+the home, the node answers `unrecognized_name`, like an unknown name, so an
+absent home and a home that never existed look the same. Bytes are copied
+both ways until either side closes. Nothing is decrypted, recorded or
+inspected past the ClientHello.
+
+## 5. The relay pass
+
+A pass is Althar Cloud's statement that a home may hold its relay name.
+
+```json
+{
+  "pass": {
+    "v": 1,
+    "home": "home_<32 hex>",
+    "key": "<base64url of the 32-byte Ed25519 public key>",
+    "owner": { "kind": "organization", "id": "org_<32 hex>" },
+    "regions": ["eu"],
+    "serial": "<decimal, unique per pass>",
+    "issuedAt": "2026-11-30T14:20:00.000Z",
+    "notBefore": "2026-11-30T14:15:00.000Z",
+    "notAfter": "2026-12-03T14:20:00.000Z"
+  },
+  "kid": "rk_<32 hex>",
+  "sig": "<base64url>"
+}
+```
+
+- `sig` is the unpadded base64url Ed25519 signature, by the signing key `kid`
+  names, over the UTF-8 bytes `althar.relay-pass.v1\n` followed by
+  `canonical(pass)`: JSON with object keys sorted by UTF-16 code unit, no
+  whitespace, strings and numbers as `JSON.stringify` writes them (the same
+  encoding as `@althar/access`'s signed access lists).
+- `owner.kind` is `organization` or `person` (`act_` id).
+- `regions` lists where the home may link, in the order its clients try them.
+  An organization that keeps its traffic in its region lists one.
+- A pass lasts 72 hours and the home renews it every 12 hours. It renews with
+  its own Althar Cloud credential, never with the relay key, so a copied relay
+  key can't renew itself. The 72 hours let links survive a long outage of
+  Althar Cloud; revocation (section 6) is what removes a home quickly.
+- The relay key's private half stays on the home, in the system's keychain
+  where there is one.
+
+## 6. Trust
+
+A node trusts exactly one **root key**, configured by its operator (Althar's
+production root, or a self-hosted relay's own). The root signs **trust
+bundles**:
+
+```json
+{
+  "bundle": {
+    "v": 1,
+    "seq": 1842,
+    "issuedAt": "…", "expiresAt": "…",
+    "keys": [{ "kid": "rk_…", "key": "<base64url>", "from": "…", "until": "…" }],
+    "revoked": { "homes": ["home_…"], "serials": ["…"] }
+  },
+  "sig": "<base64url>"
+}
+```
+
+- `sig` is the root's Ed25519 signature over `althar.relay-trust.v1\n`
+  followed by `canonical(bundle)`.
+- `keys` are the pass-signing keys a pass's `kid` may name, each valid for
+  passes issued in its window. A rotation lists the old and new keys together
+  for at least 72 hours, the passes' lifetime.
+- `revoked.homes` refuses every pass for a home: a removed computer, or a plan
+  that lapsed. `revoked.serials` refuses single passes: a key rotation on the
+  home.
+- A node fetches the bundle from its configured URL every 30 seconds, accepts
+  only a higher `seq` with a valid signature, and writes it atomically to disk
+  before using it. It loads the stored bundle on start, so a restart never
+  forgets a revocation. A bundle lasts 7 days. With no unexpired bundle, a
+  node refuses new links (`trust`) and keeps serving the links it has.
+
+## 7. Between nodes
+
+Nodes of a region reach each other on a private port (8443) over TLS 1.3 with
+both sides presenting certificates from the relay's private certificate
+authority. Over HTTP/2:
+
+| Request | Meaning |
+| --- | --- |
+| `POST /v1/links` `{home, link, node, epoch}` | A link authenticated here; displace older ones |
+| `GET /v1/homes/<hex>` → `200 {node, link, epoch}` or `404` | Who holds this home |
+| `CONNECT h-<home>.<region>.<domain>:443` with `althar-client` | Carry a client connection to the node that holds the home; the first DATA is the ClientHello |
+
+A node looks a home up in its own links first, then in what peers announced,
+then asks every peer at once and caches the answer for 10 seconds. Peers come
+from configuration. A region of a few nodes needs no database.
+
+## 8. Limits
+
+All are configuration, with these defaults. Limits that apply before the home
+has authenticated anyone are keyed by the client's address, so one stranger
+can't lock a home's own devices out.
+
+| Limit | Default |
+| --- | --- |
+| New client connections per (home, client address) | 20 a minute, bursts of 10 |
+| New client connections per client address, all homes | 120 a minute |
+| `unrecognized_name` answers per client address | 30 a minute, then silence |
+| Open client streams per home | 256 |
+| Throughput per client stream | 8 MB/s each way |
+| A client stream with no bytes either way | closed after 15 minutes |
+| ClientHello | 5 s |
+| Link hello and welcome | 10 s |
+
+## 9. What the home does with a relayed connection
+
+The home runs relayed connections through the same TLS key and the same
+authentication as its own listener, but they are not the same door:
+
+- Only `POST /v1/connections/challenge` and the `GET /v1/api` WebSocket upgrade
+  are served. Pairing, the approval pages, `/v1/info` and everything else
+  answer `404`. Pairing happens on the home's own network, or later through a
+  confirmation on a device already trusted; the relay never introduces a
+  device.
+- `Host` must be the home's relay name.
+- Limits are keyed by `althar-client`.
+- The home tells its authenticated clients its relay names, in order, in
+  `ConnectionInfo` and in new pairing codes, so devices paired before the
+  relay was on learn them too.
+
+A connection costs a client two TLS connections through the relay (the
+challenge, then the WebSocket), each a TCP and TLS 1.3 handshake through it:
+about six round trips, each over phone → node → home.
+
+## 10. What the relay keeps
+
+Per connection it sees the home's name, the client's address, when it opened
+and closed, and how many bytes passed. Logs keep the home id and byte counts
+for 7 days and the client's address only while needed for abuse handling,
+then drop it. The relay can tell whether a home is linked: anyone who knows a
+home's id can learn whether its computer is online, at the rate the limits
+allow.
