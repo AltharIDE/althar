@@ -865,6 +865,58 @@ describe('the Settings tab', () => {
     expect(slider().getAttribute('aria-valuenow')).toBe('5')
   })
 
+  it('keep a worker’s reset to its default over a read of the change before it, until a read after the reset says it', async () => {
+    const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
+    const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
+    const worker: HomeWorker = {
+      workerId: `wrk_${'6'.repeat(32)}`,
+      connected: true,
+      busy: false,
+      tasks: [],
+      atOnce,
+      capacity,
+      providers: ['codex'],
+      projects: [],
+      task: null,
+    }
+    // What the home has kept, as each read finds it.
+    let kept: HomeWorker = worker
+    const answers: Array<(error?: Error) => void> = []
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, workers: [kept] })),
+      setWorkerAgentsAtOnce: vi.fn(
+        () => new Promise<void>((resolve, reject) => answers.push((error) => (error === undefined ? resolve() : reject(error)))),
+      ),
+    })
+    const services = servicesFor(client, fakeHost())
+    render(<ServicesProvider value={services}>{<Settings at="computers" />}</ServicesProvider>)
+    const page = screen.getByRole('main')
+    await userEvent.click(await within(page).findByRole('button', { name: /666666/ }))
+    const slider = () => within(page).getByRole('slider', { name: 'Agents at once' })
+    // Raised to four, then back to its default of three, both still on their way.
+    slider().focus()
+    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(slider().getAttribute('aria-valuenow')).toBe('3')
+    expect(client.setWorkerAgentsAtOnce).toHaveBeenLastCalledWith(worker.workerId, null)
+    // The home kept the four, and its read lands while the reset is on its way: the slider stays at the default.
+    kept = { ...worker, atOnce: { ...atOnce, own: 4, count: 4 } }
+    await act(async () => answers[0]?.())
+    await act(async () => {
+      await services.cache.refetchQueries({ queryKey: keys.workers })
+    })
+    expect(slider().getAttribute('aria-valuenow')).toBe('3')
+    // The reset is kept, and a read after it says so.
+    kept = worker
+    await act(async () => answers[1]?.())
+    await waitFor(() => expect(slider().getAttribute('aria-valuenow')).toBe('3'))
+    // Another read later still: nothing moves it.
+    await act(async () => {
+      await services.cache.refetchQueries({ queryKey: keys.workers })
+    })
+    expect(slider().getAttribute('aria-valuenow')).toBe('3')
+  })
+
   it('in a window on a Linux home over SSH, name that home, take workers out as its operator, and give its own commands', async () => {
     const studio = onLinuxHome('studio')
     const worker = {

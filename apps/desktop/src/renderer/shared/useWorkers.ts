@@ -259,8 +259,8 @@ const withAtOnce = (worker: HomeWorker, count: number | null): HomeWorker =>
     : { ...worker, atOnce: { ...worker.atOnce, own: count, count: count ?? worker.atOnce.machine.count } }
 
 /**
- * A worker's Agents at once, as Settings › Computers changes it: shown at once, over every read until one says the
- * runtime kept it, so an older read on its way meanwhile never moves it back. Each worker's apart: where its latest change
+ * A worker's Agents at once, as Settings › Computers changes it: shown at once, over every read until the runtime has
+ * kept it and a read made after that says so, so an older read, or one of an earlier change, never moves it back. Each worker's apart: where its latest change
  * can't be kept, it goes back to what the runtime has, read again, with a line for that worker; a change to another
  * worker meanwhile hides nothing.
  */
@@ -283,8 +283,20 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
         return next
       })
       client.setWorkerAgentsAtOnce(workerId, count).then(
-        // Kept: read again, and shown as chosen until a read says so.
-        () => void cache.refetchQueries({ queryKey: keys.workers }),
+        // Kept: read afresh, from after it was kept, and shown as chosen until that read says it, while it is still the
+        // worker's latest change; a read from before, or a change after it, confirms nothing.
+        () =>
+          void cache.refetchQueries({ queryKey: keys.workers }).then(() => {
+            if (latest.current.get(workerId) !== at) return
+            const read = cache.getQueryData<HomeWorkers>(keys.workers)?.workers.find((one) => one.workerId === workerId)
+            if (read !== undefined && read.atOnce !== undefined && read.atOnce.own !== count) return
+            setPending((was) => {
+              if (was.get(workerId)?.at !== at) return was
+              const next = new Map(was)
+              next.delete(workerId)
+              return next
+            })
+          }),
         (error: unknown) => {
           // Only this worker's latest change goes back.
           if (latest.current.get(workerId) !== at) return
@@ -303,20 +315,6 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
     },
     [cache, client],
   )
-  // A read that says what was chosen confirms it: from then on the reads say it themselves.
-  useEffect(() => {
-    if (workers === null || pending.size === 0) return
-    const confirmed = [...pending].filter(([workerId, { count }]) => {
-      const worker = workers.workers.find((one) => one.workerId === workerId)
-      return worker === undefined || worker.atOnce === undefined || worker.atOnce.own === count
-    })
-    if (confirmed.length === 0) return
-    setPending((was) => {
-      const next = new Map(was)
-      for (const [workerId, { at }] of confirmed) if (next.get(workerId)?.at === at) next.delete(workerId)
-      return next
-    })
-  }, [pending, workers])
   const shown = useMemo(
     () =>
       workers === null || pending.size === 0
