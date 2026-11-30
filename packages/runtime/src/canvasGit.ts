@@ -27,6 +27,7 @@ export const folderPath = (asked: string) => asked.replace(/\/$/, '')
 export const problemIn = (name: string, branch: string, step: string, failed: unknown) => {
   if (failed instanceof ToolRefused) return failed.message
   if (failed instanceof ConnectorFailed && failed.reason === 'unauthorized') return `Sign in to ${name}’s code host again, then try saving.`
+  const where = step === 'fetch' ? 'from' : step === 'push' || step === 'connect' ? 'to' : 'in'
   if (failed instanceof GitFailed) {
     if (
       step === 'push' &&
@@ -34,15 +35,47 @@ export const problemIn = (name: string, branch: string, step: string, failed: un
     )
       return `${name}’s ${branch} is protected. Save it in a pull request instead.`
     if (/authentication failed|access denied|could not read (?:username|password)|permission denied \(publickey\)/i.test(failed.stderr))
-      return `Couldn’t ${step} to ${name}. Check your git sign-in and try again.`
+      return `Couldn’t ${step} ${where} ${name}. Check your git sign-in and try again.`
     if (step === 'push' && /non-fast-forward|fetch first|stale info/i.test(failed.stderr))
       return `${name}’s ${branch} changed while Althar was saving. Try again.`
     if (step === 'push' && /remote rejected|pre-receive hook declined|not permitted|permission denied/i.test(failed.stderr))
       return `${name} refused the push to ${branch}. Check the branch’s rules and your write access, then try again.`
+    if (failed.timedOut === true) return `Couldn’t ${step} ${where} ${name}: git took too long. Check your connection, then try again.`
+    const said = gitSaid(failed.stderr) ?? gitSaid(failed.reason ?? '')
+    if (said !== null) return `Couldn’t ${step} ${where} ${name}. Git said: “${said}”.`
   }
-  const where = step === 'fetch' ? 'from' : step === 'push' || step === 'connect' ? 'to' : 'in'
   return `Couldn’t ${step} ${where} ${name}. Check that the repository is reachable and you can write to it, then try again.`
 }
+
+/**
+ * What git said, in a line: its first `fatal:` or `error:` line, else its last that isn't a hint, without its prefix and
+ * cut short where long. Null where it said nothing.
+ */
+export const gitSaid = (stderr: string) => {
+  const lines = stderr
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !/^hint:/i.test(line))
+  const line = lines.find((one) => /^(?:fatal|error):/i.test(one)) ?? lines.at(-1)
+  if (line === undefined) return null
+  const said = line.replace(/^(?:fatal|error|remote):\s*/i, '').replace(/[\s.]+$/, '')
+  if (said === '') return null
+  return said.length > 160 ? `${said.slice(0, 159).trimEnd()}…` : said
+}
+
+/** Why a save can't make a pull request in a repository with no commits yet, and what will work: saving its first version straight to the default branch. */
+export const emptyForPullRequest = (name: string) =>
+  `${name} has no commits yet, so there’s nothing for a pull request to go into. Choose “Straight to its default branch” in Settings to save this first version, then try again.`
+
+/**
+ * A commit with nothing in it and no parent, for a save into a repository with no commits yet to start from: its worktree
+ * starts there, and the save's own commit leaves it out (`commitCanvas`'s `root`), so it never reaches the repository.
+ */
+export const emptyStart = (checkout: string) =>
+  Effect.gen(function* () {
+    const tree = (yield* gitWithInput(checkout, '', 'hash-object', '-w', '-t', 'tree', '--stdin')).trim()
+    return yield* gitWith((yield* committerIdentity(checkout)).as, checkout, 'commit-tree', tree, '-m', 'Empty')
+  })
 
 const speaksFor = (step: string, name: string, branch: string) =>
   Effect.mapError((failed: GitFailed | ConnectorFailed) => refuse(problemIn(name, branch, step, failed)))
@@ -230,8 +263,11 @@ export const stageCanvas = (
     yield* gitWithInput(worktree, index, 'update-index', '-z', '--index-info')
   })
 
-export const commitCanvas = (worktree: string, message: string) =>
+/** Commits what is staged; as the repository's first commit, with no parent, where it starts from `emptyStart` (`root`). */
+export const commitCanvas = (worktree: string, message: string, root = false) =>
   Effect.gen(function* () {
-    yield* gitWith((yield* committerIdentity(worktree)).as, worktree, 'commit', '--allow-empty', '-q', '-m', message)
+    const { as } = yield* committerIdentity(worktree)
+    if (root) return yield* gitWith(as, worktree, 'commit-tree', yield* git(worktree, 'write-tree'), '-m', message)
+    yield* gitWith(as, worktree, 'commit', '--allow-empty', '-q', '-m', message)
     return yield* git(worktree, 'rev-parse', 'HEAD')
   })
