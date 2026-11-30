@@ -76,6 +76,9 @@ export const onlyKind = <T extends Shift>(shifts: readonly T[], kind: ShiftKind 
 /** 30 Sep */
 export const shortDate = (date: string) => `${Number(date.slice(8, 10))} ${SHORT_MONTHS[monthOf(date)]}`
 
+/** Sep 2026, for an announcement that named only its month. */
+export const monthYear = (date: string) => `${SHORT_MONTHS[monthOf(date)]} ${date.slice(0, 4)}`
+
 const today = (now: number) => new Date(now).toISOString().slice(0, 10)
 
 /** What has not happened yet: the shifts dated today or later. */

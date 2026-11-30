@@ -1,8 +1,9 @@
 /*
  * Shifts: what changed under developers who code with agents, dated and
- * sourced. New models, new limits, new owners, new terms. The page links the
- * reporting; it doesn't host it. Each entry says what happened in a line, and
- * the page makes the argument once, at the top, not in every entry.
+ * sourced. New models, new limits, new owners, new terms, new security
+ * incidents. The page links the reporting; it doesn't host it. Each entry
+ * says what happened in a line, and the page makes the argument once, at the
+ * top, not in every entry.
  *
  * Collected on 1 October 2026 from search results, covering 1 August to 30
  * September. Topped up on 8 October with 1 to 8 October, and one September
@@ -13,8 +14,9 @@
  * October, on 26 October with Anthropic's API dropping sampling parameters,
  * and on 30 November with 27 October to 30 November: the cancelled Pro cut,
  * Claude's Ultra plan and Fable 5.2, GPT-6.2, Gemini 4 Carbon, Hydrogen and
- * Neon, Qwen4-Max, Mistral's and Kimi's open weights, Cursor's extension and
- * rebrand, and November's deprecations, terms and outages. Pure feature
+ * Neon, Qwen4-Max, Mistral's and Kimi's open weights, Cursor's breach,
+ * extension and rebrand, Google's Jules turndown, and November's deprecations,
+ * terms and outages. Pure feature
  * launches were dropped, since a shift is a change that costs developers
  * something or moves the whole field. Before launch, open every source and
  * check the date and the line against it; replace secondary sources with the
@@ -29,6 +31,7 @@ export enum ShiftKind {
   Access = 'access',
   Tools = 'tools',
   Outage = 'outage',
+  Security = 'security',
 }
 
 export const KIND_WORD: Record<ShiftKind, string> = {
@@ -39,6 +42,7 @@ export const KIND_WORD: Record<ShiftKind, string> = {
   [ShiftKind.Access]: 'Access',
   [ShiftKind.Tools]: 'Tools',
   [ShiftKind.Outage]: 'Outage',
+  [ShiftKind.Security]: 'Security',
 }
 
 export interface Shift {
@@ -71,7 +75,7 @@ export const SHIFTS: readonly Shift[] = [
     who: 'Cursor',
     title: 'Cursor becomes Grok Build',
     what: 'SpaceXSI put Cursor and its own coding tools under the Grok brand. The IDE and third-party models stay; @Cursor becomes @Build on 7 December.',
-    source: { name: 'Grok', url: 'https://grok.com/news/cursor-is-now-grok-build' },
+    source: { name: 'Cursor Forum', url: 'https://forum.cursor.com/t/cursor-is-now-grok-build/179623' },
   },
   {
     id: 'sonnet-4-5-retires',
@@ -166,8 +170,11 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Access,
     who: 'OpenAI',
     title: 'OpenAI extends Cursor’s access past 12 November',
-    what: 'The proposed shutoff did not happen, and OpenAI gave no new date. Cursor later said access runs through 25 November.',
-    source: { name: 'OpenAI', url: 'https://openai.com/index/our-decision-on-cursor-following-its-acquisition-by-spacex/' },
+    what: 'OpenAI extended access past 12 November; Cursor’s forum later put the extension through 25 November. On 30 November, Cursor still listed GPT-5.6 models.',
+    source: {
+      name: 'Cursor Forum',
+      url: 'https://forum.cursor.com/t/i-heard-openai-is-about-to-cut-off-gpt-access-for-cursor-is-this-true/169876/58',
+    },
   },
   {
     id: 'usage-policy-takes-effect',
@@ -186,6 +193,15 @@ export const SHIFTS: readonly Shift[] = [
     title: 'Gemini 4 Hydrogen, free tier included',
     what: 'A 1M-token model for everyday coding at $1.50 in and $7.50 out per million, with an xhigh thinking level. It is now the default Antigravity model.',
     source: { name: 'Gemini API changelog', url: 'https://ai.google.dev/gemini-api/docs/changelog' },
+  },
+  {
+    id: 'google-jules-read-only',
+    date: '2026-11-12',
+    kind: ShiftKind.Access,
+    who: 'Google',
+    title: 'Google’s Jules turns read-only',
+    what: 'After 11 November, Jules stopped running new sessions; existing sessions, settings and history stay readable until it closes on 31 December. Google offers an export tool.',
+    source: { name: 'Jules changelog', url: 'https://jules.google/docs/changelog/2026-10-29' },
   },
   {
     id: 'gemini-4-carbon',
@@ -242,6 +258,15 @@ export const SHIFTS: readonly Shift[] = [
     source: { name: 'Mistral', url: 'https://mistral.ai/news/mistral-large-4-oss/' },
   },
   {
+    id: 'cursor-marketplace-breach',
+    date: '2026-10-29',
+    kind: ShiftKind.Security,
+    who: 'Cursor',
+    title: 'Cursor served a tampered Claude Code extension',
+    what: 'A stolen key put malicious 2.1.312 and 2.1.313 builds in Cursor’s marketplace for about 11 hours. Up to 5,000 users may have installed them; uninstalling alone may not be enough.',
+    source: { name: 'Cursor', url: 'https://cursor.com/blog/security-incident-update' },
+  },
+  {
     id: 'chatgpt-pro-allowance-ends',
     date: '2026-10-29',
     kind: ShiftKind.Limits,
@@ -256,7 +281,7 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Pricing,
     who: 'GitHub',
     title: 'GitHub Enterprise now includes Copilot',
-    what: 'Every licensed user gets Copilot, metered from the first request with no monthly credits. Others pay $10 a month for Copilot Standalone.',
+    what: 'Enterprises on the new model get Copilot for every licensed user, metered from the first request with no monthly credits. Others pay $10 a month for Copilot Standalone.',
     source: {
       name: 'GitHub Changelog',
       url: 'https://github.blog/changelog/2026-10-28-github-enterprise-now-includes-access-to-github-copilot',
@@ -442,7 +467,7 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Pricing,
     who: 'OpenAI',
     title: 'ChatGPT Pro reopens with less usage',
-    what: 'The $200 plan reopens beside a new $500 tier, with new subscribers due to get half the old allowance. OpenAI canceled that cut on 29 October, keeping 20x for Pro 200.',
+    what: 'The $200 plan reopens beside a new $500 tier. Later subscribers got half the old allowance; earlier ones kept 20x until 29 October, when OpenAI canceled the cut and doubled the lower allowance.',
     source: { name: 'ChatGPT release notes', url: 'https://help.openai.com/en/articles/6825453-chatgpt-release-notes' },
   },
   {
@@ -657,7 +682,7 @@ export const UPCOMING: readonly Upcoming[] = [
     kind: ShiftKind.Access,
     who: 'OpenAI',
     title: 'GPT-5 and o3 snapshots leave the API',
-    what: 'Covers gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, o3 and o3-pro. OpenAI’s replacements are GPT-5.6 models.',
+    what: 'Covers gpt-5, gpt-5-mini, gpt-5-nano, gpt-5-pro, o3 and o3-pro. OpenAI points to GPT-6.1 Sol, GPT-6.1 Terra or GPT-6 Luna by model; gpt-5-pro and o3-pro move to Sol’s pro reasoning mode.',
     source: { name: 'OpenAI API deprecations', url: 'https://developers.openai.com/api/docs/deprecations' },
   },
   {
@@ -667,7 +692,7 @@ export const UPCOMING: readonly Upcoming[] = [
     kind: ShiftKind.Access,
     who: 'GitHub',
     title: 'Six models leave Copilot, Fable 5 among them',
-    what: 'Also Haiku 4.5, Gemini 3.8 Flash, Gemini 4 Argon, Grok 4.6 and Kimi K3. Replacements are Fable 5.2, Haiku 5.5, Hydrogen, Carbon and Grok 4.7.',
+    what: 'Also Haiku 4.5, Gemini 3.8 Flash, Gemini 4 Argon, Grok 4.6 and Kimi K3; Haiku 4.5 stays on individual annual plans. Replacements: Fable 5.2, Haiku 5.5, Hydrogen, Carbon, Grok 4.7.',
     source: {
       name: 'GitHub Changelog',
       url: 'https://github.blog/changelog/2026-11-13-upcoming-deprecation-of-selected-github-copilot-models-in-december',
@@ -690,11 +715,21 @@ export const UPCOMING: readonly Upcoming[] = [
     kind: ShiftKind.Pricing,
     who: 'GitHub',
     title: 'Copilot code review bills the organisation by default',
-    what: 'From 30 December, reviews by licensed members charge the organisation that owns the repository unless it selects Member billing first. The setting can raise spending.',
+    what: 'From 30 December, an unset Copilot Business or Enterprise policy bills members’ reviews to the organisation when it has paid AI Credits. Billing locks or no billable customer keep member billing.',
     source: {
       name: 'GitHub Changelog',
       url: 'https://github.blog/changelog/2026-11-25-copilot-code-review-billing-will-default-to-the-organization',
     },
+  },
+  {
+    id: 'google-jules-shutdown',
+    date: '2026-12-31',
+    announced: '2026-10-29',
+    kind: ShiftKind.Access,
+    who: 'Google',
+    title: 'Google’s Jules shuts down',
+    what: 'The coding agent closes on 31 December. Export settings, environment variables, scheduled tasks, repositories, memories and every session first; code and pull requests stay on GitHub.',
+    source: { name: 'Jules changelog', url: 'https://jules.google/docs/changelog/2026-10-29' },
   },
   {
     id: 'openai-gpt-4o-retires',
