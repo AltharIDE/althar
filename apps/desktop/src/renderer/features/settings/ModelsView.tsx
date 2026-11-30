@@ -1,5 +1,5 @@
 import { type AgentStatus, isAgentDefault, knownModelName } from '@althar/contracts'
-import { ModelSwitches } from '@althar/ui'
+import { ModelSwitches } from '@althar/ui/setup'
 
 import { useModels, useSetModelBlocked } from '../../data/models'
 

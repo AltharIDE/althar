@@ -1,4 +1,4 @@
-import { BrandMark } from '@althar/ui'
+import { BrandMark } from '@althar/ui/foundations'
 import { useEffect, useRef, useState } from 'react'
 
 import { AGENTS } from '../content/facts'

@@ -1,17 +1,8 @@
 import { useEffect, useState } from 'react'
 
 import type { ComputerState } from '@althar/runtime/computerBridge'
-import {
-  chord,
-  type ComputerAnswer,
-  type ComputerAsk,
-  type ComputerLatest,
-  ComputerPhase,
-  ComputerUse as ComputerCard,
-  computerUseText,
-  keys,
-  unreachable,
-} from '@althar/ui'
+import { chord, ComputerPhase, keys, unreachable } from '@althar/ui/foundations'
+import { type ComputerAnswer, type ComputerAsk, type ComputerLatest, ComputerUse as ComputerCard, computerUseText } from '@althar/ui/thread'
 
 import { useServices, type Host } from '../../data/services'
 

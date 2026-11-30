@@ -4,7 +4,7 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { PairPhone } from '@althar/ui'
+import { PairPhone } from '@althar/ui/setup'
 
 import { PhonesDialog } from '../src/renderer/features/phones/PhonesDialog'
 import { fakeClient } from './fixtures'

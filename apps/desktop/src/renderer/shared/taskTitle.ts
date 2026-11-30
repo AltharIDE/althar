@@ -1,4 +1,4 @@
-import { useTypedTitle } from '@althar/ui'
+import { useTypedTitle } from '@althar/ui/lib'
 
 import { useAgentRename } from '../data/agentRenames'
 

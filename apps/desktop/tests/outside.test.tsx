@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type Product, type Service, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
-import { Brand, IssuePriority, IssueStatus } from '@althar/ui'
+import { Brand, IssuePriority, IssueStatus } from '@althar/ui/foundations'
 
 import { useConnections } from '../src/renderer/features/connections/useConnections'
 import { useBoard } from '../src/renderer/features/board/useBoard'

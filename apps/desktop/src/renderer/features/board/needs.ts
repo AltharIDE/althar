@@ -1,5 +1,5 @@
 import { issuesWordOf, readyWordOf } from '@althar/contracts'
-import type { WorkNeed } from '@althar/ui'
+import type { WorkNeed } from '@althar/ui/chrome'
 
 import { callKindOf, whereOf } from '../../shared/calls'
 import { callCardOf } from './BoardView'

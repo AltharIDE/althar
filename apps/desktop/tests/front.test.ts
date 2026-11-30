@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { BoardTask, ConnectionList, ProductOption, ProjectRepository } from '@althar/contracts'
-import { Brand } from '@althar/ui'
+import { Brand } from '@althar/ui/foundations'
 
 import {
   connectedAs,

@@ -1,4 +1,4 @@
-import { Problem } from '@althar/ui'
+import { Problem } from '@althar/ui/primitives'
 import { useEffect, useState } from 'react'
 
 import type { AgentStatus, AutomationDefinition, AutomationStep, AutomationSummary } from '@althar/contracts'

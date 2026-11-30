@@ -1,5 +1,7 @@
 import type { AgentStatus, HeldForConnection, HeldForExternal, Queued } from '@althar/contracts'
-import { Brand, freesUpWords, heldBackWords, type PinnedDownload } from '@althar/ui'
+import { freesUpWords, heldBackWords } from '@althar/ui/chrome'
+import { Brand } from '@althar/ui/foundations'
+import { type PinnedDownload } from '@althar/ui/setup'
 
 import { device } from './device'
 

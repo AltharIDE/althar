@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
 import type { AccessLine, AccessReason, ConnectionCheck, ConnectPlace, Product, Service } from '@althar/contracts'
+import { CanState } from '@althar/ui/foundations'
+import { Button, CopyButton, LinkButton, Skeleton } from '@althar/ui/primitives'
 import {
-  Button,
-  CanState,
   ConnectActions,
   type ConnectCan,
   ConnectCard,
@@ -19,10 +19,7 @@ import {
   ConnectWaiting,
   type ConnectWayOption,
   ConnectWays,
-  CopyButton,
-  LinkButton,
-  Skeleton,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
 import { device } from '../../shared/device'
 import s from './Connections.module.css'

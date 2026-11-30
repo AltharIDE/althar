@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
-import { ShipFar, ShipStop } from '@althar/ui'
+import { ShipFar, ShipStop } from '@althar/ui/foundations'
 
 import { kitRoute, routeOf, kitStop } from '../src/renderer/shared/shipRoute'
 import { useShipRoute } from '../src/renderer/features/settings/useShipRoute'

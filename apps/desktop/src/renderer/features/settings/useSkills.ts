@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { InstalledSkill, SkillList, SkillReviewCard, SkillsFound, SkillUpdate } from '@althar/contracts'
-import type { SkillReviewModel } from '@althar/ui'
+import type { SkillReviewModel } from '@althar/ui/setup'
 
 import { keys, reads } from '../../data/reads'
 import { messageOf } from '../../data/client'

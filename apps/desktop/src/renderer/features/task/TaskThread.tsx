@@ -1,9 +1,10 @@
 import { type ComponentProps, Fragment, memo, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from 'react'
 
+import { Verdict } from '@althar/ui/foundations'
+import { LinkButton, type ModelInfo } from '@althar/ui/primitives'
 import {
   AltharLine,
   Checked,
-  LinkButton,
   logLines,
   Gallery,
   type GalleryShot,
@@ -22,10 +23,8 @@ import {
   WorkNow,
   WorkSaid,
   WorkShots,
-  Verdict,
   VirtualBlocks,
-  type ModelInfo,
-} from '@althar/ui'
+} from '@althar/ui/thread'
 
 import { piecesOf, shotsOf } from '../../shared/evidence'
 import { handedBy } from '../../shared/handed'

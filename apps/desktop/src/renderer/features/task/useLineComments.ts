@@ -2,7 +2,7 @@ import { useQueries, type UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { ApiError, LINE_COMMENTS, type FileDiff, type LineComment, type LineCommentNow } from '@althar/contracts'
-import type { NewComment, ViewedComment } from '@althar/ui'
+import type { NewComment, ViewedComment } from '@althar/ui/outputs'
 
 import { useServices } from '../../data/services'
 import { drop, gather, type GatheredComment, isDiffDraft, markEarlier, rewrite } from '../../shared/comments'

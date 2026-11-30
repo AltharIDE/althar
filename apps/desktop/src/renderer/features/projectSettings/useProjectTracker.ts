@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useState } from 'react'
 
 import type { ConnectionList, ProjectTracker, TrackerContainer } from '@althar/contracts'
-import type { ContainerChoice, TrackerChoice } from '@althar/ui'
+import type { ContainerChoice, TrackerChoice } from '@althar/ui/setup'
 
 import { productBrand } from '../../shared/products'
 import { messageOf } from '../../data/client'

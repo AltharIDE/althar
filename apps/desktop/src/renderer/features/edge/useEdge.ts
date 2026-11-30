@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 
 import { type HomeCall, type HomeSnapshot, issuesWordOf, readyWordOf } from '@althar/contracts'
-import type { IslandSaying } from '@althar/ui'
+import type { IslandSaying } from '@althar/ui/home'
 
 import { type Client, messageOf } from '../../data/client'
 import { type Feed, HOME, HOME_SHOWN } from '../../data/feed'

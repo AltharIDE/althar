@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { Evidence, Picture, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 
-import { ToolKind, ToolState } from '@althar/ui'
+import { ToolKind, ToolState } from '@althar/ui/foundations'
 
 import { TaskView } from '../src/renderer/features/task/TaskView'
 import { useTask } from '../src/renderer/features/task/useTask'

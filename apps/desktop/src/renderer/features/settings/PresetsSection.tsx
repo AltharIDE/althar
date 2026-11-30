@@ -2,7 +2,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useState } from 'react'
 
 import type { AgentStatus, Preset } from '@althar/contracts'
-import { Button, Field, FieldArea, FormRow, Icon, Segmented, SettingList, SettingRow, Switch, Problem } from '@althar/ui'
+import { Icon } from '@althar/ui/foundations'
+import { Button, Field, FieldArea, FormRow, Segmented, Switch, Problem } from '@althar/ui/primitives'
+import { SettingList, SettingRow } from '@althar/ui/setup'
 
 import { useGoneAtOnce } from '../../data/goneAtOnce'
 import { canCall } from '../../data/client'

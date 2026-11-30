@@ -1,5 +1,7 @@
 import type { AccountUsage, ModelRoom as Room, PlanUsage, UsageWindow } from '@althar/contracts'
-import type { ModelInfo, ModelRoom, PlanAccount, PlanAgent, PlanWindow } from '@althar/ui'
+import type { PlanAccount, PlanAgent, PlanWindow } from '@althar/ui/chrome'
+import type { ModelRoom } from '@althar/ui/composer'
+import type { ModelInfo } from '@althar/ui/primitives'
 
 import { brandOf } from '../../shared/agents'
 import { choiceOf } from '../../shared/models'

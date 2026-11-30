@@ -1,5 +1,6 @@
 import { type BoardTask, type HomeSnapshot, type HomeTask, type ProjectSummary, standingCalls } from '@althar/contracts'
-import type { ProjectInk, ProjectRef } from '@althar/ui'
+import type { ProjectInk } from '@althar/ui/foundations'
+import type { ProjectRef } from '@althar/ui/home'
 
 import { asMerging } from '../../data/merges'
 import { lanesOf, yoursOf } from '../board/lanes'

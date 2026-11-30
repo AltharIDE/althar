@@ -9,18 +9,9 @@ import {
   type ThreadSnapshot,
   workerNameOf,
 } from '@althar/contracts'
-import {
-  Button,
-  device,
-  Field,
-  mergeButtonText,
-  type PartKind,
-  PartLines,
-  PartShots,
-  Segmented,
-  type TaskPartModel,
-  WorktreeBody,
-} from '@althar/ui'
+import { type PartKind, PartLines, PartShots, type TaskPartModel, WorktreeBody } from '@althar/ui/chrome'
+import { device } from '@althar/ui/device'
+import { Button, Field, mergeButtonText, Segmented } from '@althar/ui/primitives'
 
 import type { MergeStanding } from '../../data/merges'
 import { outcomeOf } from '../../shared/outcome'

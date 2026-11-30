@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { isHome, shownOf, toggled } from '../src/renderer/features/project/rooms'
 

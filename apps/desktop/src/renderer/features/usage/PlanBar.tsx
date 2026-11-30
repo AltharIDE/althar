@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 
-import { PlanGauge } from '@althar/ui'
+import { PlanGauge } from '@althar/ui/chrome'
 
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/services'

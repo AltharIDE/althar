@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Client } from '../src/renderer/data/client'
 import type { ModelRoom, PlanUsage, Status } from '@althar/contracts'
 
-import { PlanGauge } from '@althar/ui'
+import { PlanGauge } from '@althar/ui/chrome'
 
 import type { Host } from '../src/renderer/data/services'
 import { SettingsPage } from '../src/renderer/features/settings/SettingsPage'

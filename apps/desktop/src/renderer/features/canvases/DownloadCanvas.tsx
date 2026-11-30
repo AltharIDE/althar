@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { CANVAS_DOWNLOADS, type CanvasDownloadFormat, type CanvasKind } from '@althar/contracts'
-import { Button, IconButton, Menu, MenuItem, Popover } from '@althar/ui'
+import { Button, IconButton, Menu, MenuItem, Popover } from '@althar/ui/primitives'
 
 import { useServices } from '../../data/services'
 import s from './DownloadCanvas.module.css'

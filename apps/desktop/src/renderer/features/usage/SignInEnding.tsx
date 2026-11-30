@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import type { PlanUsage, SignInEnding as Ending } from '@althar/contracts'
-import { SignInEnds } from '@althar/ui'
+import { SignInEnds } from '@althar/ui/chrome'
 
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/services'

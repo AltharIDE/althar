@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import type { DictationHost, DictationState } from '../src/renderer/data/services'
 import { useBoard } from '../src/renderer/features/board/useBoard'

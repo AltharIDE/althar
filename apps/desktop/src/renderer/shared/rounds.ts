@@ -1,5 +1,5 @@
 import type { CheckLogShown, ThreadItem, TurnTime } from '@althar/contracts'
-import { ToolKind, ToolState } from '@althar/ui'
+import { ToolKind, ToolState } from '@althar/ui/foundations'
 
 import { type Handed, handedBy, type OutputSoFar } from './handed'
 import {

@@ -2,7 +2,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import type { ConnectionList, ProjectRepository, RepositoryHost, Service } from '@althar/contracts'
-import { type HostedRepository, RepositoryClone } from '@althar/ui'
+import { type HostedRepository, RepositoryClone } from '@althar/ui/setup'
 
 import { useServices } from '../../data/services'
 import { type CloneChoice, checkoutOf, HOST_SERVICES, sameRepository, useHostRepositories } from '../../shared/hostRepositories'

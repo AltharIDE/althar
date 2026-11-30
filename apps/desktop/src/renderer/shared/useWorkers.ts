@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
-import type { BoardRunsOn, ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
+import type { BoardRunsOn } from '@althar/ui/board'
+import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
+import type { ComputerWorker, WorkerSignInView } from '@althar/ui/setup'
 
 import type { WorkerReachFound, WorkerSignInEvent } from '../../workers'
 

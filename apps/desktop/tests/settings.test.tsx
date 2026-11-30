@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { type AgentStatus, ApiError, type HomeWorker } from '@althar/contracts'
-import { EdgeSpot } from '@althar/ui'
+import { EdgeSpot } from '@althar/ui/foundations'
 
 import { DEFAULT_PREFERENCES } from '../src/main/appPreferences'
 import { CODE_GRACE, CONNECT_DEADLINE, CONNECT_GRACE } from '../src/renderer/features/settings/useAddWorker'

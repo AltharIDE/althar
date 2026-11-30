@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import type { SettingChanged } from '@althar/contracts'
-import { LinkButton } from '@althar/ui'
+import { LinkButton } from '@althar/ui/primitives'
 
 import { canCall } from '../../data/client'
 import { reads } from '../../data/reads'

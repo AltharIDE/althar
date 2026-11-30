@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type CoordinatorSnapshot, type ProjectWorker, type ThreadItem } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { ProjectView } from '../src/renderer/features/project/ProjectView'
 import type { SettingsWays } from '../src/renderer/features/settings/open'

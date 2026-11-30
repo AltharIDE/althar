@@ -1,5 +1,7 @@
 import type { ConnectionList } from '@althar/contracts'
-import { BrandMark, Button, ControlLine, EmptyState, LinkButton, SettingGroup, SettingList, SettingRow, TrackerBinding } from '@althar/ui'
+import { BrandMark } from '@althar/ui/foundations'
+import { Button, LinkButton } from '@althar/ui/primitives'
+import { ControlLine, EmptyState, SettingGroup, SettingList, SettingRow, TrackerBinding } from '@althar/ui/setup'
 
 import { productBrand, productName } from '../../shared/products'
 import { type Opening, openingFor } from '../connections/ConnectDialog'

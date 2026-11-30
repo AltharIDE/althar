@@ -8,7 +8,7 @@ import {
   scheduleWords,
   type Weekday,
 } from '@althar/contracts'
-import { AutomationRunState } from '@althar/ui'
+import { AutomationRunState } from '@althar/ui/foundations'
 import type { AutomationTone } from '@althar/ui/screens'
 
 import { device } from '../../shared/device'

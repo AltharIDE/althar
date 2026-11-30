@@ -1,7 +1,8 @@
 import { ruleKindWords, toolPhrase } from '@althar/contracts'
 import type { AllowedBy, AlwaysScope, AttentionRequest, RuleKind } from '@althar/contracts'
 import { titleOf } from './callCommand'
-import { Decision, type PermissionAnswer, type PermissionRequest, PermissionScope } from '@althar/ui'
+import { Decision, PermissionScope } from '@althar/ui/foundations'
+import { type PermissionAnswer, type PermissionRequest } from '@althar/ui/thread'
 
 import { serverBrand } from './mcpServers'
 

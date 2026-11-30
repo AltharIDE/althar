@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import type { DiffLine as ApiDiffLine, TaskFinding } from '@althar/contracts'
-import { type DiffLine, DiffLineKind, type FileView, type ViewedFinding, worstFirst } from '@althar/ui'
+import { DiffLineKind } from '@althar/ui/foundations'
+import { type FileView, type ViewedFinding, worstFirst } from '@althar/ui/outputs'
+import { type DiffLine } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'

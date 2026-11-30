@@ -1,17 +1,8 @@
 import { type Launch, workerNameOf } from '@althar/contracts'
-import {
-  Button,
-  Icon,
-  IconButton,
-  Path,
-  RunConsole,
-  RunMark,
-  type RunPhase,
-  RunWords,
-  StatusDrawer,
-  type StatusItem,
-  StatusLine,
-} from '@althar/ui'
+import { RunMark, type RunPhase, RunWords, StatusDrawer, type StatusItem, StatusLine } from '@althar/ui/chrome'
+import { Icon } from '@althar/ui/foundations'
+import { Button, IconButton, Path } from '@althar/ui/primitives'
+import { RunConsole } from '@althar/ui/thread'
 import { TerminalView } from '@althar/ui/terminal'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 

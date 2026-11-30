@@ -1,5 +1,5 @@
 import type { AttentionRequest, FieldAnswer, QuestionField } from '@althar/contracts'
-import type { QuestionAnswer, QuestionPart } from '@althar/ui'
+import type { QuestionAnswer, QuestionPart } from '@althar/ui/thread'
 
 /*
  * An agent's question (DEV-13) between the runtime's terms and the kit's: its

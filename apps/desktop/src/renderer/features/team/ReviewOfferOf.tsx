@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { ReviewOffer } from '@althar/ui'
+import { ReviewOffer } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { reads } from '../../data/reads'

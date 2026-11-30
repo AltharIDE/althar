@@ -2,7 +2,7 @@ import { type QueryClient, useQuery } from '@tanstack/react-query'
 import { useCallback, useSyncExternalStore } from 'react'
 
 import { type HomeWorker, type HomeWorkers, workerName } from '@althar/contracts'
-import type { UpdatingWorker, WorkerUpdateView } from '@althar/ui'
+import type { UpdatingWorker, WorkerUpdateView } from '@althar/ui/setup'
 
 import { newer } from '../../homes'
 import type { Client } from '../data/client'

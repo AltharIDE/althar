@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep } from '@althar/contracts'
-import { Model, SmallChange, type SmallChangeChecks, type SmallChangeReview, type SmallChangeReviewWhen, Problem } from '@althar/ui'
+import { Model, Problem } from '@althar/ui/primitives'
+import { SmallChange, type SmallChangeChecks, type SmallChangeReview, type SmallChangeReviewWhen } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { type MergeStanding, mergeStandingOf } from '../../data/merges'
