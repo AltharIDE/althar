@@ -204,11 +204,15 @@ The target is WCAG 2.2 AA, per the root document. In a component that means:
 
 ## Public API
 
-- `@althar/ui` exports components, their prop and `text` types, their default `text`, and the enums, all from `src/index.ts`.
-- `@althar/ui/screens` exports the whole screens, from `src/screens/index.ts`. They are one product's compositions, kept off the main entry so the parts' surface stays general.
+- Each area under **Layers** is an entry of its own, from its folder's `index.ts`: `@althar/ui/foundations`, `@althar/ui/primitives`, `@althar/ui/thread`, `@althar/ui/composer`, `@althar/ui/coordinator`, `@althar/ui/board`, `@althar/ui/dock`, `@althar/ui/home`, `@althar/ui/outputs`, `@althar/ui/browser`, `@althar/ui/chrome` and `@althar/ui/setup`. Each exports its components, their prop and `text` types, their default `text`, and its enums. A consumer imports a name from the entry of the area that makes it.
+- A new part is exported from its area's `index.ts`, never from a file that gathers areas: there is no entry for the whole kit. One barrel every new part edited was where two parts in flight met.
+- `@althar/ui/screens` exports the whole screens, from `src/screens/index.ts`. They are one product's compositions, kept apart from the parts so the parts' surface stays general.
+- `@althar/ui/lib` exports the helpers a consumer uses too, from `src/lib/index.ts`: a thread that follows its end and its virtual list, text paced as it streams, a command at a glance, list motion, the kit's timings and a title as it is typed.
+- `@althar/ui/device` (what the system is called, `foundations/device.ts`) and `@althar/ui/seal` (the review seal, `seal/seal.ts`) load no styles, so code that runs without a page can import them: an end-to-end spec, the site's worker.
+- `@althar/ui/terminal` exports a terminal as the window draws it, from `chrome/TerminalView/index.ts`, apart from the chrome's entry: it needs a page to load in.
 - `@althar/ui/opening` exports the opening's drawing parts, from `src/opening.ts`: the light's columns, the mark's halftone and the launch's timeline. It serves a page that opens the way the window does, such as the site's first screen, and draws them itself.
 - `@althar/ui/styles.css` provides the tokens, light and dark, and the base. The consumer imports it once and wraps its UI in `.ch-root`. It is light until the consumer sets `data-theme="dark"` on the root element.
-- Anything not exported from `src/index.ts` is internal. Until there is a second consumer, the API may change without a deprecation period; after that, breaking changes need an ADR.
+- Anything not exported from an entry is internal. Until there is a second consumer, the API may change without a deprecation period; after that, breaking changes need an ADR.
 
 ## Checks
 

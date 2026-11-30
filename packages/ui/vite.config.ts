@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => ({
       // Stories and the workbench are examples, exercised by rendering every story; the components carry the gate. An
       // area's index.ts only passes its parts on.
       include: ['src/**/*.{ts,tsx}'],
-      exclude: ['src/**/*.stories.tsx', 'src/fixtures/**', 'src/storybook/**', 'src/index.ts', 'src/*/index.ts'],
+      exclude: ['src/**/*.stories.tsx', 'src/fixtures/**', 'src/storybook/**', 'src/*/index.ts'],
       reporter: ['text', 'html'],
       // Checked when a test fails too, so a run that only quarantined tests fail still gates on it (@althar/testing).
       reportOnFailure: true,
