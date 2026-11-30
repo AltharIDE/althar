@@ -9,9 +9,13 @@
 pub mod canonical;
 pub mod client_hello;
 pub mod frames;
+pub mod h2io;
 pub mod keys;
+pub mod limits;
+pub mod metrics;
 pub mod names;
 pub mod pass;
 pub mod proxy;
+pub mod splice;
 pub mod time;
 pub mod trust;

@@ -30,3 +30,4 @@ webpki-roots = "=1.0.12"
 [dev-dependencies]
 rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 tempfile = "=3.27.0"
+tokio = { version = "=1.54.1", features = ["test-util"] }
