@@ -613,16 +613,6 @@ export enum RuntimeState {
   Unchecked = 'unchecked',
 }
 
-/** How this device gets at a project's source. */
-export enum SourceOrigin {
-  /** A folder already on this device, used as it is. */
-  Existing = 'existing',
-  /** Cloned into Althar's own folder on this device. */
-  Clone = 'clone',
-  /** Part of the project, not yet on this device. */
-  Later = 'later',
-}
-
 /** What a repository is to its project. Tasks and the coordinator are told it. */
 export enum RepositoryRole {
   Service = 'service',
