@@ -11590,6 +11590,9 @@
         "anyProject": {
           "type": "boolean"
         },
+        "atOnce": {
+          "$ref": "#/$defs/AgentsAtOnce"
+        },
         "busy": {
           "type": "boolean"
         },
@@ -11597,6 +11600,10 @@
           "$ref": "#/$defs/WorkerCapacity"
         },
         "connected": {
+          "type": "boolean"
+        },
+        "inUse": {
+          "enum": [true],
           "type": "boolean"
         },
         "joinedWith": {
@@ -11690,6 +11697,28 @@
               "type": "null"
             }
           ]
+        },
+        "tasks": {
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "project": {
+                "type": "string"
+              },
+              "taskId": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": ["taskId", "threadId", "title", "project"],
+            "type": "object"
+          },
+          "type": "array"
         },
         "update": {
           "$ref": "#/$defs/WorkerUpdate"
@@ -16141,6 +16170,23 @@
         },
         "capacity": {
           "$ref": "#/$defs/WorkerCapacity"
+        },
+        "load": {
+          "additionalProperties": true,
+          "properties": {
+            "atOnce": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            "running": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": ["running", "atOnce"],
+          "type": "object"
         },
         "multiRepoProviders": {
           "anyOf": [
@@ -24867,6 +24913,11 @@
         "platform": {
           "enum": ["linux", "macos", "windows"],
           "type": "string"
+        },
+        "totalMemoryMib": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "type": "integer"
         }
       },
       "required": ["platform", "architecture", "cpuCores", "freeMemoryMib", "freeDiskMib"],
@@ -34327,6 +34378,41 @@
         "type": "object"
       },
       "socket": false,
+      "success": {
+        "type": "null"
+      }
+    },
+    "SetWorkerAgentsAtOnce": {
+      "error": {
+        "$ref": "#/$defs/ApiErrorEncoded"
+      },
+      "kind": "command",
+      "lane": "immediate",
+      "payload": {
+        "additionalProperties": true,
+        "properties": {
+          "commandId": {
+            "$ref": "#/$defs/CommandId"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AtOnceCount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "workerId": {
+            "pattern": "^wrk_[a-f0-9]{32}$",
+            "type": "string"
+          }
+        },
+        "required": ["commandId", "workerId", "count"],
+        "type": "object"
+      },
+      "socket": true,
       "success": {
         "type": "null"
       }
