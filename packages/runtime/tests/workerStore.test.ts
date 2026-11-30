@@ -104,7 +104,11 @@ describe('the private worker ledger', () => {
     }
     const reopened = await openWorkerStore(profile, homeId)
     try {
-      expect(reopened.agents.outstanding(worker)).toEqual(run)
+      expect(reopened.agents.outstanding(worker)).toEqual([run])
+      // What the home keeps of the run's folder, to take it up after a restart: kept while it is outstanding.
+      expect(reopened.folders.keep(run.runId, '{"entries":[]}')).toBe(true)
+      expect(reopened.folders.of(worker, run.runId)).toBe('{"entries":[]}')
+      expect(reopened.folders.of(other, run.runId)).toBeUndefined()
       expect(reopened.agents.permits(worker, run.projectId)).toBe(true)
       expect(reopened.agents.permitsRun(worker, run.runId)).toBe(false)
       expect(reopened.agents.bind(worker, `wjn_${'8'.repeat(32)}`)).toBe(false)
@@ -120,8 +124,13 @@ describe('the private worker ledger', () => {
       }
       expect(reopened.agents.finish(other, stopped)).toBe(false)
       expect(reopened.agents.finish(worker, { ...stopped, outcome: AgentRunOutcome.UNCONFIRMED })).toBe(false)
+      // One its worker stopped keeping is said so past its end, until its task opens again.
+      reopened.folders.lose(run.runId)
       expect(reopened.agents.finish(worker, stopped)).toBe(true)
-      expect(reopened.agents.outstanding(worker)).toBeUndefined()
+      expect(reopened.agents.outstanding(worker)).toEqual([])
+      expect(reopened.folders.lost().map(({ runId, workerId }) => ({ runId, workerId }))).toEqual([{ runId: run.runId, workerId: worker }])
+      reopened.folders.forget(run.runId)
+      expect(reopened.folders.lost()).toEqual([])
       expect(reopened.agents.begin(other, replaced)).toBe(true)
       expect(reopened.agents.permitsRun(other, replaced.runId)).toBe(true)
     } finally {
@@ -359,5 +368,60 @@ describe('the private worker ledger', () => {
     await mkdir(join(other, 'workers'), { mode: 0o700 })
     await link(ledger, join(other, 'workers', 'ledger.sqlite'))
     await expect(openWorkerStore(other, homeId)).rejects.toThrow('private file')
+  })
+})
+
+describe('when the ledger last saw each worker', () => {
+  it('tells one that has never connected from one that left, and since when', async () => {
+    let clock = 20_000
+    const store = await openWorkerStore(temporary(), homeId, () => clock)
+    try {
+      const added = store.enrollNamed(fingerprint, 'hermes-box', 'hermes-box')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toBeNull()
+      clock = 21_000
+      store.seen(added, 'connected')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toEqual({ connectedAt: 21_000 })
+      clock = 25_000
+      store.seen(added, 'disconnected')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toEqual({ connectedAt: 21_000, leftAt: 25_000 })
+      // Leaving again keeps when it first left; connecting again starts over.
+      clock = 26_000
+      store.seen(added, 'disconnected')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toEqual({ connectedAt: 21_000, leftAt: 25_000 })
+      clock = 30_000
+      store.seen(added, 'connected')
+      expect(store.workers().find((one) => one.workerId === added)?.seen).toEqual({ connectedAt: 30_000 })
+    } finally {
+      store.close()
+    }
+  })
+
+  it('says nothing of a worker enrolled before it kept this, or by command, until it connects', async () => {
+    const profile = temporary()
+    const before = await openWorkerStore(profile, homeId, () => 20_000)
+    const byCommand = before.enroll(fingerprint)
+    before.close()
+    // The ledger kept these from the first open on; a worker enrolled by command has no profile to date it by.
+    const store = await openWorkerStore(profile, homeId, () => 40_000)
+    try {
+      expect(store.workers().find((one) => one.workerId === byCommand)).not.toHaveProperty('seen')
+      store.seen(byCommand, 'connected')
+      expect(store.workers().find((one) => one.workerId === byCommand)?.seen).toEqual({ connectedAt: 40_000 })
+    } finally {
+      store.close()
+    }
+  })
+
+  it('keeps nothing for a worker it doesn’t know or removed', async () => {
+    const store = await openWorkerStore(temporary(), homeId)
+    try {
+      const added = store.enrollNamed(fingerprint, 'hermes-box', null)
+      store.revoke(added)
+      store.seen(added, 'connected')
+      store.seen(`wrk_${'f'.repeat(32)}`, 'connected')
+      expect(store.workers()).toEqual([])
+    } finally {
+      store.close()
+    }
   })
 })

@@ -55,6 +55,11 @@ export interface EnrolledWorker {
   readonly name?: string
   /** The SSH address it was set up at, where it was: a window signs its agents in there. */
   readonly ssh?: string
+  /**
+   * When it was last connected, as the home's clock had it: since `connectedAt`, and until `leftAt` where it has left
+   * since. Null for one that has never connected; none where the home can't say, as for one enrolled before it kept this.
+   */
+  readonly seen?: { readonly connectedAt: number; readonly leftAt?: number } | null
 }
 type Project = { projectId: string; commandName: string }
 const projectAttempt = (attemptId: string) => validWorkerProtocolId(attemptId, 'wpr_')
@@ -142,10 +147,15 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
         state TEXT NOT NULL CHECK(state IN ('active', 'exited', 'stopped', 'start_failed')),
         exit_code INTEGER CHECK(exit_code IS NULL OR exit_code BETWEEN 0 AND 255)
       ) STRICT;
-      CREATE UNIQUE INDEX IF NOT EXISTS agent_worker_active ON agent_worker_run(worker_id) WHERE state = 'active';
       CREATE UNIQUE INDEX IF NOT EXISTS agent_workspace_active ON agent_worker_run(workspace_id) WHERE state = 'active';
+      CREATE INDEX IF NOT EXISTS agent_worker_running ON agent_worker_run(worker_id) WHERE state = 'active';
       CREATE TABLE IF NOT EXISTS agent_worker_withdrawn (
         run_id TEXT PRIMARY KEY REFERENCES agent_worker_run(id)
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS agent_worker_folder (
+        run_id TEXT PRIMARY KEY REFERENCES agent_worker_run(id),
+        record TEXT NOT NULL CHECK(length(record) <= 65536),
+        lost INTEGER NOT NULL DEFAULT 0 CHECK(lost IN (0, 1))
       ) STRICT;
       CREATE TABLE IF NOT EXISTS worker_profile (
         worker_id TEXT PRIMARY KEY REFERENCES worker_enrollment(id),
@@ -153,7 +163,15 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
         ssh TEXT CHECK(ssh IS NULL OR length(ssh) BETWEEN 1 AND 255),
         enrolled_at INTEGER NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS worker_seen (
+        worker_id TEXT PRIMARY KEY REFERENCES worker_enrollment(id),
+        connected_at INTEGER NOT NULL,
+        left_at INTEGER
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS worker_seen_since (key INTEGER PRIMARY KEY CHECK(key = 1), at INTEGER NOT NULL) STRICT;
     `)
+    // Since when it keeps them: a worker enrolled before then and not seen since may have connected all the same.
+    db.prepare('INSERT OR IGNORE INTO worker_seen_since VALUES (1, ?)').run(now())
     const attempts = (table: 'diagnostic' | 'project_attempt', logs: 'diagnostic_log' | 'project_log') => {
       const appendLog = db.prepare(`
         INSERT INTO ${logs} (attempt_id, output)
@@ -189,11 +207,21 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
     const enrolled = db.prepare('SELECT id FROM worker_enrollment WHERE fingerprint = ? AND revoked = 0')
     const removed = db.prepare('SELECT 1 FROM worker_enrollment WHERE fingerprint = ? AND revoked = 1')
     const enrolledById = db.prepare('SELECT id FROM worker_enrollment WHERE id = ? AND revoked = 0')
-    const listed = db.prepare(`SELECT w.id AS workerId, p.project_id AS projectId, f.name AS name, f.ssh AS ssh FROM worker_enrollment w
+    const listed = db.prepare(`SELECT w.id AS workerId, p.project_id AS projectId, f.name AS name, f.ssh AS ssh,
+        s.connected_at AS connectedAt, s.left_at AS leftAt,
+        (s.worker_id IS NULL AND f.enrolled_at >= (SELECT at FROM worker_seen_since WHERE key = 1)) AS never
+      FROM worker_enrollment w
       LEFT JOIN agent_worker_project p ON p.worker_id = w.id LEFT JOIN worker_profile f ON f.worker_id = w.id
+      LEFT JOIN worker_seen s ON s.worker_id = w.id
       WHERE w.revoked = 0 ORDER BY w.rowid, p.project_id`)
+    const connectedNow = db.prepare(`INSERT INTO worker_seen (worker_id, connected_at, left_at)
+      SELECT id, ?, NULL FROM worker_enrollment WHERE id = ? AND revoked = 0
+      ON CONFLICT(worker_id) DO UPDATE SET connected_at = excluded.connected_at, left_at = NULL`)
+    const leftNow = db.prepare('UPDATE worker_seen SET left_at = ? WHERE worker_id = ? AND left_at IS NULL')
     const withdraw = db.prepare(`INSERT OR IGNORE INTO agent_worker_withdrawn SELECT id FROM agent_worker_run
       WHERE worker_id = ? AND project_id = ? AND state = 'active'`)
+    // A worker runs tasks side by side: many runs at once, one in each workspace. An older ledger held one at a time.
+    db.exec('DROP INDEX IF EXISTS agent_worker_active')
     const projectDetails = db.prepare('SELECT project_id AS projectId, command_name AS commandName FROM project_attempt WHERE id = ?')
     const cancellable = db.prepare(
       "SELECT 1 FROM project_attempt WHERE worker_id = ? AND id = ? AND fence = ? AND state = 'claimed' AND cancel_requested = 1",
@@ -220,11 +248,17 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
     `)
     const runningAgent = db.prepare(`
       SELECT id AS runId, project_id AS projectId, provider_id AS providerId, workspace_id AS workspaceId
-      FROM agent_worker_run WHERE worker_id = ? AND state = 'active'
+      FROM agent_worker_run WHERE worker_id = ? AND state = 'active' ORDER BY rowid
     `)
+    // A run beside the worker's others: only a diagnostic or project command holds a worker to itself.
+    const agentWorker = `
+      SELECT id FROM worker_enrollment WHERE id = ? AND revoked = 0
+        AND NOT EXISTS (SELECT 1 FROM diagnostic WHERE worker_id = worker_enrollment.id AND state IN ('queued', 'offered', 'claimed'))
+        AND NOT EXISTS (SELECT 1 FROM project_attempt WHERE worker_id = worker_enrollment.id AND state IN ('queued', 'offered', 'claimed'))
+    `
     const beginAgent = db.prepare(`
       INSERT INTO agent_worker_run (id, worker_id, project_id, provider_id, workspace_id, state)
-      SELECT ?, candidate.id, ?, ?, ?, 'active' FROM (${availableWorker}) candidate
+      SELECT ?, candidate.id, ?, ?, ?, 'active' FROM (${agentWorker}) candidate
       WHERE EXISTS (SELECT 1 FROM agent_worker_journal WHERE worker_id = candidate.id)
         AND EXISTS (SELECT 1 FROM agent_worker_project WHERE worker_id = candidate.id AND project_id = ?)
         AND NOT EXISTS (SELECT 1 FROM agent_worker_run WHERE workspace_id = ? AND state = 'active')
@@ -234,6 +268,20 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       UPDATE agent_worker_run SET state = ?, exit_code = ?
       WHERE id = ? AND worker_id = ? AND state = 'active'
     `)
+    const keepFolder = db.prepare(`
+      INSERT INTO agent_worker_folder (run_id, record) SELECT id, ? FROM agent_worker_run WHERE id = ? AND state = 'active'
+      ON CONFLICT(run_id) DO UPDATE SET record = excluded.record
+    `)
+    // A ledger an earlier build of this release made has no `lost` yet.
+    if (!(db.prepare('PRAGMA table_info(agent_worker_folder)').all() as Array<{ name: string }>).some(({ name }) => name === 'lost'))
+      db.exec('ALTER TABLE agent_worker_folder ADD COLUMN lost INTEGER NOT NULL DEFAULT 0 CHECK(lost IN (0, 1))')
+    const dropFolder = db.prepare('DELETE FROM agent_worker_folder WHERE run_id = ?')
+    const endFolder = db.prepare('DELETE FROM agent_worker_folder WHERE run_id = ? AND lost = 0')
+    const loseFolder = db.prepare('UPDATE agent_worker_folder SET lost = 1 WHERE run_id = ?')
+    const lostFolders = db.prepare(`SELECT f.run_id AS runId, r.worker_id AS workerId, f.record FROM agent_worker_folder f
+      JOIN agent_worker_run r ON r.id = f.run_id WHERE f.lost = 1`)
+    const folderOf = db.prepare(`SELECT f.record FROM agent_worker_folder f JOIN agent_worker_run r ON r.id = f.run_id
+      WHERE f.run_id = ? AND r.worker_id = ? AND r.state = 'active'`)
     const permits = db.prepare(`SELECT 1 FROM agent_worker_project p JOIN worker_enrollment w ON p.worker_id = w.id
       WHERE p.worker_id = ? AND p.project_id = ? AND w.revoked = 0`)
     const permitsRun = db.prepare(`SELECT 1 FROM agent_worker_run r
@@ -245,7 +293,7 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       bind: (workerId, journalId) => journal.get(journalId, workerId) !== undefined,
       permits: (workerId, projectId) => permits.get(workerId, projectId) !== undefined,
       permitsRun: (workerId, runId) => permitsRun.get(workerId, runId) !== undefined,
-      outstanding: (workerId) => runningAgent.get(workerId) as ReturnType<AgentRunLedger['outstanding']>,
+      outstanding: (workerId) => runningAgent.all(workerId) as unknown as ReturnType<AgentRunLedger['outstanding']>,
       begin: (workerId, run) =>
         beginAgent.get(run.runId, run.projectId, run.providerId, run.workspaceId, workerId, run.projectId, run.workspaceId) !== undefined,
       finish: (workerId, result) => {
@@ -257,29 +305,69 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
               : result.outcome === AgentRunOutcome.START_FAILED
                 ? 'start_failed'
                 : undefined
-        return state !== undefined && finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes === 1
+        if (state === undefined || finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes !== 1) return false
+        // One its worker stopped keeping is kept, to say the home's copy is behind until its task opens there again.
+        endFolder.run(result.runId)
+        return true
       },
+    }
+    /**
+     * What the home keeps of a task's folder open on a worker, by the run that holds it there: what it needs to take the
+     * folder up again after a restart, as the worker kept it (`AgentKeptRuns`). Kept while the run is outstanding.
+     */
+    const folders = {
+      keep: (runId: string, record: string) => keepFolder.run(record, runId).changes === 1,
+      drop: (runId: string) => void dropFolder.run(runId),
+      of: (workerId: string, runId: string) => folderOf.get(runId, workerId)?.record as string | undefined,
+      lose: (runId: string) => void loseFolder.run(runId),
+      lost: () => lostFolders.all() as unknown as ReadonlyArray<{ runId: string; workerId: string; record: string }>,
+      forget: (runId: string) => void dropFolder.run(runId),
     }
     return {
       agents,
+      folders,
       close: () => db.close(),
       workerForCertificate: (fingerprint: string) => enrolled.get(fingerprint)?.id as string | undefined,
       /** The person removed the worker of this fingerprint, and hasn't added it again: it is told so when it connects. */
       workerRemoved: (fingerprint: string) => removed.get(fingerprint) !== undefined,
       /** Every worker enrolled and not revoked, in the order it was enrolled, with the projects it may work on. */
       workers(): ReadonlyArray<EnrolledWorker> {
-        const byId = new Map<string, { projectIds: string[]; name: string | null; ssh: string | null }>()
-        for (const row of listed.all() as Array<{ workerId: string; projectId: string | null; name: string | null; ssh: string | null }>) {
-          const worker = byId.get(row.workerId) ?? { projectIds: [], name: row.name, ssh: row.ssh }
+        type Row = {
+          workerId: string
+          projectId: string | null
+          name: string | null
+          ssh: string | null
+          connectedAt: number | null
+          leftAt: number | null
+          never: number | null
+        }
+        const byId = new Map<string, { projectIds: string[]; name: string | null; ssh: string | null; seen: EnrolledWorker['seen'] }>()
+        for (const row of listed.all() as Row[]) {
+          const seen =
+            row.connectedAt !== null
+              ? { connectedAt: row.connectedAt, ...(row.leftAt === null ? {} : { leftAt: row.leftAt }) }
+              : row.never === 1
+                ? null
+                : undefined
+          const worker = byId.get(row.workerId) ?? { projectIds: [], name: row.name, ssh: row.ssh, seen }
           if (row.projectId !== null) worker.projectIds.push(row.projectId)
           byId.set(row.workerId, worker)
         }
-        return [...byId].map(([workerId, { projectIds, name, ssh }]) => ({
+        return [...byId].map(([workerId, { projectIds, name, ssh, seen }]) => ({
           workerId,
           projectIds,
           ...(name === null ? {} : { name }),
           ...(ssh === null ? {} : { ssh }),
+          ...(seen === undefined ? {} : { seen }),
         }))
+      },
+      /**
+       * A worker's stream opened or closed: when it was last connected, kept so the window can tell one that never
+       * reached this home from one that went offline, and since when.
+       */
+      seen(workerId: string, outcome: 'connected' | 'disconnected') {
+        if (outcome === 'connected') connectedNow.run(now(), workerId)
+        else leftNow.run(now(), workerId)
       },
       /**
        * Enrolls a worker by its certificate, as the home signed it for the person adding it: named as they know it, with the

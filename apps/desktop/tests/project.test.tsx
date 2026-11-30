@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError, type CoordinatorSnapshot, type ThreadItem } from '@althar/contracts'
+import { ApiError, type CoordinatorSnapshot, type ProjectWorker, type ThreadItem } from '@althar/contracts'
 import { Room } from '@althar/ui'
 
 import { ProjectView } from '../src/renderer/features/project/ProjectView'
@@ -126,6 +126,32 @@ const layout = async () => {
 }
 
 describe('running the project, with no agent', () => {
+  it('offers a task’s worktree to run in, never an artifact chat’s', async () => {
+    const { client } = fakeClient({
+      listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
+      getCoordinator: vi.fn(async () =>
+        coordinatorSnapshot({
+          runnables: [{ id: 'rnbl_dev', name: null, command: 'npm run dev', repository: 'meridian', own: true, from: 'repository' }],
+        }),
+      ),
+      getBoard: vi.fn(async () => ({
+        cursor: 1,
+        // A board's tasks, neither settled.
+        tasks: [
+          { ...card({ taskId: 't1', title: 'Fix the login timeout', branch: 'althar/login' }), settledAt: null },
+          { ...card({ taskId: 't2', title: 'Store screenshots', branch: 'althar/store', artifact: { canvasId: null } }), settledAt: null },
+        ] as never,
+        calls: [],
+        settledTotal: 0,
+      })),
+    })
+    withServices(<WithSettings />, client)
+    await userEvent.click(await screen.findByRole('button', { name: 'main' }))
+    const places = within(await screen.findByRole('dialog', { name: 'Where Run runs' }))
+    expect(await places.findByRole('option', { name: /^Fix the login timeout/ })).toBeTruthy()
+    expect(places.queryByRole('option', { name: /^Store screenshots/ })).toBeNull()
+  })
+
   it('runs on its default branch from the project’s front, picks a task’s worktree beside Run, and stops and clears each there', async () => {
     const { client, emit } = fakeClient({
       listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })),
@@ -322,7 +348,7 @@ describe('the project’s bar', () => {
     await userEvent.keyboard('c')
     expect(await layout()).toEqual(['off', 'on, fixed', 'off, fixed'])
     // Home stays on whichever panes show.
-    expect(screen.getByRole('radio', { name: 'Home' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Tasks' }).getAttribute('aria-checked')).toBe('true')
     // Hidden, the conversation leaves its composer under the board, where a c is only a letter.
     await userEvent.type(screen.getByRole('textbox', { name: /Tell the coordinator/ }), 'c')
     expect(await layout()).toEqual(['off', 'on, fixed', 'off, fixed'])
@@ -415,18 +441,81 @@ describe('the project’s bar', () => {
     const views = await screen.findByRole('radiogroup', { name: 'View' })
     await userEvent.click(within(views).getByRole('radio', { name: 'Settings' }))
     expect(await layout()).toEqual(['off', 'off', 'off, fixed'])
-    await userEvent.click(within(views).getByRole('radio', { name: 'Home' }))
+    await userEvent.click(within(views).getByRole('radio', { name: 'Tasks' }))
     expect(await layout()).toEqual(['off', 'on, fixed', 'off, fixed'])
     await userEvent.click(within(views).getByRole('radio', { name: 'Settings' }))
     await pickLayout('Conversation')
     expect(await layout()).toEqual(['on', 'on', 'off'])
   })
 
-  it('opens on Home where no view was named or kept', async () => {
+  it('opens on Tasks where no view was named or kept', async () => {
     const { client } = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()) })
     withServices(<Project />, client)
     const views = await screen.findByRole('radiogroup', { name: 'View' })
-    expect(within(views).getByRole('radio', { checked: true }).textContent).toMatch(/^Home/)
+    expect(within(views).getByRole('radio', { checked: true }).textContent).toMatch(/^Tasks/)
+  })
+
+  it('dots Artifacts violet where one is new to you and cobalt while one is drawn, gone on Artifacts itself, the bar kept', async () => {
+    const canvas = {
+      id: 'cnv1',
+      projectId: 'p1',
+      name: 'flow',
+      group: null,
+      latest: {
+        number: 2,
+        base: 1,
+        title: 'Flow',
+        kind: 'mermaid' as const,
+        entry: 'flow.mmd',
+        manifest: 'm',
+        entrySha256: 'e',
+        note: null,
+        files: 1,
+        bytes: 9,
+        by: { role: 'coordinator' as const, taskId: null, taskTitle: null },
+        at: '2026-10-05T09:00:00.000Z',
+      },
+      versions: 2,
+      openComments: 0,
+      archived: false,
+    }
+    let seen = 1
+    let drawing = false
+    let working = true
+    const { client } = fakeClient({
+      getCoordinator: vi.fn(async () => coordinatorSnapshot()),
+      listCanvases: vi.fn(async () => [{ ...canvas, seen }]),
+      listArtifactsDrawing: vi.fn(async () =>
+        drawing
+          ? [{ taskId: 't9', threadId: 'th9', projectId: 'p1', title: 'Widgets', startedAt: '2026-10-05T09:00:00.000Z', working }]
+          : [],
+      ),
+    })
+    const first = withServices(<Project room={Room.Both} />, client)
+    const views = await screen.findByRole('radiogroup', { name: 'View' })
+    expect(await within(views).findByRole('radio', { name: 'Artifacts, new to you' })).toBeTruthy()
+    const bar = views.closest('header') ?? views
+
+    // On Artifacts, its cards say it; the bar is the same one, not drawn again.
+    await userEvent.click(within(views).getByRole('radio', { name: /^Artifacts/ }))
+    await waitFor(() => expect(within(views).getByRole('radio', { name: 'Artifacts' }).getAttribute('aria-checked')).toBe('true'))
+    expect(bar.isConnected).toBe(true)
+
+    // Seen, with another being drawn: cobalt.
+    first.unmount()
+    seen = 2
+    drawing = true
+    withServices(<Project room={Room.Both} />, client)
+    expect(await screen.findByRole('radio', { name: 'Artifacts, being drawn' })).toBeTruthy()
+
+    // Its chat stopped before publishing: still among the artifacts, and no dot for it.
+    document.body.replaceChildren()
+    working = false
+    const reads = vi.mocked(client.listArtifactsDrawing).mock.calls.length
+    withServices(<Project room={Room.Both} />, client)
+    expect(await screen.findByRole('radio', { name: 'Artifacts' })).toBeTruthy()
+    await waitFor(() => expect(vi.mocked(client.listArtifactsDrawing).mock.calls.length).toBeGreaterThan(reads))
+    expect(screen.queryByRole('radio', { name: /being drawn/ })).toBeNull()
   })
 
   it('says which view it is on, to open on it again, and has only its views, its automations, its artifacts and its settings to choose from', async () => {
@@ -439,7 +528,7 @@ describe('the project’s bar', () => {
       within(views)
         .getAllByRole('radio')
         .map((radio) => radio.textContent),
-    ).toEqual(['Home', 'Automations', 'Artifacts', 'Settings'])
+    ).toEqual(['Tasks', 'Artifacts', 'Automations', 'Settings'])
     // The conversation hidden, the board alone is the home's layout, kept too.
     await pickLayout('Conversation')
     expect(onRoomChange).toHaveBeenLastCalledWith(Room.Board)
@@ -643,6 +732,114 @@ describe('the Talk room', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(false))
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
     expect(client.startPlan).toHaveBeenCalledTimes(2)
+  })
+
+  /** The held plan the person asked about: Opus 5.5 leads in a worktree, GPT-6.2 Sol reviews, one repository. */
+  const heldOnOpus = () => {
+    const plan = card().plan
+    if (plan == null) throw new Error('The task card fixture needs a plan.')
+    return card({
+      phase: 'held',
+      plan: {
+        ...plan,
+        startsAt: null,
+        workerRequirements: { repositoryCount: 1, homeOnly: false, readOnly: false },
+        steps: [
+          { key: 'implement', agentId: 'claude-code', model: 'opus', effort: 'medium', skipped: false },
+          { key: 'review', agentId: 'codex', model: 'gpt-6.2-sol', skipped: false },
+        ],
+      },
+    })
+  }
+  /** hermes-box as its own check found it: Claude Code signed in and starting, offering Opus 5.5, 6 GB free. */
+  const hermes = {
+    workerId: 'wrk_67912f4efb3c4687837ecf2c384476f5',
+    name: 'hermes-box',
+    providers: ['claude-code', 'codex'],
+    signedIn: ['claude-code', 'codex'],
+    busy: false,
+    capacity: { platform: 'linux', architecture: 'x64', cpuCores: 4, freeMemoryMib: 6_036, freeDiskMib: 65_366 },
+    readiness: { ...CHECKED, models: [{ providerId: 'claude-code', models: [{ id: 'opus', name: 'Opus 5.5' }] }] },
+  } as const
+  const pending = () => {
+    let answer: (workers: ReadonlyArray<ProjectWorker>) => void = () => undefined
+    let refuse: (error: Error) => void = () => undefined
+    const listProjectWorkers = vi.fn(
+      () =>
+        new Promise<ReadonlyArray<ProjectWorker>>((resolve, reject) => {
+          answer = resolve
+          refuse = reject
+        }),
+    )
+    return {
+      listProjectWorkers,
+      answer: (workers: ReadonlyArray<ProjectWorker>) => answer(workers),
+      refuse: (error: Error) => refuse(error),
+    }
+  }
+  const hermesRow = () => screen.getByRole('menuitemradio', { name: /hermes-box/ })
+
+  it('shows a held plan’s Runs on with the card on a first read, before the home has said which workers it has', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    const read = pending()
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: read.listProjectWorkers }).client)
+    // Nothing kept from before: the picker is there all the same, saying it reads them.
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    expect(screen.getByText('Reading this home’s workers…')).toBeTruthy()
+    // The home answers: hermes-box is offered, to pick.
+    await act(async () => read.answer([hermes]))
+    await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
+    expect(hermesRow().textContent).toContain('6 GB free')
+    expect(screen.getByText('The setup and lead run on the worker, the review on This Mac.')).toBeTruthy()
+  })
+
+  it('says a first read of the workers failed, and keeps the picker', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    const read = pending()
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: read.listProjectWorkers }).client)
+    await act(async () => read.refuse(new Error('The runtime did not answer.')))
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    expect(await screen.findByText('Couldn’t read this home’s workers. Trying again.')).toBeTruthy()
+  })
+
+  it('lists the workers last read at once, none to pick until the home confirms them, and none where its read fails', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    // Read once, as an earlier launch did.
+    const first = withServices(
+      <Project room={Room.Talk} />,
+      fakeClient({ getCoordinator, listProjectWorkers: vi.fn(async () => [hermes]) }).client,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
+    first.unmount()
+    // Launched again, the home slow to answer: hermes-box is listed with the card, checking.
+    const slow = pending()
+    const again = withServices(
+      <Project room={Room.Talk} />,
+      fakeClient({ getCoordinator, listProjectWorkers: slow.listProjectWorkers }).client,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    expect(hermesRow().getAttribute('aria-disabled')).toBe('true')
+    expect(hermesRow().textContent).toContain('Checking…')
+    await act(async () => slow.answer([hermes]))
+    await waitFor(() => expect(hermesRow().getAttribute('aria-disabled')).not.toBe('true'))
+    again.unmount()
+    // And where the home can't be read, it stays listed and can't be picked, saying so.
+    const failing = pending()
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: failing.listProjectWorkers }).client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await act(async () => failing.refuse(new Error('The runtime did not answer.')))
+    await waitFor(() => expect(hermesRow().textContent).toContain('Can’t check it now'))
+    expect(hermesRow().getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('lists a worker allowed on the project that isn’t connected, greyed, as Not connected', async () => {
+    const getCoordinator = vi.fn(async () => coordinatorSnapshot({ items: [items.card(heldOnOpus())] }))
+    const away = { workerId: hermes.workerId, name: 'hermes-box', providers: [], busy: false, offline: true as const }
+    withServices(<Project room={Room.Talk} />, fakeClient({ getCoordinator, listProjectWorkers: vi.fn(async () => [away]) }).client)
+    await userEvent.click(await screen.findByRole('button', { name: 'Runs on: This Mac' }))
+    await waitFor(() => expect(hermesRow().textContent).toContain('Not connected'))
+    expect(hermesRow().getAttribute('aria-disabled')).toBe('true')
   })
 
   it('names no default effort for a lead on a worker, which says its models and never their efforts', async () => {

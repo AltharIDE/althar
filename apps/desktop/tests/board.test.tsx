@@ -6,7 +6,7 @@ import { Activity, useState } from 'react'
 import { ApiError, type BoardCall, type BoardSnapshot, type BoardTask } from '@althar/contracts'
 import { TrackStep, trackOf as trackItems } from '@althar/ui'
 
-import { BoardView, trackOf } from '../src/renderer/features/board/BoardView'
+import { BoardView, trackOf, permissionCardOf } from '../src/renderer/features/board/BoardView'
 import { DockView } from '../src/renderer/features/board/DockView'
 import { MERGE_QUEUE_STEP, MERGING_STEP } from '../src/renderer/data/merges'
 import { pictureUrl } from '../src/main/pictureAddress'
@@ -647,6 +647,53 @@ describe('the board’s lanes', () => {
     expect(yoursOf(lanes)).toBe(2)
   })
 
+  it('shows a permission no waiting task holds as its task’s card, saying what it asks, with nothing to press on it', async () => {
+    const onOpen = vi.fn()
+    const asks: BoardCall = {
+      ...permission,
+      id: 'a9',
+      taskId: 'art',
+      threadId: 'thart',
+      taskTitle: 'Sketch the pricing page',
+      title: 'pkill -f vite',
+      command: 'pkill -f vite',
+    }
+    // An artifact's chat isn't among the board's tasks; its calls are.
+    const lanes = lanesOf(board({ tasks: [], calls: [asks] }))
+    withServices(<BoardView lanes={lanes} agents={[]} now="2026-10-01T10:00:00.000Z" onOpen={onOpen} />, fakeClient().client)
+    const card = within(screen.getByRole('button', { name: 'Sketch the pricing page' }).closest('article') as HTMLElement)
+    expect(card.getByText('Permission')).toBeTruthy()
+    expect(card.getByText('pkill -f vite').closest('p')?.textContent).toBe('Wants to run pkill -f vite')
+    expect(card.queryByText('Allow')).toBeNull()
+    expect(card.queryByText('Don’t allow')).toBeNull()
+    await userEvent.click(card.getByRole('button', { name: 'Sketch the pricing page' }))
+    expect(onOpen).toHaveBeenCalledWith('thart')
+  })
+
+  it('says what a permission asks in a line: what can’t be undone by name, no command in the agent’s words', () => {
+    expect(permissionCardOf({ ...permission, command: null, title: 'Edit the deploy workflow' })).toMatchObject({
+      title: 'Ship it',
+      why: 'Edit the deploy workflow',
+    })
+    expect(
+      permissionCardOf({
+        ...permission,
+        irreversible: {
+          kind: 'history',
+          verb: 'Merge #635',
+          done: 'Merged #635',
+          stays: 'It stays on main.',
+          through: { command: 'gh pr merge 635' },
+        },
+      }),
+    ).toMatchObject({ why: 'Merge #635' })
+    expect(permissionCardOf({ ...permission, label: 'make deploy', command: 'cd infra && make deploy' })).toMatchObject({
+      why: 'Wants to run',
+      command: 'make deploy',
+      commandWhole: 'cd infra && make deploy',
+    })
+  })
+
   it('keeps a plain task that finished in Needs you, counted, until the person keeps it for later, the latest kept first', () => {
     const finished = task({ taskId: 'p1', threadId: 'thp1', title: 'Which partners call v1?', phase: 'ready', kind: 'plain', branch: null })
     const ready = task({ taskId: 't4', threadId: 'th4', title: 'Rate-limit refunds', phase: 'ready', change: change() })
@@ -916,11 +963,10 @@ describe('the board', () => {
     const work = await screen.findByRole('region', { name: 'The project’s work' })
     expect(within(work).getByText('Add a retry')).toBeTruthy()
     expect(within(work).getByText('Fix the limit')).toBeTruthy()
-    // The task waiting on a call is one card, saying the call and why, with the command it asks to run.
+    // The task waiting on a call is one card, saying the call and the command it asks to run.
     const asking = within(work).getByRole('button', { name: 'Ship it' }).closest('article') as HTMLElement
     expect(within(asking).getByText('Permission')).toBeTruthy()
-    expect(within(asking).getByText('Run make deploy')).toBeTruthy()
-    expect(within(asking).getByText('make deploy')).toBeTruthy()
+    expect(within(asking).getByText('make deploy').closest('p')?.textContent).toBe('Wants to run make deploy')
     expect(within(work).getByText('Rate-limit refunds')).toBeTruthy()
     // Ready on its branch, with no pull request: the branch, and how big its change is.
     expect(within(work).getByText('althar/tidy-the-docs')).toBeTruthy()
@@ -1086,7 +1132,7 @@ describe('the board', () => {
     // From Home, where a project opens, the count opens the call's task: no view changes, and nothing opens beside the board.
     await userEvent.click(await screen.findByRole('button', { name: '3 need you' }))
     expect(onTask).toHaveBeenCalledWith('th3')
-    expect(screen.getByRole('radio', { name: 'Home', checked: true })).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Tasks', checked: true })).toBeTruthy()
     expect(screen.queryByRole('complementary', { name: 'Beside the board' })).toBeNull()
     // Pointed at, it says what each is, and each opens its own task.
     await userEvent.hover(screen.getByRole('button', { name: '3 need you' }))

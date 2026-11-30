@@ -28,6 +28,9 @@ const journalId = `wjn_${'3'.repeat(32)}`
 
 const hello = (workerId: string): AgentWorkerHello => ({
   $typeName: 'althar.worker.v1.AgentWorkerHello',
+  sideBySide: false,
+  detachedRuns: [],
+  moreDetached: false,
   anyProject: false,
   reportsSignIn: false,
   signedIn: [],
@@ -54,6 +57,11 @@ const hello = (workerId: string): AgentWorkerHello => ({
       helperCheckouts: false,
       fileReads: false,
       workspaceIndex: false,
+      fileWrites: false,
+      manyCommands: false,
+      terminals: false,
+      folderFiles: false,
+      folderRuns: false,
     },
   ],
 })
@@ -87,6 +95,8 @@ it.live('keeps a worker that dropped mid-run until it says that run stopped, the
         () => listener.agentWorkers,
         () => listener,
       )
+      // As the home gives it, once its listener is its own: what takes up runs its workers kept.
+      listener.agentWorkers.keepRuns(home.kept!)
       const connect = () =>
         Effect.acquireRelease(
           Effect.sync(() => testAgentWorker(listener.port, certificate)),
@@ -109,7 +119,10 @@ it.live('keeps a worker that dropped mid-run until it says that run stopped, the
       yield* Effect.promise(() => pending.then(() => undefined).catch(() => undefined))
       const dropped = yield* until(Effect.sync(standing), (worker) => worker?.connected === false)
       // Offline, it still holds the workspace, and the task with it: taking it out now would leave it held for good.
-      assert.deepStrictEqual(dropped, { workerId, connected: false, busy: true, providers: [], projectIds: [projectId], workspaceId })
+      // And since when, as it connected, then dropped.
+      const { seen, ...away } = dropped ?? { seen: undefined }
+      assert.deepStrictEqual(away, { workerId, connected: false, busy: true, providers: [], projectIds: [projectId], workspaceId })
+      assert.isNumber(seen?.leftAt)
       assert.strictEqual(
         yield* Effect.flip(home.revoke!(workerId)),
         'It went offline during a task. Start it again so it can stop that work, then remove it.',
@@ -129,7 +142,8 @@ it.live('keeps a worker that dropped mid-run until it says that run stopped, the
       // The home ends that stream once the run is settled: the workspace is free, and so is the worker.
       assert.isUndefined(yield* Effect.promise(() => back.read()))
       const settled = yield* until(Effect.sync(standing), (worker) => worker?.connected === false)
-      assert.deepStrictEqual(settled, { workerId, connected: false, busy: false, providers: [], projectIds: [projectId] })
+      const { seen: _seen, ...gone } = settled ?? { seen: undefined }
+      assert.deepStrictEqual(gone, { workerId, connected: false, busy: false, providers: [], projectIds: [projectId] })
 
       // Now it can be taken out, and it stays out: off the list, a fresh read of the ledger included, and told it was
       // removed when it comes back, so it takes itself off its computer.
@@ -186,6 +200,8 @@ it.live('tells a worker connected at Remove that it was removed, and one at work
         () => listener.agentWorkers,
         () => listener,
       )
+      // As the home gives it, once its listener is its own: what takes up runs its workers kept.
+      listener.agentWorkers.keepRuns(home.kept!)
       const worker = yield* Effect.acquireRelease(
         Effect.sync(() => testAgentWorker(listener.port, certificate)),
         (connected) => Effect.sync(() => connected.close()),

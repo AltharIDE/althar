@@ -168,7 +168,8 @@ export class Elsewhere extends Context.Service<
           return path
         }
       }
-      const worktreeRoot = real(config.worktreeRoot)
+      // Read as it is asked: the person may choose another place for task folders while Althar runs.
+      const worktreeRoot = () => real(config.worktreeRoot)
       /** A folder as the person knows the place: under their home, from ~. */
       const home = real(places.home)
       const homeless = (path: string) => (within(path, home) ? `~${path.slice(home.length)}` : path)
@@ -207,7 +208,8 @@ export class Elsewhere extends Context.Service<
             id: string
           }>`SELECT DISTINCT external_session_id AS id FROM provider_sessions WHERE external_session_id IS NOT NULL`).map((row) => row.id),
         )
-        return { ours: (path: string) => within(path, worktreeRoot) || ours.has(path), sessions }
+        const root = worktreeRoot()
+        return { ours: (path: string) => within(path, root) || ours.has(path), sessions }
       })
 
       /** What was found, as the window reads it: each thing with what it became where it was brought in already. */

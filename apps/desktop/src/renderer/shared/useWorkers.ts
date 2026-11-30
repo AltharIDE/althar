@@ -2,9 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
-import type { ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
+import type { BoardRunsOn, ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
 
-import type { WorkerSignInEvent } from '../../workers'
+import type { WorkerReachFound, WorkerSignInEvent } from '../../workers'
 
 import { keys } from '../data/reads'
 import { useServices } from '../data/services'
@@ -82,6 +82,19 @@ export const useRemoveWorker = (): RemoveWorkerModel => {
     [cache, client],
   )
   return { remove, failed }
+}
+
+/**
+ * The worker a task runs on, as its board card's tag names it (ADR-103), and whether it is offline: the one its plan
+ * places it on (its card's `workerId`), named and judged from the home's workers. None on the home, before the first
+ * reading, or from an older home that doesn't say where a task runs. Not from which worker holds it: one gone offline
+ * holds a task until it says it stopped, long after the task has moved home.
+ */
+export const runsOnOf = (workers: HomeWorkers | null, workerId: string | undefined): BoardRunsOn | null => {
+  if (workerId === undefined) return null
+  const worker = workers?.workers.find((one) => one.workerId === workerId)
+  if (worker === undefined) return null
+  return worker.connected ? { name: workerName(worker) } : { name: workerName(worker), offline: true }
 }
 
 /** Where a worker stands: offline; at work on a task; out of memory or disk; or free. */
@@ -306,6 +319,66 @@ export const checkedUnready = (
           ...unready,
           note: view.kind === 'failed' ? checkText.failed(name) : view.kind === 'unsaid' ? checkText.unsaid(name) : checkText.stillFails,
         }
+
+/** A worker asked over SSH whether it reaches its home: what it found, when, and whether it is being asked now. */
+export interface WorkerReachAsked {
+  readonly found?: WorkerReachFound | undefined
+  /** When it last answered, ISO 8601. */
+  readonly at?: string | undefined
+  readonly checking: boolean
+}
+
+export interface WorkerReachModel {
+  /** Each worker asked from here, by its id, while it isn't connected. */
+  readonly asked: ReadonlyMap<string, WorkerReachAsked>
+  /**
+   * Asks it now, over the SSH address it was set up at, giving it `addresses`, where its home asks workers to reach it
+   * now; what it found before stays shown meanwhile.
+   */
+  readonly ask: (worker: HomeWorker, addresses?: ReadonlyArray<string>) => void
+  /** Lets go of each that has connected since: what it found is of no use then. */
+  readonly confirmed: (workers: ReadonlyArray<HomeWorker>) => void
+}
+
+/**
+ * Whether a worker that isn't connected reaches its home, by its own `reach` over SSH (main's `workerSetups`): a worker
+ * calls its home, never the other way round, so only it can say which of the home's addresses it reaches. Shown at once
+ * as being asked, with what it found before, and what it finds as it says.
+ */
+export const useWorkerReach = (): WorkerReachModel => {
+  const { host } = useServices()
+  const bridge = host.workers
+  const [asked, setAsked] = useState<ReadonlyMap<string, WorkerReachAsked>>(new Map())
+  const ask = useCallback(
+    (worker: HomeWorker, addresses?: ReadonlyArray<string>) => {
+      const ssh = worker.ssh
+      if (bridge === undefined || ssh === undefined) return
+      const id = worker.workerId
+      setAsked((before) => new Map(before).set(id, { ...before.get(id), checking: true }))
+      const settle = (found: WorkerReachFound | undefined) =>
+        setAsked((before) =>
+          before.has(id)
+            ? new Map(before).set(id, {
+                ...(found === undefined ? { found: before.get(id)?.found } : { found }),
+                at: new Date().toISOString(),
+                checking: false,
+              })
+            : before,
+        )
+      bridge.reach(ssh, worker.workerId, addresses).then(settle, () => settle({ kind: 'off' }))
+    },
+    [bridge],
+  )
+  const confirmed = useCallback(
+    (workers: ReadonlyArray<HomeWorker>) =>
+      setAsked((before) => {
+        const still = [...before].filter(([id]) => !workers.some((one) => one.workerId === id && one.connected))
+        return still.length === before.size ? before : new Map(still)
+      }),
+    [],
+  )
+  return { asked, ask, confirmed }
+}
 
 export interface WorkerSignInModel {
   readonly signingIn: WorkerSignInView | null

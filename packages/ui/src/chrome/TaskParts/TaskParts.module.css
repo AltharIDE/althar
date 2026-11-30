@@ -512,6 +512,12 @@
   cursor: pointer;
 }
 
+/* Its name, short (#635), stays whole beside a long act (Merge when checks pass); where it stands gives way first. */
+.waitOpen .itemName {
+  flex-shrink: 0;
+  max-width: 60%;
+}
+
 /* Screenshots, as thumbnails in their part. */
 .shots {
   display: grid;

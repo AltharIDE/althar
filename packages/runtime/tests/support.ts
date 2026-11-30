@@ -424,6 +424,8 @@ export const runtime = (
     readonly zone?: RuntimeOptions['zone']
     /** The disk finished tasks' folders are on; a roomy one unless a test says, so no test removes them for the Mac it runs on being full. */
     readonly disk?: RuntimeOptions['disk']
+    /** Which device a path is on; the system's own unless a test says. */
+    readonly device?: RuntimeOptions['device']
     /** Whether agents' services answer, and how long a step waits to try one again; no service answers any test unless it says. */
     readonly connectivity?: RuntimeOptions['connectivity']
     /** When what settled tasks left running is first looked for, and how often after; not within a test unless it says. */
@@ -433,6 +435,8 @@ export const runtime = (
     readonly localEvery?: Duration.Duration
     /** Told each look for where something an agent left running answers from its port, to say what a test saw. */
     readonly serving?: RuntimeOptions['serving']
+    /** The home's workers, where a test places work on one; none unless it says. */
+    readonly workers?: RuntimeOptions['workers']
   } = {},
 ) =>
   Runtime.layer({
@@ -484,10 +488,12 @@ export const runtime = (
     ...(more.computer === undefined ? {} : { computer: more.computer }),
     ...(more.computerEnded === undefined ? {} : { computerEnded: more.computerEnded }),
     ...(more.skills === undefined ? {} : { skills: more.skills }),
+    ...(more.workers === undefined ? {} : { workers: more.workers }),
     busy: { machine: ROOMY, pressure: false, ...more.busy },
     ...(more.automations === undefined ? {} : { automations: more.automations }),
     ...(more.zone === undefined ? {} : { zone: more.zone }),
     disk: more.disk ?? (() => Effect.succeed(ROOMY_DISK)),
+    ...(more.device === undefined ? {} : { device: more.device }),
     // No test reaches a real service: one asked about answers, as it would online, unless the test says.
     connectivity: { answers: () => Effect.succeed(true), ...more.connectivity },
     leftFirst: more.leftFirst ?? Duration.hours(1),

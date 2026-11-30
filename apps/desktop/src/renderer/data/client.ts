@@ -309,6 +309,9 @@ export interface Client {
   }) => Promise<void>
   /** Stops saving a canvas to its repository; what was committed stays there. */
   readonly stopSavingCanvas: (canvasId: string) => Promise<void>
+  /** The person opened a canvas at a version: no longer new to them, up to it. */
+  readonly seeCanvas: (canvasId: string, version: number) => Promise<void>
+  readonly deleteCanvas: (canvasId: string) => Promise<void>
   /** One file a task changed, as a diff from its base to its worktree; with `untouched`, one it left as it was, every line unchanged. */
   readonly getFileDiff: (taskId: string, path: string, untouched?: boolean) => Promise<FileDiff>
   /** What the reviews of a task's run found, each where it is in the change now: the run of the review reported in `review`, else the latest. */
@@ -796,6 +799,10 @@ export interface Client {
   readonly setReviewAfterMerge: (taskId: string, review: 'review' | 'none' | null) => Promise<void>
   /** Merges the task's pull request at the head the person saw, as they said to; a draft is marked ready first. */
   readonly merge: (taskId: string, head: string, url?: string, how?: 'review' | 'now', bypassQueue?: boolean) => Promise<void>
+  /** Merge when checks pass: the pull request at `url`, at the head the person saw, merges once its checks pass. */
+  readonly mergeWhenGreen: (taskId: string, url: string, head: string, press: string) => Promise<void>
+  /** Don't merge: takes one waiting to merge when its checks pass out again. */
+  readonly leaveMergeLine: (taskId: string, url: string, press: string) => Promise<void>
   /** Merges a task without a pull request into its repositories' default branches on this Mac, up to the commit the person saw in each. */
   readonly mergeHere: (taskId: string, heads: ReadonlyArray<{ readonly repository: string; readonly head: string }>) => Promise<void>
   /** Pushes the default branches the task merged into here to their remotes, with the person's own git sign-in. */
@@ -819,7 +826,7 @@ export interface Client {
   /** Has the home sign a worker's own key, as the worker set up over SSH made it: what the worker needs, to hand to it. */
   readonly addWorker: (input: { readonly publicKey: string; readonly name: string; readonly ssh?: string }) => Promise<WorkerGrant>
   /** A one-time code for a machine without SSH to add itself with. */
-  readonly createWorkerCode: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number }>
+  readonly createWorkerCode: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number; readonly id?: string }>
   /** The projects a worker works on, as the person picks them. */
   readonly setWorkerProjects: (workerId: string, projectIds: ReadonlyArray<string>) => Promise<void>
   /** Every account's plan usage; with `refresh`, each account is read again first rather than as kept. */
@@ -1226,6 +1233,8 @@ export const connect = async (
         }),
       ),
     stopSavingCanvas: (canvasId) => command((commandId) => api.StopSavingCanvas({ commandId, canvasId })),
+    seeCanvas: (canvasId, version) => command((commandId) => api.SeeCanvas({ commandId, canvasId, version })),
+    deleteCanvas: (canvasId) => command((commandId) => api.DeleteCanvas({ commandId, canvasId })),
     getFileDiff: (taskId, path, untouched) => settle(api.GetFileDiff({ taskId, path, ...(untouched === true ? { untouched } : {}) })),
     getTaskFindings: (taskId, review) => settle(api.GetTaskFindings({ taskId, ...(review === undefined ? {} : { review }) })),
     getLineComments: (taskId) => settle(api.GetLineComments({ taskId })),
@@ -1475,6 +1484,8 @@ export const connect = async (
           ...(bypassQueue === true ? { bypassQueue: true } : {}),
         }),
       ),
+    mergeWhenGreen: (taskId, url, head, press) => command((commandId) => api.MergeWhenGreen({ commandId, taskId, url, head, press })),
+    leaveMergeLine: (taskId, url, press) => command((commandId) => api.LeaveMergeLine({ commandId, taskId, url, press })),
     mergeHere: (taskId, heads) => command((commandId) => api.MergeHere({ commandId, taskId, heads })),
     pushHere: (taskId) => command((commandId) => api.PushHere({ commandId, taskId })),
     pushBranch: (taskId, heads) => command((commandId) => api.PushBranch({ commandId, taskId, heads })),

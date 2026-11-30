@@ -210,6 +210,8 @@ contextBridge.exposeInMainWorld('althar', {
     },
     agents: (ssh: string) => ipcRenderer.invoke('althar:workers-agents', ssh),
     check: (ssh: string) => ipcRenderer.invoke('althar:workers-check', ssh),
+    reach: (ssh: string, workerId: string, addresses?: ReadonlyArray<string>) =>
+      ipcRenderer.invoke('althar:workers-reach', ssh, workerId, addresses),
     signIn: (ssh: string, agent: string, way: 'browser' | 'device') => ipcRenderer.invoke('althar:workers-sign-in', ssh, agent, way),
     signInAct: (action: unknown) => ipcRenderer.invoke('althar:workers-sign-in-act', action),
     onSignIn: (listener: (event: WorkerSignInEvent) => void) => {
@@ -400,6 +402,13 @@ contextBridge.exposeInMainWorld('althar', {
     places: (): Promise<Record<string, string>> => ipcRenderer.invoke('althar:storage-places'),
     show: (place: string): Promise<void> => ipcRenderer.invoke('althar:storage-show', place),
   },
+  // Where new tasks' folders go (DEV-145): read, another from the system's picker, back to the default, and shown in the file manager.
+  taskFolders: {
+    read: (): Promise<unknown> => ipcRenderer.invoke('althar:task-folders'),
+    choose: (): Promise<unknown> => ipcRenderer.invoke('althar:choose-task-folders'),
+    useDefault: (): Promise<unknown> => ipcRenderer.invoke('althar:default-task-folders'),
+    show: (): Promise<void> => ipcRenderer.invoke('althar:show-task-folders'),
+  },
   tryAgain: (): Promise<void> => ipcRenderer.invoke('althar:try-again'),
   // Report a problem (DEV-61): the page's dialog opens, about what it was asked from; main takes the screenshot as it opens, gathers the rest, and sends or saves it.
   reportProblem: (about: unknown): void => reportAsked(about),
@@ -490,6 +499,7 @@ contextBridge.exposeInMainWorld('althar', {
       ipcRenderer.invoke('althar:canvas-find', threadId, part),
     clear: (threadId: string): void => ipcRenderer.send('althar:canvas-clear', threadId),
     picture: (manifest: string): Promise<string | null> => ipcRenderer.invoke('althar:canvas-picture', manifest),
+    forget: (projectId: string, canvasId: string): void => ipcRenderer.send('althar:canvas-forget', projectId, canvasId),
     onGround: (listener: (threadId: string, news: CanvasGroundNews) => void): (() => void) => {
       canvasGround.add(listener)
       return () => void canvasGround.delete(listener)

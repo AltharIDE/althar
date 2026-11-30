@@ -70,6 +70,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
         updateOf: () => undefined,
         retryUpdate: () => undefined,
         stopRun: () => false,
+        keepRuns: () => undefined,
         list: () => [
           {
             workerId: input.workerId,
@@ -87,6 +88,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
             ],
           )
           return {
+            runId: 'war_' + '7'.repeat(32),
             workspacePath: '/worker/task',
             toolPort: 4517,
             skillsPath: '/private/lead-skills',
@@ -185,6 +187,26 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       })
       yield* running.checkpoint
       assert.deepStrictEqual(checkpoints, [input.workspaceId, webId])
+      const readFile = service.readFile ?? assert.fail('The home can read worker files')
+      const putFiles = service.putFiles ?? assert.fail('The home can mirror canvas files')
+      const openTerminal = service.openTerminal ?? assert.fail('The home can open worker terminals')
+      // An older worker can only checkpoint a folder, which still lets the home read a file in the chosen repository.
+      const onWeb = { ...input, worktree: web }
+      const readme = yield* readFile({ ...onWeb, path: 'README.md' })
+      assert.strictEqual(Buffer.from(readme.bytes).toString(), '# Meridian\n')
+      assert.include((yield* Effect.flip(readFile({ ...onWeb, path: 'lost.md' }))).message, 'no file at lost.md')
+      assert.include(
+        (yield* Effect.flip(readFile({ ...onWeb, projectId: 'another project', path: 'README.md' }))).message,
+        'nothing open on its worker',
+      )
+      assert.include(
+        (yield* Effect.flip(putFiles({ ...onWeb, files: [{ path: '.althar/canvas.json', bytes: Buffer.from('{}') }] }))).message,
+        'Update',
+      )
+      assert.include(
+        (yield* Effect.flip(openTerminal({ ...onWeb, directory: '', cols: 80, rows: 24, output: () => {}, front: () => {} }))).reason,
+        'to open terminals',
+      )
       const start = service.startCommand
       if (start === undefined) return assert.fail('The assigned worker supports managed commands')
       const command = {
@@ -198,7 +220,7 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       yield* start(command)
       assert.strictEqual(launchedIn, 'web/client')
       for (const changed of [{ worktree: join(web, 'wrong') }, { projectId: 'another project' }, { workerId: 'another worker' }])
-        assert.include((yield* Effect.flip(start({ ...command, ...changed }))).reason, 'assigned worker')
+        assert.include((yield* Effect.flip(start({ ...command, ...changed }))).reason, 'nothing of this task open')
       managedAvailable = false
       assert.strictEqual((yield* Effect.flip(start(command))).reason, 'The worker connection was lost.')
       const openHelper = service.openHelper
@@ -236,7 +258,8 @@ it.live('keeps each repository’s own baseline and sends commands to the select
       )
       const checkpoint = service.checkpointWorktree
       if (checkpoint === undefined) return assert.fail('The worker service can checkpoint before making a helper copy')
-      yield* Effect.flip(checkpoint({ ...input, projectId: 'different' }))
+      // Nothing of the task open for another project there: nothing to bring home.
+      yield* checkpoint({ ...input, projectId: 'different' })
       yield* checkpoint({ ...input, worktree: web })
       const copy = yield* openHelper({
         ...input,
@@ -304,6 +327,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     const finishCopy = yield* Deferred.make<void>()
     const written: Uint8Array[] = []
     const worker: WorkerAgentProcess = {
+      runId: 'war_' + '7'.repeat(32),
       workspacePath: '/worker/project',
       toolPort: 4517,
       output: new PassThrough(),
@@ -343,6 +367,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
     const pool: AgentWorkerPool = {
       connect: () => assert.fail('No transport fixture needed'),
       connectPreview: () => assert.fail('No transport fixture needed'),
+      keepRuns: () => undefined,
       connected: () => [],
       openTools: () => undefined,
       history: () => undefined,
@@ -374,6 +399,7 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
           return worker
         }
         return {
+          runId: worker.runId,
           workspacePath: worker.workspacePath,
           output: worker.output,
           exit: worker.exit,
@@ -413,13 +439,14 @@ it.live('prepares a real task checkout and keeps the worker process scoped to th
         const checkpoint = service.checkpointWorktree
         const command = service.startCommand
         if (checkpoint === undefined || command === undefined) return assert.fail('The worker should support commands and checkpoints')
-        assert.include((yield* Effect.flip(checkpoint({ ...input, workerId: 'another worker' }))).message, 'assigned worker')
-        assert.include((yield* Effect.flip(checkpoint({ ...input, worktree: 'missing' }))).message, 'assigned worker')
+        // Nothing of the task open there: the home's copy is all of its work, and there is nothing to bring home.
+        yield* checkpoint({ ...input, workerId: 'another worker' })
+        yield* checkpoint({ ...input, worktree: 'missing' })
         yield* Effect.scoped(command({ ...input, command: 'build', directory: '', id: 'proc_' + 'a'.repeat(32), output: () => undefined }))
         const capture = service.captureCheckouts
         if (capture === undefined) return assert.fail('No worker checkout capture service')
         for (const change of [{ workerId: 'another worker' }, { projectId: 'another project' }, { worktree: 'missing' }])
-          assert.include((yield* Effect.flip(capture({ ...input, ...change }))).message, 'assigned worker')
+          assert.include((yield* Effect.flip(capture({ ...input, ...change }))).message, 'the home’s copy is all of its work')
         assert.deepStrictEqual(yield* capture(input), new Map([[worktree, { head, tree, index: tree }]]))
         canCapture = false
         assert.include((yield* Effect.flip(capture(input))).message, 'did not return its staged files')

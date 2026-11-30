@@ -545,6 +545,8 @@ describe('the API', () => {
               ReplacePullRequest: () => Effect.die('unused'),
               MergeNote: () => Effect.die('unused'),
               MergeHere: () => Effect.die('unused'),
+              MergeWhenGreen: () => Effect.die('unused'),
+              LeaveMergeLine: () => Effect.die('unused'),
               PushHere: () => Effect.die('unused'),
               PushBranch: () => Effect.die('unused'),
               ListEditors: () => Effect.die('unused'),
@@ -715,6 +717,8 @@ describe('the API', () => {
               SetArtifactsHome: () => Effect.void,
               SaveCanvas: () => Effect.void,
               StopSavingCanvas: () => Effect.void,
+              SeeCanvas: () => Effect.void,
+              DeleteCanvas: () => Effect.void,
               // What was sent, said back in the error, so the test reads what crossed the port.
               SetThreadGoal: () => Effect.die('unused'),
               Send: ({ body, images }) =>

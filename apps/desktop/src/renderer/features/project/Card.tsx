@@ -30,6 +30,7 @@ import { stepIndex, stepNames, stepNow, stepText, stoppedWords } from '../../sha
 import { useTaskTitle } from '../../shared/taskTitle'
 import { ago, clock } from '../../shared/time'
 import type { TaskCardContent } from '../../shared/thread'
+import type { ProjectWorkers } from '../../shared/useProjectWorkers'
 import { useHomeState } from '../homes/useHomes'
 import { ANY, HOME, placementOf, runsOnText } from './runsOn'
 import s from './Card.module.css'
@@ -81,6 +82,8 @@ export interface CardActions {
   readonly agents: ReadonlyArray<AgentStatus>
   readonly agentName: (id: string | null) => string
   readonly workers?: ReadonlyArray<ProjectWorker>
+  /** How far the workers are known: none read yet, as kept from before, or as the home said them now. As `workers` where absent. */
+  readonly workersRead?: ProjectWorkers
   /** Where it runs: a worker, any free one, or null for the home; absent, where it was placed before. */
   readonly onStart: (planId: string, workerId?: string | null) => void | Promise<boolean>
   readonly onHold: (planId: string) => void
@@ -127,8 +130,13 @@ export interface CardActions {
 type Plan = NonNullable<TaskCardContent['plan']>
 
 /** The kit's ending, from the plan's. */
-export const ENDS: Readonly<Record<End, TaskEnd>> = { draft: TaskEnd.DraftPr, ready: TaskEnd.ReadyPr, none: TaskEnd.PushOnly }
-export const endOf = (end: TaskEnd): End => (end === TaskEnd.DraftPr ? 'draft' : end === TaskEnd.ReadyPr ? 'ready' : 'none')
+export const ENDS: Readonly<Record<End, TaskEnd>> = {
+  draft: TaskEnd.DraftPr,
+  ready: TaskEnd.ReadyPr,
+  none: TaskEnd.PushOnly,
+  here: TaskEnd.KeepHere,
+}
+export const endOf = (end: TaskEnd): End => end
 
 /** The kit's place, from the plan's, and back (ADR-091). */
 const placeOf = (where: Where): WorksIn => (where === 'checkout' ? WorksIn.Local : WorksIn.Worktree)
@@ -286,7 +294,9 @@ function PlanCard({
   const selected = !placeable ? HOME : place?.planId === plan.id ? place.workerId : (plan.runsOn ?? HOME)
   const placementAt = (where: string, inWhere: Where | undefined = worksIn) =>
     placementOf({
-      workers: actions.workers ?? [],
+      workers: actions.workersRead === undefined ? (actions.workers ?? []) : actions.workersRead.workers,
+      confirmed: actions.workersRead?.confirmed ?? true,
+      failed: actions.workersRead?.failed ?? false,
       selected: where,
       steps,
       requirements: plan.workerRequirements,

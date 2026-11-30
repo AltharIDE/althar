@@ -143,10 +143,10 @@ export const shiftsMd = (origin: string, today: string): string => {
   const page = PAGE_META['/shifts']
   const ahead = soonestFirst(stillAhead(UPCOMING, Date.parse(`${today}T00:00:00Z`)))
   const months = byMonth(SHIFTS).flatMap((month) => ['', `## ${month.label}`, '', ...month.items.map(line)])
-  const upcoming = ahead.map(
-    (shift: Upcoming) =>
-      `- **${shift.date} · ${shift.who} · ${KIND_WORD[shift.kind]}.** ${stop(shift.title)} ${shift.what} Announced ${shift.announced}. Source: [${shift.source.name}](${shift.source.url})`,
-  )
+  const upcoming = ahead.map((shift: Upcoming) => {
+    const when = shift.when ? shift.date.slice(0, 7) : shift.date
+    return `- **${when} · ${shift.who} · ${KIND_WORD[shift.kind]}.** ${stop(shift.title)} ${shift.what} Announced ${shift.announced}. Source: [${shift.source.name}](${shift.source.url})`
+  })
   return [
     '# Shifts',
     '',

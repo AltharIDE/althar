@@ -35,6 +35,169 @@ export const releaseUrl = (version: string) => `${REPO}/releases/tag/v${version}
 /** The releases' notes as written, newest first; RELEASES dates each that is out by its publish time. */
 const WRITTEN: readonly Release[] = [
   {
+    version: '0.11.0',
+    date: '2026-11-29',
+    title: 'Introducing Althar Design',
+    changes: [
+      {
+        kind: 'new',
+        text: 'Designs in the chat: a design your coordinator or a lead starts shows as a picture in its thread, while it’s drawn and at each new version, to open beside the conversation or in its room.',
+      },
+      {
+        kind: 'new',
+        text: 'Designs on the board: a design being worked on is in Running, and one that asks you something is in Needs you, where you can pick your answer on the card.',
+      },
+      {
+        kind: 'new',
+        text: 'Tasks and Artifacts, side by side: a project’s Home is now Tasks, with Artifacts next to it, and a dot says when one has a version you haven’t seen.',
+      },
+      {
+        kind: 'new',
+        text: 'Download one board: a PNG or a JPG at 1×, 2× or 3×, a PDF, or an SVG board’s own file.',
+      },
+      {
+        kind: 'new',
+        text: 'Checked as it’s drawn: an artifact’s agent can look at each board at its own size before it publishes, without opening a browser on your computer.',
+      },
+      {
+        kind: 'new',
+        text: 'Delete an artifact: from its card’s menu, after a warning.',
+      },
+      {
+        kind: 'new',
+        text: 'Merge when checks pass: press it on a task’s card, and Althar merges it once they’re green, through your code host’s merge queue where it has one.',
+      },
+      {
+        kind: 'new',
+        text: 'Merge from the task: tell a task’s lead to merge its pull request or tag a release, and it does so on your word.',
+      },
+      {
+        kind: 'new',
+        text: 'Tasks side by side on a worker: an updated worker runs several at once, opens terminals, and keeps their folders if the connection drops.',
+      },
+      {
+        kind: 'new',
+        text: 'Ask for a worker: have the coordinator or a lead put a task on a particular one, before it starts or while it’s under way.',
+      },
+      {
+        kind: 'new',
+        text: 'Every update in one place: one icon in the window’s bar gathers Althar’s, your home’s and your workers’.',
+      },
+      {
+        kind: 'new',
+        text: 'Reviews asked of you: an automation that reviews pull requests can take only those asking for your review, or your team’s.',
+      },
+      {
+        kind: 'new',
+        text: 'Task folders where you want them: choose where they go, in Settings.',
+      },
+      {
+        kind: 'new',
+        text: 'A home’s window has the status line, to run its projects and open terminals there.',
+      },
+      {
+        kind: 'improved',
+        text: 'A smaller Althar: Claude Code and Codex download the first time you use them, or your own install runs where its version fits.',
+      },
+      {
+        kind: 'improved',
+        text: 'Workers download far less and offer every agent, not only Claude Code and Codex.',
+      },
+      {
+        kind: 'improved',
+        text: 'Big repositories run on workers: a project’s history goes once, and later tasks send only what’s new.',
+      },
+      {
+        kind: 'improved',
+        text: 'A task on a worker works as one here does: Run, files and copies work while its lead is stopped.',
+      },
+      {
+        kind: 'improved',
+        text: 'Work on a worker is no longer held back by your computer’s memory or load.',
+      },
+      {
+        kind: 'improved',
+        text: 'Settings › Computers says why a worker can’t reach its home, and Check again clears a fixed sandbox at once.',
+      },
+      {
+        kind: 'improved',
+        text: 'A board card names its task’s worker as you hover it.',
+      },
+      {
+        kind: 'improved',
+        text: 'Drag with the middle button, or while holding Space, to move around a canvas of boards from anywhere on it.',
+      },
+      {
+        kind: 'improved',
+        text: 'What’s merging sits above the composer: a pill that opens into each pull request and where it stands.',
+      },
+      {
+        kind: 'improved',
+        text: 'Plan usage shows each account as a card, with Sign in on one that’s signed out.',
+      },
+      {
+        kind: 'improved',
+        text: 'The Worktree popover reads as branch and target, its folder, and one bar of changes.',
+      },
+      {
+        kind: 'improved',
+        text: 'A plan’s card shows each step’s effort.',
+      },
+      {
+        kind: 'improved',
+        text: 'Needs you’s permission card names its task and says what it asks.',
+      },
+      {
+        kind: 'improved',
+        text: 'When something on your computer stops an agent from starting, the task’s card names it and offers Let the coordinator fix it.',
+      },
+      {
+        kind: 'improved',
+        text: 'A model missing from an agent’s list is asked for again, then tried on another agent, before Althar asks you.',
+      },
+      {
+        kind: 'improved',
+        text: 'Web links in a thread open in your browser; local addresses still open beside the conversation.',
+      },
+      {
+        kind: 'improved',
+        text: 'Filing many issues at once waits out a tracker’s rate limit.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task with an agent at work no longer says it’s waiting, and cards and the load meter count the same agents.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A lead that ships in the middle of its turn has the Ship run when the turn ends.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Review steps on Claude Code report again, and one that can’t says why.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A lead lost in the middle of a turn carries on by itself, and a message nothing will read says Not sent, with Send again.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A task whose base commit a history rewrite removed finds its base again.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A pull request’s conflict is no longer recorded wrongly until the next look at it.',
+      },
+      {
+        kind: 'fixed',
+        text: 'A held plan’s Runs on offers your free worker, as soon as the card shows.',
+      },
+      {
+        kind: 'fixed',
+        text: 'Sorting Running by status puts the cards in the order they read.',
+      },
+    ],
+  },
+  {
     version: '0.10.0',
     date: '2026-11-28',
     title: 'Althar on your own machines',

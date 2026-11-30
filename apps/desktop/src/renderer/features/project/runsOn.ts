@@ -35,6 +35,8 @@ export const runsOnText = {
   noneFree: 'None free',
   gone: 'Not connected',
   free: (memoryMib: number | undefined) => (memoryMib === undefined ? 'Free' : `${memoryOf(memoryMib)} free`),
+  /** At work on another task, it can still be picked: the task waits for it in Up next. */
+  queues: 'At work · this waits for it',
   /** A worker's state, as Settings › Computers says it: At work, Full; and what it lacks for this task. */
   unfit: (unfit: WorkerUnfit, agentName: (id: string) => string): string | undefined => {
     switch (unfit.kind) {
@@ -75,6 +77,12 @@ export const runsOnText = {
   home: 'This home',
   homeSaid: 'this home',
   useHome: 'Use this home',
+  /** Before the home has said which workers this computer has: never read here, the read on its way or failed. */
+  reading: 'Reading this home’s workers…',
+  unread: 'Couldn’t read this home’s workers. Trying again.',
+  /** As last read, not yet confirmed by the home since this view showed: none taken until it is. */
+  checking: 'Checking…',
+  unconfirmed: 'Can’t check it now',
 }
 
 export interface Placement {
@@ -87,7 +95,9 @@ export interface Placement {
 }
 
 export const placementOf = ({
-  workers,
+  workers: listed,
+  confirmed = true,
+  failed = false,
   selected,
   steps,
   requirements,
@@ -96,7 +106,12 @@ export const placementOf = ({
   agentName,
   modelName = (_agentId, model) => model,
 }: {
-  readonly workers: ReadonlyArray<ProjectWorker>
+  /** As last read; null before this computer has read them once. */
+  readonly workers: ReadonlyArray<ProjectWorker> | null
+  /** As the home said them since this view showed; else the list kept from before, which offers none to pick. */
+  readonly confirmed?: boolean
+  /** The latest read of them failed. */
+  readonly failed?: boolean
   /** HOME, ANY, or a worker's id. */
   readonly selected: string
   readonly steps: ReadonlyArray<PlanStep>
@@ -109,6 +124,10 @@ export const placementOf = ({
   readonly modelName?: (agentId: string, model: string) => string
 }): Placement => {
   const label = home ?? runsOnText.home
+  const workers = listed ?? []
+  // Not known yet, or not confirmed: listed as they were, none taken until the home says how they stand.
+  const unsure = listed === null || !confirmed
+  const unsureHint = failed ? runsOnText.unconfirmed : runsOnText.checking
   const said = home ?? runsOnText.homeSaid
   const repositories = requirements?.repositoryCount
   const best = automaticWorker(workers, steps, repositories)
@@ -116,9 +135,11 @@ export const placementOf = ({
   const plan = workerPlanUnfit(requirements, worksIn, steps)
   const problem = (() => {
     if (selected === HOME) return undefined
+    // The worker chosen isn't known yet: the home checks it again as it starts.
+    if (listed === null && plan === undefined) return undefined
     if (plan !== undefined) return planUnfitWords(plan, said)
     if (selected === ANY) return best === undefined ? automaticWorkerUnavailable : undefined
-    const unfit = workerUnfit(chosen, steps, repositories)
+    const unfit = workerUnfit(chosen, steps, repositories, true)
     if (unfit !== undefined) return workerUnfitWords(unfit, chosen === undefined ? workerNameOf(selected) : workerName(chosen))
     // Its agent there doesn't offer the lead's model: the picker offers what it does.
     const model = workerModelUnfit(chosen, steps)
@@ -128,7 +149,8 @@ export const placementOf = ({
   })()
   // A task no worker can ever take (one that stays on the home, a review, or a home too old to say) has nothing to choose.
   const never = plan !== undefined && (plan.kind === 'unknown' || plan.kind === 'home' || plan.kind === 'review')
-  const shown = selected !== HOME || (workers.length > 0 && !never)
+  // Not read yet, it may have workers: the picker shows with the card rather than appearing later.
+  const shown = selected !== HOME || ((listed === null || workers.length > 0) && !never)
   const reports = selected === ANY || workers.some((worker) => worker.capacity !== undefined)
   const places: Array<LaunchPlace> = [
     { value: HOME, label, kind: 'home' },
@@ -138,16 +160,26 @@ export const placementOf = ({
             value: ANY,
             label: runsOnText.any,
             kind: 'any' as const,
-            ...(plan !== undefined ? { disabled: true } : best === undefined ? { disabled: true, hint: runsOnText.noneFree } : {}),
+            ...(plan !== undefined
+              ? { disabled: true }
+              : unsure
+                ? { disabled: true, hint: unsureHint }
+                : best === undefined
+                  ? { disabled: true, hint: runsOnText.noneFree }
+                  : {}),
           },
         ]
       : []),
     ...workers.map((worker): LaunchPlace => {
-      const unfit = plan === undefined ? workerUnfit(worker, steps, repositories) : undefined
+      // Picked by name, one at work on another task takes it too, which waits for it.
+      const unfit = plan === undefined ? workerUnfit(worker, steps, repositories, true) : undefined
       const needs = runsOnText.needs(worker)
       const hint =
         unfit === undefined
-          ? [runsOnText.free(worker.capacity?.freeMemoryMib), ...(needs === undefined ? [] : [needs])].join(' · ')
+          ? [
+              worker.busy ? runsOnText.queues : runsOnText.free(worker.capacity?.freeMemoryMib),
+              ...(needs === undefined ? [] : [needs]),
+            ].join(' · ')
           : runsOnText.unfit(unfit, agentName)
       return {
         value: worker.workerId,
@@ -156,15 +188,33 @@ export const placementOf = ({
         // Where the plan itself keeps every worker out, the note says why once, and no row says how it stands.
         ...(plan !== undefined
           ? { disabled: true }
-          : unfit === undefined
-            ? { hint }
-            : { disabled: true, ...(hint === undefined ? {} : { hint }) }),
+          : unfit === undefined && unsure
+            ? { disabled: true, hint: unsureHint }
+            : unfit === undefined
+              ? { hint }
+              : { disabled: true, ...(hint === undefined ? {} : { hint }) }),
       }
     }),
     // A worker chosen that has gone since: still named, so the button and its problem say which.
     ...(selected !== HOME && selected !== ANY && chosen === undefined
-      ? [{ value: selected, label: workerNameOf(selected), kind: 'worker' as const, disabled: true, hint: runsOnText.gone }]
+      ? [
+          {
+            value: selected,
+            label: workerNameOf(selected),
+            kind: 'worker' as const,
+            disabled: true,
+            hint: listed === null ? unsureHint : runsOnText.gone,
+          },
+        ]
       : []),
   ]
-  return { shown, places, note: plan === undefined ? runsOnText.note(said) : planUnfitWords(plan, said), problem }
+  const note =
+    plan !== undefined
+      ? planUnfitWords(plan, said)
+      : listed === null
+        ? failed
+          ? runsOnText.unread
+          : runsOnText.reading
+        : runsOnText.note(said)
+  return { shown, places, note, problem }
 }

@@ -398,6 +398,22 @@ const runProcess = (
     ),
   )
 
+/**
+ * Of `paths`, those git leaves out of a worktree for its ignore rules (its own .gitignore files, its info/exclude, the
+ * person's global ignores): a file it doesn't track that one of them matches. Asked on its input, never in its arguments.
+ */
+export const ignoredAmong = (cwd: string, paths: ReadonlyArray<string>): Effect.Effect<ReadonlyArray<string>, GitFailed> => {
+  if (paths.length === 0) return Effect.succeed([])
+  const args = ['check-ignore', '-z', '--stdin']
+  return Effect.flatMap(runProcess(60_000, cwd, args, {}, paths.map((path) => path + '\0').join('')), (result) => {
+    const code = result.error === null ? 0 : typeof result.error.code === 'number' ? result.error.code : 128
+    // 1: none of them is ignored.
+    if (code === 1) return Effect.succeed([])
+    if (code !== 0) return Effect.fail(new GitFailed({ args, cwd, stderr: result.stderr.trim() }))
+    return Effect.succeed(result.stdout.split('\0').filter((path) => path !== ''))
+  })
+}
+
 /** A copy of a worktree's index, in a folder of its own: git may refresh the copy as it reads, never the worktree's own. */
 const indexCopy = (cwd: string, args: ReadonlyArray<string>) =>
   Effect.gen(function* () {

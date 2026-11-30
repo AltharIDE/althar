@@ -739,7 +739,7 @@ const playStall = async (
  * (`[coordinator:plan-effort]` puts its lead on the large model at high
  * effort; `[after:<slug>]` makes it wait for that task), and `[coordinator:start]` starts one at once, without a plan;
  * `[coordinator:review]` starts a review of the pull request whose link the
- * person gave, `[coordinator:keep-note]` keeps what the person said
+ * person gave, `[coordinator:artifact]` starts an artifact (with the lead markers it is given), `[coordinator:keep-note]` keeps what the person said
  * before it as one of the project's notes, and `[coordinator:automate]`
  * proposes the release notes automation, every Friday at 16:00; a review's lead, `[lead:review]`, drafts asking for changes with a
  * comment on each of its first two changed lines, or, `[lead:review-approve]`, approves it;
@@ -1212,7 +1212,8 @@ const playRole = async (
           done.add(marker)
           answers.push(await call(name, args === undefined ? {} : (JSON.parse(args) as Record<string, unknown>)))
         }
-        if (answers.length > 0 && !text.includes('[lead:finish]')) return answers.join('\n')
+        // With `[lead:wait]` too, it works on after its calls, as a lead does with a helper beside it.
+        if (answers.length > 0 && !text.includes('[lead:finish]') && !text.includes('[lead:wait]')) return answers.join('\n')
       }
       // Told in these words to move its task on (`[lead:task-done]`, `[lead:task-keep]`, `[lead:task-discard]`), it does, and says what it was told.
       const moved = /\[lead:task-(done|keep|discard)\]/.exec(text)?.[1]
@@ -1231,6 +1232,13 @@ const playRole = async (
         })
         return 'Those are the two states.'
       }
+      // Asked to start an artifact (`[lead:artifact]`), it starts one whose own chat draws the store screenshots.
+      if (text.includes('[lead:artifact]') && available.has('start_artifact'))
+        return await call('start_artifact', {
+          title: 'Store screenshots',
+          request: 'Screenshots for the store listing. [lead:canvas-store]',
+          lead: { agent: 'claude-code' },
+        })
       // Asked to draw (`[lead:canvas]`), it writes three of the project's canvases in its folder and publishes them (ADR-104):
       // a document of directions with a diagram in it, a chart as an SVG, and a page of the sign-in, which opens beside it.
       // Asked again (`[lead:canvas-again]`), it gets the directions, reads what the person said on them, changes them in
@@ -1260,6 +1268,13 @@ const playRole = async (
         if (text.includes('[lead:canvas-tall]')) {
           draw('gift-screens', CANVAS_TALL)
           await told('canvas_publish', { name: 'gift-screens', title: 'Gift screens', note: 'The three screens, full height' })
+          return said.join('\n\n')
+        }
+        // Asked for store screenshots (`[lead:canvas-store]`), phone screens at the store's points, three times over in pixels,
+        // and the app's mark as an SVG board.
+        if (text.includes('[lead:canvas-store]')) {
+          draw('store-screens', CANVAS_STORE)
+          await told('canvas_publish', { name: 'store-screens', title: 'Store screens', note: 'The screenshots, and the mark' })
           return said.join('\n\n')
         }
         if (text.includes('[lead:canvas-open]')) {
@@ -1703,6 +1718,17 @@ const playRole = async (
       const asked = ask.slice(0, ask.indexOf('[coordinator:review]')).split('\n').at(-1) ?? ''
       const link = /https?:\/\/\S+/.exec(asked)?.[0] ?? /#\d+/.exec(asked)?.[0] ?? ''
       return await call('review_pull_request', { pull_request: link, lead: { agent: 'claude-code', reason: 'Careful.' } })
+    }
+    // Asked for something to look at (`[coordinator:artifact]`), it starts an artifact, passing its chat the markers it was
+    // given; the person's line, up to its first stop, is its title.
+    if (available.has('start_artifact') && ask.includes('[coordinator:artifact]')) {
+      const markers = ask.match(/\[lead:[a-z-]+\]/g) ?? []
+      const asked = (ask.slice(0, ask.indexOf('[coordinator:artifact]')).split('\n').at(-1) ?? '').replace(/^\[\w+\]\s*/, '')
+      return await call('start_artifact', {
+        title: asked.split(/[.!?]/)[0]?.trim() || 'Gift a class',
+        request: `${asked.trim()} ${markers.join(' ')}`,
+        lead: { agent: 'claude-code' },
+      })
     }
     // Asked for something small, it starts it at once, passing its lead the markers it was given.
     if (available.has('start_task') && ask.includes('[coordinator:start]')) {
@@ -3063,6 +3089,42 @@ const CANVAS_BOARDS: Readonly<Record<string, string | Uint8Array>> = {
     '<div class="receipt"><h1>Sam gave you a class</h1><p>An evening on the wheel at kiln, two hours, clay and firing included.</p><dl><dt>From</dt><dd>Sam</dd><dt>Valid</dt><dd>A year</dd></dl><button class="go">Pick a date</button></div>',
     true,
   ),
+}
+
+/** Store screenshots: each screen's band of colour along its foot, which tells one board's drawing from another's of its size. */
+export const STORE_BANDS = { give: '#d94f30', pick: '#2f6fd9', sent: '#2fa35a' } as const
+const band = (colour: string) => `<div style="position:fixed;left:0;right:0;bottom:0;height:48px;background:${colour}"></div>`
+/** The app's mark, an SVG board, as the lead publishes it. */
+export const STORE_MARK =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" fill="#2b211b"/><circle cx="256" cy="256" r="136" fill="none" stroke="#f6f1ea" stroke-width="40"/></svg>'
+const CANVAS_STORE: Readonly<Record<string, string | Uint8Array>> = {
+  'canvas.json': JSON.stringify({
+    pages: [
+      {
+        name: 'Screenshots',
+        boards: [
+          { name: 'Give a class', file: 'store/give.html', width: 440, height: 956 },
+          { name: 'Pick the class', file: 'store/pick.html', width: 440, height: 956 },
+          { name: 'Sent', file: 'store/sent.html', width: 440, height: 956 },
+        ],
+      },
+      { name: 'Marks', boards: [{ name: 'Mark', file: 'marks/mark.svg', width: 512, height: 512 }] },
+    ],
+  }),
+  'kiln.css': BOARD_CSS,
+  'store/give.html': board(
+    `<h1 data-part="title">Give someone a class</h1><div class="card" data-part="card"><h2>An evening on the wheel</h2>For Ana, from Sam.</div>${AMOUNTS}<button class="go" data-part="go">Send the gift</button>${band(STORE_BANDS.give)}`,
+    true,
+  ),
+  'store/pick.html': board(
+    `<h1 data-part="title">Pick the class</h1>${CLASSES}<button class="go" data-part="go">Send the gift</button>${band(STORE_BANDS.pick)}`,
+    true,
+  ),
+  'store/sent.html': board(
+    `<div class="receipt"><h1>Your gift is on its way</h1><p>We emailed Ana a card with a link to pick her date.</p></div>${band(STORE_BANDS.sent)}`,
+    true,
+  ),
+  'marks/mark.svg': STORE_MARK,
 }
 
 const tall = (title: string) =>

@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vite-plus/test'
 
 import { SHIFTS, ShiftKind, UPCOMING, type Shift } from '../src/content/shifts'
-import { byMonth, countByKind, daysCovered, latest, newestFirst, onlyKind, soonestFirst, stillAhead, untilWord } from '../src/shifts/group'
+import {
+  byMonth,
+  countByKind,
+  daysCovered,
+  latest,
+  monthYear,
+  newestFirst,
+  onlyKind,
+  soonestFirst,
+  stillAhead,
+  untilWord,
+} from '../src/shifts/group'
 
 const shift = (id: string, date: string, kind = ShiftKind.Model): Shift => ({
   id,
@@ -122,6 +133,17 @@ describe('the upcoming changes we list', () => {
       expect(u.what.length, u.id).toBeLessThanOrEqual(200)
       expect(u.what.endsWith('.'), u.id).toBe(true)
     }
+  })
+
+  it('keeps a month-only change at the end of its month', () => {
+    for (const u of UPCOMING.filter((x) => x.when)) {
+      const end = new Date(Date.UTC(Number(u.date.slice(0, 4)), Number(u.date.slice(5, 7)), 0)).toISOString().slice(0, 10)
+      expect(u.date, u.id).toBe(end)
+    }
+  })
+
+  it('names the month for a month-only announcement', () => {
+    expect(monthYear('2026-12-31')).toBe('Dec 2026')
   })
 })
 

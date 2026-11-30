@@ -196,7 +196,8 @@ function Opening() {
         <Released release={LATEST} className={s.wideOnly} />
         <h2 className={n.over}>
           <span className={n.overLit}>{LATEST.version}</span>
-          <span>{LATEST.title}</span>
+          {/* A launch's headline is its title: it is said once, large, below. */}
+          {lead?.title !== LATEST.title && <span>{LATEST.title}</span>}
         </h2>
         {lead && (
           <>

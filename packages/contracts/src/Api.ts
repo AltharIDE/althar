@@ -194,7 +194,7 @@ export const PresetParts = Schema.Struct({
   workspace: Schema.Literals(['copy', 'worktree', 'local']),
   checked: Schema.Literals(['before', 'after', 'none']),
   /** How it ends; absent, as the project's "How a task ends" says. */
-  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none'])),
+  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none', 'here'])),
   shelf: Schema.Literals(['scratch', 'board']),
   /** Its lead and reviewer as `agent/model`; null, picked as for any step. A built-in names none. */
   lead: Schema.NullOr(Schema.String),
@@ -594,7 +594,7 @@ export const NewProjectDefaults = Schema.Struct({
   rotateAccounts: Schema.Boolean,
   accountStrategy: AccountStrategy,
   /** How a task ends when its plan doesn't say. */
-  end: Schema.Literals(['draft', 'ready', 'none']),
+  end: Schema.Literals(['draft', 'ready', 'none', 'here']),
   /** Whether a lead's commits go up to its pull request on their own. */
   pushCommits: Schema.Boolean,
   /** Whether a task's screenshots are posted to its pull request on their own. */
@@ -1416,7 +1416,7 @@ export const ProjectRulesView = Schema.Struct({
   alwaysAllow: Schema.Array(RuleKind),
   commands: Schema.Array(CommandRule),
   /** How a task ends when its plan doesn't say; null: a draft pull request where Althar is connected to the host, else its branch. */
-  end: Schema.NullOr(Schema.Literals(['draft', 'ready', 'none'])),
+  end: Schema.NullOr(Schema.Literals(['draft', 'ready', 'none', 'here'])),
   /** Where new tasks start: a worktree of their own, or Local, in each repository's checkout here (ADR-091). */
   worksIn: WorksIn,
   /** Whether a task's lead resolves a conflict with its default branch on its own, without the person asking it. */
@@ -1922,6 +1922,20 @@ export const ChangeSummary = Schema.Struct({
   needs: Schema.optional(Schema.Array(MergeNeed)),
   /** The host explicitly allows this viewer to merge without its queue; the action rechecks it. */
   canBypassQueue: Schema.optional(Schema.Boolean),
+  /**
+   * Merge when checks pass, for an open one: `waiting` while Althar's merge line has it, to merge at `head` once its checks
+   * pass (through its host's queue, train or auto-merge where it has one), however it was asked for, or while a press of it
+   * is on its way there; `sent_back` where the last press came back without merging, with why, until it is pressed again.
+   * `press` names the press it answers (`MergeWhenGreen`'s `press`), where a press asked for it. Absent where neither.
+   */
+  whenGreen: Schema.optional(
+    Schema.Struct({
+      state: Schema.Literals(['waiting', 'sent_back']),
+      head: Schema.optional(Schema.String),
+      reason: Schema.optional(Schema.String),
+      press: Schema.optional(Schema.String),
+    }),
+  ),
 })
 export type ChangeSummary = typeof ChangeSummary.Type
 
@@ -1943,8 +1957,11 @@ export const Attachment = Schema.Struct({
 })
 export type Attachment = typeof Attachment.Type
 
-/** What a task does when its steps are done: open a draft pull request, open one for review, or push its branch only. */
-export const TaskEnd = Schema.Literals(['draft', 'ready', 'none'])
+/**
+ * What a task does when its steps are done: open a draft pull request, open one for review, push its branch only, or keep
+ * it on this Mac with nothing pushed (`here`), which the person can still ship later.
+ */
+export const TaskEnd = Schema.Literals(['draft', 'ready', 'none', 'here'])
 export type TaskEnd = typeof TaskEnd.Type
 
 /** The address as the message has it, which can differ from the one the tracker or host gives (`url`); none on a link unfurled before it was kept. */
@@ -2569,6 +2586,27 @@ export const CanvasItem = Schema.Struct({
 })
 
 /**
+ * An artifact started from a thread (ADR-104, "An artifact in the thread that started it"): its own chat draws it, and the
+ * thread that started it shows it as a picture, drawing while its chat draws the first version, then its latest. Each later
+ * version arrives there as an item of its own, `version` saying which; the earlier fold to a line. Althar posts it; what it
+ * shows is read from the artifact, so the item holds only which.
+ */
+export const ArtifactItem = Schema.Struct({
+  ...itemFields,
+  kind: Schema.Literal('artifact'),
+  content: Schema.Struct({
+    /** Its chat's task and thread, and the project it is in: what it shows is read from there. */
+    taskId: Schema.String,
+    threadId: Schema.String,
+    projectId: Schema.String,
+    /** What it is, as whoever started it named it. */
+    title: Schema.String,
+    /** The version that arrived; null for the item posted as it started, which shows the latest. */
+    version: Schema.NullOr(Schema.Int),
+  }),
+})
+
+/**
  * Something heard from outside, written by someone else: a comment or a
  * review on the task's pull request, its checks finishing, its being merged,
  * closed or marked ready. It reads as a quoted note, not either side of the
@@ -2677,6 +2715,16 @@ export const ProjectWorker = Schema.Struct({
   readiness: Schema.optionalKey(WorkerReadiness),
   /** What the project's files need that it lacks, where they need anything it lacks. */
   needs: Schema.optionalKey(Schema.Array(ToolNeed)),
+  /**
+   * It runs tasks side by side, as many at once as the home starts there, and keeps a task's folder through the home's
+   * absence; `busy` is then only while it updates. An older release runs one task at a time.
+   */
+  sideBySide: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Enrolled and allowed on the project, not connected now: listed so the window can say so; nothing is placed on it until
+   * it is back. None from an older home, which lists only those connected.
+   */
+  offline: Schema.optionalKey(Schema.Literal(true)),
 })
 export type ProjectWorker = typeof ProjectWorker.Type
 export type WorkerCapacity = typeof WorkerCapacity.Type
@@ -2734,6 +2782,16 @@ export const HomeWorker = Schema.Struct({
   projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** The home's task it runs now, or went offline during, where it holds one. */
   task: Schema.NullOr(Schema.Struct({ taskId: Schema.String, threadId: Schema.String, title: Schema.String, project: Schema.String })),
+  /**
+   * When it was last connected, ISO 8601: since `connectedAt`, until `leftAt` where it has left since. Null for one that
+   * has never connected to this home; none where the home can't say (one enrolled before it kept this, or an older home).
+   */
+  seen: Schema.optionalKey(Schema.NullOr(Schema.Struct({ connectedAt: Schema.String, leftAt: Schema.optionalKey(Schema.String) }))),
+  /**
+   * The ids of the one-time codes it joined with (`CreateWorkerCode`'s `id`), while each is kept: the same worker may join
+   * with a second while its first is kept.
+   */
+  joinedWith: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type HomeWorker = typeof HomeWorker.Type
 
@@ -2746,6 +2804,8 @@ export const HomeWorkers = Schema.Struct({
   enabled: Schema.Boolean,
   workers: Schema.Array(HomeWorker),
   adds: Schema.optionalKey(Schema.Boolean),
+  /** Where a worker may reach the home now, `host:port`, best first, as it gives a worker it adds; none where it can't say. */
+  addresses: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 
 /** A worker the home signed, as the window hands it to the worker it sets up: all it needs to reach the home and prove who it is. */
@@ -2830,7 +2890,9 @@ export type PlacesWhy = typeof PlacesWhy.Type
  * Work waiting for a place among the agents this machine runs at once
  * (ADR-032), as it says why: how many tasks' agents are busy, which hold the
  * places, and how many the machine runs at once. It starts on its own, oldest
- * first, when one is free.
+ * first, when one is free. `busy` and `holders` are every agent at work here,
+ * the waiting task's own among them, so they read as the load peek does. A task
+ * with an agent of its own starting or in a turn says none: it is at work.
  */
 export const Queued = Schema.Struct({
   busy: Schema.Int,
@@ -2843,6 +2905,11 @@ export const Queued = Schema.Struct({
    * fewer agents work (`atOnce` < `configured`). It starts as that frees up, or at once where the person starts it anyway.
    */
   held: Schema.optional(PlacesWhy),
+  /**
+   * Waits for the home's worker its accepted plan placed it on, by name: the worker runs one task at a time, and runs
+   * another now. Nothing of this computer's holds it, so `busy` and `holders` are that worker's.
+   */
+  worker: Schema.optional(Schema.String),
 })
 export const WorkPlaces = Schema.Struct({
   ...Queued.fields,
@@ -2858,8 +2925,8 @@ export type Queued = typeof Queued.Type
  * load popover and the Agents at once slider: how many are at work, the
  * person's number (or the default), how many may work for now, fewer while
  * the home's computer is under load, and why, and how many tasks wait for
- * one. The number counts every agent the home starts, wherever it runs:
- * `onWorkers` says how many of those at work run on its workers.
+ * one. The number counts the agents at work on the home's own computer: those
+ * on its workers take none of its places, and `onWorkers` counts them apart.
  */
 export const Places = Schema.Struct({
   busy: Schema.Int,
@@ -2867,8 +2934,9 @@ export const Places = Schema.Struct({
   atOnce: Schema.Int,
   /** Null while as many may work as the number says. */
   why: Schema.NullOr(PlacesWhy),
+  /** How many tasks wait for a place with no agent of their own at work. */
   waiting: Schema.Int,
-  /** Of `busy`, those on the home's workers rather than its own computer; none where an older home doesn't say. */
+  /** Besides `busy`, the agents at work on the home's workers; none where an older home doesn't say (it counted them in `busy`). */
   onWorkers: Schema.optionalKey(Schema.Int),
 })
 export type Places = typeof Places.Type
@@ -3164,6 +3232,11 @@ export const TaskCard = Schema.Struct({
   kind: TaskKind,
   /** The task whose lead started it (ADR-097: leads start tasks), which its card names; absent for one the person or the coordinator started. */
   startedBy: Schema.optional(Schema.Struct({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String })),
+  /**
+   * The worker it runs on now, by id, as its plan places it once started (ADR-103); absent on the home, before it starts,
+   * or from an older home. A move to the home drops it, whatever the worker still holds.
+   */
+  workerId: Schema.optional(Schema.String),
   /** A plain task's pictures and files, while it has some; null or absent otherwise. */
   handed: Schema.optional(Schema.NullOr(Handed)),
   /** The pull request a review task reads, and how its review stands; null or absent for any other task. */
@@ -3253,6 +3326,11 @@ export const TaskCard = Schema.Struct({
    * exchange, unless something of it waits on the person. Absent for a task on the board.
    */
   scratch: Schema.optional(Schema.Boolean),
+  /**
+   * An artifact's own chat (ADR-104, "Talking to an artifact"), on the board while it draws or asks the person something: the
+   * canvas it is about, null while it draws a new artifact's first version. Absent for any other task.
+   */
+  artifact: Schema.optional(Schema.Struct({ canvasId: Schema.NullOr(Schema.String) })),
   /**
    * What its lead left for the person to do on a tracker, where something waits: issues it drafted, to file, and changes it
    * proposed to its issue, to apply. Absent where none waits.
@@ -3979,6 +4057,7 @@ export const ThreadItem = Schema.Union([
   PicturesItem,
   TaskAskItem,
   CanvasItem,
+  ArtifactItem,
 ])
 export type ThreadItem = typeof ThreadItem.Type
 
@@ -6658,6 +6737,13 @@ const WorkApi = RpcGroup.make(
   ),
   /** Stops saving a canvas to its repository: what was committed stays there, and new versions stay in Althar. */
   command('StopSavingCanvas', { canvasId: Schema.String }, Schema.Void),
+  /** The person opened a canvas at a version: it is seen, up to that version, and no longer new to them. */
+  command('SeeCanvas', { canvasId: Schema.String, version: Schema.Number }, Schema.Void),
+  /**
+   * The person deletes a canvas for good: its versions, comments and save settings go, and its own chat is abandoned.
+   * What was committed to a repository stays there. Agents only ever archive (canvas_archive).
+   */
+  command('DeleteCanvas', { canvasId: Schema.String }, Schema.Void),
   /**
    * Points a running task at another branch to work toward, or its default with null (a task is a conversation plus parts):
    * rebased where nothing is pushed, else onto a fresh branch whose pull request opens into it. What it did, in words.
@@ -6788,7 +6874,7 @@ const WorkApi = RpcGroup.make(
       never: Schema.optional(Schema.Array(RuleKind)),
       alwaysAllow: Schema.optional(Schema.Array(RuleKind)),
       commands: Schema.optional(Schema.Array(CommandRule)),
-      end: Schema.optional(Schema.NullOr(Schema.Literals(['draft', 'ready', 'none']))),
+      end: Schema.optional(Schema.NullOr(Schema.Literals(['draft', 'ready', 'none', 'here']))),
       /** Where new tasks start; tasks under way stay where they are. */
       worksIn: Schema.optional(WorksIn),
       /** Turned on, the project's tasks that already conflict are resolved now, not at their next conflict. */
@@ -6904,6 +6990,33 @@ const WorkApi = RpcGroup.make(
     Schema.Void,
   ),
   /**
+   * Merge when checks pass: puts the task's pull request at `url` in Althar's merge line at the head the person saw, to merge
+   * once its checks pass, through its host's merge queue, merge train or auto-merge where it has one. A failed check, a push
+   * or a conflict sends it back, saying why (`whenGreen`). Refused where it moved on since `head`.
+   */
+  command(
+    'MergeWhenGreen',
+    {
+      taskId: Schema.String,
+      url: Schema.String,
+      head: Schema.String,
+      /** The press's own id, which the pull request's `whenGreen.press` names once it answers it. */
+      press: Schema.String,
+    },
+    Schema.Void,
+  ),
+  /** Don't merge: takes the pull request at `url` out of the merge line, and out of its host's queue, train or auto-merge. */
+  command(
+    'LeaveMergeLine',
+    {
+      taskId: Schema.String,
+      url: Schema.String,
+      /** Its own id, which `whenGreen.press` names where the host didn't let go of it. */
+      press: Schema.String,
+    },
+    Schema.Void,
+  ),
+  /**
    * Merges a task without a pull request into each of its repositories'
    * default branches on this Mac, up to the commit the person saw in each:
    * all or none, and nothing pushed. Its task settles.
@@ -6960,7 +7073,8 @@ const WorkApi = RpcGroup.make(
   call(
     'CreateWorkerCode',
     { name: Schema.String.check(Schema.isMaxLength(80)) },
-    Schema.Struct({ code: Schema.String, expiresAt: Schema.Number }),
+    // Its id: the worker that joins with it says it (`HomeWorker.joinedWith`). None from an older home.
+    Schema.Struct({ code: Schema.String, expiresAt: Schema.Number, id: Schema.optionalKey(Schema.String) }),
   ),
   /** The projects a worker may work on, as the person picks them: one taken off stops its run there. */
   command('SetWorkerProjects', { workerId: WorkerId, projectIds: Schema.Array(Schema.String).check(Schema.isMaxLength(256)) }, Schema.Void),

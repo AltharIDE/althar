@@ -11,6 +11,7 @@ import { assert, it } from '@effect/vitest'
 import { Context, Effect, Layer } from 'effect'
 
 import { workerCertificates } from '../../../packages/worker-protocol/integration/worker-certificates'
+import { attachedClient } from '../src/attachment'
 import { runWorkers, saveFetchedFile } from '../src/workers'
 
 it.live('configures a local worker listener and grants a certificate access to a project on its running home', () =>
@@ -40,7 +41,7 @@ it.live('configures a local worker listener and grants a certificate access to a
     assert.throws(() => run(...fetch, '--remote-profile', '/tmp/profile'), /require --ssh/)
     assert.throws(() => run(...fetch, '--thread', 'thr_' + '2'.repeat(32)), /thread ID on its own/)
     assert.throws(() => run('test-copy', '--thread', 'thr_' + '2'.repeat(32), '--into', root), /local test program after --/)
-    assert.throws(() => run('configure', '--port', '0'), /Choose a port/)
+    for (const port of ['zero', '0', '65536']) assert.throws(() => run('configure', '--port', port), /Choose a port/)
     assert.include(
       yield* run(
         'configure',
@@ -59,6 +60,18 @@ it.live('configures a local worker listener and grants a certificate access to a
 
     const repository = join(root, 'repository')
     execFileSync('git', ['init', '--quiet', '-b', 'main', repository])
+    execFileSync('git', [
+      '-C',
+      repository,
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@althar.test',
+      'commit',
+      '--allow-empty',
+      '-qm',
+      'Base',
+    ])
     const context = yield* Layer.build(
       services({
         database: join(defaults.profile, 'althar.sqlite'),
@@ -75,6 +88,25 @@ it.live('configures a local worker listener and grants a certificate access to a
       return yield* Context.get(context, Projects).open({ path: repository, envelope })
     }).pipe(Effect.provideContext(context))
     const endpoint = yield* listenLocalApi(defaults.profile).pipe(Effect.provideContext(context))
+    const { api } = yield* attachedClient({ kind: 'local', profile: defaults.profile, homeId: endpoint.homeId })
+    const task = yield* api.CreateTask({
+      commandId: `cmd_${'8'.repeat(32)}`,
+      projectId: project.projectId,
+      title: 'A task without a worker',
+    })
+    const out = join(root, 'unavailable.log')
+    const thread = ['--thread', task.threadId] as const
+    const byId = ['--project', project.projectId, '--task', task.id] as const
+    const byWorkspace = ['--workspace', `ws_${'3'.repeat(32)}`] as const
+    for (const selector of [thread, [...byId, ...byWorkspace]]) {
+      const missing = yield* Effect.flip(run('fetch-file', ...selector, '--path', 'out.log', '--out', out))
+      assert.propertyVal(missing, 'reason', 'NotFound')
+      assert.isFalse(existsSync(out))
+    }
+    const into = join(root, 'unavailable-copy')
+    const missingCopy = yield* Effect.flip(run('test-copy', ...thread, '--into', into, '--', process.execPath, '-e', 'process.exit(71)'))
+    assert.propertyVal(missingCopy, 'reason', 'NotFound')
+    assert.isFalse(existsSync(into))
     const enroll = (projectId: string) => run('enroll', '--certificate', certificates('enrolled.pem'), '--project', projectId)
     assert.include((yield* Effect.flip(enroll('proj_' + '9'.repeat(32)))).message, 'project is unavailable')
     const enrollment = JSON.parse(yield* enroll(project.projectId)) as { homeId: string; workerId: string; projectId: string }
@@ -111,9 +143,12 @@ it.live('saves only verified worker files and leaves an existing local file alon
     const payload = Buffer.from([0, 82, 255, 7])
     const sha256 = createHash('sha256').update(payload).digest('hex')
     const file = { sha256, size: payload.length, bodyBase64: payload.toString('base64') }
-    const invalid = yield* Effect.flip(Effect.tryPromise(() => saveFetchedFile(path, { ...file, sha256: '0'.repeat(64) })))
-    assert.include(String(invalid.cause), 'verified size and checksum')
-    assert.isFalse(existsSync(path))
+    for (const mismatch of [{ size: 3 }, { sha256: '0'.repeat(64) }, { bodyBase64: file.bodyBase64.replace(/=+$/, '') }]) {
+      const invalid = yield* Effect.flip(Effect.tryPromise(() => saveFetchedFile(path, { ...file, ...mismatch })))
+      assert.include(String(invalid.cause), 'verified size and checksum')
+      assert.isFalse(existsSync(path))
+      assert.deepStrictEqual(readdirSync(root), [])
+    }
     const saved = yield* Effect.promise(() => saveFetchedFile(path, file))
     assert.deepStrictEqual(JSON.parse(saved), { path, bytes: file.size, sha256 })
     const exists = yield* Effect.flip(Effect.tryPromise(() => saveFetchedFile(path, file)))

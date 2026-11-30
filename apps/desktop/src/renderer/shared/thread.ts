@@ -124,6 +124,8 @@ export type Part =
   | { readonly kind: 'pictures'; readonly id: string; readonly pictures: ReadonlyArray<ShownPicture> }
   /** A version of one of the project's canvases the agent published or opened (ADR-104): open under its work, a line that opens it. */
   | { readonly kind: 'canvas'; readonly id: string; readonly canvas: CanvasContent }
+  /** An artifact the agent started (ADR-104): open under what it said, a picture of it. */
+  | { readonly kind: 'artifact'; readonly id: string; readonly artifact: ArtifactContent }
 
 /** What a notice offers: parts set up twice, as a preset; or a review a lead or the coordinator offered a task (`offer_review`). */
 export type Offer = NonNullable<Extract<ThreadItem, { kind: 'notice' }>['content']['offer']>
@@ -143,6 +145,7 @@ export type TaskAskContent = Extract<ThreadItem, { kind: 'task_ask' }>['content'
 export type SettingChangeContent = Extract<ThreadItem, { kind: 'setting' }>['content']
 export type SmallChangeContent = Extract<ThreadItem, { kind: 'small_change' }>['content']
 export type ModelMoveContent = Extract<ThreadItem, { kind: 'model_move' }>['content']
+export type ArtifactContent = Extract<ThreadItem, { kind: 'artifact' }>['content']
 export type MergeLineContent = Extract<ThreadItem, { kind: 'merge_line' }>['content']
 
 /**
@@ -272,6 +275,8 @@ export type Block =
   | { readonly kind: 'model_move'; readonly id: string; readonly move: ModelMoveContent }
   /** The merge line for a branch: one card, kept current in place. */
   | { readonly kind: 'merge_line'; readonly id: string; readonly line: MergeLineContent }
+  /** A later version of an artifact this thread started, arrived as a picture of its own (ADR-104). */
+  | { readonly kind: 'artifact'; readonly id: string; readonly artifact: ArtifactContent }
   /**
    * The agent's turn runs on what it was last asked, and it hasn't said
    * anything yet: where its reply will start, held for it, with how long it
@@ -463,7 +468,10 @@ export interface Streamed {
 const noticeText = (content: NoticeContent) => (content.description === null ? content.title : `${content.title} ${content.description}`)
 
 const partOf = (
-  item: Extract<ThreadItem, { kind: 'agent_message' | 'agent_thought' | 'tool_call' | 'plan' | 'notice' | 'pictures' | 'canvas' }>,
+  item: Extract<
+    ThreadItem,
+    { kind: 'agent_message' | 'agent_thought' | 'tool_call' | 'plan' | 'notice' | 'pictures' | 'canvas' | 'artifact' }
+  >,
   streaming: ReadonlyMap<string, Streamed>,
   turnRunning: boolean,
   worktree: string | null,
@@ -617,6 +625,8 @@ const partOf = (
       return { kind: 'pictures', id: item.id, pictures: item.content.pictures }
     case 'canvas':
       return { kind: 'canvas', id: item.id, canvas: item.content }
+    case 'artifact':
+      return { kind: 'artifact', id: item.id, artifact: item.content }
   }
 }
 
@@ -678,10 +688,13 @@ const splitOf = (parts: ReadonlyArray<Part>, beforeStep: boolean, running: boole
     : beforeStep
       ? -1
       : parts.findLastIndex((part) => part.kind === 'message')
-  const open = (part: Part, index: number) => index === last || index === failed || part.kind === 'pictures' || part.kind === 'canvas'
+  const open = (part: Part, index: number) =>
+    index === last || index === failed || part.kind === 'pictures' || part.kind === 'canvas' || part.kind === 'artifact'
+  const said = parts.filter(open)
   return {
     work: parts.filter((part, index) => !open(part, index)),
-    said: parts.filter(open),
+    // An artifact it started shows under what it said of it, however the turn went.
+    said: [...said.filter((part) => part.kind !== 'artifact'), ...said.filter((part) => part.kind === 'artifact')],
   }
 }
 
@@ -983,6 +996,11 @@ export const blocksOf = (
         continue
       case 'model_move':
         blocks.push({ kind: 'model_move', id: item.id, move: item.content })
+        continue
+      case 'artifact':
+        // Started here, it is part of the turn that started it; a later version arrives as a picture of its own.
+        if (item.content.version === null) break
+        blocks.push({ kind: 'artifact', id: item.id, artifact: item.content })
         continue
       case 'merge_line':
         // A card still moving is the pill's, on the composer's edge; one all in stands where it was asked.

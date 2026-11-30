@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 import type { Fetch } from '@althar/connectors'
 import { emitterPort } from '@althar/contracts'
@@ -12,6 +12,7 @@ import {
   connection,
   Connectivity,
   databaseIn,
+  taskRoot,
   Failures,
   Folders,
   Instance,
@@ -44,6 +45,7 @@ import { profileInUse } from './profileInUse'
 import { pagesWith } from './pages'
 import { computerWith } from './computer'
 import type { ComputerDone, ComputerOwner } from '@althar/runtime/computerBridge'
+import { canvasTokens } from '../main/canvases/tokens'
 import { screenshotsWith, type Taken } from './screenshots'
 import { sealingWith } from './sealing'
 import { openInBrowser, openInTerminal } from './terminal'
@@ -167,6 +169,19 @@ const failingUpdate =
     ? { extraMigrations: [{ key: '9999_fails_on_purpose', statements: ['INSERT INTO no_such_table VALUES (1)'] }] }
     : {}
 
+/*
+ * Where new tasks' folders go (DEV-145): the folder the person chose in Settings while it can be used, else ALTHAR_WORKTREES, which the
+ * main process sets to the default. Checked here, each time a task's folder is made, so a drive taken out or put back counts whether
+ * or not Settings is open, an automation's task too; main only says when the person chooses another. Folders already made stay where
+ * they are: the store holds their paths. Read through `liveRoot` on the config the services are given, never copied out of it.
+ */
+const chosenRoot = process.env.ALTHAR_CHOSEN_WORKTREES
+const roots = taskRoot(required('ALTHAR_WORKTREES'), chosenRoot !== undefined && isAbsolute(chosenRoot) ? chosenRoot : null, () =>
+  performance.now(),
+)
+const liveRoot = <T extends object>(config: T): T =>
+  Object.defineProperty(config, 'worktreeRoot', { get: () => roots.root(), enumerable: true, configurable: true })
+
 const options = {
   database: databaseIn(profile),
   // A copy of the store before an update migrates it, the newest three.
@@ -187,6 +202,8 @@ const options = {
   openTerminal: openInTerminal,
   openUrl: openInBrowser,
   screenshot: screenshots.ask,
+  // What canvas_look serves beside a canvas's files, as the canvas view does (main/canvases/serve.ts).
+  canvasTokens: canvasTokens(),
   page: pages.ask,
   computer: computer.ask,
   computerEnded: (owner: ComputerOwner) => parent.postMessage({ type: 'computer-turn-ended', owner }),
@@ -332,18 +349,20 @@ const program = Effect.gen(function* () {
     'services',
     Layer.build(
       services(
-        fake === undefined
-          ? {
-              ...(device === undefined ? options : { ...options, onDevice: device.onDevice, probeRoot: join(profile, 'probe') }),
-              ...workerOptions,
-              ...signIns,
-              secrets,
-              fetch: appFetch,
-              // What is known of models, for the coordinator to weigh (ADR-015): fetched as the runtime starts, kept in the profile.
-              modelFacts: { url: MODEL_LIST, cache: join(profile, 'model-facts.json'), fetch: appFetch },
-              ...fakeHost,
-            }
-          : { ...options, ...fake, ...workerOptions },
+        liveRoot(
+          fake === undefined
+            ? {
+                ...(device === undefined ? options : { ...options, onDevice: device.onDevice, probeRoot: join(profile, 'probe') }),
+                ...workerOptions,
+                ...signIns,
+                secrets,
+                fetch: appFetch,
+                // What is known of models, for the coordinator to weigh (ADR-015): fetched as the runtime starts, kept in the profile.
+                modelFacts: { url: MODEL_LIST, cache: join(profile, 'model-facts.json'), fetch: appFetch },
+                ...fakeHost,
+              }
+            : { ...options, ...fake, ...workerOptions },
+        ),
       ),
     ).pipe(
       Effect.catchTags({
@@ -502,6 +521,7 @@ parent.on('message', (message) => {
     readonly online?: boolean
     readonly on?: boolean
     readonly owners?: unknown
+    readonly chosen?: unknown
   } | null
   const port = message.ports[0]
   if (data?.type === 'sealed' && data.requestId !== undefined) {
@@ -523,6 +543,10 @@ parent.on('message', (message) => {
     )
   if (data?.type === 'online' && typeof data.online === 'boolean') tellOnline(data.online)
   if (data?.type === 'load' && typeof data.on === 'boolean') tellLoad(data.on)
+  // Where new tasks' folders go from now on; only an absolute path, as the main process checked it.
+  // The person chose another place for new tasks' folders, or the default again (null).
+  if (data?.type === 'task-root' && (data.chosen === null || (typeof data.chosen === 'string' && isAbsolute(data.chosen))))
+    roots.choose(data.chosen)
   // Interrupting the program closes its scope: every session is stopped and recorded first.
   if (data?.type === 'shutdown') {
     Effect.runFork(Effect.logInfo('Runtime stopping').pipe(Effect.provide(Logger.layer([stdoutLogger]))))

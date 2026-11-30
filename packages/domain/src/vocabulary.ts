@@ -148,6 +148,8 @@ export const ThreadItemKind = Schema.Literals([
   'canvas',
   /** The merge line for a branch, in the thread of whoever asked for the merges: one card listing each pull request with where it stands. Althar posts it and keeps it current. */
   'merge_line',
+  /** An artifact in the thread that started it (ADR-104): a picture of it, drawing, then its latest; a later version arriving as one of its own. Althar posts it. */
+  'artifact',
 ])
 export type ThreadItemKind = typeof ThreadItemKind.Type
 

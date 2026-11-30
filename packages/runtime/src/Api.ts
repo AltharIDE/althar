@@ -1,6 +1,7 @@
 import { controlGoal, goalLine, goalThread, pauseGoal, readGoal } from './threadGoals'
 import { DevicePairings } from './DevicePairings'
 import { taskWorker } from './workerExecution'
+import { homeCopyFile } from './homeCopyFile'
 import { WorkerSnapshots } from './WorkerSnapshots'
 import { workerPreviewSockets } from './workerPreviewSockets'
 import { agentCatalogHandlers } from './AgentCatalog'
@@ -58,6 +59,7 @@ import { Artifacts } from './Artifacts'
 import { pictureType } from './artifactFiles'
 import { Automations } from './Automations'
 import { Changes } from './Changes'
+import { MergeLine } from './MergeLine'
 import {
   approve,
   checkUpdates,
@@ -104,7 +106,7 @@ import { localTasksIn } from './local'
 import { PARENT_KEPT, tellOf, toldOf } from './forks'
 import { namedRemotes } from './git'
 import { MachineLoad } from './MachineLoad'
-import { homeWorkers } from './homeWorkers'
+import { homeWorkers, offlineWorkers } from './homeWorkers'
 import { modelRooms } from './modelRooms'
 import { PlanUsage } from './PlanUsage'
 import { Issues } from './Issues'
@@ -201,7 +203,7 @@ import { makeBranch } from './newBranch'
 import { agentTools, forgetSkillRoles, setSkillRoles, setToolInProject, setToolRoles, syncIo } from './agentTools'
 import { addServer, removeServer, serverDetail } from './mcpAdd'
 import { checkHealth } from './mcpHealth'
-import { Canvases } from './Canvases'
+import { Canvases, deleteCanvas, seeCanvas } from './Canvases'
 import { CanvasSaves } from './CanvasSaves'
 import { Elsewhere } from './Elsewhere'
 import { openWords } from './elsewhere/open'
@@ -456,6 +458,7 @@ export const handlers = apiLayer(
     const connections = yield* Connections
     const issues = yield* Issues
     const pullRequests = yield* Changes
+    const mergeLine = yield* MergeLine
     const screenshots = yield* PullRequestScreenshots
     const busy = yield* Busy
     const automations = yield* Automations
@@ -1370,9 +1373,11 @@ export const handlers = apiLayer(
         api(
           Effect.gen(function* () {
             const workers = config.workers?.list(projectId) ?? []
+            // Those allowed on it and not connected now, so the window says so rather than leaving them out: never placed on.
+            const away = offlineWorkers(config.workers, projectId, workers)
             // What the project's files need that each lacks, for a worker that has checked itself.
-            if (workers.every((worker) => worker.readiness === undefined)) return workers
-            return withNeeds(workers, yield* checkoutNeeds(projectId).pipe(Effect.orElseSucceed(() => [])))
+            if (workers.every((worker) => worker.readiness === undefined)) return [...workers, ...away]
+            return [...withNeeds(workers, yield* checkoutNeeds(projectId).pipe(Effect.orElseSucceed(() => []))), ...away]
           }).pipe(Effect.provideService(Instance, instance)),
         ),
       ListTasks: ({ projectId }) => api(queries.tasks(projectId)),
@@ -1440,15 +1445,27 @@ export const handlers = apiLayer(
       // the project's artifacts from the moment it starts, until its first canvas.
       ListArtifactsDrawing: ({ projectId }) =>
         api(
-          Effect.map(
-            sql<{ taskId: string; threadId: string; projectId: string; title: string; startedAt: string }>`
-              SELECT k.id AS task_id, t.id AS thread_id, k.project_id, k.title, k.created_at AS started_at
+          Effect.gen(function* () {
+            // At work: mid-turn, a session starting, or first words that no session has taken up yet.
+            const turning = new Set((yield* sessions.onTasks).flatMap((one) => (one.turnRunning ? [one.taskId] : [])))
+            const rows = yield* sql<{
+              taskId: string
+              threadId: string
+              projectId: string
+              title: string
+              startedAt: string
+              starting: number
+            }>`
+              SELECT k.id AS task_id, t.id AS thread_id, k.project_id, k.title, k.created_at AS started_at,
+                (EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id AND s.state = 'starting')
+                  OR (NOT EXISTS (SELECT 1 FROM provider_sessions s WHERE s.thread_id = t.id)
+                    AND EXISTS (SELECT 1 FROM user_inputs i WHERE i.thread_id = t.id AND i.state = 'queued'))) AS starting
               FROM tasks k JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
               WHERE k.project_id = ${projectId} AND k.artifact_chat = 1 AND k.artifact_canvas_id IS NULL
                 AND k.state IN ('open', 'draft')
-              ORDER BY k.created_at DESC, k.id DESC`,
-            (rows) => rows.map((row) => ({ ...row })),
-          ),
+              ORDER BY k.created_at DESC, k.id DESC`
+            return rows.map(({ starting, ...row }) => ({ ...row, working: starting === 1 || turning.has(row.taskId) }))
+          }),
         ),
       GetCanvas: ({ canvasId }) => api(canvases.get(canvasId)),
       GetArtifactsPlace: ({ projectId }) => api(canvasSaves.place(projectId)),
@@ -2033,7 +2050,8 @@ export const handlers = apiLayer(
                   ? 'An aside runs on the home.'
                   : workerId === 'auto' && worker === undefined
                     ? automaticWorkerUnavailable
-                    : workerProblem(worker, steps)
+                    : // Picked by name, a worker at work on another task takes it anyway: it waits in Up next for the worker.
+                      workerProblem(worker, steps, 1, workerId !== 'auto')
                 if (message !== undefined) return yield* new ApiError({ reason: 'Invalid', message })
                 repositoryLimit =
                   workerId === 'auto'
@@ -2336,6 +2354,24 @@ export const handlers = apiLayer(
       SetArtifactsHome: ({ commandId, projectId, home }) => once(commandId, api(canvasSaves.setHome(projectId, home))),
       SaveCanvas: ({ commandId, ...asked }) => once(commandId, api(canvasSaves.save(asked))),
       StopSavingCanvas: ({ commandId, canvasId }) => once(commandId, api(canvasSaves.stop(canvasId))),
+      DeleteCanvas: ({ commandId, canvasId }) =>
+        once(
+          commandId,
+          api(
+            Effect.gen(function* () {
+              // Its own chat stops first, so it can't publish it again, and doesn't linger as one still drawing.
+              const chats = yield* sql<{ id: string }>`
+                SELECT id FROM tasks WHERE artifact_chat = 1 AND artifact_canvas_id = ${canvasId} AND state IN ('open', 'draft')`
+              for (const chat of chats) {
+                const said = yield* envelope('task.abandon', { taskId: chat.id }, commandId)
+                yield* tasks.abandon({ envelope: said, taskId: chat.id })
+              }
+              yield* Effect.provideService(deleteCanvas(canvasId), Ledger, ledger)
+            }),
+          ),
+        ),
+      SeeCanvas: ({ commandId, canvasId, version }) =>
+        once(commandId, api(Effect.provideService(seeCanvas(canvasId, version), Ledger, ledger))),
       ShelveTask: ({ commandId, taskId, shelf }) =>
         once(
           commandId,
@@ -2773,6 +2809,32 @@ export const handlers = apiLayer(
         ),
       ClosePullRequest: ({ commandId, taskId, url, deleteBranch }) =>
         once(commandId, api(Effect.map(pullRequests.close(taskId, url, { deleteBranch }), ({ branch }) => ({ branch })))),
+      MergeWhenGreen: ({ commandId, taskId, url, head, press }) =>
+        once(
+          commandId,
+          api(
+            Effect.gen(function* () {
+              const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
+              if (task === undefined) return yield* new ChangeRefused({ message: 'That task is gone.' })
+              yield* mergeLine
+                .press({ projectId: task.projectId, taskId, url, head, pressId: press })
+                .pipe(Effect.mapError((refusal) => new ChangeRefused({ message: refusal.message })))
+            }),
+          ),
+        ),
+      LeaveMergeLine: ({ commandId, taskId, url, press }) =>
+        once(
+          commandId,
+          api(
+            Effect.gen(function* () {
+              const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
+              if (task === undefined) return
+              yield* mergeLine
+                .unpress({ projectId: task.projectId, taskId, url, pressId: press })
+                .pipe(Effect.mapError((refusal) => new ChangeRefused({ message: refusal.message })))
+            }),
+          ),
+        ),
       MergeHere: ({ commandId, taskId, heads }) => once(commandId, api(Effect.asVoid(pullRequests.mergeHere(taskId, heads)))),
       Push: ({ commandId, taskId, head, url }) => once(commandId, api(Effect.asVoid(pullRequests.push(taskId, head, url)))),
       ReplacePullRequest: ({ commandId, taskId, head, replaces, url }) =>
@@ -3086,9 +3148,19 @@ export const handlers = apiLayer(
             const read = config.workers?.readFile
             if (site === undefined || workerId === null || read === undefined)
               return yield* new ApiError({ reason: 'NotFound', message: 'This worker file is unavailable.' })
-            const file = yield* read({ workerId, projectId, worktree: site.path, path: relativePath }).pipe(
-              Effect.mapError((error) => new ApiError({ reason: 'NotFound', message: error.message })),
-            )
+            // Nothing of the task open on its worker: the home's copy is all of its work, read as the worker would read its own.
+            const open = config.workers?.holds?.({ workerId, projectId, worktree: site.path }) ?? true
+            const file = open
+              ? yield* read({ workerId, projectId, worktree: site.path, path: relativePath }).pipe(
+                  Effect.mapError((error) => new ApiError({ reason: 'NotFound', message: error.message })),
+                )
+              : yield* Effect.promise(() => homeCopyFile(site.path, relativePath)).pipe(
+                  Effect.flatMap((found) =>
+                    found === null
+                      ? Effect.fail(new ApiError({ reason: 'NotFound', message: `The task has no file at ${relativePath}.` }))
+                      : Effect.succeed(found),
+                  ),
+                )
             return { sha256: file.sha256, size: file.bytes.byteLength, bodyBase64: Buffer.from(file.bytes).toString('base64') }
           }),
         ),

@@ -116,8 +116,12 @@ A waiting step is written in the store as held for a busy computer, and a
 waiting round keeps what it will ask its lead. After a restart they wait on in
 the same order. A waiting task can be stopped, and resumed it waits again.
 While its first step waits, its plan can still be changed. Its card and view
-say what it waits for, such as "Waiting: 4 of 4 agents busy on this Mac". A
-waiting task is left out of its own count, so it never waits behind itself.
+say what it waits for, such as "Waiting: 4 of 4 agents busy on this Mac". The
+count and the tasks named on hover are every agent at work on this computer,
+the task's own among them, so every card and the load meter say the same
+number. A task with an agent of its own starting or in a turn doesn't say it
+waits, and the load meter doesn't count it among those that do: it is at work,
+and what else of it waits, such as a helper, goes on beside that.
 Up next keeps no line of the computer's places: the load meter's popover shows
 Agents beside CPU and memory, how many are at work of the number and how many
 tasks wait, and it and the Agents at once slider say when host pressure lets
@@ -432,6 +436,7 @@ how it stands.
 ## Changes
 
 - 8 Nov 2026: written from the ADRs under Replaces.
+- 29 Nov 2026: cards, Up next and the load meter count the same agents at work, a waiting task's own included, and a task with an agent at work isn't said or counted to wait.
 - 23 Nov 2026: what host pressure holds back is said in Up next, on the held task's header and chip, and Start anyway starts one as the person's own start.
 - 16 Nov 2026: tasks wait for their blockers, plain ones the coordinator and leads set, and start by themselves once they have merged (DEV-228, DEV-230).
 - 12 Nov 2026: leads can yield on durable external conditions and resume when they are met, without holding an agent place (DEV-176).

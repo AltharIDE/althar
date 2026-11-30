@@ -2,6 +2,7 @@ import { readGoal } from './threadGoals'
 import { standInOf } from './standIn'
 import { Limits } from './Limits'
 import { errandRecords } from './Errands'
+import { whenGreenOf } from './whenGreen'
 import { errandCardLines } from './errandWords'
 import { externalWaitOf } from './externalWaits'
 import { placingOf } from './taskPlaces'
@@ -69,7 +70,9 @@ import {
   plainTitle,
   shipsToOpen,
   toolPhrase,
+  type Queued,
   type WorkPlaces,
+  workerName,
 } from '@althar/contracts'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
@@ -793,6 +796,20 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
         },
       }
     }
+    case 'artifact': {
+      const version = field(content, 'version')
+      return {
+        ...base,
+        kind: 'artifact',
+        content: {
+          taskId: text(content, 'taskId'),
+          threadId: text(content, 'threadId'),
+          projectId: text(content, 'projectId'),
+          title: text(content, 'title'),
+          version: typeof version === 'number' ? version : null,
+        },
+      }
+    }
     case 'question': {
       const payload = parse(row.questionPayload ?? '{}')
       const state = row.questionState === 'answered' ? 'answered' : row.questionState === 'open' ? 'open' : 'withdrawn'
@@ -1023,13 +1040,16 @@ interface Shown {
   readonly json: string
 }
 
+/** The places as cards read them, with the home's worker each holder runs on, by its place in `holders`; none for here. */
+type PlacesRead = WorkPlaces & { readonly away: ReadonlyArray<string | undefined> }
+
 /**
  * Where the read under way stands in the change feed, as it first asked: the cards it gives out are as of then, at least.
  * And what its kept cards' looks said (standsOn.ts), each looked at once however many cards stood on it.
  */
 const ReadAt = Context.Reference<{
   at?: number
-  places?: Deferred.Deferred<WorkPlaces, SqlError.SqlError>
+  places?: Deferred.Deferred<PlacesRead, SqlError.SqlError>
   readonly looked: Map<string, Promise<string>>
 } | null>('@althar/runtime/Queries/ReadAt', {
   defaultValue: () => null,
@@ -2094,8 +2114,10 @@ export class Queries extends Context.Service<
                     (SELECT coalesce(o.name, o.branch) FROM workspaces o WHERE o.id = w.waits_for) AS waits_for,
                     (SELECT json_extract(l.snapshot, '$.words.short') || ' ' || json_extract(l.snapshot, '$.words.prefix') ||
                         json_extract(l.snapshot, '$.number')
-                      FROM external_links l
-                      WHERE l.task_id = w.task_id AND l.kind = 'change' AND json_extract(l.snapshot, '$.source') = w.toward
+                      FROM workspaces o JOIN repository_changes oc ON oc.workspace_id = o.id
+                      JOIN external_links l ON l.url = oc.pull_request_url AND l.kind = 'change' AND l.task_id = w.task_id
+                      -- Its change below in the same repository, as Merge finds it: a branch of that name elsewhere isn't.
+                      WHERE o.task_id = w.task_id AND o.binding_id = w.binding_id AND o.branch = w.toward AND o.id <> w.id
                         AND json_extract(l.snapshot, '$.state') = 'open'
                       ORDER BY l.created_at DESC LIMIT 1) AS below
                   FROM repository_changes c JOIN repository_bindings b ON b.id = c.binding_id
@@ -2138,10 +2160,12 @@ export class Queries extends Context.Service<
                       LIMIT 1`
                         const held = pushing?.get(change.url)
                         const pictures = screenshots.get(change.url)
+                        const green = yield* whenGreenOf(change.url)
                         const shown = {
                           ...change,
                           ...(held === undefined ? {} : { pushing: held }),
                           ...(pictures === undefined ? {} : { screenshots: pictures }),
+                          ...(green === undefined ? {} : { whenGreen: green }),
                         }
                         if (here === undefined || !(yield* there(here.path))) return withPushed(shown)
                         return withPushed({ ...shown, ...(yield* againstPullRequest(here, change.head, here.headCommit, here.base)) })
@@ -2260,6 +2284,7 @@ export class Queries extends Context.Service<
         const titles = new Map(tasks.map((task) => [task.id, task.title]))
         return {
           ...now,
+          away: now.holders.map((holder) => holder.workerId),
           holders: yield* Effect.forEach(now.holders, (holder) =>
             Effect.gen(function* () {
               const live = holder.threadId !== null ? yield* sessions.running(holder.threadId) : Option.none()
@@ -2284,17 +2309,38 @@ export class Queries extends Context.Service<
         const read = yield* ReadAt
         if (read === null) return yield* readWorkPlaces
         if (read.places !== undefined) return yield* Deferred.await(read.places)
-        const places = Deferred.makeUnsafe<WorkPlaces, SqlError.SqlError>()
+        const places = Deferred.makeUnsafe<PlacesRead, SqlError.SqlError>()
         read.places = places
         return yield* readWorkPlaces.pipe(Effect.onExit((exit) => Deferred.done(places, exit)))
       })
 
-      /** A task never waits behind itself: its own places aren't among those it waits for. Held back for now, it says why. */
+      /** A worker as the window names it: as the person added it, else by its system and the end of its id. */
+      const workerNamed = (workerId: string) => {
+        const worker = config.workers?.enrolled?.()?.find((one) => one.workerId === workerId)
+        return workerName({
+          workerId,
+          ...(worker?.name === undefined ? {} : { name: worker.name }),
+          ...(worker?.capacity === undefined ? {} : { capacity: worker.capacity }),
+        })
+      }
+
+      /**
+       * What a task with work waiting says it waits for. None while one of its own agents is starting or in a turn: the task is at
+       * work, and what else of it waits (a helper, say) goes on beside that. Else the count and holders are every agent at
+       * work here, those on workers left out, as the load peek counts them. Held back for now, it says why. Waiting for the
+       * home's worker its plan placed it on, what holds it is that worker's task, by the worker's name.
+       */
       const queuedNow = (taskId: string) =>
         Effect.gen(function* () {
-          const [now, held] = [yield* workPlaces, (yield* (yield* Busy).held).get(taskId)]
-          const holders = now.holders.filter((holder) => holder.taskId !== taskId)
-          return { ...now, busy: holders.length, holders, ...(held === undefined ? {} : { held }) }
+          const busy = yield* Busy
+          const { away, ...now } = yield* workPlaces
+          if (now.holders.some((holder) => holder.taskId === taskId && holder.reason !== 'background')) return null
+          const held = (yield* busy.held).get(taskId)
+          const worker = (yield* busy.waitsForWorker).get(taskId)
+          const holders = now.holders.filter((_, i) => away[i] === worker)
+          if (worker !== undefined)
+            return { ...now, busy: holders.length, atOnce: 1, holders, worker: workerNamed(worker) } satisfies Queued
+          return { ...now, busy: holders.length, holders, ...(held === undefined ? {} : { held }) } satisfies Queued
         })
 
       /** A project's line, read once in a read: the cards that read it at once share it. */
@@ -2491,6 +2537,8 @@ export class Queries extends Context.Service<
             runPlan: string | null
             local: number
             shelf: string | null
+            artifactChat: number
+            artifactCanvasId: string | null
             toward: string | null
             parentId: string | null
             parentSlug: string | null
@@ -2523,7 +2571,7 @@ export class Queries extends Context.Service<
               -- Whether it works Local, in its repositories' own checkouts here (ADR-091).
               (SELECT count(*) FROM workspaces lw WHERE lw.task_id = k.id AND lw.device_id = ${instance.deviceId} AND lw.kind = 'checkout')
                 AS local,
-              k.shelf,
+              k.shelf, k.artifact_chat, k.artifact_canvas_id,
               -- The branch its work goes into, where it isn't the default (ADR-093): its first repository's that says one.
               (SELECT tw.toward FROM workspaces tw JOIN repository_bindings tb ON tb.id = tw.binding_id
                 WHERE tw.task_id = k.id AND tw.device_id = ${instance.deviceId} AND tw.toward IS NOT NULL
@@ -2956,6 +3004,10 @@ export class Queries extends Context.Service<
             ...(task.parentId === null || task.parentSlug === null || task.parentTitle === null || task.parentThread === null
               ? {}
               : { startedBy: { taskId: task.parentId, slug: task.parentSlug, title: task.parentTitle, threadId: task.parentThread } }),
+            // The worker it runs on now, as its plan places it once started: the board names it on the card.
+            ...((one) => (task.planState === 'accepted' && typeof one === 'string' && one !== '' ? { workerId: one } : {}))(
+              field(parameters, 'workerId'),
+            ),
             // What a plain task handed back, small on its card while it waits for the person.
             handed: kind === 'plain' ? yield* handedFor(task.threadId, latest?.content ?? null, task.runAt) : null,
             reviewing,
@@ -2995,7 +3047,7 @@ export class Queries extends Context.Service<
                       ? { startsAfter: Math.max(0, Math.round((Date.parse(task.startsAt) - Date.parse(task.proposedAt)) / 1000)) }
                       : {}),
                     reason: text(parameters, 'reason') || null,
-                    end: end === 'draft' || end === 'ready' || end === 'none' ? end : null,
+                    end: end === 'draft' || end === 'ready' || end === 'none' ? end : field(parameters, 'here') === true ? 'here' : null,
                     ...(field(parameters, 'reviewAfterMerge') === true ? { reviewAfterMerge: true } : {}),
                     // The preset its parts are, which the card's kicker names first (a task is a conversation plus parts).
                     // The one it was planned from, while its parts keep that preset's shape; else the one they are.
@@ -3063,6 +3115,8 @@ export class Queries extends Context.Service<
             ...(afterMerge === undefined ? {} : { afterMerge }),
             ...(changeCount > 1 ? { changeCount, changeMarks: marks } : {}),
             ...(task.shelf === 'scratch' ? { scratch: true } : {}),
+            // An artifact's own chat, on the board while it draws or asks (ADR-104): the canvas it is about, none while it draws the first.
+            ...(task.artifactChat === 1 ? { artifact: { canvasId: task.artifactCanvasId } } : {}),
             ...(task.issueDrafts + task.issueChanges > 0 ? { issues: { drafts: task.issueDrafts, changes: task.issueChanges } } : {}),
             ...(exchange === undefined ? {} : { latest: exchange }),
             ...(unsaid?.unsaid === 1 ? { unsaid: true } : {}),
@@ -4132,9 +4186,7 @@ export class Queries extends Context.Service<
           const isKey = Schema.is(NodeKey)
           const shaped = yield* Effect.forEach(runs, (run, index) =>
             Effect.gen(function* () {
-              const parameters = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(PlanParameters))(run.parameters).pipe(
-                Effect.orElseSucceed(() => null),
-              )
+              const parameters = Option.getOrNull(Schema.decodeUnknownOption(Schema.fromJsonString(PlanParameters))(run.parameters))
               const mine = revisions.filter((one) => one.executionId === run.executionId)
               const began = Option.match(decodeSteps(mine[0]?.graph), {
                 onNone: () => [],
@@ -4147,7 +4199,8 @@ export class Queries extends Context.Service<
                 parameters !== null &&
                 (run.planId !== null || parameters.publishes === true || parameters.ships !== undefined) &&
                 (parameters.end ??
-                  (here ? null : yield* (yield* Changes).endFor(projectId, taskId).pipe(Effect.orElseSucceed(() => null)))) !== null
+                  (here ? null : yield* (yield* Changes).endFor(projectId, taskId).pipe(Effect.orElseSucceed(() => null))) ??
+                  'here') !== 'here'
               // What started a follow-up: the person's message, or what the coordinator passed on, after the round before began.
               const before = runs[index - 1]?.createdAt ?? ''
               const ships = parameters?.ships !== undefined

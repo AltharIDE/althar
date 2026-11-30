@@ -22,6 +22,18 @@ import { bringProgram, workerAgentsIn } from './workerAgents'
 import type { Progress } from '@althar/runtime/installs'
 import { checkHere, checkWorker, linkShipped, shippedSandbox, workerPath, type CheckSystem } from './workerCheck'
 import { installTools } from './workerTools'
+import {
+  homeDial,
+  joinedWords,
+  ownNetwork,
+  reachHome,
+  resultOf,
+  unreachableWords,
+  type Dial,
+  type OwnNetwork,
+  type Tried,
+  type WorkerIdentity,
+} from './workerReach'
 
 /*
  * A worker, set up from the window (ADR-103): a signed worker release, published beside the home's. Nobody types
@@ -45,6 +57,11 @@ import { installTools } from './workerTools'
  * - `check`: whether its agents' sandbox starts, its tools, and each signed-in agent started once, which says its
  *   models (workerCheck.ts); kept where the worker reads it with its heartbeats. Setup ends with it, each start of the
  *   worker's service runs it (`althar-worker-check.service`), and the window's Check again runs it over SSH.
+ * - `reach [--worker <id>] [--add <host:port>…]`: whether its home takes it at each address its enrollment names, each tried at once as
+ *   its own connection is made, and its own network with whether it is on Tailscale (workerReach.ts): for the window's
+ *   SSH setup, where the worker doesn't connect. `--add` gives it the addresses its home has now first, as a home that
+ *   moved or took up Tailscale since has; where that changes them, its service starts again on them. `--worker`: the
+ *   worker the window asks about; where this computer is enrolled as another now, nothing is tried, written or restarted.
  * - `sandbox`: what only root may do to let the sandbox start (newer Ubuntu's AppArmor rule for bubblewrap), with
  *   `sudo -n` where this login may without a password; then the check again. Without, it only says the command.
  * - `tools <name@version>…`: what a project needs that the worker installs itself (workerTools.ts), before its setup.
@@ -215,6 +232,9 @@ export interface WorkerSystem {
   readonly bring: (id: AgentId, releases: ReadonlyArray<string>, progress?: Progress) => Promise<'adopted' | 'downloaded'>
   /** Readies a release just unpacked, by its own commands, before the worker moves to it (`prepare`); throws where it can't. */
   readonly prepare: (release: string) => Promise<void>
+  /** How `reach` tries an address (workerReach.ts), and this computer's own network. */
+  readonly dial?: Dial
+  readonly network?: () => OwnNetwork
 }
 /** A sign-in check's status as the worker keeps it: signed in, not, or `unknown` where the agent can't say. */
 export const signedInAs = (status: string): boolean | 'unknown' =>
@@ -521,8 +541,11 @@ export const join_ = async (code: string, name: string, out: (text: string) => v
   const publicKey = createPublicKey(createPrivateKey(key)).export({ type: 'spki', format: 'der' }).toString('base64url')
   const body = JSON.stringify({ token: read.token, publicKey, name })
   say(out, { step: 'enroll', state: 'started' })
-  let last = 'The home couldn’t be reached at any address the code gave.'
+  // What each address gave back, for the words where none takes the worker; and one that answered, where any did.
+  const tried: Tried[] = []
+  let answered: string | undefined
   for (const address of read.addresses) {
+    let heard = false
     const at = address.lastIndexOf(':')
     const host = address.slice(0, at).replace(/^\[|\]$/gu, '')
     try {
@@ -550,23 +573,85 @@ export const join_ = async (code: string, name: string, out: (text: string) => v
             })
           },
         )
-        asked.on('timeout', () => asked.destroy(new Error('timed out')))
+        asked.on('timeout', () => asked.destroy(Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' })))
         asked.on('error', reject)
         asked.end(body)
       })
+      heard = true
       if (answer.status !== 200) {
         const message = (answer.body as { message?: unknown }).message
         throw failed('Refused', typeof message === 'string' ? message : 'The home refused this worker.')
       }
       say(out, { step: 'enroll', state: 'done' })
       // The address that answered goes first: the home was there.
-      return await enroll(answer.body, out, [`${address.slice(0, at)}:${(answer.body as { port?: number }).port ?? ''}`])
+      await enroll(answer.body, out, [`${address.slice(0, at)}:${(answer.body as { port?: number }).port ?? ''}`])
+      // Enrolled at its home's enrollment port, which isn't the one its worker connects on: that one is tried as its own
+      // connection is, so a home whose firewall lets one through and not the other is said here, not left waiting.
+      const joined = await reachWith(await enrolledAs())
+      if (!joined.tried.some((one) => one.result === 'answered'))
+        throw failed('JoinedUnreachable', joinedWords(joined.tried, (system.network ?? ownNetwork)()), 'connect')
+      say(out, { step: 'connect', state: 'done' })
+      return
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'Refused') throw error
-      last = `Couldn’t reach the home at ${address}.`
+      // Refused by its home, or joined and unable to connect: said as that, not as another address to try.
+      if (error instanceof Error && 'code' in error && (error.code === 'Refused' || error.code === 'JoinedUnreachable')) throw error
+      if (heard) answered ??= address
+      tried.push({ address, result: heard ? 'answered' : resultOf(error) })
     }
   }
-  throw failed('Unreachable', last)
+  if (answered !== undefined)
+    throw failed(
+      'Unreachable',
+      `The home answered at ${answered}, but this worker couldn’t join with what it said. Make a new code in Settings › Computers, then run its line.`,
+    )
+  throw failed('Unreachable', unreachableWords(tried, (system.network ?? ownNetwork)()))
+}
+
+/** What its enrollment keeps: the addresses its home gave it, and who it is to its home; none before it enrolled. */
+const enrolledAs = async () => {
+  const folder = workerFolder()
+  const lines = (await readPrivate(join(folder, 'enrollment'), 16384))?.toString('utf8').split('\n') ?? []
+  const [ca, cert, key] = await Promise.all(
+    ['home-ca.pem', 'worker.pem', 'worker.key'].map(async (name) => (await readPrivate(join(folder, name), 65536))?.toString('utf8')),
+  )
+  const identity: WorkerIdentity | undefined =
+    ca === undefined || cert === undefined || key === undefined || lines[2] === undefined || lines[2] === ''
+      ? undefined
+      : { ca, cert, key, serverName: lines[2] }
+  return { lines, addresses: lines.slice(3).filter((line) => line !== ''), identity }
+}
+
+/** Each address tried as its own connection is made, where it has what that takes; else as far as TCP. */
+const reachWith = async ({ addresses, identity }: Awaited<ReturnType<typeof enrolledAs>>) => {
+  const dial = system.dial ?? (identity === undefined ? undefined : homeDial(identity))
+  return { tried: await reachHome(addresses, dial === undefined ? {} : { dial }) }
+}
+
+/** The most addresses an enrollment keeps. */
+const MAX_ADDRESSES = 16
+const ADDRESS = /^[A-Za-z0-9.:[\]_-]{1,270}$/u
+
+/**
+ * Whether its home takes it at each address its enrollment names, and its own network (workerReach.ts). `add`: the
+ * addresses its home has now, put first where it lacks them; its service starts again on them where that changed them.
+ */
+export const reach = async (out: (text: string) => void, add: ReadonlyArray<string> = [], expected?: string) => {
+  const enrolled = await enrolledAs()
+  if (enrolled.addresses.length === 0) throw failed('NotEnrolled', 'This worker isn’t enrolled with a home yet.', 'reach')
+  // Asked about one worker, and enrolled as another since, as with another home: nothing tried, written or restarted.
+  if (expected !== undefined && enrolled.lines[1] !== expected)
+    throw failed('OtherEnrollment', 'This computer is enrolled as another worker now, as with another home.', 'reach')
+  const given = add.filter((one) => ADDRESS.test(one))
+  const addresses = [...new Set([...given, ...enrolled.addresses])].slice(0, MAX_ADDRESSES)
+  const refreshed = addresses.some((one) => !enrolled.addresses.includes(one))
+  if (refreshed) {
+    await writePrivate(join(workerFolder(), 'enrollment'), [...enrolled.lines.slice(0, 3), ...addresses].join('\n') + '\n', true)
+    // The worker reads them as it starts: again now, on them. It isn't connected, or it wouldn't be asked.
+    await systemctl('restart', SERVICE).catch(() => undefined)
+  }
+  const { tried } = await reachWith({ ...enrolled, addresses })
+  say(out, { step: 'reach', state: 'done', tried, own: (system.network ?? ownNetwork)(), ...(refreshed ? { refreshed: true } : {}) })
+  return tried
 }
 
 export const listAgents = async (out: (text: string) => void) => {
@@ -810,8 +895,15 @@ const latestManifest = async (fetcher: typeof fetch) => {
   throw failed('NoRelease', 'No release to update to.')
 }
 
-/** `althar-host worker …`: the window's, over SSH or with a code. Exits 1 with its words where it can't. */
-export const workerMain = async (args: ReadonlyArray<string>, out: (text: string) => void): Promise<number> => {
+/**
+ * `althar-host worker …`: the window's, over SSH or with a code. Exits 1 with its words where it can't. A code's `join`
+ * is run by the person in a terminal, who reads its failure as a plain line too (`plain`), not only as JSON.
+ */
+export const workerMain = async (
+  args: ReadonlyArray<string>,
+  out: (text: string) => void,
+  plain?: (text: string) => void,
+): Promise<number> => {
   const [command, ...rest] = args
   const flag = (name: string) => {
     const at = rest.indexOf(name)
@@ -848,6 +940,14 @@ export const workerMain = async (args: ReadonlyArray<string>, out: (text: string
       case 'check':
         await check(out)
         return 0
+      case 'reach': {
+        // Each address after --add, up to the next flag; --worker, the worker the window asks about.
+        const at = rest.indexOf('--add')
+        const worker = flag('--worker')
+        if (worker !== undefined && !/^wrk_[a-f0-9]{32}$/u.test(worker)) throw failed('InvalidRequest', 'That isn’t a worker.', 'reach')
+        await reach(out, at === -1 ? [] : rest.slice(at + 1).filter((one) => !one.startsWith('--')), worker)
+        return 0
+      }
       case 'prepare':
         // The updater's, with this release's own commands: the programs of the agents signed in here, for it.
         return (await prepareAgents(running(), out)) === 0 ? 0 : 1
@@ -876,6 +976,7 @@ export const workerMain = async (args: ReadonlyArray<string>, out: (text: string
     const step = error instanceof Error && 'step' in error && typeof error.step === 'string' ? error.step : command
     const message = error instanceof Error ? error.message : 'The worker couldn’t be set up.'
     say(out, { step: step ?? 'worker', state: 'failed', code, message })
+    if (command === 'join') plain?.(`\n${message}\n`)
     return 1
   }
 }
