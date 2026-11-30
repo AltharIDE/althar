@@ -349,8 +349,8 @@ export function ProjectView({
   onRoomChange?: (room: Room) => void
   /** The automation open as its own page in Automations, `new` for a new one; null for the tab. */
   automation?: string | null
-  /** The automation open, each time it changes, to be opened on again. */
-  onAutomationChange?: (automation: string | null) => void
+  /** The automation open, with the view it is on, each time either changes, to be opened on again. */
+  onAutomationChange?: (automation: string | null, room: Room) => void
   /** Counts the times its address asked for it, the screen kept in between: each time, it goes to the view, automation or section asked. */
   visit?: number
   /** Where in Althar's settings an error is put right: an agent's sign-in, or the agents. */
@@ -368,7 +368,6 @@ export function ProjectView({
   const both = panes.talk && panes.board
   const coordinatorFace = useRef<HTMLDivElement>(null)
   const [automation, setAutomation] = useState<string | null>(openingAutomation)
-  useEffect(() => onAutomationChange?.(automation), [automation, onAutomationChange])
   // The section its settings show, kept while the person is on another view.
   const [section, setSection] = useState<ProjectSection>(settings.section ?? FIRST_PROJECT_SECTION)
   // Asked for again, kept while the person was elsewhere: what the address asks, it goes to; the rest stays as they left it.
@@ -380,6 +379,7 @@ export function ProjectView({
     if (settings.section !== undefined) setSection(settings.section)
   }
   useEffect(() => onRoomChange?.(room), [room, onRoomChange])
+  useEffect(() => onAutomationChange?.(automation, room), [automation, room, onAutomationChange])
   // The lanes the person collapsed, kept for every project, apart beside the conversation.
   const [folds, setFolds] = useFolds(both ? 'beside' : 'alone')
   // The board as the person's moves on asides leave it, at once: one cleared gone, one made a task on it as work (`useAsideMoves`).

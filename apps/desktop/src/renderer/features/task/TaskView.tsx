@@ -553,6 +553,7 @@ function LiveRounds({
 export function TaskView({
   model,
   onBack,
+  backTo,
   onRules,
   onSignIn,
   onInstall,
@@ -561,8 +562,10 @@ export function TaskView({
   aside,
 }: {
   model: TaskModel
-  /** Back to the project, on Escape. */
+  /** Back where it was opened from, on Escape. */
   onBack: () => void
+  /** Where back goes, by name: its project's, unless it was opened from elsewhere. */
+  backTo?: string
   /** Opens its project's rules, from a card the project always asks about. */
   onRules?: () => void
   /** Opens Settings at an agent's sign-in, started, for a lead that is signed out. */
@@ -1976,7 +1979,7 @@ export function TaskView({
               }
             >
               <BackCrumb
-                to={snapshot.project.name}
+                to={backTo ?? snapshot.project.name}
                 kbd="esc"
                 title={snapshot.task.title}
                 shown={typedTitle}
