@@ -170,7 +170,7 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Access,
     who: 'OpenAI',
     title: 'OpenAI extends Cursor’s access past 12 November',
-    what: 'OpenAI extended access past 12 November; Cursor’s forum later put the extension through 25 November. On 30 November, Cursor still listed GPT-5.6 models.',
+    what: 'OpenAI extended access past 12 November; Cursor’s forum later put the extension through 25 November. No later end date was announced.',
     source: {
       name: 'Cursor Forum',
       url: 'https://forum.cursor.com/t/i-heard-openai-is-about-to-cut-off-gpt-access-for-cursor-is-this-true/169876/58',
@@ -263,7 +263,7 @@ export const SHIFTS: readonly Shift[] = [
     kind: ShiftKind.Security,
     who: 'Cursor',
     title: 'Cursor served a tampered Claude Code extension',
-    what: 'A stolen key put malicious 2.1.312 and 2.1.313 builds in Cursor’s marketplace for about 11 hours. Up to 5,000 users may have installed them; uninstalling alone may not be enough.',
+    what: 'A stolen key put malicious 2.1.312 and 2.1.313 builds in Cursor’s marketplace for about 11 hours. Up to 5,000 users may have received them; uninstalling alone may not be enough.',
     source: { name: 'Cursor', url: 'https://cursor.com/blog/security-incident-update' },
   },
   {
