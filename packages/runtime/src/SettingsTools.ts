@@ -31,6 +31,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Automations } from './Automations'
 import { Busy } from './Busy'
+import { ownOf, workerAtOnceKey } from './workerAtOnce'
 import { CanvasSaves } from './CanvasSaves'
 import type { Changes } from './Changes'
 import { Agents, RuntimeConfig } from './Config'
@@ -901,10 +902,16 @@ export class SettingsTools extends Context.Service<
                 const of = worker.atOnce === undefined ? 'one at a time' : `${running} of ${worker.atOnce.count} at once`
                 return `${running === 0 ? 'free' : worker.busy ? 'full' : 'at work'}, ${of}${tasks(worker)}`
               }
+              // Every worker the home enrolled, connected or not, with its own number as kept, or null at its default: what a
+              // change takes, so its Undo puts back what it was, across a worker going offline and back too.
+              const kept = yield* (yield* SqlClient.SqlClient)<{ key: string; value: string }>`
+                SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'`
+              const own = new Map(kept.map((row) => [row.key, ownOf(row.value)]))
               return {
-                // Each that runs tasks side by side, its own number, or null at its default; an older release takes one.
                 workersAtOnce: Object.fromEntries(
-                  workers.flatMap((worker) => (worker.atOnce === undefined ? [] : [[worker.workerId, worker.atOnce.own] as const])),
+                  ((yield* RuntimeConfig).workers?.enrolled?.() ?? []).map(
+                    (worker) => [worker.workerId, own.get(workerAtOnceKey(worker.workerId)) ?? null] as const,
+                  ),
                 ),
                 workers: enabled
                   ? workers.map((worker) => `${worker.workerId}: ${where(worker)}; may work on ${projects(worker)}`)
