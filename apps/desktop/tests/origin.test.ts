@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest'
 
+import { Room } from '@althar/ui'
+
 import type { Client } from '../src/renderer/data/client'
 import { originStoreOf } from '../src/renderer/features/task/origin'
 
 describe('where a task was opened from', () => {
   it('is the home or the project it was opened from; a tab’s switch to it keeps that, and a task opened from it inherits it', () => {
     const store = originStoreOf({} as Client)
-    store.went('/projects/p1', '/threads/th1')
-    expect(store.of('th1')).toEqual({ kind: 'project', projectId: 'p1' })
+    // With the view it was on, and the automation open there.
+    store.went('/projects/p1', '/threads/th1', { room: Room.Automations, automation: 'auto1' })
+    const there = { kind: 'project', projectId: 'p1', room: Room.Automations, automation: 'auto1' }
+    expect(store.of('th1')).toEqual(there)
     // Its project's tab opens on it from the home: a switch of tab, not an opening.
     store.byTab('th1')
     store.went('/', '/threads/th1')
-    expect(store.of('th1')).toEqual({ kind: 'project', projectId: 'p1' })
+    expect(store.of('th1')).toEqual(there)
     // Opened from the home's Needs you, it goes back there.
     store.went('/', '/threads/th1')
     expect(store.of('th1')).toEqual({ kind: 'home' })

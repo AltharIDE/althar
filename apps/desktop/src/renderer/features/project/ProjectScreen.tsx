@@ -36,11 +36,11 @@ export const ProjectScreen = memo(function ProjectScreen({
   // The view it was last on, unless a task's bar, or a way to one of its settings, asked for one.
   const [last, keepView] = useLastRoom(projectId)
   // The automation open in Automations is the address's, so it is open again after a reload; back on the tab, the view last on says.
-  // The address follows what the screen shows, whatever address it came by (back from a task brings none): Automations, with
-  // the automation open, only while it is on Automations; elsewhere the automation kept for it, and no Automations.
+  // The address follows what the screen shows, whatever address it came by: Automations, with the automation open, while it is
+  // on Automations; elsewhere the automation kept for it, and a view it asked for only while the screen is still on it.
   const keepAutomation = useCallback(
     (open: string | null, on: Room) => {
-      const wanted = on === Room.Automations ? Room.Automations : room === Room.Automations ? undefined : room
+      const wanted = on === Room.Automations || room === on ? on : undefined
       if (open === (automation ?? null) && wanted === room) return
       address(({ automation: _automation, room: _room, ...rest }) => ({
         ...rest,

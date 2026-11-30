@@ -1,13 +1,18 @@
 import type { AnyRouter } from '@tanstack/react-router'
 import { useEffect, useSyncExternalStore } from 'react'
 
+import { Room } from '@althar/ui'
+
 import type { Client } from '../../data/client'
 import { useServices } from '../../data/services'
+import { tabsStoreOf } from '../tabs/store'
 
 /*
  * Where each task was opened from, so back goes there: the home (its Needs
  * you), or a project (its conversation, board, Needs you, artifacts,
- * automations, or the window's search from there), on the view it was on.
+ * automations, or the window's search from there), on the view it was on
+ * then, and the automation open where that was Automations, however long
+ * ago and whatever the project's screen has done or forgotten since.
  * A task opened from another task goes back where that one would; one
  * opened from anywhere else (a notification over the settings, a link
  * kept from before) goes back to its own project. A project's tab that
@@ -15,13 +20,19 @@ import { useServices } from '../../data/services'
  * where it was first opened from.
  */
 
-export type Origin = { readonly kind: 'home' } | { readonly kind: 'project'; readonly projectId: string }
+/** A project's own place: the view it was on, and the automation open in Automations, as they were when the task opened. */
+export interface ProjectPlace {
+  readonly room?: Room
+  readonly automation?: string
+}
+
+export type Origin = { readonly kind: 'home' } | ({ readonly kind: 'project'; readonly projectId: string } & ProjectPlace)
 
 interface OriginStore {
   readonly subscribe: (listener: () => void) => () => void
   readonly of: (threadId: string) => Origin | null
-  /** The window goes to a place, from another. */
-  readonly went: (from: string | null, to: string) => void
+  /** The window goes to a place, from another; from a project, where in it it was. */
+  readonly went: (from: string | null, to: string, place?: ProjectPlace) => void
   /** A tab is about to open on this task, its place: it keeps its origin. */
   readonly byTab: (threadId: string) => void
 }
@@ -39,7 +50,7 @@ const make = (): OriginStore => {
       return () => void listeners.delete(listener)
     },
     of: (threadId) => origins.get(threadId) ?? null,
-    went: (from, to) => {
+    went: (from, to, place = {}) => {
       const threadId = THREAD.exec(to)?.[1]
       if (threadId === undefined) return
       if (tabbed.delete(threadId)) return
@@ -50,7 +61,7 @@ const make = (): OriginStore => {
         from === '/'
           ? { kind: 'home' }
           : fromProject !== undefined
-            ? { kind: 'project', projectId: decodeURIComponent(fromProject) }
+            ? { kind: 'project', projectId: decodeURIComponent(fromProject), ...place }
             : fromThread !== undefined
               ? (origins.get(fromThread) ?? null)
               : null
@@ -75,13 +86,27 @@ export const originStoreOf = (client: Client): OriginStore => {
 
 /** Keeps, as the window goes from place to place, where each task was opened from. */
 export const useOrigins = (router: AnyRouter) => {
-  const store = originStoreOf(useServices().client)
+  const { client } = useServices()
+  const store = originStoreOf(client)
+  const tabs = tabsStoreOf(client)
   useEffect(
     () =>
       router.subscribe('onBeforeNavigate', ({ fromLocation, toLocation, pathChanged }) => {
-        if (pathChanged) store.went(fromLocation?.pathname ?? null, toLocation.pathname)
+        if (!pathChanged) return
+        const from = fromLocation?.pathname ?? null
+        const projectId = from === null ? undefined : PROJECT.exec(from)?.[1]
+        if (projectId === undefined) return store.went(from, toLocation.pathname)
+        // The view it is on, as the project keeps it; the automation open, as its address keeps it, for Automations alone.
+        const { kept, pending } = tabs.get()
+        const id = decodeURIComponent(projectId)
+        const room = kept?.rooms?.[id] ?? pending[id]
+        const automation = (fromLocation?.search as { automation?: unknown } | undefined)?.automation
+        store.went(from, toLocation.pathname, {
+          ...(room === undefined ? {} : { room }),
+          ...(room === Room.Automations && typeof automation === 'string' && automation !== '' ? { automation } : {}),
+        })
       }),
-    [router, store],
+    [router, store, tabs],
   )
 }
 

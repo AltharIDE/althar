@@ -10,6 +10,8 @@ import { settingsRoute } from '../src/renderer/features/settings/route'
 import { startRoute } from '../src/renderer/features/start/route'
 import { taskRoute } from '../src/renderer/features/task/route'
 import { projectRoute } from '../src/renderer/features/project/route'
+import { keptStoreOf } from '../src/renderer/features/tabs/kept'
+import { originStoreOf } from '../src/renderer/features/task/origin'
 import { keptFrom } from '../src/renderer/features/tabs/tabs'
 import { keys } from '../src/renderer/data/reads'
 import { ServicesProvider } from '../src/renderer/data/services'
@@ -140,7 +142,7 @@ describe('back from a task', () => {
       await settled()
     }
     const views = () => within(screen.getByRole('radiogroup', { name: 'View' }))
-    return { router, settled, intoAndBack, views }
+    return { client, router, settled, intoAndBack, views }
   }
 
   it('opened from a card in the conversation, goes back to the conversation, not to an automation opened before', async () => {
@@ -158,7 +160,7 @@ describe('back from a task', () => {
     // Settled, nothing puts Automations back in its address: it is on the conversation it was opened from, the automation
     // kept for when the person goes back to Automations.
     await settled()
-    expect(router.state.location.search).toEqual({ automation: 'auto1' })
+    expect(router.state.location.search).toEqual({ room: Room.Both, automation: 'auto1' })
     expect(screen.queryByText('What it does')).toBeNull()
     expect(await screen.findByRole('region', { name: 'Conversation' })).toBeTruthy()
     await userEvent.click(views().getByRole('radio', { name: 'Automations' }))
@@ -180,7 +182,7 @@ describe('back from a task', () => {
     await userEvent.keyboard('c')
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Conversation' })).toBeNull())
     await intoAndBack('th1', 'p1')
-    expect(router.state.location.search).toEqual({ automation: 'auto1' })
+    expect(router.state.location.search).toEqual({ room: Room.Board, automation: 'auto1' })
     expect(screen.queryByRole('region', { name: 'Conversation' })).toBeNull()
     expect(views().getByRole('radio', { name: 'Tasks', checked: true })).toBeTruthy()
 
@@ -188,6 +190,41 @@ describe('back from a task', () => {
     await userEvent.click(views().getByRole('radio', { name: 'Artifacts' }))
     await intoAndBack('th1', 'p1')
     expect(views().getByRole('radio', { name: 'Artifacts', checked: true })).toBeTruthy()
+  })
+
+  it('goes back to the view it was opened from, though the project went to another since and the task came back by its tab', async () => {
+    const { client, router, settled, views } = windowAt('/projects/p1')
+    await screen.findByRole('region', { name: 'Conversation' })
+    // From meridian's conversation into halyard's task, as the window's search does.
+    await act(() => router.navigate({ to: '/threads/$threadId', params: { threadId: 'th9' } }))
+    await screen.findByRole('button', { name: 'Back to meridian' })
+    // Meridian, by its tab, goes to Automations; then halyard's tab opens on its task.
+    await act(() => router.navigate({ to: '/projects/$projectId', params: { projectId: 'p1' } }))
+    await userEvent.click(
+      await within(await screen.findByRole('radiogroup', { name: 'View' })).findByRole('radio', { name: 'Automations' }),
+    )
+    await screen.findByRole('heading', { name: 'Automations' })
+    originStoreOf(client).byTab('th9')
+    await act(() => router.navigate({ to: '/threads/$threadId', params: { threadId: 'th9' } }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Back to meridian' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/p1'))
+    await settled()
+    expect(await screen.findByRole('region', { name: 'Conversation' })).toBeTruthy()
+    expect(views().getByRole('radio', { name: 'Tasks', checked: true })).toBeTruthy()
+  })
+
+  it('opened from an automation’s page, goes back to it though the project’s screen was let go meanwhile', async () => {
+    const { client, router, settled } = windowAt('/projects/p1?room=automations&automation=auto1')
+    expect(await screen.findByText('What it does')).toBeTruthy()
+    await act(() => router.navigate({ to: '/threads/$threadId', params: { threadId: 'th1' } }))
+    await screen.findByRole('button', { name: 'Back to p1' })
+    // The window lets the project's screen go, as it does past the last few projects.
+    act(() => keptStoreOf(client).keepOnly(() => false))
+    await userEvent.click(screen.getByRole('button', { name: 'Back to p1' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/projects/p1'))
+    await settled()
+    expect(router.state.location.search).toEqual({ room: Room.Automations, automation: 'auto1' })
+    expect(await screen.findByText('What it does')).toBeTruthy()
   })
 
   it('opened from the home, or from another project, goes back there, saying so', async () => {
