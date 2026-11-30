@@ -94,9 +94,24 @@ CLIENT = {
 }
 
 
+WINDOW = {
+    # The task's view takes the board's lanes, the project's card as a type, and Settings' page when it opens.
+    'apps/desktop/src/renderer/features/task/TaskView.tsx': "\n".join([
+        "import { lanes } from '../board/lanes'",
+        "import type { Card } from '../project/Card'",
+        "import { blocks } from '../../shared/blocks'",
+        "import { graph } from './graph/graph'",
+    ]),
+    'apps/desktop/src/renderer/features/task/graph/graph.ts': "import { reveal } from '../reveal'\nconst open = () => import('../../settings/open')",
+    # The board passes on a task's view model, and its test reaches into the task's: tests are apart.
+    'apps/desktop/src/renderer/features/board/index.ts': "export { BoardView } from './BoardView'\nexport { useTask } from '../task/useTask'",
+    'apps/desktop/src/renderer/features/board/board.test.ts': "import { useTask } from '../task/useTask'",
+}
+
+
 class Counts(unittest.TestCase):
     def test_counts_each_measure_over_the_tree(self):
-        self.assertEqual(Tree(RUNTIME).count(), {
+        self.assertEqual(Tree({**RUNTIME, **WINDOW}).count(), {
             'runtime-cycle-files': 3,
             'runtime-largest-cycle': 3,
             'runtime-json-extract': 2,
@@ -107,6 +122,7 @@ class Counts(unittest.TestCase):
             'runtime-attention-writers': 1,
             'runtime-task-writers': 1,
             'desktop-client-methods': 0,
+            'desktop-cross-feature-imports': 4,
         })
 
     def test_counts_the_methods_the_desktop_client_writes_by_hand(self):
