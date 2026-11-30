@@ -13,9 +13,11 @@
  *   it runs, the desktop app's main process, preload and scripts. Not the renderer, the UI kit, copy or docs.
  * - On a draft, nothing heavy: the end-to-end runs wait for ready for review. The merge queue has no drafts, and no
  *   end-to-end runs.
- * - On a ready pull request, the coverage gate of every package it reaches that has one (`gated`): each runs its whole
- *   suite with coverage, as post-merge.yml does, and its selected tests run there (`covered`). Not in the merge queue,
- *   where two changes that each held their coverage on their own pull requests make no measurement of their own.
+ * - On a ready pull request, the coverage gate of each package it changes that has one (`gated`): each runs its whole
+ *   suite with coverage, as post-merge.yml does, and its selected tests run there (`covered`). A package it only
+ *   reaches keeps its coverage, as its own code and tests are as they were; post-merge.yml measures every package
+ *   anyway. Not in the merge queue, where two changes that each held their coverage on their own pull requests make no
+ *   measurement of their own.
  * - The guard that follows the specs' imports (packages/testing's tests/e2eImports.test.ts) reads them by their paths,
  *   from a package the desktop app's run doesn't test: desktop runs it too, whenever the change reaches a spec.
  *
@@ -603,11 +605,12 @@ export const repository = (root = '.'): Repository => ({
 })
 
 /**
- * The packages a plan reaches that gate on their coverage, with a `test:coverage` of their own: on a ready pull request,
- * each runs its whole suite with coverage in a job of its own (harness.yml), as post-merge.yml does. Not the runtime,
- * whose coverage runs in parts of its own.
+ * The packages a plan reaches that gate on their coverage, with a `test:coverage` of their own, and that the change
+ * itself touches: on a ready pull request, each runs its whole suite with coverage in a job of its own (harness.yml), as
+ * post-merge.yml does. A package only reached, through what it imports or the lockfile, measures as it did: its own code
+ * and tests didn't change. Not the runtime, whose coverage runs in parts of its own.
  */
-export const gated = (jobs: ReadonlyArray<Job>, repo: Repository): ReadonlyArray<string> =>
+export const gated = (jobs: ReadonlyArray<Job>, repo: Repository, changed: ReadonlyArray<string>): ReadonlyArray<string> =>
   [
     ...new Set(
       jobs
@@ -615,7 +618,12 @@ export const gated = (jobs: ReadonlyArray<Job>, repo: Repository): ReadonlyArray
         .filter((part) => part.check || part.tests === 'all' || part.tests.length > 0)
         .map((part) => part.dir),
     ),
-  ].filter((dir) => dir !== 'packages/runtime' && manifest(repo, `${dir}/package.json`).scripts?.['test:coverage'] !== undefined)
+  ].filter(
+    (dir) =>
+      dir !== 'packages/runtime' &&
+      changed.some((path) => path.startsWith(`${dir}/`)) &&
+      manifest(repo, `${dir}/package.json`).scripts?.['test:coverage'] !== undefined,
+  )
 
 /**
  * A package whose whole suite runs with coverage elsewhere in the run leaves its selected tests to it, while its checks
@@ -629,28 +637,6 @@ export const covered = (jobs: ReadonlyArray<Job>, dirs: ReadonlyArray<string>): 
     if (parts.length === 0) return []
     return [{ name: parts.every((part) => part.dir === 'packages/runtime') ? 'packages/runtime checks' : job.name, parts }]
   })
-
-/**
- * The tests whose imports reach any of `from`, nearest first: those that import one, then those that import what
- * does, and so on; at each step those in a package of `from` before the others, each in the order of their paths;
- * `limit` at most. Only imports count here, not paths read, which every guard that reads the whole repository would
- * answer.
- */
-export const nearest = (known: Graph, from: Iterable<string>, limit: number): ReadonlyArray<string> => {
-  const seen = new Set(from)
-  const own = new Set([...seen].map((file) => packageOf(known.packages, file)?.dir))
-  const away = (file: string) => (own.has(packageOf(known.packages, file)?.dir) ? 0 : 1)
-  const found: Array<string> = []
-  for (let step = [...seen]; step.length > 0 && found.length < limit;) {
-    const next = [...new Set(step.flatMap((file) => [...(known.importers.get(file) ?? [])]))]
-      .filter((file) => !seen.has(file))
-      .sort((a, b) => away(a) - away(b) || (a < b ? -1 : a > b ? 1 : 0))
-    for (const file of next) seen.add(file)
-    found.push(...next.filter(isTest))
-    step = next
-  }
-  return found.slice(0, limit)
-}
 
 const describe = (part: Part) =>
   `${part.dir}: ${part.check ? 'checks, ' : ''}${part.tests === 'all' ? 'all its tests' : `${part.tests.length} of its tests`}${part.shard === undefined ? '' : `, part ${part.shard}`}`
@@ -719,9 +705,9 @@ if (
   const planned =
     entries === undefined ? plan(changed, repo, workflow, { draft: process.env.DRAFT === 'true' }) : queuePlan(entries, repo, workflow)
   const runtime = planned.jobs.some((job) => job.parts.some((part) => part.dir === 'packages/runtime'))
-  // On a ready pull request, not in the queue, harness measures the coverage of each package the change reaches.
+  // On a ready pull request, not in the queue, harness measures the coverage of each package the change touches.
   const measured = workflow === 'harness' && process.env.COVERAGE === 'true'
-  const coverage = measured ? gated(planned.jobs, repo) : []
+  const coverage = measured ? gated(planned.jobs, repo, changed) : []
   const runtimeCovered = measured && runtime
   const jobs = covered(planned.jobs, [...(runtimeCovered ? ['packages/runtime'] : []), ...coverage])
   appendFileSync(

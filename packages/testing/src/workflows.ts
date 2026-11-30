@@ -3,7 +3,7 @@
  * test whose quarantine lapsed, unless the step says `lapsed: run`; a job that measures coverage must say it, or the
  * lines a lapsed test covers drop out of the measurement and a package can fall under its gate for no change of its
  * own. Nothing else would notice a new coverage job that forgot it, so the queue checks every workflow
- * (`bun workflows.ts check`, in queue.yml's `measures`).
+ * (`bun workflows.ts check`, in queue.yml's `numbers`).
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

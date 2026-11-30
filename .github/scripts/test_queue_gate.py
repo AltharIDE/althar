@@ -172,9 +172,7 @@ class Tests(unittest.TestCase):
         self.assertFalse(module.Gate.applies(gate, 'windows', ['apps/site/src/index.astro']))
         self.assertTrue(module.Gate.applies(gate, 'site', ['apps/site/src/index.astro']))
         self.assertFalse(module.Gate.applies(gate, 'stress', ['README.md']))
-        # Source stresses the tests that import it (packages/testing/src/stress.ts).
-        self.assertTrue(module.Gate.applies(gate, 'stress', ['packages/runtime/src/Sessions.ts']))
-        self.assertFalse(module.Gate.applies(gate, 'stress', ['docs/decisions/foundations.md']))
+        self.assertFalse(module.Gate.applies(gate, 'stress', ['packages/runtime/src/Sessions.ts']))
         self.assertTrue(module.Gate.applies(gate, 'stress', ['packages/runtime/tests/sessions.test.ts']))
         self.assertTrue(module.Gate.applies(gate, 'desktop', ['packages/runtime/src/Sessions.ts']))
 

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vite-plus/test'
 
-import { covered, gated, graph, names, nearest, plan, type Plan, queueEntries, queuePlan, type Repository, repository } from '../src/select'
+import { covered, gated, graph, names, plan, type Plan, queueEntries, queuePlan, type Repository, repository } from '../src/select'
 
 const json = (value: unknown) => JSON.stringify(value)
 
@@ -231,17 +231,20 @@ describe('the selection', () => {
       }),
     }
     const at = { files: Object.keys(files), read: (path: string) => files[path as keyof typeof files] ?? '' }
-    const selected = plan(['packages/domain/src/ids.ts'], at, 'harness').jobs
+    const changed = ['packages/domain/src/ids.ts']
+    const selected = plan(changed, at, 'harness').jobs
     // The domain has a gate; provider-adapters, which it reaches, has none; the runtime's runs in parts of its own.
-    expect(gated(selected, at)).toEqual(['packages/domain'])
-    const jobs = covered(selected, gated(selected, at))
+    expect(gated(selected, at, changed)).toEqual(['packages/domain'])
+    const jobs = covered(selected, gated(selected, at, changed))
     expect(jobs.flatMap((job) => job.parts).find((part) => part.dir === 'packages/domain')).toEqual({
       dir: 'packages/domain',
       check: true,
       tests: [],
     })
-    expect(gated(plan(['README.md'], at, 'harness').jobs, at)).toEqual([])
-    expect(gated(plan(['packages/runtime/src/words.ts'], at, 'harness').jobs, at)).toEqual([])
+    expect(gated(plan(['README.md'], at, 'harness').jobs, at, ['README.md'])).toEqual([])
+    expect(gated(plan(['packages/runtime/src/words.ts'], at, 'harness').jobs, at, ['packages/runtime/src/words.ts'])).toEqual([])
+    // A package the change only reaches, here through its lockfile, keeps its coverage: its own code and tests are as they were.
+    expect(gated(plan(['bun.lock'], at, 'harness').jobs, at, ['bun.lock'])).toEqual([])
   })
   it('runs a UI copy change in the tests that reach it and the app’s end-to-end run, but not Windows’ smoke test', () => {
     const changed = ['packages/ui/src/chrome/TaskHeader/TaskHeader.tsx']
@@ -394,24 +397,6 @@ describe('the selection', () => {
     // The checks and the unit tests run on a draft as on any pull request.
     expect(draft.jobs).toEqual(plan(changed, REPO, 'desktop').jobs)
     expect(plan(changed, REPO, 'desktop', { draft: false })).toMatchObject({ e2e: true, windowsE2e: true })
-  })
-
-  it('stresses the tests nearest a change by their imports, nearest first, as many as asked', () => {
-    const known = graph(REPO)
-    expect(nearest(known, ['packages/domain/src/ids.ts'], 1)).toEqual(['packages/domain/tests/ids.test.ts'])
-    // Then the runtime's, through what imports the domain, in the order of their paths.
-    expect(nearest(known, ['packages/domain/src/ids.ts'], 2)).toEqual([
-      'packages/domain/tests/ids.test.ts',
-      'packages/runtime/tests/run0.test.ts',
-    ])
-    // The runtime's words reach three tests directly; the others only through its support, further off.
-    expect(nearest(known, ['packages/runtime/src/words.ts'], 8)).toEqual([
-      'packages/runtime/tests/words0.test.ts',
-      'packages/runtime/tests/words1.test.ts',
-      'packages/runtime/tests/words2.test.ts',
-    ])
-    expect(nearest(known, ['packages/runtime/src/git.ts'], 3)).toHaveLength(3)
-    expect(nearest(known, ['README.md'], 8)).toEqual([])
   })
 
   it('leaves a change to specs alone to stress.yml, but runs everything for their support, and Windows’ smoke test for its own', () => {

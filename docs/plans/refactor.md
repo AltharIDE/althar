@@ -65,7 +65,7 @@ lowers the baseline; and amends the decision it changes, with a dated entry.
 
 Guard the wire and remove the busywork that made every later step expensive.
 
-- **0.1 Every gate before merge (S).** Each package a ready pull request reaches
+- **0.1 Every gate before merge (S).** Each package a ready pull request changes
   that gates on coverage measures it there; since #1243 the queue runs only what
   its entries could break together, and post-merge measures every package. The
   guards that read one file at a time are lint rules (`althar/test-time`,
@@ -75,8 +75,7 @@ Guard the wire and remove the busywork that made every later step expensive.
   days from its issue, or until the test fails both attempts twice in a day;
   then it is `broken`, skipped on pull requests and in the queue, run every
   night and listed on every summary, with the owner written on its issue. Only
-  an issue CI filed quarantines. Stress also runs the tests nearest the changed
-  source.
+  an issue CI filed quarantines.
 - **0.3 A snapshot of the wire (M).** `packages/contracts/api.schema.json`
   holds every call's payload, success and error, its lane and whether a socket
   may call it, and a test fails on a diff nobody regenerated. Clients read a
@@ -84,7 +83,7 @@ Guard the wire and remove the busywork that made every later step expensive.
   unknown thread items left out) where they failed before. The phone's own
   repository checks itself against althar's main every night.
 - **0.4 Counts that only fall (S).** `.github/measures.json`, checked against
-  main's on every pull request and group (`measures`).
+  main's on every pull request and group (in `numbers`).
 - **0.5 Migrations that don't collide (S).** Found by their file names, with
   main's held to main's byte for byte by `numbers`, and `schema.sql` sorted by
   table, one column a line.

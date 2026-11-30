@@ -1,6 +1,6 @@
 {
   "about": [
-    "Measures of the refactor's progress. Each under counted is a count over the tree that may only fall: .github/scripts/measures.py counts it on every pull request and merge-queue group (queue.yml, measures) and refuses a count above main's baseline here, or a baseline raised.",
+    "Measures of the refactor's progress. Each under counted is a count over the tree that may only fall: .github/scripts/measures.py counts it on every pull request and merge-queue group (queue.yml, numbers) and refuses a count above main's baseline here, or a baseline raised.",
     "A pull request may lower a baseline, never raise it: `python3 .github/scripts/measures.py --update` writes the tree's counts here. Each says what it counts, and how roughly; detail is what more the count says, and gates nothing.",
     "Those under tracked aren't counts over the tree: they are kept by hand, or reported elsewhere, with the day they were read."
   ],
