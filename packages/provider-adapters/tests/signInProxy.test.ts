@@ -185,6 +185,44 @@ describe('the way out a Codex sign-in takes on a Mac', () => {
     }
   })
 
+  it('refuses an origin-form HTTP request and an invalid CONNECT port before looking either up', async () => {
+    const hosts: string[] = []
+    const proxy = await openResolvingProxy(async (host) => {
+      hosts.push(host)
+      return []
+    })
+    try {
+      const response = await fetch(`${proxy.url}/relative-only`)
+      expect(response.status).toBe(400)
+      await response.text()
+      expect(await tunnel(proxy, 'example.test:65536')).toMatch(/^HTTP\/1\.1 400/)
+      expect(await tunnel(proxy, 'example.test')).toMatch(/^HTTP\/1\.1 400/)
+      expect(hosts).toEqual([])
+    } finally {
+      proxy.close()
+    }
+  })
+
+  it('returns a bad gateway when the plain HTTP destination cannot be resolved', async () => {
+    const proxy = await openResolvingProxy(async () => {
+      throw new Error('No such host')
+    })
+    try {
+      const { port } = new URL(proxy.url)
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        http
+          .get({ host: '127.0.0.1', port: Number(port), path: 'http://nowhere.invalid/' }, (response) => {
+            response.resume()
+            response.on('end', () => resolve(response.statusCode))
+          })
+          .on('error', reject)
+      })
+      expect(status).toBe(502)
+    } finally {
+      proxy.close()
+    }
+  })
+
   it('is given to Codex’s login, and closed once it has stopped', async () => {
     // A stand-in app-server that refuses to start signing in, in words that name the proxy it was given.
     const SERVER = `

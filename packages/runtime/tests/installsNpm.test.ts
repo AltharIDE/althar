@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -73,6 +73,53 @@ const using = <A, E>(root: string, pinned: ReturnType<typeof pinnedTo>, effect: 
   )
 
 describe('a program the lockfile pins, downloaded from npm', () => {
+  it.skipIf(windows)('adopts only an installed copy matching the pin with its own program and keeps the source intact', async () => {
+    const pinned = pinnedTo(new Uint8Array(), '')
+    const fixture = mkdtempSync(join(tmpdir(), 'althar-adopt-agent-'))
+    const from = join(fixture, 'bundled')
+    const root = join(fixture, 'managed')
+    const manifest = join(from, 'package.json')
+    const program = join(from, 'claude')
+    const correct = { name: '@anthropic-ai/claude-agent-sdk-linux-x64', version: '0.3.331' }
+    const search = { env: { PATH: '' }, dirs: [] }
+    const layer = (options: { root?: string; arch: string }) =>
+      Installs.layer({ ...options, platform: 'linux', musl: false, fetch: pinned.fetch, search })
+    const adopt = (options: { root?: string; arch: string }, agent = pinned.agent) =>
+      Effect.runPromise(Effect.flatMap(Installs, (installs) => installs.adopt(agent, from)).pipe(Effect.provide(layer(options))))
+    const here = { root, arch: 'x64' }
+    try {
+      mkdirSync(from)
+      assert.isFalse(await adopt(here))
+      const { cli: _cli, ...withoutCli } = pinned.agent
+      assert.isFalse(await adopt(here, withoutCli))
+      assert.isFalse(await adopt(here, agents.antigravity))
+      assert.isFalse(await adopt({ arch: 'x64' }))
+      assert.isFalse(await adopt({ root, arch: 'arm64' }))
+      writeFileSync(manifest, JSON.stringify({ ...correct, name: 'unrelated-package' }))
+      assert.isFalse(await adopt(here))
+      writeFileSync(manifest, JSON.stringify({ ...correct, version: '0.3.330' }))
+      assert.isFalse(await adopt(here))
+      writeFileSync(manifest, JSON.stringify(correct))
+      assert.isFalse(await adopt(here), 'the package needs its program')
+      const linked = join(fixture, 'other-claude')
+      writeFileSync(linked, '#!/bin/sh\necho 2.1.331\n', { mode: 0o755 })
+      symlinkSync(linked, program)
+      assert.isFalse(await adopt(here), 'the package program cannot be a link')
+      rmSync(program)
+      writeFileSync(program, '#!/bin/sh\necho 2.1.331\n', { mode: 0o755 })
+      mkdirSync(join(from, 'voice'))
+      writeFileSync(join(from, 'voice', 'libsound.so'), 'unused on the worker')
+      assert.isTrue(await adopt(here))
+      const kept = join(root, 'claude-code', correct.version)
+      assert.strictEqual(readFileSync(join(kept, 'claude'), 'utf8'), readFileSync(program, 'utf8'))
+      assert.isFalse(existsSync(join(kept, 'voice')))
+      assert.isTrue(existsSync(join(from, 'voice', 'libsound.so')))
+      assert.deepStrictEqual(pinned.asked, [])
+    } finally {
+      rmSync(fixture, { recursive: true, force: true })
+    }
+  })
+
   it.skipIf(windows)(
     'says its own size and version, is kept whole once its integrity holds, and is Althar’s copy the adapter drives',
     async () => {

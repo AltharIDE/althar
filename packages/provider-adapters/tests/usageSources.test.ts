@@ -21,6 +21,7 @@ import {
   openCodeCannotList,
   openCodeCredentials,
   openCodeGoUsage,
+  openCodeProviders,
   readOpenCodeCredentials,
   readOpenCodeGoUsage,
   resolveOpenCodeCredential,
@@ -38,6 +39,39 @@ import { majorOf } from '../src/version'
 
 const TOKEN = 'fake-token-9f3b2c71'
 const SRC = join(__dirname, '../src')
+
+describe('OpenCode’s displayed providers', () => {
+  it('sorts connection IDs, preserves provider names and marks a provider expired only when all connections need sign-in', () => {
+    const expired = { status: 'needs_auth' }
+    const listing = [
+      {
+        id: 'opencode-go',
+        name: 'Console',
+        connections: [
+          { id: 'b', status: expired },
+          { id: 'a', status: expired },
+        ],
+      },
+      { id: 'opencode', name: 'Console', connections: [{ id: 'zen', status: expired }, { id: 'active' }] },
+      { id: 'openai', name: 'OpenAI', connections: [{ id: 'default', method: 'ChatGPT OAuth' }] },
+      { id: 'unclassified', name: '', connections: [{ method: 'unknown' }] },
+      { id: 'absent', connections: [] },
+      { id: 'broken', connections: {} },
+      { connections: [{}] },
+      null,
+    ]
+    expect(openCodeProviders(`Preparing the account\n${JSON.stringify(listing)}\nDone`)).toEqual([
+      { id: 'opencode-go', name: 'OpenCode Go', connections: 'a,b', pays: 'plan', needsSignIn: true },
+      { id: 'opencode', name: 'OpenCode Zen', connections: 'active,zen', pays: 'key' },
+      { id: 'openai', name: 'OpenAI', connections: 'default', pays: 'plan' },
+      { id: 'unclassified', name: 'unclassified', connections: '' },
+    ])
+  })
+
+  it.each(['2 connections', 'preparing [bad json]'])('does not invent provider rows from %s', (output) => {
+    expect(openCodeProviders(output)).toEqual([])
+  })
+})
 
 describe('every agent’s plan', () => {
   it('declares a source, or why it has none, with the way it is told from a key', () => {
@@ -638,6 +672,36 @@ describe('the providers’ answers', () => {
     expect(windows).toMatchObject([{ kind: 'weekly', usedPercent: 10, minutes: 10_080 }])
   })
 
+  it('retains one active Claude quota per model and prefers the explicit model window', () => {
+    const scoped = (name: string, rest: object = {}) => ({
+      kind: 'weekly_scoped',
+      scope: { model: { display_name: name } },
+      percent: 75,
+      ...rest,
+    })
+    expect(
+      claudeUsageWindows({
+        five_hour: { used_percentage: '-5', resets_at: '' },
+        seven_day_sonnet: { utilization: '125' },
+        limits: [null, scoped(''), scoped('opus', { is_active: false }), scoped('sonnet'), scoped('haiku')],
+        extra_usage: { is_enabled: true, utilization: 'unknown' },
+      }),
+    ).toEqual([
+      { kind: 'five_hour', usedPercent: 0 },
+      { kind: 'weekly', label: 'Sonnet', model: 'sonnet', usedPercent: 100 },
+      { kind: 'weekly', label: 'Haiku', model: 'haiku', usedPercent: 75 },
+    ])
+  })
+
+  it('keeps ChatGPT usage without a duration or reset and rejects malformed windows', () => {
+    expect(chatGptUsageWindows({ rate_limit: { primary_window: { used_percent: '12.5' } } })).toEqual([
+      { kind: 'other', usedPercent: 12.5 },
+    ])
+    expect(() => chatGptUsageWindows({})).toThrow('no rate limit')
+    expect(() => chatGptUsageWindows({ rate_limit: { primary_window: {} } })).toThrow('a window without a use')
+    expect(() => chatGptUsageWindows({ rate_limit: { primary_window: 'bad' } })).toThrow('a window without a use')
+  })
+
   it('reads Kimi Code’s week and its shorter windows by their length, from numbers or strings', () => {
     expect(
       kimiUsageWindows({
@@ -670,6 +734,44 @@ describe('the providers’ answers', () => {
       { kind: 'monthly', usedPercent: 25, resetsAt: '2026-11-01T00:00:00.000Z' },
     ])
     expect(() => grokUsageWindows({ subscriptionTier: 'x' })).toThrow()
+  })
+
+  it('reads Kimi intervals in seconds, hours and days and drops unusable quota entries', () => {
+    const window = (duration: number, timeUnit: string, detail: object) => ({ window: { duration, timeUnit }, detail })
+    expect(
+      kimiUsageWindows({
+        usage: { remaining: 40 },
+        limits: [
+          window(120, 'SECOND', { limit: 120, remaining: 90 }),
+          window(5, 'hour', { limit: 5, used: 1, resetAt: 1_760_540_400 }),
+          window(7, 'DAY', { limit: 10, used: 3 }),
+          window(10, 'other', { limit: 10, used: 1 }),
+          { detail: { limit: 20, used: 2 } },
+          window(1, 'MINUTE', { limit: 10 }),
+          {},
+        ],
+      }),
+    ).toEqual([
+      { kind: 'other', minutes: 2, usedPercent: 25 },
+      { kind: 'five_hour', minutes: 300, usedPercent: 20, resetsAt: new Date(1_760_540_400_000).toISOString() },
+      { kind: 'weekly', minutes: 10_080, usedPercent: 30 },
+      { kind: 'other', minutes: 10, usedPercent: 10 },
+      { kind: 'five_hour', minutes: 300, usedPercent: 10 },
+    ])
+  })
+
+  it('reports Grok’s monthly spend alone when a confirmed week has no measured credits', () => {
+    expect(
+      grokUsageWindows({
+        config: {
+          monthlyLimit: { val: '20' },
+          used: { val: 6 },
+          currentPeriod: { type: 'USAGE_PERIOD_TYPE_WEEKLY' },
+        },
+      }),
+    ).toEqual([{ kind: 'monthly', usedPercent: 30 }])
+    expect(grokUsageWindows({ creditUsagePercent: 15 })).toEqual([{ kind: 'weekly', usedPercent: 15 }])
+    expect(() => grokUsageWindows(null)).toThrow('no billing')
   })
 
   it('carries Grok’s user and Kimi Code’s token from where each keeps them', async () => {

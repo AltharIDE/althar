@@ -1,8 +1,9 @@
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { describe, expect, it } from '@effect/vitest'
+import { removeTree } from '@althar/testing'
 import { Effect, Stream } from 'effect'
 
 import { connect } from '../src/AgentConnection'
@@ -17,7 +18,11 @@ const provider = (
   complete,
 })
 const allow = () => Effect.succeed({ decision: 'allow' as const })
-const folder = () => Effect.promise(() => mkdtemp(join(tmpdir(), 'althar-native-edges-')))
+const folder = () =>
+  Effect.acquireRelease(
+    Effect.promise(() => mkdtemp(join(tmpdir(), 'althar-native-edges-'))),
+    (path) => Effect.promise(() => removeTree(path)),
+  )
 
 const open = (api: NativeProvider, cwd: string, options?: NativeAgentOptions) =>
   connect({ transport: { _tag: 'InProcess', agent: nativeAgent(api, options) }, onPermission: allow })
@@ -107,6 +112,79 @@ describe('the native agent loop at its edges', () => {
         const session = yield* connection.newSession({ cwd, mode: 'ask' })
         const events = yield* Stream.runCollect(session.prompt('Look', [{ data: 'aW1hZ2U=', mimeType: 'image/png' }])).pipe(Effect.flip)
         expect(JSON.stringify(events)).toContain('cannot read images')
+      }),
+    ),
+  )
+
+  it.live('drops earlier images and the previous effort when switching to a text-only model', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* folder()
+        const requests: NativeRequest[] = []
+        const connection = yield* open(
+          provider(
+            async (request) => {
+              requests.push(request)
+              request.onText('Streaming ')
+              request.onText('reply.')
+              return { text: 'Streaming reply.', tools: [], usage: { input: 3, output: 4 } }
+            },
+            [
+              { ...model, efforts: ['high'] },
+              { ...model, id: 'text-only', images: false },
+            ],
+          ),
+          cwd,
+        )
+        const session = yield* connection.newSession({ cwd, mode: 'ask' })
+        yield* session.setOption('effort', 'high')
+        yield* Stream.runDrain(session.prompt('Original caption', [{ data: 'aW1hZ2U=', mimeType: 'image/png' }]))
+        yield* session.setOption('model', 'text-only')
+        const events = yield* Stream.runCollect(session.prompt('What was my caption?'))
+        expect(requests[0]?.effort).toBe('high')
+        expect(requests[1]?.effort).toBeUndefined()
+        expect(requests[1]?.messages[1]?.content).toEqual([
+          { type: 'text', text: 'Original caption' },
+          { type: 'text', text: '[An earlier image is unavailable to this model.]' },
+        ])
+        expect(events.flatMap((event) => (event._tag === 'AgentMessage' ? [event.text] : [])).join('')).toBe('Streaming reply.')
+        expect(events.at(-1)).toMatchObject({ _tag: 'TurnEnded', usage: { inputTokens: 3, outputTokens: 4, totalTokens: 7 } })
+      }),
+    ),
+  )
+
+  it.live.skipIf(process.platform === 'win32')('refuses a file write when the target changes while permission is pending', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* folder()
+        const path = join(cwd, 'link')
+        yield* Effect.promise(async () => {
+          await writeFile(join(cwd, 'first'), 'first original')
+          await writeFile(join(cwd, 'second'), 'second original')
+          await symlink('first', path)
+        })
+        let callCount = 0
+        const requests: NativeRequest[] = []
+        const api = provider(async (request) => {
+          requests.push(request)
+          return callCount++ === 0
+            ? { text: '', tools: [{ id: 'write', name: 'write_file', input: { path, content: 'changed' } }] }
+            : { text: 'The file changed before I could edit it.', tools: [] }
+        })
+        const connection = yield* connect({
+          transport: { _tag: 'InProcess', agent: nativeAgent(api) },
+          onPermission: () =>
+            Effect.promise(async () => {
+              await unlink(path)
+              await symlink('second', path)
+              return { decision: 'allow' as const }
+            }),
+        })
+        const session = yield* connection.newSession({ cwd, mode: 'ask' })
+        yield* Stream.runDrain(session.prompt('Update the linked file.'))
+        expect(requests[1]?.messages.at(-1)).toMatchObject({ role: 'tool', content: expect.stringContaining('location changed') })
+        expect(yield* Effect.promise(() => readFile(join(cwd, 'first'), 'utf8'))).toBe('first original')
+        expect(yield* Effect.promise(() => readFile(join(cwd, 'second'), 'utf8'))).toBe('second original')
       }),
     ),
   )

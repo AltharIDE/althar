@@ -8,7 +8,7 @@ import { isoAfter } from '@althar/testing'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { FastLane } from '../src/fastLane'
+import { FastLane, FastLaneRefused } from '../src/fastLane'
 import { Ids, newId } from '@althar/domain'
 import { Instance } from '../src/Instance'
 import { AutoModels, lighterOf, MOVE_AT, planName, usedPercent, windowWords } from '../src/modelMoves'
@@ -477,8 +477,11 @@ describe('the fast lane at its edges', () => {
       // A line that names no model to keep.
       const bare = yield* addItem(place, 'model_move', { taskId: created.taskId, from: {}, to: {}, why, kept: false })
       assert.include(reasonOf(yield* Effect.flip(fastLane.keepTheModel(bare))), 'names no model to keep')
+      const malformed = yield* addItem(place, 'model_move', { taskId: created.taskId, from: 'removed', kept: false })
+      assert.include(reasonOf(yield* Effect.flip(fastLane.keepTheModel(malformed))), 'names no model to keep')
       // Undo on a line of no task puts the line back and leaves the keeps alone.
       const noTask = yield* addItem(place, 'model_move', { from: {}, to: {}, why, kept: true })
+      assert.include(reasonOf(yield* Effect.flip(fastLane.keepTheModel(noTask))), 'names no model to keep')
       yield* fastLane.undoTheModelMove(noTask)
       const [after] = yield* sql<{ kept: number }>`
         SELECT json_extract(content, '$.kept') AS kept FROM thread_items WHERE id = ${noTask}`
@@ -583,6 +586,15 @@ describe('the fast lane at its edges', () => {
       const merged = yield* cardOf
       assert.strictEqual(merged.fullTask?.taskId, reviewed.taskId)
       assert.deepInclude(merged.reviewBefore, { state: 'clear' })
+
+      // With no review already made, the host's sign-in refusal reaches the person before and after the merge.
+      yield* sql`DELETE FROM external_links WHERE kind = 'review' AND url = ${url}`
+      for (const state of ['open', 'merged']) {
+        yield* sql`UPDATE external_links SET snapshot = ${kept(state)} WHERE kind = 'change' AND url = ${url}`
+        const refusal = yield* Effect.flip(fastLane.makeFullTask(reviewed.taskId))
+        assert.instanceOf(refusal, FastLaneRefused)
+        assert.include(reasonOf(refusal), 'isn’t connected')
+      }
     }).pipe(Effect.provide(layer)),
   )
 
@@ -701,4 +713,35 @@ describe('the fast lane at its edges', () => {
     assert.strictEqual(changedWords({ files: [], additions: null, deletions: null, changedFiles: null }), 'the code')
     assert.strictEqual(changedWords({ files: [], additions: 2, deletions: null, changedFiles: 1 }), '2 lines')
   })
+})
+
+describe('keeping a model on a task whose lead stopped', () => {
+  it.effect('restores the recorded agent and model to the task’s lead choice', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const task = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Restore the lead choice',
+        draft: true,
+      })
+      const sessions = yield* Sessions
+      assert.isTrue(Option.isNone(yield* sessions.running(task.threadId)))
+      const line = yield* addItem({ projectId: project.projectId as ProjectId, threadId: task.threadId }, 'model_move', {
+        taskId: task.taskId,
+        from: { agentId: 'codex', model: 'large' },
+        to: { agentId: 'codex', model: 'small' },
+        why: { percent: 92, plan: 'Codex', window: 'the week', resetsAt: null },
+        kept: false,
+      })
+      yield* (yield* FastLane).keepTheModel(line)
+      const sql = yield* SqlClient.SqlClient
+      const [kept] = yield* sql<{ agentId: string; model: string }>`
+        SELECT agent_id AS agentId, model FROM task_model_keeps WHERE task_id = ${task.taskId}`
+      assert.deepStrictEqual(kept, { agentId: 'codex', model: 'large' })
+      const item = yield* (yield* Queries).item(task.threadId, line)
+      assert.strictEqual(item.kind === 'model_move' && item.content.kept, true)
+    }).pipe(Effect.provide(FastLane.layer.pipe(Layer.provideMerge(Queries.layer.pipe(Layer.provideMerge(runtime())))))),
+  )
 })

@@ -5,12 +5,16 @@ import { ProjectWorker, WorkerSelection, type PlanStep } from '../src/Api'
 import {
   automaticWorker,
   planUnfitWords,
+  workerModelUnfit,
+  workerModelWords,
   workerName,
   workerNameOf,
+  workerNeedsWords,
   workerPlanProblem,
   workerPlanUnfit,
   workerProblem,
   workerRepositoryLimit,
+  workerRepositoryProblem,
   workerUnfit,
 } from '../src/workerPlacement'
 
@@ -136,5 +140,83 @@ describe('worker placement', () => {
     assert.strictEqual(decodeSelection('auto'), 'auto')
     assert.strictEqual(decodeSelection(worker.workerId), worker.workerId)
     assert.throws(() => decodeSelection('wrk_next'))
+  })
+
+  it('uses only the selected provider’s model inventory and accepts stored model labels', () => {
+    const models = [{ id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }]
+    const reporting = {
+      ...worker,
+      readiness: {
+        ...ready,
+        models: [
+          { providerId: 'claude-code', models: [] },
+          { providerId: 'codex', models },
+        ],
+      },
+    }
+    const older = { workerId: worker.workerId, busy: false, providers: worker.providers }
+    const empty = { ...worker, readiness: { ...ready, models: [{ providerId: 'codex', models: [] }] } }
+    const unavailable = { ...lead, model: 'gpt-6.2-sol-preview' }
+
+    for (const model of [null, 'gpt-6.2-sol', 'gpt-6.2-sol GPT-6.2 Sol']) {
+      assert.isUndefined(workerModelUnfit(reporting, [{ ...lead, model }]))
+    }
+    assert.deepStrictEqual(workerModelUnfit(reporting, [unavailable]), {
+      kind: 'model',
+      agentId: 'codex',
+      model: 'gpt-6.2-sol-preview',
+    })
+    assert.isUndefined(workerModelUnfit(reporting, [{ ...unavailable, skipped: true }]))
+    assert.isUndefined(workerModelUnfit(reporting, [{ ...unavailable, agentId: 'claude-code' }]))
+    assert.isUndefined(workerModelUnfit(reporting, [{ ...unavailable, agentId: 'opencode' }]))
+    for (const unreported of [undefined, older, empty]) assert.isUndefined(workerModelUnfit(unreported, [unavailable]))
+    assert.strictEqual(
+      workerModelWords('Build box', unavailable.model),
+      'Build box doesn’t offer gpt-6.2-sol-preview. Pick a model it has.',
+    )
+  })
+
+  it('explains why the named worker is unavailable and where to fix it', () => {
+    const buildBox = { ...worker, name: 'Build box' }
+    const sandbox = (problem: string) => ({ ...buildBox, readiness: { ...ready, sandbox: { starts: false as const, problem } } })
+    assert.strictEqual(workerName(buildBox), 'Build box')
+    assert.strictEqual(
+      workerProblem(sandbox('NoUserNamespaces'), [lead]),
+      'Build box can’t start its agents’ sandbox until its administrator allows it once: Settings › Computers has the command.',
+    )
+    assert.strictEqual(
+      workerProblem(sandbox('NoBubblewrap'), [lead]),
+      'Build box can’t start its agents’ sandbox. Settings › Computers says what it found.',
+    )
+    assert.strictEqual(
+      workerProblem({ ...buildBox, signedIn: [] }, [lead]),
+      'The lead’s agent isn’t signed in on Build box. Sign it in from its sheet in Settings › Computers.',
+    )
+    assert.strictEqual(
+      workerProblem({ ...buildBox, capacity: { ...capacity, freeDiskMib: 1024 } }, [lead]),
+      'Build box has only 1.0 GB free, too little for a task.',
+    )
+    assert.strictEqual(
+      workerProblem({ ...buildBox, readiness: { ...ready, tools: [] } }, [lead]),
+      'Build box has no git, which a task’s checkout needs.',
+    )
+    assert.strictEqual(
+      workerProblem({ ...buildBox, readiness: { sandbox: ready.sandbox, tools: ready.tools, models: [] } }, [lead]),
+      'Build box hasn’t started the lead’s agent once yet: it does as the agent signs in there.',
+    )
+    assert.isUndefined(workerProblem({ ...buildBox, signedIn: ['codex'] }, [lead]))
+  })
+
+  it('keeps tool requirements and repository limits specific to the action needed', () => {
+    const bun = { name: 'bun', version: '1.3.5', why: 'bun.lock', installs: true }
+    const cargo = { name: 'cargo', why: 'Cargo.toml', installs: false }
+    assert.isUndefined(workerNeedsWords(undefined))
+    assert.isUndefined(workerNeedsWords([]))
+    assert.strictEqual(workerNeedsWords([bun]), 'Installs Bun 1.3.5 first')
+    assert.strictEqual(workerNeedsWords([cargo]), 'Needs cargo (Cargo.toml): its lead sets it up')
+    assert.strictEqual(workerNeedsWords([cargo, bun]), 'Installs Bun 1.3.5 first; Needs cargo (Cargo.toml): its lead sets it up')
+    assert.isUndefined(workerRepositoryProblem(8))
+    assert.strictEqual(workerRepositoryProblem(9), 'A worker takes up to 8 repositories at a time.')
+    assert.strictEqual(workerRepositoryProblem(2, 1), 'A worker takes one repository at a time.')
   })
 })
