@@ -36,8 +36,11 @@ export const OnlyItsPlace: Story = {
     await expect(Math.abs(place.getBoundingClientRect().top - title.getBoundingClientRect().top)).toBeLessThan(6)
   },
 }
-/** Placed on one of the home's workers by its plan, it waits for that worker, which runs another task, not for this computer. */
-export const ForItsWorker: Story = { args: { ...BARE, place: 1, reason: 'Waits for build-box', text: UNNAMED } }
+/**
+ * Placed on one of the home's workers by its plan, it waits for that worker, not for this computer: only while as many
+ * tasks are at work there as the worker's own number.
+ */
+export const ForItsWorker: Story = { args: { ...BARE, place: 1, reason: 'Waits for build-box · 3 of 3 at work', text: UNNAMED } }
 /** Held on a call of yours: violet, like the call. */
 export const HeldOnYou: Story = { args: { ...HELD, place: 1 } }
 /** Under way already, waiting for a free worker to go on with its review: it continues, ahead of the line. */
