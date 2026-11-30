@@ -207,6 +207,11 @@ export const ChangeRequest = Schema.Struct({
   /** Why the host couldn't identify the queue build, where that lookup failed. */
   queueError: Schema.optional(Schema.NullOr(Schema.String)),
   /**
+   * Whether `queueSha` is only the host's word for the build, unconfirmed: the host didn't answer the question that would
+   * confirm it. Whose its failures are isn't judged on it.
+   */
+  queueUnconfirmed: Schema.optional(Schema.Boolean),
+  /**
    * Whether the host is set to merge it by itself once its checks pass:
    * GitLab's auto-merge, a merge train's entry included, and Data Center's
    * (read with `queue`). Absent where the host doesn't say.
@@ -706,6 +711,8 @@ export interface CodeHost extends HostReleases {
     repository: Repository,
     check: Check,
   ): Effect.Effect<ReadonlyArray<{ name: string; conclusion: string | null }> | null, ConnectorFailed>
+  /** The workflow file a job ran from, at the commit it ran on, by its path; null for a check that isn't such a job. */
+  checkWorkflow?(repository: Repository, check: Check): Effect.Effect<{ path: string; text: string } | null, ConnectorFailed>
   checkArtifacts?(
     repository: Repository,
     check: Check,

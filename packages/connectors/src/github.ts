@@ -1619,6 +1619,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
           leftQueue: leftQueueOf(removed?.reason),
           queueSha: build.queueSha,
           queueError: build.queueError,
+          ...(build.provisional ? { queueUnconfirmed: true } : {}),
         }
       }),
     listChanges: (repository, query) =>
@@ -2028,6 +2029,27 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
         )
         .pipe(Effect.map((job) => (job.steps ?? []).map((step) => ({ name: step.name, conclusion: step.conclusion ?? null }))))
     },
+    checkWorkflow: (repository, check) =>
+      Effect.gen(function* () {
+        // A job's workflow file, as it was at the commit the job ran on: its run's own path, read at that commit.
+        const match = /^run:(\d+):github-actions$/.exec(check.id)
+        if (match === null) return null
+        const job = yield* http.json(
+          Schema.Struct({ run_id: Schema.Number, head_sha: Schema.String }),
+          'GET',
+          `${repo(repository)}/actions/jobs/${match[1]}`,
+        )
+        const run = yield* http.json(Schema.Struct({ path: Schema.String }), 'GET', `${repo(repository)}/actions/runs/${job.run_id}`)
+        // A called workflow's run names its caller's file with the ref after it: the file is before the "@".
+        const path = run.path.split('@')[0] ?? run.path
+        const file = yield* http.json(
+          Schema.Struct({ content: Schema.optional(Schema.String), encoding: Schema.optional(Schema.String) }),
+          'GET',
+          `${repo(repository)}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(job.head_sha)}`,
+        )
+        if (file.content === undefined || file.encoding !== 'base64') return null
+        return { path, text: Buffer.from(file.content, 'base64').toString('utf8') }
+      }),
     checkArtifacts: (repository, check) =>
       Effect.gen(function* () {
         const match = /^run:(\d+):github-actions$/.exec(check.id)

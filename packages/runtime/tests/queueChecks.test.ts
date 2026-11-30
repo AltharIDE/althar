@@ -73,6 +73,25 @@ describe('the queue build, not the pull request head', () => {
     { path: 'packages/testing/tests/dates.test.ts', line: 57, message: said, title, level: 'failure' },
   ]
   type Steps = ReadonlyArray<{ name: string; conclusion: string | null }>
+  // queue.yml as it was: the roll-up needs the suites, and its first step reads their results.
+  const rollUpWorkflow = [
+    'jobs:',
+    '  harness:',
+    '    uses: ./.github/workflows/harness.yml',
+    '  merge-queue:',
+    '    name: merge queue',
+    '    needs: [changes, harness]',
+    '    steps:',
+    '      - env:',
+    "          RESULTS: ${{ join(needs.*.result, ' ') }}",
+    '        run: |',
+    '          echo "$RESULTS"',
+    '      - uses: actions/checkout@v5',
+  ].join('\n')
+  // The same job, its first script checking something of its own rather than its needs' results.
+  const ownWorkflow = rollUpWorkflow
+    .replace("RESULTS: ${{ join(needs.*.result, ' ') }}", 'RESULTS: preflight')
+    .replace('echo "$RESULTS"', './preflight.sh')
   // The roll-up's steps as GitHub gave them: its first step, a script reading its dependencies' results, failed; all else skipped.
   const rolledUp: Steps = [
     { name: 'Set up job', conclusion: 'success' },
@@ -95,6 +114,8 @@ describe('the queue build, not the pull request head', () => {
     readonly title?: string
     readonly annotations?: boolean
     readonly rollUpSteps?: Steps
+    readonly workflow?: string
+    readonly unconfirmed?: boolean
   }) => {
     const queueSaid = options.queueSaid ?? offending('apps/site/tests/shifts.test.ts:146')
     const fake = makeFakeService({
@@ -143,8 +164,9 @@ describe('the queue build, not the pull request head', () => {
               ),
           }),
       checkSteps: (_repository, check) => Effect.succeed(check.name === 'merge queue' ? (options.rollUpSteps ?? rolledUp) : null),
+      checkWorkflow: () => Effect.succeed({ path: '.github/workflows/queue.yml', text: options.workflow ?? rollUpWorkflow }),
     }
-    return queueDetailOf(host, repository, '9103cf7')
+    return queueDetailOf(host, repository, '9103cf7', null, options.unconfirmed === true)
   }
 
   it.effect('names the failed jobs and tests of a run like #1327’s, its log’s colours aside', () =>
@@ -177,18 +199,28 @@ describe('the queue build, not the pull request head', () => {
     }),
   )
 
-  it.effect('says a failure is main’s where main fails the same test the same way, in its own job, from annotations or logs', () =>
+  it.effect('says a failure is main’s where main fails the same test the same way, in its own job', () =>
     Effect.gen(function* () {
-      for (const onMain of [yield* replay({ main: 'failed' }), yield* replay({ main: 'failed', annotations: false })]) {
-        assert.deepStrictEqual(onMain.testsOnBase, [test])
-        assert.deepStrictEqual(onMain.onBaseToo, ['harness / verify (packages)', 'merge queue'])
-        assert.deepStrictEqual(queueOwnFailures('checks', onMain), [])
-        assert.strictEqual(
-          leftQueueUnclaimed('checks', onMain, 'main'),
-          'Its lead wasn’t asked to fix anything: its failing test fails on main too. Put it back in the queue when you want, or ask its lead to look.',
-        )
-        assert.include(onMain.main, "Its failing test fails the same way on main's latest commit too.")
-      }
+      const onMain = yield* replay({ main: 'failed' })
+      assert.deepStrictEqual(onMain.testsOnBase, [test])
+      assert.deepStrictEqual(onMain.onBaseToo, ['harness / verify (packages)', 'merge queue'])
+      assert.deepStrictEqual(queueOwnFailures('checks', onMain), [])
+      assert.strictEqual(
+        leftQueueUnclaimed('checks', onMain, 'main'),
+        'Its lead wasn’t asked to fix anything: its failing test fails on main too. Put it back in the queue when you want, or ask its lead to look.',
+      )
+      assert.include(onMain.main, "Its failing test fails the same way on main's latest commit too.")
+    }),
+  )
+
+  it.effect('decides nothing on a test matched by name alone from logs, which say neither where nor how it failed', () =>
+    Effect.gen(function* () {
+      // Neither side's annotations read: main's log names the same test, which may be failing there for another file.
+      const logsOnly = yield* replay({ main: 'failed', annotations: false })
+      assert.deepStrictEqual(logsOnly.testsOnBase ?? [], [])
+      assert.notInclude(logsOnly.onBaseToo ?? [], 'harness / verify (packages)')
+      assert.deepStrictEqual(queueOwnFailures('checks', logsOnly), [])
+      assert.notInclude(leftQueueUnclaimed('checks', logsOnly, 'main'), 'fails on main too')
     }),
   )
 
@@ -207,6 +239,26 @@ describe('the queue build, not the pull request head', () => {
       const own = yield* replay({ main: 'failed', rollUpSteps: ownFailure })
       assert.deepStrictEqual(queueOwnFailures('checks', own), ['merge queue'])
       assert.notInclude(own.onBaseToo ?? [], 'merge queue')
+    }),
+  )
+
+  it.effect('holds a later job that failed in its own first script for itself, its workflow reading no needed results', () =>
+    Effect.gen(function* () {
+      // Its run looks as a roll-up's does (first step failed, the rest skipped), but the script checked something of its own.
+      const own = yield* replay({ main: 'failed', workflow: ownWorkflow })
+      assert.deepStrictEqual(queueOwnFailures('checks', own), ['merge queue'])
+      assert.notInclude(own.onBaseToo ?? [], 'merge queue')
+    }),
+  )
+
+  it.effect('judges nothing whose on a build its host named without confirming it', () =>
+    Effect.gen(function* () {
+      const unconfirmed = yield* replay({ main: 'passed', unconfirmed: true })
+      assert.deepStrictEqual(queueOwnFailures('checks', unconfirmed), [])
+      assert.strictEqual(
+        leftQueueUnclaimed('checks', unconfirmed, 'main'),
+        'Its lead wasn’t asked to fix anything: its host didn’t confirm which build was the queue’s, so Althar can’t say whose these failures are. Put it back in the queue when you want, or ask its lead to look.',
+      )
     }),
   )
 

@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from 'node:util'
 import type { Check, CodeHost, Repository } from '@althar/connectors'
 import { Effect } from 'effect'
+import { load } from 'js-yaml'
 
 /*
  * The tests a merge-queue build's failed jobs failed, and the default branch's, as evidence of whose a failure is. Every
@@ -81,13 +82,18 @@ export const testsInLog = (log: string): ReadonlyArray<string> => {
 }
 
 /**
- * Whether two failures are the same test failing the same way: the same name, in the same file and saying the same, where
- * both sides know those. A log knows neither, so a name alone matches it.
+ * How two failures compare: the same test failing the same way, as both sides' annotations show (the same name, in the same
+ * file from the repository's root, saying the same); possibly the same, by name alone, where either side's is from a log,
+ * which says neither where nor how; or different.
  */
-export const sameTest = (a: FailedTest, b: FailedTest) =>
-  a.title === b.title &&
-  (a.path === null || b.path === null || a.path === b.path) &&
-  (a.said === null || b.said === null || a.said === b.said)
+export const compareTests = (a: FailedTest, b: FailedTest): 'same' | 'maybe' | 'different' =>
+  a.title !== b.title
+    ? 'different'
+    : a.path === null || b.path === null || a.said === null || b.said === null
+      ? 'maybe'
+      : a.path === b.path && a.said === b.said
+        ? 'same'
+        : 'different'
 
 /**
  * A failed job's tests: its annotations', else those its log names, its log read by `log` (the end of it, colours and all).
@@ -117,30 +123,52 @@ export const jobTests = (
 /** A step of a job's that only frames it: setting it up, finishing it, an action's own clean-up. */
 const framing = (name: string) => name === 'Set up job' || name === 'Complete job' || name.startsWith('Post ')
 
-/** A step that uses an action ("Run actions/checkout@v5", "Run ./.github/actions/x") rather than a script of the job's own. */
-const usesAction = (name: string) => /^Run (?:\.\/|[\w.-]+\/[\w.-]+(?:\/\S*)?@)/.test(name)
+/** Whether a workflow's text reads its needed jobs' results: `needs.*.result`, `needs.build.result`. */
+const readsResults = (text: unknown) => typeof text === 'string' && /\bneeds\.(?:\*|[\w-]+)\.result\b/.test(text)
 
 /**
- * Whether a failed job is the roll-up of the others: it failed no test, started only once every other failed job was done,
- * and failed in its first step, a script of its own before it checked anything out or did anything else, every step after it
- * skipped. That is a job that read its dependencies' results and failed for them; a later job that failed in its own work
- * (checkout, setup, its own tests) isn't.
+ * Whether a failed job is the roll-up of the others, as its workflow and its run show: it failed no test of its own, started
+ * only once every other failed job was done, and failed in its first step, every step after it skipped; and its workflow
+ * file, at the commit it ran on, has it need a job that failed, and that first step read its needed jobs' results. A job
+ * that failed in its own first script, checking something of its own, reads none, and isn't one.
  */
 export const isRollUp = (
   check: Check,
   others: ReadonlyArray<Check>,
   tests: JobTests | undefined,
   steps: ReadonlyArray<{ readonly name: string; readonly conclusion: string | null }> | null,
+  workflow: { readonly text: string } | null,
+  /** Only what its run shows, its workflow file not yet read. */
+  ask?: { readonly shapeOnly?: boolean },
 ) => {
   const started = check.startedAt
-  if (tests?.read !== true || tests.tests.length > 0 || others.length === 0 || started == null || steps === null) return false
+  if (tests?.read !== true || tests.tests.length > 0 || others.length === 0 || started == null || steps === null || workflow === null)
+    return false
   if (!others.every((other) => other.completedAt != null && other.completedAt <= started)) return false
   const [first, ...rest] = steps.filter((step) => !framing(step.name))
-  return (
-    first !== undefined &&
-    first.conclusion === 'failure' &&
-    first.name.startsWith('Run ') &&
-    !usesAction(first.name) &&
-    rest.every((step) => step.conclusion === 'skipped')
+  if (first?.conclusion !== 'failure' || !rest.every((step) => step.conclusion === 'skipped')) return false
+  if (ask?.shapeOnly === true) return true
+  const jobs = jobsOf(workflow.text)
+  const own = Object.entries(jobs).find(([id, job]) => (typeof job.name === 'string' ? job.name : id) === check.name)?.[1]
+  if (own === undefined) return false
+  const needs = (typeof own.needs === 'string' ? [own.needs] : Array.isArray(own.needs) ? own.needs : []).filter(
+    (id): id is string => typeof id === 'string',
   )
+  const needed = needs.map((id) => (typeof jobs[id]?.name === 'string' ? (jobs[id]?.name as string) : id))
+  const failedNeeded = others.some((other) => needed.some((name) => other.name === name || other.name.startsWith(`${name} / `)))
+  const step = Array.isArray(own.steps) ? (own.steps[0] as Record<string, unknown> | undefined) : undefined
+  const env = step?.env !== null && typeof step?.env === 'object' ? Object.values(step.env as Record<string, unknown>) : []
+  return failedNeeded && step !== undefined && (readsResults(step.run) || readsResults(step.if) || env.some(readsResults))
+}
+
+/** A workflow's jobs by their ids, as its YAML has them; none where it can't be read. */
+const jobsOf = (text: string): Record<string, Record<string, unknown>> => {
+  try {
+    const doc = load(text) as { jobs?: unknown } | null
+    return doc !== null && typeof doc === 'object' && doc.jobs !== null && typeof doc.jobs === 'object'
+      ? (doc.jobs as Record<string, Record<string, unknown>>)
+      : {}
+  } catch {
+    return {}
+  }
 }

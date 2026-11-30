@@ -102,6 +102,8 @@ export interface QueueDetail {
   readonly tests?: ReadonlyArray<string>
   /** Of those, the tests the default branch's latest commit fails too, in whichever of its jobs: its own failure, not the pull request's. */
   readonly testsOnBase?: ReadonlyArray<string>
+  /** The host named its build without confirming it: whose its failures are isn't judged. */
+  readonly unconfirmed?: boolean
 }
 
 /** How many failing tests a line names before it counts the rest. */
@@ -204,18 +206,20 @@ export const leftQueueUnclaimed = (why: ChangeRequest['leftQueue'], detail: Queu
   const tests = detail?.tests ?? []
   const testsToo = tests.length > 0 && tests.every((test) => (detail?.testsOnBase ?? []).includes(test))
   const because =
-    failing.length > 0
-      ? [
-          ...(too.length === 0
-            ? []
-            : testsToo
-              ? [`${tests.length === 1 ? 'its failing test fails' : 'its failing tests all fail'} on ${base} too`]
-              : [`${listed(too)} fail${too.length === 1 ? 's' : ''} on ${base} too`]),
-          ...(unknown.length > 0 ? [`${base} hasn’t shown ${listed(unknown)} passing`] : []),
-        ].join(', and ')
-      : why === 'checks'
-        ? 'Althar couldn’t read which jobs failed'
-        : 'the host gave no reason'
+    detail?.unconfirmed === true && failing.length > 0
+      ? 'its host didn’t confirm which build was the queue’s, so Althar can’t say whose these failures are'
+      : failing.length > 0
+        ? [
+            ...(too.length === 0
+              ? []
+              : testsToo
+                ? [`${tests.length === 1 ? 'its failing test fails' : 'its failing tests all fail'} on ${base} too`]
+                : [`${listed(too)} fail${too.length === 1 ? 's' : ''} on ${base} too`]),
+            ...(unknown.length > 0 ? [`${base} hasn’t shown ${listed(unknown)} passing`] : []),
+          ].join(', and ')
+        : why === 'checks'
+          ? 'Althar couldn’t read which jobs failed'
+          : 'the host gave no reason'
   return `Its lead wasn’t asked to fix anything: ${because}. Put it back in the queue when you want, or ask its lead to look.`
 }
 

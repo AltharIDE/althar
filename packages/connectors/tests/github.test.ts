@@ -521,6 +521,8 @@ describe('GitHub as a code host', () => {
         leftQueue: 'checks',
         queueSha: '9103cf7',
         queueError: null,
+        // Only GitHub's word for it: the runtime waits for it to be confirmed before it tells of the sendback.
+        queueUnconfirmed: true,
       })
       assert.isFalse(timedOut.sent.some((request) => request.url.includes('per_page=100')))
       // Taken while GitHub couldn't answer, it isn't kept as confirmed: the next read asks again.
@@ -2591,6 +2593,7 @@ it.effect('reads check annotations and run artifacts, and downloads an archive w
         {
           json: {
             run_id: 9,
+            head_sha: 'group-sha',
             steps: [
               { name: 'Set up job', conclusion: 'success' },
               { name: 'Run echo "$RESULTS"', conclusion: 'failure' },
@@ -2602,6 +2605,12 @@ it.effect('reads check annotations and run artifacts, and downloads an archive w
         'GET',
         `${REPO}/actions/runs/9/artifacts?per_page=100`,
         { json: { artifacts: [{ id: 11, name: 'coverage', size_in_bytes: 2, expired: false }] } },
+      ],
+      ['GET', `${REPO}/actions/runs/9`, { json: { path: '.github/workflows/queue.yml@refs/heads/gh-readonly-queue/main/pr-12-abc' } }],
+      [
+        'GET',
+        `${REPO}/contents/.github/workflows/queue.yml?ref=group-sha`,
+        { json: { content: Buffer.from('jobs: {}\n').toString('base64'), encoding: 'base64' } },
       ],
       ['GET', `${REPO}/actions/artifacts/11/zip`, { status: 302, headers: { location: 'https://storage.example/archive' } }],
       ['GET', 'https://storage.example/archive', { text: 'PK' }],
@@ -2617,6 +2626,8 @@ it.effect('reads check annotations and run artifacts, and downloads an archive w
       { name: 'Run echo "$RESULTS"', conclusion: 'failure' },
     ])
     assert.isNull(yield* host.checkSteps!(repository, { ...check, id: 'status:4' }))
+    // The workflow file the job ran from, at the commit it ran on.
+    assert.deepEqual(yield* host.checkWorkflow!(repository, check), { path: '.github/workflows/queue.yml', text: 'jobs: {}\n' })
     assert.deepEqual(yield* host.checkArtifacts!(repository, check), [{ id: '11', name: 'coverage', size: 2 }])
     assert.deepEqual([...(yield* host.checkArtifact!(repository, '11', 5))], [80, 75])
     assert.isUndefined(sent.at(-1)?.headers.authorization)

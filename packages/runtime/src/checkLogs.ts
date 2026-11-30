@@ -3,7 +3,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { Effect } from 'effect'
 
 import { failingOnBase, passingOnBase, queueMainLine, type QueueDetail } from './pullRequestWords'
-import { type FailedTest, isRollUp, jobTests, type JobTests, sameTest, TESTS_FROM_JOBS } from './queueTests'
+import { compareTests, type FailedTest, isRollUp, jobTests, type JobTests, TESTS_FROM_JOBS } from './queueTests'
 
 /*
  * A failed check's log, as Althar reads it for the thread's card and for
@@ -150,7 +150,14 @@ export const logForLead = (read: LogRead): string => {
  * pull request's target). A failed lookup retains its exact reason; it never
  * turns into an empty or successful check listing.
  */
-export const queueDetailOf = (host: CodeHost, repository: Repository, queueSha: string | null | undefined, unread?: string | null) =>
+export const queueDetailOf = (
+  host: CodeHost,
+  repository: Repository,
+  queueSha: string | null | undefined,
+  unread?: string | null,
+  /** The host named the build without confirming it (`queueUnconfirmed`). */
+  unconfirmed = false,
+) =>
   Effect.gen(function* () {
     const base = repository.defaultBranch
     const unavailable = (why: string): QueueDetail => ({ queueSha: queueSha ?? null, failing: [], logs: [why], main: null, jobs: [] })
@@ -224,31 +231,36 @@ export const queueDetailOf = (host: CodeHost, repository: Repository, queueSha: 
     // every one failing the same way there too, the branch's; any that doesn't, the pull request's where the branch passes the
     // job, fails it otherwise, or has finished every check and failed none of them. Else by name, as the branch reports it.
     const testsOn = (check: Check) => evidence.get(check)?.tests ?? []
-    const onMain = (test: FailedTest) => compared.baseTests.some((there) => sameTest(test, there))
+    // A test matched by name alone, from a log, is neither the branch's nor new: it decides nothing.
+    const onMain = (test: FailedTest) => compared.baseTests.some((there) => compareTests(test, there) === 'same')
+    const isNew = (test: FailedTest) => compared.baseTests.every((there) => compareTests(test, there) === 'different')
     const allOnMain = (check: Check) => testsOn(check).length > 0 && testsOn(check).every(onMain)
-    const newTests = (check: Check) => testsOn(check).some((test) => !onMain(test))
+    const newTests = (check: Check) => testsOn(check).some(isNew)
     const steps = yield* Effect.forEach(
       failed.slice(0, TESTS_FROM_JOBS),
       (check) => (host.checkSteps?.(repository, check) ?? Effect.succeed(null)).pipe(Effect.orElseSucceed(() => null)),
       { concurrency: LOGS_TO_LEAD },
     )
     // A roll-up of the other failures follows them: the branch's where they all are, never the pull request's by itself.
-    const rollUps = failed.filter((check, index) =>
-      isRollUp(
-        check,
-        failed.filter((other) => other !== check),
-        evidence.get(check),
-        steps[index] ?? null,
-      ),
-    )
+    // Its workflow file is read only for a job its run already shows failing as a roll-up does.
+    const rollUps: Array<Check> = []
+    for (const [index, check] of failed.slice(0, TESTS_FROM_JOBS).entries()) {
+      const others = failed.filter((other) => other !== check)
+      const shaped = isRollUp(check, others, evidence.get(check), steps[index] ?? null, { text: '' }, { shapeOnly: true })
+      if (!shaped) continue
+      const workflow = yield* (host.checkWorkflow?.(repository, check) ?? Effect.succeed(null)).pipe(Effect.orElseSucceed(() => null))
+      if (isRollUp(check, others, evidence.get(check), steps[index] ?? null, workflow)) rollUps.push(check)
+    }
     const mains = failed.filter(
       (check) => allOnMain(check) || (compared.onBaseToo.includes(check.name) && !newTests(check) && !rollUps.includes(check)),
     )
     const theirs = rollUps.length > 0 && failed.every((check) => mains.includes(check) || rollUps.includes(check))
     const onBaseToo = failed.filter((check) => mains.includes(check) || (theirs && rollUps.includes(check))).map((check) => check.name)
+    // On a build the host didn't confirm, nothing is the pull request's: the person hears so, and its lead isn't asked.
     const passedOnBase = failed
       .filter(
         (check) =>
+          !unconfirmed &&
           !mains.includes(check) &&
           !rollUps.includes(check) &&
           (compared.passedOnBase.includes(check.name) ||
@@ -284,6 +296,7 @@ export const queueDetailOf = (host: CodeHost, repository: Repository, queueSha: 
       failing,
       ...(tests.length === 0 ? {} : { tests }),
       ...(testsOnBase.length === 0 ? {} : { testsOnBase }),
+      ...(unconfirmed ? { unconfirmed: true } : {}),
       logs: [
         ...reads.map((read) => (read.log !== null && read.url !== null ? `${logForLead(read)} Its page: ${read.url}` : logForLead(read))),
         ...(more === 0 ? [] : [unreadJobs(more)]),
