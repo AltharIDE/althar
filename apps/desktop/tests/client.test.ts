@@ -291,6 +291,7 @@ describe('the client', () => {
           AddWorker: () => Effect.die('unused'),
           CreateWorkerCode: () => Effect.die('unused'),
           SetWorkerProjects: () => Effect.die('unused'),
+          SetWorkerAgentsAtOnce: () => Effect.die('unused'),
           GetPlanUsage: () => Effect.die('unused'),
           DismissSignInEnding: () => Effect.die('unused'),
           GetModelRooms: () => Effect.die('unused'),

@@ -880,17 +880,20 @@ export class SettingsTools extends Context.Service<
           fields: {},
           read: () =>
             Effect.gen(function* () {
-              const { enabled, workers } = yield* homeWorkers((yield* RuntimeConfig).workers)
+              const { enabled, workers } = yield* homeWorkers((yield* RuntimeConfig).workers, yield* (yield* Busy).workers)
               const projects = (worker: HomeWorker) =>
                 worker.projects.length === 0 ? 'no projects' : worker.projects.map(({ name }) => name).join(', ')
-              const where = (worker: HomeWorker) =>
-                !worker.connected
-                  ? 'offline'
-                  : worker.task !== null
-                    ? `at work on ${worker.task.title} (${worker.task.project})`
-                    : worker.busy
-                      ? 'at work'
-                      : 'free'
+              const tasks = (worker: HomeWorker) => {
+                const all = worker.tasks ?? (worker.task === null ? [] : [worker.task])
+                return all.length === 0 ? '' : `: ${all.map((task) => `${task.title} (${task.project})`).join(', ')}`
+              }
+              const where = (worker: HomeWorker) => {
+                if (!worker.connected) return 'offline'
+                const running = (worker.tasks ?? (worker.task === null ? [] : [worker.task])).length
+                // One that runs tasks side by side, against its own number; an older release, one at a time.
+                const of = worker.atOnce === undefined ? 'one at a time' : `${running} of ${worker.atOnce.count} at once`
+                return `${running === 0 ? 'free' : worker.busy ? 'full' : 'at work'}, ${of}${tasks(worker)}`
+              }
               return {
                 workers: enabled
                   ? workers.map((worker) => `${worker.workerId}: ${where(worker)}; may work on ${projects(worker)}`)

@@ -2,9 +2,14 @@ import { assert, describe, it } from '@effect/vitest'
 import { AgentStartFailed } from '@althar/provider-adapters'
 import { Effect } from 'effect'
 
+import type { ProjectId } from '@althar/domain'
+
+import type { WorkerLoad } from '../src/Busy'
 import { homeWorkers, offlineWorkers } from '../src/homeWorkers'
+import { Projects } from '../src/Projects'
+import * as Runtime from '../src/Runtime'
 import type { WorkerAdmin, WorkerExecutionPlatform } from '../src/workerExecution'
-import { runtime } from './support'
+import { repository, runtime } from './support'
 
 const admin: WorkerAdmin = {
   add: () => Effect.fail('Not in this test.'),
@@ -108,11 +113,65 @@ describe('the home’s workers as Settings › Computers lists them', () => {
             busy: true,
             providers: ['codex'],
             projects: [],
+            tasks: [],
             task: null,
           },
-          { workerId: 'worker-quiet', connected: false, busy: false, providers: [], projects: [], task: null },
+          { workerId: 'worker-quiet', connected: false, busy: false, tasks: [], providers: [], projects: [], task: null },
         ],
       })
+    }).pipe(Effect.provide(runtime(':memory:'))),
+  )
+})
+
+describe('a worker that runs tasks side by side, as Settings › Computers lists it', () => {
+  it.effect('names every task at work there against its number, and no folder it only keeps open', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const task = (title: string) =>
+        Effect.gen(function* () {
+          return yield* projects.createTask({
+            envelope: yield* Runtime.envelope('task.create', { title }),
+            projectId: project.projectId as ProjectId,
+            title,
+            description: title,
+            draft: true,
+          })
+        })
+      const first = yield* task('Sidebar row shows its load')
+      const second = yield* task('Short setup after connecting')
+      const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16, byCores: 3, byMemory: 4 } }
+      const load = (running: ReadonlyArray<string>, full = false): WorkerLoad => ({ running, atOnce, sideBySide: true, full })
+      const worker = {
+        workerId: 'hermes-box',
+        connected: true,
+        sideBySide: true,
+        // It holds a folder of a task at rest: no task it runs.
+        busy: true,
+        workspaceId: 'ws_kept',
+        providers: ['codex'],
+        projectIds: [],
+      }
+      const listed = (running: ReadonlyArray<string>, full = false) =>
+        Effect.map(
+          homeWorkers(
+            platform(() => [worker]),
+            new Map([['hermes-box', load(running, full)]]),
+          ),
+          (all) => all.workers[0],
+        )
+      const two = yield* listed([first.taskId, second.taskId])
+      assert.deepStrictEqual(
+        two?.tasks?.map((one) => one.title),
+        ['Sidebar row shows its load', 'Short setup after connecting'],
+      )
+      assert.strictEqual(two?.busy, false, 'with room for a third, it takes one')
+      assert.deepStrictEqual(two?.atOnce, atOnce)
+      const none = yield* listed([])
+      assert.deepStrictEqual(none?.tasks, [], 'the folder it keeps open is no task at work')
+      assert.isNull(none?.task ?? null)
+      assert.isFalse(none?.busy)
+      assert.isTrue((yield* listed([first.taskId, second.taskId], true))?.busy, 'at its number, it is full')
     }).pipe(Effect.provide(runtime(':memory:'))),
   )
 })

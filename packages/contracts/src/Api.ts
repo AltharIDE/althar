@@ -2705,7 +2705,13 @@ export const ProjectWorker = Schema.Struct({
   /** As the person added it; none for one enrolled by command, or from an older home. */
   name: Schema.optionalKey(Schema.String),
   providers: Schema.Array(Schema.String),
+  /**
+   * It takes no more tasks now: one that runs tasks side by side runs as many as its number, or updates; an older release
+   * runs one. A task placed on it then waits for it.
+   */
   busy: Schema.Boolean,
+  /** Of one that runs tasks side by side, how many of the home's tasks are at work there now, and how many it takes at once. */
+  load: Schema.optionalKey(Schema.Struct({ running: Schema.Int, atOnce: Schema.Int })),
   multiRepoProviders: Schema.optional(Schema.Array(Schema.String)),
   capacity: Schema.optionalKey(WorkerCapacity),
   /** Of `providers`, those signed in on it, where it says. */
@@ -2746,9 +2752,9 @@ export type WorkerUpdate = typeof WorkerUpdate.Type
 
 /**
  * A worker the home enrolled, as Settings › Computers and the load popover
- * list it (ADR-103): whether it is connected now, whether it runs a task (one
- * at a time) and which, what it reported last, the agents it can run and the
- * projects it may work on.
+ * list it (ADR-103): whether it is connected now, the tasks at work there
+ * against how many it takes at once, what it reported last, the agents it can
+ * run and the projects it may work on.
  */
 export const HomeWorker = Schema.Struct({
   workerId: Schema.String,
@@ -2757,8 +2763,22 @@ export const HomeWorker = Schema.Struct({
   /** The SSH address it was set up at, where it was: a window signs its agents in there. */
   ssh: Schema.optionalKey(Schema.String),
   connected: Schema.Boolean,
-  /** Running a task; or, offline, still holding the workspace of the task it went offline during, until it says it stopped. */
+  /**
+   * It takes no more tasks now: as many at work there as its number, or it updates (an older release: one runs there); or,
+   * offline, it still holds the workspace of a task it went offline during, until it says it stopped.
+   */
   busy: Schema.Boolean,
+  /**
+   * The home's tasks whose agents are at work there now, however many. None from an older home, which says only `task`.
+   */
+  tasks: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ taskId: Schema.String, threadId: Schema.String, title: Schema.String, project: Schema.String })),
+  ),
+  /**
+   * How many of the home's tasks it runs at once, as This Mac's agents at once: its own number where the person set one,
+   * else its default from its own cores and memory. Only of one that runs tasks side by side: an older release runs one.
+   */
+  atOnce: Schema.optionalKey(AgentsAtOnce),
   /** What it reported last, while that is current; none while it is offline or hasn't said. */
   capacity: Schema.optionalKey(WorkerCapacity),
   /** The agents it can run, by id; empty while it is offline. */
@@ -2779,7 +2799,7 @@ export const HomeWorker = Schema.Struct({
   /** It works on whatever project it is given, as one the home set up does: its projects are picked in the window. */
   anyProject: Schema.optionalKey(Schema.Boolean),
   projects: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
-  /** The home's task it runs now, or went offline during, where it holds one. */
+  /** One of the home's tasks it runs now, or went offline during, where it holds one: `tasks` says them all. */
   task: Schema.NullOr(Schema.Struct({ taskId: Schema.String, threadId: Schema.String, title: Schema.String, project: Schema.String })),
   /**
    * When it was last connected, ISO 8601: since `connectedAt`, until `leftAt` where it has left since. Null for one that
@@ -5539,6 +5559,7 @@ const socketCalls = new Set<string>([
   'AddWorker',
   'CreateWorkerCode',
   'SetWorkerProjects',
+  'SetWorkerAgentsAtOnce',
   'RemoveWorker',
   'UpdateWorker',
   'CancelWorkerUpdate',
@@ -7077,6 +7098,8 @@ const WorkApi = RpcGroup.make(
   ),
   /** The projects a worker may work on, as the person picks them: one taken off stops its run there. */
   command('SetWorkerProjects', { workerId: WorkerId, projectIds: Schema.Array(Schema.String).check(Schema.isMaxLength(256)) }, Schema.Void),
+  /** How many of the home's tasks a worker runs at once, as the person sets it; null goes back to its default. */
+  command('SetWorkerAgentsAtOnce', { workerId: WorkerId, count: Schema.NullOr(AtOnceCount) }, Schema.Void),
   /** Every account's plan usage: read again first where `refresh`, else as kept (at most a minute old). */
   call('GetPlanUsage', { refresh: Schema.optional(Schema.Boolean) }, PlanUsage),
   /** Puts aside the warning that an account's sign-in ends at `endsAt`: it isn't raised again for that sign-in. */

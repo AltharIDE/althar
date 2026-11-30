@@ -1372,7 +1372,13 @@ export const handlers = apiLayer(
       ListProjectWorkers: ({ projectId }) =>
         api(
           Effect.gen(function* () {
-            const workers = config.workers?.list(projectId) ?? []
+            // Each that runs tasks side by side says how busy it is against its own number, and is busy once full.
+            const loads = yield* busy.workers
+            const workers = (config.workers?.list(projectId) ?? []).map((worker) => {
+              const load = loads.get(worker.workerId)
+              if (worker.sideBySide !== true || load === undefined) return worker
+              return { ...worker, busy: worker.busy || load.full, load: { running: load.running.length, atOnce: load.atOnce.count } }
+            })
             // Those allowed on it and not connected now, so the window says so rather than leaving them out: never placed on.
             const away = offlineWorkers(config.workers, projectId, workers)
             // What the project's files need that each lacks, for a worker that has checked itself.
@@ -2846,7 +2852,7 @@ export const handlers = apiLayer(
       ListEditors: () => Effect.succeed(config.editors?.list() ?? []),
       GetLoad: () => api(machine.now),
       GetPlaces: () => api(busy.places),
-      GetWorkers: () => api(homeWorkers(config.workers)),
+      GetWorkers: () => api(Effect.flatMap(busy.workers, (loads) => homeWorkers(config.workers, loads))),
       // Adding, changing and removing workers is the home's operator's or the person's own client's, as pairing a device
       // is: a device paired over the network can't, nor can an agent's socket on another device.
       RemoveWorker: ({ commandId, workerId }) =>
@@ -2892,6 +2898,17 @@ export const handlers = apiLayer(
           config.workers?.admin === undefined
             ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes workers only by its operator’s certificates.' }))
             : config.workers.admin.code(name).pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotAdded', message }))),
+        ),
+      SetWorkerAgentsAtOnce: ({ commandId, workerId, count }) =>
+        connectionAdmin(
+          once(
+            commandId,
+            Effect.gen(function* () {
+              if (config.workers?.enrolled?.()?.some((one) => one.workerId === workerId) !== true)
+                return yield* new ApiError({ reason: 'NotFound', message: 'This home has no such worker.' })
+              yield* api(busy.setWorker(workerId, count))
+            }),
+          ),
         ),
       SetWorkerProjects: ({ commandId, workerId, projectIds }) =>
         connectionAdmin(

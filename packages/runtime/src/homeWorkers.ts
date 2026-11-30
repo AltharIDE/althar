@@ -2,13 +2,17 @@ import type { HomeWorker, HomeWorkers, ProjectWorker } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import type { WorkerLoad } from './Busy'
 import type { WorkerExecutionPlatform } from './workerExecution'
 
 /*
  * The home's workers as Settings › Computers and the load popover list them
  * (ADR-103): each worker the home enrolled, from its ledger, whether it is
  * connected now and what it reported, the projects it may work on by name,
- * and the task it runs: the task whose workspace its run holds, a follow-up
+ * and what it runs. One that runs tasks side by side runs the tasks whose
+ * agents are at work there (Busy's `workers`), against its own number: a
+ * folder it keeps open for a task done, stopped or at rest is no task it runs.
+ * An older release runs the task whose workspace its run holds, a follow-up
  * to a settled task included and through a dropped connection; while it is
  * still being readied, before it holds one, the running task whose accepted
  * plan placed it there. A home that isn't listening for workers says so,
@@ -24,7 +28,11 @@ const seenOf = (seen: { readonly connectedAt: number; readonly leftAt?: number }
         ...(seen.leftAt === undefined ? {} : { leftAt: new Date(seen.leftAt).toISOString() }),
       }
 
-export const homeWorkers = (platform: WorkerExecutionPlatform | undefined) =>
+export const homeWorkers = (
+  platform: WorkerExecutionPlatform | undefined,
+  /** How busy each is against its own number, by id (Busy's `workers`); none where it can't be read. */
+  loads: ReadonlyMap<string, WorkerLoad> = new Map(),
+) =>
   Effect.gen(function* () {
     const enrolled = platform?.enrolled?.() ?? null
     // A home that is its own authority adds workers itself, listening or not yet.
@@ -47,6 +55,20 @@ export const homeWorkers = (platform: WorkerExecutionPlatform | undefined) =>
           JOIN threads th ON th.task_id = t.id AND th.kind = 'task'
           WHERE w.id IN ${sql.in(held)}`
     const byWorkspace = new Map(holding.map(({ workspaceId, ...task }) => [workspaceId, task]))
+    // The tasks at work on those that run side by side, by id.
+    const atWork = [
+      ...new Set(
+        enrolled.flatMap((worker) => (worker.connected && worker.sideBySide === true ? (loads.get(worker.workerId)?.running ?? []) : [])),
+      ),
+    ]
+    const working =
+      atWork.length === 0
+        ? []
+        : yield* sql<Task>`
+          SELECT t.id AS task_id, th.id AS thread_id, t.title, p.name AS project
+          FROM tasks t JOIN projects p ON p.id = t.project_id JOIN threads th ON th.task_id = t.id AND th.kind = 'task'
+          WHERE t.id IN ${sql.in(atWork)}`
+    const byTask = new Map(working.map((task) => [task.taskId, task]))
     // A worker still being readied holds no workspace yet: which of the home's running tasks were placed on which worker.
     const running = enrolled.some((worker) => worker.busy && worker.workspaceId === undefined)
       ? yield* sql<Task & { workerId: string | null }>`
@@ -60,28 +82,46 @@ export const homeWorkers = (platform: WorkerExecutionPlatform | undefined) =>
     const placed = new Map(running.flatMap(({ workerId, ...task }) => (workerId === null ? [] : [[workerId, task] as const])))
     const taskOf = (worker: (typeof enrolled)[number]): Task | null =>
       (worker.workspaceId === undefined ? undefined : byWorkspace.get(worker.workspaceId)) ?? placed.get(worker.workerId) ?? null
-    const workers = enrolled.map((worker): HomeWorker => ({
-      workerId: worker.workerId,
-      ...(worker.name === undefined ? {} : { name: worker.name }),
-      ...(worker.ssh === undefined ? {} : { ssh: worker.ssh }),
-      ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
-      ...(worker.release === undefined ? {} : { release: worker.release }),
-      ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
-      ...(worker.update === undefined ? {} : { update: worker.update }),
-      ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
-      ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
-      connected: worker.connected,
-      busy: worker.busy,
-      ...(worker.capacity === undefined ? {} : { capacity: worker.capacity }),
-      providers: worker.providers,
-      projects: worker.projectIds.flatMap((id) => {
-        const name = nameOf.get(id)
-        return name === undefined ? [] : [{ id, name }]
-      }),
-      task: worker.busy ? taskOf(worker) : null,
-      ...(worker.seen === undefined ? {} : { seen: seenOf(worker.seen) }),
-      ...(worker.joinedWith === undefined ? {} : { joinedWith: [...worker.joinedWith] }),
-    }))
+    /** What it runs: side by side, the tasks at work there, and whether it takes no more; else the one task it holds. */
+    const runs = (worker: (typeof enrolled)[number]) => {
+      const load = loads.get(worker.workerId)
+      if (worker.connected && worker.sideBySide === true) {
+        const tasks = (load?.running ?? []).flatMap((taskId) => {
+          const task = byTask.get(taskId)
+          return task === undefined ? [] : [task]
+        })
+        return { busy: load?.full ?? worker.updating === true, tasks, ...(load === undefined ? {} : { atOnce: load.atOnce }) }
+      }
+      const task = worker.busy ? taskOf(worker) : null
+      return { busy: worker.busy, tasks: task === null ? [] : [task] }
+    }
+    const workers = enrolled.map((worker): HomeWorker => {
+      const { busy, tasks, ...number } = runs(worker)
+      return {
+        workerId: worker.workerId,
+        ...(worker.name === undefined ? {} : { name: worker.name }),
+        ...(worker.ssh === undefined ? {} : { ssh: worker.ssh }),
+        ...(worker.signedIn === undefined ? {} : { signedIn: worker.signedIn }),
+        ...(worker.release === undefined ? {} : { release: worker.release }),
+        ...(worker.updatesOnRequest === true ? { updatesOnRequest: true } : {}),
+        ...(worker.update === undefined ? {} : { update: worker.update }),
+        ...(worker.readiness === undefined ? {} : { readiness: worker.readiness }),
+        ...(worker.anyProject === undefined ? {} : { anyProject: worker.anyProject }),
+        connected: worker.connected,
+        busy,
+        tasks,
+        ...(number.atOnce === undefined ? {} : { atOnce: number.atOnce }),
+        ...(worker.capacity === undefined ? {} : { capacity: worker.capacity }),
+        providers: worker.providers,
+        projects: worker.projectIds.flatMap((id) => {
+          const name = nameOf.get(id)
+          return name === undefined ? [] : [{ id, name }]
+        }),
+        task: tasks[0] ?? null,
+        ...(worker.seen === undefined ? {} : { seen: seenOf(worker.seen) }),
+        ...(worker.joinedWith === undefined ? {} : { joinedWith: [...worker.joinedWith] }),
+      }
+    })
     const addresses = platform?.addresses?.() ?? null
     return { enabled: true, workers, ...adds, ...(addresses === null ? {} : { addresses: [...addresses] }) } satisfies HomeWorkers
   })
