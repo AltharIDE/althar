@@ -13,7 +13,8 @@ import { brandOf } from './agents'
 /*
  * The home's workers (ADR-103), as Settings › Computers and the load
  * popover show them (`GetWorkers`): each worker it enrolled, whether it is
- * connected, the task it runs (one at a time), what it has free, the agents
+ * connected, how busy it is against its own number (Agents at once: an older
+ * release takes one) and the tasks at work there, what it has free, the agents
  * it can run and the projects it may work on. Read every three seconds while
  * one of them shows and the window is in view, and never otherwise; each
  * shares the one reading. Removing one takes it off the list at once, before
@@ -26,9 +27,12 @@ const EVERY = 3_000
 export const text = {
   notConnected: 'Not connected',
   readyForATask: 'Ready for a task',
-  runningATask: 'Running a task',
   outOfRoom: 'Out of memory or disk space',
   free: (memory: string) => `${memory} memory free`,
+  /** How busy it is against its number: 2 of 3 at work. */
+  atWork: (running: number, atOnce: number) => `${running} of ${atOnce} at work`,
+  /** What it has free, beside that. */
+  andFree: (memory: string) => `${memory} free`,
   offlineDuring: (title: string) => `Went offline during ${title}`,
   cores: (n: number) => (n === 1 ? '1 core' : `${n} cores`),
   platform: { linux: 'Linux', macos: 'macOS', windows: 'Windows' } as const,
@@ -97,11 +101,17 @@ export const runsOnOf = (workers: HomeWorkers | null, workerId: string | undefin
   return worker.connected ? { name: workerName(worker) } : { name: workerName(worker), offline: true }
 }
 
-/** Where a worker stands: offline; at work on a task; out of memory or disk; or free. */
+/** The home's tasks at work on a worker: all of them, or from an older home, the one it says. */
+export const tasksOf = (worker: HomeWorker) => worker.tasks ?? (worker.task === null ? [] : [worker.task])
+
+/** How many tasks a worker runs at once: its number, or one for an older release. */
+export const atOnceOf = (worker: HomeWorker) => worker.atOnce?.count ?? 1
+
+/** Where a worker stands: offline; at work, on as many tasks as its number lets; out of memory or disk; or free. */
 export const workerStateOf = (worker: HomeWorker): WorkerState =>
   !worker.connected
     ? 'offline'
-    : worker.busy
+    : worker.busy || tasksOf(worker).length > 0
       ? 'working'
       : worker.capacity?.freeMemoryMib === 0 || worker.capacity?.freeDiskMib === 0
         ? 'full'
@@ -118,13 +128,14 @@ export const workerKindOf = (capacity: WorkerCapacity): string =>
 
 /** A worker as Settings › Computers has it; `agentName` names an agent by its id, as this home has it. */
 export const computerWorkerOf = (worker: HomeWorker, agentName: (id: string) => string, reachable = false): ComputerWorker => {
-  const { capacity, task, signedIn } = worker
+  const { capacity, signedIn, atOnce } = worker
   return {
     id: worker.workerId,
     name: workerName(worker),
     kind: capacity === undefined ? null : workerKindOf(capacity),
     state: workerStateOf(worker),
-    task: task === null ? null : { id: task.threadId, title: task.title, project: task.project },
+    tasks: tasksOf(worker).map((task) => ({ id: task.threadId, title: task.title, project: task.project })),
+    ...(atOnce === undefined ? {} : { atOnce: { count: atOnce.count, own: atOnce.own !== null, machine: atOnce.machine } }),
     memoryFree: capacity === undefined ? null : mibOf(capacity.freeMemoryMib),
     diskFree: capacity === undefined ? null : mibOf(capacity.freeDiskMib),
     agents: worker.providers.map((id) => {
@@ -173,23 +184,28 @@ export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker
   return { title: 'Its agents’ sandbox can’t start.', body: 'Its check found bubblewrap couldn’t make a sandbox there.' }
 }
 
-/** A worker as the load popover lists it, under the home's readings: where it stands, and the task it runs or what it has free. */
+/**
+ * A worker as the load popover lists it, under the home's readings: where it stands, and how busy it is against its own
+ * number, with what it has free. Never as one task: it runs as many as its number.
+ */
 export const loadWorkerOf = (worker: HomeWorker): LoadWorker => {
   const state = workerStateOf(worker)
+  const [held] = tasksOf(worker)
+  const free = worker.capacity === undefined ? undefined : mibOf(worker.capacity.freeMemoryMib)
   const detail =
     state === 'offline'
-      ? worker.busy && worker.task !== null
-        ? text.offlineDuring(worker.task.title)
+      ? worker.busy && held !== undefined
+        ? text.offlineDuring(held.title)
         : text.notConnected
       : state === 'full'
         ? text.outOfRoom
         : state === 'working'
-          ? worker.task === null
-            ? text.runningATask
-            : `${worker.task.title} · ${worker.task.project}`
-          : worker.capacity === undefined
+          ? [text.atWork(Math.max(1, tasksOf(worker).length), atOnceOf(worker)), ...(free === undefined ? [] : [text.andFree(free)])].join(
+              ' · ',
+            )
+          : free === undefined
             ? text.readyForATask
-            : text.free(mibOf(worker.capacity.freeMemoryMib))
+            : text.free(free)
   return { id: worker.workerId, name: workerName(worker), state, detail }
 }
 
@@ -220,6 +236,49 @@ export const useWorkerProjects = (): WorkerProjectsModel => {
           void cache.refetchQueries({ queryKey: keys.workers })
           setFailed(error instanceof Error ? error.message : 'Couldn’t change its projects.')
         })
+    },
+    [cache, client],
+  )
+  return { set, failed }
+}
+
+export interface WorkerAtOnceModel {
+  /** Sets how many tasks a worker runs at once, shown at once; null goes back to its default. */
+  readonly set: (workerId: string, count: number | null) => void
+  readonly failed: string | null
+}
+
+/**
+ * A worker's Agents at once, as Settings › Computers changes it: shown at once, the runtime catching up behind it; where
+ * it can't be kept, read again as the runtime kept it, with a line.
+ */
+export const useWorkerAtOnce = (): WorkerAtOnceModel => {
+  const { client, cache } = useServices()
+  const [failed, setFailed] = useState<string | null>(null)
+  // Changes in the order they were made: only the latest failing reads again.
+  const made = useRef(0)
+  const set = useCallback(
+    (workerId: string, count: number | null) => {
+      const at = ++made.current
+      setFailed(null)
+      void cache.cancelQueries({ queryKey: keys.workers })
+      cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
+        was === undefined
+          ? was
+          : {
+              ...was,
+              workers: was.workers.map((one) =>
+                one.workerId !== workerId || one.atOnce === undefined
+                  ? one
+                  : { ...one, atOnce: { ...one.atOnce, own: count, count: count ?? one.atOnce.machine.count } },
+              ),
+            },
+      )
+      client.setWorkerAgentsAtOnce(workerId, count).catch((error: unknown) => {
+        if (at !== made.current) return
+        void cache.refetchQueries({ queryKey: keys.workers })
+        setFailed(error instanceof Error ? error.message : 'Couldn’t change how many it runs at once.')
+      })
     },
     [cache, client],
   )

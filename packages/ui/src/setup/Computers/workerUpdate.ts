@@ -23,13 +23,16 @@ export type WorkerUpdateView =
   | { readonly state: 'done'; readonly version: string }
   | { readonly state: 'failed'; readonly to: string; readonly message: string }
 
-/** A worker, as its update needs it: its name, the task it runs, and where its update stands. */
+/** A worker, as its update needs it: its name, the tasks at work there, and where its update stands. */
 export interface UpdatingWorker {
   readonly id: string
   readonly name: string
-  readonly task?: { readonly title: string } | null | undefined
+  readonly tasks?: readonly { readonly title: string }[] | undefined
   readonly update?: WorkerUpdateView | undefined
 }
+
+/** The titles of the tasks at work on a worker. */
+const titles = (worker: UpdatingWorker) => (worker.tasks ?? []).map((task) => task.title)
 
 /** The command that runs a worker's update now, on it, as its own login: what its timer starts. */
 export const WORKER_UPDATE_COMMAND = 'systemctl --user start althar-worker-update.service'
@@ -45,12 +48,13 @@ export interface WorkerUpdateText {
   offer: { one: (name: string, to: string) => string; many: (count: number, to: string) => string }
   offerLine: {
     free: (from: string | undefined) => string
-    atWork: (task: string) => string
+    /** At work on these tasks, by title: it updates once they're done. */
+    atWork: (tasks: readonly string[]) => string
     many: (atWork: number) => string
   }
   byItself: { one: (name: string, to: string) => string; line: string; also: (count: number) => string }
   press: { one: string; atWork: string; all: string; tryAgain: string; cancel: string }
-  afterTask: { one: (name: string) => string; many: (count: number) => string; line: (task: string | undefined) => string }
+  afterTask: { one: (name: string) => string; many: (count: number) => string; line: (tasks: readonly string[]) => string }
   whenOnline: { one: (name: string) => string; many: (count: number) => string; line: string }
   running: { one: (name: string) => string; many: (count: number) => string; of: (done: number, all: number) => string }
   done: { one: (name: string, version: string) => string; many: (version: string) => string; line: string }
@@ -74,7 +78,7 @@ export const workerUpdateText: WorkerUpdateText = {
   short: {
     offer: (to) => `Can update to ${to}`,
     byItself: (to) => `Updates to ${to} on its own`,
-    afterTask: () => 'Updates after its task',
+    afterTask: () => 'Updates once its tasks are done',
     whenOnline: () => 'Updates when it connects',
     done: (to) => `Updated to ${to}`,
     failed: () => 'Couldn’t update',
@@ -86,7 +90,10 @@ export const workerUpdateText: WorkerUpdateText = {
   offer: { one: (name, to) => `${name} can update to ${to}`, many: (count, to) => `${workers(count)} can update to ${to}` },
   offerLine: {
     free: (from) => (from === undefined ? 'It restarts once, in about a minute.' : `From ${from}. It restarts once, in about a minute.`),
-    atWork: (task) => `It’s at work on ${task}. It updates once that’s done, before its next task.`,
+    atWork: (tasks) =>
+      tasks.length === 1
+        ? `It’s at work on ${tasks[0] ?? ''}. It updates once that’s done, before its next task.`
+        : `It’s at work on ${tasks.length} tasks. It updates once they’re done, before its next.`,
     many: (atWork) =>
       atWork === 0
         ? 'Each restarts once, between its tasks.'
@@ -97,11 +104,16 @@ export const workerUpdateText: WorkerUpdateText = {
     line: 'It updates on its own within the hour, between its tasks.',
     also: (count) => (count === 1 ? '1 more updates on its own within the hour.' : `${count} more update on their own within the hour.`),
   },
-  press: { one: 'Update', atWork: 'Update after its task', all: 'Update all', tryAgain: 'Try again', cancel: 'Cancel' },
+  press: { one: 'Update', atWork: 'Update once free', all: 'Update all', tryAgain: 'Try again', cancel: 'Cancel' },
   afterTask: {
-    one: (name) => `${name} updates after its task`,
+    one: (name) => `${name} updates once its tasks are done`,
     many: (count) => `${workers(count)} update after their tasks`,
-    line: (task) => (task === undefined ? 'Before its next task.' : `Once ${task} is done, before its next task.`),
+    line: (tasks) =>
+      tasks.length === 0
+        ? 'Before its next task.'
+        : tasks.length === 1
+          ? `Once ${tasks[0] ?? ''} is done, before its next task.`
+          : `Once its ${tasks.length} tasks at work are done, before its next.`,
   },
   whenOnline: {
     one: (name) => `${name} updates when it connects`,
@@ -125,7 +137,7 @@ export const workerUpdateText: WorkerUpdateText = {
   },
   rest: {
     on: (count, version) => `${count} on ${version}`,
-    afterTask: (count) => (count === 1 ? '1 after its task' : `${count} after their tasks`),
+    afterTask: (count) => (count === 1 ? '1 once its tasks are done' : `${count} once their tasks are done`),
     whenOnline: (count) => (count === 1 ? '1 when it connects' : `${count} when they connect`),
     failed: (who) => `${who} couldn’t`,
   },
@@ -196,8 +208,8 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
           state: 'offer',
           one: single,
           title: t.offer.one(name, update.to),
-          line: single.task == null ? t.offerLine.free(update.from) : t.offerLine.atWork(single.task.title),
-          press: single.task == null ? t.press.one : t.press.atWork,
+          line: titles(single).length === 0 ? t.offerLine.free(update.from) : t.offerLine.atWork(titles(single)),
+          press: titles(single).length === 0 ? t.press.one : t.press.atWork,
           ids: [single.id],
           byHand: false,
         }
@@ -208,7 +220,7 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
           state: 'waiting',
           one: single,
           title: t.afterTask.one(name),
-          line: t.afterTask.line(single.task?.title),
+          line: t.afterTask.line(titles(single)),
           ids: [],
           cancel: single.id,
           byHand: false,
@@ -277,16 +289,16 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
     }
   }
   if (offer.length > 0) {
-    const atWork = offer.filter((one) => one.task != null).length
+    const atWork = offer.filter((one) => titles(one).length > 0).length
     return {
       state: 'offer',
       one: offer.length === 1 ? (offer[0] ?? null) : null,
       title: offer.length === 1 ? t.offer.one(offer[0]?.name ?? '', newest) : t.offer.many(offer.length, newest),
       line: [
         offer.length === 1
-          ? offer[0]?.task == null
+          ? offer[0] === undefined || titles(offer[0]).length === 0
             ? t.offerLine.free(undefined)
-            : t.offerLine.atWork(offer[0].task.title)
+            : t.offerLine.atWork(titles(offer[0]))
           : t.offerLine.many(atWork),
         ...(byItself.length > 0 ? [t.byItself.also(byItself.length)] : []),
       ].join(' '),
@@ -317,7 +329,7 @@ export function fleetUpdate(list: readonly UpdatingWorker[], text: Partial<Worke
           : afterTask.length > 0
             ? t.afterTask.many(waiting.length)
             : t.whenOnline.many(waiting.length),
-      line: done.length > 0 ? t.rest.on(done.length, to(done[0])) : t.afterTask.line(undefined),
+      line: done.length > 0 ? t.rest.on(done.length, to(done[0])) : t.afterTask.line([]),
       ids: [],
       ...(waiting.length === 1 && waiting[0] !== undefined ? { cancel: waiting[0].id } : {}),
       byHand: false,

@@ -1214,6 +1214,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     }),
     createWorkerCode: vi.fn(async () => ({ code: 'althar-worker1.e30', expiresAt: Date.now() + 600_000 })),
     setWorkerProjects: vi.fn(async () => undefined),
+    setWorkerAgentsAtOnce: vi.fn(async () => undefined),
     getPlanUsage: vi.fn(async () => ({ accounts: [] })),
     dismissSignInEnding: vi.fn(async () => undefined),
     getModelRooms: vi.fn(async () => []),

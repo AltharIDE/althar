@@ -1482,7 +1482,15 @@ export class Busy extends Context.Service<
               yield* sql`UPDATE threads SET waits_for_place = coalesce(waits_for_place, ${yield* timestamp}) WHERE id = ${threadId}`
               yield* Effect.ignore(provide(touchTask(taskId)))
               yield* wake
-              return { workerId: worker, heldBy: takenBy(worker, taskId, work.at, placed, onWorker) } satisfies WorkerHeld
+              const seat = onWorker.get(worker)
+              const there = tasksOn(worker, work.at, placed).size
+              return {
+                workerId: worker,
+                heldBy: takenBy(worker, taskId, work.at, placed, onWorker),
+                ...(seat?.sideBySide === true
+                  ? { full: seat.updating ? ('updating' as const) : { running: there, atOnce: seatAtOnce(seat, there).count } }
+                  : {}),
+              } satisfies WorkerHeld
             }),
           )
           .pipe(

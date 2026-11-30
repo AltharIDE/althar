@@ -5,8 +5,8 @@ import type { ComputerWorker } from '../setup/Computers/Computers'
 import type { WorkerReachView } from '../setup/Computers/WorkerReachStrip'
 
 /*
- * The home's workers on a Tuesday afternoon: a build box at work on one of
- * Meridian's tasks, a spare one free, one out of disk space, and one that
+ * The home's workers on a Tuesday afternoon: a build box at work on two of
+ * its four tasks at once, a spare one free, one out of disk space, and one that
  * hasn't connected since the weekend. And Althar Cloud's use this month, for
  * when a home has it. Every number is made up, and the same on every run.
  */
@@ -19,7 +19,11 @@ export const WORKER_AT_WORK: ComputerWorker = {
   name: 'Linux worker 3c3f9a',
   kind: 'Linux · arm64 · 16 cores',
   state: 'working',
-  task: { id: 'task_418', title: 'Repair token refresh on privilege change', project: 'Meridian' },
+  tasks: [
+    { id: 'task_418', title: 'Repair token refresh on privilege change', project: 'Meridian' },
+    { id: 'task_421', title: 'Sidebar row shows a worker’s load', project: 'Halyard' },
+  ],
+  atOnce: { count: 4, own: false, machine: { count: 4, memory: 64, cores: 16 } },
   memoryFree: '41.2 GB',
   diskFree: '186 GB',
   agents: [claude, codex],
@@ -31,7 +35,8 @@ export const WORKER_FREE: ComputerWorker = {
   name: 'Linux worker 98b21d',
   kind: 'Linux · x64 · 8 cores',
   state: 'free',
-  task: null,
+  tasks: [],
+  atOnce: { count: 3, own: false, machine: { count: 3, memory: 16, cores: 8 } },
   memoryFree: '12.4 GB',
   diskFree: '74 GB',
   agents: [codex],
@@ -43,7 +48,7 @@ export const WORKER_FULL: ComputerWorker = {
   name: 'Linux worker 3e51c0',
   kind: 'Linux · x64 · 4 cores',
   state: 'full',
-  task: null,
+  tasks: [],
   memoryFree: '6.1 GB',
   diskFree: '0 MB',
   agents: [claude],
@@ -55,7 +60,7 @@ export const WORKER_OFFLINE: ComputerWorker = {
   name: 'Linux worker 0fc47e',
   kind: null,
   state: 'offline',
-  task: null,
+  tasks: [],
   memoryFree: null,
   diskFree: null,
   agents: [],
@@ -88,7 +93,7 @@ export const WORKER_NEVER: ComputerWorker = {
   name: 'hermes-box',
   kind: null,
   state: 'offline',
-  task: null,
+  tasks: [],
   memoryFree: null,
   diskFree: null,
   agents: [],
@@ -102,7 +107,7 @@ export const WORKERS = [WORKER_AT_WORK, WORKER_FREE, WORKER_FULL, WORKER_OFFLINE
 
 /** The same workers, as the load popover lists them. */
 export const LOAD_WORKERS: LoadWorker[] = [
-  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', detail: 'Repair token refresh on privilege change · Meridian' },
+  { id: WORKER_AT_WORK.id, name: WORKER_AT_WORK.name, state: 'working', detail: '2 of 4 at work · 41.2 GB free' },
   { id: WORKER_FREE.id, name: WORKER_FREE.name, state: 'free', detail: '12.4 GB memory free' },
   { id: WORKER_OFFLINE.id, name: WORKER_OFFLINE.name, state: 'offline', detail: 'Not connected' },
 ]
