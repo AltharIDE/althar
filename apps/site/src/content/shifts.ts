@@ -143,7 +143,10 @@ export const SHIFTS: readonly Shift[] = [
     who: 'Alibaba',
     title: 'Qwen4-Max, 2.4T parameters and 1M context',
     what: 'Alibaba’s flagship activates 71B per token and costs $1.50 in and $4.50 out per million, 25% below Qwen3.8-Max. The weights stay closed.',
-    source: { name: 'Alibaba Group', url: 'https://www.alibabagroup.com/en-US/document-2060139246777270272' },
+    source: {
+      name: 'Alibaba Cloud',
+      url: 'https://www.alibabacloud.com/blog/qwen4-max-one-flagship-for-complex-work-at-a-price-that-scales%5F603806',
+    },
   },
   {
     id: 'copilot-opus-5-terra-leave',
