@@ -15,7 +15,6 @@ import {
   emptyForPullRequest,
   emptyStart,
   remoteIsEmpty,
-  startsOn,
   unknownStart,
   folderPath,
   problemIn,
@@ -317,7 +316,9 @@ const make = Effect.gen(function* () {
         fault('fetch'),
       )
       if (base === null && row.how === 'pr') return yield* refuse(emptyForPullRequest(row.repository))
-      if (base === null && !(yield* startsOn(checkout, remote.branch, pr !== null))) return yield* refuse(unknownStart(row.repository))
+      // Only its code host can say which branch an empty repository starts on: git can't ask it, and what the checkout
+      // keeps of it (origin/HEAD) may be of another remote or stale.
+      if (base === null && pr === null) return yield* refuse(unknownStart(row.repository))
       const open =
         row.how === 'pr' && pr !== null ? yield* pr.host.findChange(pr.repository, branch).pipe(fault('read the pull request')) : null
       const remoteHead = row.how === 'pr' ? yield* askedRemoteTip(checkout, remote.target, branch).pipe(fault('read the branch')) : null

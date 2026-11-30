@@ -1203,16 +1203,20 @@ describe('saving a canvas to its repository', () => {
     Effect.scoped(
       Effect.gen(function* () {
         // A checkout with a commit of its own whose origin, just made on its host, has none, and which signs every commit.
+        // Its host says which branch it starts on.
         const checkout = repository()
+        execFileSync('git', ['remote', 'add', 'origin', `${HOST}/meridian/api.git`], { cwd: checkout })
         const bare = emptyRemote()
-        yield* git(checkout, 'remote', 'add', 'origin', bare)
-        yield* git(checkout, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
         const key = join(mkdtempSync(join(tmpdir(), 'althar-signing-')), 'key')
         execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
         yield* git(checkout, 'config', 'gpg.format', 'ssh')
         yield* git(checkout, 'config', 'user.signingkey', key)
         yield* git(checkout, 'config', 'commit.gpgsign', 'true')
-        const setup = yield* connected
+        const github = makeFakeService({ pushUrl: () => bare })
+        github.addRepository(['meridian', 'api'])
+        const setup = yield* connectedWith(github)
+        const { personId } = Context.get(setup.context, Instance)
+        yield* Context.get(setup.context, Connections).connectToken({ product: 'github', token: 't', actorId: personId, webUrl: HOST })
         const { folder, save, settled, detail, publish } = yield* publishedAt(setup, checkout)
 
         yield* save('designs/sign-in/')
@@ -1282,13 +1286,15 @@ describe('saving a canvas to its repository', () => {
     ),
   )
 
-  it.live('makes no first commit where git can’t tell the branch an empty repository starts on', () =>
+  it.live('makes no first commit where no code host says the branch an empty repository starts on', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        // Made for trunk, with nothing cached in the checkout to say so: its local main says nothing of the remote's.
+        // Made for trunk. The checkout's local main says nothing of the remote's, nor does an origin/HEAD it kept from an
+        // origin it had before, which used main.
         const checkout = repository()
         const bare = emptyRemote('trunk')
         yield* git(checkout, 'remote', 'add', 'origin', bare)
+        yield* git(checkout, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
         const setup = yield* connected
         const { save, settled } = yield* publishedAt(setup, checkout)
         yield* save('designs/sign-in/')

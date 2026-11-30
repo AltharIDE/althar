@@ -33,9 +33,21 @@ describe('a save failure Althar doesn’t know', () => {
       ),
     )
     assert.include(problem, 'Could not resolve host: github.com')
-    assert.include(problem, 'https://[redacted]@github.com/a/b.git/')
+    assert.match(problem, /https:\/\/\[redacted\]@github\.com\/a\/b\.git\//i)
     assert.notInclude(problem, 'ghs_')
     assert.notInclude(problem, 'x-access-token')
+    const query = problemIn(
+      'althar-brand',
+      'main',
+      'fetch',
+      failed(
+        "fatal: unable to access 'https://git.example.com/a/b.git/?access_token=plainvalue1&signature=plainsig2&x=1': The requested URL returned error: 500\n",
+      ),
+    )
+    assert.include(query, 'The requested URL returned error: 500')
+    assert.include(query, 'git.example.com/a/b.git/')
+    assert.notInclude(query, 'plainvalue1')
+    assert.notInclude(query, 'plainsig2')
     const header = problemIn(
       'althar-brand',
       'main',

@@ -11,6 +11,7 @@ import type { Connections } from './Connections'
 import { GitFailed } from './errors'
 import { committerIdentity } from './commitIdentity'
 import { addDetachedWorktree, defaultBranch, git, gitOutcome, gitWith, gitWithInput, remoteHasRefs, signsCommits } from './git'
+import { redactCredentials } from './diagnostics'
 import { gitLine } from './gitSaid'
 import { ToolRefused } from './ToolServer'
 
@@ -53,7 +54,7 @@ export const problemIn = (name: string, branch: string, step: string, failed: un
  * short where long, and without a full stop of its own. Empty where it said nothing.
  */
 export const gitSaid = (stderr: string) =>
-  gitLine(stderr.replace(/^\s*hint:.*$/gim, ''))
+  gitLine(redactCredentials(stderr).replace(/^\s*hint:.*$/gim, ''))
     .replace(/^remote:\s*/i, '')
     .replace(/[\s.]+$/, '')
 
@@ -81,19 +82,6 @@ export const remoteIsEmpty = (
       if (yield* Effect.orElseSucceed(remoteHasRefs(checkout, end), () => true)) return false
     return true
   })
-
-/**
- * Whether the branch a first save would make is the repository's own: its code host says so, or, with none connected,
- * the checkout's `origin/HEAD` names it. Git can't ask a remote with no commits which branch it starts on, and the
- * branches the checkout happens to have don't say.
- */
-export const startsOn = (checkout: string, branch: string, hosted: boolean) =>
-  hosted
-    ? Effect.succeed(true)
-    : Effect.map(
-        gitOutcome(checkout, 'symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'),
-        (outcome) => outcome.code === 0 && outcome.stdout.trim() === `origin/${branch}`,
-      )
 
 /**
  * A commit with nothing in it and no parent, for a save into a repository with no commits yet to start from: its worktree
