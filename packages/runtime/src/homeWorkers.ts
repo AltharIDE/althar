@@ -1,4 +1,4 @@
-import type { HomeWorker, HomeWorkers, ProjectWorker } from '@althar/contracts'
+import { type HomeWorker, type HomeWorkers, type ProjectWorker, workerName } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -132,6 +132,16 @@ export const homeWorkers = (
     const addresses = platform?.addresses?.() ?? null
     return { enabled: true, workers, ...adds, ...(addresses === null ? {} : { addresses: [...addresses] }) } satisfies HomeWorkers
   })
+
+/** A worker the home enrolled as the window names it: as the person added it, else by its system and the end of its id. */
+export const enrolledName = (platform: WorkerExecutionPlatform | undefined, workerId: string) => {
+  const worker = platform?.enrolled?.()?.find((one) => one.workerId === workerId)
+  return workerName({
+    workerId,
+    ...(worker?.name === undefined ? {} : { name: worker.name }),
+    ...(worker?.capacity === undefined ? {} : { capacity: worker.capacity }),
+  })
+}
 
 /**
  * A project's connected workers as placement and Runs on judge them: each that runs tasks side by side says how busy it is
