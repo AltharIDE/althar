@@ -798,6 +798,73 @@ describe('the Settings tab', () => {
     expect(await within(page).findByText('Its tests may slow down')).toBeTruthy()
   })
 
+  it('keep a worker’s Agents at once as chosen over older reads, and put back only the worker whose change failed', async () => {
+    const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
+    const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
+    const sideBySide = (n: string): HomeWorker => ({
+      workerId: `wrk_${n.repeat(32)}`,
+      connected: true,
+      busy: false,
+      tasks: [],
+      atOnce,
+      capacity,
+      providers: ['codex'],
+      projects: [],
+      task: null,
+    })
+    const one = sideBySide('4')
+    const two = sideBySide('5')
+    // The home's reads stay as they were before any change: an older read on its way, whenever it lands.
+    const workers = [one, two]
+    const answers: Array<{ readonly workerId: string; readonly settle: (error?: Error) => void }> = []
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, workers })),
+      setWorkerAgentsAtOnce: vi.fn(
+        (workerId: string) =>
+          new Promise<void>((resolve, reject) => {
+            answers.push({ workerId, settle: (error) => (error === undefined ? resolve() : reject(error)) })
+          }),
+      ),
+    })
+    const services = servicesFor(client, fakeHost())
+    render(<ServicesProvider value={services}>{<Settings at="computers" />}</ServicesProvider>)
+    const { cache } = services
+    const page = screen.getByRole('main')
+    const slider = () => within(page).getByRole('slider', { name: 'Agents at once' })
+    const open = async (worker: HomeWorker) => {
+      const back = within(page).queryByRole('button', { name: 'Computers' })
+      if (back !== null) await userEvent.click(back)
+      await userEvent.click(await within(page).findByRole('button', { name: new RegExp(worker.workerId.slice(-6)) }))
+    }
+
+    // Raised on the first, then on the second, both still on their way.
+    await open(one)
+    slider().focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    await open(two)
+    slider().focus()
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    expect(slider().getAttribute('aria-valuenow')).toBe('5')
+    // An older read lands meanwhile: each stays as chosen.
+    await act(async () => {
+      await cache.refetchQueries({ queryKey: keys.workers })
+    })
+    expect(slider().getAttribute('aria-valuenow')).toBe('5')
+    await open(one)
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+
+    // The second is kept, and the first refused after it: only the first goes back, and says why.
+    const latestFor = (workerId: string) => answers.filter((answer) => answer.workerId === workerId).at(-1)
+    workers[1] = { ...two, atOnce: { ...atOnce, own: 5, count: 5 } }
+    await act(async () => latestFor(two.workerId)?.settle())
+    await act(async () => latestFor(one.workerId)?.settle(new Error('The home couldn’t keep it.')))
+    await waitFor(() => expect(slider().getAttribute('aria-valuenow')).toBe('3'))
+    expect(await within(page).findByText('The home couldn’t keep it.')).toBeTruthy()
+    await open(two)
+    expect(slider().getAttribute('aria-valuenow')).toBe('5')
+  })
+
   it('in a window on a Linux home over SSH, name that home, take workers out as its operator, and give its own commands', async () => {
     const studio = onLinuxHome('studio')
     const worker = {

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
 import type { BoardRunsOn, ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
@@ -245,44 +245,91 @@ export const useWorkerProjects = (): WorkerProjectsModel => {
 export interface WorkerAtOnceModel {
   /** Sets how many tasks a worker runs at once, shown at once; null goes back to its default. */
   readonly set: (workerId: string, count: number | null) => void
-  readonly failed: string | null
+  /** The workers as read, each choice still on its way shown over what the read says. */
+  readonly shown: HomeWorkers | null
+  /** Each worker's latest change that couldn't be kept, by its id, with why. */
+  readonly failed: ReadonlyMap<string, string>
 }
 
+/** A worker with this number of its own (null: its default) shown. */
+const withAtOnce = (worker: HomeWorker, count: number | null): HomeWorker =>
+  worker.atOnce === undefined
+    ? worker
+    : { ...worker, atOnce: { ...worker.atOnce, own: count, count: count ?? worker.atOnce.machine.count } }
+
 /**
- * A worker's Agents at once, as Settings › Computers changes it: shown at once, the runtime catching up behind it; where
- * it can't be kept, read again as the runtime kept it, with a line.
+ * A worker's Agents at once, as Settings › Computers changes it: shown at once, over every read until one says the
+ * runtime kept it, so an older read on its way meanwhile never moves it back. Each worker's apart: where its latest change
+ * can't be kept, it goes back to what the runtime has, read again, with a line for that worker; a change to another
+ * worker meanwhile hides nothing.
  */
-export const useWorkerAtOnce = (): WorkerAtOnceModel => {
+export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel => {
   const { client, cache } = useServices()
-  const [failed, setFailed] = useState<string | null>(null)
-  // Changes in the order they were made: only the latest failing reads again.
+  // The choices on their way, by worker: the number, and which change it was, so only the latest counts.
+  const [pending, setPending] = useState<ReadonlyMap<string, { readonly count: number | null; readonly at: number }>>(new Map())
+  const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map())
   const made = useRef(0)
+  const latest = useRef(new Map<string, number>())
   const set = useCallback(
     (workerId: string, count: number | null) => {
       const at = ++made.current
-      setFailed(null)
-      void cache.cancelQueries({ queryKey: keys.workers })
-      cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
-        was === undefined
-          ? was
-          : {
-              ...was,
-              workers: was.workers.map((one) =>
-                one.workerId !== workerId || one.atOnce === undefined
-                  ? one
-                  : { ...one, atOnce: { ...one.atOnce, own: count, count: count ?? one.atOnce.machine.count } },
-              ),
-            },
-      )
-      client.setWorkerAgentsAtOnce(workerId, count).catch((error: unknown) => {
-        if (at !== made.current) return
-        void cache.refetchQueries({ queryKey: keys.workers })
-        setFailed(error instanceof Error ? error.message : 'Couldn’t change how many it runs at once.')
+      latest.current.set(workerId, at)
+      setPending((was) => new Map(was).set(workerId, { count, at }))
+      setFailed((was) => {
+        if (!was.has(workerId)) return was
+        const next = new Map(was)
+        next.delete(workerId)
+        return next
       })
+      client.setWorkerAgentsAtOnce(workerId, count).then(
+        // Kept: read again, and shown as chosen until a read says so.
+        () => void cache.refetchQueries({ queryKey: keys.workers }),
+        (error: unknown) => {
+          // Only this worker's latest change goes back.
+          if (latest.current.get(workerId) !== at) return
+          setPending((was) => {
+            if (was.get(workerId)?.at !== at) return was
+            const next = new Map(was)
+            next.delete(workerId)
+            return next
+          })
+          setFailed((was) =>
+            new Map(was).set(workerId, error instanceof Error ? error.message : 'Couldn’t change how many it runs at once.'),
+          )
+          void cache.refetchQueries({ queryKey: keys.workers })
+        },
+      )
     },
     [cache, client],
   )
-  return { set, failed }
+  // A read that says what was chosen confirms it: from then on the reads say it themselves.
+  useEffect(() => {
+    if (workers === null || pending.size === 0) return
+    const confirmed = [...pending].filter(([workerId, { count }]) => {
+      const worker = workers.workers.find((one) => one.workerId === workerId)
+      return worker === undefined || worker.atOnce === undefined || worker.atOnce.own === count
+    })
+    if (confirmed.length === 0) return
+    setPending((was) => {
+      const next = new Map(was)
+      for (const [workerId, { at }] of confirmed) if (next.get(workerId)?.at === at) next.delete(workerId)
+      return next
+    })
+  }, [pending, workers])
+  const shown = useMemo(
+    () =>
+      workers === null || pending.size === 0
+        ? workers
+        : {
+            ...workers,
+            workers: workers.workers.map((one) => {
+              const chosen = pending.get(one.workerId)
+              return chosen === undefined ? one : withAtOnce(one, chosen.count)
+            }),
+          },
+    [pending, workers],
+  )
+  return { set, shown, failed }
 }
 
 /** A worker's check run from here, by Check again: under way, what it found, or that it couldn't run. */
