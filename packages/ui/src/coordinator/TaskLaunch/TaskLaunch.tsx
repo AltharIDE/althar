@@ -273,7 +273,7 @@ export const taskLaunchText: TaskLaunchText = {
   runsOn: 'Runs on',
   useHome: (home) => `Use ${home}`,
   toward: 'Works toward',
-  into: (end) => (end === TaskEnd.PushOnly ? 'toward' : 'into'),
+  into: (end) => (end === TaskEnd.PushOnly || end === TaskEnd.KeepHere ? 'toward' : 'into'),
   towardNote: 'This task only. The project’s branch is beside Run.',
   drafting: 'Putting a team together',
   phase: { writing: 'Writing the brief', sizing: 'Sizing it', lead: 'Choosing a lead', review: 'Choosing a reviewer', end: 'Almost ready' },
@@ -303,7 +303,7 @@ function shortWait(seconds: number) {
   return seconds < 100 ? `${seconds}s` : `${Math.ceil(seconds / 60)} min`
 }
 
-const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly] as const
+const ENDS = [TaskEnd.DraftPr, TaskEnd.ReadyPr, TaskEnd.PushOnly, TaskEnd.KeepHere] as const
 
 /** Under the choice of where it works, only what the switch doesn't say: why, where the coordinator said or Local is taken, and what Local waits for. Null for nothing. */
 const whereLine = (worksIn: WorksIn, why: string | undefined, taken: string | null, t: TaskLaunchText) => {
@@ -1021,7 +1021,14 @@ export function TaskLaunch({
           {endRow && (
             <Row
               i={rows.length}
-              node={<Node state={endState} mark={<Icon name={hideEnd || end === TaskEnd.PushOnly ? 'branch' : 'pr'} size={17} />} />}
+              node={
+                <Node
+                  state={endState}
+                  mark={
+                    <Icon name={end === TaskEnd.KeepHere ? 'computer' : hideEnd || end === TaskEnd.PushOnly ? 'branch' : 'pr'} size={17} />
+                  }
+                />
+              }
               link={null}
               label={hideEnd ? t.toward : t.endLabel}
               who={

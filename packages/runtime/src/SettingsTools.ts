@@ -572,8 +572,8 @@ export class SettingsTools extends Context.Service<
             titlePattern: field('Pull request titles', 'a pattern, or null for what each repository says', Schema.NullOr(Schema.String)),
             end: field(
               'How a task ends',
-              'draft, ready (a pull request), none (its branch), or null for a draft where Althar is connected',
-              Schema.NullOr(Schema.Literals(['draft', 'ready', 'none'])),
+              'draft, ready (a pull request), none (its branch pushed), here (kept on this computer, nothing pushed), or null for a draft where Althar is connected',
+              Schema.NullOr(Schema.Literals(['draft', 'ready', 'none', 'here'])),
             ),
             pushCommits: field('Push the lead’s commits automatically', SWITCH, Schema.Boolean),
             postScreenshots: field('Post screenshots automatically', SWITCH, Schema.Boolean),

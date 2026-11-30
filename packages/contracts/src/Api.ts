@@ -194,7 +194,7 @@ export const PresetParts = Schema.Struct({
   workspace: Schema.Literals(['copy', 'worktree', 'local']),
   checked: Schema.Literals(['before', 'after', 'none']),
   /** How it ends; absent, as the project's "How a task ends" says. */
-  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none'])),
+  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none', 'here'])),
   shelf: Schema.Literals(['scratch', 'board']),
   /** Its lead and reviewer as `agent/model`; null, picked as for any step. A built-in names none. */
   lead: Schema.NullOr(Schema.String),
@@ -594,7 +594,7 @@ export const NewProjectDefaults = Schema.Struct({
   rotateAccounts: Schema.Boolean,
   accountStrategy: AccountStrategy,
   /** How a task ends when its plan doesn't say. */
-  end: Schema.Literals(['draft', 'ready', 'none']),
+  end: Schema.Literals(['draft', 'ready', 'none', 'here']),
   /** Whether a lead's commits go up to its pull request on their own. */
   pushCommits: Schema.Boolean,
   /** Whether a task's screenshots are posted to its pull request on their own. */
@@ -1416,7 +1416,7 @@ export const ProjectRulesView = Schema.Struct({
   alwaysAllow: Schema.Array(RuleKind),
   commands: Schema.Array(CommandRule),
   /** How a task ends when its plan doesn't say; null: a draft pull request where Althar is connected to the host, else its branch. */
-  end: Schema.NullOr(Schema.Literals(['draft', 'ready', 'none'])),
+  end: Schema.NullOr(Schema.Literals(['draft', 'ready', 'none', 'here'])),
   /** Where new tasks start: a worktree of their own, or Local, in each repository's checkout here (ADR-091). */
   worksIn: WorksIn,
   /** Whether a task's lead resolves a conflict with its default branch on its own, without the person asking it. */
@@ -1957,8 +1957,11 @@ export const Attachment = Schema.Struct({
 })
 export type Attachment = typeof Attachment.Type
 
-/** What a task does when its steps are done: open a draft pull request, open one for review, or push its branch only. */
-export const TaskEnd = Schema.Literals(['draft', 'ready', 'none'])
+/**
+ * What a task does when its steps are done: open a draft pull request, open one for review, push its branch only, or keep
+ * it on this Mac with nothing pushed (`here`), which the person can still ship later.
+ */
+export const TaskEnd = Schema.Literals(['draft', 'ready', 'none', 'here'])
 export type TaskEnd = typeof TaskEnd.Type
 
 /** The address as the message has it, which can differ from the one the tracker or host gives (`url`); none on a link unfurled before it was kept. */
@@ -6871,7 +6874,7 @@ const WorkApi = RpcGroup.make(
       never: Schema.optional(Schema.Array(RuleKind)),
       alwaysAllow: Schema.optional(Schema.Array(RuleKind)),
       commands: Schema.optional(Schema.Array(CommandRule)),
-      end: Schema.optional(Schema.NullOr(Schema.Literals(['draft', 'ready', 'none']))),
+      end: Schema.optional(Schema.NullOr(Schema.Literals(['draft', 'ready', 'none', 'here']))),
       /** Where new tasks start; tasks under way stay where they are. */
       worksIn: Schema.optional(WorksIn),
       /** Turned on, the project's tasks that already conflict are resolved now, not at their next conflict. */

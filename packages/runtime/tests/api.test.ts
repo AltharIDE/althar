@@ -2825,6 +2825,51 @@ describe('the coordinator, through the API', () => {
     ),
   )
 
+  it.live('keeps a task’s work on this Mac when the person or the project’s rule says so, and lets it go up again', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { client, grant, store } = yield* connected({ countdown: Duration.minutes(5) })
+        const project = yield* client.OpenProject({ commandId: commandId(), grant: yield* grant(repository()) })
+        // The project's rule keeps its tasks' work here: a plan made now says so on its card.
+        yield* client.SetProjectRules({ commandId: commandId(), projectId: project.id, end: 'here' })
+        const empty = yield* client.GetCoordinator({ projectId: project.id })
+        yield* client.Send({
+          commandId: commandId(),
+          threadId: empty.threadId,
+          body: 'Add a retry. [coordinator:plan]',
+          disposition: 'after_current',
+        })
+        const planned = yield* until(client.GetCoordinator({ projectId: project.id, limit: 50 }), (snapshot) =>
+          snapshot.items.some((item) => item.kind === 'task' && item.content.plan !== null),
+        )
+        const card = planned.items.find((item) => item.kind === 'task')
+        const planId = card?.kind === 'task' ? (card.content.plan?.id ?? '') : ''
+        assert.strictEqual(card?.kind === 'task' ? card.content.plan?.end : undefined, 'here')
+        yield* client.HoldPlan({ commandId: commandId(), planId })
+        const endOnCard = Effect.map(client.GetThreadItem({ threadId: planned.threadId, itemId: card?.id ?? '' }), (item) =>
+          item?.kind === 'task' ? item.content.plan?.end : undefined,
+        )
+        const stored = store(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const [row] = yield* sql<{ parameters: string }>`SELECT parameters FROM task_plans WHERE id = ${planId}`
+            const { end, here, endChosen } = JSON.parse(row?.parameters ?? '{}') as { end?: unknown; here?: unknown; endChosen?: unknown }
+            return { end, here, endChosen }
+          }),
+        )
+        const steps = [{ key: 'implement' as const, agentId: 'claude-code', model: null, skipped: false }]
+        // Another ending takes it off: the work goes up as a draft pull request.
+        yield* client.ChangePlan({ commandId: commandId(), planId, steps, end: 'draft' })
+        assert.strictEqual(yield* endOnCard, 'draft')
+        assert.deepStrictEqual(yield* stored, { end: 'draft', here: undefined, endChosen: true })
+        // And back: kept on this Mac, nothing goes up until the person ships it, as for a quick task.
+        yield* client.ChangePlan({ commandId: commandId(), planId, steps, end: 'here' })
+        assert.strictEqual(yield* endOnCard, 'here')
+        assert.deepStrictEqual(yield* stored, { end: null, here: true, endChosen: true })
+      }),
+    ),
+  )
+
   it.live('changes the team of a task at work, and says in its thread who changed what', () =>
     Effect.scoped(
       Effect.gen(function* () {

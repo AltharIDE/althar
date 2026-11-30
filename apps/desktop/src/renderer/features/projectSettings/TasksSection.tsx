@@ -56,6 +56,8 @@ export const finishOf = (
   repositories: ReadonlyArray<Pick<ProjectRepository, 'host'>>,
 ): { readonly kind: 'end'; readonly end: TaskEnd } | OnBranch => {
   if (end === 'none') return { kind: 'end', end: TaskEnd.PushOnly }
+  // Kept on this computer, it needs no host.
+  if (end === 'here') return { kind: 'end', end: TaskEnd.KeepHere }
   const known = repositories.flatMap((repository) => (repository.host?.product == null ? [] : [repository.host]))
   const [first] = known
   if (first === undefined) return { kind: 'unknown' }

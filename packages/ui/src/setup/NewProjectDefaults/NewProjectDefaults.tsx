@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 
+import { device } from '../../foundations/device'
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Select } from '../../primitives/Select/Select'
@@ -20,7 +21,7 @@ import { accountStrategies, type AccountStrategy } from '../Accounts/strategy'
 /** What happens to the work when an agent's account runs out. */
 export type NewUsageLimit = 'move' | 'wait' | 'ask'
 /** How a task ends when its plan doesn't say. */
-export type NewTaskEnd = 'draft' | 'ready' | 'none'
+export type NewTaskEnd = 'draft' | 'ready' | 'none' | 'here'
 /** What an explicitly requested review after merge brings back: only major findings, every one, or no review. */
 export type AfterMergeReview = 'major' | 'all' | 'none'
 
@@ -75,6 +76,7 @@ export const newProjectDefaultsText: NewProjectDefaultsText = {
       draft: { label: 'Open a draft pull request', note: 'Checks run on it; you mark it ready.' },
       ready: { label: 'Open a pull request for review', note: 'Ready for review as soon as its last step passes.' },
       none: { label: 'Push the branch only', note: 'You open the pull request when you want one.' },
+      here: { label: `Keep it on ${device.this}`, note: 'Nothing is pushed; you push it when you want.' },
     },
   },
   pushCommits: { title: 'Push the lead’s commits automatically', note: 'If someone else pushed there, it waits for you.' },

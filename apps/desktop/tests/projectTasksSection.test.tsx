@@ -23,6 +23,8 @@ const rulesWith = (overrides: Partial<ProjectRulesView> = {}): ProjectRulesView 
 describe('what a task ends with', () => {
   it('is pushed only where the person said so, whatever its hosts', () => {
     expect(finishOf('none', [unknownHost])).toEqual({ kind: 'end', end: TaskEnd.PushOnly })
+    // Kept on this Mac needs no host at all.
+    expect(finishOf('here', [{ host: null }])).toEqual({ kind: 'end', end: TaskEnd.KeepHere })
   })
 
   it('stays on its branch where no repository is on a host Althar knows', () => {
