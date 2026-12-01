@@ -116,7 +116,9 @@ Guard the wire and remove the busywork that made every later step expensive.
   `Api.ts` composes them and checks the whole with `satisfies ApiHandlers`.
 - **1.4 Queries by screen (M, medium risk).** Items, thread, board, home,
   standing and feed, behind the same service, with one watcher that writes
-  cards.
+  cards. Landed: each screen's reads a module of `packages/runtime/src/queries/`
+  on a kit of what several share, which `Queries.ts` composes, under the size
+  gate like every other file.
 - **1.5 Screen reads off the main thread (M, high risk).** To the read workers,
   with an eye on their 32-job queue. Its own item, because it changes timing.
 - **1.6 A desktop client derived from the RPC groups (M).** Hand-written code

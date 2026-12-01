@@ -203,7 +203,7 @@ The runtime's modules are in eight layers, top to bottom, and a module imports o
 - **Type imports may point up.** They load nothing, so they can't make a cycle at run time; and the modules that need one are hubs that name what is above them, the config's options for each service, the live events each service sends, the words for each error. Moving those types down would take each service's options away from the service, or make the hub define everything above it.
 - **The areas of one layer import each other.** Agents, policy, connections and workspace import each other in every direction, so ordering them would have meant moving most of what is in them; no-cycle still keeps them from going round.
 - **An exception is listed in the table with why**, and is debt; there are none.
-- **A file is split along its responsibilities, never by its length.** The source-size check fails a runtime file past 4,000 lines and says to split it into modules with one job each, placed in their layers, with no file left behind that re-exports them and no bag of dependencies handed to them. `Queries.ts` is left out of the check until it is split by screen, so the next change to it doesn't cut it where its lines run out.
+- **A file is split along its responsibilities, never by its length.** The source-size check fails a runtime file past 4,000 lines and says to split it into modules with one job each, placed in their layers, with no file left behind that re-exports them and no bag of dependencies handed to them.
 
 ## Failures stay with what they belong to
 
