@@ -171,7 +171,7 @@ describe('a task that ends in a pull request', () => {
       assert.isTrue(after.some((arrival) => arrival.kind === 'merged'))
       const [link] = yield* sql<{ listening: number }>`SELECT listening FROM external_links WHERE kind = 'change'`
       assert.strictEqual(link?.listening, 0)
-    }).pipe(Effect.provide(runtimeWith({ github }, undefined, undefined, undefined, agent)))
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('opens its draft after the check with a second fix no review read, and says so in the description and not in the seal', () => {

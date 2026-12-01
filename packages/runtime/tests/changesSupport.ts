@@ -25,17 +25,16 @@ export const refused = new ConnectorFailed({
 })
 /** A runtime on fake hosts, listening to its changes as often as `listenEvery` says: a tenth of a second unless said. */
 export const runtimeWith = (
-  services: { readonly github?: FakeService; readonly linear?: FakeService },
+  /** The hosts, and what the test says its agents do, turn by turn, where it says. */
+  { script, ...services }: { readonly github?: FakeService; readonly linear?: FakeService; readonly script?: Script },
   file = ':memory:',
   listenEvery: Duration.Duration = Duration.millis(100),
   /** Agents on a key, paid per use, which Althar won't hand a step on to by itself. */
   perUse?: ReadonlyArray<string>,
-  /** What the test says its agents do, turn by turn. */
-  agent?: Script,
 ) =>
   Queries.layer.pipe(
     Layer.provideMerge(
-      runtime(file, agent === undefined ? {} : { script: agent }, {
+      runtime(file, script === undefined ? {} : { script }, {
         connectors: fakeConnectors(services),
         listenEvery,
         ...(perUse === undefined ? {} : { perUse }),

@@ -40,9 +40,10 @@ export type Act =
   | { readonly end: 'cancelled' | 'refusal' | 'max_tokens' }
   /**
    * Fails the turn: its account signed out, out of usage (Claude Code's message, no reset said), its session lost (as
-   * claude-agent-acp says a session whose process died), or its service failing (Anthropic's API, as Claude Code gives up).
+   * claude-agent-acp says a session whose process died), its service failing (Anthropic's API, as Claude Code gives up),
+   * or its agent going on its own, as one that crashes does.
    */
-  | { readonly fail: 'signed-out' | 'usage-limit' | 'lost' | 'service' }
+  | { readonly fail: 'signed-out' | 'usage-limit' | 'lost' | 'service' | 'gone' }
 
 /** A turn: what the agent does in it, in order. */
 export type Turn = ReadonlyArray<Act>
