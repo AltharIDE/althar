@@ -372,7 +372,18 @@ process (3.7).
   written out another way doesn't type-check. `tools.md` is what each kind
   of session is offered, as the agent reads it, which a test compares, so
   the wire to the agents is reviewed as `api.schema.json` is; it was written
-  before the move and didn't change. Left: the canvas tools (8) and a lead's
+  before the move and didn't change. A call that needs a `Scope` doesn't
+  type-check: it opens its own, as no tool's call needed one before.
+  Improved along the way, a tool's failure is logged one way everywhere,
+  as the agent reads it: the words it was told, with what looks like a
+  credential taken out, and the error's kind, never the error itself. A
+  code host's or a tracker's answer to an agent probing its API (a 404, a
+  422) goes at info, so it doesn't fill a bug report's last errors; a
+  service that failed, Althar's own failing and a defect, with its stack,
+  as warnings, so "what it did is in its log" holds. Before, ten areas
+  logged a failure's raw error at warning, and the integration, page,
+  errand, fetch and computer tools, `run_it`, the merge tools and the
+  canvases' defects logged nothing. Left: the canvas tools (8) and a lead's
   `push_tag` read their input as they go, field by field or by three
   readers in `changeHost.ts`, not decoded first; a tool's JSON Schema and
   the schema its input is decoded with are written side by side, where one
