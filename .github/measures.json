@@ -33,12 +33,12 @@
       "baseline": 181,
       "detail": {
         "it.live": 3222,
-        "it.effect": 556
+        "it.effect": 562
       }
     },
     "runtime-node-attempt-writers": {
-      "what": "Places in packages/runtime/src that write a node attempt's state: a `change('node_attempts', id, { … })` whose object sets state, or an `UPDATE node_attempts SET …` that sets state or status before its WHERE. Rough: a write through a variable or an INSERT … ON CONFLICT isn't seen, and a ternary's two states count once.",
-      "baseline": 27
+      "what": "Places in packages/runtime/src that write a node attempt's state: a `change('node_attempts', id, { … })` whose object sets state, an `UPDATE node_attempts SET …` that sets state or status before its WHERE, or a `move(…, 'node_attempts', …)` along its lifecycle (records.ts). The one left is the attempts' own module, nodeAttempts.ts, which every other place calls (docs/plans/refactor.md, 2.3). Rough: a write through a variable or an INSERT … ON CONFLICT isn't seen, and a ternary's two states count once.",
+      "baseline": 1
     },
     "runtime-attention-writers": {
       "what": "Places in packages/runtime/src that write an attention request's state, counted as for runtime-node-attempt-writers, of attention_requests.",
