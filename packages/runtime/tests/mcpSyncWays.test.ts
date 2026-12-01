@@ -1,23 +1,11 @@
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { agentServers, type AgentServers, type ServerSpec } from '@althar/provider-adapters'
+import { agentServers, type AgentServers, claudeJson, codexArgs, openCodeEntry, type ServerSpec } from '@althar/provider-adapters'
 import { describe, expect, it } from 'vitest'
 
 import { fakeAgents, homeWith } from './agentHome'
-import {
-  claudeJson,
-  codexArgs,
-  emptyRecord,
-  openCodeEntry,
-  pickWay,
-  planSync,
-  readRecord,
-  reconcile,
-  signIn,
-  turnOn,
-  undoSince,
-} from '../src/mcpSync'
+import { emptyRecord, pickWay, planSync, readRecord, reconcile, signIn, turnOn, undoSince } from '../src/mcpSync'
 
 /*
  * How sync writes each kind of server in each agent's own way, what it can't

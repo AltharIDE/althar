@@ -1,10 +1,19 @@
 import type { NewServer, ServerDetail, ToolFile } from '@althar/contracts'
-import { agentServers, runsOf, sameServer, type ServerSpec, SYNCED_AGENTS, type SyncedAgent } from '@althar/provider-adapters'
+import {
+  agentServers,
+  claudeLines,
+  keeperOf,
+  runsOf,
+  sameServer,
+  type ServerSpec,
+  SYNCED_AGENTS,
+  type SyncedAgent,
+} from '@althar/provider-adapters'
 import { Duration, Effect, Option, Schema } from 'effect'
 
-import { expandedSpec, FILES, repositoryServerOn, repositoryServersOf, signInOf, syncIo } from './agentTools'
+import { expandedSpec, repositoryServerOn, repositoryServersOf, signInOf, syncIo } from './agentTools'
 import { readHealth } from './mcpHealth'
-import { asCodexWrites, claudeLines, codexLines, mask, openCodeLines } from './mcpLines'
+import { mask } from './mcpLines'
 import { type Probed, probeServer } from './mcpProbe'
 import * as mcp from './mcpSync'
 
@@ -30,13 +39,13 @@ const HEADER = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
 const PROBE_CAP = Duration.seconds(10)
 
 const named = (agents: ReadonlyArray<SyncedAgent>) => {
-  const names = agents.map((agent) => mcp.AGENT_NAMES[agent])
+  const names = agents.map((agent) => keeperOf(agent).name)
   return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 }
 
 /** Why a server can't go to an agent, in words that follow "it", for that agent. */
 const cantWords = (why: mcp.Cant, agent: SyncedAgent) => {
-  const name = mcp.AGENT_NAMES[agent]
+  const name = keeperOf(agent).name
   return why === 'sse'
     ? `it runs over SSE, which ${name} doesn’t take`
     : why === 'secret'
@@ -48,9 +57,8 @@ const cantWords = (why: mcp.Cant, agent: SyncedAgent) => {
 
 const sentence = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}.`
 
-/** A server's entry, as one agent keeps it. */
-const linesIn = (agent: SyncedAgent, spec: ServerSpec) =>
-  agent === 'claude' ? claudeLines(mask(spec)) : agent === 'codex' ? codexLines(mask(spec)) : openCodeLines(mask(spec))
+/** A server's entry, as one agent keeps it, its secrets masked. */
+const linesIn = (agent: SyncedAgent, spec: ServerSpec) => keeperOf(agent).lines(mask(spec))
 
 /** Althar's own check of a server, as the detail says it: never failing the call, and never longer than its cap. */
 const probe = (spec: ServerSpec) =>
@@ -111,7 +119,7 @@ export const serverDetail = (name: string, repository: string | null) =>
     const { off: _, ...wouldWrite } = shown
     const files = SYNCED_AGENTS.map((agent): ToolFile => {
       const found = plan.agents.find((each) => each.agent === agent)
-      const where = found?.file ?? FILES[agent]
+      const where = found?.file ?? keeperOf(agent).file
       const own = having.find((one) => one.agent === agent)?.spec
       if (own !== undefined)
         return {
@@ -128,7 +136,7 @@ export const serverDetail = (name: string, repository: string | null) =>
           signIn: signInOf(health, own, agent),
         }
       // Not there: the lines Althar would write there, for the person to see what would go.
-      const lines = linesIn(agent, agent === 'codex' ? asCodexWrites(wouldWrite) : wouldWrite)
+      const lines = linesIn(agent, keeperOf(agent).writes?.(wouldWrite) ?? wouldWrite)
       const base = { agent, where, lines, runs: runsOf(shown), signIn: 'unknown' as const }
       if (found?.problem !== undefined)
         return { ...base, state: 'cant', why: `Its settings can’t be read: ${found.problem}. Nothing is written there until they can.` }
@@ -187,10 +195,11 @@ const specOf = (server: NewServer): ServerSpec => {
 }
 
 /** Runs one agent's own command; why it didn't change that agent, in words, where it didn't. */
-const runFor = async (io: mcp.SyncIo, agent: 'claude' | 'codex', args: ReadonlyArray<string>): Promise<string | undefined> => {
-  const { code, output } = await io.run(agent, args)
+const runFor = async (io: mcp.SyncIo, agent: SyncedAgent, args: ReadonlyArray<string>): Promise<string | undefined> => {
+  const { program } = keeperOf(agent)
+  const { code, output } = await io.run(program, args)
   if (code === 0) return undefined
-  if (code === 127) return `its \`${agent}\` command isn’t on this computer`
+  if (code === 127) return `its \`${program}\` command isn’t on this computer`
   return output.trim().split('\n').at(-1) || 'its command failed'
 }
 
@@ -199,7 +208,7 @@ const said = (error: unknown) => (error instanceof Error ? error.message : Strin
 /** The agents not changed, each with why, as the call's one failure. */
 const notChanged = (failures: ReadonlyArray<{ readonly agent: SyncedAgent; readonly why: string }>) =>
   new ServerRefused({
-    message: failures.map(({ agent, why }) => `${mcp.AGENT_NAMES[agent]} wasn’t changed: ${why.replace(/\.$/, '')}.`).join(' '),
+    message: failures.map(({ agent, why }) => `${keeperOf(agent).name} wasn’t changed: ${why.replace(/\.$/, '')}.`).join(' '),
   })
 
 const read = (io: mcp.SyncIo) => SYNCED_AGENTS.map((agent) => agentServers(agent, io.home))
@@ -227,23 +236,18 @@ export const addServer = (io: mcp.SyncIo, server: NewServer, agents: ReadonlyArr
         failures.push({ agent, why: `its settings can’t be read: ${found.problem}` })
         continue
       }
-      const cant = mcp.codexCant(spec, agent)
+      const cant = keeperOf(agent).cant?.(spec)
       if (cant !== undefined) {
         failures.push({ agent, why: cantWords(cant, agent) })
         continue
       }
       try {
         record = mcp.backUp(io, record, agent, found.path)
+        const { keeps } = keeperOf(agent)
         const why =
-          agent === 'opencode'
-            ? (mcp.editOpenCode(found.path, spec.name, mcp.openCodeEntry(spec)), undefined)
-            : await runFor(
-                io,
-                agent,
-                agent === 'claude'
-                  ? ['mcp', 'add-json', '--scope', 'user', spec.name, JSON.stringify(mcp.claudeJson(spec))]
-                  : mcp.codexArgs(spec),
-              )
+          keeps.kind === 'file'
+            ? (mcp.editInPlace(found.path, keeps, spec.name, keeps.entry(spec)), undefined)
+            : await runFor(io, agent, keeps.add(spec))
         if (why === undefined) written.push(agent)
         else failures.push({ agent, why })
       } catch (error) {
@@ -279,10 +283,11 @@ export const removeServer = (io: mcp.SyncIo, name: string) =>
       const agent = found.agent
       try {
         record = mcp.backUp(io, record, agent, found.path)
+        const { keeps } = keeperOf(agent)
         const why =
-          agent === 'opencode'
-            ? (mcp.editOpenCode(found.path, name, undefined), undefined)
-            : await runFor(io, agent, agent === 'claude' ? ['mcp', 'remove', '--scope', 'user', name] : ['mcp', 'remove', name])
+          keeps.kind === 'file'
+            ? (mcp.editInPlace(found.path, keeps, name, undefined), undefined)
+            : await runFor(io, agent, keeps.remove(name))
         if (why !== undefined) failures.push({ agent, why })
       } catch (error) {
         failures.push({ agent, why: said(error) })

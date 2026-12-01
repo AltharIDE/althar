@@ -4,17 +4,9 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import {
-  checkHealth,
-  emptyHealth,
-  type HealthRecord,
-  noteServerStatus,
-  parseClaudeList,
-  parseCodexJson,
-  parseCodexTable,
-  parseOpenCodeList,
-  readHealth,
-} from '../src/mcpHealth'
+import { parseClaudeList, parseCodexJson, parseCodexTable, parseOpenCodeList } from '@althar/provider-adapters'
+
+import { checkHealth, emptyHealth, type HealthRecord, noteServerStatus, readHealth } from '../src/mcpHealth'
 import type { Run, SyncIo } from '../src/mcpSync'
 
 /*

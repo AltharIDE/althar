@@ -5,7 +5,9 @@ import { delimiter, join } from 'node:path'
 import type { AgentTools, SyncSettle, SyncView, ToolFailure, ToolHere, ToolRole, ToolRow, ToolSignIn, ToolSource } from '@althar/contracts'
 import {
   agentServers,
+  eachSynced,
   type HeldSkill,
+  keeperOf,
   type McpServer,
   referenceOf,
   repositoryServers,
@@ -184,18 +186,7 @@ const failedOf = (health: HealthRecord, name: string, agents: ReadonlyArray<Sync
     })
     .reduce<ToolFailure | null>((latest, each) => (latest === null || each.at > latest.at ? each : latest), null)
 
-const NO_SIGN_IN: ToolRow['signIn'] = { claude: 'unknown', codex: 'unknown', opencode: 'unknown' }
-
-export const FILES: Readonly<Record<SyncedAgent, string>> = {
-  claude: '~/.claude.json',
-  codex: '~/.codex/config.toml',
-  opencode: '~/.config/opencode/opencode.json',
-}
-const FOLDERS: Readonly<Record<SyncedAgent, string>> = {
-  claude: '~/.claude/skills',
-  codex: '~/.agents/skills',
-  opencode: '~/.config/opencode/skills',
-}
+const NO_SIGN_IN: ToolRow['signIn'] = eachSynced(() => 'unknown')
 
 /** Where the person's agents' commands are, beside the PATH Althar was started with, which an app opened from the Dock lacks. */
 const agentPath = (homeDir: string, path: string | undefined) =>
@@ -239,7 +230,9 @@ export const commandEnv = (
   }
 }
 
-const NAMES: Readonly<Record<string, string>> = { claude: 'Claude Code', codex: 'Codex' }
+/** The agent a command writes through, by its program: one that keeps its servers through its own command. */
+const writtenBy = (command: string) =>
+  SYNCED_AGENTS.map(keeperOf).find((keeper) => keeper.program === command && keeper.keeps.kind === 'command')
 
 /** Runs one of the person's agents' own commands, as sync writes through them; one that isn't on this computer says so. */
 export const runIn =
@@ -250,7 +243,7 @@ export const runIn =
         if (error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT')
           return resolve({
             code: 127,
-            output: `Its \`${command}\` command isn’t on this computer, so ${NAMES[command] ?? command} wasn’t changed.`,
+            output: `Its \`${command}\` command isn’t on this computer, so ${writtenBy(command)?.name ?? command} wasn’t changed.`,
           })
         resolve({ code: error === null ? 0 : typeof error.code === 'number' ? error.code : 1, output: `${stdout}${stderr}` })
       })
@@ -349,7 +342,7 @@ interface SkillFound {
 const STORE = 'Althar’s store'
 
 /** The same in each of the person's agents. */
-const everyAgent = (here: ToolHere): ToolRow['here'] => ({ claude: here, codex: here, opencode: here })
+const everyAgent = (here: ToolHere): ToolRow['here'] => eachSynced(() => here)
 
 /**
  * The person's skills, as one list (ADR-097, "Skills"): those in their agents' own folders, each as sync sees it;
@@ -397,8 +390,8 @@ export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, proje
         person(
           name,
           Object.fromEntries(SYNCED_AGENTS.map((agent) => [agent, hereOf(plan.here[name]![agent])])) as ToolRow['here'],
-          where.map((agent): ToolSource => ({ from: agent, where: FOLDERS[agent] })),
-          first === undefined ? '' : `${FOLDERS[first]}/${name}`,
+          where.map((agent): ToolSource => ({ from: agent, where: keeperOf(agent).skills.named })),
+          first === undefined ? '' : `${keeperOf(first).skills.named}/${name}`,
           first === undefined ? undefined : realpathSync(join(folders[first], name)),
         ),
       )
@@ -406,11 +399,11 @@ export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, proje
     for (const one of pluginSkills(io.homeDir)) {
       const name = `${one.plugin}:${one.name}`
       if (found.has(name)) continue
-      // Sync leaves a plugin's skills to the plugin: Codex and OpenCode can't be given them. Claude Code calls it by its
-      // plugin's name, whatever its SKILL.md says.
+      // Sync leaves a plugin's skills to the plugin: an agent that takes no plugin's skills can't be given them. Claude Code
+      // calls it by its plugin's name, whatever its SKILL.md says.
       const row = person(
         name,
-        { claude: 'in', codex: 'cant', opencode: 'cant' },
+        eachSynced((agent) => (keeperOf(agent).skills.plugins ? 'in' : 'cant')),
         [{ from: 'plugin', where: one.plugin }],
         `the ${one.plugin} plugin`,
         one.real,
@@ -470,7 +463,7 @@ export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, proje
               sources: [{ from: 'repository', where: '.claude/skills' }],
               // Every role unless the person changed it: the agent loads it from the checkout whatever Althar says.
               roles: [...rolesOf(roles, 'skill', toolKey(one.name, project), projectId)],
-              here: { claude: 'in', codex: 'cant', opencode: 'in' },
+              here: eachSynced((agent) => (keeperOf(agent).skills.repository ? 'in' : 'cant')),
               offIn: [],
               repository: project,
               way: 'command',
@@ -603,7 +596,7 @@ export const agentTools = (projectId: string | null) =>
       return {
         name,
         about: found[0] === undefined ? '' : runsOf(found[0].spec),
-        sources: found.map(({ agent }): ToolSource => ({ from: agent, where: FILES[agent] })),
+        sources: found.map(({ agent }): ToolSource => ({ from: agent, where: keeperOf(agent).file })),
         roles: [...rolesOf(roles, 'server', name, projectId)],
         here: Object.fromEntries(SYNCED_AGENTS.map((agent) => [agent, hereOf(plan.here[name]![agent])])) as ToolRow['here'],
         offIn: offInOf(roles, 'server', name),
@@ -634,7 +627,7 @@ export const agentTools = (projectId: string | null) =>
           sources: [{ from: 'repository', where: '.mcp.json' }],
           roles: [...rolesOf(roles, 'server', toolKey(spec.name, project), projectId, [])],
           // Sync never carries a repository's own: it is in none of the person's agents' files.
-          here: { claude: 'missing', codex: 'missing', opencode: 'missing' },
+          here: eachSynced(() => 'missing'),
           offIn: [],
           repository: project,
           way: spec.url === undefined ? 'command' : 'address',
@@ -657,7 +650,7 @@ export const agentTools = (projectId: string | null) =>
       })),
       targets: SYNCED_AGENTS.map((agent) => ({
         agent,
-        where: agents.find((each) => each.agent === agent)?.file ?? FILES[agent],
+        where: agents.find((each) => each.agent === agent)?.file ?? keeperOf(agent).file,
         adds: record.on
           ? record.added.filter((each) => each.agent === agent).map((each) => each.spec.name)
           : plan.adds.filter((each) => each.agent === agent).map((each) => each.spec.name),
@@ -676,9 +669,10 @@ export const agentTools = (projectId: string | null) =>
         ways: each.versions.map((version) => ({ agent: version.agent, runs: version.real.replace(io.homeDir, '~') })),
       })),
       since: [],
-      targets: SYNCED_AGENTS.filter((agent) => agent !== 'opencode').map((agent) => ({
+      // An agent that reads the others' folders too is never linked into: its skills come through theirs.
+      targets: SYNCED_AGENTS.filter((agent) => keeperOf(agent).skills.alsoReads.length === 0).map((agent) => ({
         agent,
-        where: FOLDERS[agent],
+        where: keeperOf(agent).skills.named,
         adds: skillRecord.on
           ? skillRecord.linked.filter((each) => each.agent === agent).map((each) => each.name)
           : skillPlan.links.filter((each) => each.agent === agent).map((each) => each.name),
@@ -688,8 +682,8 @@ export const agentTools = (projectId: string | null) =>
     }
     const places = SYNCED_AGENTS.map((agent) => ({
       agent,
-      file: agents.find((each) => each.agent === agent)?.file ?? FILES[agent],
-      folder: FOLDERS[agent],
+      file: agents.find((each) => each.agent === agent)?.file ?? keeperOf(agent).file,
+      folder: keeperOf(agent).skills.named,
     }))
     return {
       enabled: true,
