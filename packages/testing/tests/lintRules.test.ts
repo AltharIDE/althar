@@ -684,6 +684,12 @@ check(ts, 'no-agent-ids', noAgentIds, {
     `const LISTED = ['claude', 'codex']\nconst all = [...LISTED, 'aider']`,
     `const LEAD = 'claude-code'\nconst lead = { agentId: LEAD, model: null }`,
     `const lead = 'claude-code'\nconst same = agentId === other`,
+    // Rows found by a field, each naming its agent among its facts, as the registry's entries are found by their id.
+    `const TOOLS = [{ tool: 'codex', name: 'Codex' }]\nconst tool = TOOLS.find((one) => one.tool === given)`,
+    // A table made for every agent, a set of other names, and a key from a constant that holds no agent's id.
+    `const none = Object.fromEntries(SYNCED_AGENTS.map((agent) => [agent, []]))`,
+    `const HOSTS = ['github']\nconst hosted = new Set(HOSTS)`,
+    `const KEY = 'tool'\nconst row = { [KEY]: 1 }`,
     `const known = Object.keys(table).includes(key)`,
   ],
   invalid: [
@@ -735,6 +741,16 @@ check(ts, 'no-agent-ids', noAgentIds, {
     },
     // A key that only happens to be one is named otherwise.
     { code: `const week = { codex: onPlan[0], openCode }`, errors: [{ messageId: 'keyed', data: { name: 'codex' } }] },
+    // A set made of a list held in a constant, an object made of pairs, and a key computed from a constant holding one.
+    {
+      code: `const LISTING = ['opencode']\nconst lists = new Set(LISTING).has(agentId)`,
+      errors: [{ messageId: 'named', data: { name: 'opencode' } }],
+    },
+    { code: `const MAKERS = Object.fromEntries([['codex', 'OpenAI']])`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    {
+      code: `const CODEX = 'codex'\nconst makers = { [CODEX]: 'OpenAI' }`,
+      errors: [{ messageId: 'keyed', data: { name: 'codex' } }],
+    },
     // An id held in a constant, then compared or switched on.
     { code: `const LEAD = 'claude-code'\nconst leads = agentId === LEAD`, errors: [{ messageId: 'named', data: { name: 'claude-code' } }] },
     {

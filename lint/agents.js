@@ -10,13 +10,19 @@ import { defineRule } from 'vite-plus/lint/plugins'
  * in the runtime's `src`, on an agent's id as it is written (the registry's, and `claude`, the person's Claude Code), under
  * any cast, compared with `===`, `!==`, `==`, `!=`, `in` or `Object.is`, as a `case`, looked for with `includes`, `indexOf`
  * or a set's `has`, held in a constant and compared there, in a list written there or held in a constant and looked in,
- * made into a set or a map, or as a key of
- * an object, computed or not: a table by agent decides by its id as a comparison does, so an object whose key only
- * happens to be one (`{ codex }`) names the property otherwise, and one that holds the same for every one of the
- * person's agents is made for each (`eachSynced`). Naming an agent as a value it is given passes, as a
- * default lead's id does. A regex and a start or end of a string are left alone: a model's name starts with its agent's
- * as often as not (`claude-…`, `codex-mini`), and a program's path names its package. Where an id is no agent's
- * difference, the line says why with `oxlint-disable-next-line althar/no-agent-ids`:
+ * made into a set or a map (from a list written there or held in a constant), or into an object (`Object.fromEntries`),
+ * or as a key of an object, computed or not, from a string or a constant holding one: a table by agent decides by its id
+ * as a comparison does, so an object whose key only happens to be one (`{ codex }`) names the property otherwise, and one
+ * that holds the same for every one of the person's agents is made for each (`eachSynced`).
+ *
+ * It passes, on purpose: an agent named as a value it is given, as a default lead's id is; a list of rows, each naming
+ * its agent or tool as a value among the facts it holds, and found by a field (`BROUGHT_TOOLS.find((one) => one.tool ===
+ * tool)`), as the registry's entries are found by their `id`, since what decides is the row's facts, not its id; and a
+ * regex and a start or end of a string, as a model's name starts with its agent's as often as not (`claude-…`,
+ * `codex-mini`) and a program's path names its package. It doesn't see, a gap: an id held in a constant of another module
+ * and imported, nor one given to a helper that compares it (`is(agentId, 'codex')`), nor one made as the code runs.
+ *
+ * Where an id is no agent's difference, the line says why with `oxlint-disable-next-line althar/no-agent-ids`:
  *
  * - the names agents credit themselves by in commits (credit.ts), any agent's, whether Althar runs it or not;
  * - Claude Code and Codex as other tools, whose stores Althar reads and whose worktrees it brings in, by the contract's
@@ -75,14 +81,18 @@ const listOf = (node) => {
   return list?.type === 'ArrayExpression' ? list.elements.map(agentOf).find((name) => name !== undefined) : undefined
 }
 
-/** A set or a map made of agents' ids: `new Set(['codex'])`, `new Map([['codex', 'OpenAI']])`. */
+/** Pairs written out with an agent's id first: `[['codex', 'OpenAI']]`, as a map or `Object.fromEntries` is made of. */
+const pairsOf = (node) => {
+  const list = bare(node)
+  return list?.type === 'ArrayExpression'
+    ? list.elements.map((entry) => (bare(entry)?.type === 'ArrayExpression' ? agentOf(bare(entry).elements[0]) : undefined)).find(Boolean)
+    : undefined
+}
+
+/** A set or a map made of agents' ids written there: `new Set(['codex'])`, `new Map([['codex', 'OpenAI']])`. */
 const madeOf = (node) => {
   if (node.callee.type !== 'Identifier' || !['Set', 'Map', 'WeakMap'].includes(node.callee.name)) return undefined
-  const list = bare(node.arguments[0])
-  if (list?.type !== 'ArrayExpression') return undefined
-  return node.callee.name === 'Set'
-    ? listOf(list)
-    : list.elements.map((entry) => (bare(entry)?.type === 'ArrayExpression' ? agentOf(bare(entry).elements[0]) : undefined)).find(Boolean)
+  return node.callee.name === 'Set' ? listOf(node.arguments[0]) : pairsOf(node.arguments[0])
 }
 
 /** `x.includes`, `x['has']`: the name a member is read by. */
@@ -110,6 +120,8 @@ export const noAgentIds = defineRule({
     /** An agent's id held in a constant, by its name, and the comparisons with one, reported once the file is read. */
     const ids = new Map()
     const compared = []
+    /** Keys computed from a constant, reported once the file is read where it holds an agent's id. */
+    const keyedBy = []
     /** A constant a comparison names, to report once the file is read where it holds an agent's id. */
     const later = (node, side) => {
       const value = bare(side)
@@ -131,6 +143,9 @@ export const noAgentIds = defineRule({
       NewExpression(node) {
         const name = madeOf(node)
         if (name !== undefined) report(node, name)
+        // `new Set(LISTING)`, of a list held in a constant: reported once the file is read.
+        else if (node.callee.type === 'Identifier' && node.callee.name === 'Set' && bare(node.arguments[0])?.type === 'Identifier')
+          looked.push({ node, list: bare(node.arguments[0]).name })
       },
       VariableDeclarator(node) {
         if (node.id.type !== 'Identifier') return
@@ -142,9 +157,15 @@ export const noAgentIds = defineRule({
       },
       CallExpression(node) {
         const callee = node.callee
-        // `Object.is(agentId, 'codex')`
+        // `Object.is(agentId, 'codex')`, `Object.fromEntries([['codex', 'OpenAI']])`
         if (callee.type === 'MemberExpression' && bare(callee.object)?.type === 'Identifier' && bare(callee.object).name === 'Object') {
-          const name = propertyOf(callee) === 'is' ? node.arguments.map(agentOf).find((one) => one !== undefined) : undefined
+          const property = propertyOf(callee)
+          const name =
+            property === 'is'
+              ? node.arguments.map(agentOf).find((one) => one !== undefined)
+              : property === 'fromEntries'
+                ? pairsOf(node.arguments[0])
+                : undefined
           if (name !== undefined) report(node, name)
           return
         }
@@ -164,10 +185,13 @@ export const noAgentIds = defineRule({
         if (node.parent?.type !== 'ObjectExpression') return
         const key = keyOf(node)
         if (typeof key === 'string' && AGENT_IDS.has(key)) report(node, key, 'keyed')
+        // `{ [CODEX]: … }`, of a constant holding one: reported once the file is read.
+        else if (node.computed && bare(node.key)?.type === 'Identifier') keyedBy.push({ node, id: bare(node.key).name })
       },
       'Program:exit'() {
         for (const { node, list } of looked) if (held.has(list)) report(node, held.get(list))
         for (const { node, id } of compared) if (ids.has(id)) report(node, ids.get(id))
+        for (const { node, id } of keyedBy) if (ids.has(id)) report(node, ids.get(id), 'keyed')
       },
     }
   },
