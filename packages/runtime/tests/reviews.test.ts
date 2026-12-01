@@ -8,7 +8,7 @@ import type { ReviewDraftCard } from '@althar/contracts'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
-import { type Script, script } from '@althar/provider-adapters/testing'
+import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -51,7 +51,6 @@ import {
   items,
   launches,
   listTools,
-  promptsGot,
   repository,
   runtime,
   sessionMetas,
@@ -1120,7 +1119,6 @@ describe('reviewing someone else’s pull request', () => {
         ],
       ],
     })
-    const asked = promptsGot.length
     return Effect.gen(function* () {
       const { projectId } = yield* project(at.working)
       const coordinator = yield* Coordinator
@@ -1137,7 +1135,8 @@ describe('reviewing someone else’s pull request', () => {
       assert.strictEqual(task[0]?.request, body)
       const [card] = yield* until(cardsIn(task[0]?.threadId ?? ''), (all) => all.length > 0)
       // Its brief said how to read the change in its copy, which shows just what the pull request changed.
-      const brief = promptsGot.slice(asked).find((got) => got.text.includes('`git diff '))?.text ?? ''
+      played(agent)
+      const brief = agent.given[0]?.prompt ?? ''
       const base = /`git diff ([0-9a-f]{7,64})`/.exec(brief)?.[1] ?? assert.fail('no diff in its brief')
       const sql = yield* SqlClient.SqlClient
       const [copy] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task[0]?.id ?? ''}`

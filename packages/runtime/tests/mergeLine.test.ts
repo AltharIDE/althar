@@ -1297,10 +1297,10 @@ describe('a lead merging its own task’s pull request, on the person’s word i
       // Its call answered, as taken: the tag pushed on the merge.
       assert.deepStrictEqual(
         yield* until(
-          Effect.sync(() => agent.answered.map((one) => [one.call, one.refused])),
+          Effect.sync(() => agent.answered.flatMap((one) => (one.call === 'push_tag' ? [one.refused] : []))),
           (calls) => calls.length > 0,
         ),
-        [['push_tag', false]],
+        [false],
       )
       assert.deepStrictEqual(
         did.tagsPushed.map((one) => [one.name, one.commit]),

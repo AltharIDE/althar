@@ -1,4 +1,4 @@
-import { BUILT, POINTED_PROPOSAL, POINTED_QUESTIONS, script } from '@althar/provider-adapters/testing'
+import { BUILT, played, POINTED_PROPOSAL, POINTED_QUESTIONS, script } from '@althar/provider-adapters/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
@@ -159,8 +159,9 @@ const compacting = () =>
   })
 
 describe('a lead whose last message points back at its proposal', () => {
-  it.live('is told once to say it again, and its last message then holds the whole proposal', () =>
-    Effect.gen(function* () {
+  it.live('is told once to say it again, and its last message then holds the whole proposal', () => {
+    const agent = compacting()
+    return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const projects = yield* Projects
       const plans = yield* Plans
@@ -218,6 +219,9 @@ describe('a lead whose last message points back at its proposal', () => {
         (rows) => rows.length === 1,
       )
       assert.include(reviewer?.prompt, LAST_MESSAGE_REVIEWER)
-    }).pipe(Effect.provide(runtime(':memory:', { script: compacting() }))),
-  )
+      // Its second turn was the one told to say it again.
+      played(agent)
+      assert.isTrue(agent.given[1]?.prompt.startsWith(RESTATE_START))
+    }).pipe(Effect.provide(runtime(':memory:', { script: agent })))
+  })
 })

@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { ConnectorFailed } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
-import { BUILT, BUILT_FIXED, BUILT_SETTLED, DESCRIBED, script } from '@althar/provider-adapters/testing'
+import { BUILT, BUILT_FIXED, BUILT_SETTLED, DESCRIBED, played, script } from '@althar/provider-adapters/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect } from 'effect'
@@ -21,7 +21,7 @@ import { Projects } from '../src/Projects'
 import { taskShown } from '../src/evidence'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
-import { HOST, hosted, items, notices, promptsGot, pushLog, until } from './support'
+import { HOST, hosted, items, notices, pushLog, until } from './support'
 
 import { refused, runtimeWith, connect, ask, cards, tipOf, git, arrivals, withoutReview } from './changesSupport'
 import { identify } from '@althar/testing'
@@ -93,12 +93,10 @@ describe('a task that ends in a pull request', () => {
       // It goes up under the person's account, so it says it came from Althar, and which agent wrote it.
       assert.strictEqual(reply?.body, 'Seconds, the same as charges.\n\n<sub>From Althar, by Fake claude-code.</sub>')
       assert.strictEqual(reply?.threadId, asked.threadId)
-      // The lead was told which thread it was said in.
-      assert.isTrue(
-        promptsGot.some(
-          (got) => got.text.includes('Is Retry-After in seconds or a date?') && got.text.includes(`(thread ${asked.threadId})`),
-        ),
-      )
+      // The lead was told which thread it was said in, in the turn it answered.
+      const [answered] = agent.given
+      assert.include(answered?.prompt, 'Is Retry-After in seconds or a date?')
+      assert.include(answered?.prompt, `(thread ${asked.threadId})`)
 
       // The person comments from that same account: Althar knows its own replies by their receipts, so this one reaches the lead,
       // which answers it in the pull request's conversation.
@@ -171,6 +169,7 @@ describe('a task that ends in a pull request', () => {
       assert.isTrue(after.some((arrival) => arrival.kind === 'merged'))
       const [link] = yield* sql<{ listening: number }>`SELECT listening FROM external_links WHERE kind = 'change'`
       assert.strictEqual(link?.listening, 0)
+      played(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
