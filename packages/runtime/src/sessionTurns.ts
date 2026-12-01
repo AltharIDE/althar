@@ -1040,8 +1040,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           ...(Option.isSome(failure) ? { failure: failure.value._tag } : {}),
         }),
       )
-      // What follows from the turn's end is given as Live says it ended, with nothing between: a reaction that keeps its place
-      // among what its module hears there waits for it.
+      // What follows from the turn's end is given as Live says it ended, in one step nothing interrupts: a reaction that keeps
+      // its place among what its module hears there waits for Live to say it. Another turn's end may come between the two.
       const owed = running.owed
       running.owed = undefined
       yield* Effect.uninterruptible(Effect.andThen(owed === undefined ? Effect.void : followUps.release(owed), live.publish(turnEnd)))

@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { removeFully } from '@althar/provider-adapters'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Stream } from 'effect'
+import { Clock, Context, type Crypto, Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { Accounts } from './Accounts'
@@ -593,18 +593,13 @@ export class Helpers extends Context.Service<
         ),
       )
 
-      const events = yield* live.subscribe
       const listened = (event: LiveEvent, afterRestart = false) =>
         provide(heard(event, afterRestart)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause)))
-      // A helper's turn's end as what follows from it (FollowUps.ts), in its place among the sessions Live says went.
-      const inOrder = yield* followUps.afterTurn('Helpers.afterTurn', (turn, { afterRestart }) => listened(turn, afterRestart), {
-        inPlace: true,
+      // A helper's turn's end as what follows from it (FollowUps.ts), in its place among the sessions Live says went, which
+      // `Helpers.heard` hears.
+      yield* followUps.afterTurn('Helpers.afterTurn', (turn, { afterRestart }) => listened(turn, afterRestart), {
+        among: { name: 'Helpers.heard', events: yield* live.subscribe, heard: (event) => listened(event) },
       })
-      yield* background.run('Helpers.heard', (loop) =>
-        Stream.runForEach(events, (event) =>
-          loop.round(Effect.andThen(inOrder(event), event._tag === 'TurnEnded' ? Effect.void : listened(event))),
-        ),
-      )
 
       // A helper reads and works in its folder; it ships nothing, asks nothing and starts no helpers. Its lead's report waits
       // for its helpers: finish_step is refused while one works, naming each.

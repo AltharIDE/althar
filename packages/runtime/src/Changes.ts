@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { type CodeHost, ConnectorFailed, type Repository } from '@althar/connectors'
 import { knownModelName, standsFor } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
-import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Result, Schema, Scope, Semaphore, Stream } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Result, Schema, Scope, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { Background } from './Background'
 import { Busy } from './Busy'
@@ -1327,18 +1327,11 @@ export class Changes extends Context.Service<
         )
 
       const background = yield* Background
-      const events = yield* live.subscribe
-      // A turn's end is looked at as what follows from it (FollowUps.ts), in its place among the sessions Live says went.
-      const inOrder = yield* followUps.afterTurn('Changes.afterTurn', (turn, { afterRestart }) => provide(lookAfter(turn, afterRestart)), {
-        inPlace: true,
+      // A turn's end is looked at as what follows from it (FollowUps.ts), in its place among the sessions Live says went,
+      // which `Changes.heard` hears.
+      yield* followUps.afterTurn('Changes.afterTurn', (turn, { afterRestart }) => provide(lookAfter(turn, afterRestart)), {
+        among: { name: 'Changes.heard', events: yield* live.subscribe, heard: (event) => provide(lookAfter(event)) },
       })
-      yield* background.run('Changes.heard', (loop) =>
-        provide(
-          Stream.runForEach(events, (event) =>
-            loop.round(Effect.andThen(inOrder(event), event._tag === 'TurnEnded' ? Effect.void : lookAfter(event))),
-          ),
-        ),
-      )
       // As a lead's turn begins, before it reads anything, what the person committed by hand since its last is held first.
       yield* sessions.onLeadTurn((lead) => provide(holdHands(lead.taskId)).pipe(Effect.ignore))
 

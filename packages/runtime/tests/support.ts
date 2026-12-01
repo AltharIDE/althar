@@ -648,7 +648,7 @@ export const tick = (name: string) => {
 
 /**
  * A turn's end no agent ran, as a session says one (sessionTurns.ts): what follows from it owed in a transaction of its
- * own, then given as Live says the turn ended, with nothing between. A test settles for what follows.
+ * own, then given as Live says the turn ended, in one step. A test settles for what follows.
  */
 export const endTurn = (turn: Omit<TurnEnd, '_tag'>) =>
   Effect.gen(function* () {
