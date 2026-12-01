@@ -263,6 +263,37 @@ async fn a_renewed_pass_keeps_the_link_past_the_first_ones_end() {
 }
 
 #[tokio::test]
+async fn a_renewal_soon_after_the_last_waits_and_the_newest_is_taken() {
+    let world = World::new();
+    let mut options = NodeOptions::named("eu-1");
+    options.renewal_spacing = Duration::from_secs(1);
+    let node = world.start(options, bind(false).await, bundle());
+    let now = world.clock.now();
+    let hours = |count: u64| pass_lasting(now, Duration::from_secs(count * 3600));
+    let mut home = linked(&world, &node, HomeOptions::with_pass(hours(1))).await;
+    let expiring = |pass: &serde_json::Value| {
+        Some(json!({"type": "expiring", "notAfter": pass["pass"]["notAfter"]}))
+    };
+    assert_eq!(
+        home.next_control(Duration::from_secs(5)).await,
+        expiring(&hours(1))
+    );
+    home.send(json!({"type": "pass", "pass": hours(2)}));
+    assert_eq!(
+        home.next_control(Duration::from_secs(5)).await,
+        expiring(&hours(2))
+    );
+    // Two more at once: the last is taken when the spacing has passed, and the one between never is.
+    home.send(json!({"type": "pass", "pass": hours(3)}));
+    home.send(json!({"type": "pass", "pass": hours(4)}));
+    assert_eq!(
+        home.next_control(Duration::from_secs(5)).await,
+        expiring(&hours(4))
+    );
+    assert_eq!(home.next_control(Duration::from_millis(1500)).await, None);
+}
+
+#[tokio::test]
 async fn a_home_that_floods_the_control_stream_is_closed() {
     let world = World::new();
     let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());

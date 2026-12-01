@@ -21,6 +21,7 @@ use std::{
 use bytes::Bytes;
 use h2::{Ping, PingPong, SendStream, client::SendRequest};
 use http::{Method, Request, StatusCode};
+use serde_json::value::RawValue;
 use thiserror::Error;
 use tokio::{
     io::AsyncWriteExt,
@@ -626,6 +627,7 @@ async fn run(
         control: control_writer,
         expiring_sent: false,
         last_renewal: None,
+        pending_renewal: None,
         draining: false,
         messages: 0,
         window_start: Instant::now(),
@@ -799,6 +801,8 @@ struct Supervisor {
     control: SendStream<Bytes>,
     expiring_sent: bool,
     last_renewal: Option<Instant>,
+    /// The newest renewed pass that came too soon after the last, checked once the spacing has passed.
+    pending_renewal: Option<Box<RawValue>>,
     draining: bool,
     /// Control messages since `window_start`, which a minute's passing resets.
     messages: u32,
@@ -883,6 +887,7 @@ impl Supervisor {
                 return End::Drained;
             }
             let wake = self.next_check();
+            let renewal_due = self.renewal_due().unwrap_or_else(Instant::now);
             tokio::select! {
                 message = messages.recv() => match message {
                     Some(Ok(_)) if !self.count_message() => {
@@ -890,7 +895,7 @@ impl Supervisor {
                         return End::Misbehaved;
                     }
                     Some(Ok(HomeMessage::Pass(raw))) => {
-                        if let Some(end) = self.renew(raw.get()) {
+                        if let Some(end) = self.offered(raw) {
                             return end;
                         }
                     }
@@ -903,6 +908,13 @@ impl Supervisor {
                 },
                 () = &mut liveness => return End::Dead,
                 () = tokio::time::sleep(wake) => {}
+                () = tokio::time::sleep_until(renewal_due), if self.pending_renewal.is_some() => {
+                    if let Some(raw) = self.pending_renewal.take()
+                        && let Some(end) = self.renew(raw.get())
+                    {
+                        return end;
+                    }
+                }
                 // A drained link closes once its last stream has; each stream's end is a look.
                 () = self.handle.released.notified(), if self.draining => {}
                 changed = orders.changed(), if orders_open => {
@@ -967,17 +979,28 @@ impl Supervisor {
         Duration::from_millis(wait).min(self.node.config.timings.pass_recheck)
     }
 
+    /// When the next renewed pass may be checked: one renewal per spacing, so a home can't make the relay check
+    /// signatures as fast as it can send.
+    fn renewal_due(&self) -> Option<Instant> {
+        self.last_renewal
+            .map(|last| last + self.node.config.timings.renewal_spacing)
+    }
+
+    /// A renewed pass from the home: checked now, or kept until the spacing has passed if it came too soon after
+    /// the last. Only the newest waits: a home that sends several in a row means its last.
+    fn offered(&mut self, raw: Box<RawValue>) -> Option<End> {
+        if self.renewal_due().is_some_and(|due| Instant::now() < due) {
+            debug!(link = %self.handle.id, "renewed pass soon after the last; checked once the spacing has passed");
+            self.pending_renewal = Some(raw);
+            return None;
+        }
+        self.renew(raw.get())
+    }
+
     /// A renewed pass (§3.4): the same home and key, checked as a hello's pass would be. One that fails is
     /// ignored, and the link ends when the old pass does, unless it is revoked: that ends it now.
     fn renew(&mut self, raw: &str) -> Option<End> {
-        let now_instant = Instant::now();
-        if self.last_renewal.is_some_and(|last| {
-            now_instant.saturating_duration_since(last) < self.node.config.timings.renewal_spacing
-        }) {
-            debug!(link = %self.handle.id, "renewed pass too soon after the last; ignored");
-            return None;
-        }
-        self.last_renewal = Some(now_instant);
+        self.last_renewal = Some(Instant::now());
         let now = self.node.clock.now();
         let Some(bundle) = self.node.trust.current(now) else {
             warn!(link = %self.handle.id, "no current trust bundle to check a renewed pass against");

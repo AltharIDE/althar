@@ -316,7 +316,7 @@ impl World {
         };
         config.timings.ping = options.ping;
         config.timings.pass_recheck = Duration::from_millis(50);
-        config.timings.renewal_spacing = Duration::ZERO;
+        config.timings.renewal_spacing = options.renewal_spacing;
         config.timings.stream_open = Duration::from_secs(5);
         config.timings.close_grace = options.close_grace;
         config.timings.lookup = Duration::from_secs(2);
@@ -382,6 +382,8 @@ pub struct NodeOptions {
     pub drain: Option<althar_relay::config::DrainSettings>,
     /// How long a link that was told why it ends is held open for its home to hear it.
     pub close_grace: Duration,
+    /// How soon after one renewed pass the next is checked.
+    pub renewal_spacing: Duration,
 }
 
 impl NodeOptions {
@@ -398,6 +400,7 @@ impl NodeOptions {
             ping: Duration::from_secs(1),
             drain: None,
             close_grace: Duration::from_millis(500),
+            renewal_spacing: Duration::ZERO,
         }
     }
 }
