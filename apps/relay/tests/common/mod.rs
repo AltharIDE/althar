@@ -298,10 +298,12 @@ impl World {
                 peers.join(", ")
             );
         }
-        text += &format!(
-            "[limits]\nstream_bytes_per_second = 1000000000\n{}\n",
-            options.limits
-        );
+        // Tests move bytes as fast as they can, unless they are testing the limit.
+        text += "[limits]\n";
+        if !options.limits.contains("stream_bytes_per_second") {
+            text += "stream_bytes_per_second = 1000000000\n";
+        }
+        text += &format!("{}\n", options.limits);
         text += "[drain]\ngrace_seconds = 1\ntimeout_seconds = 5\n";
         text += "[log]\nformat = \"text\"\nlevel = \"debug\"\nclient_addresses = true\n";
         let mut config = match Config::parse(&text, self.folder.path()) {

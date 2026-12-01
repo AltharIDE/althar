@@ -1,0 +1,276 @@
+//! Two nodes of a region: a client reaching a home linked to the other node, found by announcement or by asking,
+//! a newer link on one node displacing the older on the other, and the mesh port refusing what isn't a peer.
+
+mod common;
+
+use std::{sync::Arc, time::Duration};
+
+use bytes::Bytes;
+use common::*;
+use http::{Method, Request, StatusCode};
+use rustls::{
+    ClientConfig,
+    pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject},
+};
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+
+fn bundle() -> Option<Vec<u8>> {
+    Some(signed_bundle(|_| {}))
+}
+
+/// Nodes eu-1 and eu-2, each the other's peer, connected.
+async fn two_nodes(world: &World) -> (TestNode, TestNode) {
+    let (first, second) = (bind(true).await, bind(true).await);
+    let address = |listeners: &althar_relay::node::Listeners| {
+        listeners
+            .mesh
+            .as_ref()
+            .and_then(|mesh| mesh.local_addr().ok())
+            .unwrap_or_else(|| panic!("a mesh port"))
+    };
+    let mut one = NodeOptions::named("eu-1");
+    one.mesh = true;
+    one.peers = vec![("eu-2".into(), address(&second))];
+    let mut two = NodeOptions::named("eu-2");
+    two.mesh = true;
+    two.peers = vec![("eu-1".into(), address(&first))];
+    let a = world.start(one, first, bundle());
+    let b = world.start(two, second, bundle());
+    let connected = eventually(Duration::from_secs(10), || async {
+        a.metric("althar_relay_peers").await == Some(1.0)
+            && b.metric("althar_relay_peers").await == Some(1.0)
+    })
+    .await;
+    assert!(connected, "the nodes reach each other");
+    (a, b)
+}
+
+#[tokio::test]
+async fn a_client_reaches_a_home_linked_to_the_other_node() {
+    let world = World::new();
+    let (a, b) = two_nodes(&world).await;
+    let mut home = linked(&world, &b, HomeOptions::default()).await;
+    // eu-1 hears of the link from eu-2's announcement.
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            a.metric("althar_relay_table_entries{table=\"announcements\"}")
+                .await
+                == Some(1.0)
+        })
+        .await
+    );
+    let stream = client(&world, a.public, &home_name("eu"), &[b"h2"], None).await;
+    let Ok(mut stream) = stream else {
+        panic!(
+            "the client reaches the home through eu-1: {:?}",
+            stream.err()
+        );
+    };
+    assert!(echo_round(&mut stream, b"across the mesh").await);
+    assert!(echo_round(&mut stream, &vec![9u8; 300_000]).await);
+    let headers = tokio::time::timeout(Duration::from_secs(5), home.clients.recv())
+        .await
+        .ok()
+        .flatten();
+    let header = |name: &str| {
+        headers
+            .as_ref()
+            .and_then(|headers| headers.get(name))
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    // The node the client reached, and the client as that node saw it.
+    assert_eq!(header("althar-relay-node").as_deref(), Some("eu-1"));
+    assert_eq!(header("althar-client").as_deref(), Some("127.0.0.1"));
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            b.metric("althar_relay_peer_requests_total{kind=\"connect\"}")
+                .await
+                == Some(1.0)
+                && b.metric("althar_relay_peer_requests_total{kind=\"announce\"}")
+                    .await
+                    .is_some()
+        })
+        .await
+    );
+    assert_eq!(
+        a.metric("althar_relay_peer_lookups_total{result=\"found\"}")
+            .await,
+        Some(0.0)
+    );
+}
+
+#[tokio::test]
+async fn a_node_that_missed_the_announcement_asks_its_peers_and_keeps_the_answer() {
+    let world = World::new();
+    let (a, b) = two_nodes(&world).await;
+    let _home = linked(&world, &b, HomeOptions::default()).await;
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            a.metric("althar_relay_table_entries{table=\"announcements\"}")
+                .await
+                == Some(1.0)
+        })
+        .await
+    );
+    a.node.router.forget_node("eu-2");
+    assert!(reaches_home(&world, a.public, "eu").await);
+    assert_eq!(
+        a.metric("althar_relay_peer_lookups_total{result=\"found\"}")
+            .await,
+        Some(1.0)
+    );
+    // The answer is kept: a second client needs no look-up.
+    assert!(reaches_home(&world, a.public, "eu").await);
+    assert_eq!(
+        a.metric("althar_relay_peer_lookups_total{result=\"found\"}")
+            .await,
+        Some(1.0)
+    );
+    // A home no node holds: asked once, then answered from what was kept.
+    let nowhere = format!("h-{}.eu.{DOMAIN}", "ee".repeat(16));
+    for _ in 0..2 {
+        let error = client(&world, a.public, &nowhere, &[b"h2"], None)
+            .await
+            .err();
+        assert_eq!(
+            error.as_ref().and_then(alert_of),
+            Some(rustls::AlertDescription::UnrecognisedName)
+        );
+    }
+    assert_eq!(
+        a.metric("althar_relay_peer_lookups_total{result=\"not_found\"}")
+            .await,
+        Some(1.0)
+    );
+}
+
+#[tokio::test]
+async fn a_newer_link_on_one_node_displaces_the_older_on_the_other() {
+    let world = World::new();
+    let (a, b) = two_nodes(&world).await;
+    let mut older = linked(&world, &a, HomeOptions::default()).await;
+    let mut newer = linked(&world, &b, HomeOptions::default()).await;
+    let told = older.next_control(Duration::from_secs(5)).await;
+    assert_eq!(
+        told.as_ref().map(|frame| frame["type"].clone()),
+        Some(serde_json::json!("displaced"))
+    );
+    assert!(older.ends_within(Duration::from_secs(5)).await);
+    // A client reaching eu-1 now goes to the newer link, on eu-2.
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            a.node.router.local(&home_id()).is_none()
+        })
+        .await
+    );
+    assert!(reaches_home(&world, a.public, "eu").await);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), newer.clients.recv())
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    );
+    assert_eq!(
+        a.metric("althar_relay_link_closes_total{reason=\"displaced\"}")
+            .await,
+        Some(1.0)
+    );
+}
+
+/// An HTTP/2 connection to a node's mesh port presenting `certificate` (none at all for `None`).
+async fn mesh_client(
+    world: &World,
+    address: std::net::SocketAddr,
+    certificate: Option<(String, String)>,
+) -> Result<h2::client::SendRequest<Bytes>, String> {
+    let builder = ClientConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|error| error.to_string())?
+        .with_root_certificates(world.mesh.roots());
+    let mut config = match certificate {
+        Some((chain, key)) => {
+            let chain: Vec<CertificateDer<'static>> =
+                CertificateDer::pem_slice_iter(chain.as_bytes())
+                    .filter_map(Result::ok)
+                    .collect();
+            let key =
+                PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(|error| error.to_string())?;
+            builder
+                .with_client_auth_cert(chain, key)
+                .map_err(|error| error.to_string())?
+        }
+        None => builder.with_no_client_auth(),
+    };
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    let socket = TcpStream::connect(address)
+        .await
+        .map_err(|error| error.to_string())?;
+    let name = ServerName::try_from("eu-1").map_err(|error| error.to_string())?;
+    let tls = TlsConnector::from(Arc::new(config))
+        .connect(name, socket)
+        .await
+        .map_err(|error| error.to_string())?;
+    let (sender, connection) = h2::client::handshake(tls)
+        .await
+        .map_err(|error| error.to_string())?;
+    tokio::spawn(connection);
+    Ok(sender)
+}
+
+async fn look_up(sender: h2::client::SendRequest<Bytes>) -> Result<StatusCode, String> {
+    let request = Request::builder()
+        .method(Method::GET)
+        .uri(format!("https://eu-1/v1/homes/{}", home_id().hex()))
+        .body(())
+        .map_err(|error| error.to_string())?;
+    let mut sender = sender.ready().await.map_err(|error| error.to_string())?;
+    let (response, _) = sender
+        .send_request(request, true)
+        .map_err(|error| error.to_string())?;
+    let response = tokio::time::timeout(Duration::from_secs(5), response)
+        .await
+        .map_err(|_| "no answer".to_owned())?
+        .map_err(|error| error.to_string())?;
+    Ok(response.status())
+}
+
+#[tokio::test]
+async fn the_mesh_port_answers_only_configured_peers() {
+    let world = World::new();
+    let (a, _b) = two_nodes(&world).await;
+    let Some(mesh) = a.mesh else {
+        panic!("a mesh port");
+    };
+    // A configured peer is answered: eu-1 holds no link for the home.
+    let peer = mesh_client(&world, mesh, Some(world.mesh.issue(&["eu-2"]))).await;
+    let status = match peer {
+        Ok(sender) => look_up(sender).await,
+        Err(error) => Err(error),
+    };
+    assert_eq!(status, Ok(StatusCode::NOT_FOUND));
+    // A certificate from the region's authority for a node that isn't a peer is not.
+    let stranger = mesh_client(&world, mesh, Some(world.mesh.issue(&["eu-9"]))).await;
+    let status = match stranger {
+        Ok(sender) => look_up(sender).await,
+        Err(error) => Err(error),
+    };
+    assert!(status.is_err(), "{status:?}");
+    // Nor is a connection with no certificate, or one from another authority.
+    // (In TLS 1.3 a client hears its certificate was refused only after it thinks the handshake is done.)
+    let anonymous = mesh_client(&world, mesh, None).await;
+    let status = match anonymous {
+        Ok(sender) => look_up(sender).await,
+        Err(error) => Err(error),
+    };
+    assert!(status.is_err(), "{status:?}");
+    let other = Authority::new("Another CA");
+    let foreign = mesh_client(&world, mesh, Some(other.issue(&["eu-2"]))).await;
+    let status = match foreign {
+        Ok(sender) => look_up(sender).await,
+        Err(error) => Err(error),
+    };
+    assert!(status.is_err(), "{status:?}");
+}
