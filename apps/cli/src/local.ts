@@ -123,6 +123,13 @@ export const localSession = (
     const send = (body: string, disposition: 'after_current' | 'interrupt_and_continue') =>
       api.Send({ commandId: newCommand(), threadId, body, disposition })
 
+    /** Stops the turn running, as the printer is told first, so the turn's end says it was stopped; not, where the ask failed. */
+    const stopping = <A, E>(stop: Effect.Effect<A, E>) =>
+      Effect.andThen(
+        Effect.sync(() => out.stopping(true)),
+        Effect.tapError(stop, () => Effect.sync(() => out.stopping(false))),
+      )
+
     /** A message sent with no agent running waits in the queue; say so, rather than leave it silent. */
     const idleWarning = Effect.flatMap(api.GetThread({ threadId, limit: 1 }), (thread) =>
       Effect.sync(() => {
@@ -135,7 +142,7 @@ export const localSession = (
         case 'Say':
           return Effect.as(Effect.andThen(send(action.text, 'after_current'), idleWarning), undefined)
         case 'Interrupt':
-          return Effect.as(Effect.andThen(send(action.text, 'interrupt_and_continue'), idleWarning), undefined)
+          return Effect.as(Effect.andThen(stopping(send(action.text, 'interrupt_and_continue')), idleWarning), undefined)
         case 'Model':
           return Effect.as(api.SetModel({ commandId: newCommand(), threadId, model: action.model }), undefined)
         case 'Agent':
@@ -168,7 +175,7 @@ export const localSession = (
           })
         }
         case 'Stop':
-          return Effect.as(api.StopSession({ commandId: newCommand(), threadId }), undefined)
+          return Effect.as(stopping(api.StopSession({ commandId: newCommand(), threadId })), undefined)
         case 'Quit':
           return Effect.succeed('quit')
         case 'Help':

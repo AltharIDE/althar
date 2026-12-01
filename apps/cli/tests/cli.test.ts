@@ -89,22 +89,49 @@ describe('input', () => {
 
 describe('the printer', () => {
   /** The thread as the API reads it, with only what the printer looks at. */
-  const thread = (given: { readonly session?: unknown; readonly attention?: unknown; readonly items?: unknown } = {}) =>
-    ({ threadId: 't', session: null, attention: [], items: [], ...given }) as unknown as ThreadSnapshot
-  const session = (more: Record<string, unknown> = {}) => ({ id: 's', agentId: 'codex', model: 'gpt-6-sol', turnEndedAt: null, ...more })
+  const thread = (
+    given: {
+      readonly session?: unknown
+      readonly attention?: unknown
+      readonly items?: unknown
+      readonly turns?: unknown
+      readonly retryable?: boolean
+    } = {},
+  ) => ({ threadId: 't', session: null, attention: [], items: [], ...given }) as unknown as ThreadSnapshot
+  const session = (more: Record<string, unknown> = {}) => ({
+    id: 's',
+    agentId: 'codex',
+    model: 'gpt-6-sol',
+    turnRunning: false,
+    held: true,
+    ...more,
+  })
+  /** Turns that ended, by id, as the thread lists those whose times it kept. */
+  const turns = (...ids: ReadonlyArray<string>) => ids.map((id) => ({ id }))
   const streaming = (itemId: string, text: string, more: Record<string, unknown> = {}) =>
     ({ _tag: 'Streaming', threadId: 't', itemId, sequence: 1, kind: 'agent_message', agentId: 'codex', text, ...more }) as WatchEvent
   const thinking = (itemId: string, text: string) => streaming(itemId, text, { kind: 'agent_thought' })
   const message = (id: string, text: string) => ({ id, kind: 'agent_message', content: { text } })
-  const tool = (id: string, title: string, status: string, declined = false) => ({
+  const tool = (id: string, title: string, status: string, declined = false, more: Record<string, unknown> = {}) => ({
     id,
     kind: 'tool_call',
-    content: { title, status, declined },
+    content: { title, status, declined, ...more },
   })
-  const notice = (id: string, title: string, source: 'agent' | 'runtime', severity: 'info' | 'warning' | 'error') => ({
+  const notice = (
+    id: string,
+    title: string,
+    source: 'agent' | 'runtime',
+    severity: 'info' | 'warning' | 'error',
+    more: Record<string, unknown> = {},
+  ) => ({
     id,
     kind: 'notice',
     content: { source, severity, title, description: null },
+    ...more,
+  })
+  const failing = (id: string, failure: string, turn?: string) => ({
+    ...notice(id, `${id} failed`, 'agent', 'error', turn === undefined ? {} : { turn }),
+    content: { source: 'agent', severity: 'error', title: `${id} failed`, description: null, failure },
   })
   const background = (left: ReadonlyArray<Record<string, unknown>>) =>
     ({ _tag: 'Background', threadId: 't', background: left }) as WatchEvent
@@ -126,9 +153,13 @@ describe('the printer', () => {
       message('m', 'Hello'),
       tool('c', 'bun test', 'completed'),
       tool('d', 'make deploy', 'failed', true),
+      tool('e', 'bun run lint', 'completed', false, { allowedBy: { pattern: 'bun run lint', match: 'exact' } }),
       plan,
       notice('n1', 'Context is filling up', 'agent', 'warning'),
-      notice('n2', 'Out of quota', 'agent', 'error'),
+      {
+        ...failing('n2', 'usage_limit', 'turn'),
+        content: { source: 'agent', severity: 'error', title: 'Out of quota', failure: 'usage_limit' },
+      },
       notice('n3', 'The agent moved to its plan mode.', 'runtime', 'info'),
       { id: 'u', kind: 'user_message', content: { text: 'go on' } },
     ]
@@ -141,7 +172,8 @@ describe('the printer', () => {
       out.read(thread({ session: session(), items: [message('m', 'Hel'), tool('c', 'bun test', 'in_progress')] })),
       out.read(thread({ session: session(), items: done })),
       out.read(thread({ session: session(), items: done })),
-      out.read(thread({ session: session({ turnEndedAt: '2024-05-01T10:00:00.000Z' }), items: done })),
+      out.read(thread({ session: session(), items: done, turns: turns('turn') })),
+      out.read(thread({ session: session(), items: done, turns: turns('turn') })),
       out.heard({ _tag: 'Changed', threadId: 't' } as WatchEvent),
       out.heard({ _tag: 'PlanUsage' } as WatchEvent),
       out.heard(streaming('elsewhere', 'Not here', { threadId: 'other' })),
@@ -165,15 +197,18 @@ describe('the printer', () => {
         '→ make deploy',
         '  rejected',
         '  ✗ make deploy',
+        '→ bun run lint',
+        '  allowed',
+        '  ✓ bun run lint',
         'Plan:\n  ✓ Write it\n  · Test it',
         '! Context is filling up',
         '! Out of quota',
         '● The agent moved to its plan mode.',
-        '— turn ended',
+        '— failed (usage_limit)',
         '● bun dev answers at http://localhost:5173/',
         '● bun dev exited 1',
         '● bun run seed ended',
-        '● The session ended.',
+        '● The session ended: completed.',
         '',
       ].join('\n'),
     )
@@ -187,7 +222,75 @@ describe('the printer', () => {
     assert.strictEqual(out.read(thread({ session: session() })), '\n● codex (gpt-6-sol) started.\n')
     assert.strictEqual(
       out.read(thread({ session: session({ id: 'next', agentId: 'claude-code', model: null }) })),
-      '● The session ended.\n● claude-code started.\n',
+      '● The session ended: superseded.\n● claude-code started.\n',
+    )
+  })
+
+  it('says how each turn ended, once, oldest first, as far as the thread tells it', () => {
+    const out = printer('t')
+    out.read(thread({ session: session() }))
+    const said = (given: Parameters<typeof thread>[0]) => out.read(thread({ session: session(), ...given }))
+    // Two turns ended since the thread was last read: the one whose items came first ended first.
+    const first = [message('a', 'One'), message('b', 'Two')].map((one, at) => ({ ...one, sequence: at, turn: at === 0 ? 'u1' : 'u2' }))
+    assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }), 'OneTwo\n— completed\n— completed\n')
+    assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }), '')
+    // Stopped by the person in the window, its notice says so; a failure says why.
+    const stoppedByYou = {
+      ...notice('i', 'Interrupted by you.', 'runtime', 'info', { turn: 'u3' }),
+      content: { source: 'runtime', severity: 'info', title: 'Interrupted by you.', description: null, role: 'interrupted' },
+    }
+    assert.strictEqual(said({ items: [stoppedByYou], turns: turns('u3') }), '● Interrupted by you.\n— interrupted\n')
+    assert.strictEqual(said({ items: [failing('f', 'auth_required', 'u4')], turns: turns('u4') }), '! f failed\n— failed (auth_required)\n')
+    // The last turn could be tried again, on the agent still on the thread: it failed, though no notice says why.
+    assert.strictEqual(said({ turns: turns('u5'), retryable: true }), '— failed\n')
+    // Stopped here, while a turn ran: its end says so. Asked with none running, or where the ask failed, it says nothing.
+    out.read(thread({ session: session({ turnRunning: true }) }))
+    out.stopping(true)
+    assert.strictEqual(said({ turns: turns('u6') }), '— interrupted\n')
+    out.stopping(true)
+    out.stopping(false)
+    out.read(thread({ session: session({ turnRunning: true }) }))
+    assert.strictEqual(said({ turns: turns('u7') }), '— completed\n')
+    out.stopping(true)
+    assert.strictEqual(said({ turns: turns('u8') }), '— completed\n')
+    // The agent saying something is a turn running, read or not: the turn that holds what it said last was stopped, whichever
+    // turn's end is read first.
+    out.heard(streaming('m9', 'Done'))
+    out.heard(streaming('m10', 'Working'))
+    out.stopping(true)
+    const both = [
+      { ...message('m9', 'Done'), sequence: 9, turn: 'u9' },
+      { ...message('m10', 'Working'), sequence: 10, turn: 'u10' },
+    ]
+    assert.strictEqual(said({ items: both, turns: turns('u9') }), '\n— completed\n')
+    assert.strictEqual(said({ items: both, turns: turns('u9', 'u10') }), '— interrupted\n')
+    out.heard(streaming('m11', 'More'))
+    out.heard(streaming('m12', 'Again'))
+    out.stopping(true)
+    const after = [
+      { ...message('m11', 'More'), sequence: 11, turn: 'u11' },
+      { ...message('m12', 'Again'), sequence: 12, turn: 'u12' },
+    ]
+    assert.strictEqual(said({ items: after, turns: turns('u12', 'u11') }), '\n— completed\n— interrupted\n')
+  })
+
+  it('says a session that went on its own ended lost, and one stopped completed', () => {
+    const out = printer('t')
+    out.read(thread({ session: session() }))
+    assert.strictEqual(out.read(thread({ items: [failing('gone', 'agent_exited')] })), '! gone failed\n● The session ended: lost.\n')
+    out.read(thread({ session: session({ id: 'again' }) }))
+    // A failure of a turn is no session going.
+    assert.strictEqual(
+      out.read(thread({ items: [failing('turned', 'agent_exited', 'u1')], turns: turns('u1') })),
+      '! turned failed\n— failed (agent_exited)\n● The session ended: completed.\n',
+    )
+    // A stop asked of a session that ends with no turn running is no stop of the next one's turn.
+    out.read(thread({ session: session({ id: 'third', turnRunning: true }) }))
+    out.stopping(true)
+    assert.strictEqual(out.read(thread()), '● The session ended: completed.\n')
+    assert.strictEqual(
+      out.read(thread({ session: session({ id: 'fourth' }), turns: turns('u2') })),
+      '● codex (gpt-6-sol) started.\n— completed\n',
     )
   })
 
@@ -218,6 +321,15 @@ describe('the printer', () => {
     out.read(thread({ attention: [{ ...asked, id: 'd' }] }))
     assert.strictEqual(out.answered('d', 'reject'), '')
     assert.strictEqual(out.read(thread()), '')
+  })
+
+  it('says an agent’s question went as its item says: withdrawn, or answered elsewhere', () => {
+    const out = printer('t')
+    const ask = (id: string) => ({ id, kind: 'question', title: 'Which database?', reason: 'The agent asks.' })
+    const item = (attentionId: string, state: string) => ({ id: `q-${attentionId}`, kind: 'question', content: { attentionId, state } })
+    out.read(thread({ attention: [ask('a'), ask('b')] }))
+    assert.strictEqual(out.read(thread({ attention: [ask('b')], items: [item('a', 'answered')] })), '')
+    assert.strictEqual(out.read(thread({ items: [item('a', 'answered'), item('b', 'withdrawn')] })), '? The question was withdrawn.\n')
   })
 
   it('tracks unanswered calls when several arrive in the same thread', () => {

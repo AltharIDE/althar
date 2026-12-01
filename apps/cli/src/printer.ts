@@ -17,6 +17,11 @@ export interface Printer {
   started(sessionId: string, agentId: string, model?: string): string
   /** The text to write once the person answered the question waiting, here. */
   answered(attentionId: string, decision: 'allow' | 'reject'): string
+  /**
+   * The person asked here to stop the turn running, or the ask failed (false): the turn holding what the agent said last, or
+   * where it had said nothing yet, the next to end in this session, ended so.
+   */
+  stopping(asked: boolean): void
   /** The question waiting for the person, if there is one. */
   readonly waiting: string | undefined
 }
@@ -33,13 +38,19 @@ export const printer = (threadId: string): Printer => {
   // How much of each message has been written, by its item; and the thoughts said already.
   const written = new Map<string, number>()
   const thoughts = new Set<string>()
-  // Each tool call said, whether its end was, and whether its refusal was.
-  const tools = new Map<string, { readonly ended: boolean; readonly declined: boolean }>()
+  // Each tool call said, whether its end was, and whether a rule's allowing it or its refusal was.
+  const tools = new Map<string, { readonly ended: boolean; readonly allowed: boolean; readonly declined: boolean }>()
   // Each plan as it was last said, and the notices said.
   const plans = new Map<string, string>()
   const notices = new Set<string>()
-  // The session said to have started, and when its last turn had ended then.
-  let session: { readonly id: string; turnEndedAt: string | null } | undefined
+  // The session said to have started, whether a turn of it ran as the thread was last read, and whether it went on its own.
+  let session: { readonly id: string; running: boolean; lost: boolean } | undefined
+  // The turns whose end has been said; what the agent said that no turn said to have ended holds yet, in order; and what the
+  // person stopped here: the turn holding what the agent had said last as they asked, or, where it had said nothing yet of
+  // the turn running, the next turn to end.
+  const turnsEnded = new Set<string>()
+  const speaking = new Set<string>()
+  let stopAsked: { readonly item: string | undefined } | undefined
   const waiting = new Map<string, Question>()
   const answers = new Set<string>()
   const currentQuestion = () => Array.from(waiting.values()).at(-1)
@@ -60,6 +71,7 @@ export const printer = (threadId: string): Printer => {
     const before = written.get(itemId) ?? 0
     if (offset + text.length <= before) return ''
     written.set(itemId, offset + text.length)
+    speaking.add(itemId)
     const fresh = text.slice(Math.max(0, before - offset))
     const out = streaming ? fresh : `${thinking ? '\n' : ''}${fresh}`
     streaming = true
@@ -71,6 +83,7 @@ export const printer = (threadId: string): Printer => {
   const think = (itemId: string) => {
     if (thoughts.has(itemId)) return ''
     thoughts.add(itemId)
+    speaking.add(itemId)
     if (thinking) return ''
     thinking = true
     if (!streaming) return '· thinking'
@@ -78,12 +91,12 @@ export const printer = (threadId: string): Printer => {
     return '\n· thinking'
   }
 
-  const started = (sessionId: string, agentId: string, model: string | null, turnEndedAt: string | null = null) => {
+  const started = (sessionId: string, agentId: string, model: string | null, running = false) => {
     if (session?.id === sessionId) return ''
-    session = { id: sessionId, turnEndedAt }
+    session = { id: sessionId, running, lost: false }
     return line(`● ${agentId}${model === null ? '' : ` (${model})`} started.`)
   }
-  const startedOn = (now: NonNullable<ThreadSnapshot['session']>) => started(now.id, now.agentId, now.model, now.turnEndedAt)
+  const startedOn = (now: NonNullable<ThreadSnapshot['session']>) => started(now.id, now.agentId, now.model, now.turnRunning)
 
   const item = (one: ThreadSnapshot['items'][number]): string => {
     switch (one.kind) {
@@ -95,10 +108,18 @@ export const printer = (threadId: string): Printer => {
         const was = tools.get(one.id)
         const title = plainTitle(one.content.title)
         const ended = one.content.status === 'completed' || one.content.status === 'failed'
+        const allowed = one.content.allowedBy !== undefined
+        if (was === undefined) speaking.add(one.id)
         let out = was === undefined ? line(`→ ${title}`) : ''
+        // Let through by an allow rule, or refused; the option the agent was answered with isn't on its item.
+        if (allowed && was?.allowed !== true) out += line('  allowed')
         if (one.content.declined && was?.declined !== true) out += line('  rejected')
         if (ended && was?.ended !== true) out += line(`  ${one.content.status === 'completed' ? '✓' : '✗'} ${title}`.trimEnd())
-        tools.set(one.id, { ended: ended || was?.ended === true, declined: one.content.declined || was?.declined === true })
+        tools.set(one.id, {
+          ended: ended || was?.ended === true,
+          allowed: allowed || was?.allowed === true,
+          declined: one.content.declined || was?.declined === true,
+        })
         return out
       }
       case 'plan': {
@@ -113,7 +134,10 @@ export const printer = (threadId: string): Printer => {
       case 'notice': {
         if (notices.has(one.id)) return ''
         notices.add(one.id)
-        // What the agent warns of, or what went wrong, with a mark of its own; Althar's own news as the session's lines are.
+        // The agent that went on its own says so with no turn of its own: its session ended lost.
+        if (one.content.failure === 'agent_exited' && one.turn === undefined && session !== undefined) session.lost = true
+        // What the agent warns of, or what went wrong, with a mark of its own; Althar's own news, as the agent moving to
+        // another mode, a model changed, the person's stop or another agent taking over, as the session's lines are.
         return line(`${one.content.source === 'runtime' && one.content.severity === 'info' ? '●' : '!'} ${one.content.title}`)
       }
       default:
@@ -122,7 +146,50 @@ export const printer = (threadId: string): Printer => {
     }
   }
 
-  /** Questions that went, said where they were withdrawn rather than answered here, then those that came. */
+  /**
+   * How a turn ended, as far as the thread says: failed, where a notice of the turn says why (`failure`); stopped by the
+   * person, where its notice says so or they asked it here; failed, where it is the last and could be tried again on the
+   * agent still on the thread; completed otherwise.
+   */
+  const outcomeOf = (thread: ThreadSnapshot, turnId: string, last: boolean) => {
+    const notes = thread.items.flatMap((one) => (one.kind === 'notice' && one.turn === turnId ? [one.content] : []))
+    const failure = notes.find((note) => note.failure !== undefined)?.failure
+    const asked = stopAsked
+    const stoppedHere =
+      asked !== undefined && (asked.item === undefined || thread.items.some((one) => one.id === asked.item && one.turn === turnId))
+    if (stoppedHere) stopAsked = undefined
+    if (failure !== undefined) return `failed (${failure})`
+    if (stoppedHere || notes.some((note) => note.role === 'interrupted')) return 'interrupted'
+    if (last && thread.retryable === true && thread.session?.held === true) return 'failed'
+    return 'completed'
+  }
+
+  /** Each turn that ended since the thread was last read, after what it said, oldest first: the thread's turns with their times kept. */
+  const ended = (thread: ThreadSnapshot) => {
+    const at = new Map<string, number>()
+    for (const one of thread.items) if (one.turn !== undefined) at.set(one.turn, Math.max(at.get(one.turn) ?? 0, one.sequence))
+    const turns = (thread.turns ?? []).map((turn) => turn.id).sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0))
+    let out = ''
+    for (const turnId of turns) {
+      if (turnsEnded.has(turnId)) continue
+      turnsEnded.add(turnId)
+      for (const one of thread.items) if (one.turn === turnId) speaking.delete(one.id)
+      out += line(`— ${outcomeOf(thread, turnId, turnId === turns.at(-1))}`)
+    }
+    return out
+  }
+
+  /**
+   * Whether a question that went without an answer here was withdrawn: an agent's question says how it went on its item; a
+   * permission keeps no record once it goes, so it is taken to be, as only the person answers one here unless the project
+   * has the coordinator judge, or its rules change meanwhile.
+   */
+  const withdrawn = (thread: ThreadSnapshot, attentionId: string) => {
+    const asking = thread.items.flatMap((one) => (one.kind === 'question' && one.content.attentionId === attentionId ? [one.content] : []))
+    return asking.every((one) => one.state === 'withdrawn')
+  }
+
+  /** Questions that went, said where they were withdrawn rather than answered, then those that came. */
   const asked = (thread: ThreadSnapshot) => {
     const open = new Map(thread.attention.map((request) => [request.id, request]))
     let out = ''
@@ -130,7 +197,7 @@ export const printer = (threadId: string): Printer => {
       if (open.has(attentionId)) continue
       const wasCurrent = currentQuestion()?.attentionId === attentionId
       waiting.delete(attentionId)
-      if (!answers.delete(attentionId)) out += line('? The question was withdrawn.')
+      if (!answers.delete(attentionId) && withdrawn(thread, attentionId)) out += line('? The question was withdrawn.')
       const next = wasCurrent ? currentQuestion() : undefined
       if (next !== undefined) out += question(next)
     }
@@ -148,15 +215,17 @@ export const printer = (threadId: string): Printer => {
     const now = thread.session
     let out = session === undefined && now !== null ? startedOn(now) : ''
     for (const one of thread.items) out += item(one)
-    if (session !== undefined && now?.id === session.id && now.turnEndedAt !== null && now.turnEndedAt !== session.turnEndedAt) {
-      session.turnEndedAt = now.turnEndedAt
-      out += line('— turn ended')
-    }
+    out += ended(thread)
     if (session !== undefined && now?.id !== session.id) {
+      // As the thread tells it: it went on its own, another session took the thread over, or it was stopped.
+      const how = session.lost ? 'lost' : now !== null ? 'superseded' : 'completed'
       session = undefined
-      out += line('● The session ended.')
+      speaking.clear()
+      stopAsked = undefined
+      out += line(`● The session ended: ${how}.`)
       if (now !== null) out += startedOn(now)
     }
+    if (session !== undefined && now !== null) session.running = now.turnRunning
     return out + asked(thread)
   }
 
@@ -195,6 +264,11 @@ export const printer = (threadId: string): Printer => {
     answered: (attentionId, decision) => {
       answers.add(attentionId)
       return decision === 'allow' ? line('  allowed') : ''
+    },
+    // A turn runs where the agent has said something no ended turn holds, or where the thread last said one ran.
+    stopping: (asked) => {
+      const last = [...speaking].at(-1)
+      stopAsked = !asked ? undefined : last !== undefined ? { item: last } : session?.running === true ? { item: undefined } : undefined
     },
     get waiting() {
       return currentQuestion()?.attentionId

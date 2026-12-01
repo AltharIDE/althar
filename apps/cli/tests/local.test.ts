@@ -76,15 +76,26 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
       assert.match(said, /Project meridian, .*meridian\n/)
       assert.match(said, /Task "Say hello" in .+, on .+\n/)
 
+      // Its first turn, on its brief, ends as any turn does.
+      const count = (text: string, part: string) => text.split(part).length - 1
+      yield* until(saying, (text) => text.includes('— completed\n'), 'the first turn to end')
       Queue.offerUnsafe(lines, 'hello')
-      yield* until(saying, (text) => text.includes('Hello'), 'the agent to answer')
+      yield* until(saying, (text) => text.includes('Hello') && count(text, '— completed\n') === 2, 'the agent to answer')
       for (const line of ['', '/help', '/dance', '/allow', '/agent nobody', '/model large']) Queue.offerUnsafe(lines, line)
       yield* until(saying, (text) => text.includes('! There is no agent nobody.'), 'the lines to be read')
       assert.include(said, 'There is no /dance.')
       assert.include(said, 'No question is waiting.')
 
+      // A turn stopped here ends interrupted, whether a message stops it or the session is stopped.
+      Queue.offerUnsafe(lines, 'slow')
+      yield* until(saying, (text) => text.includes('Starting'), 'the slow turn to start')
+      Queue.offerUnsafe(lines, '/interrupt go on')
+      yield* until(saying, (text) => text.includes('— interrupted\n'), 'the turn to be stopped')
+      Queue.offerUnsafe(lines, 'slow')
+      yield* until(saying, (text) => count(text, 'Starting') === 2, 'the slow turn to start again')
       Queue.offerUnsafe(lines, '/stop')
-      yield* until(saying, (text) => text.includes('● The session ended.'), 'the session to end')
+      yield* until(saying, (text) => text.includes('● The session ended: completed.\n'), 'the session to end')
+      assert.strictEqual(count(said, '— interrupted\n'), 2)
       Queue.offerUnsafe(lines, '/interrupt anyone there?')
       yield* until(saying, (text) => text.includes('No agent is running; your message waits for one.'), 'the message to wait')
       // Another agent, or the same one again, takes the task and reads what waits.
