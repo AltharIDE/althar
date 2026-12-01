@@ -118,7 +118,7 @@ export class SignIns extends Context.Service<
           if (!recheck && last !== undefined && (yield* Clock.currentTimeMillis) - last.at < Duration.toMillis(TTL))
             return yield* paid(of, last.check)
           yield* accounts.prepare(of)
-          const checked = yield* entry.definition.native === 'copilot'
+          const checked = yield* entry.definition.native !== undefined
             ? copilot.status(of.id)
             : afterOpen(probes.withPermits(1)(signInCheck(entry.definition, adapterNode(), accounts.env(of))))
           const at = yield* Clock.currentTimeMillis
@@ -213,7 +213,7 @@ export class SignIns extends Context.Service<
       return SignIns.of({
         of: (agentId, recheck = false) =>
           Effect.map(checks(agentId, recheck), (all) =>
-            all.length === 0 && agents.list.some((entry) => entry.definition.id === agentId && entry.definition.native === 'copilot')
+            all.length === 0 && agents.list.some((entry) => entry.definition.id === agentId && entry.definition.native !== undefined)
               ? 'signed_out'
               : anyOf(all.map((check) => check.status)),
           ),

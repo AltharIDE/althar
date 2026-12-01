@@ -88,7 +88,7 @@ import { moveRun } from './runStates'
 import { makeRunTools } from './runTools'
 import { Sessions } from './Sessions'
 import { type GiveUp, watchStalls } from './Stalls'
-import { codexHomeOf, diagnose } from './startCause'
+import { diagnose, sessionLogs } from './startCause'
 import { type StandIn, standInOf } from './standIn'
 import { moveTask } from './taskStates'
 import { addItem } from './threads'
@@ -350,8 +350,8 @@ export class Runs extends Context.Service<
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
-      // The Codex home each account's sessions run with, where Codex's own log of them is (DEV-285).
-      const homeOf = codexHomeOf(yield* Accounts)
+      // Each agent's own log of an account's sessions, where it keeps one, as the sessions run with it (DEV-285).
+      const logOf = sessionLogs(yield* Accounts, yield* Agents)
       const sessions = yield* Sessions
       const leftBehind = yield* LeftBehind
       const mergeReviews = yield* MergeReviews
@@ -1063,7 +1063,7 @@ export class Runs extends Context.Service<
                   agentId: classed.agentId,
                   deviceId: instance.deviceId,
                   said: classed.detail ?? '',
-                  homeOf,
+                  logOf,
                 })
               : undefined
           const told: StuckInfo =
@@ -2646,7 +2646,7 @@ export class Runs extends Context.Service<
         unavailable,
       } = makeRunCapacity({
         agentsHere,
-        homeOf,
+        logOf,
         autoModels,
         get carryOn(): RunCapacityDependencies['carryOn'] {
           return carryOn

@@ -511,7 +511,7 @@ export class Agents extends Context.Service<
         definition,
         transport: (cwd: string, env: Readonly<Record<string, string>> = {}, options: SessionOptions = {}) => {
           if (options.untrusted === true) signedOut ??= mkdtempSync(join(tmpdir(), 'althar-no-sign-in-'))
-          if (definition.native === 'copilot') {
+          if (definition.native !== undefined) {
             const provider = nativeCopilot?.(env.ALTHAR_COPILOT_ACCOUNT ?? '') ?? {
               models: async () => {
                 throw new Error('GitHub Copilot authentication required. Sign in through Althar.')

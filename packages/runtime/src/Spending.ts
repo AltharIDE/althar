@@ -1,5 +1,5 @@
 import type { AccountUse } from '@althar/contracts'
-import { noReadingOf, usagePairs } from '@althar/provider-adapters'
+import { type AgentDefinition, noReadingOf, usagePairs } from '@althar/provider-adapters'
 import { Clock, Effect } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
@@ -218,27 +218,26 @@ export const spentOf = (sessions: ReadonlyArray<SessionSpend>): { readonly spent
   return { spent, estimated }
 }
 
-/** OpenCode's own providers, paid as they always are: Zen per use, from prepaid credit; Go a plan with limits. */
-const OPENCODE_PAYS: Readonly<Record<string, 'plan' | 'key'>> = { opencode: 'key', 'opencode-go': 'plan' }
 /** OpenCode Go, whose week is the OpenCode account's own: the only plan Plan usage reads of an OpenCode account. */
 const GO = 'opencode-go'
 /** ChatGPT through OpenCode: the same plan Codex reads, by its sign-in. */
 const CHATGPT = 'openai'
 
 /**
- * How a provider an agent reaches is paid (OpenCode's `provider/model`): Zen
- * and Go always as they are, the rest as the account's listing says, and per
+ * How a provider an agent reaches is paid (OpenCode's `provider/model`): its
+ * own always as they are (`signIn.providers.always`: OpenCode's Zen and Go), the rest as the account's listing says, and per
  * use where it doesn't list it: a provider OpenCode has no sign-in for runs
  * on a key. A sign-in Althar can't classify is a plan where one is declared
  * for its provider (Google, GitHub Copilot), else unknown; before the listing
  * is read, unread. Neither is ever taken for a key.
  */
 export const providerPays = (
-  agentId: string,
+  definition: AgentDefinition,
   provider: string,
   listed: Readonly<Record<string, 'plan' | 'key' | 'unknown'>> | undefined,
 ): 'plan' | 'key' | 'unknown' | 'unread' => {
-  const own = OPENCODE_PAYS[provider]
+  const agentId = definition.id
+  const own = definition.signIn.providers?.always?.[provider]
   if (own !== undefined) return own
   if (listed === undefined) return 'unread'
   const pays = listed[provider] ?? 'key'
@@ -392,22 +391,30 @@ export const spendingOf = (
         )
       })
 
+    /** An agent whose plan is ChatGPT's, whose week others draw on too (its strategy's `sharesWeek`: Codex). */
+    const ownsWeek = (agentId: string) => definitionOf(agentId)?.strategy.sharesWeek === CHATGPT
+    /** An agent that reaches ChatGPT through a sign-in of its own among its providers', listed one by one (OpenCode). */
+    const reachesWeek = (agentId: string) => definitionOf(agentId)?.strategy.usage === 'listing'
     /**
      * The ChatGPT week an account draws on, by the device it's on: Codex's, where Codex is on the one ChatGPT plan here,
      * with the OpenCode accounts here whose ChatGPT sign-in is a plan, which draw on it too. Else why there's none.
      */
     const chatGptWeek = (accountId: string) =>
       Effect.gen(function* () {
-        const here = yield* sql<{ id: string; agentId: string }>`
+        const drawing = agents.list.map((entry) => entry.definition.id).filter((agentId) => ownsWeek(agentId) || reachesWeek(agentId))
+        const here =
+          drawing.length === 0
+            ? []
+            : yield* sql<{ id: string; agentId: string }>`
           SELECT c.id, c.agent_id FROM agent_accounts c JOIN agent_accounts o ON o.device_id = c.device_id
-          WHERE o.id = ${accountId} AND c.agent_id IN ('codex', 'opencode') AND c.removed_at IS NULL ORDER BY c.position`
+          WHERE o.id = ${accountId} AND c.agent_id IN ${sql.in(drawing)} AND c.removed_at IS NULL ORDER BY c.position`
         const onPlan: string[] = []
         let unread = false
-        const openCode: string[] = []
+        const through: string[] = []
         for (const { id, agentId } of here) {
           const held = yield* planUsage.paidBy(id)
-          if (agentId === 'opencode') {
-            if (held?.providers?.[CHATGPT] === 'plan') openCode.push(id)
+          if (reachesWeek(agentId)) {
+            if (held?.providers?.[CHATGPT] === 'plan') through.push(id)
           } else if (held === null) unread = true
           else if (held.paidBy === 'plan') onPlan.push(id)
         }
@@ -415,11 +422,11 @@ export const spendingOf = (
         if (onPlan.length > 1) return { why: why.severalCodex } as const
         if (unread) return { why: why.codexUnread } as const
         if (onPlan.length === 0) return { why: why.noCodex } as const
-        return { codex: onPlan[0]!, openCode } as const
+        return { owner: onPlan[0]!, through } as const
       })
     /** A turn that draws on the ChatGPT week: Codex's own, or OpenCode's through its ChatGPT sign-in. */
     const onChatGpt = (turn: { readonly agentId: string; readonly model: string | null; readonly sessionModel: string | null }) =>
-      turn.agentId === 'codex' || (turn.agentId === 'opencode' && providerOf(turn) === CHATGPT)
+      ownsWeek(turn.agentId) || (reachesWeek(turn.agentId) && providerOf(turn) === CHATGPT)
 
     // Each account's turns, and an agent's that reaches several providers by the provider each ran on, in the order first used.
     const parts = new Map<string, { readonly accountId: string; readonly provider: string | undefined; readonly its: TurnRow[] }>()
@@ -491,10 +498,10 @@ export const spendingOf = (
       if (provider === undefined) {
         // On a plan: the share of its week, from the readings around these turns, among every turn on the account then;
         // and, Codex's, every OpenCode turn here through the same ChatGPT plan.
-        const week = agentId === 'codex' && held?.paidBy === 'plan' ? yield* chatGptWeek(accountId) : undefined
+        const week = ownsWeek(agentId) && held?.paidBy === 'plan' ? yield* chatGptWeek(accountId) : undefined
         const took =
-          week !== undefined && 'codex' in week && week.codex === accountId
-            ? yield* shareOf(accountId, week.openCode, onChatGpt, its)
+          week !== undefined && 'owner' in week && week.owner === accountId
+            ? yield* shareOf(accountId, week.through, onChatGpt, its)
             : yield* shareOf(accountId, [], () => true, its)
         // Where nothing was read of how it is paid, a week kept for it says a plan.
         const paidBy = held?.paidBy ?? (took !== null ? 'plan' : 'key')
@@ -517,7 +524,8 @@ export const spendingOf = (
       // A provider of its own: priced by how it is paid, whatever pays for the agent's others.
       const sameProvider = (turn: { readonly agentId: string; readonly model: string | null; readonly sessionModel: string | null }) =>
         turn.agentId === agentId && providerOf(turn) === provider
-      const pays = providerPays(agentId, provider, held?.providers)
+      const definition = definitionOf(agentId)
+      const pays = definition === undefined ? 'unread' : providerPays(definition, provider, held?.providers)
       if (pays === 'key') {
         used.push({
           ...line,
@@ -547,7 +555,7 @@ export const spendingOf = (
           onPlan(null, week.why)
           continue
         }
-        onPlan(yield* shareOf(week.codex, [accountId, ...week.openCode], onChatGpt, its), why.unread)
+        onPlan(yield* shareOf(week.owner, [accountId, ...week.through], onChatGpt, its), why.unread)
         continue
       }
       onPlan(null, (pair === undefined ? null : noReadingOf(pair)) ?? why.plan(provider))

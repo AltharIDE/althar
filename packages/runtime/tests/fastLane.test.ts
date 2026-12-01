@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
 import type { ProjectId } from '@althar/domain'
+import { agents, PLAIN_STRATEGY } from '@althar/provider-adapters'
 import { isoAfter } from '@althar/testing'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -315,9 +316,10 @@ describe('Auto’s lighter model', () => {
     assert.strictEqual(windowWords('five_hour'), 'five hours')
     assert.strictEqual(windowWords('monthly'), 'the month')
     assert.strictEqual(windowWords('other'), 'the plan')
-    assert.strictEqual(planName('claude-code'), 'Claude')
-    assert.strictEqual(planName('codex'), 'ChatGPT')
-    assert.strictEqual(planName('aider'), 'aider')
+    assert.strictEqual(planName(agents['claude-code']), 'Claude')
+    assert.strictEqual(planName(agents.codex), 'ChatGPT')
+    assert.strictEqual(planName(agents.opencode), 'OpenCode')
+    assert.strictEqual(planName({ id: 'aider', strategy: PLAIN_STRATEGY }), 'aider')
   })
 
   it.live('moves a lead whose session is still running when its plan crosses the mark, and says why once', () => {

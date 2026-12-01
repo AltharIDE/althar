@@ -64,7 +64,8 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
         api(
           Effect.gen(function* () {
             const line = yield* accounts.login(accountId, host)
-            if (host !== undefined) yield* models.forget('copilot')
+            // Signed in to another host, it is another sign-in, whose models are asked afresh.
+            if (host !== undefined) yield* models.forget((yield* accounts.get(accountId)).agentId)
             // Signed in again in Terminal, it may be someone else's sign-in, offered other models: asked afresh, and again as
             // its sign-in is checked for a while, as Althar can't see the sign-in end there.
             else yield* models.signingIn(accountId)
