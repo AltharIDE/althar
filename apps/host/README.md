@@ -101,6 +101,38 @@ Use the `next` value from `devices` with `--after` for another page. Revocation 
 
 Pair again if you change the TLS key or replace a self-signed certificate. Renewals with the same key and trusted chain keep working. Back up the home database and desktop keyring according to your usual recovery plan.
 
+### Phones away from home, through Althar's relay
+
+A phone paired with the home can reach it from anywhere through Althar's relay, without an open port or a VPN. The relay only carries the phone's TLS connection, which still ends at the home's own certificate and key, the ones the phone pinned when it paired. The home holds one outbound link to the relay, proved with its relay key and a pass from Althar Cloud. Pairing still happens on the home's own network: the relay serves only the device challenge and the API, and never brings a new device in. [The protocol](../relay/PROTOCOL.md)
+
+Keep three files private, with mode 0600 and owned by the host user, outside project workspaces:
+
+- the relay key: the 32 raw bytes of an Ed25519 private key, outside the profile too;
+- the pass, as Althar Cloud gave it, which names this home and that key. Renewals are written over it, whole and with the same mode: the home looks for one every ten minutes, and at once when the relay says the pass is ending or refuses it;
+- a relay file naming them:
+
+  ```json
+  {
+    "version": 1,
+    "pass": "/private/relay/pass.json",
+    "key": "/private/relay/relay.key"
+  }
+  ```
+
+  A self-hosted relay adds its `"domain"` (Althar's is `althar-relay.net`) and `"ca"`, the certificate authority its nodes' certificates come from. Anything else in the file is refused.
+
+Add `--relay` to `configure-network`, with the other options as before, and restart:
+
+```sh
+althar-host configure-network --profile /path/to/profile \
+  --origin https://home.example:6769 --listen-address 0.0.0.0 \
+  --tls-certificate /private/tls/certificate.pem --tls-key /private/tls/key.pem \
+  --relay /private/relay/relay.json
+systemctl --user restart althar-host.service
+```
+
+`configure-network` refuses a pass that has ended or is for another key, and the restarted home one for another home. Once it runs, new pairing codes, and every paired device as it connects, learn the home's relay names. The service log says when the link is up or lost, and when the pass needs renewing. If it says another computer linked with this home's relay key, the key was copied: make a new key and get a new pass for it.
+
 ### Answer permissions with a security key
 
 Use an HTTPS home at a DNS name with a certificate your browser trusts. Pair the desktop to that same address. A personal FIDO2 security key with a PIN can confirm each answer in the browser. The home keeps the connection's existing authority and applies the specific decision once it verifies the confirmation.
