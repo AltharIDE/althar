@@ -5,6 +5,7 @@ import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { touchCard } from './cards'
 import { Changes } from './Changes'
 import { NotFound, TaskRefused } from './errors'
@@ -302,7 +303,7 @@ export class Tasks extends Context.Service<
           const calls = yield* sql<{ id: string; projectId: ProjectId }>`
             SELECT id, project_id FROM attention_requests WHERE task_id = ${taskId} AND kind IN ('stuck', 'question') AND state = 'open'`
           for (const call of calls) {
-            const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+            const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Tasks.suspend' })
             yield* fact({
               projectId: call.projectId,
               aggregateType: 'attention_request',
@@ -411,7 +412,7 @@ export class Tasks extends Context.Service<
           // Its calls go: there is nothing left to answer them for.
           const calls = yield* sql<{ id: string }>`SELECT id FROM attention_requests WHERE task_id = ${taskId} AND state = 'open'`
           for (const call of calls) {
-            const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+            const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Tasks.letGo' })
             yield* fact({
               projectId,
               aggregateType: 'attention_request',

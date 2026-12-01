@@ -5,6 +5,7 @@ import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-
 import { Cause, type Crypto, Deferred, Duration, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
+import { moveAttention } from './attentionRequests'
 import type { Order } from './Busy'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
@@ -918,7 +919,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                     AND state = 'open' AND node_attempt_id IN (SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
                       JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ${last.id})`
               for (const call of calls) {
-                const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'runShipping.ship' })
                 yield* fact({
                   projectId: task.projectId,
                   aggregateType: 'attention_request',

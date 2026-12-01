@@ -13,6 +13,7 @@ import type { Commands, Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Schema, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { definitionOf, partsOf } from './automated'
 import { Background, type Loop } from './Background'
 import { RuntimeConfig } from './Config'
@@ -1106,7 +1107,7 @@ export class Automations extends Context.Service<
               Effect.gen(function* () {
                 const [still] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${call.id}`
                 if (still?.state !== 'open') return false
-                const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Automations.withdrawAsk' })
                 yield* fact({
                   projectId: call.projectId,
                   aggregateType: 'attention_request',

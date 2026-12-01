@@ -5,6 +5,7 @@ import type { CommandIdReused, Ledger, RevisionConflict, RowNotFound } from '@al
 import { Cause, Clock, type Crypto, Duration, Effect, Option, Queue, type Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
+import { moveAttention } from './attentionRequests'
 import type { Busy, Order } from './Busy'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
@@ -326,7 +327,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               if (owner?.agentId !== answer.agentId) return yield* new NotFound({ kind: 'account', id: answer.accountId })
             }
             const at = yield* timestamp
-            const revision = yield* change('attention_requests', input.attentionId, { state: 'answered', answeredAt: at })
+            const revision = yield* moveAttention(input.attentionId, {
+              to: 'answered',
+              set: { answeredAt: at },
+              by: 'runRecovery.answerStuck',
+            })
             yield* fact({
               projectId: row.projectId,
               aggregateType: 'attention_request',
@@ -420,7 +425,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 })
               } else if (attempt.state !== 'waiting_attention') return false
             }
-            const revision = yield* change('attention_requests', attentionId, { state: 'open', answeredAt: null })
+            const revision = yield* moveAttention(attentionId, { to: 'open', set: { answeredAt: null }, by: 'runRecovery.reopenStuck' })
             yield* fact({
               projectId: run.projectId,
               aggregateType: 'attention_request',

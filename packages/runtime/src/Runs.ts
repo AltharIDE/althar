@@ -7,6 +7,7 @@ import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
 import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { moveAttention } from './attentionRequests'
 import { Background } from './Background'
 import { Busy, type Order } from './Busy'
 import { touchCard } from './cards'
@@ -1248,7 +1249,7 @@ export class Runs extends Context.Service<
           const open = yield* sql<{ id: string }>`
             SELECT id FROM attention_requests WHERE task_id = ${run.taskId} AND kind = 'stuck' AND state = 'open'`
           for (const call of open) {
-            const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+            const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Runs.unstuck' })
             yield* fact({
               projectId: run.projectId,
               aggregateType: 'attention_request',
@@ -1304,7 +1305,7 @@ export class Runs extends Context.Service<
               AND json_extract(payload, '$.why') = 'waiting_on_person'`
           for (const call of open) {
             const at = yield* timestamp
-            const revision = yield* change('attention_requests', call.id, { state: 'answered', answeredAt: at })
+            const revision = yield* moveAttention(call.id, { to: 'answered', set: { answeredAt: at }, by: 'Runs.answerWaiting' })
             yield* fact({
               projectId: call.projectId,
               aggregateType: 'attention_request',
@@ -3454,7 +3455,7 @@ export class Runs extends Context.Service<
               const open = yield* sql<{ id: string }>`
                 SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind = 'checkout' AND state = 'open'`
               for (const call of open) {
-                const withdrawn = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const withdrawn = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Runs.changeWaiting' })
                 yield* fact({
                   projectId: current.projectId,
                   aggregateType: 'attention_request',
@@ -3505,7 +3506,7 @@ export class Runs extends Context.Service<
             const calls = yield* sql<{ id: string }>`
               SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind IN ('checkout', 'stuck') AND state = 'open'`
             for (const call of calls) {
-              const withdrawn = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+              const withdrawn = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Runs.unstart' })
               yield* fact({
                 projectId: current.projectId,
                 aggregateType: 'attention_request',
