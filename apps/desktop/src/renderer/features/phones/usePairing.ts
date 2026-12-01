@@ -29,9 +29,13 @@ const problemOf = (error: unknown) => {
         : ''
   return said !== '' ? said : 'The home didn’t answer. Try again.'
 }
-/** Refusals that trying again won't change: this window may not make codes. */
+/**
+ * Refusals that trying again won't change: this window may not make codes, as its home says, or as its own client says
+ * before asking, where its home doesn't take them from it or doesn't have them, being older.
+ */
+const FINAL: ReadonlySet<string> = new Set(['Forbidden', 'HomeKeeps', 'HomeLacks'])
 const refused = (error: unknown) =>
-  typeof error === 'object' && error !== null && 'reason' in error && (error as { reason: unknown }).reason === 'Forbidden'
+  typeof error === 'object' && error !== null && 'reason' in error && FINAL.has(String((error as { reason: unknown }).reason))
 
 /** When a device paired, in words: Today, Yesterday, or the day. */
 export const pairedWords = (createdAt: string, now: string) => {
