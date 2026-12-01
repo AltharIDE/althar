@@ -4,10 +4,14 @@ import type { HomeState } from '../../homes'
 import { canCall, type Client, receivePort } from './client'
 import type { Host } from './services'
 
-/** Local-only capabilities cannot interpret paths or localhost URLs originating on a remote home. */
+/**
+ * Local-only capabilities cannot interpret paths or localhost URLs originating on a remote home. What works on this
+ * computer whatever home the window is on stays: dictation, whose words are made here before they're sent, and a token
+ * on the clipboard while the window connects the home's code host.
+ */
 export const hostForHome = (host: Host, state: HomeState): Host => {
   if (state.current.kind === 'local') return host
-  const { pages: _pages, canvases: _canvases, dictation: _dictation, report: _report, reportProblem: _reportProblem, ...native } = host
+  const { pages: _pages, canvases: _canvases, report: _report, reportProblem: _reportProblem, ...native } = host
   const unavailable = () => Promise.reject(new Error('File transfers and local previews are not available on this connection.'))
   return {
     ...native,
@@ -21,7 +25,6 @@ export const hostForHome = (host: Host, state: HomeState): Host => {
     findRepositories: unavailable,
     showBackup: unavailable,
     tryAgain: unavailable,
-    clipboardToken: () => Promise.resolve(null),
     editorPicture: () => Promise.resolve(null),
   }
 }

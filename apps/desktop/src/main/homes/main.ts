@@ -12,6 +12,7 @@ import { sshEnvironment, sshProgram } from '@althar/transport-node'
 import type { WindowHome } from '../../homes'
 import { homeController, type HomeUsageEvent } from './controller'
 import { homeGlances } from './glances'
+import { homeAttention, type HomeAttentionEvents } from './attention'
 import { homePictures } from './pictures'
 import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
 import { homePartition, homeWindowAllows } from './policy'
@@ -52,7 +53,10 @@ export const startHomeConnections = ({
   logs,
   protect,
   usage,
+  attention: told,
 }: {
+  /** What each home with a window open says needs the person, for main's notifications and count (attention.ts). */
+  readonly attention: Pick<HomeAttentionEvents, 'heard' | 'gone'>
   /** main.log at each level, for what adding a worker does. */
   readonly logs: WorkerLog
   readonly protect: ProtectCredential
@@ -384,6 +388,8 @@ export const startHomeConnections = ({
               if (!window.isDestroyed() && controller.connected(id, generation, identity)) {
                 handed = true
                 window.webContents.postMessage('althar:port', null, [port2])
+                // Its home's calls on the person notify and count here, as this computer's do.
+                attention.watch(home.homeId)
               } else {
                 port2.close()
                 void stop(id)
@@ -454,14 +460,21 @@ export const startHomeConnections = ({
       }
     })
   }
-  /* A home's pictures, through a connection of their own, opened as a connected window of that home would open one. */
-  const pictures = homePictures(async (homeId, signal) => {
+  /** A connection of its own to a home, opened as a connected window of that home would open one. */
+  const homePort = async (homeId: string, signal: AbortSignal) => {
     const owner = [...connections.keys()].find((id) => {
       const state = controller.state(id)
       return state.current.kind !== 'local' && state.current.home.homeId === homeId && state.connection === 'connected'
     })
     if (owner === undefined) throw new Error('No window is connected to this home.')
     return previewPort(owner, signal)
+  }
+  /* A home's pictures, through a connection of their own. */
+  const pictures = homePictures(homePort)
+  /* What a home says needs the person, through another, while a window on it is open. */
+  const attention = homeAttention(homePort, {
+    ...told,
+    failed: (homeId, reason) => log(`Couldn't hear what ${homeId} says needs you: ${reason}`),
   })
   /** Whether another window than this one is on the home. */
   const otherOn = (homeId: string, but: number) =>
@@ -491,12 +504,19 @@ export const startHomeConnections = ({
       window.once('closed', () => {
         controller.closed(id)
         void stop(id)
-        // Its home's pictures need no connection once no window is on it.
-        if (home.kind !== 'local' && !otherOn(home.home.homeId, id)) pictures.forget(home.home.homeId)
+        // Its home's pictures, and what it says needs the person, need no connection once no window is on it.
+        if (home.kind !== 'local' && !otherOn(home.home.homeId, id)) {
+          pictures.forget(home.home.homeId)
+          attention.forget(home.home.homeId)
+        }
       })
       if (homePartition(home) !== undefined) {
-        window.webContents.session.setPermissionRequestHandler((_contents, permission, reply) => reply(homeWindowAllows(permission)))
-        window.webContents.session.setPermissionCheckHandler((_contents, permission) => homeWindowAllows(permission))
+        window.webContents.session.setPermissionRequestHandler((_contents, permission, reply, details) =>
+          reply(homeWindowAllows(permission, 'mediaTypes' in details ? { mediaTypes: details.mediaTypes ?? [] } : {})),
+        )
+        window.webContents.session.setPermissionCheckHandler((_contents, permission, _origin, details) =>
+          homeWindowAllows(permission, details.mediaType === undefined ? {} : { mediaType: details.mediaType }),
+        )
       }
     },
     connect,
@@ -506,6 +526,7 @@ export const startHomeConnections = ({
     stopAll: async () => {
       controller.stopping()
       pictures.stop()
+      attention.stop()
       workers.stop()
       quitting.abort()
       await setups.stop()

@@ -358,6 +358,9 @@ let updates: Updates | undefined
 
 /* How many things wait, as the runtime last said, for the Dock's count as it is turned on and off. */
 let waiting = 0
+/* And on each home a window is open on, as it last said (homes/attention.ts): the Dock counts them with this computer's. */
+const homesWaiting = new Map<string, number>()
+const waitingEverywhere = () => [...homesWaiting.values()].reduce((sum, count) => sum + count, waiting)
 
 /*
  * The app's own preferences: where each starts until the file is read, then
@@ -392,7 +395,7 @@ const preferencesRead = readAppPreferences(locations().profile).then((kept) => {
   awake.wants(kept)
   applyAppearance()
   // A count the runtime gave before the file was read is shown again as the person has it.
-  if (waiting > 0) app.setBadgeCount(dockCount(waiting, kept))
+  if (waitingEverywhere() > 0) app.setBadgeCount(dockCount(waitingEverywhere(), kept))
 })
 
 /*
@@ -551,6 +554,7 @@ let bridge: Bridge | undefined
 const mine = (contents: WebContents) => [...windows].some((window) => !window.isDestroyed() && window.webContents === contents)
 
 const homes = startHomeConnections({
+  attention: { heard: (homeId, event) => homeNudged(homeId, event), gone: (homeId) => homeGone(homeId) },
   protect: (sealing, value) => protectConnectionCredential(sealing, value, safeStorage, process.platform, portal),
   profile: locations().profile,
   entry: join(here, '../connection/connection.js'),
@@ -694,26 +698,64 @@ const nudged = (event: AttentionEvent) => {
   if (event._tag === 'Waiting' && typeof event.count === 'number') {
     waiting = event.count
     edge?.waiting(event.count)
-    return void app.setBadgeCount(dockCount(waiting, preferences))
+    return void app.setBadgeCount(dockCount(waitingEverywhere(), preferences))
   }
+  notify(event, 'local', openThread)
+}
+
+/**
+ * A notification of what a runtime says needs the person, of a kind they want told: unless they are looking at a window
+ * on that runtime's home, where it shows already. Pressed, it opens the thread there.
+ */
+const notify = (event: AttentionEvent, home: string, open: (threadId: string) => void) => {
   if (event._tag !== 'Nudge' || typeof event.title !== 'string' || typeof event.body !== 'string' || typeof event.threadId !== 'string')
     return
   const focused = BrowserWindow.getFocusedWindow()
-  if (
-    !tells(event.kind, preferences) ||
-    (focused !== null && homes.state(focused.webContents.id).current.kind === 'local') ||
-    !Notification.isSupported()
-  )
-    return
+  if (!tells(event.kind, preferences) || (focused !== null && homeKeyOf(focused) === home) || !Notification.isSupported()) return
   const { threadId } = event
   const notification = new Notification({ title: event.title, body: event.body, ...soundOf(preferences) })
   notification.on('click', () => {
     shown.drop(threadId, notification)
-    openThread(threadId)
+    open(threadId)
   })
   notification.on('close', () => shown.drop(threadId, notification))
   shown.add(threadId, notification)
   notification.show()
+}
+
+/** Which home a window is on: `local`, or the home's identity. */
+const homeKeyOf = (window: BrowserWindow) => {
+  const { current } = homes.state(window.webContents.id)
+  return current.kind === 'local' ? 'local' : current.home.homeId
+}
+
+/**
+ * What a home a window is open on says needs the person, as this computer's runtime's is told (homes/attention.ts): its
+ * notifications, opening the thread in the home's window, and its count on the Dock beside this computer's. Its work
+ * runs on the home, so it keeps nothing here awake.
+ */
+const homeNudged = (homeId: string, event: AttentionEvent) => {
+  if (event._tag === 'Waiting' && typeof event.count === 'number') {
+    homesWaiting.set(homeId, event.count)
+    return void app.setBadgeCount(dockCount(waitingEverywhere(), preferences))
+  }
+  notify(event, homeId, (threadId) => {
+    const window = [...availableWindows(windows, closingWindows)].findLast((one) => homeKeyOf(one) === homeId)
+    if (window === undefined) return
+    raiseWindow(
+      new Set([window]),
+      () => window,
+      () => app.focus({ steal: true }),
+      quiet,
+    )
+    window.webContents.send('althar:open', threadId, false)
+  })
+}
+
+/** A home no longer heard: what it said waits isn't known, so the Dock counts it no more. */
+const homeGone = (homeId: string) => {
+  if (!homesWaiting.delete(homeId)) return
+  app.setBadgeCount(dockCount(waitingEverywhere(), preferences))
 }
 
 /** Seals a secret for the runtime, or opens one it kept, and answers with the result or why not. */
@@ -1439,7 +1481,7 @@ ipcMain.handle('althar:set-preference', async (_event, key: unknown, value: unkn
   awake.wants(preferences)
   if (key === 'appearance') applyAppearance()
   if (key === 'showLoad') meterLoad(runtime)
-  app.setBadgeCount(dockCount(waiting, preferences))
+  app.setBadgeCount(dockCount(waitingEverywhere(), preferences))
   return preferences
 })
 
@@ -1457,8 +1499,9 @@ handleLocal('althar:editor-picture', async (_event, id: unknown) => {
 ipcMain.handle('althar:sounds', () => alertSounds())
 ipcMain.handle('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
 
-// A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone.
-handleLocal('althar:clipboard-token', async () => tokenIn(await clipboard.readText()))
+// A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone. A home's
+// window asks too, as it connects that home's code host: the token goes where the person is connecting it.
+ipcMain.handle('althar:clipboard-token', async (event) => (mine(event.sender) ? tokenIn(await clipboard.readText()) : null))
 
 // An update ready to install, as a window shows it (null where the app doesn't update, as in development); and restarting into it, at the person's word, only while no work runs.
 ipcMain.handle('althar:update', () => updates?.glance() ?? null)

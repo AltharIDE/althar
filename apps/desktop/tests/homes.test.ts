@@ -496,10 +496,15 @@ describe('home confirmations', () => {
   })
 })
 
-it('lets a home’s window write the clipboard, as its terminal copies, and ask for nothing else', () => {
+it('lets a home’s window write the clipboard and dictate, as this computer’s own does, and ask for nothing else', () => {
   expect(homeWindowAllows('clipboard-sanitized-write')).toBe(true)
-  for (const permission of ['clipboard-read', 'media', 'notifications', 'geolocation', 'openExternal'])
-    expect(homeWindowAllows(permission), permission).toBe(false)
+  // The microphone, for audio alone: dictation's words are made on this computer.
+  expect(homeWindowAllows('media', { mediaTypes: ['audio'] })).toBe(true)
+  expect(homeWindowAllows('media', { mediaType: 'audio' })).toBe(true)
+  for (const asked of [{}, { mediaTypes: [] }, { mediaTypes: ['audio', 'video'] }, { mediaTypes: ['video'] }, { mediaType: 'video' }])
+    expect(homeWindowAllows('media', asked), JSON.stringify(asked)).toBe(false)
+  for (const permission of ['clipboard-read', 'notifications', 'geolocation', 'openExternal'])
+    expect(homeWindowAllows(permission, { mediaTypes: ['audio'] }), permission).toBe(false)
 })
 
 it('isolates storage and refuses desktop-local addresses in links from a remote home', () => {
