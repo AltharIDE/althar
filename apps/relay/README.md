@@ -48,7 +48,7 @@ domain = "althar-relay.net"          # the relay's own zone, never a name under 
 region = "eu"                         # 2 to 8 lower-case letters
 node = "eu-2"                         # this node's name: in welcome, to its peers, in its mesh certificate
 proxy_protocol = "required"           # or "off" with no load balancer in front
-proxy_protocol_from = ["10.0.0.0/8"]  # optional: where PROXY headers are taken from
+proxy_protocol_from = ["10.0.0.0/8"]  # the balancer's addresses: required with "required"
 
 [listen]
 public = "[::]:443"                   # clients and links
@@ -77,7 +77,8 @@ client_per_home = { per_minute = 20, burst = 10 }
 client = { per_minute = 120, burst = 120 }
 unrecognized = { per_minute = 30, burst = 30 }
 link_attempts = { per_minute = 30, burst = 10 }
-streams_per_home = 256
+streams_per_home = 255                # at most 255: a home's 256 streams include its control stream
+handshakes_per_address = 16
 stream_bytes_per_second = 8000000
 stream_idle_seconds = 900
 client_hello_seconds = 5
@@ -104,9 +105,9 @@ client_addresses = false              # see "What the relay keeps" below
 
 **Certificates.** Each node holds a public certificate for `link.<region>.<domain>`; the node checks at start that the certificate names it. Renew it by replacing the files and restarting nodes one at a time. The mesh uses a private authority: every node's certificate is for its node name, with both server and client use, and nodes accept peers only by the names in their configuration.
 
-**PROXY protocol.** Behind a TCP load balancer, use version 2 (AWS NLB and Google's TCP proxy both send it) and set `proxy_protocol = "required"`, with `proxy_protocol_from` set to the balancer's addresses so no one who reaches a node directly can claim another client's address. The balancer's own health checks (`LOCAL`) are accepted and closed. Without a balancer, use `"off"`.
+**PROXY protocol.** Behind a TCP load balancer, use version 2 (AWS NLB and Google's TCP proxy both send it) and set `proxy_protocol = "required"` and `proxy_protocol_from` to the balancer's addresses, so no one who reaches a node directly can claim another client's address; the node won't start with one and not the other. The balancer's own health checks (`LOCAL`) name no client, and are closed. Without a balancer, use `"off"`.
 
-**Draining.** On `SIGTERM` the node fails `/readyz` at once and keeps serving for `drain_grace` (20 s) while DNS and the balancer move on, then tells every link `draining`, stops listening, and closes what's left after `drain_timeout` (60 s more), or sooner once nothing is left. Give the process at least 90 seconds to stop.
+**Draining.** On `SIGTERM` the node fails `/readyz` at once and keeps serving for `drain_grace` (20 s) while DNS and the balancer move on, then tells every link `draining`, stops listening, closes each link once its streams have ended, and closes what's left after `drain_timeout` (60 s more), or sooner once nothing is left. Give the process at least 90 seconds to stop.
 
 **Sizing.** A link costs a TLS connection, an HTTP/2 connection and a task, and a client stream two 16 KiB buffers and its socket's. A home can have up to 16 MiB in flight towards its clients on one link (HTTP/2's connection window, which the protocol fixes), so plan memory for `max_links` with that in mind, or lower `max_links`. Raise the open-file limit above `max_connections` plus the links. The node is CPU-light: one Ed25519 check per link, and copying.
 
