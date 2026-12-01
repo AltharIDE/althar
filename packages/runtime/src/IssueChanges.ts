@@ -16,7 +16,8 @@ import {
 import type { IssueChangesCard } from '@althar/contracts'
 import { type ActorId, Ids, type IssueChangeState, issueChangeLifecycle, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Schema } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Connections } from './Connections'
@@ -209,7 +210,7 @@ const failureWords = (error: unknown, tracker: string, comment: boolean): string
   return `The connection to ${tracker} is gone. Connect it again, then try again.`
 }
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Connections | Sessions | Issues | Policies | ToolServer
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | Connections | Sessions | Issues | Policies | ToolServer
 
 /** An issue's change as a tool takes it: by the tracker's names, labels and people added and taken off in lists of their own. */
 const AskedChange = Schema.Struct({

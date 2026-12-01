@@ -2,7 +2,8 @@ import { ConnectorFailed } from '@althar/connectors'
 import { type CheckoutWait, GalleryUpdate, type LimitCall, LimitChoice, type MessageSender, type ShipRoute } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, type Crypto, type Deferred, Duration, Effect, Option, Schema } from 'effect'
+import { Cause, type Deferred, Duration, Effect, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 import type { Accounts } from './Accounts'
 import type { Artifacts } from './Artifacts'
@@ -330,7 +331,7 @@ export type Store =
   | Instance
   | Sessions
   | ToolServer
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Ledger
   | Live
   | FollowUps

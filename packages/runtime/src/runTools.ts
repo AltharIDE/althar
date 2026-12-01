@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { pictureViewKey, viewOfKey } from '@althar/contracts'
 import { Ids, type InvalidTransition, type NodeAttemptId, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { type Crypto, Effect, Queue, type Schema } from 'effect'
+import { Effect, Queue, type Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
 import type { Order } from './Busy'
@@ -76,7 +77,7 @@ interface RunToolsDependencies {
     SqlClient.SqlClient | Ledger
   >
   readonly changes: Changes['Service']
-  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger>
+  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly currentRun: (taskId: string) => Effect.Effect<RunRow | undefined, SqlError.SqlError, SqlClient.SqlClient>
   readonly digestAll: (taskId: string) => Effect.Effect<string, SqlError.SqlError, SqlClient.SqlClient>
   readonly dropped: ToolRefused
@@ -120,7 +121,7 @@ interface RunToolsDependencies {
     run: Pick<RunRow, 'projectId' | 'threadId'>,
     content: Readonly<Record<string, unknown>>,
     id?: string,
-  ) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Crypto.Crypto | Ledger>
+  ) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger>
   readonly review: (
     run: RunRow,
     round: number,
@@ -134,7 +135,7 @@ interface RunToolsDependencies {
   ) => Effect.Effect<
     void | { nodeId: string; attemptId: NodeAttemptId },
     unknown,
-    SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger | Artifacts
+    SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts
   >
   readonly running: (
     run: RunRow,
@@ -148,7 +149,7 @@ interface RunToolsDependencies {
     run: RunRow,
     round: number,
     findings: ReadonlyArray<Finding & { readonly id: string }>,
-  ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger>
+  ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly stepsOf: (run: RunRow) => Effect.Effect<
     {
       implement: PlanStep | undefined
@@ -167,7 +168,7 @@ interface RunToolsDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly tinyFixOf: (run: RunRow) => Effect.Effect<{ files: string[]; lines: number } | null, never, SqlClient.SqlClient>
   readonly toolServer: ToolServer['Service']

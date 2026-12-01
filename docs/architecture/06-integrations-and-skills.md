@@ -709,7 +709,8 @@ now. Nothing reaches the tracker on its word:
   any task's issue is linked.
 
 Creating an issue needs a sign-in that may write: Linear's sign-in asks to
-read and write, GitLab's for `api`, Trello's token for `read,write`; a Jira
+read and write, GitLab's for `api`, Trello's for `write:board:trello` (a
+token made for a Power-Up key, for `read,write`); a Jira
 token files where the account has Create Issues, and Althar's GitHub App
 needs Issues: Read and write, which is set on the app itself.
 
@@ -1135,7 +1136,7 @@ whether it gives a token without one:
 | Bitbucket | A pasted scoped API token | A pasted HTTP access token |
 | Linear | OAuth with PKCE, back to a loopback address | n/a |
 | Jira | A pasted scoped API token (Atlassian's OAuth needs a secret) | A pasted personal access token |
-| Trello | Althar's Power-Up key, and a user token from Trello's authorize page | n/a |
+| Trello | Althar's app by OAuth 2.0 with PKCE, back to a loopback address, refresh included; else the person's own Power-Up key, and a user token from Trello's authorize page | n/a |
 | ClickUp | A pasted personal token (`pk_`), sent as it is (ClickUp's OAuth needs a secret) | n/a |
 
 A pasted token is the fallback everywhere, including for an organisation

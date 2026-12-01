@@ -8,7 +8,8 @@ import {
 } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId, WorksIn } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Schema } from 'effect'
+import { Context, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { NotFound, RuleOnAnotherList, RulesChanged } from './errors'
@@ -283,7 +284,7 @@ export const accountStrategyOf = (rules: ProjectRules): AccountStrategy => {
   return accounts.rotate ? (accounts.strategy === undefined || accounts.strategy === 'first' ? 'most_room' : accounts.strategy) : 'first'
 }
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance
+type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Instance
 
 /** Writes a revision of a project's rules, recorded as a fact by whoever made it. */
 export const insertRevision = (projectId: ProjectId, revision: number, rules: ProjectRules, actorId: ActorId) =>

@@ -121,6 +121,11 @@ export interface AccessInput {
   readonly credential: Credential
   /** How it was signed in: an app's sign-in (GitHub's App, Linear's OAuth), or a token. */
   readonly auth: 'device_flow' | 'pkce' | 'token'
+  /**
+   * The scopes an OAuth sign-in was given, as the service said them when it handed the token over, where it said; read by a
+   * service that has no call to ask a token what it may do (Trello's).
+   */
+  readonly scopes?: ReadonlyArray<string> | null
   /** The projects' repositories on this instance, by their paths. */
   readonly repositories: ReadonlyArray<ReadonlyArray<string>>
   /**

@@ -15,7 +15,8 @@ import { bumpRevision, type Ledger } from '@althar/persistence-sqlite'
 import { cleanUp, removeFully, spawnOwned } from '@althar/provider-adapters'
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import type { WorkerManagedProcess } from '@althar/worker-protocol/agent-runs'
-import { Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Semaphore } from 'effect'
+import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from './Config'
@@ -199,7 +200,7 @@ interface Kept {
   readonly taskId: string | null
 }
 
-type Store = SqlClient.SqlClient | Crypto.Crypto | Instance | RuntimeConfig | Live | Ledger
+type Store = SqlClient.SqlClient | SecureRandom.SecureRandom | Instance | RuntimeConfig | Live | Ledger
 
 /** Where a branch's runs keep their copies, in a project's folder: each run's its own, by its id. */
 const BRANCH_COPIES = '.runs'
@@ -1845,6 +1846,12 @@ export class Launches extends Context.Service<
           : { ...current, port }
       }
       const previewUnavailable = () => new LaunchRefused({ why: 'elsewhere', message: 'This preview isn’t running now.' })
+      /** The run is going, but nothing of it answered on its port on the worker: it hasn't started listening, or listens elsewhere. */
+      const previewUnreached = (port: number) => () =>
+        new LaunchRefused({
+          why: 'elsewhere',
+          message: `The worker couldn’t reach the app on port ${port}. Check that the run listens there, on localhost or every address.`,
+        })
 
       return Launches.of({
         start,
@@ -1864,11 +1871,7 @@ export class Launches extends Context.Service<
             return current.requests.withPermits(1)(
               Effect.tryPromise({
                 try: (signal) => readWorkerPreview(current.open, current.port, input, signal),
-                catch: () =>
-                  new LaunchRefused({
-                    why: 'elsewhere',
-                    message: 'The worker couldn’t reach the app. Check that it listens on localhost.',
-                  }),
+                catch: previewUnreached(current.port),
               }),
             )
           }),
@@ -1884,7 +1887,7 @@ export class Launches extends Context.Service<
                   restore(
                     Effect.tryPromise({
                       try: (signal) => current.open(current.port, signal),
-                      catch: previewUnavailable,
+                      catch: previewUnreached(current.port),
                     }),
                   ),
                 )

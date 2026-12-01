@@ -331,6 +331,20 @@ describe('the separate read connections', () => {
     }).pipe(Effect.provide(InMemory)),
   )
 
+  it.effect('refuse a read from a fiber a transaction left going once it ended, for a store in memory', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { read } = yield* Database.ReadLane
+      const ended = yield* Deferred.make<void>()
+      // It reads after the transaction it was forked in is over, so it would read on the writer without holding it.
+      const late = yield* sql.withTransaction(
+        Effect.forkChild(Effect.andThen(Deferred.await(ended), Effect.flip(read(sql`SELECT 1 AS one`)))),
+      )
+      yield* Deferred.succeed(ended, undefined)
+      assert.strictEqual((yield* Fiber.join(late))._tag, 'SqlError')
+    }).pipe(Effect.provide(InMemory)),
+  )
+
   it.effect('read on the writer, read-only, for a store in memory', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient

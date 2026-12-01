@@ -1718,7 +1718,8 @@ CREATE TABLE thread_goals (
   launch_model TEXT,
   launch_effort TEXT,
   progress TEXT,
-  detail TEXT
+  detail TEXT,
+  set_by TEXT CHECK (set_by IN ('window', 'paired_device', 'socket'))
 ) STRICT;
 
 CREATE INDEX active_thread_goals ON thread_goals (thread_id) WHERE status = 'active';

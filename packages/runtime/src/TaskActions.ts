@@ -1,7 +1,8 @@
 import { ApiError, codedError, shipsToOpen, workerName } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Duration, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Duration, Effect, Layer, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Busy } from './Busy'
@@ -167,7 +168,7 @@ type Store =
   | SqlClient.SqlClient
   | Ledger
   | Instance
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Tasks
   | Plans
   | Changes

@@ -5,7 +5,8 @@ import { ChangeRequest } from '@althar/connectors'
 import { type ArtifactsHome, type ArtifactsPlace, CanvasSaved, type RepositoryFolders } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import { Database, Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Effect, Exit, Layer, Option, Schema, Scope } from 'effect'
+import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Artifacts } from './Artifacts'
@@ -75,7 +76,7 @@ const make = Effect.gen(function* () {
   const artifacts = yield* Artifacts
   const connections = yield* Connections
   const { worktreeRoot } = yield* RuntimeConfig
-  const context = yield* Effect.context<SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto>()
+  const context = yield* Effect.context<SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom>()
   const scope = yield* Scope.Scope
   const canvases = makeKeyedLock()
   const checkouts = makeKeyedLock()

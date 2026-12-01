@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs'
 import { type Account, type CodeHost, type ConnectorFailed, type PushTarget, type Repository, products } from '@althar/connectors'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, type Crypto, Effect, Option, Schema } from 'effect'
+import { Cause, Effect, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { touchCard } from './cards'
 import { type Asked, type ChangeSummary, type Held, type LinkRow, type Snapshot, type Store, filesWord, refusalOf } from './changeRecords'
@@ -101,7 +102,7 @@ interface ChangeLeadToolsDependencies {
   ) => Effect.Effect<
     boolean,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly heldOf: (
     taskId: string,
@@ -131,7 +132,7 @@ interface ChangeLeadToolsDependencies {
         >
       >
     >,
-  ) => Effect.Effect<string | null, unknown, SqlClient.SqlClient | Crypto.Crypto>
+  ) => Effect.Effect<string | null, unknown, SqlClient.SqlClient | SecureRandom.SecureRandom>
   readonly holdBeforePush: (taskId: string) => Effect.Effect<void, unknown, Store>
   readonly holdPush: (
     link: LinkRow,
@@ -140,7 +141,7 @@ interface ChangeLeadToolsDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly holdsOf: (taskId: string) => Effect.Effect<readonly Held[], SqlError.SqlError, SqlClient.SqlClient>
   readonly instance: InstanceInfo
@@ -151,7 +152,7 @@ interface ChangeLeadToolsDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E, never>
@@ -167,7 +168,7 @@ interface ChangeLeadToolsDependencies {
     taskId: string,
     input: unknown,
     access: ToolAccess,
-  ) => Effect.Effect<string, SqlError.SqlError | ToolRefused, SqlClient.SqlClient | Crypto.Crypto>
+  ) => Effect.Effect<string, SqlError.SqlError | ToolRefused, SqlClient.SqlClient | SecureRandom.SecureRandom>
   /** The lead's own tag, as an action on the person's word; null where it made none of that name. */
   readonly pushTagOnWord: (taskId: string, input: unknown) => Effect.Effect<AskedAction | null, SqlError.SqlError | ToolRefused, Store>
   readonly pushTargetOf: (
@@ -181,12 +182,12 @@ interface ChangeLeadToolsDependencies {
   readonly reply: (
     taskId: string,
     input: { readonly body: string; readonly threadId: string | null; readonly by: string | null; readonly url?: string },
-  ) => Effect.Effect<ChangeSummary, unknown, SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<ChangeSummary, unknown, SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom>
   readonly sayOn: (
     link: LinkRow,
     title: string,
     description?: string,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly sentTo: (projectId: string, url: string) => Effect.Effect<string | null, SqlError.SqlError, SqlClient.SqlClient>
   readonly sessions: Sessions['Service']
   readonly settleAsked: (

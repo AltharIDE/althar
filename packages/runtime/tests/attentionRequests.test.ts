@@ -7,9 +7,8 @@ import { moveAttention } from '../src/attentionRequests'
 
 /*
  * An attention request's state is written by attentionRequests.ts alone:
- * from wherever the call stands, checked against its lifecycle, an edge the
- * lifecycle forbids said in the log and taken all the same, as every writer
- * took it before (docs/plans/refactor.md, 2.3).
+ * from wherever the call stands, checked against its lifecycle; an edge the
+ * lifecycle forbids fails under the tests (docs/plans/refactor.md, 2.3).
  */
 
 const hex = (n: number) => n.toString(16).padStart(32, '0')
@@ -74,7 +73,7 @@ describe('an attention request’s state', () => {
     }).pipe(Effect.provide(store(layer)))
   })
 
-  it.effect('takes an edge its lifecycle forbids as it always did, and says so with whose move it was', () => {
+  it.effect('opens an answered call again where its answer failed to carry on, an edge its lifecycle draws', () => {
     const { lines, layer } = logged()
     return Effect.gen(function* () {
       const id = yield* asked(1)
@@ -83,7 +82,7 @@ describe('an attention request’s state', () => {
       yield* moveAttention(id, { to: 'open', set: { answeredAt: null }, by: 'runRecovery.reopenStuck' })
       yield* moveAttention(id, { to: 'withdrawn', by: 'Runs.unstuck' })
       assert.deepStrictEqual(yield* row(id), { state: 'withdrawn', answeredAt: null, payload: '{"step":"implement"}', revision: 4 })
-      assert.deepStrictEqual(lines, [{ id, from: 'answered', to: 'open', by: 'runRecovery.reopenStuck' }])
+      assert.lengthOf(lines, 0)
     }).pipe(Effect.provide(store(layer)))
   })
 

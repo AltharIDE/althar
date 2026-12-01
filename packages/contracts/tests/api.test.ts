@@ -772,10 +772,10 @@ describe('the calls a socket may make', () => {
     for (const tag of ['ListLaunches', 'StopLaunch', 'OpenTerminal', 'ListTerminals', 'AttachTerminal', 'WriteTerminal', 'CloseTerminal'])
       assert.include(SOCKET_CALLS, tag)
     // Putting a repository on a host, a project's tracker, and the person's word stay with the person's own window: an
-    // answer, and a goal, which a socket's /goal to a lead doesn't set either, though it talks to leads.
-    for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'SetProjectTracker', 'ListContainers', 'Answer', 'SetThreadGoal'])
+    // answer. A goal doesn't: a socket sets one as it talks to leads, and it drives a lead as the socket's messages do.
+    for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'SetProjectTracker', 'ListContainers', 'Answer'])
       assert.notInclude(SOCKET_CALLS, tag)
-    assert.include(SOCKET_CALLS, 'Send')
+    for (const tag of ['Send', 'SetThreadGoal']) assert.include(SOCKET_CALLS, tag)
     // Where a plan runs is chosen and started from any window, a remote home's too.
     for (const tag of ['StartPlan', 'PlacePlan']) assert.include(SOCKET_CALLS, tag)
     // The home's own settings change from its window; a project's rules stay with the project's own settings.

@@ -1362,7 +1362,11 @@ const tokenOf = (identifier: string, write: boolean, dateCreated: string, dateEx
 })
 
 /** A Trello check, each answer as a test says. */
-const trello = (answers: { me?: Canned; boards?: Canned; tokens?: Canned }, credential?: Credential) => {
+const trello = (
+  answers: { me?: Canned; boards?: Canned; tokens?: Canned },
+  credential?: Credential,
+  oauth?: { readonly scopes: ReadonlyArray<string> | null },
+) => {
   const { fetch, sent } = stubFetch([
     [
       'GET',
@@ -1384,6 +1388,7 @@ const trello = (answers: { me?: Canned; boards?: Canned; tokens?: Canned }, cred
         apiUrl: TRELLO,
         webUrl: 'https://trello.com',
         credential: credential ?? { kind: 'app', key: KEY, token: 'ATTA-secret' },
+        ...(oauth === undefined ? {} : { auth: 'pkce' as const, scopes: oauth.scopes }),
       }),
     ),
     sent,
@@ -1472,8 +1477,51 @@ describe('checking a Trello connection', () => {
         message: 'down',
       })
       assert.deepStrictEqual(reasonOf(yield* trello({ me: { json: { id: 'm1' } } }).check, 'account'), UNREADABLE)
-      const keyless = yield* trello({}, { kind: 'bearer', token: 't' }).check
+      const keyless = yield* trello({}, { kind: 'key', token: 't' }).check
       assert.deepStrictEqual(keyless.lines, [line('key', 'no', { reason: { kind: 'failed', message: 'No API key' } })])
+    }),
+  )
+
+  it.effect('reads what Althar’s app’s OAuth token may do by the scopes Atlassian gave it, with no key and nothing listed', () =>
+    Effect.gen(function* () {
+      const bearer = { kind: 'bearer', token: 'oauth-secret' } as const
+      const given = ['read:board:trello', 'write:board:trello', 'read:member:trello', 'offline_access']
+      const { check, sent } = trello({}, bearer, { scopes: given })
+      assert.deepStrictEqual(yield* check, {
+        account: { id: 'm1', login: 'ada', name: 'Ada Park' },
+        lines: [line('account', 'ok', { fact: 'ada' }), line('read', 'ok', { count: 1 }), line('comment', 'ok'), line('move', 'ok')],
+        // It renews itself.
+        expiresAt: null,
+        scopes: given,
+      })
+      assert.strictEqual(sent[0]?.headers.authorization, 'Bearer oauth-secret')
+      // A key's tokens say nothing of Althar's app's.
+      assert.notOk(sent.some((request) => request.url.includes('/tokens')))
+      // Given no scope to write boards, it reads them and says which scope it lacks.
+      const reading = yield* trello({}, bearer, { scopes: ['read:board:trello', 'read:member:trello'] }).check
+      const write = { kind: 'scope', scope: 'write:board:trello', url: null } as const
+      assert.deepStrictEqual(reading.lines.slice(2), [line('comment', 'no', { reason: write }), line('move', 'no', { reason: write })])
+      // Its scopes not said, what it may write isn't either.
+      assert.deepStrictEqual(states(yield* trello({}, bearer, { scopes: null }).check).slice(2), ['comment unknown', 'move unknown'])
+      // Atlassian's edge refuses a token it doesn't take in a page of its own, before Trello sees it.
+      const refused = yield* trello({ me: { status: 401, text: '<!DOCTYPE html>' } }, bearer, { scopes: given }).check
+      assert.deepStrictEqual(refused.lines, [line('account', 'no', { reason: { kind: 'refused' } })])
+      assert.deepStrictEqual(reasonOf(yield* trello({ me: { status: 500, text: 'down' } }, bearer, { scopes: given }).check, 'account'), {
+        kind: 'failed',
+        message: 'down',
+      })
+      assert.deepStrictEqual(
+        reasonOf(yield* trello({ me: { json: { id: 'm1' } } }, bearer, { scopes: given }).check, 'account'),
+        UNREADABLE,
+      )
+      assert.deepStrictEqual(reasonOf(yield* trello({ boards: { status: 500, text: 'down' } }, bearer, { scopes: given }).check, 'read'), {
+        kind: 'failed',
+        message: 'down',
+      })
+      assert.deepStrictEqual(
+        reasonOf(yield* trello({ boards: { json: [{ id: 1 }] } }, bearer, { scopes: given }).check, 'read'),
+        UNREADABLE,
+      )
     }),
   )
 

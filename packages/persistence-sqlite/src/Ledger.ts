@@ -1,5 +1,6 @@
 import { ActorId, AggregateType, CommandId, Ids, newId, now, ProjectId, RecordEventId, Timestamp } from '@althar/domain'
-import { Context, Crypto, Effect, Layer, PubSub, Schema, type Scope } from 'effect'
+import { Context, Effect, Layer, PubSub, Schema, type Scope } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError, SqlSchema } from 'effect/sql'
 
 /** A fact to add to the operational record. */
@@ -72,17 +73,17 @@ export class Ledger extends Context.Service<
     readonly listen: Effect.Effect<Effect.Effect<void>, never, Scope.Scope>
   }
 >()('@althar/persistence-sqlite/Ledger') {
-  static readonly layer: Layer.Layer<Ledger, never, SqlClient.SqlClient | Crypto.Crypto> = Layer.effect(
+  static readonly layer: Layer.Layer<Ledger, never, SqlClient.SqlClient | SecureRandom.SecureRandom> = Layer.effect(
     Ledger,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const crypto = yield* Crypto.Crypto
+      const crypto = yield* SecureRandom.SecureRandom
       // Each listener needs only to know something was added since it last looked, and is told once it is committed: as
-      // its transaction ends, or at once outside one, or from a fiber a transaction left going as it ended, whose write
-      // that end can't wait for.
+      // its transaction ends, or at once outside one. A fiber a transaction left going can't add once it ended: the
+      // client refuses its statement there.
       const grew = yield* PubSub.sliding<void>(1)
       const publish = Effect.asVoid(PubSub.publish(grew, undefined))
-      const signal = sql.afterCommit(publish).pipe(Effect.catchDefect(() => publish))
+      const signal = sql.afterCommit(publish)
 
       /*
        * A change on the feed, with its checkpoint made in the same statement:
@@ -96,7 +97,7 @@ export class Ledger extends Context.Service<
 
       const record = Effect.fn('Ledger.record')(function* (input: RecordEventInput) {
         const event = yield* Schema.decodeUnknownEffect(RecordEventInput)(input)
-        const id = yield* Effect.provideService(newId(Ids.recordEvent), Crypto.Crypto, crypto)
+        const id = yield* Effect.provideService(newId(Ids.recordEvent), SecureRandom.SecureRandom, crypto)
         const occurredAt = yield* now
         const [row] = yield* sql<{ sequence: number }>`
           INSERT INTO record_events ${sql.insert({

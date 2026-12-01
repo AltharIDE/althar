@@ -38,7 +38,8 @@ import {
   type Workspace,
 } from '@althar/connectors'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
-import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Semaphore } from 'effect'
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Ledger } from '@althar/persistence-sqlite'
 
@@ -221,6 +222,8 @@ const Stored = Schema.Union([
     accessToken: Schema.String,
     refreshToken: Schema.NullOr(Schema.String),
     expiresAt: Schema.NullOr(Schema.String),
+    // The scopes the service said it gave, where it said; none in those kept before.
+    scope: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   Schema.Struct({
     kind: Schema.Literal('token'),
@@ -245,6 +248,10 @@ export const credentialFor = (kind: Credential['kind'], kept: Stored): Credentia
       ? { kind, key: kept.key ?? '', token: kept.token }
       : { kind, token: kept.token }
 }
+
+/** The scopes a kept OAuth token was given, as its service said them, space or comma between; null where it didn't say. */
+const scopesOf = (kept: Stored): ReadonlyArray<string> | null =>
+  kept.kind !== 'oauth' || kept.scope == null ? null : kept.scope.split(/[\s,]+/).filter((scope) => scope !== '')
 
 interface Row {
   readonly id: string
@@ -282,7 +289,7 @@ const BROWSER_WAIT = Duration.minutes(10)
 /** How long a sign-in that ended is kept for its window to read. */
 const FLOW_KEPT = Duration.minutes(10)
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Secrets | Connectors
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | Secrets | Connectors
 
 /** Where a repository's remote is, as Althar reads it without asking the host. */
 export interface RemotePlace {
@@ -553,22 +560,30 @@ export class Connections extends Context.Service<
         return browser == null ? undefined : browser.kind === 'device' ? browser.tokenUrl(webUrl) : browser.tokenUrl
       }
 
-      /** The credential to call with now: renewed first when it is about to expire. */
-      const credential = (
+      /**
+       * The credential to call with now, renewed first when it is about to expire, and the kept token set it was made
+       * from, so what is said of it (its scopes, its expiry) is the same token's.
+       */
+      const current = (
         connectionId: string,
-      ): Effect.Effect<Credential, ConnectorFailed | NoToken | SecretsUnavailable | NotFound | SqlError.SqlError, Store> =>
+      ): Effect.Effect<
+        { readonly credential: Credential; readonly kept: Stored },
+        ConnectorFailed | NoToken | SecretsUnavailable | NotFound | SqlError.SqlError,
+        Store
+      > =>
         Effect.gen(function* () {
           const row = yield* rowOf(connectionId)
+          const made = (kept: Stored) => ({ credential: credentialFrom(row.product, kept), kept })
           const kept = yield* stored(row)
-          if (kept.kind === 'token' || kept.expiresAt === null || kept.refreshToken === null) return credentialFrom(row.product, kept)
+          if (kept.kind === 'token' || kept.expiresAt === null || kept.refreshToken === null) return made(kept)
           const now = yield* Clock.currentTimeMillis
-          if (Date.parse(kept.expiresAt) - now > Duration.toMillis(RENEW_BEFORE)) return credentialFrom(row.product, kept)
+          if (Date.parse(kept.expiresAt) - now > Duration.toMillis(RENEW_BEFORE)) return made(kept)
           return yield* writeLock(connectionId).withPermits(1)(
             Effect.gen(function* () {
               // Another call may have renewed it while this one waited.
               const again = yield* stored(row)
               if (again.kind === 'oauth' && again.expiresAt !== null && Date.parse(again.expiresAt) - now > Duration.toMillis(RENEW_BEFORE))
-                return credentialFrom(row.product, again)
+                return made(again)
               const clientId = connectors.clientIds[row.product]
               const tokenUrl = tokenUrlOf(row.product, row.webUrl)
               if (clientId === undefined || tokenUrl === undefined || again.kind !== 'oauth' || again.refreshToken === null)
@@ -577,20 +592,32 @@ export class Connections extends Context.Service<
                   reason: 'unauthorized',
                   message: 'The token expired and can’t be renewed here',
                 })
-              const renewed = yield* refreshToken({
-                product: row.product,
-                fetch: connectors.fetch,
-                tokenUrl,
-                clientId,
-                refreshToken: again.refreshToken,
-              })
-              yield* keep(row.credentialRef, renewed)
-              const sql = yield* SqlClient.SqlClient
-              yield* sql`UPDATE connections SET expires_at = ${renewed.expiresAt}, updated_at = ${yield* timestamp} WHERE id = ${row.id}`
-              return credentialFrom(row.product, { kind: 'oauth', ...renewed })
+              const refresh = again.refreshToken
+              // Once asked, a refresh token may be spent (Trello's are single-use): the renewal and its keeping finish
+              // whatever becomes of the call that asked, which waits for them, and the request has a time of its own.
+              return yield* Effect.uninterruptible(
+                Effect.gen(function* () {
+                  const renewed = yield* refreshToken({
+                    product: row.product,
+                    fetch: connectors.fetch,
+                    tokenUrl,
+                    clientId,
+                    refreshToken: refresh,
+                  })
+                  // A renewal that doesn't say its scopes keeps those the sign-in was given.
+                  const next = { ...renewed, scope: renewed.scope ?? again.scope ?? null }
+                  yield* keep(row.credentialRef, next)
+                  const sql = yield* SqlClient.SqlClient
+                  yield* sql`UPDATE connections SET expires_at = ${renewed.expiresAt}, updated_at = ${yield* timestamp} WHERE id = ${row.id}`
+                  return made({ kind: 'oauth', ...next })
+                }),
+              )
             }),
           )
         })
+
+      /** The credential to call with now: renewed first when it is about to expire. */
+      const credential = (connectionId: string) => Effect.map(current(connectionId), (now) => now.credential)
 
       const keep = (
         name: string,
@@ -1111,7 +1138,7 @@ export class Connections extends Context.Service<
        * code, answering it with a page to close; listening before the address
        * is handed out, so a quick browser finds it there.
        */
-      const listenForCode = (port: number, state: string, productName: string) =>
+      const listenForCode = (port: number, state: string, info: Pick<ProductInfo, 'product' | 'name'>) =>
         Effect.callback<
           { readonly code: Deferred.Deferred<string>; readonly port: number; readonly close: Effect.Effect<void> },
           ConnectorFailed
@@ -1125,7 +1152,7 @@ export class Connections extends Context.Service<
             res.writeHead(ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' })
             res.end(
               `<!doctype html><meta charset="utf-8"><title>Althar</title><body style="font:15px system-ui;margin:3rem">${
-                ok ? `Signed in to ${productName}. You can close this tab and go back to Althar.` : 'That sign-in didn’t come from Althar.'
+                ok ? `Signed in to ${info.name}. You can close this tab and go back to Althar.` : 'That sign-in didn’t come from Althar.'
               }</body>`,
             )
             if (ok) Deferred.doneUnsafe(code, Exit.succeed(given))
@@ -1133,7 +1160,7 @@ export class Connections extends Context.Service<
           server.once('error', (error) =>
             resume(
               Effect.fail(
-                new ConnectorFailed({ product: 'linear', reason: 'unreachable', message: `Port ${port} is busy: ${error.message}` }),
+                new ConnectorFailed({ product: info.product, reason: 'unreachable', message: `Port ${port} is busy: ${error.message}` }),
               ),
             ),
           )
@@ -1210,7 +1237,7 @@ export class Connections extends Context.Service<
           }
           const browser = info.browser
           const pkce = makePkce()
-          const listening = yield* listenForCode(connectors.callbackPort, pkce.state, info.name)
+          const listening = yield* listenForCode(connectors.callbackPort, pkce.state, info)
           const redirectUri = `http://127.0.0.1:${listening.port}/callback`
           yield* follow(
             flowId,
@@ -1441,6 +1468,7 @@ export class Connections extends Context.Service<
         auth: ConnectionInfo['auth'],
         repositories: ReadonlyArray<ReadonlyArray<string>>,
         pushes?: ReadonlyArray<ReadonlyArray<string>>,
+        scopes?: ReadonlyArray<string> | null,
       ) =>
         Effect.gen(function* () {
           const info = infoOf(product)
@@ -1473,6 +1501,7 @@ export class Connections extends Context.Service<
             auth,
             repositories,
             ...(pushes === undefined ? {} : { pushes }),
+            ...(scopes === undefined ? {} : { scopes }),
             ...(connectors.appSlug === undefined ? {} : { appSlug: connectors.appSlug }),
           })
         })
@@ -1705,8 +1734,8 @@ export class Connections extends Context.Service<
         Effect.gen(function* () {
           const row = yield* rowOf(connectionId)
           const info = infoOf(row.product)
-          const kept = yield* stored(row).pipe(Effect.mapError(refusedFor(row)))
-          const now = yield* credential(connectionId).pipe(Effect.mapError(refusedFor(row)))
+          // The credential and what is said of it, from the one token set, renewed first where it is about to run out.
+          const { credential: now, kept } = yield* current(connectionId).pipe(Effect.mapError(refusedFor(row)))
           // Its remotes by name, as git has them: which of them a project's work is pushed to, and which it only reads.
           const here = (yield* placesOf(true)).filter(
             (entry) =>
@@ -1717,7 +1746,7 @@ export class Connections extends Context.Service<
           const repositories = here.flatMap((entry) => entry.place.repositories.map((path) => path.split('/')))
           const unique = [...new Map(repositories.map((path) => [path.join('/'), path])).values()]
           const pushes = [...new Map(here.flatMap((entry) => entry.pushes).map((path) => [path.join('/'), path])).values()]
-          const report = yield* accessOf(row.product, row.webUrl, row.apiUrl, now, row.auth, unique, pushes)
+          const report = yield* accessOf(row.product, row.webUrl, row.apiUrl, now, row.auth, unique, pushes, scopesOf(kept))
           if (report.account?.workspace !== undefined && report.account.id === row.accountId)
             yield* learnWorkspace(row, report.account.workspace)
           return {

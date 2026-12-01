@@ -22,8 +22,13 @@ import { repository, runtime } from './support'
  * read through their kinds' schemas (itemContent.ts).
  */
 
-/** What 0110 added, taken away again, as the store stood before it ran. */
+/**
+ * What 0110 and those after it added, taken away again, as the store stood before 0110 ran: the migrator applies only
+ * what comes after the last it finds, so each later one is undone too, newest first.
+ */
 const BEFORE_0110 = [
+  'ALTER TABLE thread_goals DROP COLUMN set_by',
+  'DELETE FROM schema_migrations WHERE migration_id = 111',
   'DROP INDEX thread_items_by_subject',
   'ALTER TABLE thread_items DROP COLUMN subject_id',
   "CREATE INDEX thread_items_task_cards ON thread_items (json_extract(content, '$.taskId')) WHERE kind = 'task'",

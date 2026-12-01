@@ -2,7 +2,8 @@ import { ConnectorFailed, productInfo } from '@althar/connectors'
 import type { ScreenshotNow, ScreenshotsOnChange } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, Scope } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, Schema, Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Artifacts } from './Artifacts'
@@ -49,7 +50,16 @@ import {
 /** How long after posting on its own failed it is tried again, the screenshots unchanged. */
 export const RETRY_AFTER = Duration.minutes(10)
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Changes | Connections | Artifacts | Policies | RuntimeConfig
+type Store =
+  | SqlClient.SqlClient
+  | Instance
+  | Ledger
+  | SecureRandom.SecureRandom
+  | Changes
+  | Connections
+  | Artifacts
+  | Policies
+  | RuntimeConfig
 
 export class PullRequestScreenshots extends Context.Service<
   PullRequestScreenshots,

@@ -36,7 +36,9 @@ export const WINDOW_ACTIONS = {
   readFiles: { window: 'reads the changed files for the person to look at (read_task_diff)' },
   mergeStanding: { window: 'reads where a pressed merge stands, to show it in Merge’s place (read_task)' },
   mergeAwaits: { window: 'reads whether a pull request merges later in a press under way (read_task)' },
-  setGoal: { person: 'sets and controls the objective for automatic goal turns' },
+  setGoal: {
+    theirs: 'sets and controls the objective for automatic goal turns; one from a socket drives the lead as its messages do',
+  },
   send: { tool: 'message_lead' },
   sendNow: { tool: 'message_lead' },
   takeBack: { theirs: 'takes back their own message before the lead reads it' },

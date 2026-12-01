@@ -21,7 +21,8 @@ import {
 } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Schema } from 'effect'
+import { Context, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Artifacts } from './Artifacts'
@@ -203,7 +204,7 @@ export class Canvases extends Context.Service<
   static readonly layer: Layer.Layer<
     Canvases,
     never,
-    SqlClient.SqlClient | Ledger | Artifacts | CanvasSaves | RuntimeConfig | Instance | ToolServer | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | Artifacts | CanvasSaves | RuntimeConfig | Instance | ToolServer | SecureRandom.SecureRandom
   > = Layer.effect(
     Canvases,
     Effect.gen(function* () {
@@ -213,7 +214,7 @@ export class Canvases extends Context.Service<
       const saves = yield* CanvasSaves
       const instance = yield* Instance
       const toolServer = yield* ToolServer
-      const context = yield* Effect.context<SqlClient.SqlClient | Ledger | RuntimeConfig | Instance | Crypto.Crypto>()
+      const context = yield* Effect.context<SqlClient.SqlClient | Ledger | RuntimeConfig | Instance | SecureRandom.SecureRandom>()
 
       const refuse = (message: string) => Effect.fail(new ToolRefused({ message }))
       const actorOf = (access: ToolAccess): ActorId => (access.role === 'coordinator' ? instance.coordinatorId : instance.systemId)
@@ -900,7 +901,11 @@ export class Canvases extends Context.Service<
           body: (
             input: Input,
             access: ToolAccess,
-          ) => Effect.Effect<string | ToolPicture, unknown, SqlClient.SqlClient | Ledger | RuntimeConfig | Instance | Crypto.Crypto>,
+          ) => Effect.Effect<
+            string | ToolPicture,
+            unknown,
+            SqlClient.SqlClient | Ledger | RuntimeConfig | Instance | SecureRandom.SecureRandom
+          >,
         ) =>
         (input: Input, access: ToolAccess): Effect.Effect<string | ToolPicture, ToolRefused> =>
           Effect.suspend(() => body(input, access)).pipe(

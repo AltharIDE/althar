@@ -9,7 +9,8 @@ import {
   questionContent,
   takesWords,
 } from '@althar/provider-adapters'
-import { Cause, Context, type Crypto, Deferred, Effect, Layer, Schema } from 'effect'
+import { Cause, Context, Deferred, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { moveAttention } from './attentionRequests'
@@ -175,7 +176,7 @@ export const touchQuestion = (attentionId: string) =>
     if (row !== undefined) yield* updateItem(row.projectId, row.itemId, 'question', contentOf('question', row.content) ?? {})
   })
 
-type Store = SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto | Instance | Live
+type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom | Instance | Live
 
 export class Questions extends Context.Service<
   Questions,

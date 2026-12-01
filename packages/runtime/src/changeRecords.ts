@@ -10,7 +10,8 @@ import {
 import { PushRequestItem } from '@althar/contracts'
 import type { ActorId, ChangeTarget, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { type Cause, type Crypto, Duration, Schema } from 'effect'
+import { type Cause, Duration, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import type { SqlClient } from 'effect/sql'
 import type { Busy } from './Busy'
 import type { Agents, RuntimeConfig } from './Config'
@@ -454,7 +455,7 @@ export type Store =
   | SqlClient.SqlClient
   | Instance
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Connections
   | Sessions
   | RuntimeConfig

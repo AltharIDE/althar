@@ -1,6 +1,7 @@
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Semaphore, Stream } from 'effect'
+import { Context, Effect, Layer, Semaphore, Stream } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from './Background'
@@ -34,7 +35,7 @@ import { Sessions } from './Sessions'
  * turns isn't told until it is in one.
  */
 
-type Store = SqlClient.SqlClient | Instance | Sessions | Ledger | Crypto.Crypto
+type Store = SqlClient.SqlClient | Instance | Sessions | Ledger | SecureRandom.SecureRandom
 
 /** The calls that may change files, by what their agent said they are: its edits, and its commands, which may write too. */
 const CHANGING: ReadonlySet<string> = new Set(['edit', 'delete', 'move', 'execute'])
