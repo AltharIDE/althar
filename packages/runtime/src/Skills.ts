@@ -118,6 +118,27 @@ export const listSkills = (config: SkillsConfig) =>
     return { enabled: true, skills }
   })
 
+/**
+ * The skills the person added here from GitHub and keeps on, each by its name, where it came from and the commit they
+ * approved: what a window on another computer's home offers to add there, at that commit. None where this runtime keeps
+ * no store or can't read it; one whose files can't be read isn't offered.
+ */
+export const ownSkills = Effect.gen(function* () {
+  const config = yield* RuntimeConfig
+  if (config.skills === undefined) return []
+  const { skills } = yield* listSkills(config.skills).pipe(Effect.orElseSucceed(() => ({ enabled: true, skills: [] })))
+  return skills.flatMap((skill) =>
+    skill.source === 'github' &&
+    skill.active &&
+    !('problem' in skill) &&
+    skill.repo !== null &&
+    skill.subpath !== null &&
+    skill.sha !== null
+      ? [{ name: skill.id, repo: skill.repo, subpath: skill.subpath, sha: skill.sha }]
+      : [],
+  )
+})
+
 const UNREADABLE = "Althar can't read this skill's stored files, so runs aren't given it. Install it again to put it right."
 
 /** An install whose record doesn't read: named as it was, given to no run, with what is wrong. */

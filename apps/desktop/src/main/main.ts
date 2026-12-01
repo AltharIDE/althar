@@ -101,6 +101,7 @@ import {
   systemPreferences,
   type UtilityProcess,
   utilityProcess,
+  type IpcMainInvokeEvent,
   type WebContents,
 } from 'electron'
 
@@ -449,8 +450,9 @@ const windowOpenedForUsage = () => {
 const names = factsAsker('names')
 /* What Quit would stop, asked of the runtime as the person quits. */
 const works = factsAsker('work')
-/* The person's own MCP servers here, asked of the runtime for a window on another home to add there. */
+/* The person's own MCP servers here, and the skills they added from GitHub, asked of the runtime for a window on another home to add there. */
 const ownServers = factsAsker('own-servers')
+const ownSkills = factsAsker('own-skills')
 let namesKnown: HiddenNames = { projects: [], repositories: [] }
 const namesNow = async () => {
   let read: Pick<RuntimeFacts, 'projects' | 'repositories'> | null = null
@@ -902,6 +904,7 @@ const startRuntime = () => {
     if (message.type === 'names') return names.answer(message)
     if (message.type === 'work') return works.answer(message)
     if (message.type === 'own-servers') return ownServers.answer(message)
+    if (message.type === 'own-skills') return ownSkills.answer(message)
     if (message.type === 'usage') {
       const at = message.usageAt
       if (typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= Date.now()) recordUsage(message.usage, at)
@@ -937,6 +940,7 @@ const startRuntime = () => {
     names.gone()
     works.gone()
     ownServers.gone()
+    ownSkills.gone()
     updates?.working(false)
     for (const [requestId, settle] of granting) {
       settle(null)
@@ -1503,13 +1507,16 @@ handleLocal('althar:editor-picture', async (_event, id: unknown) => {
 ipcMain.handle('althar:sounds', () => alertSounds())
 ipcMain.handle('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
 
-// This computer's own MCP servers, for a window on another computer's home, which offers to add those it hasn't there: the
-// person's own, as their agents keep them here, and only to Althar's own windows on a home.
-ipcMain.handle('althar:homes-this-computer-servers', async (event) => {
+// This computer's own MCP servers, and the skills the person added here from GitHub, for a window on another computer's
+// home, which offers to add those it hasn't there: the person's own, as this computer keeps them, and only to Althar's
+// own windows on a home.
+const ownToHome = (asker: typeof ownServers) => async (event: IpcMainInvokeEvent) => {
   if (!mine(event.sender) || homes.state(event.sender.id).current.kind === 'local') return []
-  const value = await ownServers.ask(runtime, null)
+  const value = await asker.ask(runtime, null)
   return Array.isArray(value) ? value : []
-})
+}
+ipcMain.handle('althar:homes-this-computer-servers', ownToHome(ownServers))
+ipcMain.handle('althar:homes-this-computer-skills', ownToHome(ownSkills))
 
 // A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone. A home's
 // window asks too, as it connects that home's code host: the token goes where the person is connecting it.

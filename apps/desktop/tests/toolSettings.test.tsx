@@ -334,6 +334,39 @@ describe('Settings › MCP servers', () => {
 })
 
 describe('Settings › Skills', () => {
+  it('on a home, adds the skills added here from GitHub at the commit approved here, and says which GitHub has changed', async () => {
+    const studio = onLinuxHome()
+    const approved = 'a'.repeat(40)
+    const { client } = fakeClient({
+      connection: studio.connection,
+      getAgentTools: vi.fn(async () => tools({ skills: [row('pdf', { way: 'command', home: '~/.claude/skills' })] })),
+      stageSkill: vi.fn(async ({ repo, ref, subpath }: { repo: string; ref: string; subpath: string }) => ({
+        ...skillCard,
+        id: subpath.split('/').at(-1) ?? '',
+        // GitHub gives the commit asked for, but for one whose history was rewritten since.
+        source: { ...skillCard.source, repo, ref, subpath, sha: subpath.endsWith('rewritten') ? 'b'.repeat(40) : ref },
+      })),
+      approveSkill: vi.fn(async () => installedSkill),
+    })
+    const own = [
+      { name: 'pdf', repo: 'anthropics/skills', subpath: 'skills/pdf', sha: approved },
+      { name: 'release-notes', repo: 'acme/agent-skills', subpath: 'skills/release-notes', sha: approved },
+      { name: 'rewritten', repo: 'acme/agent-skills', subpath: 'skills/rewritten', sha: approved },
+    ]
+    withServices(<Settings at="skills" />, client, {
+      ...fakeHost(),
+      homes: { ...studio.homes, thisComputerSkills: vi.fn(async () => own) },
+    })
+    const line = await main().findByRole('note')
+    expect(line.textContent).toContain('not on studio: release-notes and rewritten')
+    await userEvent.click(within(line).getByRole('button', { name: 'Add them to studio' }))
+    // Each staged on the home at the commit approved here; only the one GitHub still gives as it was is approved there.
+    await waitFor(() => expect(main().getByRole('note').textContent).toContain('rewritten isn’t on GitHub as you approved it here'))
+    expect(client.stageSkill).toHaveBeenCalledWith({ repo: 'acme/agent-skills', ref: approved, subpath: 'skills/release-notes' })
+    expect(client.approveSkill).toHaveBeenCalledOnce()
+    expect(vi.mocked(client.approveSkill).mock.calls[0]?.[0].source.subpath).toBe('skills/release-notes')
+  })
+
   it('says, with none, what will be here and where they come from, with Add from GitHub and Same skills everywhere', async () => {
     withServices(
       <Settings at="skills" />,

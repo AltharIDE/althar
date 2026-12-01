@@ -30,6 +30,13 @@ export interface CheckedHome {
   readonly version: string
   readonly target: string
 }
+/** A skill the person added on this computer from GitHub: by its name, where it came from, and the commit they approved. */
+export interface OwnSkill {
+  readonly name: string
+  readonly repo: string
+  readonly subpath: string
+  readonly sha: string
+}
 /** A project on a home, as a window on that home last read it: what Manage homes draws it by. */
 export interface HomeProject {
   readonly id: string
@@ -243,6 +250,8 @@ export interface HomesHost {
    * in this computer's own window, or where this computer's runtime can't say.
    */
   readonly thisComputerServers?: () => Promise<ReadonlyArray<NewServer>>
+  /** And the skills the person added here from GitHub, each at the commit they approved, the same way. */
+  readonly thisComputerSkills?: () => Promise<ReadonlyArray<OwnSkill>>
   readonly onState: (listener: (state: HomeState) => void) => () => void
   readonly onOverview: (listener: (overview: HomesOverview) => void) => () => void
   readonly onOpen: (listener: () => void) => () => void

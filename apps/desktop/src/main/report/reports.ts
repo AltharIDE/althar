@@ -121,7 +121,7 @@ const factsFrom = async (ask: () => Promise<unknown>): Promise<RuntimeFacts | nu
  * (runtime/facts.ts), `names` for a crash report's names to hide, or `work` for what Quit would stop (runtime/atWork.ts).
  * Whatever is waiting when the runtime goes is answered with nothing.
  */
-export const factsAsker = (type: 'facts' | 'names' | 'work' | 'own-servers' = 'facts') => {
+export const factsAsker = (type: 'facts' | 'names' | 'work' | 'own-servers' | 'own-skills' = 'facts') => {
   const waiting = new Map<string, (value: unknown) => void>()
   return {
     ask: (runtime: { postMessage: (message: unknown) => void } | undefined, threadId: string | null) =>
