@@ -26,17 +26,21 @@ export const stillDraft = (taskId: string) =>
 
 /**
  * The drafts a coordinator made in a turn, as the store keeps them, for what follows its end after a restart: the tasks
- * asked for in the words that turn read (`task_request_inputs`), made while it ran. A turn that read no words drafts none
- * here, though every turn of a coordinator's reads some: the person's, Althar's news, or its brief.
+ * asked for in the words that turn read (`task_request_inputs`), made while it ran. Only a coordinator's turn: a lead's
+ * drafts record its own turn's words too, and are no news to it. A turn that read no words drafts none here, though every
+ * turn of a coordinator's reads some: the person's, Althar's news, or its brief.
  */
 export const draftedIn = (turnId: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql<{ taskId: string; slug: string }>`
-      SELECT k.id AS task_id, k.slug FROM tasks k JOIN turn_deliveries d ON d.id = ${turnId}
-      WHERE k.created_at >= d.requested_at AND k.created_at <= coalesce(d.ended_at, '9999')
-        AND k.id IN (SELECT r.task_id FROM turn_delivery_inputs di JOIN task_request_inputs r ON r.user_input_id = di.user_input_id
-          WHERE di.delivery_id = d.id)
+      SELECT k.id AS task_id, k.slug FROM turn_deliveries d
+      JOIN threads t ON t.id = d.thread_id AND t.kind = 'coordinator'
+      JOIN turn_delivery_inputs di ON di.delivery_id = d.id
+      JOIN task_request_inputs r ON r.user_input_id = di.user_input_id
+      JOIN tasks k ON k.id = r.task_id AND k.created_at >= d.requested_at AND k.created_at <= coalesce(d.ended_at, '9999')
+      WHERE d.id = ${turnId}
+      GROUP BY k.id
       ORDER BY k.created_at, k.rowid`
   })
 

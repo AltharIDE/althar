@@ -77,6 +77,21 @@ const cardsOf = (projectId: string) =>
 
 const pick = (record: Record<string, unknown>, keys: ReadonlyArray<string>) => Object.fromEntries(keys.map((key) => [key, record[key]]))
 
+/** What a thread was told of drafts with no plan. */
+const told = (threadId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE ${'%no plan, so%'}`,
+  )
+
+/** What a turn's end owed, as the store keeps it. */
+const owed = (turnId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ state: string; attempts: number }>`
+      SELECT state, attempts FROM work_items WHERE kind = 'turn_ended' AND subject_id = ${turnId}`,
+  )
+
 /** The runtime with the queries screens read, as the API has it. */
 const withQueries = (...args: Parameters<typeof runtime>) => Queries.layer.pipe(Layer.provideMerge(runtime(...args)))
 
@@ -1004,18 +1019,6 @@ describe('the coordinator’s edges', () => {
   it.live('tells the coordinator of a draft with no plan, though Althar stopped as its turn ended, once and without starting it', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'althar-unplanned-')), 'althar.sqlite')
     const launch = () => withQueries(file, undefined, { signedOut: ['claude-code'] })
-    const told = (threadId: string) =>
-      Effect.flatMap(
-        SqlClient.SqlClient,
-        (sql) => sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE ${'%no plan, so%'}`,
-      )
-    /** What the turn's end owed, as the store keeps it. */
-    const owed = (turnId: string) =>
-      Effect.flatMap(
-        SqlClient.SqlClient,
-        (sql) => sql<{ state: string; attempts: number }>`
-          SELECT state, attempts FROM work_items WHERE kind = 'turn_ended' AND subject_id = ${turnId}`,
-      )
     return Effect.gen(function* () {
       // In a turn on the person's words, the coordinator drafts two tasks and plans one; the turn ends, and Althar stops
       // before what follows from its end.
@@ -1056,6 +1059,46 @@ describe('the coordinator’s edges', () => {
         yield* settle()
         assert.lengthOf(yield* told(threadId), 1)
         assert.deepStrictEqual(yield* owed(turnId), [{ state: 'done', attempts: 3 }])
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
+  it.live('tells a lead nothing of a draft it made, though its turn’s end is given again after a restart', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-unplanned-')), 'althar.sqlite')
+    const launch = () => withQueries(file, undefined, { signedOut: ['claude-code'] })
+    return Effect.gen(function* () {
+      // A lead drafts a task of its own in a turn on the person's words; the turn ends, and Althar stops before what follows.
+      const { threadId, turnId } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const followUps = yield* FollowUps
+        const { project, task } = yield* newTask()
+        const { access, turn } = yield* turnsFor({
+          role: 'lead',
+          projectId: project.projectId,
+          threadId: task.threadId,
+          sessionId: 'none',
+          taskId: task.taskId,
+        })
+        yield* turn('Split the retry out into a task of its own.')
+        const [delivery] = yield* sql<{
+          id: string
+        }>`SELECT id FROM turn_deliveries WHERE thread_id = ${task.threadId} AND state = 'delivered'`
+        const turnId = delivery?.id ?? assert.fail('no turn')
+        yield* callTool(access, 'draft_task', { title: 'Split the retry' })
+        assert.lengthOf(yield* sql`SELECT id FROM tasks WHERE parent_task_id = ${task.taskId} AND state = 'draft'`, 1)
+        yield* sql`UPDATE turn_deliveries SET state = 'completed', ended_at = ${new Date().toISOString()} WHERE id = ${turnId}`
+        yield* followUps.drop(
+          yield* sql.withTransaction(
+            followUps.owe(project.projectId as ProjectId, { _tag: 'TurnEnded', threadId: task.threadId, turnId, state: 'completed' }),
+          ),
+        )
+        return { threadId: task.threadId, turnId }
+      }).pipe(Effect.provide(launch()))
+      // Given again, it is no coordinator's turn: its lead is told nothing of what it drafted.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* told(threadId), 0)
+        assert.deepStrictEqual(yield* owed(turnId), [{ state: 'done', attempts: 2 }])
       }).pipe(Effect.provide(launch()))
     })
   })
