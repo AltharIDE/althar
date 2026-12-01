@@ -12,9 +12,10 @@ import { change, timestamp } from './records'
  * outbox of docs/architecture/07, "Transaction and effect pattern"). It is a work item, held by the launch that owes it.
  * Once the change is all done, each reaction to it is given it as work of its own by name, one at a time: in the order
  * its module hears the changes on Live where it still hears other things there, else in the order they came. Once every
- * reaction, and the work each handed on (`later`), is over, the work item is done. A
- * launch that stops before then leaves it owed, and the next gives it again, saying so (`afterRestart`): a reaction does
- * then what a restart still needs, and nothing it may have done already. So a crash between a change and what follows
+ * reaction, and the work each handed on (`later`), is over, the work item is done. A launch that stops before then leaves
+ * it owed, and the next gives it again once every reaction listens (`resume`), saying so (`afterRestart`): a reaction does
+ * then what a restart still needs, and nothing it may have done already. Those go first, in the order they were owed;
+ * nothing of the new launch's, nor what its module hears on Live, runs beside them. So a crash between a change and what follows
  * from it loses nothing, and a test waits for what follows by settling the registry, not by looking until it shows.
  * Everything here is known to the registry from the moment it is owed until it is done. Live stays what happens now, for
  * the window and for what looks while work runs. First: a turn's end.
@@ -80,10 +81,22 @@ export interface Among {
 
 /** Where a reaction keeps its place among what its module hears on Live: for a turn's end of this launch. */
 interface Place {
-  /** Done as the module hears the turn's end there (`reached`), or as its loop ends without it (`gone`). */
-  readonly reached: Deferred.Deferred<'reached' | 'gone'>
+  /**
+   * Done as the module hears the turn's end there, with nothing to wait for; or, as its loop ends without it, with what to
+   * wait for first: the one let go before it, or what ran as the loop ended.
+   */
+  readonly reached: Deferred.Deferred<Deferred.Deferred<void> | undefined>
   /** Done as the reaction is over: what the module hears after it waits until then. */
   readonly handled: Deferred.Deferred<void>
+  /** Done once it is over, whether it ran in its place or was let go. */
+  readonly over: Deferred.Deferred<void>
+}
+
+/** Over already: what the first of anything waits for. */
+const nothing = (): Deferred.Deferred<void> => {
+  const over = Deferred.makeUnsafe<void>()
+  Deferred.doneUnsafe(over, Exit.void)
+  return over
 }
 
 interface Reaction {
@@ -93,15 +106,17 @@ interface Reaction {
   readonly scope: Scope.Scope
   /** Its module hears other things on Live (`among`), so it keeps a turn's end of this launch in its place there. */
   readonly among: boolean
-  /** Done once the last turn's end it was given is over: what waits for the one before it in the order given waits for it. */
-  last: Deferred.Deferred<void>
   /**
-   * Done once the last one given again after a restart is over. In its place, a turn's end waits only for these: one of
-   * this launch before it may be given first and heard on Live after, and waiting for it would wait for itself.
+   * Done once the last turn's end of this launch given it is over: the next waits for it, where it keeps no place. As its
+   * module's loop ends, the last of those it let go.
    */
+  last: Deferred.Deferred<void>
+  /** Done once the last given again after a restart is over: the next of those waits for it, and all of this launch's for all. */
   lastAgain: Deferred.Deferred<void>
   /** By turn, while its module's loop hears Live; undefined once it doesn't, when each waits for the one before it instead. */
   places: Map<string, Place> | undefined
+  /** What runs in its place now, as its module's loop heard it: what it lets go as the loop ends waits for it. */
+  inPlace: Deferred.Deferred<void> | undefined
 }
 
 export class FollowUps extends Context.Service<
@@ -127,7 +142,8 @@ export class FollowUps extends Context.Service<
      * runtime closes, leaves it owed. Given `among`, what its module still hears on Live, FollowUps runs that loop by its
      * name, and a turn's end of this launch runs as the loop hears it, the loop waiting for it before what it hears next:
      * the two keep the order things happened in. Should the loop end, what waits for its place goes on in the order it was
-     * given, and so does all given after. Without `among`, and after a restart, in the order given.
+     * given, and so does all given after. Without `among`, in the order given. What an earlier launch owed, given again at
+     * `resume`, goes before all of this launch's, in the order it was owed, and the loop hears nothing until it is over.
      */
     readonly afterTurn: (
       name: string,
@@ -139,7 +155,10 @@ export class FollowUps extends Context.Service<
      * from the turn's end is done once it ends too. Outside a reaction, a fork by name and no more.
      */
     readonly later: <A, E>(name: string, effect: Effect.Effect<A, E>, scope: Scope.Scope) => Effect.Effect<Fiber.Fiber<A, E>>
-    /** At launch, once every reaction listens: what an earlier launch owed and didn't finish, given again. */
+    /**
+     * At launch, once every reaction listens: what an earlier launch owed and didn't finish, given again. Until it has, and
+     * those are over for a reaction, nothing of this launch's runs for it, nor does its module's loop hear anything.
+     */
     readonly resume: Effect.Effect<void>
   }
 >()('@althar/runtime/FollowUps') {
@@ -151,6 +170,14 @@ export class FollowUps extends Context.Service<
       const background = yield* Background
       const scope = yield* Effect.scope
       const reactions = new Set<Reaction>()
+      /** Done once `resume` has given again what an earlier launch owed. */
+      const resumed = Deferred.makeUnsafe<void>()
+      /** Once what was given again is over for a reaction, and not before: what this launch gives it waits for that. */
+      const ready = (reaction: Reaction) =>
+        Effect.andThen(
+          Deferred.await(resumed),
+          Effect.suspend(() => Deferred.await(reaction.lastAgain)),
+        )
 
       const held = (at: string) => ({
         claimedByInstanceId: instance.id,
@@ -188,26 +215,35 @@ export class FollowUps extends Context.Service<
         })
 
       /**
-       * Gives a turn's end to one reaction. In its place it waits for its module to hear it, then only for what was given again
-       * after a restart before it; it goes in the order given (after the last given, or, in its place, the last given again)
-       * where it has no place to keep, or its module stopped hearing Live before it.
+       * Gives a turn's end to one reaction. Given again after a restart, it waits for the one given again before it. Of this
+       * launch, it waits until those are all over, then, in its place, for its module to hear it, else for the one given
+       * before it; let go by its module's loop as it ended, for the one let go before it.
        */
       const giveTo = (reaction: Reaction, turn: TurnEnd, left: Left, afterRestart: boolean) =>
         Effect.suspend(() => {
+          const over = Deferred.makeUnsafe<void>()
           const place =
             afterRestart || reaction.places === undefined
               ? undefined
-              : { reached: Deferred.makeUnsafe<'reached' | 'gone'>(), handled: Deferred.makeUnsafe<void>() }
+              : { reached: Deferred.makeUnsafe<Deferred.Deferred<void> | undefined>(), handled: Deferred.makeUnsafe<void>(), over }
           if (place !== undefined) reaction.places?.set(turn.turnId, place)
-          const before = reaction.last
-          const again = reaction.lastAgain
-          const over = Deferred.makeUnsafe<void>()
-          reaction.last = over
-          if (afterRestart) reaction.lastAgain = over
-          const turnCame =
-            place !== undefined
-              ? Effect.flatMap(Deferred.await(place.reached), (how) => Deferred.await(how === 'reached' ? again : before))
-              : Deferred.await(afterRestart && reaction.among ? again : before)
+          let turnCame: Effect.Effect<void>
+          if (afterRestart) {
+            const again = reaction.lastAgain
+            reaction.lastAgain = over
+            turnCame = Deferred.await(again)
+          } else {
+            const before = reaction.last
+            reaction.last = over
+            turnCame = Effect.andThen(
+              ready(reaction),
+              place === undefined
+                ? Deferred.await(before)
+                : Effect.flatMap(Deferred.await(place.reached), (after) =>
+                    after === undefined ? Effect.sync(() => void (reaction.inPlace = over)) : Deferred.await(after),
+                  ),
+            )
+          }
           const work = Effect.gen(function* () {
             yield* turnCame
             yield* reaction.react(turn, { afterRestart }).pipe(
@@ -223,6 +259,7 @@ export class FollowUps extends Context.Service<
             Effect.ensuring(
               Effect.sync(() => {
                 Deferred.doneUnsafe(over, Exit.void)
+                if (reaction.inPlace === over) reaction.inPlace = undefined
                 if (place === undefined) return
                 reaction.places?.delete(turn.turnId)
                 Deferred.doneUnsafe(place.handled, Exit.void)
@@ -284,12 +321,11 @@ export class FollowUps extends Context.Service<
               react,
               scope: yield* Scope.Scope,
               among: among !== undefined,
-              last: Deferred.makeUnsafe(),
-              lastAgain: Deferred.makeUnsafe(),
+              last: nothing(),
+              lastAgain: nothing(),
               places: among === undefined ? undefined : new Map(),
+              inPlace: undefined,
             }
-            Deferred.doneUnsafe(reaction.last, Exit.void)
-            Deferred.doneUnsafe(reaction.lastAgain, Exit.void)
             reactions.add(reaction)
             yield* Effect.addFinalizer(() => Effect.sync(() => void reactions.delete(reaction)))
             if (among === undefined) return
@@ -298,22 +334,38 @@ export class FollowUps extends Context.Service<
               Effect.suspend(() => {
                 const place = event._tag === 'TurnEnded' ? reaction.places?.get(event.turnId) : undefined
                 if (place === undefined) return Effect.void
-                Deferred.doneUnsafe(place.reached, Exit.succeed('reached'))
+                Deferred.doneUnsafe(place.reached, Exit.succeed(undefined))
                 return Deferred.await(place.handled)
               })
-            /** The loop ended: what waits for its place goes on in the order given, and so does what is given after. */
+            /**
+             * The loop ended: what waits for its place goes on in the order given, each after the one before it, the first after
+             * what ran in its place as the loop ended; what is given after waits for the last of them. Its scope closing, as the
+             * runtime does, says nothing; any other end is a warning, an interrupt too, as Runs' loop ends on one.
+             */
             const gone = (exit: Exit.Exit<unknown, unknown>) =>
               Effect.suspend(() => {
-                const waiting = reaction.places
+                const waiting = [...(reaction.places?.values() ?? [])].filter((place) => !Deferred.isDoneUnsafe(place.reached))
                 reaction.places = undefined
-                for (const place of waiting?.values() ?? []) Deferred.doneUnsafe(place.reached, Exit.succeed('gone'))
-                return Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)
+                // What is given after waits for the last let go, said before any is let go: one let go may run at once, and
+                // what it sets going may give another.
+                const first = reaction.inPlace ?? nothing()
+                reaction.last = waiting.at(-1)?.over ?? reaction.inPlace ?? reaction.last
+                let after = first
+                for (const place of waiting) {
+                  Deferred.doneUnsafe(place.reached, Exit.succeed(after))
+                  after = place.over
+                }
+                return reaction.scope.state._tag === 'Closed'
                   ? Effect.void
                   : Effect.logWarning(`${among.name} stopped hearing Live: what follows a turn's end goes on in the order given`, exit)
               })
+            // It hears nothing until what was given again after a restart is over for its module: what came meanwhile waits.
             yield* background.run(among.name, (loop) =>
-              Stream.runForEach(among.events, (event) =>
-                loop.round(Effect.andThen(reach(event), event._tag === 'TurnEnded' ? Effect.void : among.heard(event))),
+              Effect.andThen(
+                ready(reaction),
+                Stream.runForEach(among.events, (event) =>
+                  loop.round(Effect.andThen(reach(event), event._tag === 'TurnEnded' ? Effect.void : among.heard(event))),
+                ),
               ).pipe(Effect.onExit(gone)),
             )
           }),
@@ -353,6 +405,8 @@ export class FollowUps extends Context.Service<
         }).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.catchCause((cause) => Effect.logWarning('Could not give again what an earlier launch owed', cause)),
+          // Given again or not, this launch's go on once it is over.
+          Effect.ensuring(Effect.sync(() => void Deferred.doneUnsafe(resumed, Exit.void))),
         ),
       })
     }),

@@ -211,8 +211,9 @@ Its first slices start beside Phase 1.
   runs that loop of theirs (`among`), and a turn's end runs as the loop hears
   it, the order their one stream kept, though two turns' ends may be given in
   one order and said in the other; should the loop end, what waits for its
-  place goes on in the order given. Tests end a turn no agent ran with
-  `endTurn` and settle. Left: what
+  place goes on in the order given. What an earlier launch owed goes first,
+  before anything of the new launch for that module. Tests end a turn no
+  agent ran with `endTurn` and settle. Left: what
   follows a session's end, the person's words, a turn's start, a call closed
   and the connection, which Runs, Changes, Helpers, Busy and Situations still
   take from Live, after which `among` goes; Stalls, Busy's wake, Overlaps
