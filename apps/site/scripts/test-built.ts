@@ -23,4 +23,4 @@ for (const page of [...Object.values(PAGE_META), NOT_FOUND]) {
   assert.equal(content('twitter:title'), content('og:title'), file)
   assert.equal(content('twitter:description'), content('og:description'), file)
 }
-console.warn('built HTML: all 7 pages and 404 have absolute social images and complete Twitter cards')
+console.warn(`built HTML: all ${Object.keys(PAGE_META).length} pages and 404 have absolute social images and complete Twitter cards`)

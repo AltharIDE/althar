@@ -102,7 +102,7 @@ export const llmsTxt = (origin: string): string => {
     '',
     '- Free and open source, under the Apache License 2.0. For macOS, Windows and Linux, tested most on macOS. Early, and moving fast.',
     `- Download it from [GitHub Releases](${LINKS.releases}); on a Mac, Homebrew installs it from our tap: \`${INSTALL.brew}\`. Or run it from source: see the [README](${LINKS.repo}#readme).`,
-    '- Claude Code, Codex and Google Antigravity sign in from inside Althar; the others sign in with their own tools first (for example `opencode auth login` or `copilot login`). Althar’s first screen finds the agents on your computer and shows which are ready.',
+    `- Claude Code, Codex, GitHub Copilot and Google Antigravity sign in from inside Althar; the others sign in with their own command first, in Terminal (for example \`opencode auth login --standalone\`). Althar’s first screen finds the agents on your computer and shows which are ready. Each agent, what pays for it and how it signs in: ${urlOf(origin, '/docs/agents')}`,
     `- Agents join through the [Agent Client Protocol](${LINKS.acp}). The [README](${LINKS.repo}#your-agents) lists the ones Althar runs today, and the ones on the way.`,
     '- Every page on this site may be read and quoted.',
     '',
