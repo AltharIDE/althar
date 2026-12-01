@@ -747,8 +747,7 @@ const playStall = async (
  * `[coordinator:review]` starts a review of the pull request whose link the
  * person gave, `[coordinator:artifact]` starts an artifact (with the lead markers it is given), `[coordinator:keep-note]` keeps what the person said
  * before it as one of the project's notes, and `[coordinator:automate]`
- * proposes the release notes automation, every Friday at 16:00; a review's lead, `[lead:review]`, drafts asking for changes with a
- * comment on each of its first two changed lines, or, `[lead:review-approve]`, approves it;
+ * proposes the release notes automation, every Friday at 16:00;
  * `[lead:finish]` finishes the step, and so does being told to carry on with
  * it after, with `[lead:answered]` saying it only answered the person; asked to,
  * `[lead:wait-for-person]` asks the person a question with `wait_for_person`
@@ -773,26 +772,22 @@ const playStall = async (
  * `[lead:edit]` commits a change when it finishes, as a lead is asked to; `[lead:nothing]` says it built
  * nothing, so a task with a review runs none;
  * `[lead:scratch]` leaves a scratch file lying about too, and deletes it when
- * Althar says it isn't committed; `[lead:evidence]` saves a screenshot in
+ * Althar refuses its report for it; `[lead:evidence]` saves a screenshot in
  * the worktree, uncommitted, and finishes with it, a test run and something
  * it couldn't try, and settling, a new run and nothing left untried.
  * Asked in words with `[lead:show]`, it shows two screenshots in the thread
  * with show_pictures, whether a step is open or not.
  * Finishing, it says what the task built, and says it again settling a
- * review that changed the work (with `[lead:built-unsaid]`, only once told
- * to); set aside, it leaves what it said standing;
- * `[review:evidence]` reads each evidence file its brief names, and says so
- * in its summary. Asked for its pull request's description
- * in the repository's template, it fills it in, ticking a box it shouldn't.
- * Told what people said on its pull
- * request, `[lead:answer]`
- * replies there; told its checks failed, `[lead:fix]` commits a fix and
+ * review that changed the work (with `[lead:built-unsaid]`, only once Althar
+ * refuses its report without it); set aside, it leaves what it said standing.
+ * Asked for its pull request's description in the repository's template, it
+ * fills it in, ticking a box it shouldn't. Told its checks failed, `[lead:fix]` commits a fix and
  * says again what the task built, `[lead:fix-more]` commits other work after it,
  * `[lead:fix-late]` leaves the full tests running and commits it once they
  * end, and `[lead:fix-hold]` works on after it until it is interrupted. Asked to "push pls" once its pull request is open,
  * `[lead:push]` commits what it has and asks the person to push it; asked to "tidy pls", `[lead:commit]` commits and ends its
  * turn, asking no one to push it; asked to "bring main in pls", `[lead:merge-main]` merges origin/main, keeping both sides of
- * a conflict, and commits the merge ("and tidy" commits other work after it). Sent back by the merge queue and told to, `[lead:update-branch]` calls update_branch. Told its checks failed, `[lead:fix-push]` commits a fix and calls push_to_pull_request itself, and out of tries, brings them to the person with hand_checks_to_person; `[lead:checks-main]` reads the default branch's checks and, where one fails there, brings it to the person instead; `[lead:fix-gone]` goes on its own instead, as an agent that crashes does, each time it is told. Asked to bring its branch up to date, `[lead:resolve]`
+ * a conflict, and commits the merge ("and tidy" commits other work after it). Told its checks failed, `[lead:fix-push]` commits a fix and calls push_to_pull_request itself, and out of tries, brings them to the person with hand_checks_to_person; `[lead:checks-main]` reads the default branch's checks and, where one fails there, brings it to the person instead; `[lead:fix-gone]` goes on its own instead, as an agent that crashes does, each time it is told. Asked to bring its branch up to date, `[lead:resolve]`
  * merges what it was told to, keeps both sides of each conflict and commits
  * the merge; `[lead:resolve-more]` does too, then commits other work on top
  * of it in two commits; `[lead:resolve-fix]` commits one fix on top of the
@@ -1189,47 +1184,16 @@ const playRole = async (
             { severity: 'nit', file: 'README.md', claim: 'A typo.' },
           ],
         })
-      // Asked to look at the lead's evidence, it reads each file its brief names, and says what it found: by its absolute
-      // path, a Windows one (`D:\…`) too.
-      const looked = session.markers.has('[review:evidence]')
-        ? ` Read: ${[...text.matchAll(/^- [^\n]*: ((?:\/|[A-Za-z]:\\)[^\n]+)$/gm)]
-            .map(([, path = '']) => `${path.split(/[\\/]/).at(-1) ?? ''} (${statSync(path).size} bytes)`)
-            .join(', ')}.`
-        : ''
       if (text.includes('[review:findings]') && !laterRound)
         return await call('report_review', {
           verdict: 'changes_requested',
-          summary: `The heading needs fixing.${looked}`,
+          summary: 'The heading needs fixing.',
           findings: [{ severity: 'major', file: 'README.md', line: 1, claim: 'The heading is wrong.' }],
         })
       // A round of work after the plan is reviewed for what changed since, as a later round is.
       if (text.includes('[review:') || laterRound || text.startsWith('More to review'))
-        return await call('report_review', { verdict: 'pass', summary: `The change holds.${looked}` })
+        return await call('report_review', { verdict: 'pass', summary: 'The change holds.' })
       return undefined
-    }
-    // A review's lead, `[lead:review]`, reads the change from where its brief says and drafts: changes asked for, a blocking
-    // comment on its first changed line and a minor one on its second; `[lead:review-approve]` approves it, with nothing to say.
-    if (available.has('draft_review') && (session.markers.has('[lead:review]') || session.markers.has('[lead:review-approve]'))) {
-      if (session.markers.has('[lead:review-approve]'))
-        return await call('draft_review', { verdict: 'approve', summary: 'It does what it says.', comments: [] })
-      const base = /`git diff ([0-9a-f]{7,64})`/.exec(text)?.[1] ?? 'HEAD~1'
-      const diff = (await run('git', ['diff', '--unified=0', '--no-color', base, 'HEAD'], { cwd: session.cwd })).stdout
-      const lines: Array<{ path: string; line: number }> = []
-      let path = ''
-      for (const row of diff.split('\n')) {
-        if (row.startsWith('+++ b/')) path = row.slice('+++ b/'.length)
-        const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(row)?.[1]
-        if (hunk !== undefined && path !== '') lines.push({ path, line: Number(hunk) })
-      }
-      const [first, second] = lines
-      return await call('draft_review', {
-        verdict: 'changes',
-        summary: 'The fix is right, but it needs a test.',
-        comments: [
-          ...(first === undefined ? [] : [{ ...first, body: 'Nothing covers this.', severity: 'blocking' }]),
-          ...(second === undefined ? [] : [{ ...second, body: 'Could be named better.', severity: 'minor' }]),
-        ],
-      })
     }
     if (available.has('finish_step')) {
       // A lead that takes a while over what it was asked, `[lead:slowly]`: long enough to be seen at work.
@@ -1516,11 +1480,11 @@ const playRole = async (
           : session.markers.has('[lead:fix-untracked]')
             ? { evidence: [{ kind: 'screenshot', caption: 'An untracked file', path: 'untracked.png' }] }
             : {}
-        // What the task built, said again where settling changed it; or, unsaid, once Althar asks for it.
+        // What the task built, said again where settling changed it; or, unsaid, once Althar refuses its report without it.
         const built = aside ? {} : { built: BUILT_SETTLED }
         if (session.markers.has('[lead:built-unsaid]') && !aside) {
           const answer = await call('finish_step', { summary: 'Fixed the heading.', findings, ...shown })
-          if (!answer.startsWith('Settling changed the work')) return answer
+          if (!refused) return answer
         }
         return await call('finish_step', { summary: 'Fixed the heading.', findings, ...built, ...shown })
       }
@@ -1608,8 +1572,9 @@ const playRole = async (
         if (session.markers.has('[lead:edit]')) await commitIn(session.cwd, 'change.txt', 'Change it')
         if (!session.markers.has('[lead:scratch]')) return await finish()
         appendFileSync(join(session.cwd, 'scratch.log'), 'trying things\n')
+        // Refused while it lies about, it deletes it.
         const answer = await call('finish_step', { summary: 'Did the task.', built: BUILT })
-        if (!/These aren.t committed/.test(answer)) return answer
+        if (!refused) return answer
         rmSync(join(session.cwd, 'scratch.log'))
         return await finish()
       }

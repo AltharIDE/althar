@@ -8,6 +8,7 @@ import type { ReviewDraftCard } from '@althar/contracts'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
+import { type Script, script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -50,6 +51,7 @@ import {
   items,
   launches,
   listTools,
+  promptsGot,
   repository,
   runtime,
   sessionMetas,
@@ -66,10 +68,13 @@ import {
  * team's.
  */
 
-const withQueries = (github: FakeService, database = ':memory:', countdown?: Duration.Duration) =>
+const withQueries = (github: FakeService, database = ':memory:', countdown?: Duration.Duration, agent?: Script) =>
   Queries.layer.pipe(
     Layer.provideMerge(
-      runtime(database, {}, { connectors: fakeConnectors({ github }), ...(countdown === undefined ? {} : { countdown }) }),
+      runtime(database, agent === undefined ? {} : { script: agent }, {
+        connectors: fakeConnectors({ github }),
+        ...(countdown === undefined ? {} : { countdown }),
+      }),
     ),
   )
 
@@ -1097,13 +1102,32 @@ describe('reviewing someone else’s pull request', () => {
     const github = makeFakeService({ pushUrl: () => at.bare })
     github.addRepository(['meridian', 'api'])
     const { pull } = pullRequest(at, github, { outside: true })
+    // Its lead drafts asking for changes: a blocking comment on the change's first line, and a minor one on its second.
+    const agent = script({
+      lead: [
+        [
+          {
+            call: 'draft_review',
+            input: {
+              verdict: 'changes',
+              summary: 'The fix is right, but it needs a test.',
+              comments: [
+                { path: 'README.md', line: 1, body: 'Nothing covers this.', severity: 'blocking' },
+                { path: 'send.ts', line: 1, body: 'Could be named better.', severity: 'minor' },
+              ],
+            },
+          },
+        ],
+      ],
+    })
+    const asked = promptsGot.length
     return Effect.gen(function* () {
       const { projectId } = yield* project(at.working)
       const coordinator = yield* Coordinator
       const threadId = yield* coordinator.thread(projectId)
       const branches = () => execFileSync('git', ['for-each-ref', '--format=%(refname)', 'refs/heads'], { cwd: at.working }).toString()
       const before = branches()
-      const body = `Review ${linkTo(pull.number)} please [coordinator:review] [lead:review]`
+      const body = `Review ${linkTo(pull.number)} please [coordinator:review]`
       yield* coordinator.say({ envelope: yield* Runtime.envelope('thread.send', { body }), threadId, body, disposition: 'after_current' })
       const task = yield* until(
         Effect.map(reviewTask(projectId), ({ task }) => (task === undefined ? [] : [task])),
@@ -1112,6 +1136,12 @@ describe('reviewing someone else’s pull request', () => {
       // Its thread opens with what the person said; its lead drafts from the change it reads.
       assert.strictEqual(task[0]?.request, body)
       const [card] = yield* until(cardsIn(task[0]?.threadId ?? ''), (all) => all.length > 0)
+      // Its brief said how to read the change in its copy, which shows just what the pull request changed.
+      const brief = promptsGot.slice(asked).find((got) => got.text.includes('`git diff '))?.text ?? ''
+      const base = /`git diff ([0-9a-f]{7,64})`/.exec(brief)?.[1] ?? assert.fail('no diff in its brief')
+      const sql = yield* SqlClient.SqlClient
+      const [copy] = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${task[0]?.id ?? ''}`
+      assert.deepStrictEqual(git(copy?.path ?? '', 'diff', '--name-only', base, 'HEAD').split('\n'), ['README.md', 'send.ts'])
       assert.deepInclude(card, { suggested: 'changes', verdict: 'changes', drafter: 'Fake claude-code' })
       assert.deepStrictEqual(
         card?.comments.map((comment) => [comment.path, comment.line, comment.severity]),
@@ -1130,10 +1160,9 @@ describe('reviewing someone else’s pull request', () => {
       )
       // What Althar does as a turn ends, done.
       yield* Effect.sleep('1 second')
-      const sql = yield* SqlClient.SqlClient
       assert.deepStrictEqual(yield* sql`SELECT branched_at FROM workspaces WHERE task_id = ${task[0]?.id ?? ''}`, [{ branchedAt: null }])
       assert.strictEqual(branches(), before)
-    }).pipe(Effect.provide(withQueries(github)))
+    }).pipe(Effect.provide(withQueries(github, ':memory:', undefined, agent)))
   })
 
   it.live('refuses what isn’t a pull request it can review, in words the coordinator says', () => {
