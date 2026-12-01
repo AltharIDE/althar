@@ -82,9 +82,10 @@ const camel = Statement.defaultTransforms(snakeToCamel).array
 
 /**
  * One lane, `name`'s: a worker that reads the statements sent to it one after another, started again as the next
- * statement comes if it stopped.
+ * statement comes if it stopped. How long a read waited is told by `clock`, the one the lane was made with, never the one
+ * a read is under: a card read the time it worked out by would not be kept (the runtime's standsOn.ts).
  */
-export const lane = (name: string, readers: Readers, start: (readers: Readers) => Worker = reader) => {
+export const lane = (name: string, readers: Readers, clock: Clock.Clock, start: (readers: Readers) => Worker = reader) => {
   let worker: Worker | undefined
   let started = 0
   // Those sent to the worker and not answered yet, in the order sent, which is the order it answers them.
@@ -141,7 +142,7 @@ export const lane = (name: string, readers: Readers, start: (readers: Readers) =
 
   /** A read that waited long for room, said in the log, at most once in a while. */
   const waited = (asked: number) =>
-    Effect.flatMap(Clock.currentTimeMillis, (now) => {
+    Effect.flatMap(clock.currentTimeMillis, (now) => {
       if (now - asked < WAITED_LONG || now - toldWaited < TOLD_EVERY) return Effect.void
       toldWaited = now
       return Effect.logWarning('A read waited for room on a store reader').pipe(Effect.annotateLogs({ lane: name, waited_ms: now - asked }))
@@ -162,7 +163,7 @@ export const lane = (name: string, readers: Readers, start: (readers: Readers) =
    * answer goes nowhere.
    */
   const ask = (query: string, params: ReadonlyArray<unknown>) =>
-    Effect.flatMap(Clock.currentTimeMillis, (asked) =>
+    Effect.flatMap(clock.currentTimeMillis, (asked) =>
       room.withPermit(
         Effect.andThen(
           waited(asked),
@@ -284,7 +285,10 @@ export class ReadLane extends Context.Service<ReadLane, Reader>()('@althar/persi
       readers === null
         ? Effect.succeed(null)
         : Effect.acquireRelease(
-            Effect.sync(() => ({ interactive: lane('interactive', readers), background: lane('background', readers) })),
+            Effect.map(Clock.Clock, (clock) => ({
+              interactive: lane('interactive', readers, clock),
+              background: lane('background', readers, clock),
+            })),
             (both) => Effect.promise(() => Promise.all([both.interactive.close(), both.background.close()])),
           ),
     )

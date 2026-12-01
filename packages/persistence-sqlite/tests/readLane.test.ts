@@ -6,7 +6,7 @@ import type { Worker } from 'node:worker_threads'
 
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber, Layer, Logger, References } from 'effect'
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Logger, References } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -48,12 +48,14 @@ const ownLane = <A, E, R>(
 ) => {
   const workers: Array<Worker> = []
   const readers: Readers = { filename, busyTimeout: 5000, keep: 2000 }
-  const one = lane('test', readers, (given) => {
-    const started = reader(given)
-    workers.push(started)
-    return started
+  return Effect.flatMap(Clock.Clock, (clock) => {
+    const one = lane('test', readers, clock, (given) => {
+      const started = reader(given)
+      workers.push(started)
+      return started
+    })
+    return within(one, workers).pipe(Effect.ensuring(Effect.promise(async () => one.close())))
   })
-  return within(one, workers).pipe(Effect.ensuring(Effect.promise(async () => one.close())))
 }
 
 describe('the separate read connections', () => {
