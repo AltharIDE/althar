@@ -46,7 +46,8 @@ import { timestamp } from './records'
 import { agentFolderOf } from './sentFiles'
 import { addItem } from './threads'
 import { ToolRefused } from './toolErrors'
-import { POOL, type Tool, type ToolAccess, type ToolPicture, type ToolRole, ToolServer } from './ToolServer'
+import { POOL, type Tool } from './toolDefinition'
+import { type ToolAccess, type ToolPicture, type ToolRole, ToolServer } from './ToolServer'
 
 /*
  * A project's canvases (ADR-104): what its agents draw for the person to

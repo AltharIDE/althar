@@ -21,7 +21,8 @@ import {
   Word,
   write,
 } from './integrationSupport'
-import type { Tool, ToolAccess } from './ToolServer'
+import type { Tool } from './toolDefinition'
+import type { ToolAccess } from './ToolServer'
 import { ActionNotPerformed } from './toolErrors'
 
 export type IntegrationTool = (

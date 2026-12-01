@@ -18,7 +18,8 @@ import { redacted } from './gitSaid'
 import { bounded } from './readChecks'
 import { ActionNotPerformed, ToolRefused } from './toolErrors'
 import { toolRefusalOf } from './toolRefusal'
-import type { Tool, ToolAccess } from './ToolServer'
+import type { Tool } from './toolDefinition'
+import type { ToolAccess } from './ToolServer'
 
 /*
  * The coordinator's part in a release (ADR-081, "A release"): it tags the

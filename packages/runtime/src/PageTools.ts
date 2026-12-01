@@ -14,7 +14,8 @@ import {
 } from './pageBridge'
 import { settledAmong } from './settled'
 import { ToolRefused } from './toolErrors'
-import { POOL, type Tool, type ToolAccess, type ToolPicture, ToolServer } from './ToolServer'
+import { POOL, type Tool } from './toolDefinition'
+import { type ToolAccess, type ToolPicture, ToolServer } from './ToolServer'
 
 /*
  * The page beside a conversation, read and driven by the conversation's agent

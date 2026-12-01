@@ -60,7 +60,8 @@ import {
 } from './runRecords'
 import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import { addItem } from './threads'
-import { POOL, type Tool, type ToolAccess, type ToolServer } from './ToolServer'
+import { POOL, type Tool } from './toolDefinition'
+import type { ToolAccess, ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
 import { toolRefusalOf } from './toolRefusal'
 

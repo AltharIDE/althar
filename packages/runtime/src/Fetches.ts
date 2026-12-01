@@ -8,7 +8,8 @@ import { commitOf, type FetchSource, fetchSpecs, git, gitOutcome, hostNameOf, na
 import { Instance } from './Instance'
 import { canonicalHost } from './sshHosts'
 import { ToolRefused } from './toolErrors'
-import { type Tool, ToolServer } from './ToolServer'
+import type { Tool } from './toolDefinition'
+import { ToolServer } from './ToolServer'
 
 /*
  * Fetching from the code host, which only Althar reaches (ADR-011, ADR-066):

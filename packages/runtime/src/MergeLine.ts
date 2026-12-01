@@ -42,7 +42,8 @@ import { Sessions } from './Sessions'
 import { addItem, updateItem } from './threads'
 import { ActionNotPerformed, ToolRefused } from './toolErrors'
 import { toolRefusalOf } from './toolRefusal'
-import { POOL, type Tool, type ToolAccess, ToolServer } from './ToolServer'
+import { POOL, type Tool } from './toolDefinition'
+import { type ToolAccess, ToolServer } from './ToolServer'
 
 /*
  * The coordinator, or a task's lead in its own thread, merging on the
