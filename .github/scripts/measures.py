@@ -7,10 +7,9 @@ state, its forks that don't start by name through its registry of background wor
 reads in its queries that run on the store's writer, the places the fake agent reads Althar's own words to know what
 to do, the desktop client's methods written by hand, the window's features' imports of each other, and the window's
 presses that still wait on an answer (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as
-merged with main, and on a merge-queue group
-as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may lower a
-baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the tree
-and, for the baselines, main's file.
+merged with main, and on a merge-queue group as it will land, this refuses a count above main's baseline, and a
+baseline the file raises: a pull request may lower a baseline, never raise it. A count below its baseline is a
+warning, which `--update` settles. It reads only the tree and, for the baselines, main's file.
 
   python3 .github/scripts/measures.py [--base REV] [--update]
 
