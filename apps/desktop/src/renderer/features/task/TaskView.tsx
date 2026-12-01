@@ -1096,7 +1096,7 @@ export function TaskView({
   // Its draft pull requests, marked ready from the menu too, while it is under way or ready.
   // The issues its lead drafted that wait to be filed, oldest first: one press files them all.
   const waitingIssues = snapshot.items.flatMap((item) =>
-    item.kind === 'issue_draft' && item.content.state === 'pending' ? [item.content.draftId] : [],
+    item.kind === 'issue_draft' && item.content.state === 'pending' ? [item.content] : [],
   )
   const drafts = snapshot.task.phase === 'settled' ? [] : snapshot.task.changes.filter((one) => one.state === 'open' && one.draft)
   // Its pull requests still open, offered to close as it is abandoned; those left open after, offered again.
@@ -1257,7 +1257,7 @@ export function TaskView({
     mergeStanding: model.mergeStanding,
     mergeAwaits: model.mergeAwaits,
     whenGreen,
-    postReview: (draftId) => void model.postReview(draftId),
+    postReview: (draftId, revision) => void model.postReview(draftId, revision),
     stopLaunch: (id) => void model.stopLaunch(id),
     openUrl: (url) => void window.open(url, '_blank'),
     toOutputs: () => setFace('out'),
@@ -2067,7 +2067,7 @@ export function TaskView({
                               <DraftCard
                                 draft={draft}
                                 actions={{
-                                  onFile: (draftId) => void model.fileIssueDraft(draftId),
+                                  onFile: (draftId, revision) => void model.fileIssueDraft(draftId, revision),
                                   onChange: model.changeIssueDraft,
                                   onDiscard: (draftId) => void model.discardIssueDraft(draftId),
                                   onPrefer: (atOnce) => void model.preferIssueCards(atOnce),
@@ -2091,8 +2091,9 @@ export function TaskView({
                                 draft={draft}
                                 actions={{
                                   onChange: model.changeReview,
-                                  onPost: (draftId) => void model.postReview(draftId),
-                                  onPostFromNow: (draftId, automationId) => void model.postReviewsFromNow(draftId, automationId),
+                                  onPost: (draftId, revision) => void model.postReview(draftId, revision),
+                                  onPostFromNow: (draftId, automationId, revision) =>
+                                    void model.postReviewsFromNow(draftId, automationId, revision),
                                   onDiscard: (draftId) => void model.discardReview(draftId),
                                 }}
                               />

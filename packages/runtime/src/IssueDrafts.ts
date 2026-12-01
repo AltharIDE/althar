@@ -21,7 +21,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Connections } from './Connections'
 import { envelope } from './envelope'
-import { NotFound } from './errors'
+import { DraftChanged, NotFound } from './errors'
 import { Instance } from './Instance'
 import { linesOf } from './issueChangeWords'
 import { IssuePacing, makeIssuePace } from './issuePace'
@@ -91,6 +91,8 @@ export interface DraftCard {
   readonly leftOff: ReadonlyArray<string>
   /** While it waits, when its tracker is asked again, as the tracker said; null while it waits its turn. */
   readonly waitingUntil: string | null
+  /** Which revision of the draft it shows, which File sends. */
+  readonly revision: number
 }
 
 /** A draft as its tool hears of it: its card, and what of what was asked was left off as it was drafted, and why. */
@@ -198,6 +200,8 @@ interface Row {
   readonly direct: number
   readonly leftOff: string
   readonly waitingUntil: string | null
+  /** Which revision of it this is: each change, the person's, a socket's, its drafter's or Althar's, makes the next. */
+  readonly revision: number
 }
 
 const Labels = Schema.fromJsonString(Schema.Array(Schema.String))
@@ -223,6 +227,7 @@ export const cardOf = (row: Row): DraftCard => ({
   direct: row.direct === 1,
   leftOff: Schema.decodeUnknownSync(Labels)(row.leftOff),
   waitingUntil: row.state === 'waiting' ? row.waitingUntil : null,
+  revision: row.revision,
 })
 
 /** Labels as a person means them: trimmed, without blanks, each once. */
@@ -331,8 +336,12 @@ export class IssueDrafts extends Context.Service<
       },
       actorId: ActorId,
     ): Effect.Effect<void, unknown>
-    /** Files a draft on its tracker, because the person said to; one that failed, again. The card says how it went; `DraftClosed` once filed or discarded. */
-    file(draftId: string, actorId: ActorId): Effect.Effect<DraftCard, unknown>
+    /**
+     * Files a draft on its tracker, because the person said to; one that failed, again. The card says how it went;
+     * `DraftClosed` once filed or discarded. `seen`, the revision the person's window showed: `DraftChanged` where it
+     * changed since, and nothing is filed.
+     */
+    file(draftId: string, actorId: ActorId, seen?: number): Effect.Effect<DraftCard, unknown>
     /** Discards a draft: nothing is filed. `DraftClosed` once filed, or being filed. */
     discard(draftId: string, actorId: ActorId): Effect.Effect<void, unknown>
   }
@@ -353,7 +362,7 @@ export class IssueDrafts extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [row] = yield* sql<Row>`
             SELECT id, project_id, thread_id, connection_id, product, tracker_name, container, container_name, title, body, labels, priority,
-              state, error, issue_key, issue_url, fields, direct, left_off, waiting_until
+              state, error, issue_key, issue_url, fields, direct, left_off, waiting_until, revision
             FROM issue_drafts WHERE id = ${draftId} AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)`
           return row === undefined ? yield* new NotFound({ kind: 'issue draft', id: draftId }) : row
         })
@@ -921,18 +930,24 @@ export class IssueDrafts extends Context.Service<
           )
         })
 
-      const file: IssueDrafts['Service']['file'] = (draftId, actorId) =>
+      const file: IssueDrafts['Service']['file'] = (draftId, actorId, seen) =>
         provide(
           Effect.gen(function* () {
+            // Only as the person saw it, checked as it is marked: a change since, a socket's or its drafter's, files nothing.
+            const asSeen = (row: Row) => seen === undefined || row.revision === seen
             const marked = yield* transition(
               draftId,
-              open,
+              (row) => open(row) && asSeen(row),
               () => ({ state: 'waiting', error: null, waitingUntil: null }),
               'issue_draft.waiting',
               actorId,
             )
             if (!marked.changed)
-              return marked.row.state === 'filing' || marked.row.state === 'waiting' ? cardOf(marked.row) : yield* closed(marked.row)
+              return marked.row.state === 'filing' || marked.row.state === 'waiting'
+                ? cardOf(marked.row)
+                : open(marked.row) && !asSeen(marked.row)
+                  ? yield* new DraftChanged({ draftId, what: 'issue' })
+                  : yield* closed(marked.row)
             const row = marked.row
             const tracker = row.trackerName
             const filing = connections.adapters(row.connectionId).pipe(

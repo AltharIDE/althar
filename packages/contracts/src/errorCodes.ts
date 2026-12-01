@@ -126,6 +126,11 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('NoChangeToOpen'), why: OpenRefusal, files: Schema.optional(Schema.String) }),
     /** What the person saw moved on before their press: the task's branch, its folder, or, left out, its pull request. */
     Schema.Struct({ _tag: Schema.Literal('ChangedSinceSeen'), what: Schema.optional(OpenLiterals(['branch', 'folder'], 'unknown')) }),
+    /**
+     * A draft the person posted or filed that changed since the revision their window showed them: a review's (`review`)
+     * or an issue's (`issue`). Nothing went: their window shows the draft as it is now, for them to press again.
+     */
+    Schema.Struct({ _tag: Schema.Literal('DraftChanged'), what: OpenLiterals(['review', 'issue'], 'unknown') }),
     /** An agent is at work on the task already. */
     bare('SessionRunning'),
     /** The task has no agent at work to stop or tell. */

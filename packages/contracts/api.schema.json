@@ -8408,6 +8408,35 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["DraftChanged"],
+              "type": "string"
+            },
+            "what": {
+              "anyOf": [
+                {
+                  "enum": ["review", "issue"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["review", "issue"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "what"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["SessionRunning"],
               "type": "string"
             }
@@ -8544,6 +8573,7 @@
                       "CantMerge",
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
+                      "DraftChanged",
                       "SessionRunning",
                       "NoSession",
                       "RetryRefused",
@@ -13009,6 +13039,18 @@
         },
         "product": {
           "$ref": "#/$defs/Product"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "state": {
           "$ref": "#/$defs/IssueDraftState"
@@ -17820,6 +17862,18 @@
               },
               "required": ["url", "at"],
               "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
             },
             {
               "type": "null"
@@ -28071,6 +28125,18 @@
           },
           "draftId": {
             "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "draftId"],
@@ -31760,6 +31826,18 @@
           },
           "draftId": {
             "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "draftId"],

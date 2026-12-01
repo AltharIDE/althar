@@ -1996,6 +1996,8 @@ export const IssueDraftCard = Schema.Struct({
   leftOff: Schema.optional(Schema.Array(Schema.String)),
   /** While it waits, when Althar asks its tracker again, as the tracker said; null or absent while it waits its turn. */
   waitingUntil: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Which revision of the draft this is, which File sends (`FileIssueDraft`); absent on a card written before it was said. */
+  revision: Schema.optional(Schema.Int),
 })
 export type IssueDraftCard = typeof IssueDraftCard.Type
 
@@ -2121,6 +2123,8 @@ export const ReviewDraftCard = Schema.Struct({
    * the next ones post. Null or absent otherwise.
    */
   automation: Schema.optional(Schema.NullOr(Schema.Struct({ ...FromAutomation.fields, postsReviews: Schema.Boolean }))),
+  /** Which revision of the draft this is, which Post sends (`PostReviewDraft`); absent on a card written before it was said. */
+  revision: Schema.optional(Schema.Int),
 })
 export type ReviewDraftCard = typeof ReviewDraftCard.Type
 

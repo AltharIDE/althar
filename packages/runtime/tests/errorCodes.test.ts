@@ -18,6 +18,7 @@ import {
   AttentionClosed,
   CantMerge,
   ChangedSinceSeen,
+  DraftChanged,
   NoChangeToOpen,
   NoSession,
   NotFound,
@@ -127,6 +128,8 @@ const errorsOf = (code: SentCode): ReadonlyArray<unknown> => {
       return [new NotHeld({ taskId: 't' })]
     case 'RulesChanged':
       return [new RulesChanged({ projectId: 'p', revision: 2, expected: 1 })]
+    case 'DraftChanged':
+      return [new DraftChanged({ draftId: 'd', what: code.what })]
     default:
       return []
   }
@@ -155,6 +158,7 @@ describe('an error with a code', () => {
     for (const what of literalsIn(ChangedSinceSeen.fields.what.ast) as ReadonlyArray<'branch'>)
       assert.isDefined(codeOf(new ChangedSinceSeen({ taskId: 't', what })), what)
     assert.isNotEmpty(literalsIn(ChangedSinceSeen.fields.what.ast))
+    for (const what of DraftChanged.fields.what.literals) assert.isDefined(codeOf(new DraftChanged({ draftId: 'd', what })), what)
   })
 
   it('has none where its facts aren’t the contract’s, and is said as before', () => {

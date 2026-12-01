@@ -46,7 +46,7 @@ export const reviewsHandlers = ({ actorId, api, envelope }: ApiKit) =>
             actorId,
           ),
         ),
-      PostReviewDraft: ({ draftId }) => api(Effect.asVoid(reviews.post(draftId, actorId))),
+      PostReviewDraft: ({ draftId, revision }) => api(Effect.asVoid(reviews.post(draftId, actorId, revision))),
       DiscardReviewDraft: ({ draftId }) => api(reviews.discard(draftId, actorId)),
       TrustBot: ({ taskId, login }) =>
         api(

@@ -321,12 +321,12 @@ describe('a task’s parts', () => {
     expect(screen.queryByText('lanes')).toBeNull()
   })
 
-  it('posts a review draft from its row', async () => {
-    const { client } = fakeClient({ getThread: vi.fn(async () => snapshot({ items: [items.review({ state: 'pending' })] })) })
+  it('posts a review draft from its row, as its card shows it', async () => {
+    const { client } = fakeClient({ getThread: vi.fn(async () => snapshot({ items: [items.review({ state: 'pending', revision: 5 })] })) })
     withServices(<Task />, client)
     const popover = await parts()
     await userEvent.click(popover.getByRole('button', { name: 'Post it' }))
-    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' }))
+    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1', revision: 5 }))
   })
 
   it('opens a failing check in place and asks the lead to fix it', async () => {

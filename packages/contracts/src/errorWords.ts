@@ -164,6 +164,12 @@ export const codeWords = (code: ErrorCode): string | undefined => {
           : code.what === undefined
             ? 'The pull request changed since you looked. Look again, then accept it.'
             : undefined
+    case 'DraftChanged':
+      return code.what === 'review'
+        ? 'The review draft changed since you looked. Look again, then post it.'
+        : code.what === 'issue'
+          ? 'The issue draft changed since you looked. Look again, then file it.'
+          : undefined
     case 'SessionRunning':
       return 'An agent is already working on this task.'
     case 'NoSession':

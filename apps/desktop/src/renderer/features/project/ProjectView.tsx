@@ -675,7 +675,7 @@ export function ProjectView({
         }),
   }
   const draftActions: DraftActions = {
-    onFile: (draftId) => void model.fileIssueDraft(draftId),
+    onFile: (draftId, revision) => void model.fileIssueDraft(draftId, revision),
     onChange: (draftId, edit) => model.changeIssueDraft(draftId, edit),
     onDiscard: (draftId) => void model.discardIssueDraft(draftId),
     onPrefer: (atOnce) => void model.preferIssueCards(atOnce),

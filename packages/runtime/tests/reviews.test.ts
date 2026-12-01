@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, utimesSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { ReviewDraftCard } from '@althar/contracts'
+import { ApiError, type ReviewDraftCard } from '@althar/contracts'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
@@ -42,6 +42,7 @@ import { fact } from '../src/records'
 import { addItem, transcript } from '../src/threads'
 import { words } from '../src/words'
 import type { ToolAccess } from '../src/ToolServer'
+import { commandId, served, socketClient, windowClient } from './socket'
 import {
   callTool,
   callToolAtOnce,
@@ -996,6 +997,42 @@ describe('reviewing someone else’s pull request', () => {
       assert.lengthOf(github.reviewsPosted, 1)
       assert.include(github.reviewsPosted[0]?.review.body ?? '', 'Amended look.')
     }).pipe(Effect.provide(withQueries(github)))
+  })
+
+  it.live('posts a review only as the person saw it: one a socket changed since posts nothing until they press again', () => {
+    const at = hosted()
+    const github = makeFakeService({ pushUrl: () => at.bare })
+    github.addRepository(['meridian', 'api'])
+    const { pull } = pullRequest(at, github)
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const { projectId, coordinator } = yield* project(at.working)
+        yield* callTool(coordinator, 'review_pull_request', { pull_request: linkTo(pull.number), lead: { agent: 'claude-code' } })
+        const { task } = yield* reviewTask(projectId)
+        const threadId = task?.threadId ?? ''
+        yield* callTool(lead(projectId, threadId, task?.id ?? ''), 'draft_review', { verdict: 'changes', summary: 'Retries never stop.' })
+        const socket = yield* socketClient
+        const window = yield* windowClient
+        const [seen] = yield* cardsIn(threadId)
+        const draftId = seen?.draftId ?? ''
+        // Turned to an approval from a socket after the person's window showed it: their Post, of what they saw, posts nothing.
+        yield* socket.ChangeReviewDraft({ commandId: commandId(), draftId, verdict: 'approve', summary: 'Looks good.' })
+        const refused = yield* Effect.flip(window.PostReviewDraft({ commandId: commandId(), draftId, revision: seen?.revision ?? 0 }))
+        assert.instanceOf(refused, ApiError)
+        assert.deepStrictEqual(
+          [refused.reason, refused instanceof ApiError ? refused.code : undefined],
+          ['DraftChanged', { _tag: 'DraftChanged', what: 'review' }],
+        )
+        assert.lengthOf(github.reviewsPosted, 0)
+        const [now] = yield* cardsIn(threadId)
+        assert.deepInclude(now, { verdict: 'approve', summary: 'Looks good.', state: 'pending', revision: (seen?.revision ?? 0) + 1 })
+        // Pressed again on the draft as it is now, it posts that.
+        yield* window.PostReviewDraft({ commandId: commandId(), draftId, revision: now?.revision ?? 0 })
+        assert.lengthOf(github.reviewsPosted, 1)
+        assert.include(github.reviewsPosted[0]?.review.body ?? '', 'Looks good.')
+        assert.strictEqual((yield* cardsIn(threadId))[0]?.state, 'posted')
+      }),
+    ).pipe(Effect.provide(served(runtime(':memory:', {}, { connectors: fakeConnectors({ github }) }))))
   })
 
   it.live('replaces a draft that waits when the lead drafts again, and a discarded one posts nothing', () => {
