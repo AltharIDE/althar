@@ -11,16 +11,16 @@ import { TestClock } from 'effect/testing'
 
 import { Background, backgroundLayer } from '../src/Background'
 import { RuntimeConfig, WebCrypto } from '../src/Config'
-import { FollowUps, SLOW_AGAIN, type TurnEnd } from '../src/FollowUps'
+import { type End, FollowUps, type SessionEnd, SLOW_AGAIN, type TurnEnd } from '../src/FollowUps'
 import { Instance } from '../src/Instance'
 import type { LiveEvent } from '../src/Live'
 import { timestamp } from '../src/records'
 import { settle } from './support'
 
 /*
- * What follows from a turn's end (FollowUps.ts): owed in the transaction that ends the turn, given to each reaction by
- * name once the turn's end is all done, and done once every reaction, and what each handed on, is over. A launch that
- * stops before then leaves it owed, and the next gives it again, once, saying so. A test settles for it.
+ * What follows from an end (FollowUps.ts), a turn's or a session's: owed in the transaction that makes it, given to each
+ * reaction that takes it by name once it is all done, and done once every reaction, and what each handed on, is over. A
+ * launch that stops before then leaves it owed, and the next gives it again, once, saying so. A test settles for it.
  */
 
 const config = Layer.succeed(RuntimeConfig, { worktreeRoot: tmpdir(), appVersion: 'test', deviceName: 'Host' })
@@ -55,16 +55,29 @@ const project = Effect.gen(function* () {
 
 const ended = (turnId: string, state = 'completed'): TurnEnd => ({ _tag: 'TurnEnded', threadId: 'thread', turnId, state })
 
-/** A turn's end owed as a session owes one, in a transaction of its own. */
-const owe = (projectId: ProjectId, turn: TurnEnd) =>
+const went = (sessionId: string, state = 'lost'): SessionEnd => ({ _tag: 'SessionEnded', threadId: 'thread', sessionId, state })
+
+/** An end owed as a session owes one, in a transaction of its own. */
+const owe = (projectId: ProjectId, ending: End) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    return yield* sql.withTransaction((yield* FollowUps).owe(projectId, turn))
+    return yield* sql.withTransaction((yield* FollowUps).owe(projectId, ending))
   })
 
-/** Owed, then given as the turn's end is said. */
-const end = (projectId: ProjectId, turn: TurnEnd) =>
-  Effect.flatMap(owe(projectId, turn), (owed) => Effect.flatMap(FollowUps, (followUps) => followUps.release(owed)))
+/** Owed, then given as the end is said. */
+const end = (projectId: ProjectId, ending: End) =>
+  Effect.flatMap(owe(projectId, ending), (owed) => Effect.flatMap(FollowUps, (followUps) => followUps.release(owed)))
+
+/** What the store keeps of each end of every kind, oldest first. */
+const keptAll = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) => sql<{ kind: string; subjectId: string; state: string; attempts: number }>`
+    SELECT kind, subject_id, state, attempts FROM work_items ORDER BY created_at, rowid`,
+)
+
+/** What an end is of: its turn, or its session. */
+const ofEnd = (ending: End) =>
+  ending._tag === 'TurnEnded' ? ending.turnId : ending._tag === 'SessionEnded' ? ending.sessionId : ending.attentionId
 
 /** What the store keeps of each turn's end, oldest first. */
 const kept = Effect.flatMap(
@@ -234,6 +247,82 @@ describe('what follows a turn’s end', () => {
         assert.deepStrictEqual(heard, [])
       }).pipe(Effect.scoped, Effect.provide(launch(file)))
     }),
+  )
+
+  it.effect('gives a session’s end again after a restart, in the order owed among turns’ ends, only to what takes it', () =>
+    Effect.gen(function* () {
+      const file = profile()
+      // The runtime stops between a session's end and what follows from it, with a turn's end owed on either side.
+      yield* Effect.gen(function* () {
+        const projectId = yield* project
+        yield* owe(projectId, ended('t1'))
+        yield* owe(projectId, went('s1'))
+        yield* owe(projectId, ended('t2'))
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+      yield* Effect.gen(function* () {
+        const followUps = yield* FollowUps
+        const heard: Array<string> = []
+        yield* followUps.after('Test.both', ['TurnEnded', 'SessionEnded'], (ending, { afterRestart }) =>
+          Effect.sync(() => void heard.push(`Test.both ${ofEnd(ending)}${afterRestart ? ' again' : ''}`)),
+        )
+        yield* keeping('Test.turns', heard)
+        yield* followUps.resume
+        yield* settle()
+        assert.deepStrictEqual(
+          heard.filter((one) => one.startsWith('Test.both')),
+          ['Test.both t1 again', 'Test.both s1 again', 'Test.both t2 again'],
+        )
+        assert.deepStrictEqual(
+          heard.filter((one) => one.startsWith('Test.turns')),
+          ['Test.turns t1 again', 'Test.turns t2 again'],
+        )
+        // One of this launch goes to what takes it, and not to what takes only turns' ends.
+        yield* end(yield* project, went('s2'))
+        yield* settle()
+        assert.deepStrictEqual(
+          (yield* keptAll).map((one) => [one.kind, one.subjectId, one.state, one.attempts]),
+          [
+            ['turn_ended', 't1', 'done', 2],
+            ['session_ended', 's1', 'done', 2],
+            ['turn_ended', 't2', 'done', 2],
+            ['session_ended', 's2', 'done', 1],
+          ],
+        )
+        assert.deepStrictEqual(heard.slice(-1), ['Test.both s2'])
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+    }),
+  )
+
+  it.effect('keeps a session’s end in its place among what its module hears, as a turn’s end', () =>
+    Effect.gen(function* () {
+      const projectId = yield* project
+      const followUps = yield* FollowUps
+      const module = yield* hearing
+      const turnsOnly: Array<string> = []
+      yield* followUps.after(
+        'Test.placed',
+        ['TurnEnded', 'SessionEnded'],
+        (ending) => Effect.sync(() => void module.done.push(ofEnd(ending))),
+        {
+          among: module.among,
+        },
+      )
+      yield* followUps.after('Test.turns', ['TurnEnded'], (turn) => Effect.sync(() => void turnsOnly.push(turn.turnId)))
+      yield* followUps.resume
+      yield* module.hear(said('before'))
+      // A turn's end is given, then a session's; Live says the session's first, as two fibers can interleave.
+      const [turn, session] = [ended('t1'), went('s1')]
+      yield* end(projectId, turn)
+      yield* end(projectId, session)
+      yield* module.hear(session)
+      yield* module.hear(turn)
+      yield* module.hear(said('after'))
+      yield* module.open
+      yield* settle()
+      assert.deepStrictEqual(module.done, ['before', 's1', 't1', 'after'])
+      assert.deepStrictEqual(turnsOnly, ['t1'])
+      assert.deepStrictEqual([...new Set((yield* keptAll).map((one) => one.state))], ['done'])
+    }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 
   it.effect('keeps a reaction in its place among what its module hears, and one not in place goes at once', () =>

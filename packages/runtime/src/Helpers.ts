@@ -22,10 +22,9 @@ import { usableModels } from './usableModels'
 import { envelope } from './envelope'
 import { commitTree, git, treeOf } from './git'
 import { scratchOf } from './firstWrite'
-import { FollowUps } from './FollowUps'
+import { FollowUps, type SessionEnd, type TurnEnd } from './FollowUps'
 import { Instance } from './Instance'
 import { makeKeyedLock } from './keyedLock'
-import { Live, type LiveEvent } from './Live'
 import { timestamp } from './records'
 import { Sessions } from './Sessions'
 import { addItem } from './threads'
@@ -58,7 +57,6 @@ type Store =
   | Sessions
   | Ledger
   | Crypto.Crypto
-  | Live
   | FollowUps
   | ToolServer
   | Connectivity
@@ -117,7 +115,6 @@ export class Helpers extends Context.Service<
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       const instance = yield* Instance
       const sessions = yield* Sessions
-      const live = yield* Live
       const followUps = yield* FollowUps
       const scope = yield* Effect.scope
       const toolServer = yield* ToolServer
@@ -465,11 +462,11 @@ export class Helpers extends Context.Service<
       /**
        * A helper's turn ended, or its session went. After a restart, one at work is carried on as Althar starts (`carryOn`),
        * so of a turn's end an earlier launch didn't follow only its result goes to its lead: safe twice, as a helper's result
-       * goes once, as it stops being at work.
+       * goes once, as it stops being at work; and of a session's end, nothing.
        */
-      const heard = (event: LiveEvent, afterRestart = false) =>
+      const heard = (event: TurnEnd | SessionEnd, afterRestart: boolean) =>
         Effect.gen(function* () {
-          if (event._tag !== 'TurnEnded' && event._tag !== 'SessionEnded') return
+          if (event._tag === 'SessionEnded' && afterRestart) return
           const sql = yield* SqlClient.SqlClient
           const [helper] = yield* sql<HelperRow & { taskId: string; projectId: ProjectId }>`
             SELECT id, name, thread_id, agent_id, model, state, task_id, project_id FROM helpers
@@ -589,13 +586,10 @@ export class Helpers extends Context.Service<
         ),
       )
 
-      const listened = (event: LiveEvent, afterRestart = false) =>
-        provide(heard(event, afterRestart)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause)))
-      // A helper's turn's end as what follows from it (FollowUps.ts), in its place among the sessions Live says went, which
-      // `Helpers.heard` hears.
-      yield* followUps.after('Helpers.afterTurn', ['TurnEnded'], (turn, { afterRestart }) => listened(turn, afterRestart), {
-        among: { name: 'Helpers.heard', events: yield* live.subscribe, heard: (event) => listened(event) },
-      })
+      // A helper's turn's end, and its session's, as what follows from them (FollowUps.ts), in the order they came.
+      yield* followUps.after('Helpers.afterEnd', ['TurnEnded', 'SessionEnded'], (ended, { afterRestart }) =>
+        provide(heard(ended, afterRestart)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause))),
+      )
 
       // A helper reads and works in its folder; it ships nothing, asks nothing and starts no helpers: it may call only what is
       // defined for it (`inHelper`). Its lead's report waits for its helpers: finish_step is refused while one works, naming each.

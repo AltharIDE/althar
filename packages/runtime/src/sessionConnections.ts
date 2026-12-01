@@ -27,6 +27,7 @@ import { type AgentEntry, RuntimeConfig, type RuntimeOptions, SIGNED_OUT_GIT_CON
 import { redact } from './diagnostics'
 import { SessionFailed } from './errors'
 import type { FailuresService } from './Failures'
+import type { FollowUps, Owed, SessionEnd } from './FollowUps'
 import type { InstanceInfo } from './Instance'
 import { type LeftRunning, stillBusy } from './leftRunning'
 import type { Limits } from './Limits'
@@ -83,6 +84,8 @@ export interface SessionConnectionsDependencies {
   readonly betweenAgents: Duration.Duration
   readonly deliveries: (running: Running) => Effect.Effect<never, SqlError.SqlError, Store>
   readonly failures: FailuresService
+  /** What follows from a session's end, owed as it is recorded and given as Live says so. */
+  readonly followUps: FollowUps['Service']
   readonly heardBackground: (running: Running, event: SessionEvent) => Effect.Effect<void>
   readonly heardPlan: (running: Running, event: SessionEvent) => Effect.Effect<void>
   readonly heardWork: (running: Running, event: SessionEvent) => Effect.Effect<void>
@@ -188,6 +191,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     betweenAgents,
     deliveries,
     failures,
+    followUps,
     heardBackground,
     heardPlan,
     heardWork,
@@ -238,6 +242,9 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   const supervise = (running: Running) => {
     let ended: string | undefined
     let interrupted = false
+    // What follows from its end, owed with it: given as Live says it ended once it is recorded, else let go.
+    let owed: Owed | undefined
+    let recorded = false
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const outcome = yield* Effect.raceFirst(
@@ -315,8 +322,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           })
           if (state === 'lost' && running.thread.role === 'task' && running.thread.helper === undefined)
             yield* blockGoalAfterDisconnect(running.thread.threadId, running.sessionId)
+          owed = yield* followUps.owe(running.thread.projectId, endOf(running, state))
         }),
       )
+      recorded = true
       // An idle disconnect lost no work. Only an interrupted turn needs a warning and a way out.
       if (state === 'lost' && interrupted)
         yield* addItem({ projectId: running.thread.projectId, threadId: running.thread.threadId, sessionId: running.sessionId }, 'notice', {
@@ -344,19 +353,18 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         yield* failures.report(Cause.die(agentLost(running.entry.definition.id, exit)), 'agent', running.entry.definition.id)
     }).pipe(
       Effect.ensuring(
-        Effect.suspend(() =>
-          Effect.andThen(
+        Effect.suspend(() => {
+          const owing = owed
+          owed = undefined
+          const given = owing === undefined ? Effect.void : recorded ? followUps.release(owing) : followUps.drop(owing)
+          return Effect.andThen(
             Effect.andThen(
               Scope.close(running.scope, Exit.void),
               ended === undefined
-                ? Effect.void
+                ? given
                 : Effect.andThen(
-                    live.publish({
-                      _tag: 'SessionEnded',
-                      threadId: running.thread.threadId,
-                      sessionId: running.sessionId,
-                      state: ended,
-                    }),
+                    // Given as Live says it, in one step: nothing interrupts what ensures it.
+                    Effect.andThen(given, live.publish(endOf(running, ended))),
                     // Its task is between agents a moment (`betweenAgents`), under way: once that is over, its card is read again.
                     running.thread.role === 'coordinator'
                       ? Effect.void
@@ -364,11 +372,19 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                   ),
             ),
             Deferred.succeed(running.ended, undefined),
-          ),
-        ),
+          )
+        }),
       ),
     )
   }
+
+  /** A session's end, as Live says it and what follows from it is given it. */
+  const endOf = (running: Running, state: string): SessionEnd => ({
+    _tag: 'SessionEnded',
+    threadId: running.thread.threadId,
+    sessionId: running.sessionId,
+    state,
+  })
 
   /**
    * Starts the agent and its session, in the mode that asks, and records

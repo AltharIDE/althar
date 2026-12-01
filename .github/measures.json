@@ -32,8 +32,8 @@
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
       "baseline": 180,
       "detail": {
-        "it.live": 3229,
-        "it.effect": 584
+        "it.live": 3230,
+        "it.effect": 586
       }
     },
     "runtime-node-attempt-writers": {
@@ -70,7 +70,7 @@
     },
     "runtime-live-listeners": {
       "what": "Listeners on Live in packages/runtime/src: `live.subscribe` or `live.events`, the service's own too, in code and comments alike, Live.ts apart. Live says what happens now, and a crash between a change and a listener's reaction to it loses the reaction: what follows from a change is owed with it on FollowUps instead (docs/plans/refactor.md, 2.2). Those left look while work runs (a stall, a place among the agents at work, an overlap, the wait on a review's turn), send it to a window's watch, or react to what doesn't move yet. One that moves to FollowUps lowers it; a new one raises it.",
-      "baseline": 10
+      "baseline": 8
     }
   },
   "tracked": {

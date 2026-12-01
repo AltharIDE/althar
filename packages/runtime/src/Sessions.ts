@@ -1593,6 +1593,7 @@ export class Sessions extends Context.Service<
         betweenAgents,
         deliveries,
         failures,
+        followUps,
         heardBackground,
         heardPlan,
         heardWork,
