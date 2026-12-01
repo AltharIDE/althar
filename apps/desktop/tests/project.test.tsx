@@ -718,7 +718,7 @@ describe('the Talk room', () => {
       listProjectWorkers: vi.fn(async () => [{ workerId, providers: ['claude-code'], busy: false, readiness: CHECKED }]),
       startPlan: vi
         .fn(async () => undefined)
-        .mockRejectedValueOnce(new ApiError({ reason: 'Invalid', message: 'Linux worker aaaaaa is at work on another task.' })),
+        .mockRejectedValueOnce(new ApiError({ reason: 'Invalid', message: 'Linux worker aaaaaa has no room for another task now.' })),
     })
     withServices(<Project room={Room.Talk} />, client)
     // Where it runs is a menu beside where it works: the home, then each worker with how it stands, and what that means at its foot.
@@ -728,7 +728,7 @@ describe('the Talk room', () => {
     expect(screen.getByRole('button', { name: 'Runs on: Linux worker aaaaaa' })).toBeTruthy()
     await userEvent.click(await screen.findByRole('button', { name: 'Start' }))
     expect(client.startPlan).toHaveBeenCalledWith('pln1', workerId)
-    await screen.findByText('Linux worker aaaaaa is at work on another task.')
+    await screen.findByText('Linux worker aaaaaa has no room for another task now.')
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start' }).hasAttribute('disabled')).toBe(false))
     await userEvent.click(screen.getByRole('button', { name: 'Start' }))
     expect(client.startPlan).toHaveBeenCalledTimes(2)
@@ -956,7 +956,7 @@ describe('the Talk room', () => {
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(counting)] })),
       listProjectWorkers: vi.fn(async () => [{ workerId, providers: ['claude-code'], busy: false, readiness: CHECKED }]),
       placePlan: vi.fn(async () => {
-        throw new ApiError({ reason: 'Invalid', message: 'Linux worker ffffff is at work on another task.' })
+        throw new ApiError({ reason: 'Invalid', message: 'Linux worker ffffff has no room for another task now.' })
       }),
     })
     withServices(<Project room={Room.Talk} />, client)
@@ -964,7 +964,7 @@ describe('the Talk room', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Runs on: Linux worker ffffff' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'This Mac' }))
     expect(client.placePlan).toHaveBeenCalledWith('pln1', null, expect.any(Number))
-    await screen.findByText('Linux worker ffffff is at work on another task.')
+    await screen.findByText('Linux worker ffffff has no room for another task now.')
     expect(screen.getByRole('button', { name: 'Runs on: Linux worker ffffff' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Start now' })).toBeTruthy()
   })
@@ -993,8 +993,10 @@ describe('the Talk room', () => {
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'This Mac' }))
     expect(client.placePlan).toHaveBeenLastCalledWith('pln1', null, expect.any(Number))
     // The first choice turned down after the second was made: the second stands.
-    await act(async () => answers[0]?.fail(new ApiError({ reason: 'Invalid', message: 'Linux worker ffffff is at work on another task.' })))
-    await screen.findByText('Linux worker ffffff is at work on another task.')
+    await act(async () =>
+      answers[0]?.fail(new ApiError({ reason: 'Invalid', message: 'Linux worker ffffff has no room for another task now.' })),
+    )
+    await screen.findByText('Linux worker ffffff has no room for another task now.')
     expect(screen.getByRole('button', { name: 'Runs on: This Mac' })).toBeTruthy()
     // Started while the second is still on its way: on the home, by name, not wherever the plan was placed before.
     await userEvent.click(screen.getByRole('button', { name: 'Start now' }))

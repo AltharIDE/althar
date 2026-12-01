@@ -112,7 +112,7 @@ export const TasksRunningHere: Story = {
       {
         ...WORKERS,
         tone: 'quiet',
-        title: 'hermes-box updates after its task',
+        title: 'hermes-box updates once its tasks are done',
         line: 'Once Repair token refresh is done, before its next task.',
         who: 'hermes-box',
         end: { kind: 'cancel', onPress: fn() },

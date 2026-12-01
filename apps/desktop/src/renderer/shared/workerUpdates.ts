@@ -8,6 +8,7 @@ import { newer } from '../../homes'
 import type { Client } from '../data/client'
 import { keys } from '../data/reads'
 import { useServices } from '../data/services'
+import { tasksOf } from './useWorkers'
 
 /*
  * A worker's update, as the window offers and runs it: the newest worker
@@ -129,10 +130,10 @@ export const workerUpdateOf = (
   const update = worker.update
   switch (update?.state) {
     case 'asked':
-      // Not yet between runs: after its task; away: once it connects; else its home is asking it now.
+      // Not yet between runs: after its tasks; away: once it connects; else its home is asking it now.
       return !worker.connected
         ? { state: 'whenOnline', to }
-        : worker.task !== null
+        : tasksOf(worker).length > 0
           ? { state: 'afterTask', to }
           : { state: 'running', to, step: 'getting', ...(cancelRefused === undefined ? {} : { note: cancelRefused }) }
     case 'waiting':
@@ -165,7 +166,7 @@ export const updatingWorkersOf = (workers: HomeWorkers | null, newest: string | 
   (withIntents(workers, said.intents)?.workers ?? []).map((worker) => ({
     id: worker.workerId,
     name: workerName(worker),
-    task: worker.task === null ? null : { title: worker.task.title },
+    tasks: tasksOf(worker).map((task) => ({ title: task.title })),
     update: workerUpdateOf(worker, newest, said.refused.get(worker.workerId), said.cancelRefused.get(worker.workerId)),
   }))
 

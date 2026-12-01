@@ -81,7 +81,7 @@ describe('a worker’s update', () => {
       {
         id: 'wrk_hermes',
         name: 'hermes-box',
-        task: { title: 'Repair token refresh' },
+        tasks: [{ title: 'Repair token refresh' }],
         update: { state: 'offer', to: '0.3.0', from: '0.2.2' },
       },
     ])

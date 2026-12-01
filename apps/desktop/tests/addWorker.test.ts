@@ -182,8 +182,13 @@ describe('a worker, as the window lists it', () => {
     expect(loadWorkerOf({ ...worker, connected: false }).detail).toBe('Not connected')
     expect(loadWorkerOf({ ...worker, connected: false, busy: true, task }).detail).toBe('Went offline during Fix it')
     expect(loadWorkerOf({ ...worker, capacity: { ...capacity, freeDiskMib: 0 } }).detail).toBe('Out of memory or disk space')
-    expect(loadWorkerOf({ ...worker, busy: true }).detail).toBe('Running a task')
-    expect(loadWorkerOf({ ...worker, busy: true, task }).detail).toBe('Fix it · Meridian')
+    // How busy it is against its number, never as one task: an older release takes one.
+    expect(loadWorkerOf({ ...worker, busy: true }).detail).toBe('1 of 1 at work')
+    expect(loadWorkerOf({ ...worker, busy: true, task }).detail).toBe('1 of 1 at work')
+    const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
+    const two = { ...worker, capacity, atOnce, tasks: [task, { ...task, taskId: 't2', title: 'Fix that' }], task }
+    expect(loadWorkerOf(two).detail).toBe('2 of 3 at work · 2 GB free')
+    expect(loadWorkerOf({ ...two, tasks: [], task: null }).detail).toBe('2 GB memory free')
     expect(loadWorkerOf(worker).detail).toBe('Ready for a task')
     expect(loadWorkerOf({ ...worker, capacity }).detail).toBe('2 GB memory free')
   })
@@ -194,7 +199,7 @@ describe('a worker, as the window lists it', () => {
       kind: null,
       memoryFree: null,
       diskFree: null,
-      task: null,
+      tasks: [],
       managed: false,
       reachable: false,
       stranded: false,
@@ -211,7 +216,7 @@ describe('a worker, as the window lists it', () => {
       kind: 'Linux · arm64 · 1 core',
       memoryFree: '2 GB',
       diskFree: '640 MB',
-      task: { id: 'thr_1', title: 'Fix it', project: 'Meridian' },
+      tasks: [{ id: 'thr_1', title: 'Fix it', project: 'Meridian' }],
       managed: true,
       reachable: true,
       stranded: true,

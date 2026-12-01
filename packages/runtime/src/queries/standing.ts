@@ -10,7 +10,6 @@ import {
   type BlockerStanding,
   type ThreadItem,
   type Queued,
-  workerName,
 } from '@althar/contracts'
 import { Deferred, Duration, Effect, Option, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
@@ -21,6 +20,7 @@ import { externalWaitOf } from '../externalWaits'
 import { homeOnlyOf, workerRequirementFields } from '../workerRequirements'
 import { noteUnsure, nowFor } from '../standsOn'
 import { Busy } from '../Busy'
+import { enrolledName } from '../homeWorkers'
 import { unstartedIn } from '../waits'
 import { placedOn } from '../placedOn'
 import { beforeFirstStep, checkoutWaitOf, planWaits, reviewerChange } from '../runRecords'
@@ -149,21 +149,12 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
     return yield* readWorkPlaces.pipe(Effect.onExit((exit) => Deferred.done(places, exit)))
   })
 
-  /** A worker as the window names it: as the person added it, else by its system and the end of its id. */
-  const workerNamed = (workerId: string) => {
-    const worker = config.workers?.enrolled?.()?.find((one) => one.workerId === workerId)
-    return workerName({
-      workerId,
-      ...(worker?.name === undefined ? {} : { name: worker.name }),
-      ...(worker?.capacity === undefined ? {} : { capacity: worker.capacity }),
-    })
-  }
-
   /**
    * What a task with work waiting says it waits for. None while one of its own agents is starting or in a turn: the task is at
    * work, and what else of it waits (a helper, say) goes on beside that. Else the count and holders are every agent at
    * work here, those on workers left out, as the load peek counts them. Held back for now, it says why. Waiting for the
-   * home's worker its plan placed it on, what holds it is that worker's task, by the worker's name.
+   * home's worker its plan placed it on, what holds it is the tasks at work there, against that worker's own number, by
+   * the worker's name.
    */
   const queuedNow = (taskId: string) =>
     Effect.gen(function* () {
@@ -173,7 +164,17 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       const held = (yield* busy.held).get(taskId)
       const worker = (yield* busy.waitsForWorker).get(taskId)
       const holders = now.holders.filter((_, i) => away[i] === worker)
-      if (worker !== undefined) return { ...now, busy: holders.length, atOnce: 1, holders, worker: workerNamed(worker) } satisfies Queued
+      // Waiting for its worker, it waits for as many tasks at work there as the worker's own number.
+      if (worker !== undefined) {
+        const load = (yield* busy.workers).get(worker)
+        return {
+          ...now,
+          busy: load?.running.length ?? new Set(holders.map((holder) => holder.taskId)).size,
+          atOnce: load?.atOnce.count ?? 1,
+          holders,
+          worker: enrolledName(config.workers, worker),
+        } satisfies Queued
+      }
       return { ...now, busy: holders.length, holders, ...(held === undefined ? {} : { held }) } satisfies Queued
     })
 

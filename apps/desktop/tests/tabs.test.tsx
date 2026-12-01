@@ -644,7 +644,7 @@ describe('how hard the Mac works, in the bar', () => {
     const load = await peek()
     expect(await load.findByRole('heading', { name: 'Workers' })).toBeTruthy()
     expect(load.getByRole('heading', { name: 'Running on This Mac' })).toBeTruthy()
-    expect(load.getByRole('button', { name: /^Linux worker 222222/ }).textContent).toContain('Fix the login redirect · meridian')
+    expect(load.getByRole('button', { name: /^Linux worker 222222/ }).textContent).toContain('1 of 1 at work · 12.4 GB free')
     expect(load.getByRole('button', { name: /^Linux worker 111111/ }).textContent).toContain('12.4 GB memory free')
     expect(load.getByRole('button', { name: /^Linux worker 333333/ }).textContent).toContain('Offline')
 
