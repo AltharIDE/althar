@@ -26,6 +26,7 @@ describe('page meta', () => {
       '/',
       '/changelog',
       '/docs',
+      '/docs/agents',
       '/enterprise',
       '/office-hours',
       '/pair',

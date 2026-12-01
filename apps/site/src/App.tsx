@@ -22,6 +22,7 @@ const PAGES: Record<string, ComponentType> = {
   '/thesis': Thesis,
   '/wallpaper': Wallpaper,
   '/docs': Docs,
+  '/docs/agents': Docs,
   '/changelog': Changelog,
   '/office-hours': OfficeHours,
   '/privacy': Privacy,

@@ -71,6 +71,15 @@ export const PAGE_META = {
     image: '/og/home.jpg',
     index: true,
   },
+  '/docs/agents': {
+    path: '/docs/agents',
+    name: 'Agents',
+    title: 'Agents · Althar docs',
+    description:
+      'The ten coding agents Althar runs, what pays for each, where it comes from, and how it signs in, with more than one account.',
+    image: '/og/home.jpg',
+    index: true,
+  },
   '/office-hours': {
     path: '/office-hours',
     name: 'Office hours',
