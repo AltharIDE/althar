@@ -68,7 +68,7 @@ export const threadsHandlers = ({
           addItem({ projectId: result.projectId, threadId }, 'notice', {
             source: 'runtime',
             severity: 'info',
-            title: goalLine(control, result.before, result.goal),
+            title: goalLine(control, result.before, result.goal, goalSetter),
           }),
           store,
         )

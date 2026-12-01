@@ -326,6 +326,11 @@ describe('the authenticated private API', () => {
             lead: { agentId: 'codex' },
           })
           assert.strictEqual(set?.status, 'active')
+          // Its thread says it was set from another connection, not as the person's own.
+          const lines = (yield* api.GetThread({ threadId: task.threadId })).items.flatMap((item) =>
+            item.kind === 'notice' ? [item.content.title] : [],
+          )
+          assert.include(lines, `A goal was set from another connection: ${objective}`)
           // Kept as the socket's, and its turns are Althar's, as a socket's message's are: never the person's.
           const [round] = yield* until(
             sql<{ id: string; sessionId: string; origin: string; prompt: string }>`

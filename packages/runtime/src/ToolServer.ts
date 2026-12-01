@@ -41,6 +41,7 @@ export interface ToolAccess {
   readonly origin?: TurnWord['origin']
   readonly turnId?: string | null
   readonly messages?: ReadonlyArray<string>
+  readonly socketMessages?: ReadonlyArray<string>
 }
 
 /** How long a connection an agent keeps open for its next call stays open: longer than a model thinks between calls. */

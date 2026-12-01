@@ -455,7 +455,10 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           : null
       const turnId = yield* newId(Ids.turnDelivery)
       const words = promptFor(inputs, briefed, withRecords(becameWork))
-      const withGoal = activeGoal === null ? words : `${goalBrief(activeGoal, goalRound, turnId)}\n\n${words}`
+      // What the goal's brief says of the latest message: the person's only where they sent it, from the window or a paired device.
+      const latest = inputs.filter((input) => input.state === 'queued').at(-1)
+      const personsLatest = latest?.author === 'person' && (latest.senderKind === 'window' || latest.senderKind === 'paired_device')
+      const withGoal = activeGoal === null ? words : `${goalBrief(activeGoal, goalRound, turnId, personsLatest)}\n\n${words}`
       let prompt = compacting ? COMPACT : asTold(running.entry.definition, withGoal)
       const [session] = yield* sql<{
         model: string | null
