@@ -72,13 +72,16 @@ export interface BackgroundService {
   readonly settled: Effect.Effect<void>
   /**
    * For tests: asks each loop of that name for its next round now, cutting its sleep short, and is over once that round
-   * is. It fails as that round failed, or as the loop ended before it; and at once where nothing runs by that name.
+   * is. It fails as that round failed, or as the loop ended before it; and at once where no loop runs by that name, work
+   * forked once (`fork`) included, which has no round to ask for.
    */
   readonly tick: (name: string) => Effect.Effect<void, unknown>
 }
 
 interface Entry {
   readonly name: string
+  /** A loop, with rounds a tick asks for; else work forked once (`fork`), one round from fork to end. */
+  readonly loop: boolean
   busy: number
   /** Sleeping through the registry now: between rounds, or gathering in one. */
   sleeping: number
@@ -91,7 +94,16 @@ interface Entry {
   waiting: Array<{ readonly to: number; readonly told: Deferred.Deferred<void, unknown> }>
 }
 
-const entryOf = (name: string): Entry => ({ name, busy: 0, sleeping: 0, rounds: 0, tickedTo: 0, tick: Deferred.makeUnsafe(), waiting: [] })
+const entryOf = (name: string, loop: boolean): Entry => ({
+  name,
+  loop,
+  busy: 0,
+  sleeping: 0,
+  rounds: 0,
+  tickedTo: 0,
+  tick: Deferred.makeUnsafe(),
+  waiting: [],
+})
 
 /** What a tick that waited for a round is told where the work ended or was stopped before that round was over. */
 const before = (name: string, exit: Exit.Exit<unknown, unknown>): Exit.Exit<void, unknown> =>
@@ -143,7 +155,7 @@ export const makeBackground = (): BackgroundService => {
 
   const start = <A, E, R>(name: string, work: (loop: Loop) => Effect.Effect<A, E, R>, scope: Scope.Scope) =>
     Effect.suspend(() => {
-      const entry = entryOf(name)
+      const entry = entryOf(name, true)
       const loop: Loop = {
         round: (effect) =>
           Effect.acquireUseRelease(
@@ -165,7 +177,7 @@ export const makeBackground = (): BackgroundService => {
   const forkOne = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>, scope: Scope.Scope) =>
     Effect.suspend(() => {
       // Busy from the moment it is forked, before its fiber first runs: whatever waits for its round sees it at once.
-      const entry = entryOf(name)
+      const entry = entryOf(name, false)
       entry.busy = 1
       // Its one round ends as its fiber does, before it goes.
       return known(
@@ -219,8 +231,16 @@ export const makeBackground = (): BackgroundService => {
     }),
     tick: (name) =>
       Effect.suspend(() => {
-        const named = [...entries].filter((entry) => entry.name === name)
-        if (named.length === 0) return Effect.fail(new Cause.NoSuchElementError(`No background work is named ${name}.`))
+        const all = [...entries].filter((entry) => entry.name === name)
+        const named = all.filter((entry) => entry.loop)
+        if (named.length === 0)
+          return Effect.fail(
+            new Cause.NoSuchElementError(
+              all.length === 0
+                ? `No background work is named ${name}.`
+                : `${name} is work forked once, with no rounds to ask for: settle waits for it to end.`,
+            ),
+          )
         const told = named.map((entry) => {
           // Gathering in a round, it is that round; at work in one, the next; otherwise the next to begin.
           const to = entry.rounds + (entry.busy > 0 && entry.sleeping === 0 ? 2 : 1)

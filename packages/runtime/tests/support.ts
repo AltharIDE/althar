@@ -618,7 +618,9 @@ const inTime = <A, E>(waiting: Effect.Effect<A, E>, what: string, where: string 
 /**
  * Waits until nothing the runtime's registry knows (Background.ts) is in a round: a loop's rounds, each with the
  * moment a woken loop gathers in, and what a round hands on through `fork`. What a round forks any other way isn't
- * waited for (`runtime-unnamed-forks` counts it): a test waits for what that work does instead.
+ * waited for (`runtime-unnamed-forks` counts it): a test waits for what that work does instead. A gather sleeps on the
+ * Clock: on the test's clock, a test that woke a loop moves the clock on (`TestClock.adjust`) or ticks the loop, or
+ * this waits to its deadline.
  */
 export const settle = () => {
   const where = askedFrom()

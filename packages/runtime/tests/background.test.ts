@@ -12,6 +12,9 @@ import { settle, tick } from './support'
  */
 
 /** What the registry says of the work of that name. */
+/** More turns of the scheduler than a settle that nothing holds takes to be over (six). */
+const turns = Effect.forEach(Array.from({ length: 12 }), () => Effect.yieldNow, { discard: true })
+
 const named = (name: string) =>
   Effect.flatMap(Background, (background) => Effect.map(background.running, (running) => running.find((work) => work.name === name)))
 
@@ -173,7 +176,8 @@ describe('background work by name', () => {
       )
       yield* Queue.offer(wake, undefined)
       const settled = yield* Effect.forkChild(settle())
-      yield* Effect.yieldNow
+      // As many turns as a settle not held by the round would take to be over, and more.
+      yield* turns
       assert.isUndefined(settled.pollUnsafe(), 'the round gathers')
       yield* tick('Woken')
       yield* Fiber.join(settled)
@@ -187,9 +191,11 @@ describe('background work by name', () => {
       const open = yield* Deferred.make<void>()
       yield* background.run('Handing', (loop) => Effect.andThen(loop.round(background.fork('Handed', Deferred.await(open))), Effect.never))
       const settled = yield* Effect.forkChild(settle())
-      yield* Effect.yieldNow
+      yield* turns
       assert.deepStrictEqual(yield* named('Handed'), { name: 'Handed', busy: true, rounds: 0, ticked: false })
       assert.isUndefined(settled.pollUnsafe(), 'what the round handed on is under way')
+      // Forked once, it has no round to ask for.
+      assert.include(String(yield* Effect.flip(tick('Handed'))), 'forked once')
       yield* Deferred.succeed(open, undefined)
       yield* Fiber.join(settled)
       assert.isUndefined(yield* named('Handed'))
