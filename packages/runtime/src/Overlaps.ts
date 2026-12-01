@@ -3,6 +3,7 @@ import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, type Crypto, Effect, Layer, Semaphore, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { envelope } from './envelope'
 import { Instance } from './Instance'
 import { Live, type LiveEvent } from './Live'
@@ -203,7 +204,8 @@ export class Overlaps extends Context.Service<
           if (taskId !== null) yield* ask(taskId)
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at whether a lead’s change meets another task’s', cause)))
 
-      yield* Effect.forkScoped(provide(Stream.runForEach(yield* live.subscribe, onLive)))
+      const events = yield* live.subscribe
+      yield* (yield* Background).run('Overlaps.heard', (loop) => provide(Stream.runForEach(events, (event) => loop.round(onLive(event)))))
 
       return Overlaps.of({ look: (taskId) => one.withPermits(1)(looked(taskId)) })
     }),

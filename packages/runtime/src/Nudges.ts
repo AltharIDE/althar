@@ -14,6 +14,7 @@ import { Ledger } from '@althar/persistence-sqlite'
 import { Cause, Context, Duration, Effect, Layer, Option, PubSub, Ref, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { field, text } from './changeSnapshot'
 import { Agents } from './Config'
 import { outStep } from './Limits'
@@ -222,20 +223,25 @@ export class Nudges extends Context.Service<
         )
 
       // What needs the person is read again whenever a change that bears on it is recorded, and what is new is said once.
-      yield* Effect.forkScoped(
+      yield* (yield* Background).run('Nudges.read', (loop) =>
         Effect.gen(function* () {
           const grown = yield* ledger.listen
           let seen: ReadonlyMap<string, unknown> | undefined
           const round = Effect.gen(function* () {
-            const cursor = yield* latest
-            const { found: now, count } = yield* needs
-            if (seen !== undefined) for (const [key, nudge] of now) if (!seen.has(key)) yield* PubSub.publish(published, nudge)
-            if ((yield* Ref.getAndSet(waiting, count)) !== count || seen === undefined)
-              yield* PubSub.publish(published, { _tag: 'Waiting', count })
-            const busy = yield* runs
-            if ((yield* Ref.getAndSet(working, busy)) !== busy || seen === undefined)
-              yield* PubSub.publish(published, { _tag: 'Working', working: busy })
-            seen = now
+            const cursor = yield* loop.round(
+              Effect.gen(function* () {
+                const from = yield* latest
+                const { found: now, count } = yield* needs
+                if (seen !== undefined) for (const [key, nudge] of now) if (!seen.has(key)) yield* PubSub.publish(published, nudge)
+                if ((yield* Ref.getAndSet(waiting, count)) !== count || seen === undefined)
+                  yield* PubSub.publish(published, { _tag: 'Waiting', count })
+                const busy = yield* runs
+                if ((yield* Ref.getAndSet(working, busy)) !== busy || seen === undefined)
+                  yield* PubSub.publish(published, { _tag: 'Working', working: busy })
+                seen = now
+                return from
+              }),
+            )
             // Changes are gathered for a moment, so a burst is read once.
             do {
               yield* grown

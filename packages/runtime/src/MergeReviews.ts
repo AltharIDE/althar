@@ -6,6 +6,7 @@ import type { Ledger } from '@althar/persistence-sqlite'
 import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, Scope, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { Agents } from './Config'
 import { Models } from './Models'
 import { afterMergeNow, bringsBack, TASK_AFTER_MERGE_SET, type TaskAfterMerge } from './afterMergeReview'
@@ -984,13 +985,15 @@ export class MergeReviews extends Context.Service<
           yield* Effect.forkIn(provide(doneWith(row, event.threadId)), scope)
         })
       const events = yield* live.subscribe
-      yield* Effect.forkScoped(
+      yield* (yield* Background).run('MergeReviews.watched', (loop) =>
         Stream.runForEach(events, (event) =>
           event._tag !== 'TurnEnded'
             ? Effect.void
-            : provide(watched(event)).pipe(
-                Effect.catchCause((cause) =>
-                  Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a review after a merge', cause),
+            : loop.round(
+                provide(watched(event)).pipe(
+                  Effect.catchCause((cause) =>
+                    Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a review after a merge', cause),
+                  ),
                 ),
               ),
         ),
