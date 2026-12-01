@@ -108,7 +108,6 @@ export function CloneInto({
       where={into?.where ?? null}
       // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once.
       onWhere={() => void where()}
-      // oxlint-disable-next-line althar/press-at-once -- With nowhere to clone to, the system's folder picker is what the press shows, at once; else it is put away and the clone shows on the map.
       onClone={() => {
         if (choice === null) return
         if (checkout !== null && choice.here !== null) {

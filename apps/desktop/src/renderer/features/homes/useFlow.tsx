@@ -64,7 +64,6 @@ const usePair = (homes: HomesHost, onDone: () => void) => {
       if (homes.pair === undefined || info === null || pending || name.trim() === '') return
       setPending(true)
       setProblem(null)
-      // oxlint-disable-next-line althar/press-at-once -- only the home can say the code holds; the button shows it's under way.
       void homes
         .pair(code.trim(), name.trim())
         .then(() => {

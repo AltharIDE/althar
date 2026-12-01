@@ -203,7 +203,7 @@ work in flight follows, rather than a refactor under it.
 | Runtime forks that don't start by name | 178 on 1 Dec, 142 after 2.1's first slice | `measures.json` |
 | Places that write a status | 26 node attempts, 21 attention requests, 12 tasks | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
-| Presses in the window that wait on their answer | 53 (1 Dec), most of them on purpose | `measures.json` |
+| Presses in the window that wait on their answer | 151 (1 Dec), some on purpose | `measures.json` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
 | Lines with no coverage gate | about 43k | by hand |
