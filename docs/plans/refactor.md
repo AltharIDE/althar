@@ -489,6 +489,44 @@ process (3.7).
     call still takes the task's issue where it names none; whether a lead
     should read its own is a decision.
 
+- **3.2 Code hosts behind their adapters (M).** Landed: what differs between
+  code hosts is said by each host's adapter, behind the connectors' one port,
+  `CodeHost`: what a connection's host can do (`capabilities`, as before),
+  and what its product does its own way, the same on every connection and
+  read without one (`hosting`, on every host an adapter or the fake makes, and
+  on `products`). That is its service's name, its command line, its hourly
+  allowance, the ref a change's head is kept at, Data Center's `scm/` and
+  pages, whether it takes teams as reviewers, reads checks at a branch, lets
+  an author give a verdict, draws `<picture>`, holds a merge or an auto-merge
+  to a head and runs a pipeline again whole; its words (its queue's button,
+  why a check doesn't run again, what a token needs to push); and the calls
+  Althar makes of its API past the model (a change's path, reviewers, a
+  thread resolved, a draft, a search), built in its adapter and sent through
+  the connection's API as before, which the connectors' tests check per
+  host. A tracker says whether its issues are a repository's
+  (`repositories`) and why it can't set a field (`gaps`), and its product
+  how long a batch waits between issues (`paced`). The runtime asks these:
+  its 63 comparisons of a code host's name, and those of Bitbucket's two
+  products and the tables by host the measure didn't see, are gone but one,
+  a skill's source in the store, which names no host. `althar/no-host-names`
+  refuses a code host's name compared, matched, looked for in a list written
+  there or keyed on in the runtime's `src`. Every host makes the same
+  requests and says the same words but in two places, each now one fact said
+  once: a lead hears why a Bitbucket Cloud check doesn't run again as the
+  coordinator does (only a pipeline runs again, and it isn't one), where it
+  heard that Bitbucket's checks don't, which its pipelines do; and a pull request on Bitbucket Data Center is fetched by its
+  own ref, as a review fetches it, so a fork's is fetched where it was
+  refused. A refusal one of the calls makes is logged at info, as a host's
+  answer is, and an answer it can't read is said as that, not as the agent's
+  arguments. Left: the trackers the same way, whose names the runtime still
+  compares 26 times in six modules (Linear's, Jira's, Trello's and ClickUp's
+  labels, assignees, attachments, account probe and comment requests); words
+  that name the one host with a gap (Bitbucket Cloud's merge at a head, its
+  manual steps and whole pipelines, GitHub's teams and search), said in the
+  runtime where a host's `says` could say them for another host with the
+  same gap; and the fake service, which picks its words and capabilities by
+  its product's name, where it could take its adapter's.
+
 - **3.4 The fake agent split, with no fake reading the briefs (M).** Landed, its
   first slice: a runtime test says what the fake agent does, turn by turn, in
   a script (`packages/provider-adapters/src/testing/script.ts`): each role's
@@ -665,7 +703,7 @@ work in flight follows, rather than a refactor under it.
 | Edits to add one RPC | 7, five of them mechanical | by hand |
 | Runtime modules on a value import cycle | 45 (cycles of 28, 8, 6 and 3) | `measures.json`, and lint |
 | `json_extract` calls in the runtime | 372 | `measures.json` |
-| Code-host and agent name comparisons in the runtime | 62 and 58 | `measures.json` |
+| Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2 | `measures.json`, and lint for code hosts |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
@@ -726,6 +764,10 @@ work in flight follows, rather than a refactor under it.
   channels to main are typed in one module, and `main.ts` only puts the main
   process's parts together. Left from it: the utility processes' messages,
   and schemas for what main is sent.
+- **3.2** has landed (above): what differs between code hosts is said by
+  each host's adapter, and lint refuses a host's name decided by in the
+  runtime. Left from it: the trackers' names, the words that name the one
+  host with a gap, and the fake's choice by name.
 - **3.5** has landed (above): `API_VERSION` is a major version, the wire check
   judges a newer client on an older home too, every client is told what its
   home has, and one of another major says which to update. Left from it: a
