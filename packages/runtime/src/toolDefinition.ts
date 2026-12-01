@@ -1,5 +1,5 @@
 import { ConnectorFailed } from '@althar/connectors'
-import { Cause, Effect, Schema } from 'effect'
+import { Cause, Effect, Schema, type Scope } from 'effect'
 
 import { redact } from './diagnostics'
 import type { AskedAction } from './Errands'
@@ -67,6 +67,14 @@ export type Tool<R = never> = ToolBase &
 export type ToolNeeds<T> = T extends Tool<infer R> ? R : never
 
 /**
+ * A call runs in no scope of the server's, as a tool's call never did: what it opens it closes, in a scope of its own
+ * (`Effect.scoped`), rather than on the lifetime of the module that serves it.
+ */
+type ScopeFree<R> = [Extract<R, Scope.Scope>] extends [never]
+  ? unknown
+  : { readonly scope: 'A tool’s call needs no Scope: give what it opens a scope of its own, with Effect.scoped' }
+
+/**
  * Whether a failure is a service's answer to what the agent asked, a refusal in all but name: a code host's or a
  * tracker's 401, 403, 404, 422 or 429, as an agent probing its API meets them. Anything else is Althar's own failing.
  */
@@ -126,7 +134,7 @@ type ToolDefinition<A, R> = Omit<ToolBase, typeof defined | 'roles'> & {
  * and anything the call fails with but a refusal, or dies of, is logged (`logged`) and said to the agent in words.
  * Served with `serve`.
  */
-export const defineTool = <A = void, R = never>(definition: ToolDefinition<A, R>): Tool<R> => {
+export const defineTool = <A = void, R = never>(definition: ToolDefinition<A, R> & ScopeFree<R>): Tool<R> => {
   const { roles, decode, unreadable, failed, ...said }: ToolDefinition<A, R> = definition
   const read: (input: unknown) => Effect.Effect<A, ToolRefused> =
     decode === undefined
