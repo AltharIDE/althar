@@ -207,12 +207,15 @@ Its first slices start beside Phase 1.
   restart doesn't carry on already and what is safe twice: a quick task's
   first write branched, a lead's commits held and pushed and its branches
   followed, a helper's result brought to its lead. Runs, Changes and Helpers
-  still hear sessions, the person and the connection on Live, so each keeps a
-  turn's end in its place among them (`inPlace`), the order their one stream
-  kept. Tests end a turn no agent ran with `endTurn` and settle. Left: what
+  still hear sessions, the person and the connection on Live, so FollowUps
+  runs that loop of theirs (`among`), and a turn's end runs as the loop hears
+  it, the order their one stream kept, though two turns' ends may be given in
+  one order and said in the other; should the loop end, what waits for its
+  place goes on in the order given. Tests end a turn no agent ran with
+  `endTurn` and settle. Left: what
   follows a session's end, the person's words, a turn's start, a call closed
   and the connection, which Runs, Changes, Helpers, Busy and Situations still
-  take from Live, after which `inPlace` goes; Stalls, Busy's wake, Overlaps
+  take from Live, after which `among` goes; Stalls, Busy's wake, Overlaps
   and the wait on a review's turn read a turn's end on Live as what happens
   now, and stay; the coordinator's drafts with no plan are known in memory
   only, so a restart still loses them; Changes' hold and push at launch
