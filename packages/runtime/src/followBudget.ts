@@ -1,4 +1,4 @@
-import type { Allowance, Product } from '@althar/connectors'
+import { type Allowance, type Product, products } from '@althar/connectors'
 
 /*
  * What following every open pull request may ask of a code host (ADR-081):
@@ -13,26 +13,20 @@ export const HOUR = 3_600_000
 /** The share of a host's hourly allowance that following may use: one in this many. */
 export const SHARE = 5
 
-/**
- * What a host allows an account an hour where it doesn't say. GitHub's is
- * 5,000; Bitbucket Cloud's at least 1,000, and a Data Center's is its
- * administrator's, taken as that too. GitLab's is set by its administrator,
- * and by the minute on gitlab.com: one request a second stands in.
- */
-const ALLOWED: Readonly<Partial<Record<Product, number>>> = {
-  github: 5_000,
-  gitlab: 3_600,
-  bitbucket_cloud: 1_000,
-  bitbucket_dc: 1_000,
-}
+/** What a service that isn't a code host is taken to allow an hour, where it doesn't say. */
 const FALLBACK = 1_000
 
-/** What the host allows an hour: by its headers where it sends them, else by what is usual for it. */
+/**
+ * What the host allows an hour: by its headers where it sends them, else by
+ * what is usual for it, as its adapter says (`hosting.allowance`). A header
+ * that is a minute's figure, as GitLab's is whatever period its
+ * administrator set, is scaled to an hour.
+ */
 export const allowedAnHour = (product: Product, allowance: Allowance | undefined): number => {
+  const usual = products[product].hosting?.allowance
   const limit = allowance?.limit
-  if (limit === undefined || limit <= 0) return ALLOWED[product] ?? FALLBACK
-  // GitLab's header is a per-minute figure, scaled to a minute whatever period its administrator set.
-  return product === 'gitlab' ? limit * 60 : limit
+  if (limit === undefined || limit <= 0) return usual?.hourly ?? FALLBACK
+  return usual?.perMinute === true ? limit * 60 : limit
 }
 
 /** How many requests following may spend an hour on this host. */

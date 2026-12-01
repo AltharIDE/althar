@@ -248,15 +248,14 @@ export class Fetches extends Context.Service<
           return { reach, ref }
         })
 
-      /** The host's own ref for a pull request, which a fork's has too: GitHub's and GitLab's; Bitbucket keeps none to fetch. */
+      /**
+       * The host's own ref for a pull request, which a fork's has too (`hosting.changeRef`): Bitbucket Cloud keeps none to
+       * fetch. On a host Althar can't ask, GitHub's and GitLab's are each tried.
+       */
       const changeRefOf = (host: CodeHost | null, number: number) =>
         host === null
           ? [`refs/pull/${number}/head`, `refs/merge-requests/${number}/head`]
-          : host.product === 'github'
-            ? [`refs/pull/${number}/head`]
-            : host.product === 'gitlab'
-              ? [`refs/merge-requests/${number}/head`]
-              : []
+          : [host.hosting.changeRef(number)].filter((ref) => ref !== null)
 
       const fetchPull = (repository: string, which: string) =>
         Effect.gen(function* () {

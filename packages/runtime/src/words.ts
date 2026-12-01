@@ -652,11 +652,13 @@ export const refusedSignIn = (
   if (cause === 'role')
     return `${service} won’t take a push to ${repository} from ${account}: the account may only read there. Ask its owners for write access, or connect ${service} as an account that can push, then try again.`
   const owner = repository.split('/')[0] ?? repository
+  // What a token needs to push, where the host's tokens say it.
+  const writes = Object.values(products).find((info) => info.product === product)?.hosting?.says.tokenWrites
   const fix =
     kind === 'app'
       ? `Give Althar’s app access to ${repository} on ${owner}`
-      : product === 'github'
-        ? `Give the token write access to ${repository} (a fine-grained token’s Contents: Read and write, made for ${owner}), or connect ${service} with one that can push there`
+      : writes != null
+        ? `Give the token write access to ${repository} (${writes(owner)}), or connect ${service} with one that can push there`
         : `Give the token write access to ${repository}, or connect ${service} with one that can push there`
   // The host said it is about writing: the sign-in reads there, and may not push.
   if (cause === 'token' || /write access|permission to \S+ denied|not allowed to push/i.test(said))

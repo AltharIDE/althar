@@ -22,8 +22,10 @@ import {
   makeServiceApi,
   parseLink,
   parseRemote,
+  plainPage,
   type Product,
   type ProductInfo,
+  products,
   refreshToken,
   type RemoteRef,
   type Service,
@@ -298,7 +300,8 @@ export interface RemotePlace {
 /**
  * A repository's path on its code host, and its page there. A remote repeats
  * an instance's own path (a server at example.org/git), which the path is
- * read under. Bitbucket Data Center's pages are a project's repository,
+ * read under; from there its page is as the host's adapter lays it out
+ * (`hosting.page`): Bitbucket Data Center's is a project's repository,
  * whatever its remote says (`scm/prj/api` over HTTPS), or a person's own.
  */
 export const pageOf = (product: Product, web: string, path: ReadonlyArray<string>) => {
@@ -310,12 +313,7 @@ export const pageOf = (product: Product, web: string, path: ReadonlyArray<string
     // A connection's address is checked when it is made; a hosted one is Althar's own.
   }
   const own = under.every((segment, at) => path[at]?.toLowerCase() === segment.toLowerCase()) ? path.slice(under.length) : path
-  if (product !== 'bitbucket_dc') return { path: own, url: `${base}/${own.join('/')}` }
-  const [key = '', slug = ''] = own[0]?.toLowerCase() === 'scm' ? own.slice(1) : own
-  return {
-    path: [key, slug],
-    url: key.startsWith('~') ? `${base}/users/${key.slice(1)}/repos/${slug}` : `${base}/projects/${key.toUpperCase()}/repos/${slug}`,
-  }
+  return (products[product].hosting?.page ?? plainPage)(base, own)
 }
 
 export interface Adapters {
@@ -630,10 +628,12 @@ export class Connections extends Context.Service<
       const fromCli = (row: Row) =>
         Effect.gen(function* () {
           const kept = yield* stored(row).pipe(Effect.orElseSucceed(() => null))
+          // The tokens only its command line makes, where they say so: gh's, of its OAuth app.
+          const cli = products[row.product].hosting?.cli
           const tool: CliTool | null =
             row.cli === 'none'
               ? null
-              : (row.cli ?? (row.product === 'github' && kept?.kind === 'token' && kept.token.startsWith('gho_') ? 'gh' : null))
+              : (row.cli ?? (cli?.tokens !== undefined && kept?.kind === 'token' && kept.token.startsWith(cli.tokens) ? cli.tool : null))
           if (tool === null) return null
           const said = (what: CliSaid) => ({ tool, said: what })
           const webUrl = yield* cliDestination(row.product, row.webUrl)
@@ -1517,7 +1517,9 @@ export class Connections extends Context.Service<
             : { product, webUrl, tool, account: report.account.login, scopes: report.scopes === null ? null : [...report.scopes] }
         })
 
-      const toolOf = (service: Service): CliTool | null => (service === 'github' ? 'gh' : service === 'gitlab' ? 'glab' : null)
+      /** The command line of a service's code host, whose sign-in a connection can take: gh's, glab's. */
+      const toolOf = (service: Service): CliTool | null =>
+        Object.values(products).find((info) => info.service === service && info.hosting?.cli != null)?.hosting?.cli?.tool ?? null
 
       /** The email the projects commit with: a place's repository's git config, else git's own. */
       const emailOf = (paths: ReadonlyArray<{ readonly project: string; readonly path: string }>) =>

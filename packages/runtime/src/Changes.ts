@@ -723,7 +723,7 @@ export class Changes extends Context.Service<
         readonly workspaceId: string
         readonly cwd: string
         readonly end: string
-        readonly github: boolean
+        readonly seal: boolean
       }) =>
         Effect.gen(function* () {
           const setting = yield* reviewSeal
@@ -737,7 +737,7 @@ export class Changes extends Context.Service<
               )
           const note = unreviewed ? unreviewedNote(record?.passes ?? null) : null
           if (record === null) return note === null ? null : { seal: null, details: null, note }
-          return { seal: input.github ? sealOf(setting.style, record) : null, details: detailsOf(record), note }
+          return { seal: input.seal ? sealOf(setting.style, record) : null, details: detailsOf(record), note }
         }).pipe(Effect.catchCause((cause) => Effect.as(Effect.logWarning('The pull request opens without its review', cause), null)))
 
       /** The hosts of a project's repositories, or of those a task changes, the first first: null for each on none Althar knows. */

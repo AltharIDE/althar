@@ -1,4 +1,4 @@
-import { ConnectorFailed } from '@althar/connectors'
+import { ConnectorFailed, products } from '@althar/connectors'
 import type { ScreenshotNow, ScreenshotsOnChange } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
@@ -444,8 +444,8 @@ const refuse = (why: 'no_pictures', change: ChangeSummary) =>
     message: `${hostName(change.product)} doesn’t take pictures in a ${change.words.noun}’s conversation, so Althar can’t post screenshots there.`,
   })
 
-const hostName = (product: string) =>
-  product === 'github' ? 'GitHub' : product === 'gitlab' ? 'GitLab' : product.startsWith('bitbucket') ? 'Bitbucket' : 'This host'
+/** The service a pull request is on, as its adapter names it: Bitbucket, Cloud's and Data Center's alike. */
+const hostName = (product: string) => Object.values(products).find((info) => info.product === product)?.hosting?.service ?? 'This host'
 
 /** A failure in a few words for the card: a refusal's own, else the host's, else that it failed. */
 const failureWords = (error: unknown): string => {
