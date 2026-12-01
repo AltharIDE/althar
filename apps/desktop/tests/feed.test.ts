@@ -122,7 +122,7 @@ describe('the window’s watch', () => {
     expect(client.listProjects).toHaveBeenCalledTimes(2)
     expect(client.getHome).toHaveBeenCalledTimes(2)
     expect(client.getBoard).toHaveBeenCalledTimes(3)
-    expect(vi.mocked(client.getBoard).mock.calls.filter(([id]) => id === 'p2')).toHaveLength(1)
+    expect(vi.mocked(client.getBoard).mock.calls.filter(([{ projectId }]) => projectId === 'p2')).toHaveLength(1)
     expect(client.listConnections).toHaveBeenCalledTimes(1)
 
     // A change of a task that left its card as it was reads no board, whatever it is of: the runtime says which moved one.
@@ -565,10 +565,10 @@ describe('the window’s reads', () => {
   it('reads the home from where it was pinned, for each window', async () => {
     const { client, cache, read } = opened()
     await cache.fetchQuery(read.home())
-    expect(client.getHome).toHaveBeenLastCalledWith(undefined)
+    expect(client.getHome).toHaveBeenLastCalledWith({ cached: true })
     homeSince(client).since = '2026-10-07T09:00:00.000Z'
     await cache.fetchQuery({ ...read.home(), staleTime: 0 })
-    expect(client.getHome).toHaveBeenLastCalledWith('2026-10-07T09:00:00.000Z')
+    expect(client.getHome).toHaveBeenLastCalledWith({ since: '2026-10-07T09:00:00.000Z', cached: true })
     expect(homeSince(fakeClient().client).since).toBeUndefined()
   })
 

@@ -113,7 +113,7 @@ export function useAsideMoves(client: Client, read: BoardSnapshot | null, projec
           // A clear the runtime answered without settling it (something of it opened meanwhile) says so: a read of the board's
           // own, after the answer, never one another move's refresh may have cancelled (docs/decisions/foundations.md).
           if (move === 'clear' && projectId !== null) {
-            const after = await client.getBoard(projectId).catch(() => null)
+            const after = await client.getBoard({ projectId, cached: true }).catch(() => null)
             const now = after?.tasks.find((one) => one.taskId === task.taskId)
             if (now !== undefined && now.scratch === true && now.phase !== 'settled') {
               drop(task.taskId)

@@ -490,13 +490,13 @@ export const useTask = (threadId: string): TaskModel => {
 
   // Its screen open, the task is seen: when, kept. It moves nothing: a task that finished waits for the person to settle it.
   useEffect(() => {
-    if (taskId !== null) client.seeTask(taskId).catch(() => undefined)
+    if (taskId !== null) client.seeTask({ taskId }).catch(() => undefined)
   }, [client, taskId])
 
   // And as it becomes ready in front of the person, however quickly it got there: it has been seen finishing.
   const phase = snapshot?.task.phase ?? null
   useEffect(() => {
-    if (phase === 'ready' && taskId !== null && document.visibilityState === 'visible') client.seeTask(taskId).catch(() => undefined)
+    if (phase === 'ready' && taskId !== null && document.visibilityState === 'visible') client.seeTask({ taskId }).catch(() => undefined)
   }, [client, taskId, phase])
 
   // Hidden while its screen is kept (`KeptScreens`) as well as gone: the read it gathered for goes, and so does the timer,
@@ -1472,10 +1472,10 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     stopHolding: (holder, id) => act(() => client.stopBackground({ threadId: holder, id })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    moveToFront: () => onTask((taskId) => client.moveInLine(taskId, 0)),
+    moveToFront: () => onTask((taskId) => client.moveInLine({ taskId, to: 0 })),
     startAnyway: () =>
       onTask(
-        (taskId) => client.startAnyway(taskId),
+        (taskId) => client.startAnyway({ taskId }),
         presses.act,
         (task) => ({ ...task, queued: null }),
       ),

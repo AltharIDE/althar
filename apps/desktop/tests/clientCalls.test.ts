@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@althar/testing'
 
 import { type Client, connect, newProjectId } from '../src/renderer/data/client'
+import { homeSince, makeQueryClient, reads } from '../src/renderer/data/reads'
 
 /*
  * What the window's client puts on the wire for each call: what it was
@@ -97,12 +98,17 @@ describe('what the client sends', () => {
 
   it('reads saved cards for the board and home, with a date for home where given', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.getBoard('p1'))).toEqual({ tag: 'GetBoard', payload: { projectId: 'p1', cached: true } })
-    expect(await sent(heard, client.getHome('2026-10-06T18:00:00.000Z'))).toEqual({
+    const read = reads(client)
+    expect(await sent(heard, makeQueryClient().fetchQuery(read.board('p1')))).toEqual({
+      tag: 'GetBoard',
+      payload: { projectId: 'p1', cached: true },
+    })
+    expect((await sent(heard, makeQueryClient().fetchQuery(read.home()))).payload).toEqual({ cached: true })
+    homeSince(client).since = '2026-10-06T18:00:00.000Z'
+    expect(await sent(heard, makeQueryClient().fetchQuery(read.home()))).toEqual({
       tag: 'GetHome',
       payload: { since: '2026-10-06T18:00:00.000Z', cached: true },
     })
-    expect((await sent(heard, client.getHome())).payload).toEqual({ cached: true })
   })
 
   it('sends a bounded search or the requested page of the older catalog', async () => {

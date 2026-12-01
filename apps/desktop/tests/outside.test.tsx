@@ -962,7 +962,7 @@ describe('a task waiting in its project’s line', () => {
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Waiting for a place, 2nd in Up next' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Move to the front of the line' }))
-    expect(client.moveInLine).toHaveBeenCalledWith(thread.task.id, 0)
+    expect(client.moveInLine).toHaveBeenCalledWith({ taskId: thread.task.id, to: 0 })
     // First in line, it has nowhere further to go.
     place = 1
     act(() => emit(changed('task', 't1')))

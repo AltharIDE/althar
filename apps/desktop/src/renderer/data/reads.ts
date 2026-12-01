@@ -138,9 +138,14 @@ export const reads = (client: Client) => ({
   home: () =>
     queryOptions({
       queryKey: keys.home,
-      queryFn: () => client.getHome(homeSince(client).since),
+      queryFn: () => {
+        const { since } = homeSince(client)
+        // The cards as the runtime keeps them, not worked out again for this read.
+        return client.getHome({ ...(since === undefined ? {} : { since }), cached: true })
+      },
     }),
-  board: (projectId: string) => queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard(projectId) }),
+  board: (projectId: string) =>
+    queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard({ projectId, cached: true }) }),
   coordinator: (projectId: string) =>
     queryOptions({
       queryKey: keys.coordinator(projectId),

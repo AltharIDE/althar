@@ -159,15 +159,15 @@ export const useBoard = (projectId: string): BoardModel => {
     showOlder,
     olderError,
     line: {
-      move: (taskId, to) => lined(() => client.moveInLine(taskId, to)),
-      oldestFirst: () => void lined(() => client.lineOldestFirst(projectId)).catch(() => undefined),
+      move: (taskId, to) => lined(() => client.moveInLine({ taskId, to })),
+      oldestFirst: () => void lined(() => client.lineOldestFirst({ projectId })).catch(() => undefined),
       // Stopping its lead's turn between turns lets go of the one that waits (`Interrupt`).
       cancelTurn: (threadId) => void lined(() => client.interrupt({ threadId })).catch(() => undefined),
       startAnyway: (taskId) => {
         setAnyway((now) => new Set(now).add(taskId))
         void lined(async () => {
           // Nothing of it waited any more: it shows as the board reads it.
-          if (!(await client.startAnyway(taskId))) unstart(taskId)
+          if (!(await client.startAnyway({ taskId }))) unstart(taskId)
         }).catch(() => unstart(taskId))
       },
       failed: lineFailed,

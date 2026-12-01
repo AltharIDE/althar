@@ -87,7 +87,7 @@ describe('a task', () => {
     const { client, emit } = fakeClient({ getThread: vi.fn(async () => thread()) })
     withServices(<Task />, client)
     expect(await screen.findByText('Carrying on.')).toBeTruthy()
-    await waitFor(() => expect(client.seeTask).toHaveBeenCalledWith(snapshot().task.id))
+    await waitFor(() => expect(client.seeTask).toHaveBeenCalledWith({ taskId: snapshot().task.id }))
     act(() => emit(changed('task', snapshot().task.id)))
     await waitFor(() => expect(client.getThread).toHaveBeenCalledTimes(2))
     expect(client.seeTask).toHaveBeenCalledTimes(1)

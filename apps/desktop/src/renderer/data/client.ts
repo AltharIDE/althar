@@ -24,9 +24,7 @@ import {
   Api,
   ApiError,
   BACKGROUND,
-  type BoardSnapshot,
   isKnownEvent,
-  type HomeSnapshot,
   clientProtocol,
   LANE_HEADER,
   THREAD_ITEMS_AT_ONCE,
@@ -150,26 +148,14 @@ interface Written {
    * returns, as it returned it.
    */
   readonly behind: <A>(start: () => A) => A
-  /** A project's board: its tasks, by card, and the calls that wait on the person. */
-  readonly getBoard: (projectId: string) => Promise<BoardSnapshot>
   /** The next page of a project's settled tasks, older than the one settled at `before` (`taskId` breaking a tie). */
   readonly getOlderSettled: (projectId: string, before: string, taskId: string) => Promise<ReadonlyArray<BoardTask>>
-  /** The home, across every project; what the loop did from `since`, else from when the person last left the home. */
-  readonly getHome: (since?: string) => Promise<HomeSnapshot>
-  /** The person opened a task's screen: a plain task that finished is done once seen. */
-  readonly seeTask: (taskId: string) => Promise<void>
   /** When finished tasks' folders go from now on (ADR-056). */
   readonly setFolderWait: (wait: FolderWait) => Promise<void>
   /** What a place Althar keeps data in takes on disk (About › Storage), kept for the session by the runtime, or measured again on a refresh; `signal` gives up on it, which stops the walk when no one else waits. */
   readonly getStorageSize: (place: PlaceId, refresh: boolean, signal?: AbortSignal) => Promise<StorageSize>
   /** Removes one finished task's folder by hand, though something holds it: refused where more would be lost than `seen`, what the person was told holds it. */
   readonly removeTaskFolder: (taskId: string, seen: FolderHeld | null) => Promise<FoldersFreed>
-  /** Puts a task waiting for a free agent at a place in its project's line, from 0 the front; the line starts in that order. */
-  readonly moveInLine: (taskId: string, to: number) => Promise<void>
-  /** Puts a project's line back in the order its tasks began waiting. */
-  readonly lineOldestFirst: (projectId: string) => Promise<void>
-  /** Starts what of a task waits for a place now, whatever is free, as the person's own start; false where nothing of it waits. */
-  readonly startAnyway: (taskId: string) => Promise<boolean>
   /** Puts a task on Scratch, or on the board with null. */
   readonly shelveTask: (taskId: string, shelf: 'scratch' | null) => Promise<void>
   /** Stops a helper the task's lead started. */
@@ -510,10 +496,7 @@ export const connect = async (
         behindNow -= 1
       }
     },
-    getBoard: (projectId) => settle(api.GetBoard({ projectId, cached: true })),
     getOlderSettled: (projectId, before, taskId) => settle(api.GetOlderSettled({ projectId, before, taskId })).then((older) => older.tasks),
-    getHome: (since) => settle(api.GetHome(since === undefined ? { cached: true } : { since, cached: true })),
-    seeTask: (taskId) => command((commandId) => api.SeeTask({ commandId, taskId })),
     shelveTask: (taskId, shelf) => command((commandId) => api.ShelveTask({ commandId, taskId, shelf })),
     stopHelper: (taskId, helper) => command((commandId) => api.StopHelper({ commandId, taskId, helper })),
     joinChanges: (taskId, change, into) =>
@@ -532,9 +515,6 @@ export const connect = async (
     setFolderWait: (wait) => command((commandId) => api.SetFolderWait({ commandId, wait })),
     getStorageSize: (place, refresh, signal) => settle(api.GetStorageSize({ place, refresh }), signal),
     removeTaskFolder: (taskId, seen) => command((commandId) => api.RemoveTaskFolder({ commandId, taskId, seen })),
-    moveInLine: (taskId, to) => command((commandId) => api.MoveInLine({ commandId, taskId, to })),
-    lineOldestFirst: (projectId) => command((commandId) => api.LineOldestFirst({ commandId, projectId })),
-    startAnyway: (taskId) => command((commandId) => api.StartAnyway({ commandId, taskId })),
     stopTask: (taskId) => command((commandId) => api.StopTask({ commandId, taskId })),
     resolveConflictsNow: (taskId) => command((commandId) => api.ResolveConflictsNow({ commandId, taskId })),
     lookForConflicts: (projectId) => command((commandId) => api.LookForConflicts({ commandId, projectId })),

@@ -555,17 +555,17 @@ describe('the client’s calls', () => {
   it('says a read nobody waits on goes behind, while what it starts runs; and nothing else', async () => {
     const { client, lanes } = await recording({
       ListProjects: { cursor: 1, projects: [] },
-      GetBoard: { cursor: 1, tasks: [], calls: [], settledTotal: 0 },
+      GetThreadItems: [],
     })
     await client.listProjects()
-    // `getBoard` written by hand and `listProjects` made from the contract, alike.
-    const reading = client.behind(() => Promise.all([client.getBoard('p1'), client.listProjects()]))
+    // `getThreadItems` written by hand and `listProjects` made from the contract, alike.
+    const reading = client.behind(() => Promise.all([client.getThreadItems('th1', ['i1']), client.listProjects()]))
     // Started after it returns, a read is the person's again.
-    await client.getBoard('p1')
+    await client.getThreadItems('th1', ['i1'])
     await reading
     expect(lanes.toSorted(([a], [b]) => a.localeCompare(b))).toEqual([
-      ['GetBoard', BACKGROUND],
-      ['GetBoard', undefined],
+      ['GetThreadItems', BACKGROUND],
+      ['GetThreadItems', undefined],
       ['ListProjects', undefined],
       ['ListProjects', BACKGROUND],
     ])
@@ -576,8 +576,8 @@ describe('the client’s calls', () => {
         throw new Error('no')
       }),
     ).toThrow('no')
-    await client.getBoard('p1')
-    expect(lanes.at(-1)).toEqual(['GetBoard', undefined])
+    await client.getThreadItems('th1', ['i1'])
+    expect(lanes.at(-1)).toEqual(['GetThreadItems', undefined])
     await client.close()
   })
 

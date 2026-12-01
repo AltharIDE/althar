@@ -705,7 +705,7 @@ describe('the board’s model', () => {
 
   it('keeps one project’s settled work to itself, and pages nothing older than work settled at no known time', async () => {
     const { client } = fakeClient({
-      getBoard: vi.fn(async (projectId: string) =>
+      getBoard: vi.fn(async ({ projectId }: { projectId: string }) =>
         projectId === 'p1'
           ? board([settled('s1', '2026-10-01T08:00:00.000Z'), settled('s0', null), settled('s00', null)], [], 5)
           : board([], [], 0),
@@ -725,7 +725,7 @@ describe('the board’s model', () => {
   it('drops a page of older work that arrives once another project shows', async () => {
     let page: (tasks: ReadonlyArray<BoardTask>) => void = () => undefined
     const { client } = fakeClient({
-      getBoard: vi.fn(async (projectId: string) =>
+      getBoard: vi.fn(async ({ projectId }: { projectId: string }) =>
         projectId === 'p1' ? board([settled('s1', '2026-10-01T08:00:00.000Z')], [], 5) : board([], [], 0),
       ),
       getOlderSettled: vi.fn(() => new Promise<ReadonlyArray<BoardTask>>((resolve) => (page = resolve))),

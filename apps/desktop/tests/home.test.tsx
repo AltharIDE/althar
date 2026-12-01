@@ -624,7 +624,7 @@ describe('the home', () => {
     emit(changed('card', 't1', 'th1', 'p2'))
     emit(changed('thread_item', 'i1'))
     await waitFor(() => expect(getHome).toHaveBeenCalledTimes(2))
-    expect(getHome).toHaveBeenLastCalledWith('2026-10-06T18:00:00.000Z')
+    expect(getHome).toHaveBeenLastCalledWith({ since: '2026-10-06T18:00:00.000Z', cached: true })
 
     // Leaving, the runtime hears it.
     view.unmount()
