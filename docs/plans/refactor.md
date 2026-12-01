@@ -249,8 +249,6 @@ work in flight follows, rather than a refactor under it.
     kinds, a notice's step kind, a task's phase and tool-call kinds. Clients
     already released stay intolerant; only clients from this release on read
     what they don't know.
-  - `packages/runtime/tests/settingsTools.test.ts` reads the desktop's files by
-    path, which the selection can't follow, so it still runs only after merge.
   - Windows' smoke test doesn't skip a lapsed quarantine.
   - `shared.ts` in the contract is 2,721 lines: what two or more areas use,
     which 2.4 should thin.
