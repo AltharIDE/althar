@@ -30,8 +30,6 @@ const PAGES: Record<string, ComponentType> = {
   '/enterprise': EnterpriseHome,
   /** The link previews, drawn for scripts/og.ts to screenshot: in development only, and not in the build. */
   ...(import.meta.env.DEV ? { '/og': lazy(() => import('./og/Og').then((m) => ({ default: m.Og }))) } : {}),
-  /** The docs, a prototype: in development only, and not in the build. Delete it once the docs are built. */
-  ...(import.meta.env.DEV ? { '/docs-prototype': lazy(() => import('./docs/prototype/Docs').then((m) => ({ default: m.Docs }))) } : {}),
 }
 
 /** The developer page at the root, and the other pages by path. Any other path is the page that isn't there. */
