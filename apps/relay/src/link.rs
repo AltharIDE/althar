@@ -41,6 +41,7 @@ use crate::{
     router::Holder,
     time::Timestamp,
     tls::{LINK_ALPN, Prefixed},
+    trust::{Bundle, SigningKey},
 };
 
 /// What the link proof's signature is over, before the exported keying material.
@@ -397,6 +398,8 @@ enum End {
     Pass,
     /// A newer link for the home authenticated at this time.
     Displaced(Timestamp),
+    /// The home sent far more control messages than it has reason to.
+    Misbehaved,
     /// The node stopped.
     Stopped,
 }
@@ -410,6 +413,7 @@ impl End {
             Self::Revoked => "revoked",
             Self::Pass => "pass",
             Self::Displaced(_) => "displaced",
+            Self::Misbehaved => "misbehaved",
             Self::Stopped => "drain",
         }
     }
@@ -427,7 +431,7 @@ impl End {
                 reason: Refusal::Pass,
             }),
             Self::Displaced(at) => Some(RelayMessage::Displaced { at: at.to_string() }),
-            Self::Closed | Self::Dead | Self::Stopped => None,
+            Self::Closed | Self::Dead | Self::Misbehaved | Self::Stopped => None,
         }
     }
 }
@@ -553,10 +557,13 @@ async fn run(
         node: node.clone(),
         handle: handle.clone(),
         pass: accepted.pass,
+        verified_with: None,
         control: control_writer,
         expiring_sent: false,
         last_renewal: None,
         draining: false,
+        messages: 0,
+        window_start: Instant::now(),
     };
     let (messages, reader) = read_control(control_reader);
     let end = supervisor
@@ -659,14 +666,22 @@ pub(crate) async fn liveness(mut ping_pong: PingPong, every: Duration) {
     }
 }
 
+/// The most control messages a home may send in a minute; past it, the link closes.
+const MAX_CONTROL_MESSAGES: u32 = 120;
+
 struct Supervisor {
     node: Arc<Node>,
     handle: Arc<LinkHandle>,
     pass: SignedPass,
+    /// The signing key the pass was last checked against; a new bundle that still holds it needs no new check.
+    verified_with: Option<SigningKey>,
     control: SendStream<Bytes>,
     expiring_sent: bool,
     last_renewal: Option<Instant>,
     draining: bool,
+    /// Control messages since `window_start`, which a minute's passing resets.
+    messages: u32,
+    window_start: Instant,
 }
 
 impl Supervisor {
@@ -674,6 +689,37 @@ impl Supervisor {
         // A control frame is small and rare; flow control is left to HTTP/2's own buffering. If the stream is
         // gone, the link is ending and the reader will say so.
         let _ = self.control.send_data(Bytes::from(message.frame()), false);
+    }
+
+    /// Counts a control message; false once the home has sent more this minute than it has any reason to.
+    fn count_message(&mut self) -> bool {
+        if self.window_start.elapsed() >= Duration::from_secs(60) {
+            self.window_start = Instant::now();
+            self.messages = 0;
+        }
+        self.messages += 1;
+        self.messages <= MAX_CONTROL_MESSAGES
+    }
+
+    /// Checks the pass against a new bundle: revoked, or no longer vouched for by a signing key. The signature is
+    /// checked again only when the bundle's key for the pass's `kid` changed, so a bundle that adds a revocation
+    /// costs a link a hash look-up, not a signature check.
+    fn recheck(&mut self, bundle: Option<Arc<Bundle>>) -> Option<End> {
+        let bundle = bundle?;
+        if self.pass.revoked(&bundle) {
+            return Some(End::Revoked);
+        }
+        let key = bundle.key(&self.pass.kid);
+        if key.is_some() && key == self.verified_with.as_ref() {
+            return None;
+        }
+        match self.pass.check_signature(&bundle) {
+            Ok(()) => {
+                self.verified_with = key.cloned();
+                None
+            }
+            Err(_) => Some(End::Pass),
+        }
     }
 
     async fn watch(
@@ -684,7 +730,11 @@ impl Supervisor {
     ) -> End {
         let mut orders = self.handle.orders.subscribe();
         let mut trust = self.node.trust.subscribe();
-        trust.mark_unchanged();
+        // The bundle may have changed since the hello was checked; this also notes the key that checked it.
+        let current = trust.borrow_and_update().clone();
+        if let Some(end) = self.recheck(current) {
+            return end;
+        }
         let (mut orders_open, mut trust_open) = (true, true);
         tokio::pin!(liveness);
         loop {
@@ -694,6 +744,10 @@ impl Supervisor {
             let wake = self.next_check();
             tokio::select! {
                 message = messages.recv() => match message {
+                    Some(Ok(_)) if !self.count_message() => {
+                        warn!(link = %self.handle.id, "more control messages than a home sends; closed");
+                        return End::Misbehaved;
+                    }
                     Some(Ok(HomeMessage::Pass(raw))) => {
                         if let Some(end) = self.renew(raw.get()) {
                             return end;
@@ -733,13 +787,8 @@ impl Supervisor {
                         continue;
                     }
                     let bundle = trust.borrow_and_update().clone();
-                    if let Some(bundle) = bundle {
-                        if self.pass.revoked(&bundle) {
-                            return End::Revoked;
-                        }
-                        if self.pass.check_signature(&bundle).is_err() {
-                            return End::Pass;
-                        }
+                    if let Some(end) = self.recheck(bundle) {
+                        return end;
                     }
                 }
                 result = driver.ended() => {
@@ -814,6 +863,7 @@ impl Supervisor {
         match renewed.check(&bundle, now, &self.node.config.region) {
             Ok(()) if renewed.pass.issued_at >= self.pass.pass.issued_at => {
                 info!(link = %self.handle.id, not_after = %renewed.pass.not_after, "pass renewed");
+                self.verified_with = bundle.key(&renewed.kid).cloned();
                 self.pass = renewed;
                 self.expiring_sent = false;
                 None

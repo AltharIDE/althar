@@ -142,7 +142,7 @@ pub struct Metrics {
     /// How each link's hello ended.
     pub link_handshakes: Family<10>,
     /// Why each link closed.
-    pub link_closes: Family<8>,
+    pub link_closes: Family<9>,
     /// Links held now.
     pub links: Gauge,
     /// How each attempt to open a client's stream to its home ended.
@@ -208,6 +208,7 @@ impl Default for Metrics {
                     "revoked",
                     "pass",
                     "displaced",
+                    "misbehaved",
                     "drain",
                     "other",
                 ],

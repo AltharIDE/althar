@@ -223,6 +223,28 @@ async fn a_renewed_pass_keeps_the_link_past_the_first_ones_end() {
 }
 
 #[tokio::test]
+async fn a_home_that_floods_the_control_stream_is_closed() {
+    let world = World::new();
+    let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
+    let home = linked(&world, &node, HomeOptions::default()).await;
+    for index in 0..120 {
+        home.send(json!({"type": "stats", "index": index}));
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!home.ended.is_cancelled(), "a busy minute is still allowed");
+    home.send(json!({"type": "stats", "index": 120}));
+    assert!(home.ends_within(Duration::from_secs(5)).await);
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            node.metric("althar_relay_link_closes_total{reason=\"misbehaved\"}")
+                .await
+                == Some(1.0)
+        })
+        .await
+    );
+}
+
+#[tokio::test]
 async fn a_pass_that_ends_closes_its_link_with_expired() {
     let world = World::new();
     let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
