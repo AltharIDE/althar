@@ -9,12 +9,12 @@ import { Effect, Option, Schema } from 'effect'
 import { app, BrowserWindow, dialog, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { sshEnvironment, sshProgram } from '@althar/transport-node'
 
-import type { HomeState, OwnSkill, WindowHome } from '../../homes'
+import type { HomeState, WindowHome } from '../../homes'
 import { answer, handPort, hear, tell } from '../ipc'
 import { homeController, type HomeUsageEvent } from './controller'
 import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
-import { ADD, addTo, askDialog, shownOf } from './servers'
+import { ADD, addTo, askDialog, ownSkillsIn, shownOf } from './servers'
 import { homePictures } from './pictures'
 import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
 import { homePartition, homeWindowAllows } from './policy'
@@ -511,8 +511,10 @@ export const startHomeConnections = ({
   answer('althar:homes-this-computer-servers', async (event) => (homeOf(event) === null ? [] : shownOf(await serversHere())))
   answer('althar:homes-this-computer-skills', async (event) => {
     if (homeOf(event) === null) return []
-    const value = await thisComputer.skills()
-    return Array.isArray(value) ? (value as ReadonlyArray<OwnSkill>) : []
+    // Only as the runtime says them: a list of anything else offers none.
+    const skills = ownSkillsIn(await thisComputer.skills())
+    if (skills === null) log('This computer’s skills came in a shape they never have: none are offered.')
+    return skills ?? []
   })
   answer('althar:homes-add-this-computer-servers', async (event, names: unknown, agents: unknown) => {
     const home = homeOf(event)

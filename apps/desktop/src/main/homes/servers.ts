@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
 
 import { clientProtocol, emitterPort, type NewServer, type SyncedAgent, ToolsApi, untraced } from '@althar/contracts'
-import { Cause, Duration, Effect, Exit, Layer, Option } from 'effect'
+import { Cause, Duration, Effect, Exit, Layer, Option, Schema } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
-import type { ServerHere } from '../../homes'
+import type { OwnSkill, ServerHere } from '../../homes'
 
 /*
  * This computer's own MCP servers, added to the home a window is on
@@ -16,7 +16,10 @@ import type { ServerHere } from '../../homes'
  * through a connection of its own to the home. A window is told only each
  * server's name and the variables it reads, so it can say which the home
  * needs set too. A home that doesn't answer in time, or whose window or
- * connection goes meanwhile, is given up on, and the window says so.
+ * connection goes meanwhile, is given up on, and the window says so. The
+ * skills the person added here from GitHub reach a window only as the
+ * runtime says them, each by its name, where it came from, its commit and
+ * the hash of its files; a list of anything else reaches none.
  */
 
 /** A variable read where the server runs: `${NAME}`, or OpenCode's `{env:NAME}`. */
@@ -64,6 +67,19 @@ export const askDialog = (names: ReadonlyArray<string>, home: string) => {
     cancelId: 1,
   }
 }
+
+/** A skill the person added here from GitHub, as this computer's runtime says it (`Host.ownSkills`). */
+const OwnSkillSaid = Schema.Struct({
+  name: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(200)),
+  repo: Schema.String.check(Schema.isPattern(/^[\w.-]+\/[\w.-]+$/)),
+  subpath: Schema.String.check(Schema.isMaxLength(1024)),
+  sha: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/)),
+  treeHash: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+})
+
+/** The skills as the runtime said them; null where what it said isn't that list, which offers none. */
+export const ownSkillsIn = (said: unknown): ReadonlyArray<OwnSkill> | null =>
+  Schema.decodeUnknownOption(Schema.Array(OwnSkillSaid))(said).pipe(Option.getOrNull)
 
 /** What the window is told where the home didn't answer in time, or its window or connection went meanwhile. */
 export const HOME_SILENT = 'The home didn’t answer, so nothing more was added. Try again once it’s connected.'

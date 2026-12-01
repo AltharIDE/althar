@@ -6,7 +6,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { RpcServer } from 'effect/rpc'
 
-import { ADD, addThrough, addTo, askDialog, askText, HOME_SILENT, shownOf, variablesOf } from '../src/main/homes/servers'
+import { ADD, addThrough, addTo, askDialog, askText, HOME_SILENT, ownSkillsIn, shownOf, variablesOf } from '../src/main/homes/servers'
 
 /*
  * This computer's MCP servers, added to a home by main itself: a window is
@@ -132,5 +132,24 @@ describe('this computer’s servers, added to a home by main', () => {
     assert.deepStrictEqual(await addTo(refused, [github], ['claude'], new AbortController().signal), [
       'Reconnect to the home to open its preview.',
     ])
+  })
+})
+
+describe('this computer’s skills, for a home’s window', () => {
+  const skill = { name: 'pdf', repo: 'anthropics/skills', subpath: 'skills/pdf', sha: 'a'.repeat(40), treeHash: 'c'.repeat(64) }
+
+  it('reach the window only as the runtime says them, and none where the list is anything else', () => {
+    assert.deepStrictEqual(ownSkillsIn([skill]), [skill])
+    assert.deepStrictEqual(ownSkillsIn([]), [])
+    for (const malformed of [
+      null,
+      'pdf',
+      { skills: [skill] },
+      [{ ...skill, sha: 'main' }],
+      [{ ...skill, treeHash: undefined }],
+      [{ ...skill, repo: 'https://evil.example/x' }],
+      [skill, { name: '<img src=x>' }],
+    ])
+      assert.isNull(ownSkillsIn(malformed))
   })
 })
