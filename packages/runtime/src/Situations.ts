@@ -1,8 +1,9 @@
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schedule, Stream } from 'effect'
+import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { envelope } from './envelope'
 import { Instance } from './Instance'
 import { Live, type LiveEvent } from './Live'
@@ -228,8 +229,10 @@ export class Situations extends Context.Service<
           yield* sessions.send({ envelope: said, threadId: event.threadId, body, disposition: 'after_current', quiet: true })
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell a lead what the person answered', cause)))
 
-      yield* Effect.forkScoped(look.pipe(Effect.repeat(Schedule.spaced(LOOK_EVERY))))
-      yield* Effect.forkScoped(Stream.runForEach(yield* live.subscribe, (event) => provide(answered(event))))
+      const background = yield* Background
+      yield* background.every('Situations.look', LOOK_EVERY, look, { first: 'now' })
+      const events = yield* live.subscribe
+      yield* background.run('Situations.answered', (loop) => Stream.runForEach(events, (event) => loop.round(provide(answered(event)))))
 
       return Situations.of({ look: () => look })
     }),

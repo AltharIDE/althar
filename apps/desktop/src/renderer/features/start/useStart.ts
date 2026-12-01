@@ -156,6 +156,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
     projects,
     error,
     recheck: recheckNow,
+    // oxlint-disable-next-line althar/press-at-once -- Long work: the row says it downloads as soon as the runtime starts it, read from the press.
     install: async (agentId) => {
       setInstallFailed((now) => Object.fromEntries(Object.entries(now).filter(([id]) => id !== agentId)))
       // The runtime says it downloads as soon as it starts, so the row changes at once; that read is waited for before the
@@ -223,6 +224,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
         },
       ),
     unremoved,
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: busy from the press, the account goes once the runtime has removed it and it is read again.
     removeAnyway: () =>
       changing(async () => {
         if (unremoved !== null) {

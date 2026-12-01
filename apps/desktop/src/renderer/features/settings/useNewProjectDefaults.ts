@@ -1,10 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback } from 'react'
 
-import { type AppSettings, type NewProjectDefaults, type NewProjectDefaultsChange, rotatesAccounts } from '@althar/contracts'
+import { type NewProjectDefaults, type NewProjectDefaultsChange, rotatesAccounts } from '@althar/contracts'
 
-import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
+import { useSetting } from './useSetting'
 
 /*
  * What the rules of a project start with when it is made, as Settings shows
@@ -23,31 +22,18 @@ export interface NewProjectDefaultsModel {
 
 /** Null until the settings are read. */
 export const useNewProjectDefaults = (): NewProjectDefaultsModel | null => {
-  const { client, cache } = useServices()
-  const settings = useQuery(reads(client).settings()).data
-  const [failed, setFailed] = useState(false)
-  // Changes in the order they were made: only the latest failing reads again.
-  const made = useRef(0)
-
+  const { client } = useServices()
+  const { settings, failed, change } = useSetting()
   const set = useCallback(
-    (change: NewProjectDefaultsChange) => {
-      const at = ++made.current
-      const given = Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined))
-      if (change.accountStrategy !== undefined) given['rotateAccounts'] = rotatesAccounts(change.accountStrategy)
-      cache.setQueryData<AppSettings>(keys.settings, (was) =>
-        was === undefined ? was : { ...was, newProjects: { ...was.newProjects, ...given } },
-      )
-      setFailed(false)
-      client.setNewProjectDefaults(change).then(
-        () => undefined,
-        () => {
-          if (at !== made.current) return
-          void cache.refetchQueries({ queryKey: keys.settings })
-          setFailed(true)
-        },
+    (asked: NewProjectDefaultsChange) => {
+      const given = Object.fromEntries(Object.entries(asked).filter(([, value]) => value !== undefined))
+      if (asked.accountStrategy !== undefined) given['rotateAccounts'] = rotatesAccounts(asked.accountStrategy)
+      change(
+        (was) => ({ ...was, newProjects: { ...was.newProjects, ...given } }),
+        () => client.setNewProjectDefaults(asked),
       )
     },
-    [cache, client],
+    [change, client],
   )
 
   return settings === undefined ? null : { value: settings.newProjects, failed, set }

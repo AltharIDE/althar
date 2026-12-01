@@ -206,6 +206,7 @@ export const useAutomation = (automationId: string): AutomationModel => {
       shown((was) => ({ ...was, ...shownAs.paused, pausedBy: 'person', pauseReason: null }))
       void send(() => client.pauseAutomation(automationId))
     },
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: busy from the press, the run shows once the runtime has started it.
     runNow: () => void send(() => client.runAutomationNow(automationId)),
     setPostsReviews: (on) => {
       shown((was) => ({ ...was, postsReviews: on }))
@@ -271,8 +272,10 @@ export const useNewAutomation = (projectId: string, lead: AutomationStep, starte
     change: setDefinition,
     error,
     pending,
+    /* oxlint-disable althar/press-at-once -- Opening what only the answer names: its page, by the id it is made under. The form stays, busy, so a refusal lands in it. */
     turnOn: () => make(true),
     save: () => make(false),
+    /* oxlint-enable althar/press-at-once */
   }
 }
 
@@ -293,10 +296,12 @@ export const useAutomationActions = (projectId: string): AutomationActions => {
     if (automationId !== undefined) void cache.invalidateQueries({ queryKey: keys.automation(automationId) })
   }
   return {
+    /* oxlint-disable althar/press-at-once -- The thread's card shows each press at once and holds it until it is read (AutomationInThread): these only read again once answered. */
     turnOn: (automationId, itemId) => client.turnOnAutomation(automationId, itemId).finally(() => then(automationId)),
     pause: (automationId) => client.pauseAutomation(automationId).finally(() => then(automationId)),
     runNow: (automationId, itemId) => client.runAutomationNow(automationId, itemId).finally(() => then(automationId)),
     undo: (itemId) => client.undoAutomationChange(itemId).finally(() => then()),
     change: (automationId, definition) => client.changeAutomation(automationId, definition).finally(() => then(automationId)),
+    /* oxlint-enable althar/press-at-once */
   }
 }

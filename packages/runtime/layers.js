@@ -366,7 +366,7 @@ export const layers = {
       ],
     },
     {
-      /* Tools that know nothing of Althar's records, and the errors every layer fails with: git, processes and the machine, pictures, files and where things are kept on disk, time, the bridges to the app's main process. */
+      /* Tools that know nothing of Althar's records, and the errors every layer fails with: git, processes and the machine, pictures, files and where things are kept on disk, time, background work by name, the bridges to the app's main process. */
       name: 'kit',
       modules: [
         'errors.ts',
@@ -390,6 +390,7 @@ export const layers = {
         'stopping.ts',
         'ports.ts',
         'startup.ts',
+        'Background.ts',
         'lag.ts',
         'keyedLock.ts',
         'localTime.ts',

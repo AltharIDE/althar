@@ -6,6 +6,7 @@ import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Sc
 import { SqlClient } from 'effect/sql'
 
 import { Artifacts } from './Artifacts'
+import { Background } from './Background'
 import { touchTask } from './cards'
 import type { ChangeSummary, OnHost } from './changeRecords'
 import { Changes } from './Changes'
@@ -407,10 +408,10 @@ export class PullRequestScreenshots extends Context.Service<
         })
 
       // As listening goes round: what changed goes up where the rules say, and a try that failed again once its wait is over.
-      yield* Effect.forkScoped(
-        provide(
-          Effect.forever(Effect.andThen(Effect.sleep(every), syncAll(null, false).pipe(contained('Screenshots.round', () => undefined)))),
-        ),
+      yield* (yield* Background).every(
+        'Screenshots.round',
+        every,
+        provide(syncAll(null, false).pipe(contained('Screenshots.round', () => undefined))),
       )
 
       return PullRequestScreenshots.of({

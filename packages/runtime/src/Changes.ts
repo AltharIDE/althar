@@ -4,6 +4,7 @@ import { knownModelName, standsFor } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
 import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Result, Schema, Scope, Semaphore, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { Background } from './Background'
 import { Busy } from './Busy'
 import { touchCard } from './cards'
 import { type ChangeConflictsDependencies, makeChangeConflicts } from './changeConflicts'
@@ -1312,7 +1313,9 @@ export class Changes extends Context.Service<
           ),
         )
 
-      yield* Effect.forkScoped(provide(Stream.runForEach(yield* live.subscribe, onLive)))
+      const background = yield* Background
+      const events = yield* live.subscribe
+      yield* background.run('Changes.heard', (loop) => provide(Stream.runForEach(events, (event) => loop.round(onLive(event)))))
       // As a lead's turn begins, before it reads anything, what the person committed by hand since its last is held first.
       yield* sessions.onLeadTurn((lead) => provide(holdHands(lead.taskId)).pipe(Effect.ignore))
 
@@ -1612,26 +1615,30 @@ export class Changes extends Context.Service<
             yield* Effect.forkIn(provide(resolveNow({ taskId: input.taskId })), scope)
         })
 
-      yield* Effect.forkScoped(
+      yield* background.run('Changes.listen', (loop) =>
         provide(
           Effect.forever(
             Effect.gen(function* () {
-              const only = yield* Effect.raceFirst(Queue.take(wake), Effect.as(Effect.sleep(every), null))
-              // A review after a merge that didn't start goes again, before the news of the turn.
-              yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
-              // A round that failed is kept to that round: the next one listens again.
-              yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
+              const only = yield* Effect.raceFirst(Queue.take(wake), Effect.as(loop.sleep(every), null))
+              yield* loop.round(
+                Effect.gen(function* () {
+                  // A review after a merge that didn't start goes again, before the news of the turn.
+                  yield* fastLane.retryPendingReviews().pipe(contained('Changes.reviewsAfterMerge', () => undefined))
+                  // A round that failed is kept to that round: the next one listens again.
+                  yield* listenOnce(only).pipe(contained('Changes.listen', () => undefined))
+                }),
+              )
             }),
           ),
         ),
       )
 
-      yield* Effect.forkScoped(
+      yield* background.run('Changes.sweep', (loop) =>
         provide(
           Effect.forever(
             Effect.andThen(
-              Effect.raceFirst(Queue.take(sweepWake), Effect.as(Effect.sleep(Duration.millis(baseEvery)), false)),
-              sweep.pipe(contained('Changes.sweep', () => undefined)),
+              Effect.raceFirst(Queue.take(sweepWake), Effect.as(loop.sleep(Duration.millis(baseEvery)), false)),
+              loop.round(sweep.pipe(contained('Changes.sweep', () => undefined))),
             ),
           ),
         ),

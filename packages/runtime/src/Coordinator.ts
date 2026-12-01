@@ -19,6 +19,7 @@ import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, S
 import { SqlClient } from 'effect/sql'
 
 import { thisDevice } from './device'
+import { Background } from './Background'
 import { Busy } from './Busy'
 import type { Connections } from './Connections'
 import { Errands } from './Errands'
@@ -1182,7 +1183,11 @@ export class Coordinator extends Context.Service<
             quiet: true,
           })
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell the coordinator its draft has no plan', cause)))
-      yield* Effect.forkScoped(Stream.runForEach(yield* live.subscribe, (event) => provide(unplannedNews(event))))
+      const background = yield* Background
+      const unplanned = yield* live.subscribe
+      yield* background.run('Coordinator.unplanned', (loop) =>
+        Stream.runForEach(unplanned, (event) => loop.round(provide(unplannedNews(event)))),
+      )
 
       /*
        * The tasks each coordinator is drafting now, as far as it has written them (`drafts.ts`), told to the window each
@@ -1271,7 +1276,10 @@ export class Coordinator extends Context.Service<
             if (taskId !== null && (yield* planMade(taskId))) yield* redraft(threadId, (drafts) => plannedAnyway(drafts, taskId))
           }
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not follow a task as it was drafted', cause)))
-      yield* Effect.forkScoped(Stream.runForEach(yield* live.subscribe, (event) => provide(followDrafts(event))))
+      const followed = yield* live.subscribe
+      yield* background.run('Coordinator.drafts', (loop) =>
+        Stream.runForEach(followed, (event) => loop.round(provide(followDrafts(event)))),
+      )
 
       /*
        * A task discarded while it is drafted, by the person or by an agent, from anywhere: its draft says so at once, rather
@@ -1287,12 +1295,9 @@ export class Coordinator extends Context.Service<
         }
       }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell a discarded draft', cause)))
       const grown = yield* (yield* Ledger).listen
-      yield* Effect.forkScoped(
+      yield* background.run('Coordinator.discarded', (loop) =>
         Effect.forever(
-          Effect.andThen(
-            grown,
-            Effect.suspend(() => (draftsBy.size === 0 ? Effect.void : provide(discardedNow))),
-          ),
+          Effect.andThen(grown, loop.round(Effect.suspend(() => (draftsBy.size === 0 ? Effect.void : provide(discardedNow))))),
         ),
       )
 

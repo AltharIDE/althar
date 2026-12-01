@@ -1,10 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback } from 'react'
 
-import type { AppSettings, SealStyle } from '@althar/contracts'
+import type { SealStyle } from '@althar/contracts'
 
-import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
+import { useSetting } from './useSetting'
 
 /*
  * Whether a pull request Althar opens says how its change was reviewed, and
@@ -24,33 +23,25 @@ export interface ReviewSealModel {
 
 /** Null until the settings are read. */
 export const useReviewSeal = (): ReviewSealModel | null => {
-  const { client, cache } = useServices()
-  const settings = useQuery(reads(client).settings()).data
-  const [failed, setFailed] = useState(false)
-  // Changes in the order they were made: only the latest failing reads again.
-  const made = useRef(0)
-
-  const change = useCallback(
-    (next: Partial<AppSettings['reviewSeal']>, keep: () => Promise<void>) => {
-      const at = ++made.current
-      cache.setQueryData<AppSettings>(keys.settings, (was) =>
-        was === undefined ? was : { ...was, reviewSeal: { ...was.reviewSeal, ...next } },
-      )
-      setFailed(false)
-      keep().then(
-        () => undefined,
-        () => {
-          if (at !== made.current) return
-          // Not the opposite of what was asked: what the runtime kept, as it says.
-          void cache.refetchQueries({ queryKey: keys.settings })
-          setFailed(true)
-        },
-      )
-    },
-    [cache],
+  const { client } = useServices()
+  // Its look and whether it shows are one setting: of changes to either, only the latest failing reads again.
+  const { settings, failed, change } = useSetting()
+  const set = useCallback(
+    (on: boolean) =>
+      change(
+        (was) => ({ ...was, reviewSeal: { ...was.reviewSeal, on } }),
+        () => client.setReviewSeal(on),
+      ),
+    [change, client],
   )
-  const set = useCallback((on: boolean) => change({ on }, () => client.setReviewSeal(on)), [change, client])
-  const choose = useCallback((style: SealStyle) => change({ style }, () => client.setReviewSealStyle(style)), [change, client])
+  const choose = useCallback(
+    (style: SealStyle) =>
+      change(
+        (was) => ({ ...was, reviewSeal: { ...was.reviewSeal, style } }),
+        () => client.setReviewSealStyle(style),
+      ),
+    [change, client],
+  )
 
   return settings === undefined ? null : { ...settings.reviewSeal, failed, set, choose }
 }

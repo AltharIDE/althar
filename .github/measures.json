@@ -30,10 +30,10 @@
     },
     "runtime-live-sleeps": {
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
-      "baseline": 183,
+      "baseline": 181,
       "detail": {
-        "it.live": 3213,
-        "it.effect": 528
+        "it.live": 3222,
+        "it.effect": 556
       }
     },
     "runtime-node-attempt-writers": {
@@ -55,6 +55,14 @@
     "desktop-cross-feature-imports": {
       "what": "Imports in a feature of the window, apps/desktop/src/renderer/features/<feature>, of a module of another feature: `import … from '../<other>/…'`, types too, `export … from` and `import('…')`, tests and stories apart. Each ties one feature to another's insides, so a change to one meets the other; what two features share belongs in shared/ or the kit. Rough: a path built at run time isn't seen.",
       "baseline": 214
+    },
+    "desktop-presses-that-wait": {
+      "what": "Presses in the window that wait on their answer before they show it: a line `althar/press-at-once` lets go, as the comment on it says why (apps/desktop/src/renderer, tests and stories apart). Some wait because waiting is the point (a system dialog, a form the runtime checks, a read); the rest are presses not instant yet (docs/decisions/foundations.md, \"Not built yet\"). One made instant lowers it; a new one that waits raises it.",
+      "baseline": 151
+    },
+    "runtime-unnamed-forks": {
+      "what": "Forks in packages/runtime/src that don't start by name through the registry of background work (Background.ts): Effect.forkScoped, forkIn, forkChild and forkDetach, and Effect.runFork and runForkWith, called or passed to pipe, in code and comments alike, the registry's own file apart. A loop starts with `run` or `every` there, by name, so a test can wait until it settles and tick it (docs/plans/refactor.md, 2.1). A one-off fork, as a request's, counts as much as a loop: it has no name either.",
+      "baseline": 136
     }
   },
   "tracked": {

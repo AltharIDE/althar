@@ -1,10 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback } from 'react'
 
-import type { AppSettings, ShipRoute } from '@althar/contracts'
+import type { ShipRoute } from '@althar/contracts'
 
-import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
+import { useSetting } from './useSetting'
 
 /*
  * The route the person's Ships take unless they choose another for one, as Ship's Make this my default sets it: absent until
@@ -20,30 +19,18 @@ export interface ShipRouteModel {
 
 /** Null until the settings are read. */
 export const useShipRoute = (): ShipRouteModel | null => {
-  const { client, cache } = useServices()
-  const settings = useQuery(reads(client).settings()).data
-  const [failed, setFailed] = useState(false)
-  const made = useRef(0)
-
+  const { client } = useServices()
+  const { settings, failed, change } = useSetting()
   const set = useCallback(
-    (route: ShipRoute | null) => {
-      const at = ++made.current
-      cache.setQueryData<AppSettings>(keys.settings, (was) => {
-        if (was === undefined) return was
-        const { shipRoute: _was, ...rest } = was
-        return route === null ? rest : { ...rest, shipRoute: route }
-      })
-      setFailed(false)
-      client.setShipRoute(route).then(
-        () => undefined,
-        () => {
-          if (at !== made.current) return
-          void cache.refetchQueries({ queryKey: keys.settings })
-          setFailed(true)
+    (route: ShipRoute | null) =>
+      change(
+        (was) => {
+          const { shipRoute: _was, ...rest } = was
+          return route === null ? rest : { ...rest, shipRoute: route }
         },
-      )
-    },
-    [cache, client],
+        () => client.setShipRoute(route),
+      ),
+    [change, client],
   )
 
   return settings === undefined ? null : { route: settings.shipRoute ?? null, failed, set }

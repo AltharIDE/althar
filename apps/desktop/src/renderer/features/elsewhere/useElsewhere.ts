@@ -86,6 +86,7 @@ export const useElsewhere = (
     picked: keys,
     onPick: (some, on) => setKeys((now) => (found === null ? now : picked(found, now, some, on))),
     go: chosen === null ? null : words.bring(chosen.worktrees.length, chosen.setups.length, chosen.conversations.length),
+    // oxlint-disable-next-line althar/press-at-once -- A read, not a press: it gives what it finds to the one that asked.
     load: (projectId) =>
       client.lookElsewhere({ projectId }).then(
         (read) => {

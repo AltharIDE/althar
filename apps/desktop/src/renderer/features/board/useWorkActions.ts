@@ -240,6 +240,7 @@ export const useWorkActions = (
     answeringAfterMerge,
     settling,
     resolving,
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
     resolveNow: useCallback(
       async (taskId) =>
         pressed(inNeeds(taskId), await busy(setResolving, taskId, () => client.resolveConflictsNow(taskId)), { taskId, action: 'resolve' }),
@@ -261,22 +262,26 @@ export const useWorkActions = (
       },
       [settle, client, pressed, inNeeds],
     ),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
     mergeHere: useCallback(
       (task) => busy(setMerging, task.taskId, () => client.mergeHere(task.taskId, headsOf(task.here))),
       [busy, client],
     ),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
     push: useCallback(
       async (taskId, head, url) =>
         pressed(inNeeds(taskId), await busy(setPushing, taskId, () => client.push(taskId, head, url), 'push'), { taskId, action: 'push' }),
       [busy, client, pressed, inNeeds],
     ),
     // Ship is the push the person's tweaks wait for: kept as one, as Push is.
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
     ship: useCallback(
       async (taskId) =>
         pressed(inNeeds(taskId), await busy(setShipping, taskId, () => client.ship(taskId), 'ship'), { taskId, action: 'push' }),
       [busy, client, pressed, inNeeds],
     ),
     // What a review after a merge found: the person's Fix it or Leave it, each the one decision it waited on.
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
     fixAfterMerge: useCallback(
       async (taskId) =>
         pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, () => client.fixAfterMerge(taskId)), {
@@ -285,6 +290,7 @@ export const useWorkActions = (
         }),
       [busy, client, pressed, inNeeds],
     ),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
     leaveAfterMerge: useCallback(
       async (taskId) =>
         pressed(inNeeds(taskId), await busy(setAnsweringAfterMerge, taskId, () => client.leaveAfterMerge(taskId)), {
@@ -294,6 +300,7 @@ export const useWorkActions = (
       [busy, client, pressed, inNeeds],
     ),
     // Its card says why it didn't merge (`failures`), as the window keeps it.
+    // oxlint-disable-next-line althar/press-at-once -- The window's record of the merge shows it Merging from the press, wherever it was pressed (data/merges.ts).
     merge: useCallback(
       async (taskId, head, url, bypassQueue) => {
         setError(null)
@@ -309,6 +316,7 @@ export const useWorkActions = (
       },
       [merge, fail, pressed, inNeeds],
     ),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
     sendBack: useCallback(
       async (task, note, onePress = false) => {
         const from = inNeeds(task.taskId)
@@ -346,7 +354,9 @@ export const useWorkActions = (
       },
       [busy, client, pressed, inNeeds],
     ),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host or git, its card busy from the press: what it did is theirs to say.
     openChange: useCallback((taskId) => busy(setOpening, taskId, () => client.openChange(taskId)), [busy, client]),
+    // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; this says whether it went through.
     answer: useCallback(
       (attentionId, decision, reason, always) =>
         client
