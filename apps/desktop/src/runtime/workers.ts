@@ -43,8 +43,19 @@ export const workersForProfile = (
       try: async () => (home ??= await import('@althar/runtime/workerHome')),
       catch: () => 'Could not load the home’s worker transport.',
     })
-    const platform = (loaded: Home) =>
-      (execution ??= loaded.workerExecution(
+    /** The home's own tools' port, as the runtime said it before the transport was loaded: told to it once it is. */
+    let toolPort: number | undefined
+    /**
+     * The runs its workers kept going, or may still be at, from before the home's last restart or a dropped connection go to
+     * what takes them up or reconciles them, once both the worker port and the transport are the home's (as the host does).
+     * Until then the pool reconciles none of them, so a worker would hold a run's workspace, a finished task's too, for good.
+     */
+    const keepRuns = () => {
+      if (listener !== undefined && execution?.kept !== undefined) listener.agentWorkers.keepRuns(execution.kept)
+    }
+    const platform = (loaded: Home) => {
+      if (execution !== undefined) return execution
+      const made = loaded.workerExecution(
         () => listener?.agentWorkers,
         () => listener,
         () =>
@@ -56,10 +67,16 @@ export const workersForProfile = (
               Effect.mapError((error) => error.message),
             )
             listener = opening
+            keepRuns()
             opened?.(opening.port)
             return opening
           }),
-      ))
+      )
+      execution = made
+      if (toolPort !== undefined) made.homeTools?.(toolPort)
+      keepRuns()
+      return made
+    }
     const loaded = exists ? yield* load.pipe(Effect.catch((message) => Effect.as(Effect.logWarning(message), undefined))) : undefined
     // Each call goes to the worker transport once it is loaded; until then the home takes no workers, and adding one loads it.
     const notYet = (command: string) => new AgentStartFailed({ command, reason: 'This home has no workers yet.' })
@@ -87,6 +104,23 @@ export const workersForProfile = (
         execution?.captureCheckouts === undefined ? Effect.fail(unloaded()) : execution.captureCheckouts(input),
       checkpointWorktree: (input) =>
         execution?.checkpointWorktree === undefined ? Effect.fail(unloaded()) : execution.checkpointWorktree(input),
+      // The rest as the transport has them: without them a finished task's folder there never settled, a run no lead holds
+      // was never stopped, and a terminal, a canvas or a move never reached the worker. Not loaded, nothing is open on one.
+      openTerminal: (input) => (execution?.openTerminal === undefined ? Effect.fail(notYet('terminal')) : execution.openTerminal(input)),
+      homeTools: (port) => {
+        toolPort = port
+        execution?.homeTools?.(port)
+      },
+      held: (workerId) => execution?.held?.(workerId),
+      holds: (input) => execution?.holds?.(input) ?? false,
+      putFiles: (input) => execution?.putFiles?.(input) ?? Effect.void,
+      closeFolder: (input) => execution?.closeFolder?.(input) ?? Effect.succeed({ stopped: 0 }),
+      settleFolders: (worktrees) => execution?.settleFolders?.(worktrees),
+      unbar: (input) => execution?.unbar?.(input),
+      placed: (input) => execution?.placed?.(input),
+      behind: (worktree) => execution?.behind?.(worktree),
+      reserve: (workerId, workspaceId) => execution?.reserve?.(workerId, workspaceId),
+      settle: (workerId) => execution?.settle?.(workerId) ?? false,
     }
     if (loaded !== undefined) platform(loaded)
     return {
@@ -98,6 +132,7 @@ export const workersForProfile = (
           const listening = yield* loaded.listenWorkers(paths, id, connectionChanged)
           if (listening === undefined) return undefined
           listener = listening
+          keepRuns()
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {
               if (listener === listening) listener = undefined

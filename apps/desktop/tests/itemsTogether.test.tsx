@@ -24,7 +24,7 @@ describe('what a burst of changes touched in a thread', () => {
       { ...items.says('Kept for Althar'), id: 'k1' },
     ]
     const fake = fakeClient({ getThread: vi.fn(async () => snapshot({ items: held })) })
-    vi.mocked(fake.client.getThreadItem).mockImplementation(async (_threadId, itemId) =>
+    vi.mocked(fake.client.getThreadItem).mockImplementation(async ({ itemId }) =>
       itemId === 'k1' ? null : { ...items.says(`Read again: ${itemId}`), id: itemId },
     )
     const services = servicesFor(fake.client)

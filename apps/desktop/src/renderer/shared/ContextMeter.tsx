@@ -1,5 +1,5 @@
 import type { AccountUse, SessionSummary } from '@althar/contracts'
-import { ContextRing } from '@althar/ui'
+import { ContextRing } from '@althar/ui/composer'
 import { type Ref, useEffect, useState } from 'react'
 
 import { type NameModel, type NameProvider, useProviderNames } from './modelNames'

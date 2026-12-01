@@ -16,7 +16,8 @@ import { Instance } from './Instance'
 import { newProjectDefaultsOf } from './plansAndReviews'
 import { fact, timestamp } from './records'
 import { DEFAULT_REPOSITORY_FILES, type RepositoryFiles } from '@althar/skills'
-import { type AlwaysRule, type ProjectRuleSet, type RuleId, RULES } from './rules'
+import { type ProjectRuleSet, RULES, type RuleId } from './ruleContext'
+import type { AlwaysRule } from './rules'
 
 /*
  * A project's rules (the glossary's project rules; docs/architecture/05,
@@ -67,8 +68,8 @@ export const ProjectRules = Schema.Struct({
       }),
     ),
   ),
-  /** How a task ends when its plan doesn't say: a draft pull request, one ready for review, or its branch alone. */
-  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none'])),
+  /** How a task ends when its plan doesn't say: a draft pull request, one ready for review, its branch alone, or kept on this Mac (`here`). */
+  end: Schema.optional(Schema.Literals(['draft', 'ready', 'none', 'here'])),
   /**
    * Whether a task's lead resolves a conflict with its default branch on its
    * own, found merging here or said by the pull request's host, rather than

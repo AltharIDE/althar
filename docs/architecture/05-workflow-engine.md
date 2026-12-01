@@ -179,6 +179,27 @@ Failure policy is node-specific:
 - fallback provider/tool;
 - verification and compensation requirements.
 
+## Attention request lifecycle
+
+A call is an attention request: progress waiting on the person, for a
+permission, a question, a step that is stuck, a plan or a checkout
+([01](01-concepts-and-project-model.md#core-lifetimes)). It waits open, and
+ends answered, by the person or by the rules; expired; or withdrawn: taken
+back by its agent, its turn or task stopped, or nothing left to answer it
+for. Ended, it stays ended, and what is asked again is a new call. The
+lifecycle is data in `@althar/domain` (`attentionRequestLifecycle`).
+
+```mermaid
+stateDiagram-v2
+    [*] --> open
+    open --> answered
+    open --> expired
+    open --> withdrawn
+    answered --> [*]
+    expired --> [*]
+    withdrawn --> [*]
+```
+
 ## Task and run lifecycle
 
 A task's course is the person's to steer, from its menu. Each action is

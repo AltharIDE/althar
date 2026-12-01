@@ -1,7 +1,9 @@
 import { useState } from 'react'
 
 import type { ConnectionList, ProjectRepository, RepositoryHost, Service } from '@althar/contracts'
-import { ChangeTarget, HostReach, type MapHost, type MapRepository, Problem } from '@althar/ui'
+import { ChangeTarget, HostReach } from '@althar/ui/foundations'
+import { Problem } from '@althar/ui/primitives'
+import { type MapHost, type MapRepository } from '@althar/ui/setup'
 import { ProjectRepositories } from '@althar/ui/screens'
 
 import { device } from '../../shared/device'

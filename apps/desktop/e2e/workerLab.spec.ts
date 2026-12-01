@@ -143,7 +143,7 @@ test('adds a fresh Linux machine as a worker over SSH, picks its project and sig
     execFileSync(withCode, [(await line.textContent()) ?? ''], { stdio: 'inherit', timeout: 10 * 60_000 })
     await codeDialog.getByRole('button', { name: 'Close' }).click()
     await expect(main.getByRole('button', { name: /^laptop-box/ })).toBeVisible({ timeout: 120_000 })
-    await expect(main.getByRole('button', { name: /^laptop-box/ })).toContainText('Ready for a task')
+    await expect(main.getByRole('button', { name: /^laptop-box/ })).toContainText(/Takes \d+ tasks? at/)
     await shoot(page, '10-two-workers')
   } finally {
     await electronApp.close()

@@ -271,6 +271,8 @@ export enum TaskEnd {
   ReadyPr = 'ready',
   /** Push the branch; no PR. */
   PushOnly = 'none',
+  /** Keep it on this computer: nothing pushed until the person ships it. */
+  KeepHere = 'here',
 }
 
 /** Who answers a step's permission requests in a project. */
@@ -609,16 +611,6 @@ export enum RuntimeState {
   Outdated = 'outdated',
   /** Althar couldn't check it this time; the others are checked all the same. */
   Unchecked = 'unchecked',
-}
-
-/** How this device gets at a project's source. */
-export enum SourceOrigin {
-  /** A folder already on this device, used as it is. */
-  Existing = 'existing',
-  /** Cloned into Althar's own folder on this device. */
-  Clone = 'clone',
-  /** Part of the project, not yet on this device. */
-  Later = 'later',
 }
 
 /** What a repository is to its project. Tasks and the coordinator are told it. */

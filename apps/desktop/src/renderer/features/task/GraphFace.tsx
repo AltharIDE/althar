@@ -1,5 +1,7 @@
 import type { AttentionRequest } from '@althar/contracts'
-import { ActionButton, GraphNodeState, LinkButton, Markdown, StepGraph, unreachable, Problem } from '@althar/ui'
+import { GraphNodeState, unreachable } from '@althar/ui/foundations'
+import { ActionButton, LinkButton, Problem } from '@althar/ui/primitives'
+import { Markdown, StepGraph } from '@althar/ui/thread'
 import { type ReactNode, useState } from 'react'
 
 import type { StepFacts, TaskGraph } from './graph'

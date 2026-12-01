@@ -11,24 +11,15 @@ import type { Connectivity } from './Connectivity'
 import { envelope } from './envelope'
 import type { NotFound } from './errors'
 import type { Instance, InstanceInfo } from './Instance'
-import { type Limits, NEARLY_OUT, type Out, type Room, lowWords, outStep, outWords, whoWords } from './Limits'
+import { type Limits, NEARLY_OUT, type Out, type Room, lowWords, type outStep, outWords, whoWords } from './Limits'
 import type { AutoModels } from './modelMoves'
+import { moveAttempt } from './nodeAttempts'
+import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import { type Policies, type UsageLimit, usageLimitOf } from './Policies'
-import { change, fact, timestamp } from './records'
-import {
-  Hold,
-  type HoldWhy,
-  type PlanParameters,
-  PlanStep,
-  type RunRow,
-  type Store,
-  type StuckAnswer,
-  type StuckInfo,
-  type TaskEnd,
-  pauseWords,
-} from './runRecords'
+import { fact, timestamp } from './records'
+import { type Hold, type HoldWhy, type RunRow, type Store, type StuckAnswer, type StuckInfo, pauseWords } from './runRecords'
 import type { Sessions } from './Sessions'
-import { diagnose } from './startCause'
+import { diagnose, type SessionLogs } from './startCause'
 import { addItem } from './threads'
 
 export interface LimitedStep {
@@ -44,8 +35,8 @@ export interface LimitedStep {
 }
 
 export interface RunCapacityDependencies {
-  /** The Codex home an account's sessions run with, where its log says why a turn failed (DEV-285). */
-  readonly homeOf: (accountId: string | null) => Effect.Effect<string>
+  /** An agent's own log of an account's session, where it says why a turn failed (DEV-285). */
+  readonly logOf: SessionLogs
   readonly agentsHere: Agents['Service']
   readonly autoModels: AutoModels['Service']
   readonly carryOn: (
@@ -104,7 +95,7 @@ export interface RunCapacityDependencies {
 export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const {
     agentsHere,
-    homeOf,
+    logOf,
     autoModels,
     connectivity,
     going,
@@ -372,18 +363,21 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
           const until = out?.until ?? new Date(Date.parse(yield* timestamp) + Duration.toMillis(Duration.hours(1))).toISOString()
           // The account and model it was on, so it carries on there at the reset, after a restart too.
           const model = yield* modelOnStep(on.run.taskId, on.step, agentId)
-          const revision = yield* change('node_attempts', on.attemptId, {
-            state: 'held',
-            holdReason: 'usage_limit',
-            output: JSON.stringify({
-              heldFor: agentId,
-              until,
-              account: accountId,
-              model,
-              ...(why === undefined ? {} : { why }),
-              ...(choices === undefined ? {} : { choices }),
-              ...(low === undefined ? {} : { left: low.leftPercent }),
-            } satisfies typeof Hold.Encoded),
+          const revision = yield* moveAttempt(on.attemptId, {
+            to: 'held',
+            set: {
+              holdReason: 'usage_limit',
+              output: JSON.stringify({
+                heldFor: agentId,
+                until,
+                account: accountId,
+                model,
+                ...(why === undefined ? {} : { why }),
+                ...(choices === undefined ? {} : { choices }),
+                ...(low === undefined ? {} : { left: low.leftPercent }),
+              } satisfies typeof Hold.Encoded),
+            },
+            by: 'runCapacity.holdForLimit',
           })
           yield* fact({
             projectId: on.run.projectId,
@@ -638,19 +632,22 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         Effect.gen(function* () {
           const [still] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${on.attemptId}`
           if (still?.state !== 'running' || !(yield* going(on.run))) return false
-          const revision = yield* change('node_attempts', on.attemptId, {
-            state: 'held',
-            holdReason: 'agent_unavailable',
-            output: JSON.stringify({
-              heldFor: agentId,
-              until: held.until,
-              account: accountId,
-              model,
-              offline: held.offline,
-              tries: held.tries,
-              service,
-              failure: held.failure,
-            } satisfies typeof Hold.Encoded),
+          const revision = yield* moveAttempt(on.attemptId, {
+            to: 'held',
+            set: {
+              holdReason: 'agent_unavailable',
+              output: JSON.stringify({
+                heldFor: agentId,
+                until: held.until,
+                account: accountId,
+                model,
+                offline: held.offline,
+                tries: held.tries,
+                service,
+                failure: held.failure,
+              } satisfies typeof Hold.Encoded),
+            },
+            by: 'runCapacity.holdForConnection',
           })
           yield* fact({
             projectId: on.run.projectId,
@@ -689,7 +686,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       const sql = yield* SqlClient.SqlClient
       const revisionOf = sql<{ revision: number }>`SELECT revision FROM node_attempts WHERE id = ${on.attemptId}`
       const [before] = yield* revisionOf
-      const local = yield* diagnose({ taskId: on.run.taskId, agentId, deviceId: instance.deviceId, said, homeOf })
+      const local = yield* diagnose({ taskId: on.run.taskId, agentId, deviceId: instance.deviceId, said, logOf })
       if (local === undefined) return 'no' as const
       // Looking takes a while, Codex's log read in a thread of its own: a step that moved on meanwhile, held and carried
       // on with the cause gone, isn't stopped for the turn that failed before.

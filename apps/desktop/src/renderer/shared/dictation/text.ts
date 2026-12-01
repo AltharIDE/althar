@@ -1,4 +1,6 @@
-import { chord, type DictationSettingsText, type DictationTrayText, keys } from '@althar/ui'
+import { type DictationTrayText } from '@althar/ui/composer'
+import { chord, keys } from '@althar/ui/foundations'
+import { type DictationSettingsText } from '@althar/ui/setup'
 
 import { device } from '../device'
 

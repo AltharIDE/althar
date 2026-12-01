@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
+import type { Fields } from '@althar/runtime/logFile'
 import { sshArguments } from '@althar/transport-node'
 
 import script from '../../../../host/bootstrap/ssh.sh?raw'
@@ -16,7 +17,6 @@ import type {
   WorkerSetupAction,
   WorkerSignInEvent,
 } from '../../workers'
-import type { Fields } from '../../logs/logFile'
 import { ReleaseProblem, type HostRelease, type WorkerRelease } from './release'
 import { loggedInWith, type SetupSystem } from './setup'
 

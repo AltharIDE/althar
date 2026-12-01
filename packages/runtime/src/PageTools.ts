@@ -1,10 +1,21 @@
 import { Context, Effect, Layer } from 'effect'
-import { SqlClient } from 'effect/sql'
+import type { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from './Config'
-import { LONGEST_SCRIPT, LONGEST_TEXT, type PageAnswer, type PageCall, type PageTarget, type PageViewport, WAIT } from './pageBridge'
+import {
+  LONGEST_SCRIPT,
+  LONGEST_TEXT,
+  PAGE_VIEW_BRIEF,
+  type PageAnswer,
+  type PageCall,
+  type PageTarget,
+  type PageViewport,
+  WAIT,
+} from './pageBridge'
 import { settledAmong } from './settled'
-import { POOL, type Tool, type ToolAccess, ToolRefused, type ToolPicture, ToolServer } from './ToolServer'
+import { ToolRefused } from './toolErrors'
+import { defineTool, POOL } from './toolDefinition'
+import { type ToolAccess, type ToolPicture, ToolServer } from './ToolServer'
 
 /*
  * The page beside a conversation, read and driven by the conversation's agent
@@ -20,10 +31,6 @@ import { POOL, type Tool, type ToolAccess, ToolRefused, type ToolPicture, ToolSe
  * project; the runtime reads the page's owner from the session's own access,
  * so a lead can reach no page but the one beside its task.
  */
-
-/** The lead and coordinator leave the person's page as they found it after inspecting it. */
-export const PAGE_VIEW_BRIEF =
-  'If you temporarily zoom the page or change its viewport to inspect or interact with it, remember the previous settings and restore them as soon as that browser work is done, before replying or finishing a step, even after a failed attempt. Undo temporary zoom styles you applied through page_evaluate too. Keep a view the person explicitly chose or asked you to leave in place.'
 
 type Input = Readonly<Record<string, unknown>>
 
@@ -363,7 +370,7 @@ export class PageTools extends Context.Service<
       const refuse = (message: string) => Effect.fail(new ToolRefused({ message }))
 
       /** What the agent asked of its page, carried to where the page is. */
-      const reach = (name: PageToolName, input: unknown, access: ToolAccess): Effect.Effect<string | ToolPicture, ToolRefused> =>
+      const reach = (call: PageCall, access: ToolAccess): Effect.Effect<string | ToolPicture, ToolRefused> =>
         Effect.gen(function* () {
           const owner = pageOwnerOf(access)
           if (owner === null)
@@ -374,8 +381,6 @@ export class PageTools extends Context.Service<
             )
           const host = config.page
           if (host === undefined) return yield* refuse('This Althar can’t drive pages: only the desktop app has them.')
-          const call = pageCallOf(name, input)
-          if (typeof call === 'string') return yield* refuse(call)
           // Done with, a task's page is closed with it, and a removed project's too.
           const over = yield* settledAmong([owner]).pipe(
             Effect.provideContext(context),
@@ -390,16 +395,23 @@ export class PageTools extends Context.Service<
           return answered(yield* host(owner, call).pipe(Effect.mapError((message) => new ToolRefused({ message }))))
         })
 
-      const tools: ReadonlyArray<Tool> = PAGE_TOOLS.map((name) => {
-        const { description, properties, required } = definitions[name]
-        return {
-          name,
-          description,
-          input: { type: 'object', properties: properties ?? {}, ...(required === undefined ? {} : { required }) },
-          call: (input, access) => reach(name, input, access),
-        }
-      })
-      yield* toolServer.serve(POOL, tools)
+      yield* toolServer.serve(
+        PAGE_TOOLS.map((name) => {
+          const { description, properties, required } = definitions[name]
+          return defineTool({
+            name,
+            roles: POOL,
+            description,
+            input: { type: 'object', properties: properties ?? {}, ...(required === undefined ? {} : { required }) },
+            // What it asks of the page, or why it asks nothing (pageCallOf).
+            decode: (input) => {
+              const call = pageCallOf(name, input)
+              return typeof call === 'string' ? refuse(call) : Effect.succeed(call)
+            },
+            call: reach,
+          })
+        }),
+      )
       return PageTools.of({ tools: PAGE_TOOLS })
     }),
   )

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { MessageChannel } from 'node:worker_threads'
 
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
@@ -25,7 +25,8 @@ import { SqlClient } from 'effect/sql'
 import { until } from '@althar/testing/effect'
 
 import { connection, services } from '../src/Api'
-import { artifactPath, Artifacts } from '../src/Artifacts'
+import { artifactPath } from '../src/artifactFiles'
+import { Artifacts } from '../src/Artifacts'
 import type { RuntimeOptions, Shot } from '../src/Config'
 import { asideFor, canvasesIn, holdsOnly, isCopyPath, manifestOf, readCopy, readVersionFiles } from '../src/canvasFiles'
 import { Canvases, entryAmong, titleFromName } from '../src/Canvases'
@@ -874,6 +875,13 @@ const atOrigin = Effect.gen(function* () {
   return { checkout, bare }
 })
 
+/** A bare repository with no commits, as one just made on its host, its HEAD on `branch`. */
+const emptyRemote = (branch = 'main') => {
+  const bare = mkdtempSync(join(tmpdir(), 'althar-artifact-empty-'))
+  execFileSync('git', ['init', '-q', '--bare', '-b', branch, bare])
+  return bare
+}
+
 const publishedAt = (setup: Setup, checkout: string) =>
   Effect.gen(function* () {
     const { first, project: opened } = yield* project(setup, checkout)
@@ -1188,6 +1196,150 @@ describe('saving a canvas to its repository', () => {
         assert.strictEqual(yield* git(bare, 'rev-parse', `${branch}^`), yield* git(bare, 'rev-parse', 'main'))
         assert.lengthOf(github.changes, 2)
         assert.strictEqual(followed.summary.saved?.pullRequest?.number, github.changes[1]?.number)
+      }),
+    ),
+  )
+
+  it.live('makes the default branch of a repository with no commits yet, signed, leaving out what was never pushed', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // A checkout with a commit of its own whose origin, just made on its host, has none, and which signs every commit.
+        // Its host says which branch it starts on.
+        const checkout = repository()
+        execFileSync('git', ['remote', 'add', 'origin', `${HOST}/meridian/api.git`], { cwd: checkout })
+        const bare = emptyRemote()
+        const key = join(mkdtempSync(join(tmpdir(), 'althar-signing-')), 'key')
+        execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
+        yield* git(checkout, 'config', 'gpg.format', 'ssh')
+        yield* git(checkout, 'config', 'user.signingkey', key)
+        yield* git(checkout, 'config', 'commit.gpgsign', 'true')
+        const github = makeFakeService({ pushUrl: () => bare })
+        github.addRepository(['meridian', 'api'])
+        const setup = yield* connectedWith(github)
+        const { personId } = Context.get(setup.context, Instance)
+        yield* Context.get(setup.context, Connections).connectToken({ product: 'github', token: 't', actorId: personId, webUrl: HOST })
+        const { folder, save, settled, detail, publish } = yield* publishedAt(setup, checkout)
+
+        yield* save('designs/sign-in/')
+        const first = (yield* settled()).summary.saved
+        assert.isNull(first?.problem)
+        assert.include(first, { state: 'saved', version: 1, how: 'main', problem: null })
+        assert.strictEqual(first?.commit, yield* git(bare, 'rev-parse', 'main'))
+        assert.strictEqual(yield* git(bare, 'rev-list', '--count', 'main'), '1')
+        assert.include(yield* git(bare, 'cat-file', 'commit', 'main'), 'gpgsig')
+        assert.strictEqual(yield* git(bare, 'show', '-s', '--format=%s', 'main'), 'Save Sign in v1 from Althar')
+        assert.strictEqual(
+          yield* git(bare, 'ls-tree', '-r', '--name-only', 'main'),
+          'designs/sign-in/css/site.css\ndesigns/sign-in/index.md',
+        )
+
+        draw(folder, 'sign-in', { 'index.md': '# Next version\n' })
+        assert.include(yield* publish, 'Published sign-in v2')
+        yield* until(detail(), ({ summary }) => summary.saved?.state === 'saved' && summary.saved.version === 2)
+        assert.strictEqual(yield* git(bare, 'rev-parse', 'main^'), first?.commit ?? assert.fail('No commit'))
+      }),
+    ),
+  )
+
+  it.live('says a repository with no commits yet takes its first version straight to its default branch, not a pull request', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const working = repository()
+        execFileSync('git', ['remote', 'add', 'origin', `${HOST}/meridian/api.git`], { cwd: working })
+        const bare = emptyRemote()
+        const github = makeFakeService({ pushUrl: () => bare })
+        github.addRepository(['meridian', 'api'])
+        const setup = yield* connectedWith(github)
+        const { personId } = Context.get(setup.context, Instance)
+        yield* Context.get(setup.context, Connections).connectToken({ product: 'github', token: 't', actorId: personId, webUrl: HOST })
+        const { save, settled } = yield* publishedAt(setup, working)
+        yield* save('design/sign-in/', 'pr')
+        const refused = (yield* settled()).summary.saved
+        assert.include(refused, { state: 'failed', pullRequest: null })
+        assert.strictEqual(
+          refused?.problem,
+          `${basename(working)} has no commits yet, so there’s nothing for a pull request to go into. Choose “Straight to its default branch” in Settings to save this first version, then try again.`,
+        )
+        assert.strictEqual(yield* git(bare, 'for-each-ref'), '')
+        assert.lengthOf(github.changes, 0)
+      }),
+    ),
+  )
+
+  it.live('says what git said where a fetch fails for a reason Althar doesn’t know', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Its default branch is gone from a remote that still has others.
+        const { checkout, bare } = yield* atOrigin
+        yield* git(bare, 'branch', '-q', 'other', 'main')
+        yield* git(bare, 'symbolic-ref', 'HEAD', 'refs/heads/other')
+        yield* git(bare, 'branch', '-q', '-D', 'main')
+        const setup = yield* connected
+        const { save, settled } = yield* publishedAt(setup, checkout)
+        yield* save('designs/sign-in/')
+        const refused = (yield* settled()).summary.saved
+        assert.include(refused, { state: 'failed' })
+        assert.strictEqual(
+          refused?.problem,
+          `Couldn’t fetch from ${basename(checkout)}. Git said: “couldn't find remote ref refs/heads/main”.`,
+        )
+      }),
+    ),
+  )
+
+  it.live('makes no first commit where no code host says the branch an empty repository starts on', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Made for trunk. The checkout's local main says nothing of the remote's, nor does an origin/HEAD it kept from an
+        // origin it had before, which used main.
+        const checkout = repository()
+        const bare = emptyRemote('trunk')
+        yield* git(checkout, 'remote', 'add', 'origin', bare)
+        yield* git(checkout, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        const setup = yield* connected
+        const { save, settled } = yield* publishedAt(setup, checkout)
+        yield* save('designs/sign-in/')
+        const refused = (yield* settled()).summary.saved
+        assert.include(refused, { state: 'failed' })
+        assert.strictEqual(
+          refused?.problem,
+          `${basename(checkout)} has no commits yet, and git can’t tell which branch it starts on. Push a first commit to it from your checkout, or connect its code host in Settings, then try again.`,
+        )
+        assert.strictEqual(yield* git(bare, 'for-each-ref'), '')
+      }),
+    ),
+  )
+
+  it.live('takes a repository for empty only where nothing is where it pushes to, nor any tag', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const notFound = (checkout: string) =>
+          `Couldn’t fetch from ${basename(checkout)}. Git said: “couldn't find remote ref refs/heads/main”.`
+        const setup = yield* connected
+
+        // It fetches from an empty repository but pushes to one with history on another branch.
+        const split = repository()
+        const fetched = emptyRemote()
+        const pushed = emptyRemote()
+        yield* git(split, 'push', '-q', pushed, 'HEAD:refs/heads/other')
+        yield* git(split, 'remote', 'add', 'origin', fetched)
+        yield* git(split, 'remote', 'set-url', '--push', 'origin', pushed)
+        yield* git(split, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        const first = yield* publishedAt(setup, split)
+        yield* first.save('designs/sign-in/')
+        assert.strictEqual((yield* first.settled()).summary.saved?.problem, notFound(split))
+        assert.strictEqual(yield* git(pushed, 'for-each-ref', '--format=%(refname)'), 'refs/heads/other')
+
+        // Its branches are gone, and a tag still keeps a commit.
+        const tagged = repository()
+        const kept = emptyRemote()
+        yield* git(tagged, 'push', '-q', kept, 'HEAD:refs/tags/v1')
+        yield* git(tagged, 'remote', 'add', 'origin', kept)
+        yield* git(tagged, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        const second = yield* publishedAt(setup, tagged)
+        yield* second.save('designs/sign-in/')
+        assert.strictEqual((yield* second.settled()).summary.saved?.problem, notFound(tagged))
+        assert.strictEqual(yield* git(kept, 'for-each-ref', '--format=%(refname)'), 'refs/tags/v1')
       }),
     ),
   )

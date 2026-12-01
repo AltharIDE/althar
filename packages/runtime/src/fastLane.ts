@@ -5,6 +5,7 @@ import { SqlClient } from 'effect/sql'
 
 import { envelope } from './envelope'
 import { Instance } from './Instance'
+import type { ItemContent } from './itemContent'
 import { MergeReviews } from './MergeReviews'
 import { ReviewRefused, Reviews } from './Reviews'
 import { Sessions } from './Sessions'
@@ -200,7 +201,7 @@ export class FastLane extends Context.Service<
               yield* sessions.chooseLead({ threadId, model }).pipe(Effect.catchTag('NoSession', () => Effect.void))
             else yield* sessions.changeLead({ threadId, agentId, model })
           }
-          yield* updateItem(found.projectId, itemId, { ...found.content, kept: true })
+          yield* updateItem(found.projectId, itemId, 'model_move', { ...found.content, kept: true } as ItemContent<'model_move'>)
         })
 
       const undoTheModelMove = (itemId: string) =>
@@ -209,7 +210,8 @@ export class FastLane extends Context.Service<
           if (found === undefined) return yield* new FastLaneRefused({ message: 'That line isn’t here any more.' })
           const taskId = typeof found.content.taskId === 'string' ? found.content.taskId : ''
           if (taskId !== '') yield* sql`DELETE FROM task_model_keeps WHERE task_id = ${taskId}`
-          yield* updateItem(found.projectId, itemId, { ...found.content, kept: false })
+          // Written back as it was read, whatever its shape, with the keep let go.
+          yield* updateItem(found.projectId, itemId, 'model_move', { ...found.content, kept: false } as ItemContent<'model_move'>)
         })
 
       /**

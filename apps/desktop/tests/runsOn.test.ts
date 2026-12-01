@@ -67,6 +67,27 @@ describe('where a held plan runs', () => {
     ])
   })
 
+  it('shows a side-by-side worker by its load, free with room, waited for once full, and free again as one ends', () => {
+    // As the home lists it after Busy reads its load: busy only at its number.
+    const at = (running: number): ProjectWorker => ({ ...free, sideBySide: true, busy: running >= 2, load: { running, atOnce: 2 } })
+    const asWorker = (running: number) =>
+      hints(placementOf({ ...base, workers: [at(running)], selected: running >= 2 ? free.workerId : HOME })).slice(1)
+    expect(asWorker(1)).toEqual([
+      ['Any free worker', null, false],
+      ['Linux worker aaaaaa', '1 of 2 at work · 12 GB free', false],
+    ])
+    expect(asWorker(2)).toEqual([
+      ['Any free worker', runsOnText.noneFree, true],
+      ['Linux worker aaaaaa', '2 of 2 at work · this waits for it', false],
+    ])
+    expect(asWorker(1)).toEqual([
+      ['Any free worker', null, false],
+      ['Linux worker aaaaaa', '1 of 2 at work · 12 GB free', false],
+    ])
+    // Nothing at work there: what it has free, as any free worker says.
+    expect(asWorker(0)[1]).toEqual(['Linux worker aaaaaa', '12 GB free', false])
+  })
+
   it('says once, at the menu’s foot, why no worker can take a plan, and has nothing to offer where none ever can', () => {
     const local = placementOf({ ...base, worksIn: 'checkout' })
     expect(local.shown).toBe(true)

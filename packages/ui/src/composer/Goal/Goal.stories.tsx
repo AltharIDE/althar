@@ -69,3 +69,22 @@ export const Complete: Story = {
     },
   },
 }
+
+/** In a window that can't change it, as one on another computer can't: what it is and how far it got, with nothing to press. */
+export const AsItStands: Story = {
+  args: { expanded: true },
+  render: function GoalAsItStands({ goal, objectiveLimit, expanded }) {
+    const [open, setOpen] = useState(expanded)
+    return (
+      <div style={{ width: 'min(560px, 100%)', paddingBlockStart: 190 }}>
+        <Composer
+          value=""
+          placeholder="Tell the lead"
+          onChange={fn()}
+          onSubmit={fn()}
+          above={<Goal goal={goal} objectiveLimit={objectiveLimit} expanded={open} onExpand={setOpen} />}
+        />
+      </div>
+    )
+  },
+}

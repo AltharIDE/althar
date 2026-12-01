@@ -16,15 +16,17 @@ import { SqlClient } from 'effect/sql'
 import { postCard, touchCard } from './cards'
 import { ChangeRefused, NotFound } from './errors'
 import { backoff, keptGoing } from './Failures'
-import { Accounts } from './Accounts'
-import { Agents, RuntimeConfig } from './Config'
-import { Installs } from './Installs'
-import { Limits } from './Limits'
-import { ModelFacts } from './ModelFacts'
-import { Models } from './Models'
-import { PlanUsage } from './PlanUsage'
+import type { Accounts } from './Accounts'
+import { Busy } from './Busy'
+import { type Agents, RuntimeConfig } from './Config'
+import { withLoads } from './homeWorkers'
+import type { Installs } from './Installs'
+import type { Limits } from './Limits'
+import type { ModelFacts } from './ModelFacts'
+import type { Models } from './Models'
+import type { PlanUsage } from './PlanUsage'
 import { presetModels } from './presetModels'
-import { SignIns } from './SignIns'
+import type { SignIns } from './SignIns'
 import { usableModels } from './usableModels'
 import { countdownNow } from './plansAndReviews'
 import { Reviews } from './Reviews'
@@ -33,7 +35,8 @@ import { offerPreset, planFromPreset, presetsIn, reviewerOfPreset } from './pres
 import { shelve } from './scratch'
 import { change, fact, timestamp } from './records'
 import { setToward } from './towards'
-import { type PlanStep, Runs, type TaskEnd } from './Runs'
+import { Runs } from './Runs'
+import type { PlanStep, TaskEnd, TaskEnding } from './planParameters'
 import { blockedIn } from './waits'
 import { homeOnlyOf, workerRequirementsOf } from './workerRequirements'
 
@@ -82,8 +85,8 @@ export class Plans extends Context.Service<
       readonly reason: string | null
       readonly actorId: ActorId
       readonly startsIn?: Duration.Duration
-      /** What happens when the work is done: a pull request, the branch pushed, or nothing outside. */
-      readonly end?: TaskEnd | null
+      /** What happens when the work is done: a pull request, the branch pushed, or nothing outside (`here`, as `here` says). */
+      readonly end?: TaskEnding | null
       /** The ending is the person's own choice, rather than the project's setting. */
       readonly endChosen?: boolean
       /** Held from the start: it waits until someone starts it, with no countdown. */
@@ -145,7 +148,7 @@ export class Plans extends Context.Service<
       planId: string,
       steps: ReadonlyArray<PlanStep>,
       actorId: ActorId,
-      end?: TaskEnd | null,
+      end?: TaskEnding | null,
       /** Where it works, until its first step starts (ADR-091); as it was without it. */
       worksIn?: WorksIn,
       /** The branch it works toward, until its first step starts (ADR-093); null for the default branch, as it was without it. */
@@ -157,10 +160,10 @@ export class Plans extends Context.Service<
      * where it works and sits, and its brief added to the task's description. A preset with no ending of its own ends the plan
      * as `projectEnd` says, the project's. The preset's name.
      */
-    applyPreset(planId: string, preset: string, actorId: ActorId, projectEnd?: TaskEnd | null): Effect.Effect<string, unknown>
+    applyPreset(planId: string, preset: string, actorId: ActorId, projectEnd?: TaskEnding | null): Effect.Effect<string, unknown>
   }
 >()('@althar/runtime/Plans') {
-  static readonly layer: Layer.Layer<Plans, never, Store> = Layer.effect(
+  static readonly layer: Layer.Layer<Plans, never, Store | Busy> = Layer.effect(
     Plans,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
@@ -169,6 +172,7 @@ export class Plans extends Context.Service<
       const reviews = yield* Reviews
       // The person's setting (plansAndReviews.ts), read as each plan is proposed; a test's own takes its place.
       const config = yield* RuntimeConfig
+      const busy = yield* Busy
       const testCountdown = config.countdown
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       /** Wakes the countdown when a plan changes. */
@@ -295,9 +299,10 @@ export class Plans extends Context.Service<
                         ? input.steps.map((step) => (step.key === 'review' ? { ...step, skipped: true } : step))
                         : input.steps,
                     reason: input.reason,
-                    end: input.end ?? null,
+                    // Kept on this Mac is `here`, as a quick task's is: nothing goes up until the person ships it.
+                    end: input.end === 'here' ? null : (input.end ?? null),
                     ...(input.endChosen === true ? { endChosen: true } : {}),
-                    ...(input.here === true ? { here: true } : {}),
+                    ...(input.here === true || input.end === 'here' ? { here: true } : {}),
                     ...(input.homeOnly === undefined ? {} : { homeOnly: input.homeOnly }),
                     ...(input.aside === true ? { aside: true } : {}),
                     ...(input.reads === true ? { reads: true } : {}),
@@ -323,7 +328,7 @@ export class Plans extends Context.Service<
                   aggregateId: planId,
                   revision: 1,
                   type: 'task_plan.proposed',
-                  payload: { steps: input.steps, reason: input.reason, end: input.end ?? null, startsAt },
+                  payload: { steps: input.steps, reason: input.reason, end: input.end === 'here' ? null : (input.end ?? null), startsAt },
                   actorId: input.actorId,
                 })
               }),
@@ -386,7 +391,8 @@ export class Plans extends Context.Service<
             homeOnly: homeOnlyOf(parameters),
             readOnly: parameters.reads === true,
           })
-          const available = config.workers?.list(plan.projectId) ?? []
+          // Judged as Runs on judges them: a side-by-side worker at its number takes no pick of any free worker.
+          const available = withLoads(config.workers?.list(plan.projectId) ?? [], yield* busy.workers.pipe(Effect.orDie))
           const worker =
             workerId === 'auto'
               ? automaticWorker(available, parameters.steps, requirements.repositoryCount)
@@ -395,7 +401,7 @@ export class Plans extends Context.Service<
             workerPlanProblem(requirements, parameters.worksIn, parameters.steps) ??
             (workerId === 'auto' && worker === undefined
               ? automaticWorkerUnavailable
-              : // Picked by name, a worker at work on another task takes it anyway: it waits in Up next for the worker.
+              : // Picked by name, a worker with no room now takes it anyway: it waits in Up next for the worker.
                 workerProblem(worker, parameters.steps, requirements.repositoryCount, workerId !== 'auto'))
           if (worker === undefined || message !== undefined)
             return yield* new ApiError({ reason: 'Invalid', message: message ?? automaticWorkerUnavailable })
@@ -636,13 +642,18 @@ export class Plans extends Context.Service<
                 const where = worksIn ?? before.worksIn
                 // The person's choice of where it works is theirs: the coordinator's reason for its own no longer says why.
                 const why = worksIn === undefined || worksIn === before.worksIn ? before.worksInWhy : undefined
+                // Kept on this Mac is `here`; another ending for its host takes it off again, but for an aside, whose work never leaves.
+                const was: TaskEnding | null = before.end ?? (before.here === true ? 'here' : null)
+                const here = end == null ? before.here === true : end === 'here' || before.aside === true
                 return JSON.stringify({
                   steps,
                   reason: before.reason ?? null,
-                  end: end === undefined ? (before.end ?? null) : end,
+                  end: end === undefined ? (before.end ?? null) : end === 'here' ? null : end,
                   // A card sends the ending it shows with every change: only another one than the plan had is the person's choice.
-                  ...(before.endChosen === true || (end !== undefined && end !== (before.end ?? null)) ? { endChosen: true } : {}),
-                  ...(before.here === true ? { here: true } : {}),
+                  ...(before.endChosen === true || (end !== undefined && (end ?? (here ? 'here' : null)) !== was)
+                    ? { endChosen: true }
+                    : {}),
+                  ...(here ? { here: true } : {}),
                   ...(before.homeOnly === undefined ? {} : { homeOnly: before.homeOnly }),
                   ...(before.aside === true ? { aside: true } : {}),
                   ...(before.reads === true ? { reads: true } : {}),

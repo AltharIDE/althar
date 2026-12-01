@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ThreadItem } from '@althar/contracts'
-import { TaskStatus } from '@althar/ui'
+import { TaskStatus } from '@althar/ui/foundations'
 
 import { statusOf } from '../src/renderer/features/task/TaskView'
 import { roundsOf } from '../src/renderer/shared/rounds'

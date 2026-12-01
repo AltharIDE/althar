@@ -54,7 +54,7 @@ export const useReviewOutcomes = (
     queries: reviews.map((review) => ({
       queryKey: ['review-outcome', taskId, review, moved],
       queryFn: async () => {
-        const found = await client.getTaskFindings(taskId, review)
+        const found = await client.getTaskFindings({ taskId, review })
         return outcomeOf(found.findings.filter((finding) => finding.review === found.review))
       },
       // What it said last stands while it is read again.

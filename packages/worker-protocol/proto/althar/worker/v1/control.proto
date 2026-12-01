@@ -182,6 +182,9 @@ message AgentWorkerCapacity {
   uint32 free_memory_mib = 4;
   uint32 free_disk_mib = 5;
   bool account_reserved = 6;
+  // All the memory its runs may use, free or not: the machine's, or its cgroup's budget where smaller. What its home's
+  // default for how many tasks it runs at once is worked out from. Zero from an older worker.
+  uint32 total_memory_mib = 7;
 }
 
 // A worker can only start a provider that its operator enabled for the project.

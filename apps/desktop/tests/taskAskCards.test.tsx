@@ -40,7 +40,7 @@ describe('the coordinator’s card asking to move a task on', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open Review the importer' }))
     expect(onTask).toHaveBeenCalledWith('th-task1')
     await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
-    expect(client.answerTaskAsk).toHaveBeenCalledWith('ask1', true)
+    expect(client.answerTaskAsk).toHaveBeenCalledWith({ itemId: 'ask1', yes: true })
   })
 
   it('answered, is one line saying what became of it', async () => {

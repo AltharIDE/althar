@@ -65,7 +65,7 @@ describe('code references whose contents or editor cannot be read', () => {
     })
     withServices(<Code width={300} />, client)
     expect(await screen.findByText('Couldn’t read this file.')).toBeTruthy()
-    expect(client.readCode).toHaveBeenCalledWith('th1', 'src/retry.ts', {})
+    expect(client.readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'src/retry.ts' })
     await userEvent.click(await screen.findByRole('button', { name: 'Zed' }))
     expect(client.openCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'src/retry.ts', editor: 'zed' })
   })
@@ -98,7 +98,7 @@ describe('code references whose contents or editor cannot be read', () => {
 
   it('lets a missing or ambiguous reference choose a concrete file, and keeps no editor action on an ambiguous name', async () => {
     const { client } = fakeClient({
-      findCode: vi.fn<Client['findCode']>(async (_id, messages) => ({
+      findCode: vi.fn<Client['findCode']>(async ({ messages }) => ({
         place: { kind: 'task', repositories: [{ slug: 'api', name: 'api', branch: 'main' }] },
         messages: messages.map((message) => ({ found: [{ ...file, name: message.names[0] ?? file.name }] })),
       })),
@@ -107,7 +107,7 @@ describe('code references whose contents or editor cannot be read', () => {
     expect(await screen.findByText('2 files are called retry.ts')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Open in/ })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'src/retry.ts' }))
-    await waitFor(() => expect(client.readCode).toHaveBeenCalledWith('th1', 'src/retry.ts', {}))
+    await waitFor(() => expect(client.readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'src/retry.ts' }))
     expect(screen.queryByText('2 files are called retry.ts')).toBeNull()
   })
 

@@ -19,7 +19,7 @@ import {
   type PublishRow,
   type Published,
   type PublishedOne,
-  Snapshot,
+  type Snapshot,
   type Store,
   type Unshipped,
   filesWord,
@@ -71,18 +71,19 @@ import {
 import type { Instance, InstanceInfo } from './Instance'
 import { outward } from './outward'
 import { Policies, linksIssues } from './Policies'
-import { hasBranch, startCommitOf, startOf, towardIn } from './Projects'
+import { hasBranch, startCommitOf, towardIn } from './Projects'
 import { type PullRequestIssue, commitsWord, nameOf, sameDescription, withIssues } from './pullRequestWords'
 import { pushDetailOf, pushFailureOf } from './pushFailure'
 import { refreshRemotes } from './recordedRemotes'
 import { change, fact, timestamp } from './records'
 import { guardPush } from './repositoryGuard'
-import { indexTask } from './Search'
+import { indexTask } from './searchRows'
 import type { Sessions } from './Sessions'
 import { ShipBranchMove } from './shipBranchMove'
+import { startOf } from './startsFrom'
 import { TITLE_LENGTH } from './taskTitle'
 import { addItem } from './threads'
-import { ToolRefused } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 import { removeWorktree } from './worktreeRemoval'
 
 export interface ChangePublishingDependencies {
@@ -151,7 +152,8 @@ export interface ChangePublishingDependencies {
     readonly workspaceId: string
     readonly cwd: string
     readonly end: string
-    readonly github: boolean
+    /** The host draws the seal: a description's `<picture>` with a source for the dark theme. */
+    readonly seal: boolean
   }) => Effect.Effect<
     { seal: null; details: null; note: string } | { seal: string | null; details: string; note: string | null } | null,
     never,
@@ -834,7 +836,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         issueLinks.map((link) => ({ key: link.key, url: link.url, sameHost: sameHostOf(link), partOf: link.partOf === 1 })),
         { slug: task.slug, template: conventions.template?.text ?? null },
         next?.openedAt ?? null,
-        yield* reviewFor({ runId: input.runId, workspaceId: task.workspaceId, cwd: task.path, end, github: host.product === 'github' }),
+        yield* reviewFor({ runId: input.runId, workspaceId: task.workspaceId, cwd: task.path, end, seal: host.hosting.themedPictures }),
         following?.body ?? null,
       )
       const opened = yield* outward({

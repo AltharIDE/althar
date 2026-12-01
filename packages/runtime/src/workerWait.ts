@@ -3,15 +3,21 @@ import { Data, Duration } from 'effect'
 import type { WorkerExecutionPlatform, WorkerHeld } from './workerExecution'
 
 /**
- * What keeps a worker from taking a lead's run now, where something does. A worker runs one agent at a time: another
- * task's run there, one being readied, or a run of this task's own that it hasn't said has stopped (as after a lost
- * connection, until it reconnects and reconciles) holds it; so does one that isn't connected now, for a while, as
- * between two runs or while it reconnects. Nothing where it is free to take the run.
+ * What keeps a worker from taking a lead's run now, where something does. A worker of an older release runs one agent at
+ * a time: another task's run there, one being readied, or a run of this task's own that it hasn't said has stopped (as
+ * after a lost connection, until it reconnects and reconciles) holds it. One that runs tasks side by side is held only
+ * while it updates, or, as Busy says (`gateStarts`), while as many tasks are at work there as its own number. Either is
+ * held while it isn't connected, for a while, as between two runs or while it reconnects. Nothing where it is free to
+ * take the run.
  */
 export type WorkerHold =
   /** Not connected now; `never` where it has never connected to this home, as one that can't reach it hasn't. */
   | { readonly kind: 'away'; readonly workspaceId?: string; readonly never?: boolean }
   | { readonly kind: 'busy'; readonly workspaceId?: string }
+  /** It runs tasks side by side, and updates now. */
+  | { readonly kind: 'updating'; readonly workspaceId?: undefined }
+  /** It runs tasks side by side, as many at work there as its own number. */
+  | { readonly kind: 'full'; readonly running: number; readonly atOnce: number; readonly workspaceId?: undefined }
 
 /** The worker as the home has it now, by its own list of the workers it enrolled where it has one, else the project's. */
 export const holdOn = (platform: WorkerExecutionPlatform, projectId: string, workerId: string): WorkerHold | undefined => {
@@ -19,9 +25,10 @@ export const holdOn = (platform: WorkerExecutionPlatform, projectId: string, wor
   if (enrolled !== undefined) {
     const holding = enrolled.workspaceId === undefined ? {} : { workspaceId: enrolled.workspaceId }
     if (!enrolled.connected) return { kind: 'away', ...holding, ...(enrolled.seen === null ? { never: true } : {}) }
-    // At work on other tasks, one that runs them side by side takes this one too; it holds a start only while it updates.
+    // At work on other tasks, one that runs them side by side takes this one too, up to its number, which Busy keeps
+    // (`gateStarts`); it holds a start here only while it updates.
     if (enrolled.sideBySide === true)
-      return platform.list(projectId).find((one) => one.workerId === workerId)?.busy === true ? { kind: 'busy' } : undefined
+      return platform.list(projectId).find((one) => one.workerId === workerId)?.busy === true ? { kind: 'updating' } : undefined
     return enrolled.busy ? { kind: 'busy', ...holding } : undefined
   }
   const listed = platform.list(projectId).find((one) => one.workerId === workerId)
@@ -59,6 +66,12 @@ export const holdWords = (
       description: 'Where it can’t reach this home, Settings › Computers says why and what to do.',
     }
   if (hold.kind === 'away') return { title: `Waiting for ${worker} to connect again.`, description: null }
+  if (hold.kind === 'updating') return { title: `Waiting for ${worker} to finish updating.`, description: null }
+  if (hold.kind === 'full')
+    return {
+      title: `Waiting for ${worker}: ${hold.running} of ${hold.atOnce} at work there.`,
+      description: `The lead starts there once one of them is done. Settings › Computers sets how many ${worker} runs at once.`,
+    }
   if (holder?.own === true) return { title: `Waiting for ${worker} to stop this task’s last run there.`, description: null }
   // Held only by what the person ran there, it holds it until they stop that: no lead's turn ends it.
   if (uses !== undefined && uses.agents === 0 && uses.commands > 0)

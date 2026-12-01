@@ -34,7 +34,7 @@ export const PAGE_META = {
     name: 'Shifts',
     title: 'Shifts · Althar',
     description:
-      'New models, limits, owners and terms for people who code with agents, since August 2026. Each one dated, with its source.',
+      'New models, limits, owners, terms and security incidents for people who code with agents, since August 2026. Each one dated, with its source.',
     image: '/og/shifts.jpg',
     index: true,
   },
@@ -66,10 +66,10 @@ export const PAGE_META = {
   '/docs': {
     path: '/docs',
     name: 'Docs',
-    title: 'Docs · Althar',
-    description: 'Althar’s documentation is being written. Until it’s published: the README, the thesis and the issues on GitHub.',
+    title: 'Install Althar · Althar docs',
+    description: 'Install Althar on macOS, Windows or Linux, from a download or with Homebrew, and what its first screen does.',
     image: '/og/home.jpg',
-    index: false,
+    index: true,
   },
   '/office-hours': {
     path: '/office-hours',

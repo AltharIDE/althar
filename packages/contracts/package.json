@@ -6,13 +6,15 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./testing": "./src/testing/index.ts"
   },
   "scripts": {
     "check": "vp check",
     "fix": "vp check --fix",
     "test": "vp test run",
     "test:coverage": "vp test run --coverage",
+    "snapshot": "bun scripts/snapshot.ts && vp fmt api.schema.json",
     "verify": "bun run check && bun run test:coverage"
   },
   "dependencies": {

@@ -228,6 +228,17 @@ describe('secure bootstrap and device keys', () => {
       assert.strictEqual(httpsOrigin('https://HOME.test:443/'), 'https://home.test')
       for (const code of ['', 'not-a-code', `althar-pairing1.${'a'.repeat(8192)}`, 'althar-pairing1.e30', 'althar-pairing1._w'])
         assert.throws(() => decodePairingCode(code))
+      // A code from a home of another major version is good: it says which to update.
+      const newer = encodePairingCode({
+        protocol: 1,
+        homeId,
+        apiVersion: API_VERSION + 1,
+        origin: 'https://home.test',
+        ...trust,
+        token: randomBytes(32).toString('base64url'),
+        expiresAt: 60_000,
+      })
+      assert.throws(() => decodePairingCode(newer), 'This home runs a newer Althar than this one.')
       for (const privateKey of ['bad', 'A'.repeat(64)])
         assert.strictEqual((yield* Effect.flip(signDeviceMessage(privateKey, 'proof'))).reason, 'AuthenticationFailed')
     }),
@@ -456,7 +467,10 @@ describe('authenticated WebSocket streams', () => {
           const error = yield* Effect.flip(
             openHttpsConnection({ origin: server.origin, homeId, deviceId, ...trust }, () => Effect.succeed('A'.repeat(86))),
           )
-          assert.strictEqual(error.reason, 'AuthenticationFailed')
+          assert.strictEqual(
+            error.reason,
+            'apiVersion' in ready && ready.apiVersion !== API_VERSION ? 'ApiVersionMismatch' : 'AuthenticationFailed',
+          )
         }
       }),
     ),
@@ -506,7 +520,7 @@ describe('authenticated WebSocket streams', () => {
         ]) {
           const server = yield* fixture((_request, response) => json(response, { ...challenge, ...changed }))
           let signed = false
-          yield* Effect.flip(
+          const refused = yield* Effect.flip(
             openHttpsConnection({ origin: server.origin, homeId, deviceId, ...trust }, () =>
               Effect.sync(() => {
                 signed = true
@@ -515,6 +529,12 @@ describe('authenticated WebSocket streams', () => {
             ),
           )
           assert.isFalse(signed)
+          // A home of another major version is told apart from another home, and says which to update.
+          if ('apiVersion' in changed)
+            assert.deepInclude(refused, {
+              reason: 'ApiVersionMismatch',
+              message: 'This home runs a newer Althar than this one. Update this one, then connect again.',
+            })
         }
       }),
     ),

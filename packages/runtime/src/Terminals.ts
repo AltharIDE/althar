@@ -3,13 +3,14 @@ import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 
 import { AgentRunOutcome } from '@althar/worker-protocol'
-import { Clock, Context, Effect, Exit, Layer, Option, Queue, Schedule, Scope, Stream } from 'effect'
+import { Clock, Context, Effect, Exit, Layer, Option, Queue, Scope, Stream } from 'effect'
 
+import { Background } from './Background'
 import { RuntimeConfig } from './Config'
 import { NotFound } from './errors'
 import { Launches } from './Launches'
 import { Live } from './Live'
-import type { AssignedTerminal } from './workerExecution'
+import type { AssignedTerminal, WorkerTerminal } from './workerExecution'
 
 /*
  * The person's own terminals ([decisions](../../../docs/decisions/workspaces-and-runs.md#terminals)): a shell in a pseudo-terminal, as an
@@ -210,7 +211,7 @@ interface Terminal {
  * closes it there, as its shell ending ends it here.
  */
 const workerPty = (
-  open: ((input: AssignedTerminal) => Effect.Effect<import('./workerExecution').WorkerTerminal, unknown, Scope.Scope>) | undefined,
+  open: ((input: AssignedTerminal) => Effect.Effect<WorkerTerminal, unknown, Scope.Scope>) | undefined,
   worker: Omit<AssignedTerminal, 'cols' | 'rows' | 'output' | 'front'>,
   cols: number,
   rows: number,
@@ -379,27 +380,27 @@ export class Terminals extends Context.Service<
       )
 
       // What runs in front of each shell, read every second: its name, and whether closing it stops something.
-      yield* Effect.forkScoped(
-        Effect.repeat(
-          Effect.gen(function* () {
-            const changed = new Set<string>()
-            for (const term of terminals.values()) {
-              if (term.exited !== null) continue
-              let front = term.front
-              try {
-                front = term.pty.process
-              } catch {
-                // Ended in between; its exit says so.
-              }
-              if (front !== term.front) {
-                term.front = front
-                changed.add(term.projectId)
-              }
+      yield* (yield* Background).every(
+        'Terminals.front',
+        '1 second',
+        Effect.gen(function* () {
+          const changed = new Set<string>()
+          for (const term of terminals.values()) {
+            if (term.exited !== null) continue
+            let front = term.front
+            try {
+              front = term.pty.process
+            } catch {
+              // Ended in between; its exit says so.
             }
-            for (const projectId of changed) yield* told(projectId)
-          }),
-          Schedule.spaced('1 second'),
-        ),
+            if (front !== term.front) {
+              term.front = front
+              changed.add(term.projectId)
+            }
+          }
+          for (const projectId of changed) yield* told(projectId)
+        }),
+        { first: 'now' },
       )
 
       const open: Terminals['Service']['open'] = (input) =>

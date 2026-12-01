@@ -1,0 +1,33 @@
+/* A docs page's blocks, in the thesis's rhythm: 14 between paragraphs, 18 round a block that isn't one. */
+
+.p { margin: 0 0 14px; font-size: 16px; line-height: 1.65; color: var(--t-1); text-wrap: pretty; }
+.p b { font-weight: 620; }
+
+.link { display: inline-flex; align-items: baseline; gap: 3px; color: var(--t-1); font-weight: 520; text-decoration: underline; text-decoration-color: var(--line-3); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.link:hover { color: var(--live); text-decoration-color: currentColor; }
+.link :global(svg) { align-self: center; color: var(--t-3); }
+
+/* A settings path, as the window names it. */
+.path { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; white-space: nowrap; }
+.path :global(svg) { color: var(--t-3); }
+.sep { color: var(--t-4); font-weight: 400; }
+
+/* A command: the dark of the app's terminal, its prompt in the terminal's cobalt. */
+.terminal { display: flex; align-items: center; gap: 12px; margin: 6px 0 18px; padding: 14px 10px 14px 18px; border-radius: 12px; background: var(--term); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.3), var(--lift-2); }
+.prompt { font: 500 14px var(--mono); color: var(--term-live); }
+.terminal code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; font: 500 14px/1.5 var(--mono); color: var(--term-t1); scrollbar-width: none; }
+
+/* A card for each system, its mark on a cobalt wash. */
+.systems { list-style: none; margin: 8px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.systems a { display: grid; gap: 2px; height: 100%; box-sizing: border-box; padding: 16px 16px 14px; border-radius: 14px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), var(--lift-card); text-decoration: none; transition: box-shadow var(--fast) var(--ease); }
+.systems a:hover { box-shadow: 0 0 0 1px var(--line-2), var(--lift-2); }
+.mark { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 10px; border-radius: 10px; background: var(--live-dim); color: var(--live); }
+.systems b { display: flex; align-items: center; gap: 5px; font-size: 16px; font-weight: 620; color: var(--t-1); }
+.systems b :global(svg) { color: var(--t-4); }
+.systems a > span:last-child { font-size: 13.5px; color: var(--t-3); }
+
+@media (max-width: 640px) {
+  .systems { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .systems a { grid-template-columns: 40px minmax(0, 1fr); column-gap: 14px; align-items: center; padding: 12px 14px; }
+  .mark { grid-row: span 2; margin-bottom: 0; }
+}

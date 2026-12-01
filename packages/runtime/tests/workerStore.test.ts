@@ -217,6 +217,99 @@ describe('the private worker ledger', () => {
     }
   })
 
+  it('says a write that returns a row was busy while another connection reads, rather than return a row it took back', async () => {
+    const profile = temporary()
+    const store = await openWorkerStore(profile, homeId)
+    const reader = new DatabaseSync(join(profile, 'workers', 'ledger.sqlite'))
+    // As `worker-result` and `worker-log` hold the ledger while they read it: the home's write can't commit meanwhile.
+    const reading = <A>(write: () => A): A => {
+      reader.exec('BEGIN')
+      reader.prepare('SELECT count(*) FROM worker_enrollment').get()
+      try {
+        return write()
+      } finally {
+        reader.exec('COMMIT')
+      }
+    }
+    const busy = { errcode: 5, message: 'database is locked' }
+    const run = {
+      runId: `war_${'3'.repeat(32)}`,
+      projectId: `proj_${'4'.repeat(32)}`,
+      workspaceId: `ws_${'5'.repeat(32)}`,
+      providerId: 'codex',
+    }
+    const journal = `wjn_${'6'.repeat(32)}`
+    const command = { projectId: run.projectId, commandName: 'check' }
+    try {
+      const worker = store.enroll(fingerprint, run.projectId)
+      expect(() => reading(() => store.agents.bind(worker, journal))).toThrow(expect.objectContaining(busy))
+      expect(store.agents.begin(worker, run)).toBe(false)
+      expect(store.agents.bind(worker, journal)).toBe(true)
+      expect(() => reading(() => store.agents.begin(worker, run))).toThrow(expect.objectContaining(busy))
+      expect(store.agents.outstanding(worker)).toEqual([])
+      expect(store.agents.begin(worker, run)).toBe(true)
+      const exited = { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId: run.runId, exitCode: 0 } as const
+      expect(store.agents.finish(worker, { ...exited, outcome: AgentRunOutcome.EXITED })).toBe(true)
+
+      expect(() => reading(() => store.enqueue(worker, command))).toThrow(expect.objectContaining(busy))
+      expect(store.next(worker, true)).toBeUndefined()
+      const attempt = store.enqueue(worker, command)
+      expect(() => reading(() => store.next(worker, true))).toThrow(expect.objectContaining(busy))
+      expect(store.result(attempt).state).toBe('queued')
+      const { fence } = store.next(worker, true)!
+      expect(() => reading(() => store.claim(worker, attempt, fence, 2000))).toThrow(expect.objectContaining(busy))
+      expect(store.result(attempt).state).toBe('offered')
+      expect(store.claim(worker, attempt, fence, 2000)).toBeGreaterThan(0)
+      expect(() => reading(() => store.renew(worker, attempt, fence, 2000))).toThrow(expect.objectContaining(busy))
+      expect(store.renew(worker, attempt, fence, 2000)).toBeGreaterThan(0)
+      expect(() => reading(() => store.cancel(attempt))).toThrow(expect.objectContaining(busy))
+      expect(store.cancellationRequested(worker, attempt, fence)).toBe(false)
+      expect(store.cancel(attempt)).toMatchObject({ state: 'claimed', cancellationRequested: true })
+    } finally {
+      reader.close()
+      store.close()
+    }
+  })
+
+  it('records an agent run’s end and the folder it kept together, or neither', async () => {
+    const profile = temporary()
+    const store = await openWorkerStore(profile, homeId)
+    const other = new DatabaseSync(join(profile, 'workers', 'ledger.sqlite'))
+    const run = {
+      runId: `war_${'3'.repeat(32)}`,
+      projectId: `proj_${'4'.repeat(32)}`,
+      workspaceId: `ws_${'5'.repeat(32)}`,
+      providerId: 'codex',
+    }
+    const exited: AgentRunExit = {
+      $typeName: 'althar.worker.v1.AgentRunExit',
+      problem: '',
+      workerBusy: false,
+      runId: run.runId,
+      outcome: AgentRunOutcome.EXITED,
+      exitCode: 0,
+    }
+    const folders = () => (other.prepare('SELECT count(*) AS kept FROM agent_worker_folder').get() as { kept: number }).kept
+    try {
+      const worker = store.enroll(fingerprint, run.projectId)
+      expect(store.agents.bind(worker, `wjn_${'6'.repeat(32)}`)).toBe(true)
+      expect(store.agents.begin(worker, run)).toBe(true)
+      expect(store.folders.keep(run.runId, '{"entries":[]}')).toBe(true)
+      // The second of its two writes refused, as a ledger busy between them would refuse it: the first is undone with it.
+      other.exec(`CREATE TRIGGER held BEFORE DELETE ON agent_worker_folder BEGIN SELECT RAISE(ABORT, 'The folder is held.'); END`)
+      expect(() => store.agents.finish(worker, exited)).toThrow('The folder is held.')
+      expect(store.agents.outstanding(worker)).toEqual([run])
+      expect(folders()).toBe(1)
+      other.exec('DROP TRIGGER held')
+      expect(store.agents.finish(worker, exited)).toBe(true)
+      expect(store.agents.outstanding(worker)).toEqual([])
+      expect(folders()).toBe(0)
+    } finally {
+      other.close()
+      store.close()
+    }
+  })
+
   it('reconciles expired offers and closes outstanding records on revocation', async () => {
     const profile = temporary()
     let clock = 1000

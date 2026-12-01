@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { ChangeRequest, type Check, type CodeHost, type Repository } from '@althar/connectors'
+import type { ChangeRequest, Check, CodeHost, Repository } from '@althar/connectors'
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, Clock, type Crypto, Duration, Effect, Option, Result, Schema, type Scope } from 'effect'
@@ -17,7 +17,7 @@ import {
   type RoundRow,
   RoundWaiting,
   STOPPED_MIDWAY,
-  Snapshot,
+  type Snapshot,
   type Store,
   checksFailed,
   couldntFetch,
@@ -46,6 +46,7 @@ import {
 } from './conflicts'
 import { envelope } from './envelope'
 import { contained } from './Failures'
+import type { FollowUps } from './FollowUps'
 import { forkOf } from './forks'
 import { commitOf, fetchedInto, gitOutcome, namedRemotes } from './git'
 import type { InstanceInfo } from './Instance'
@@ -65,6 +66,8 @@ export interface ChangeConflictsDependencies {
   readonly cleanHere: Map<string, { readonly head: string | null; readonly hostSaid: boolean }>
   readonly decodeSnapshot: (input: unknown) => Effect.Effect<Snapshot, Schema.SchemaError>
   readonly fetchedAt: Map<string, { readonly at: number; readonly tip: string }>
+  /** What a round's look after its lead's turn waits out counts toward what follows from that turn's end. */
+  readonly followUps: FollowUps['Service']
   readonly fixingOn: (link: LinkRow) => Effect.Effect<
     {
       linkId: string
@@ -140,6 +143,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       decodeSnapshot,
       fetchedAt,
       fixingOn,
+      followUps,
       heard,
       instance,
       locked,
@@ -1359,7 +1363,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
     const hold = (id: string, event: LiveEvent & { readonly _tag: 'TurnEnded' }) => {
       if (holding.has(id)) return Effect.void
       holding.add(id)
-      return Effect.forkIn(
+      return followUps.later(
+        'Changes.roundAfterTurn',
         Effect.sleep(reportsWithin).pipe(
           Effect.andThen(sessions.untilIdle(event.threadId, busyUpTo)),
           Effect.flatMap((done) => (done === 'gone' ? Effect.void : look(event, true))),

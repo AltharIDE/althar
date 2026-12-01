@@ -164,6 +164,21 @@ export const Held: Story = {
   },
 }
 
+/** When the work is done, four endings: a draft PR, a PR for review, the branch pushed, or kept on this Mac with nothing pushed. */
+export const ChoosingAnEnding: Story = {
+  render: () => <Launch defaultHeld />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    const page = within(document.body)
+    await userEvent.click(c.getByRole('button', { name: /When the work is done/ }))
+    await expect(await page.findAllByRole('menuitemradio')).toHaveLength(4)
+    await expect(page.getByRole('menuitemradio', { name: /Keep it on this Mac/ })).toBeInTheDocument()
+  },
+}
+
+/** Kept on this Mac: nothing goes up when it is done; the person pushes it, or opens a PR, from the task when they want. */
+export const KeptOnThisMac: Story = { render: () => <Launch defaultHeld defaultEnd={TaskEnd.KeepHere} /> }
+
 const PLACES: readonly LaunchPlace[] = [
   { value: 'home', label: 'This Mac', kind: 'home' },
   { value: 'auto', label: 'Any free worker', kind: 'any' },
@@ -267,7 +282,7 @@ export const WorkerTaken: Story = {
           value: place,
           places: PLACES,
           onChange: choose,
-          ...(place === 'home' ? {} : { problem: 'Linux worker 3f9a2c is at work on another task.' }),
+          ...(place === 'home' ? {} : { problem: 'Linux worker 3f9a2c has no room for another task now.' }),
         }}
         startDisabled={place !== 'home'}
       />

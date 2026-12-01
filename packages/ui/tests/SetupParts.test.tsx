@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { MERIDIAN_MAP, ROLES } from '../src/fixtures/setup'
 import { Icon } from '../src/foundations/Icon/Icon'
 import { CommandMatch } from '../src/foundations/vocabulary'
 import { CommandToken, NewCommandHint } from '../src/setup/Charter/Charter'
@@ -12,7 +11,6 @@ import { NamingRule } from '../src/setup/Conventions/Conventions'
 import { ProjectIdentity } from '../src/setup/ProjectIdentity/ProjectIdentity'
 import { ProjectInk } from '../src/foundations/ProjectMark/drawing'
 import { SettingsLayout } from '../src/setup/SettingsLayout/SettingsLayout'
-import { SourceMap } from '../src/setup/SourceMap/SourceMap'
 
 /* Small parts of the settings, each at a case its stories don't reach. */
 
@@ -105,27 +103,6 @@ describe('the control center’s parts', () => {
   it('says an agent needs you in the words it is given', () => {
     render(<ControlAgents agents={[{ id: 'codex', name: 'Codex', line: 'Signed out', tone: 'yours' }]} text={{ yours: 'waits on you' }} />)
     expect(screen.getByText(/waits on you/)).toBeInTheDocument()
-  })
-})
-
-describe('the repositories a project starts from', () => {
-  it('offers to clone one with nowhere said yet, and adds a URL on Enter', () => {
-    const onAddUrl = vi.fn()
-    render(
-      <SourceMap
-        sources={[{ ...MERIDIAN_MAP.at(-1)!, cloneTo: undefined }]}
-        roles={ROLES}
-        onRemove={() => {}}
-        onOriginChange={() => {}}
-        onAddUrl={onAddUrl}
-      />,
-    )
-    expect(screen.getByRole('combobox', { name: 'On this Mac: meridian-infra' })).toHaveTextContent('Clone it here')
-    fireEvent.click(screen.getByRole('button', { name: 'Clone from a URL' }))
-    const field = screen.getByRole('textbox', { name: 'Repository URL' })
-    fireEvent.change(field, { target: { value: ' github.com/meridian/ledger.git ' } })
-    fireEvent.keyDown(field, { key: 'Enter' })
-    expect(onAddUrl).toHaveBeenCalledWith('github.com/meridian/ledger.git')
   })
 })
 

@@ -123,9 +123,9 @@ describe("a small change's team", () => {
     const { client } = show('planned')
     await userEvent.click(await screen.findByRole('button', { name: 'Change the team…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Team' }))
-    await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith(small.id))
+    await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith({ planId: small.id }))
     await userEvent.click(dialog.getByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith(small.id))
+    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith({ planId: small.id }))
   })
 
   it('shows the team the person saved at once, a new reviewer or none', async () => {
@@ -136,7 +136,10 @@ describe("a small change's team", () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Remove from this step' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('t1', [{ key: 'review', agentId: 'codex', model: null, skipped: true }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 't1',
+        steps: [{ key: 'review', agentId: 'codex', model: null, skipped: true }],
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Team' })).toBeNull())
     // Before the thread reads again, its route agrees: no review stop is left beside "no review".
@@ -322,7 +325,7 @@ describe('a small change before the runtime knows its final route', () => {
     const { client } = show({ afterMerge: { project: 'none', task: 'none', holds: 'none' } })
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /After it merges/ }))
-    expect(client.setReviewAfterMerge).toHaveBeenCalledWith('t1', 'review')
+    expect(client.setReviewAfterMerge).toHaveBeenCalledWith({ taskId: 't1', review: 'review' })
   })
 
   it('holds a full task while its review is being read, even when no navigation to it was supplied', () => {
@@ -342,7 +345,9 @@ describe('the fast lane on a task’s screen', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Review' }))
     expect(client.setReviewAfterMerge).not.toHaveBeenCalled()
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /After it merges/ }))
-    await waitFor(() => expect(client.setReviewAfterMerge).toHaveBeenCalledWith('t1', project === 'none' ? 'review' : null))
+    await waitFor(() =>
+      expect(client.setReviewAfterMerge).toHaveBeenCalledWith({ taskId: 't1', review: project === 'none' ? 'review' : null }),
+    )
     expect(screen.getByText('After merge')).toBeTruthy()
     expect(client.makeItAFullTask).not.toHaveBeenCalled()
   })
@@ -373,7 +378,9 @@ describe('the fast lane on a task’s screen', () => {
       expect(client.setReviewAfterMerge).not.toHaveBeenCalled()
       if (state === 'reported none') {
         await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
-        await waitFor(() => expect(client.merge).toHaveBeenCalledWith('t1', 'abc123', 'https://github.com/meridian/api/pull/12'))
+        await waitFor(() =>
+          expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' }),
+        )
       } else expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull()
     },
   )
@@ -385,16 +392,18 @@ describe('the fast lane on a task’s screen', () => {
     expect(screen.getByText('1 line in RunMenu.tsx', { exact: false })).toBeTruthy()
     expect(screen.getByText('After merge')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith('t1', 'abc123', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' }),
+    )
     // No review: at once, the route ends at Merge.
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /No review/ }))
-    await waitFor(() => expect(client.setReviewAfterMerge).toHaveBeenCalledWith('t1', 'none'))
+    await waitFor(() => expect(client.setReviewAfterMerge).toHaveBeenCalledWith({ taskId: 't1', review: 'none' }))
     expect(screen.queryByText('After merge')).toBeNull()
     // Before it merges makes it a full task.
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /Before it merges/ }))
-    await waitFor(() => expect(client.makeItAFullTask).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.makeItAFullTask).toHaveBeenCalledWith({ taskId: 't1' }))
     expect(screen.getByText('Before merge')).toBeTruthy()
   })
 
@@ -533,7 +542,7 @@ describe('the fast lane on a task’s screen', () => {
     withServices(<Task onOpenTask={onOpenTask} />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Review' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /Before it merges/ }))
-    await waitFor(() => expect(client.makeItAFullTask).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.makeItAFullTask).toHaveBeenCalledWith({ taskId: 't1' }))
     // Chosen, before the card is read again: Merge waits.
     expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull()
     const refresh = async (next: ThreadItem) => {
@@ -594,15 +603,15 @@ describe('the fast lane on a task’s screen', () => {
       reviewAfter: { state: 'found', findings: 2, at: when, item: 'i-verdict' },
     })
     const later = { ...items.you('Thanks'), sequence: 200 }
-    const getThread = vi.fn(async (_id: string, page?: { before?: number }) =>
-      page?.before === undefined ? snapshot({ items: [card, later], earlier: true }) : snapshot({ items: [report], earlier: false }),
+    const getThread = vi.fn(async ({ before }: { before?: number }) =>
+      before === undefined ? snapshot({ items: [card, later], earlier: true }) : snapshot({ items: [report], earlier: false }),
     )
     const { client } = fakeClient({ getThread })
     const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
     withServices(<Task />, client)
     expect(screen.queryByText('Two things in the usage card.')).toBeNull()
     await userEvent.click(await screen.findByRole('button', { name: 'See findings' }))
-    await waitFor(() => expect(getThread).toHaveBeenCalledWith('th1', expect.objectContaining({ before: expect.any(Number) })))
+    await waitFor(() => expect(getThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'th1', before: expect.any(Number) })))
     await waitFor(() => expect(document.querySelector('[data-item="i-verdict"], [data-items~="i-verdict"]')).not.toBeNull())
     await waitFor(() => expect(scrolled).toHaveBeenCalled())
     scrolled.mockRestore()
@@ -673,7 +682,7 @@ describe('the fast lane on a task’s screen', () => {
     withServices(<Task />, client)
     expect(await screen.findByText(/Moved to Claude Sonnet/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Keep Claude Opus' }))
-    await waitFor(() => expect(client.keepTheModel).toHaveBeenCalledWith('i-move'))
+    await waitFor(() => expect(client.keepTheModel).toHaveBeenCalledWith({ itemId: 'i-move' }))
   })
 
   it('puts a kept move again from Undo', async () => {
@@ -681,7 +690,7 @@ describe('the fast lane on a task’s screen', () => {
     withServices(<Task />, client)
     expect(await screen.findByText(/Claude Opus from the next turn/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await waitFor(() => expect(client.undoTheModelMove).toHaveBeenCalledWith('i-move'))
+    await waitFor(() => expect(client.undoTheModelMove).toHaveBeenCalledWith({ itemId: 'i-move' }))
   })
 })
 

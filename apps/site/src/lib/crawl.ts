@@ -30,7 +30,7 @@ export const robotsTxt = (origin: string): string =>
     '# for search, for answers (ai-input) and for training (ai-train).',
     '# Content signals: https://contentsignals.org',
     `# For AI assistants, what is here: ${urlOf(origin, '/llms.txt')}`,
-    `# The docs, for now: ${LINKS.repo}#readme`,
+    `# The docs: ${urlOf(origin, '/docs')}, and the README for what they don’t cover yet: ${LINKS.repo}#readme`,
     '',
     'User-agent: *',
     'Content-Signal: search=yes, ai-input=yes, ai-train=yes',
@@ -124,7 +124,8 @@ export const llmsTxt = (origin: string): string => {
     '',
     '## Docs',
     '',
-    `- [README](${LINKS.repo}#readme): what Althar does, installing it and signing in your agents`,
+    `- [Install Althar](${urlOf(origin, '/docs')}): macOS, Windows or Linux, from a download or with Homebrew, and the first screen`,
+    `- [README](${LINKS.repo}#readme): what Althar does, and signing in your agents`,
     `- [Architecture](${LINKS.architecture}): how the app is built`,
     `- [Issues](${LINKS.issues}): questions, bugs and requests`,
     '',
@@ -143,10 +144,10 @@ export const shiftsMd = (origin: string, today: string): string => {
   const page = PAGE_META['/shifts']
   const ahead = soonestFirst(stillAhead(UPCOMING, Date.parse(`${today}T00:00:00Z`)))
   const months = byMonth(SHIFTS).flatMap((month) => ['', `## ${month.label}`, '', ...month.items.map(line)])
-  const upcoming = ahead.map(
-    (shift: Upcoming) =>
-      `- **${shift.date} · ${shift.who} · ${KIND_WORD[shift.kind]}.** ${stop(shift.title)} ${shift.what} Announced ${shift.announced}. Source: [${shift.source.name}](${shift.source.url})`,
-  )
+  const upcoming = ahead.map((shift: Upcoming) => {
+    const when = shift.when ? shift.date.slice(0, 7) : shift.date
+    return `- **${when} · ${shift.who} · ${KIND_WORD[shift.kind]}.** ${stop(shift.title)} ${shift.what} Announced ${shift.announced}. Source: [${shift.source.name}](${shift.source.url})`
+  })
   return [
     '# Shifts',
     '',

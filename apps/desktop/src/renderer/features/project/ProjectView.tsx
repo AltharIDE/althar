@@ -9,23 +9,11 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import type { BoardTask, ThreadItem } from '@althar/contracts'
 
-import {
-  Behind,
-  DictationTray,
-  LinkButton,
-  ResizeHandle,
-  Room,
-  TaskFace,
-  Thread,
-  ThreadMeasure,
-  ThreadShellProvider,
-  ThreadSkeleton,
-  ProjectHeader,
-  type Pane,
-  keys,
-  modKey,
-  Problem,
-} from '@althar/ui'
+import { ProjectHeader, type Pane } from '@althar/ui/chrome'
+import { Behind, DictationTray } from '@althar/ui/composer'
+import { Room, keys, modKey } from '@althar/ui/foundations'
+import { LinkButton, ResizeHandle, Problem } from '@althar/ui/primitives'
+import { TaskFace, Thread, ThreadMeasure, ThreadShellProvider, ThreadSkeleton } from '@althar/ui/thread'
 
 import { contextMeter } from '../../shared/ContextMeter'
 import {
@@ -40,18 +28,19 @@ import {
 } from '../../shared/composerCommands'
 import { useModels } from '../../data/models'
 import { reads } from '../../data/reads'
+import { canCall } from '../../data/client'
 import { useServices } from '../../data/services'
 import { catalogRead } from '../finder/catalog'
 import { CarriedOver } from '../../shared/dictation/Carried'
 import { useDictation } from '../../shared/dictation/useDictation'
-import { draftKey, draftOf as draftNow, setDraftDictated, useSetDraft } from '../../shared/drafts'
+import { draftKey, useSetDraft } from '../../shared/drafts'
 import { DraftComposer } from '../../shared/DraftComposer'
 import { pillOf, runIdOf } from '../../shared/running'
-import { queuedOf, queueShown, readingLocallyOf, readingNow, withQueued } from '../../shared/items'
+import { queuedOf, queueShown, readingLocallyOf, readingNow } from '../../shared/items'
 import { ModelChoice } from '../../shared/ModelChoice'
 import { useModelNames } from '../../shared/modelNames'
 import { PartPending, pendingText } from '../../shared/Pending'
-import { type Choice, runningOn, upcomingOn } from '../../shared/models'
+import type { Choice } from '../../shared/models'
 import { usualLead } from '../automations/lead'
 import { RunOf } from '../../shared/RunOf'
 import { useHelpMeFix } from '../../shared/helpMeFix'
@@ -63,7 +52,7 @@ import { useEdge, usePinnedMerges } from '../../shared/PinnedMerges'
 import { MINUTE, SECOND } from '../../shared/time'
 import { UnsentBringIn } from '../elsewhere/UnsentBringIn'
 import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/ThreadHost'
-import { type Outgoing, outgoingOf, takesImages, useAttachments } from '../../shared/useAttachments'
+import { takesImages, useAttachments } from '../../shared/useAttachments'
 import { PageOpenerProvider, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { useFootShown } from '../foot/shown'
@@ -72,16 +61,9 @@ import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
 import { ArtifactsView } from '../canvases/ArtifactsView'
 import { isNew } from '../canvases/seen'
-import {
-  composerComment,
-  cropsOf,
-  drop,
-  takeComments,
-  readingCommentCrops,
-  useComments,
-  withComments,
-  canvasCommentsOf,
-} from '../../shared/comments'
+import { composerComment, drop, useComments } from '../../shared/comments'
+import { useComposer } from '../../shared/conversation/useComposer'
+import { useLead } from '../../shared/conversation/useLead'
 import { AutomationInThread } from '../automations/AutomationInThread'
 import { AutomationsView } from '../automations/AutomationsView'
 import { useAutomationActions, useAutomations } from '../automations/useAutomations'
@@ -349,8 +331,8 @@ export function ProjectView({
   onRoomChange?: (room: Room) => void
   /** The automation open as its own page in Automations, `new` for a new one; null for the tab. */
   automation?: string | null
-  /** The automation open, each time it changes, to be opened on again. */
-  onAutomationChange?: (automation: string | null) => void
+  /** The automation open, with the view it is on, each time either changes, to be opened on again. */
+  onAutomationChange?: (automation: string | null, room: Room) => void
   /** Counts the times its address asked for it, the screen kept in between: each time, it goes to the view, automation or section asked. */
   visit?: number
   /** Where in Althar's settings an error is put right: an agent's sign-in, or the agents. */
@@ -368,7 +350,6 @@ export function ProjectView({
   const both = panes.talk && panes.board
   const coordinatorFace = useRef<HTMLDivElement>(null)
   const [automation, setAutomation] = useState<string | null>(openingAutomation)
-  useEffect(() => onAutomationChange?.(automation), [automation, onAutomationChange])
   // The section its settings show, kept while the person is on another view.
   const [section, setSection] = useState<ProjectSection>(settings.section ?? FIRST_PROJECT_SECTION)
   // Asked for again, kept while the person was elsewhere: what the address asks, it goes to; the rest stays as they left it.
@@ -380,6 +361,7 @@ export function ProjectView({
     if (settings.section !== undefined) setSection(settings.section)
   }
   useEffect(() => onRoomChange?.(room), [room, onRoomChange])
+  useEffect(() => onAutomationChange?.(automation, room), [automation, room, onAutomationChange])
   // The lanes the person collapsed, kept for every project, apart beside the conversation.
   const [folds, setFolds] = useFolds(both ? 'beside' : 'alone')
   // The board as the person's moves on asides leave it, at once: one cleared gone, one made a task on it as work (`useAsideMoves`).
@@ -533,12 +515,14 @@ export function ProjectView({
   // Images and files to send with what the person says, and which agents take images.
   const images = useAttachments(draftOf, useServices().host)
   const models = useModels()
-  const [pick, setPick] = useState<Choice | null>(null)
-  // A model or effort of the coordinator's own agent, picked and not yet taken by the runtime.
-  const [moving, setMoving] = useState<Choice | null>(null)
-  // Another agent's model, picked while the coordinator runs: it takes over with what the person says next.
-  const [handover, setHandover] = useState<Choice | null>(null)
   const coordinator = model.coordinator
+  // Who the coordinator runs on, as the picker says it (shared/conversation), and what the composer sends it.
+  const who = useLead(coordinator?.session ?? null, model.choose)
+  const composing = useComposer(draftOf, images, who, {
+    takeBack: model.takeBack,
+    sendQueuedNow: model.sayQueuedNow,
+    handOver: model.handOver,
+  })
   // The tasks the coordinator is drafting, each as its card fills in, in its card's place in the thread once it is a task.
   const drafting = useDraftingCards(coordinator?.threadId ?? null, model.drafts, coordinator?.items ?? NO_DRAFTED_ITEMS, model.holdDraft)
   // Every run in the project, the tasks' too: Run's list and its switcher say them.
@@ -599,19 +583,10 @@ export function ProjectView({
     model.agents.find((agent) => agent.id === id)?.name ?? (id === session?.agentId ? session.agentName : (id ?? ''))
   // Whatever it ran on last, while that agent can; otherwise the first that can.
   const first = model.agents[0]
-  const waiting = session === null || !session.held || handover?.agentId === session.agentId ? null : handover
-  // Another session takes it over after the one going out let it go: the picker says who leads as that one will.
-  const taking = session !== null && !session.held && session.handover === true ? upcomingOn(session) : null
+  const { waiting } = who
   const chosen: Choice | null =
-    waiting ??
-    (session === null
-      ? null
-      : session.held
-        ? ((moving === null ? null : { ...moving, agentId: session.agentId }) ?? upcomingOn(session) ?? runningOn(session))
-        : taking === null
-          ? null
-          : ((moving === null ? null : { ...moving, agentId: taking.agentId }) ?? taking)) ??
-    pick ??
+    who.leading ??
+    who.picked ??
     (suggested?.available === true ? { agentId: suggested.agentId, model: suggested.model, effort: suggested.effort } : null) ??
     (first === undefined ? null : { agentId: first.id, model: null, effort: null })
   // What the coordinator's pane shows: its conversation, an aside, or a new one, started as + is pressed on the lead picked here.
@@ -649,7 +624,7 @@ export function ProjectView({
   const { client } = useServices()
   const presets = useQuery({
     queryKey: ['presets', about ?? null],
-    queryFn: () => client.listPresets(about ?? undefined),
+    queryFn: () => client.listPresets(about === null ? {} : { projectId: about }),
   }).data
 
   // The team of a task, open from its row up next or from a small change's card, while it can still change.
@@ -756,96 +731,29 @@ export function ProjectView({
       startAside(body)
       return
     }
-    // Images that can't go yet hold the message back, and the composer says why.
-    const pictures = receiver.takes !== false
-    const own = images.take(receiver, pictures && readingCommentCrops(draftOf))
-    if (own === null) return
-    const batch = takeComments(draftOf)
-    setDraft('')
-    images.clear()
-    const picked = waiting
-    if (picked !== null) setHandover(null)
-    // Sent from under the board, the coordinator's conversation comes back for the answer.
-    if (docked) {
-      asides.back()
-      togglePane('talk')
-    }
-    const gathered = batch.taken
-    const crops = pictures ? cropsOf(gathered) : { sent: [], pictures: [] }
-    const outgoing: Outgoing = {
-      ...own,
-      sent: [...own.sent, ...crops.sent],
-      pictures: [...own.pictures, ...crops.pictures],
-      canvasComments: canvasCommentsOf(gathered),
-      onAccepted: () => batch.finish(true),
-    }
-    const words = withComments(body, gathered, own.sent.length, pictures)
-    const restore = () => {
-      batch.finish(false)
-      setDraft((current) => withQueued(current, body))
-      images.giveBack(own)
-      if (picked !== null) setHandover(picked)
-    }
-    const said =
-      picked !== null ? model.handOver(picked, words, outgoing) : now ? model.sayNow(words, outgoing) : model.say(words, chosen, outgoing)
-    void said.then((accepted) => {
-      if (accepted) batch.finish(true)
-      else restore()
-    }, restore)
-  }
-  // Picking changes nothing that runs: the same agent's model or effort is set for its next turn, another agent waits for what the person says.
-  const choose = (next: Choice) => {
-    if (session === null || !session.held) return setPick(next)
-    if (next.agentId !== session.agentId) return setHandover(next)
-    setHandover(null)
-    setMoving(next)
-    // Only the last pick's end takes the choice shown away: one made after is still on its way.
-    void model.choose(next).then(() => setMoving((now) => (now === next ? null : now)))
-  }
-  // A queued message goes back in the composer to be changed, and out of the queue, unless the coordinator has it already.
-  // Out of the queue and in the composer at once; one the coordinator had already read comes back where it was, said why,
-  // and the composer goes back to what it held, unless written in since.
-  const edit = (id: string) => {
-    const said = queuedOf(coordinator?.items ?? [], queue, readingLocally).find((message) => message.id === id)
-    // One whose images wouldn't fit beside those waiting stays in the queue, and the composer says why.
-    if (said === undefined || !images.fits(said)) return
-    let was: string | null = null
-    let put: string | null = null
-    // Taken back where the lead had it already: the words, images, files and whether it was dictated, as the composer held them.
-    let unrestore: () => void = () => undefined
-    const dictatedBefore = draftNow(draftOf).dictated
-    const refused = () => {
-      setDraft((current) => (current === put && was !== null ? was : current))
-      unrestore()
-      setDraftDictated(draftOf, dictatedBefore)
-    }
-    if (!model.takeBack(id, refused)) return
-    setDraft((current) => {
-      was = current
-      put = withQueued(current, said.text)
-      return put
-    })
-    if (said.dictated === true) setDraftDictated(draftOf, true)
-    unrestore = images.restore(said)
-  }
-
-  // A queued message goes to the coordinator now, interrupting it, rather than when it is done: out of the queue, and said
-  // again, at once. One it has already read stays as it was; one Althar didn't take goes back in the composer.
-  const sendQueuedNow = (id: string) => {
-    const said = queuedOf(coordinator?.items ?? [], queue, readingLocally).find((message) => message.id === id)
-    if (said === undefined) return
-    model.sayQueuedNow(id, said.text, outgoingOf(said), () => {
-      setDraft((current) => withQueued(current, said.text))
-      if (said.dictated === true) setDraftDictated(draftOf, true)
-      images.restore(said)
+    // Images that can't go yet hold the message back, and the composer says why (useComposer).
+    composing.submit(body, now, {
+      receiver,
+      deliver: (words, now, outgoing) => (now ? model.sayNow(words, outgoing) : model.say(words, chosen, outgoing)),
+      taken: () => {
+        // Sent from under the board, the coordinator's conversation comes back for the answer.
+        if (docked) {
+          asides.back()
+          togglePane('talk')
+        }
+      },
     })
   }
+  // What waits its turn, in the composer's queue: taken back to change, or sent now, unless the coordinator has it already.
+  const queued = talkingTo.kind === 'new' ? [] : queuedOf(coordinator?.items ?? [], queue, readingLocally)
+  const edit = (id: string) => composing.edit(id, queued)
+  const sendQueuedNow = (id: string) => composing.sendQueuedNow(id, queued)
 
   const line: ReactNode =
     waiting !== null && session !== null ? (
       <>
         {text.handingOver(named(waiting.agentId, waiting.model).name, named(session.agentId, session.model).name)}{' '}
-        <LinkButton onClick={() => setHandover(null)}>{text.keep(named(session.agentId, session.model).name)}</LinkButton>
+        <LinkButton onClick={who.keep}>{text.keep(named(session.agentId, session.model).name)}</LinkButton>
       </>
     ) : (session === null || !session.held) && model.agentsKnown && model.agents.length === 0 ? (
       <>
@@ -858,16 +766,18 @@ export function ProjectView({
       </>
     ) : null
 
-  // What a slash in the coordinator's composer offers; a new aside's is only its first words. A goal is said to it, for a task.
+  // What a slash in the coordinator's composer offers; a new aside's is only its first words. A goal is said to it, for a task,
+  // on the person's word, which a window on another computer doesn't give: its home takes no goal from it.
+  const setsGoals = canCall(catalogClient, 'SetThreadGoal')
   const commands =
     talkingTo.kind === 'new'
       ? []
       : commandsOf(
           asideCommandOf((words) => startAsideFrom(words)),
-          coordinatorGoalOf((body) => send(body, false)),
+          setsGoals && coordinatorGoalOf((body) => send(body, false)),
           model.agents.length > 0 &&
             picking !== null &&
-            modelCommandOf(models, text.coordinator.toLowerCase(), model.agents, picking, choose),
+            modelCommandOf(models, text.coordinator.toLowerCase(), model.agents, picking, who.choose),
           compactCommandOf(session, () => void model.compact()),
           interruptCommandOf(busy, text.coordinator.toLowerCase(), () => void model.interrupt()),
           clearing.ask !== null && pressOf('clear', commandText.clear.does, 'remove', clearing.ask),
@@ -955,7 +865,7 @@ export function ProjectView({
         onRemoveComment={(id) => drop(draftOf, id)}
         {...(busy && talkingTo.kind !== 'new' ? { onStopAgent: () => void model.interrupt() } : {})}
         busy={busy && talkingTo.kind !== 'new'}
-        queued={talkingTo.kind === 'new' ? [] : queuedOf(coordinator?.items ?? [], queue, readingLocally)}
+        queued={queued}
         onEditQueued={edit}
         onSendQueuedNow={sendQueuedNow}
         onUnqueue={(id) => void model.takeBack(id)}
@@ -986,7 +896,7 @@ export function ProjectView({
               {...(about === null ? {} : { projectId: about })}
               value={picking}
               // A new aside's pick is its own: the coordinator's model, effort or agent stays as it was.
-              onChange={talkingTo.kind === 'new' ? (next) => asides.choose({ key: 'implement', ...next, skipped: false }) : choose}
+              onChange={talkingTo.kind === 'new' ? (next) => asides.choose({ key: 'implement', ...next, skipped: false }) : who.choose}
             />
           )
         }

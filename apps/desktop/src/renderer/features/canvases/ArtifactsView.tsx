@@ -2,7 +2,7 @@ import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useLayoutEffect, useState } from 'react'
 
 import type { AgentStatus, ArtifactDrawing, CanvasSummary, PlanStep } from '@althar/contracts'
-import { type ArtifactRow, Artifacts, type ArtifactsFilter, type ArtifactsLayout } from '@althar/ui'
+import { type ArtifactRow, Artifacts, type ArtifactsFilter, type ArtifactsLayout } from '@althar/ui/screens'
 
 import { pictureUrl } from '../../../main/pictureAddress'
 import { messageOf } from '../../data/client'
@@ -123,7 +123,7 @@ export function ArtifactsView({
     )
     if (summary !== undefined) host.canvases?.forget?.(projectId, id)
     // One still being drawn is only its chat: abandoning it takes it away.
-    const done = summary === undefined ? client.abandonTask(id) : client.deleteCanvas(id)
+    const done = summary === undefined ? client.abandonTask({ taskId: id }) : client.deleteCanvas({ canvasId: id })
     void done.catch((error: unknown) => {
       setGone(messageOf(error))
       void cache.invalidateQueries({ queryKey: key })

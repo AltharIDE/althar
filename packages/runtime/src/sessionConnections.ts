@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, posix, relative, sep } from 'node:path'
-import { type ProjectWorker, type WorkerUnfit, workerName, workerNameOf, workerUnfitWords } from '@althar/contracts'
+import { workerName, workerNameOf } from '@althar/contracts'
 import { Ids, type RecordEventId, type Timestamp, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import {
@@ -27,6 +27,7 @@ import { type AgentEntry, RuntimeConfig, type RuntimeOptions, SIGNED_OUT_GIT_CON
 import { redact } from './diagnostics'
 import { SessionFailed } from './errors'
 import type { FailuresService } from './Failures'
+import type { FollowUps, Owed, SessionEnd } from './FollowUps'
 import type { InstanceInfo } from './Instance'
 import { type LeftRunning, stillBusy } from './leftRunning'
 import type { Limits } from './Limits'
@@ -71,10 +72,9 @@ import { taskWorker, type WorkerExecution } from './workerExecution'
 import { WorkerTaken } from './workerWait'
 import { workerSkillFiles } from './workerSkills'
 import { workerStdioMcp } from './workerMcp'
-import { sentWords } from './workerWorkspace'
 import { startsAgain } from './startAgain'
-import { workerOpeningOf } from './workerOpening'
-import { folderGoneWords, modelGoneWords, modelMissingWords, signInEndedWords, summarize } from './words'
+import { workerOpeningOf, workerRefusal } from './workerOpening'
+import { folderGoneWords, modelGoneWords, modelMissingWords, sentWords, signInEndedWords, summarize } from './words'
 
 export interface SessionConnectionsDependencies {
   readonly accounts: Accounts['Service']
@@ -84,6 +84,8 @@ export interface SessionConnectionsDependencies {
   readonly betweenAgents: Duration.Duration
   readonly deliveries: (running: Running) => Effect.Effect<never, SqlError.SqlError, Store>
   readonly failures: FailuresService
+  /** What follows from a session's end, owed as it is recorded and given as Live says so. */
+  readonly followUps: FollowUps['Service']
   readonly heardBackground: (running: Running, event: SessionEvent) => Effect.Effect<void>
   readonly heardPlan: (running: Running, event: SessionEvent) => Effect.Effect<void>
   readonly heardWork: (running: Running, event: SessionEvent) => Effect.Effect<void>
@@ -189,6 +191,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     betweenAgents,
     deliveries,
     failures,
+    followUps,
     heardBackground,
     heardPlan,
     heardWork,
@@ -239,6 +242,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   const supervise = (running: Running) => {
     let ended: string | undefined
     let interrupted = false
+    // What follows from its end, owed with it and given as Live says it ended once it is recorded. Where the record failed,
+    // nothing is owed, and it is given all the same, as Live says it ended.
+    let owed: Owed | undefined
+    let recorded = false
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const outcome = yield* Effect.raceFirst(
@@ -316,8 +323,10 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
           })
           if (state === 'lost' && running.thread.role === 'task' && running.thread.helper === undefined)
             yield* blockGoalAfterDisconnect(running.thread.threadId, running.sessionId)
+          owed = yield* followUps.owe(running.thread.projectId, endOf(running, state))
         }),
       )
+      recorded = true
       // An idle disconnect lost no work. Only an interrupted turn needs a warning and a way out.
       if (state === 'lost' && interrupted)
         yield* addItem({ projectId: running.thread.projectId, threadId: running.thread.threadId, sessionId: running.sessionId }, 'notice', {
@@ -345,19 +354,24 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         yield* failures.report(Cause.die(agentLost(running.entry.definition.id, exit)), 'agent', running.entry.definition.id)
     }).pipe(
       Effect.ensuring(
-        Effect.suspend(() =>
-          Effect.andThen(
+        Effect.suspend(() => {
+          const owing = owed
+          owed = undefined
+          const given =
+            owing !== undefined && recorded
+              ? followUps.release(owing)
+              : Effect.andThen(
+                  owing === undefined ? Effect.void : followUps.drop(owing),
+                  ended === undefined ? Effect.void : followUps.unowed(endOf(running, ended)),
+                )
+          return Effect.andThen(
             Effect.andThen(
               Scope.close(running.scope, Exit.void),
               ended === undefined
-                ? Effect.void
+                ? given
                 : Effect.andThen(
-                    live.publish({
-                      _tag: 'SessionEnded',
-                      threadId: running.thread.threadId,
-                      sessionId: running.sessionId,
-                      state: ended,
-                    }),
+                    // Given as Live says it, in one step: nothing interrupts what ensures it.
+                    Effect.andThen(given, live.publish(endOf(running, ended))),
                     // Its task is between agents a moment (`betweenAgents`), under way: once that is over, its card is read again.
                     running.thread.role === 'coordinator'
                       ? Effect.void
@@ -365,11 +379,19 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
                   ),
             ),
             Deferred.succeed(running.ended, undefined),
-          ),
-        ),
+          )
+        }),
       ),
     )
   }
+
+  /** A session's end, as Live says it and what follows from it is given it. */
+  const endOf = (running: Running, state: string): SessionEnd => ({
+    _tag: 'SessionEnded',
+    threadId: running.thread.threadId,
+    sessionId: running.sessionId,
+    state,
+  })
 
   /**
    * Starts the agent and its session, in the mode that asks, and records
@@ -462,7 +484,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const web = !offline ? ((yield* policies.current(thread.projectId)).rules.leadsReachWeb ?? true) : false
       const transportOptions: SessionOptions = {
         web,
-        ...(definition.native === 'copilot'
+        ...(definition.native !== undefined
           ? {
               nativeProcesses: {
                 starting: (command: string) =>
@@ -1520,33 +1542,4 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
     })
 
   return { activate, beforeTakingOver, busyNow, callOffWaits, connectSession, stopRunning }
-}
-
-/**
- * What keeps a worker from taking an agent's run, from its own check (ADR-103): it hasn't said, its sandbox can't start,
- * or the agent couldn't start there; none where its check found both start. Not whether it is busy: placement says that.
- */
-export const unreadyFor = (worker: ProjectWorker, agentId: string): WorkerUnfit | undefined => {
-  const readiness = worker.readiness
-  if (readiness === undefined) return { kind: 'unchecked' }
-  if (!readiness.sandbox.starts)
-    return {
-      kind: 'sandbox',
-      problem: readiness.sandbox.problem,
-      ...(readiness.sandbox.fix === undefined ? {} : { fix: readiness.sandbox.fix }),
-    }
-  const started = readiness.agents?.find((agent) => agent.providerId === agentId)
-  return started?.starts === true
-    ? undefined
-    : { kind: 'agentStarts', agentId, ...(started?.problem === undefined ? {} : { problem: started.problem }) }
-}
-
-/**
- * Why a run doesn't open on its worker, in words, or none: one not connected to the project now (nothing is known of it,
- * so nothing opens there), or one its own check didn't find ready for this agent (`unreadyFor`).
- */
-export const workerRefusal = (placedOn: ProjectWorker | undefined, workerId: string, agentId: string): string | undefined => {
-  if (placedOn === undefined) return workerUnfitWords({ kind: 'gone' }, workerNameOf(workerId))
-  const refusal = unreadyFor(placedOn, agentId)
-  return refusal === undefined ? undefined : workerUnfitWords(refusal, workerName(placedOn))
 }

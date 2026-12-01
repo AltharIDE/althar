@@ -18,7 +18,6 @@ import {
   isCanvasName,
   manifestBytes,
   readBoards,
-  type SentCanvasComment,
 } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
@@ -46,7 +45,9 @@ import { Instance } from './Instance'
 import { timestamp } from './records'
 import { agentFolderOf } from './sentFiles'
 import { addItem } from './threads'
-import { POOL, type Tool, type ToolAccess, type ToolPicture, ToolRefused, type ToolRole, ToolServer } from './ToolServer'
+import { ToolRefused } from './toolErrors'
+import { defineTool, POOL } from './toolDefinition'
+import { type ToolAccess, type ToolPicture, ToolServer } from './ToolServer'
 
 /*
  * A project's canvases (ADR-104): what its agents draw for the person to
@@ -61,16 +62,8 @@ import { POOL, type Tool, type ToolAccess, type ToolPicture, ToolRefused, type T
  * longer the latest is refused, with the latest set aside to bring the
  * change onto. Getting a canvas never overwrites a copy with edits in it.
  * The person's comments are kept with the message that sends them, in its
- * command (`keepComments`), never before.
+ * command (`canvasComments.ts`), never before.
  */
-
-/** What a lead's and the coordinator's brief says of canvases: when to draw one, and to look before saying it's done. */
-export const CANVAS_BRIEF =
-  'The project keeps canvases: what you draw for the person to look at again, iterate on, compare or pass on, such as a mockup, a set of directions to choose between, a chart of results, a diagram to come back to or a page that explains a flow. Write its files in .althar/canvases/<name>/ in your folder with your own tools and publish them with canvas_publish; it opens beside the conversation as a new version every lead and the coordinator can get. What the person reads once belongs in your reply, and a diagram that only explains it in a mermaid block there. Before you change a canvas, canvas_list, then canvas_get it and canvas_read its comments; resolve those your version answers. An HTML canvas is a page of its own: link its files relatively (style.css, never /style.css). Designs to compare side by side (screens, states, sizes, directions) go on one canvas of boards, its entry canvas.json, each board a page of the canvas at its own size; when the person points at a part of a board and says what to change, change that board and publish again.'
-
-/** How an agent looks at what it draws: Althar's own headless drawing, never a browser or a server of its own. */
-export const CANVAS_LOOK =
-  'Look at what you draw with canvas_look before you say it is done: it draws a board at its own size, or a page, SVG or picture of the canvas, from your copy as it stands, published or not, headless, and gives it back as a picture. It doesn’t draw Markdown or Mermaid yet: for those, read the words you wrote. That is the way to look: never start a server of your own (python -m http.server and the like) or open a browser to see a canvas, your own or a Playwright MCP’s, which opens a window on the person’s screen. To see a page served on this computer, a dev server’s say, use the screenshot tool, which Althar draws headless too.'
 
 type Input = Readonly<Record<string, unknown>>
 
@@ -192,20 +185,6 @@ const factsOf = (row: VersionRow): CanvasVersionFacts => ({
 
 const decodeManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(CanvasManifest))
 const decodeAnchor = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))
-
-/** The canvases of a project's tools: reading ones go to reviewers too. */
-const READING: ReadonlyArray<string> = ['canvas_list', 'canvas_get', 'canvas_read', 'canvas_look']
-
-export const CANVAS_TOOLS = [
-  'canvas_list',
-  'canvas_get',
-  'canvas_publish',
-  'canvas_look',
-  'canvas_read',
-  'canvas_open',
-  'canvas_resolve',
-  'canvas_archive',
-] as const
 
 /** Selects a project's canvases with their latest versions. */
 const VERSION_COLUMNS = `v.canvas_id, v.number, v.base, v.manifest, v.entry, v.entry_sha256, v.kind, v.title, v.note, v.files, v.bytes, v.task_id, t.title AS task_title, coalesce(t.artifact_chat = 1 AND t.artifact_canvas_id = v.canvas_id, 0) AS own_chat, v.thread_id, v.created_at`
@@ -530,7 +509,7 @@ export class Canvases extends Context.Service<
           const [started] = yield* sql<{ projectId: ProjectId; threadId: string; content: string }>`
             SELECT i.project_id, i.thread_id, i.content FROM thread_items i JOIN tasks k ON k.id = ${access.taskId}
             WHERE k.artifact_chat = 1 AND k.artifact_canvas_id = ${canvas.id} AND i.kind = 'artifact'
-              AND json_extract(i.content, '$.taskId') = k.id AND json_extract(i.content, '$.version') IS NULL
+              AND i.subject_id = k.id AND json_extract(i.content, '$.version') IS NULL
             ORDER BY i.sequence LIMIT 1`
           if (started === undefined) return
           const content = JSON.parse(started.content) as Record<string, unknown>
@@ -923,8 +902,8 @@ export class Canvases extends Context.Service<
             access: ToolAccess,
           ) => Effect.Effect<string | ToolPicture, unknown, SqlClient.SqlClient | Ledger | RuntimeConfig | Instance | Crypto.Crypto>,
         ) =>
-        (input: unknown, access: ToolAccess): Effect.Effect<string | ToolPicture, ToolRefused> =>
-          Effect.suspend(() => body(recordOf(input), access)).pipe(
+        (input: Input, access: ToolAccess): Effect.Effect<string | ToolPicture, ToolRefused> =>
+          Effect.suspend(() => body(input, access)).pipe(
             Effect.provideContext(context),
             Effect.catchCause((cause) => {
               for (const reason of cause.reasons) {
@@ -941,22 +920,33 @@ export class Canvases extends Context.Service<
       } as const
       const VERSION = { type: 'integer', minimum: 1, description: 'A version’s number; the latest where you give none.' } as const
 
-      const tools: ReadonlyArray<Tool & { readonly name: (typeof CANVAS_TOOLS)[number] }> = [
-        {
+      /*
+       * Each reads its input field by field as it goes (textIn, nameIn and the rest), what it reads next depending on
+       * what it found, and says whole what it couldn't read; the reading ones go to reviewers too.
+       */
+      const canvas = { decode: (input: unknown) => Effect.succeed(recordOf(input)) }
+      const tools = [
+        defineTool({
+          ...canvas,
           name: 'canvas_list',
+          roles: ['coordinator', 'lead', 'reviewer'],
           description:
             'Lists the project’s canvases, newest first: what its agents drew for the person to look at and iterate on (pages, mockups, diagrams, charts, documents, pictures), each with its latest version, who published it, its open comments and who holds a copy. A canvas is the project’s, not a task’s: you can get, change and publish any of them. archived lists those taken out of the list too.',
           input: { type: 'object', properties: { archived: { type: 'boolean' } } },
           call: wrap(listTool),
-        },
-        {
+        }),
+        defineTool({
+          ...canvas,
           name: 'canvas_get',
+          roles: ['coordinator', 'lead', 'reviewer'],
           description: `Puts a version of a canvas (the latest where you give none) in your folder at ${CANVASES_FOLDER}/<name>/, to read its files or change them with your own tools before canvas_publish. It never overwrites edits: a copy with edits is left as it is, and the version goes beside it, at <name>@<n>/; the answer says which.`,
           input: { type: 'object', properties: { name: NAME, version: VERSION }, required: ['name'] },
           call: wrap(getTool),
-        },
-        {
+        }),
+        defineTool({
+          ...canvas,
           name: 'canvas_publish',
+          roles: POOL,
           description: `Publishes a canvas from its files in your folder, ${CANVASES_FOLDER}/<name>/ (or from, a copy set aside), as a new version every lead, the coordinator and the person can see. Draw a canvas for what the person will look at again, iterate on, compare or pass on: a mockup, directions to choose between (the same group), a chart, a diagram to come back to, a page that explains a flow. What they read once belongs in your reply, and a diagram that only explains it in a mermaid block there. entry is the file drawn first: .md (Markdown, with mermaid blocks drawn), .mmd (Mermaid), .svg, a picture, or .html (a page of its own, which may load from the web or run against localhost; link its files relatively, style.css, never /style.css). For designs to lay side by side, as a design tool lays out frames (screens, states, sizes, directions), the entry is ${BOARDS_ENTRY}, a canvas of boards: {"pages":[{"name":"Checkout","boards":[{"name":"Desktop","file":"checkout/desktop.html","width":1440,"height":900},{"name":"Phone","file":"checkout/phone.html","width":390,"height":844}]}]}. Each board is a file of the canvas, a page or a picture, drawn at its width and height; a board’s name is its own on its page. The person points at a part of a board to say what to change, and that comes to you as a comment on its selector, board and page. A canvas that is already one is published on the version your copy came from, which Althar knows: if someone published since, nothing is published and their version is set aside beside yours to bring your change onto.`,
           input: {
             type: 'object',
@@ -983,9 +973,11 @@ export class Canvases extends Context.Service<
             required: ['name'],
           },
           call: wrap(publishTool),
-        },
-        {
+        }),
+        defineTool({
+          ...canvas,
           name: 'canvas_look',
+          roles: ['coordinator', 'lead', 'reviewer'],
           description: `Shows you a canvas as the person sees it, as a picture: a board of a canvas of boards at the board’s own width and height, or an HTML canvas’s page, an SVG or a picture. Althar draws it itself, headless, from your copy in ${CANVASES_FOLDER}/<name>/ as it stands, published or not (or from, a copy set aside), or from a published version where you give version. It serves the files for that one picture and stops, so there is no server for you to start and no browser or window opens: this is how you look at what you draw, never a browser of your own. board names the board (page too where two pages have one by that name; the first board where you give none), and the answer lists the others; file draws any page or picture of the canvas instead, at width and height (1280×800 where you give none); full_page takes the whole page. A board or page larger than a picture should be is laid out at its own size and its picture scaled down to fit. It doesn’t draw Markdown or Mermaid yet: read their words. Each picture stays in your context, so take only what you need to see.`,
           input: {
             type: 'object',
@@ -1004,23 +996,29 @@ export class Canvases extends Context.Service<
             required: ['name'],
           },
           call: wrap(lookTool),
-        },
-        {
+        }),
+        defineTool({
+          ...canvas,
           name: 'canvas_read',
+          roles: ['coordinator', 'lead', 'reviewer'],
           description:
             'A canvas’s versions with their notes, and the comments the person sent on it: each with its id, the version it was made on and where it points, open or answered. Read it before you change a canvas someone else drew, and resolve what your version answers with canvas_resolve.',
           input: { type: 'object', properties: { name: NAME }, required: ['name'] },
           call: wrap(readTool),
-        },
-        {
+        }),
+        defineTool({
+          ...canvas,
           name: 'canvas_open',
+          roles: POOL,
           description:
             'Opens a version of a canvas (the latest where you give none) beside your conversation, for the person to look at with you.',
           input: { type: 'object', properties: { name: NAME, version: VERSION }, required: ['name'] },
           call: wrap(openTool),
-        },
-        {
+        }),
+        defineTool({
+          ...canvas,
           name: 'canvas_resolve',
+          roles: POOL,
           description:
             'Marks the person’s comments on a canvas as answered, by the version that answers them (the latest where you give none), with a line for the person.',
           input: {
@@ -1029,61 +1027,22 @@ export class Canvases extends Context.Service<
             required: ['name', 'comments'],
           },
           call: wrap(resolveTool),
-        },
-        {
+        }),
+        defineTool({
+          ...canvas,
           name: 'canvas_archive',
+          roles: POOL,
           description:
             'Takes a canvas out of the project’s list, keeping all its versions; publishing it again brings it back. Only the person deletes a canvas.',
           input: { type: 'object', properties: { name: NAME }, required: ['name'] },
           call: wrap(archiveTool),
-        },
+        }),
       ]
-      yield* toolServer.serve(POOL, tools)
-      yield* toolServer.serve(
-        'reviewer' satisfies ToolRole,
-        tools.filter((tool) => READING.includes(tool.name)),
-      )
+      yield* toolServer.serve(tools)
       return Canvases.of({ list, get, text })
     }),
   )
 }
-
-/**
- * Keeps the person's comments on canvases with the message that sends them,
- * inside its command's transaction: each on a canvas of the message's own
- * project, at a version it has. One that isn't refuses the message whole.
- */
-export const keepComments = (input: {
-  readonly projectId: string
-  readonly threadId: string
-  readonly inputId: string
-  readonly actorId: string
-  readonly comments: ReadonlyArray<SentCanvasComment>
-}) =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient
-    const at = yield* timestamp
-    const touched = new Set<string>()
-    for (const [index, comment] of input.comments.entries()) {
-      const [found] = yield* sql<{ one: number }>`
-        SELECT 1 AS one FROM canvases c JOIN canvas_versions v ON v.canvas_id = c.id
-        WHERE c.id = ${comment.canvasId} AND c.project_id = ${input.projectId} AND v.number = ${comment.version}`
-      if (found === undefined) return yield* new NotFound({ kind: 'canvas_version', id: `${comment.canvasId}:${comment.version}` })
-      const id = yield* newId(Ids.canvasComment)
-      yield* sql`INSERT INTO canvas_comments (id, canvas_id, version, anchor, body, author_actor_id, user_input_id, thread_id, position, created_at)
-        VALUES (${id}, ${comment.canvasId}, ${comment.version}, ${JSON.stringify(comment.anchor)}, ${comment.body.slice(0, CANVAS_LIMITS.note)},
-          ${input.actorId}, ${input.inputId}, ${input.threadId}, ${index + 1}, ${at})`
-      touched.add(comment.canvasId)
-    }
-    const ledger = yield* Ledger
-    for (const canvasId of touched)
-      yield* ledger.notify({
-        projectId: input.projectId as ProjectId,
-        aggregateType: 'canvas',
-        aggregateId: canvasId,
-        aggregateRevision: 1,
-      })
-  })
 
 /**
  * The person opened a canvas at a version: seen up to it, never back, and

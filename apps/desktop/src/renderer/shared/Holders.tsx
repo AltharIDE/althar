@@ -1,5 +1,6 @@
 import type { Holder } from '@althar/contracts'
-import { LinkButton, Running } from '@althar/ui'
+import { Running } from '@althar/ui/composer'
+import { LinkButton } from '@althar/ui/primitives'
 
 import s from './Holders.module.css'
 import { runningOf } from './running'

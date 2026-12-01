@@ -15,7 +15,7 @@ import {
   workerUnfit,
   workerUnfitWords,
 } from '@althar/contracts'
-import type { LaunchPlace } from '@althar/ui'
+import type { LaunchPlace } from '@althar/ui/coordinator'
 
 /*
  * Where a plan runs (ADR-103), as its card offers it while it counts down or is held: the home, any free
@@ -34,9 +34,17 @@ export const runsOnText = {
   any: 'Any free worker',
   noneFree: 'None free',
   gone: 'Not connected',
-  free: (memoryMib: number | undefined) => (memoryMib === undefined ? 'Free' : `${memoryOf(memoryMib)} free`),
-  /** At work on another task, it can still be picked: the task waits for it in Up next. */
-  queues: 'At work · this waits for it',
+  /** With room for this task: how busy it is against its number, where it runs any, and what it has free. */
+  free: (worker: Pick<ProjectWorker, 'capacity' | 'load'>) =>
+    [
+      ...(worker.load === undefined || worker.load.running === 0 ? [] : [`${worker.load.running} of ${worker.load.atOnce} at work`]),
+      worker.capacity === undefined ? 'Free' : `${memoryOf(worker.capacity.freeMemoryMib)} free`,
+    ].join(' · '),
+  /** With no room now (at its number, or an older release's one task), it can still be picked: the task waits for it in Up next. */
+  queues: (worker: Pick<ProjectWorker, 'load'>) =>
+    worker.load === undefined
+      ? 'At work · this waits for it'
+      : `${worker.load.running} of ${worker.load.atOnce} at work · this waits for it`,
   /** A worker's state, as Settings › Computers says it: At work, Full; and what it lacks for this task. */
   unfit: (unfit: WorkerUnfit, agentName: (id: string) => string): string | undefined => {
     switch (unfit.kind) {
@@ -165,14 +173,10 @@ export const placementOf = ({
         ]
       : []),
     ...workers.map((worker): LaunchPlace => {
-      // Picked by name, one at work on another task takes it too, which waits for it.
+      // Picked by name, one with no room now takes it too, which waits for it.
       const unfit = plan === undefined ? workerUnfit(worker, steps, repositories, true) : undefined
       const hint =
-        unfit === undefined
-          ? worker.busy
-            ? runsOnText.queues
-            : runsOnText.free(worker.capacity?.freeMemoryMib)
-          : runsOnText.unfit(unfit, agentName)
+        unfit === undefined ? (worker.busy ? runsOnText.queues(worker) : runsOnText.free(worker)) : runsOnText.unfit(unfit, agentName)
       return {
         value: worker.workerId,
         label: workerName(worker),

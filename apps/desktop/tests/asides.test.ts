@@ -151,7 +151,7 @@ describe('moves on asides', () => {
     act(() => result.current.asides.clear(['a1']))
     expect(result.current.pills).toEqual([])
     expect(result.current.asides.open.kind).toBe('coordinator')
-    expect(client.markTaskDone).toHaveBeenCalledWith('a1')
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: 'a1' })
     // A read of the board from before the runtime took it still has it on Scratch: it stays gone.
     rerender({ board: boardOf([{ ...said }]) })
     expect(result.current.pills).toEqual([])
@@ -212,7 +212,7 @@ describe('moves on asides', () => {
     const { result } = renderHook(() => useScreen(client, { board: boardOf([said]), lead: LEAD }))
     act(() => result.current.asides.pick('a1'))
     act(() => result.current.asides.makeTask('a1'))
-    expect(client.shelveTask).toHaveBeenCalledWith('a1', null)
+    expect(client.shelveTask).toHaveBeenCalledWith({ taskId: 'a1', shelf: null })
     expect(result.current.pills).toEqual([])
     expect(result.current.asides.open.kind).toBe('coordinator')
     expect(result.current.moves.over?.tasks.find((task) => task.taskId === 'a1')).not.toHaveProperty('scratch')
@@ -369,7 +369,7 @@ describe('an aside’s first words', () => {
       shelveTask: vi.fn(async () => {
         throw new ApiError({ reason: 'conflict', message: 'Still starting' })
       }),
-      markTaskDone: vi.fn(async (id) => {
+      markTaskDone: vi.fn(async ({ taskId: id }) => {
         if (id === 'a1') throw new ApiError({ reason: 'conflict', message: 'Still starting' })
       }),
     })

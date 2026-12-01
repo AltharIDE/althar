@@ -1,20 +1,10 @@
 import { useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep, Product, ProjectWorker, TaskEnd as End, WorksIn as Where } from '@althar/contracts'
-import {
-  AsideCard,
-  AsideState,
-  device,
-  type IssueRefProps,
-  type LaunchStep,
-  LinkButton,
-  PresetOffer,
-  TaskCard,
-  TaskEnd,
-  TaskLaunch,
-  TaskStatus,
-  WorksIn,
-} from '@althar/ui'
+import { AsideCard, AsideState, type IssueRefProps, type LaunchStep, PresetOffer, TaskCard, TaskLaunch } from '@althar/ui/coordinator'
+import { device } from '@althar/ui/device'
+import { TaskEnd, TaskStatus, taskStatusText, WorksIn } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { useServices } from '../../data/services'
@@ -46,16 +36,12 @@ import s from './Card.module.css'
 /** How long a plan waits before it starts on its own where its card doesn't say: the runtime's countdown unless the person changed it. */
 export const COUNTDOWN = 25
 
+/** A task done, as its card in the coordinator's thread says it: what you asked for there is ready. Its header and the board say Done. */
+const READY = 'Ready'
+
 export const text = {
   label: stepText.label,
-  status: {
-    [TaskStatus.Running]: 'Running',
-    [TaskStatus.Yours]: 'Needs you',
-    [TaskStatus.Done]: 'Ready',
-    [TaskStatus.Paused]: 'Paused',
-    [TaskStatus.Queued]: 'Waiting',
-    [TaskStatus.Stopped]: 'Stopped',
-  } satisfies Record<TaskStatus, string>,
+  status: { ...taskStatusText, [TaskStatus.Done]: READY },
   now: stepText.now,
   /** A small change's card, as Team's dialog entry elsewhere is named. */
   changeTeam: 'Change the team…',
@@ -130,8 +116,13 @@ export interface CardActions {
 type Plan = NonNullable<TaskCardContent['plan']>
 
 /** The kit's ending, from the plan's. */
-export const ENDS: Readonly<Record<End, TaskEnd>> = { draft: TaskEnd.DraftPr, ready: TaskEnd.ReadyPr, none: TaskEnd.PushOnly }
-export const endOf = (end: TaskEnd): End => (end === TaskEnd.DraftPr ? 'draft' : end === TaskEnd.ReadyPr ? 'ready' : 'none')
+export const ENDS: Readonly<Record<End, TaskEnd>> = {
+  draft: TaskEnd.DraftPr,
+  ready: TaskEnd.ReadyPr,
+  none: TaskEnd.PushOnly,
+  here: TaskEnd.KeepHere,
+}
+export const endOf = (end: TaskEnd): End => end
 
 /** The kit's place, from the plan's, and back (ADR-091). */
 const placeOf = (where: Where): WorksIn => (where === 'checkout' ? WorksIn.Local : WorksIn.Worktree)
@@ -191,10 +182,10 @@ function Offer({ card }: { card: TaskCardContent }) {
       {...(offer.near === undefined ? {} : { near: offer.near })}
       {...(offer.kept === undefined
         ? {}
-        : { kept: offer.kept.name, onUndo: () => void client.removePreset(offer.kept?.id ?? '').then(listed) })}
+        : { kept: offer.kept.name, onUndo: () => void client.removePreset({ id: offer.kept?.id ?? '' }).then(listed) })}
       // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks (a name another preset has): it stays, busy, until kept, so a refusal lands at its field.
       onKeep={(name) => client.savePreset({ name, parts: offer.parts, taskId: card.taskId, asNew: true }).then(listed)}
-      onDecline={() => void client.declinePresetOffer(card.taskId)}
+      onDecline={() => void client.declinePresetOffer({ taskId: card.taskId })}
     />
   )
 }

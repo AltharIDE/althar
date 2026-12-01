@@ -204,7 +204,7 @@ describe('a document beside the conversation', () => {
     expect(within(sent).getByText('Make it shorter')).toBeTruthy()
     expect(within(sent).getByText('Whole canvas · on v1 · Answered')).toBeTruthy()
     expect(within(sent).getByText('Cut it to one screen')).toBeTruthy()
-    expect(client.readCanvasText).toHaveBeenCalledWith(CANVAS, 2)
+    expect(client.readCanvasText).toHaveBeenCalledWith({ canvasId: CANVAS, version: 2 })
   })
 
   it('says why its words couldn’t be read', async () => {

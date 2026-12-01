@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { HomeWorker } from '@althar/contracts'
-import { fleetUpdate, WORKER_UPDATE_COMMAND } from '@althar/ui'
+import { fleetUpdate, WORKER_UPDATE_COMMAND } from '@althar/ui/setup'
 
 import { appRow, homeRow, workersRow } from '../src/renderer/features/updates/rows'
 import { updateText, updating, updatingWorkersOf, workerUpdateOf } from '../src/renderer/shared/workerUpdates'
@@ -81,7 +81,7 @@ describe('a worker’s update', () => {
       {
         id: 'wrk_hermes',
         name: 'hermes-box',
-        task: { title: 'Repair token refresh' },
+        tasks: [{ title: 'Repair token refresh' }],
         update: { state: 'offer', to: '0.3.0', from: '0.2.2' },
       },
     ])

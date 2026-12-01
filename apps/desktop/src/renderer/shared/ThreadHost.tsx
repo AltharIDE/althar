@@ -26,7 +26,7 @@ import {
   ThreadShellProvider,
   useThreadShell,
   Workbench,
-} from '@althar/ui'
+} from '@althar/ui/thread'
 
 import { messageOf } from '../data/client'
 import { reads } from '../data/reads'

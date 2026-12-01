@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-import { Composer, type ComposerProps } from '@althar/ui'
+import { Composer, type ComposerProps } from '@althar/ui/composer'
 
 import { subscribeDraft, takeDraftFocus, useDraft, wantsDraftFocus } from './drafts'
 

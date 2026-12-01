@@ -2,7 +2,9 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { ApiError } from '@althar/contracts'
-import { BrandMark, Button, ConnectActions, ConnectCard, NewRepositoryFields, Problem } from '@althar/ui'
+import { BrandMark } from '@althar/ui/foundations'
+import { Button, Problem } from '@althar/ui/primitives'
+import { ConnectActions, ConnectCard, NewRepositoryFields } from '@althar/ui/setup'
 
 import type { ConnectionList, Product, Service } from '@althar/contracts'
 

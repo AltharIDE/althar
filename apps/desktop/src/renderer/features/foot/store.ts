@@ -173,7 +173,7 @@ export const makeFootStore = (
     one.waiting = ''
     one.writing = true
     void client
-      .writeTerminal(id, data)
+      .writeTerminal({ id, data })
       .catch(() => {})
       .finally(() => {
         one.writing = false
@@ -204,7 +204,7 @@ export const makeFootStore = (
         pump(id)
       },
       onResize: (cols, rows) => {
-        if (attached.get(id)?.ready === true) void client.resizeTerminal(id, cols, rows).catch(() => {})
+        if (attached.get(id)?.ready === true) void client.resizeTerminal({ id, cols, rows }).catch(() => {})
       },
       onLink: (url) => store.links?.(url),
       ...(host.paste === undefined ? {} : { onPaste: host.paste }),
@@ -238,7 +238,7 @@ export const makeFootStore = (
     }
   }
   feed.listen(refresh)
-  void client.listLaunches(projectId).then(
+  void client.listLaunches({ projectId }).then(
     (read) => {
       if (heard.launches) return
       launches = read
@@ -246,7 +246,7 @@ export const makeFootStore = (
     },
     () => {},
   )
-  void client.listTerminals(projectId).then(
+  void client.listTerminals({ projectId }).then(
     (read) => {
       if (heard.terminals) return
       terminals = [...read, ...[...answered.values()].map((one) => one.shown).filter((one) => !read.some((known) => known.id === one.id))]
@@ -302,7 +302,7 @@ export const makeFootStore = (
           })
           const one = attached.get(id)
           // Closed as it opened: closed in the runtime too, or back with a line.
-          if (one === undefined) return void client.closeTerminal(id).catch((failure: unknown) => closeFailed(id, failure, shown))
+          if (one === undefined) return void client.closeTerminal({ id }).catch((failure: unknown) => closeFailed(id, failure, shown))
           one.ready = true
           opening.delete(id)
           if (!terminals.some((known) => known.id === id)) {
@@ -310,7 +310,7 @@ export const makeFootStore = (
             answered.set(id, { at: Date.now(), shown })
           }
           listen(id, one)
-          if (session.cols !== 0) void client.resizeTerminal(id, session.cols, session.rows).catch(() => {})
+          if (session.cols !== 0) void client.resizeTerminal({ id, cols: session.cols, rows: session.rows }).catch(() => {})
           pump(id)
           settle()
         } catch (failure) {
@@ -329,12 +329,12 @@ export const makeFootStore = (
         const failedHere = opening.get(choice.id)?.failed !== undefined
         forget(choice.id)
         settle()
-        if (!failedHere) void client.closeTerminal(choice.id).catch((failure: unknown) => closeFailed(choice.id, failure))
+        if (!failedHere) void client.closeTerminal({ id: choice.id }).catch((failure: unknown) => closeFailed(choice.id, failure))
         return
       }
       const run = launches.find((one) => one.id === choice.id)
       settle()
-      const closing = run?.ended === null ? client.stopLaunch(choice.id) : client.clearLaunch(choice.id)
+      const closing = run?.ended === null ? client.stopLaunch({ id: choice.id }) : client.clearLaunch({ id: choice.id })
       closing.catch((failure: unknown) => {
         gone.delete(choice.id)
         set({ problem: messageOf(failure) })

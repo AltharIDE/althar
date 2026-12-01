@@ -8,8 +8,9 @@ import { type AgentDefinition, type AgentSession, cleanUp, type ConfigOption, co
 import { Cause, Clock, Context, type Crypto, Duration, Effect, Exit, Layer, Stream } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
+import { Background } from './Background'
 import { type AgentEntry, Agents, RuntimeConfig } from './Config'
-import { UnknownAgent } from './errors'
+import type { UnknownAgent } from './errors'
 import { startsAgain } from './startAgain'
 import { Installs, isInstalled } from './Installs'
 import { Instance } from './Instance'
@@ -442,13 +443,17 @@ export class Models extends Context.Service<
         })
       // Found signed in: an account asked before its sign-in was done said nothing, and is asked again at the next read; one
       // signed in again may be someone else's sign-in now, offered other models, and is asked afresh.
-      yield* Effect.forkIn(
-        Stream.runForEach(signIns.signedIn, ({ agentId, accountId, how }) =>
-          Effect.sync(() => {
-            if (accountId !== undefined && how === 'signed_in') forgetOne(accountId)
-            else for (const one of accountsOf(agentId)) forgetFailure(one)
-          }),
-        ),
+      yield* (yield* Background).run(
+        'Models.signedIn',
+        (loop) =>
+          Stream.runForEach(signIns.signedIn, ({ agentId, accountId, how }) =>
+            loop.round(
+              Effect.sync(() => {
+                if (accountId !== undefined && how === 'signed_in') forgetOne(accountId)
+                else for (const one of accountsOf(agentId)) forgetFailure(one)
+              }),
+            ),
+          ),
         scope,
       )
 

@@ -1,5 +1,6 @@
 import type { ShipFar as Far, ShipRoute as Route, ShipStop as Stop } from '@althar/contracts'
-import { ShipFar, type ShipRoute, ShipStop } from '@althar/ui'
+import { ShipFar, ShipStop } from '@althar/ui/foundations'
+import { type ShipRoute } from '@althar/ui/outputs'
 
 /*
  * Ship's route as the runtime says it and as the kit draws it: the same three

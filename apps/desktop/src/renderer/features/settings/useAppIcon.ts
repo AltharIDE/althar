@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import { usePress } from '../../data/press'
 import { useServices } from '../../data/services'
 import { type AppIcon, isAppIcon } from '../../shared/appIcons'
 
@@ -23,7 +24,7 @@ export const useAppIcon = (): AppIconModel => {
   const [icon, setIcon] = useState<AppIcon | null>(null)
   const [failed, setFailed] = useState(false)
   // Choices in the order they were made, and the newest of them that was kept: the Dock shows that one.
-  const made = useRef(0)
+  const press = usePress({ latest: true })
   const kept = useRef<{ readonly icon: AppIcon | null; readonly at: number }>({ icon: null, at: 0 })
 
   useEffect(() => {
@@ -42,21 +43,21 @@ export const useAppIcon = (): AppIconModel => {
     }
   }, [host])
 
-  const choose = (next: AppIcon) => {
-    const at = ++made.current
-    setIcon(next)
-    setFailed(false)
-    host.setAppIcon(next).then(
-      () => {
+  const choose = (next: AppIcon) =>
+    void press({
+      show: () => {
+        setIcon(next)
+        setFailed(false)
+      },
+      send: () => host.setAppIcon(next),
+      kept: (_, at) => {
         if (at > kept.current.at) kept.current = { icon: next, at }
       },
-      () => {
-        if (at !== made.current) return
+      back: () => {
         setIcon(kept.current.icon)
         setFailed(true)
       },
-    )
-  }
+    })
 
   return { icon, failed, choose }
 }

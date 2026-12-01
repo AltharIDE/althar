@@ -2,12 +2,13 @@ import { type QueryClient, useQuery } from '@tanstack/react-query'
 import { useCallback, useSyncExternalStore } from 'react'
 
 import { type HomeWorker, type HomeWorkers, workerName } from '@althar/contracts'
-import type { UpdatingWorker, WorkerUpdateView } from '@althar/ui'
+import type { UpdatingWorker, WorkerUpdateView } from '@althar/ui/setup'
 
 import { newer } from '../../homes'
 import type { Client } from '../data/client'
 import { keys } from '../data/reads'
 import { useServices } from '../data/services'
+import { tasksOf } from './useWorkers'
 
 /*
  * A worker's update, as the window offers and runs it: the newest worker
@@ -129,10 +130,10 @@ export const workerUpdateOf = (
   const update = worker.update
   switch (update?.state) {
     case 'asked':
-      // Not yet between runs: after its task; away: once it connects; else its home is asking it now.
+      // Not yet between runs: after its tasks; away: once it connects; else its home is asking it now.
       return !worker.connected
         ? { state: 'whenOnline', to }
-        : worker.task !== null
+        : tasksOf(worker).length > 0
           ? { state: 'afterTask', to }
           : { state: 'running', to, step: 'getting', ...(cancelRefused === undefined ? {} : { note: cancelRefused }) }
     case 'waiting':
@@ -165,7 +166,7 @@ export const updatingWorkersOf = (workers: HomeWorkers | null, newest: string | 
   (withIntents(workers, said.intents)?.workers ?? []).map((worker) => ({
     id: worker.workerId,
     name: workerName(worker),
-    task: worker.task === null ? null : { title: worker.task.title },
+    tasks: tasksOf(worker).map((task) => ({ title: task.title })),
     update: workerUpdateOf(worker, newest, said.refused.get(worker.workerId), said.cancelRefused.get(worker.workerId)),
   }))
 
@@ -225,7 +226,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
       })
       for (const workerId of workerIds) {
         const pressed = press(workerId)
-        client.updateWorker(workerId).then(
+        client.updateWorker({ workerId }).then(
           () => settle(workerId, pressed),
           (error: unknown) => {
             change((was) => ({ refused: new Map(was.refused).set(workerId, error instanceof Error ? error.message : updateText.refused) }))
@@ -241,7 +242,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
       void cache.cancelQueries({ queryKey: keys.workers })
       change((was) => ({ intents: new Map(was.intents).set(workerId, 'cancel'), cancelRefused: without(was.cancelRefused, workerId) }))
       const pressed = press(workerId)
-      client.cancelWorkerUpdate(workerId).then(
+      client.cancelWorkerUpdate({ workerId }).then(
         () => settle(workerId, pressed),
         () => {
           // Told already: it goes on, and says so where Cancel was pressed.

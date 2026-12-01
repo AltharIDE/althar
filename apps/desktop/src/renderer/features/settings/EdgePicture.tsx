@@ -1,4 +1,6 @@
-import { EdgeScene, EdgeSheet, type EdgeWork, Island, Logo, NeedLine, ProjectInk, type ProjectRef } from '@althar/ui'
+import { Logo, ProjectInk } from '@althar/ui/foundations'
+import { EdgeSheet, type EdgeWork, Island, NeedLine, type ProjectRef } from '@althar/ui/home'
+import { EdgeScene } from '@althar/ui/setup'
 
 import { kindWords } from '../../shared/calls'
 import type { Need } from '../home/needs'

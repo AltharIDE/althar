@@ -27,7 +27,7 @@ import {
   LANDING_EVERY,
   LANDING_TURNS,
   type LinkRow,
-  Snapshot,
+  type Snapshot,
   type Store,
   TAG_ANSWERED_WITHIN,
   decodeAsked,
@@ -45,7 +45,7 @@ import { envelope } from './envelope'
 import {
   CantMerge,
   ChangedSinceSeen,
-  GitFailed,
+  type GitFailed,
   NotFound,
   OutwardUncertain,
   PushRefused,
@@ -92,8 +92,8 @@ import { guardPush } from './repositoryGuard'
 import type { Sessions } from './Sessions'
 import { TITLE_LENGTH, retitleTask } from './taskTitle'
 import { addItem, updateItem } from './threads'
-import { ActionNotPerformed } from './toolErrors'
-import { type ToolAccess, ToolRefused } from './ToolServer'
+import { ActionNotPerformed, ToolRefused } from './toolErrors'
+import type { ToolAccess } from './ToolServer'
 import { words } from './words'
 
 // A connected token can be scoped to the target repository. The person's configured Git can also sign in to the fork.
@@ -492,7 +492,10 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const settleAsked = (
     asked: { readonly id: string; readonly projectId: ProjectId; readonly content: Asked },
     state: 'pushed' | 'replaced' | 'closed',
-  ) => Effect.flatMap(timestamp, (at) => updateItem(asked.projectId, asked.id, { ...asked.content, state, settledAt: at } satisfies Asked))
+  ) =>
+    Effect.flatMap(timestamp, (at) =>
+      updateItem(asked.projectId, asked.id, 'push_request', { ...asked.content, state, settledAt: at } satisfies Asked),
+    )
 
   /** A commit, and what crediting made of it where it made it again (credit.ts): either may be what the branch has now. */
   const asCredited = (commit: string) =>
@@ -520,7 +523,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       for (const asked of yield* askedOf(taskId, url)) {
         if (yield* behindAny(path, yield* asCredited(asked.content.head), ['HEAD'])) continue
         const ahead = yield* aheadOf(path, tip, known)
-        yield* updateItem(asked.projectId, asked.id, {
+        yield* updateItem(asked.projectId, asked.id, 'push_request', {
           ...asked.content,
           moved: true,
           head: ahead.head,

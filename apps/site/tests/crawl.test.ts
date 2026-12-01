@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vite-plus/test'
 import { asPublished, CURRENT, isOut, RELEASES, releaseUrl } from '../src/content/changelog'
 import { LINKS } from '../src/content/facts'
 import { PAGE_META, type PagePath } from '../src/content/pages'
-import { SHIFTS } from '../src/content/shifts'
+import { SHIFTS, UPCOMING } from '../src/content/shifts'
 import { changelogMd, indexed, llmsTxt, MARKDOWN, robotsTxt, shiftsMd, sitemapXml } from '../src/lib/crawl'
 import { structuredData } from '../src/lib/structured'
 
@@ -27,7 +27,7 @@ describe('what crawlers are given', () => {
     const listed = [...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1])
     expect(listed).toEqual(indexed().map((page) => (page.path === '/' ? `${ORIGIN}/` : `${ORIGIN}${page.path}`)))
     for (const page of HIDDEN) expect(llmsTxt(ORIGIN)).not.toContain(`${ORIGIN}${page.path})`)
-    expect(HIDDEN.map((page) => page.path)).toEqual(['/docs', '/pair', '/enterprise'])
+    expect(HIDDEN.map((page) => page.path)).toEqual(['/pair', '/enterprise'])
   })
 
   it('links llms.txt only to the site’s own pages, their Markdown, the sitemap, the repository and ACP', () => {
@@ -46,6 +46,14 @@ describe('what crawlers are given', () => {
       expect(md).toContain(`**${shift.date} · ${shift.who}`)
       expect(md).toContain(`(${shift.source.url})`)
     }
+  })
+
+  it('writes a month-only upcoming change by its month, not its bound day', () => {
+    const md = shiftsMd(ORIGIN, '2026-11-30')
+    const monthOnly = UPCOMING.find((shift) => shift.when)
+    expect(monthOnly).toBeDefined()
+    expect(md).toContain(`**${monthOnly!.date.slice(0, 7)} · ${monthOnly!.who}`)
+    expect(md).not.toContain(`**${monthOnly!.date} · ${monthOnly!.who}`)
   })
 
   it('writes every release into the Markdown with its day, its lines and its notes', () => {

@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { useBoard } from '../src/renderer/features/board/useBoard'
 import { useConnections } from '../src/renderer/features/connections/useConnections'
@@ -57,6 +57,6 @@ describe('a signed-out coordinator, in its thread', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
     expect(settingsWays.signIn).toHaveBeenCalledWith('claude-code')
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(client.tryAgain).toHaveBeenCalledWith('thc')
+    expect(client.tryAgain).toHaveBeenCalledWith({ threadId: 'thc' })
   })
 })

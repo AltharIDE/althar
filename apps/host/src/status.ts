@@ -1,7 +1,7 @@
 import { isAbsolute, join } from 'node:path'
 
 import { API_VERSION, Api, clientProtocol } from '@althar/contracts'
-import { authenticateApiClient, LocalApiEndpoint, openApiSocket } from '@althar/runtime'
+import { authenticateApiClient, LocalApiEndpoint, openApiSocket } from '@althar/transport-node'
 import { Effect, Layer, Schedule, Schema } from 'effect'
 import { RpcClient } from 'effect/rpc'
 

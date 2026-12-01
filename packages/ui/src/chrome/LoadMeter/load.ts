@@ -80,8 +80,8 @@ export interface LoadAgents {
 }
 
 /**
- * Where one of the home's workers stands: at work on a task (one at a time), free for the next, out of memory or disk
- * space, or not connected.
+ * Where one of the home's workers stands: at work, on as many tasks as its own number lets, free for the next, out of
+ * memory or disk space, or not connected.
  */
 export type WorkerState = 'working' | 'free' | 'full' | 'offline'
 
@@ -91,7 +91,7 @@ export interface LoadWorker {
   /** As the person knows it: Linux worker 3f9a2c. */
   name: string
   state: WorkerState
-  /** Under the name, as the row said it before it was the worker alone: the task it ran, or what it has free. */
+  /** Under the name, as the row said it before it was the worker alone: how busy it is against its own number, and what it has free. */
   detail?: string
   /** How busy it is against its own number, where it says: the home's tasks at work there, and how many it takes at once. */
   agents?: { running: number; atOnce: number }
