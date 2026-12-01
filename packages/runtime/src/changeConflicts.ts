@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs'
 import type { ChangeRequest, Check, CodeHost, Repository } from '@althar/connectors'
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, Clock, type Crypto, Duration, Effect, Option, Result, Schema, type Scope } from 'effect'
+import { Cause, Clock, Duration, Effect, Option, Result, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Busy } from './Busy'
 import { touchCard, touchTask } from './cards'
@@ -94,7 +95,7 @@ export interface ChangeConflictsDependencies {
   ) => Effect.Effect<
     boolean,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly instance: InstanceInfo
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
@@ -115,7 +116,7 @@ export interface ChangeConflictsDependencies {
     link: LinkRow,
     title: string,
     description?: string,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly scope: Scope.Scope
   readonly sessions: Sessions['Service']
   readonly stuckAfter: Duration.Duration

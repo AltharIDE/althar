@@ -110,6 +110,8 @@ const local = startLocal({
   skills: { root: join(options.profile, 'skills') },
   appVersion: '0.0.0',
   deviceName: hostname(),
+  // A release: a move a lifecycle forbids is logged and made, never refused, whatever the environment says.
+  release: true,
 })
 
 const lines = Effect.runSync(Queue.unbounded<string>())

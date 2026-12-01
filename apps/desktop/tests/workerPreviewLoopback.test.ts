@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { createConnection, type AddressInfo } from 'node:net'
-import { describe, expect, it } from 'vitest'
+import { ApiError, homeLacks } from '@althar/contracts'
+import { describe, expect, it, vi } from 'vitest'
 import { PREVIEW_HEADER, workerPreviewLoopback } from '../src/main/browser/workerPreviewLoopback'
 
 describe('the private worker preview origin', () => {
@@ -100,6 +101,130 @@ describe('the private worker preview origin', () => {
       for (const socket of opened) socket.destroy()
       for (const socket of upgraded) socket.destroy()
       upstream.closeAllConnections()
+      await new Promise<void>((resolve) => upstream.close(() => resolve()))
+    }
+  })
+
+  it('says in a line why the run didn’t answer, in the home’s words, without asking an older home’s way', async () => {
+    const stop = new AbortController()
+    const words = 'The worker couldn’t reach the app on port 5396. Check that the run listens there, on localhost or every address.'
+    const olderHome = vi.fn(async () => ({ status: 200, contentType: 'text/plain', location: null, bodyBase64: '' }))
+    try {
+      const preview = await workerPreviewLoopback(
+        async () => {
+          throw new ApiError({ reason: 'Conflict', message: words })
+        },
+        stop.signal,
+        olderHome,
+      )
+      const response = await fetch(preview.origin + '/', { headers: { [PREVIEW_HEADER]: preview.secret } })
+      expect(response.status).toBe(502)
+      expect(response.headers.get('content-type')).toContain('text/html')
+      expect(await response.text()).toContain('The worker couldn’t reach the app on port 5396.')
+      expect(olderHome).not.toHaveBeenCalled()
+    } finally {
+      stop.abort()
+    }
+  })
+
+  it('reads the page whole from a home without the socket calls, and says it isn’t answering when neither way does', async () => {
+    const stop = new AbortController()
+    let older: 'answers' | 'fails' = 'answers'
+    const olderHome = vi.fn(async () => {
+      if (older === 'fails') throw new Error('The connection closed.')
+      return { status: 200, contentType: 'text/plain', location: null, bodyBase64: Buffer.from('from an older home').toString('base64') }
+    })
+    try {
+      const preview = await workerPreviewLoopback(
+        async () => {
+          throw homeLacks('OpenLaunchPreviewSocket')
+        },
+        stop.signal,
+        olderHome,
+      )
+      const headers = { [PREVIEW_HEADER]: preview.secret }
+      expect(await fetch(preview.origin + '/', { headers }).then((response) => response.text())).toBe('from an older home')
+      older = 'fails'
+      const failed = await fetch(preview.origin + '/', { headers })
+      expect(failed.status).toBe(502)
+      expect(await failed.text()).toContain('This preview isn’t answering.')
+      expect(olderHome).toHaveBeenCalledTimes(2)
+    } finally {
+      stop.abort()
+    }
+  })
+
+  it('escapes the words it shows', async () => {
+    const stop = new AbortController()
+    try {
+      const preview = await workerPreviewLoopback(async () => {
+        throw new ApiError({ reason: 'Conflict', message: '<script>alert(1)</script>' })
+      }, stop.signal)
+      const page = await fetch(preview.origin + '/', { headers: { [PREVIEW_HEADER]: preview.secret } }).then((response) => response.text())
+      expect(page).not.toContain('<script>')
+      expect(page).toContain('&#60;script&#62;')
+    } finally {
+      stop.abort()
+    }
+  })
+
+  it('says where the app sent it, rather than an empty page, where it won’t follow a redirect', async () => {
+    const stop = new AbortController()
+    const upstream = createServer((_req, res) => res.writeHead(302, { Location: 'https://sign-in.example/authorize' }).end())
+    try {
+      upstream.listen(0, '127.0.0.1')
+      await once(upstream, 'listening')
+      const { port } = upstream.address() as AddressInfo
+      const preview = await workerPreviewLoopback(async () => {
+        const socket = createConnection({ port, host: '127.0.0.1' })
+        await once(socket, 'connect')
+        return socket
+      }, stop.signal)
+      const moved = await fetch(preview.origin + '/', { headers: { [PREVIEW_HEADER]: preview.secret }, redirect: 'manual' })
+      expect(moved.status).toBe(502)
+      expect(moved.headers.get('location')).toBeNull()
+      expect(await moved.text()).toContain('The app sent this preview on to sign-in.example')
+      const older = await workerPreviewLoopback(
+        async () => {
+          throw homeLacks('OpenLaunchPreviewSocket')
+        },
+        stop.signal,
+        async () => ({ status: 302, contentType: 'text/plain', location: 'https://sign-in.example/', bodyBase64: '' }),
+      )
+      const olderMoved = await fetch(older.origin + '/', { headers: { [PREVIEW_HEADER]: older.secret }, redirect: 'manual' })
+      expect(await olderMoved.text()).toContain('sign-in.example')
+    } finally {
+      stop.abort()
+      upstream.closeAllConnections()
+      await new Promise<void>((resolve) => upstream.close(() => resolve()))
+    }
+  })
+
+  it('says the app didn’t answer where it takes the connection and never sends its headers', async () => {
+    const stop = new AbortController()
+    const held: Array<import('node:net').Socket> = []
+    const upstream = createServer()
+    upstream.on('connection', (socket) => held.push(socket))
+    try {
+      upstream.listen(0, '127.0.0.1')
+      await once(upstream, 'listening')
+      const { port } = upstream.address() as AddressInfo
+      const preview = await workerPreviewLoopback(
+        async () => {
+          const socket = createConnection({ port, host: '127.0.0.1' })
+          await once(socket, 'connect')
+          return socket
+        },
+        stop.signal,
+        undefined,
+        { answerWithin: 50 },
+      )
+      const response = await fetch(preview.origin + '/', { headers: { [PREVIEW_HEADER]: preview.secret } })
+      expect(response.status).toBe(502)
+      expect(await response.text()).toContain('didn’t start answering')
+    } finally {
+      stop.abort()
+      for (const socket of held) socket.destroy()
       await new Promise<void>((resolve) => upstream.close(() => resolve()))
     }
   })

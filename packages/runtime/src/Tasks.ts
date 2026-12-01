@@ -2,7 +2,8 @@ import { pauseTaskGoal } from './threadGoals'
 import { type CommandEnvelope, Ids, newId, type ProjectId, RunState, TaskState, taskLifecycle, transition } from '@althar/domain'
 import type { OnePressAction } from '@althar/contracts'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { moveAttention } from './attentionRequests'
@@ -161,7 +162,7 @@ type Store =
   | SqlClient.SqlClient
   | Instance
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Sessions
   | Runs
   | Plans

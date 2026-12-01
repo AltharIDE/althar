@@ -30,6 +30,7 @@ const signInFor = (mode: string) => {
     githubApp: env.ALTHAR_GITHUB_APP ?? '',
     gitlab: env.ALTHAR_GITLAB_CLIENT_ID ?? '',
     linear: env.ALTHAR_LINEAR_CLIENT_ID ?? '',
+    trello: env.ALTHAR_TRELLO_CLIENT_ID ?? '',
     // Copilot's own app, never the GitHub App sign-in's: its token is the OAuth app's, which Copilot takes.
     copilot: env.ALTHAR_COPILOT_CLIENT_ID || 'Ov23liI3MfkqFXCKYuNh',
   }

@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { ConnectorFailed } from '@althar/connectors'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Effect, Layer, Option } from 'effect'
+import { Cause, Context, Effect, Layer, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { touchTask } from './cards'
@@ -45,6 +46,8 @@ export interface TurnWord {
   readonly origin: 'person' | 'news' | 'system'
   readonly byPerson: boolean
   readonly messages: ReadonlyArray<string>
+  /** Its messages from a client on the local socket: none of the person's word, though one may ask for a goal (set_goal). */
+  readonly socketMessages: ReadonlyArray<string>
 }
 
 export interface ErrandStep {
@@ -156,7 +159,7 @@ export const PRESSED = 'press:'
 export const pressSubject = (url: string) => `press ${url.toLowerCase()}`
 const isPressed = (row: Pick<ErrandRow, 'messageId'>) => row.messageId.startsWith(PRESSED)
 
-type Store = SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto
+type Store = SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom
 const refused = (message: string) => new ToolRefused({ message })
 const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, inner: unknown) =>
@@ -320,15 +323,20 @@ export class Errands extends Context.Service<
         SELECT id, origin FROM turn_deliveries WHERE provider_session_id = ${access.sessionId}
           AND project_id = ${access.projectId} AND thread_id = ${access.threadId} AND state = 'delivered'
         ORDER BY requested_at DESC, rowid DESC LIMIT 1`
-          if (row === undefined) return { turnId: null, origin: 'system' as const, byPerson: false, messages: [] as string[] }
+          if (row === undefined)
+            return { turnId: null, origin: 'system' as const, byPerson: false, messages: [] as string[], socketMessages: [] as string[] }
           const messages = yield* sql<{ id: string }>`SELECT i.id FROM turn_delivery_inputs di JOIN user_inputs i ON i.id = di.user_input_id
         JOIN actors a ON a.id = i.author_actor_id WHERE di.delivery_id = ${row.id}
           AND i.sender_kind IN ('window', 'paired_device') AND a.kind = 'person'`
+          const socketMessages = yield* sql<{ id: string }>`SELECT i.id FROM turn_delivery_inputs di
+        JOIN user_inputs i ON i.id = di.user_input_id JOIN actors a ON a.id = i.author_actor_id
+        WHERE di.delivery_id = ${row.id} AND i.sender_kind = 'socket' AND a.kind = 'person'`
           return {
             turnId: row.id,
             origin: row.origin,
             byPerson: row.origin === 'person' && messages.length > 0,
             messages: messages.map((i) => i.id),
+            socketMessages: socketMessages.map((i) => i.id),
           }
         })
       const word = (access: ToolAccess, messageId: string) =>

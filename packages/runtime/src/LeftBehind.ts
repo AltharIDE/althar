@@ -1,6 +1,7 @@
 import { now, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Scope } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Queue, Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from './Background'
@@ -79,7 +80,7 @@ export const forebearsOf = (listing: ReadonlyMap<number, Listed>, pid: number): 
   return forebears
 }
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Sessions | Launches | RuntimeConfig
+type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Sessions | Launches | RuntimeConfig
 
 export class LeftBehind extends Context.Service<
   LeftBehind,

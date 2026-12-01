@@ -313,9 +313,12 @@ export class ReadLane extends Context.Service<ReadLane, Reader>()('@althar/persi
           read: <A>(statement: Statement.Statement<A>, mode?: 'background' | 'interactive') =>
             Effect.flatMap(Effect.serviceOption(writer.transactionService), (transaction) => {
               const [query, params] = statement.compile()
+              // In a transaction that has ended, as a fiber it left going finds it, the read fails as the writer's would.
               const rows =
                 both === null && Option.isSome(transaction)
-                  ? transaction.value[0].execute(query, params, undefined)
+                  ? Effect.flatMap(SqlClient.activeTransactionConnection(transaction.value), (connection) =>
+                      connection.execute(query, params, undefined),
+                    )
                   : run(mode)(query, params)
               return Effect.map(rows, (read) => camel(read) as ReadonlyArray<A>)
             }),

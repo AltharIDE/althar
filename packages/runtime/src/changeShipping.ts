@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs'
 import type { Account, CodeHost, ConnectorFailed, Product, PushTarget, Repository } from '@althar/connectors'
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { type Ledger, type RevisionConflict, type RowNotFound, bumpRevision } from '@althar/persistence-sqlite'
-import { Cause, Clock, type Crypto, Deferred, type Duration, Effect, Option, Schema, type Scope } from 'effect'
+import { Cause, Clock, Deferred, type Duration, Effect, Option, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { onlyBase, ownCommits } from './baseOnly'
 import { leftByAlthar } from './branchUpdates'
@@ -38,7 +39,7 @@ import { commitsWord, nameOf } from './pullRequestWords'
 import { change, fact, timestamp } from './records'
 import type { Sessions } from './Sessions'
 import { noteUnsure, nowFor, there, unnoted } from './standsOn'
-import { moveTask } from './taskStates'
+import { moveTaskFrom } from './taskStates'
 import { addItem } from './threads'
 import { ToolRefused } from './toolErrors'
 import { words } from './words'
@@ -94,7 +95,7 @@ export interface ChangeShippingDependencies {
   ) => Effect.Effect<
     boolean,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
   readonly instance: InstanceInfo
@@ -123,7 +124,7 @@ export interface ChangeShippingDependencies {
     link: LinkRow,
     title: string,
     description?: string,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly scope: Scope.Scope
   readonly sentTo: (projectId: string, url: string) => Effect.Effect<string | null, SqlError.SqlError, SqlClient.SqlClient>
   readonly sessions: Sessions['Service']
@@ -565,8 +566,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // An abandoned task whose change merged on its host after all is done too: what it made is in, so it isn't reopened.
       if (task?.state !== 'open' && task?.state !== 'abandoned') return
       // A round of work under way settles it when it ends, by what it left (ADR-034).
-      const [working] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${taskId} AND state = 'running' LIMIT 1`
-      if (working !== undefined) return yield* touchCard(taskId)
+      const working = Effect.map(
+        sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${taskId} AND state = 'running' LIMIT 1`,
+        ([run]) => run !== undefined,
+      )
+      if (yield* working) return yield* touchCard(taskId)
       const { open, unmerged, someMerged } = yield* mergeOf(taskId)
       // Commits after a merged pull request are in none yet: a new one takes them.
       const after =
@@ -593,11 +597,22 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // Counted as stopping from before it is done, so a checkout it holds stays its own until they have (ADR-091).
       yield* leftBehind.stoppingWhile(
         taskId,
-        Effect.andThen(
+        Effect.flatMap(
           sql.withTransaction(
             Effect.gen(function* () {
+              // A round that opened while git looked settles it when it ends, as one under way before.
+              if (yield* working) return false
               const at = yield* timestamp
-              const revision = yield* moveTask(taskId, { to: 'done', set: { settledAt: at }, by: 'changeShipping.settleIfDone' })
+              // Done only from where this read it may be, before git's work: one reopened as a draft meanwhile is left a draft,
+              // and the next settle, as its run ends, reads it again; one abandoned meanwhile is done all the same, as what it
+              // made is in; one settled meanwhile is settled once.
+              const revision = yield* moveTaskFrom(taskId, {
+                from: ['open', 'abandoned'],
+                to: 'done',
+                set: { settledAt: at },
+                by: 'changeShipping.settleIfDone',
+              })
+              if (revision === undefined) return false
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -607,9 +622,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
                 payload: { merged: true, ...(by.here === undefined ? {} : { here: by.here }) },
                 actorId: by.actorId,
               })
+              return true
             }),
           ),
-          leftBehind.settled(taskId),
+          (done) => (done ? leftBehind.settled(taskId) : Effect.void),
         ),
       )
       yield* touchCard(taskId)

@@ -817,6 +817,43 @@ describe('connecting Trello', () => {
     expect(within(panel).getByText('Moves cards between lists')).toBeTruthy()
     expect(within(panel).getByText('The token doesn’t run out.')).toBeTruthy()
   })
+
+  it('signs in through Althar’s app in the browser where it is set up, with no key, beside the Power-Up key', async () => {
+    let state: 'waiting' | 'done' = 'waiting'
+    const url = 'https://auth.atlassian.com/authorize?client_id=althar'
+    const { client, panel, heading } = await walk('trello', {
+      listConnections: vi.fn(async () => ({
+        ...connectionList,
+        products: PRODUCTS.map((product) => (product.product === 'trello' ? { ...product, browserSignIn: true } : product)),
+        places: [],
+      })),
+      startSignIn: vi.fn(async () => ({ flowId: 'flow3', kind: 'browser' as const, url })),
+      getSignIn: vi.fn(async () => (state === 'waiting' ? { state } : { state, connectionId: 'conn3' })),
+      checkConnection: vi.fn(async () =>
+        checked(
+          [
+            ['account', 'ok', 'you'],
+            ['read', 'ok', null, null, 5],
+            ['comment', 'ok'],
+            ['move', 'ok'],
+          ],
+          { renews: true },
+        ),
+      ),
+    })
+    const ways = await within(panel).findByRole('group', { name: 'Ways to connect Trello' })
+    expect(within(ways).getByRole('button', { name: /A Power-Up key and a token/ })).toBeTruthy()
+    await userEvent.click(within(ways).getByRole('button', { name: /Continue with Trello\s*Approve in your browser/ }))
+    expect(await heading('Approve Althar on Trello')).toBeTruthy()
+    expect(await within(panel).findByText('Sign in with your Trello account, then Accept.')).toBeTruthy()
+    expect(open).toHaveBeenCalledWith(url, '_blank')
+    expect(client.startSignIn).toHaveBeenLastCalledWith({ product: 'trello', webUrl: 'https://trello.com' })
+    state = 'done'
+    expect(await heading('Connected as you')).toBeTruthy()
+    expect(within(panel).getByText('5 boards')).toBeTruthy()
+    expect(within(panel).queryByText('A Power-Up API key')).toBeNull()
+    expect(within(panel).getByText('Through Althar’s Trello app; renews itself.')).toBeTruthy()
+  })
 })
 
 describe('connecting GitHub', () => {

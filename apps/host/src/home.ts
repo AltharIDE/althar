@@ -20,7 +20,7 @@ import { HOST_VERSION } from './version'
 export { HOST_VERSION } from './version'
 export type HostDependencies = Pick<
   RuntimeOptions,
-  'agents' | 'connectors' | 'agentSearch' | 'agentConfigs' | 'usage' | 'fetch' | 'workers' | 'modelFacts'
+  'agents' | 'connectors' | 'agentSearch' | 'agentConfigs' | 'usage' | 'fetch' | 'workers' | 'modelFacts' | 'release'
 > & { readonly maintenanceToken?: string }
 export interface HomeReady {
   readonly homeId: string

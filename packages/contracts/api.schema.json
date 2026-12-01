@@ -35091,7 +35091,7 @@
         "required": ["commandId", "threadId", "control"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {

@@ -12,7 +12,8 @@ import {
 } from '@althar/connectors'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Schema, Scope } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, Queue, Schema, Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from './Background'
@@ -411,7 +412,7 @@ const notes = (subject: string, kind: string) =>
     }))
   })
 
-type Store = SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto | Connections | RuntimeConfig
+type Store = SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom | Connections | RuntimeConfig
 
 const latest = (subject: string, kind: string) => Effect.map(notes(subject, kind), (all) => all.at(-1))
 

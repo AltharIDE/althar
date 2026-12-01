@@ -102,8 +102,8 @@ export const ErrorCode = OpenUnion(
     Schema.Struct({ _tag: Schema.Literal('PersonRequired'), why: OpenLiterals(['socket', 'trackers'], 'unknown') }),
     /**
      * A call only some of the person's clients make: pairing and removing devices, only their own clients (`admin`);
-     * setting a goal, only one that gives the person's word, as their window on the home itself does and no socket
-     * does (`goals`).
+     * setting a goal (`goals`), which a home before 1 Dec 2026 took only from a client that gives the person's word, and
+     * one since takes from any client of theirs, a socket too, but not from a connection of its own.
      */
     Schema.Struct({ _tag: Schema.Literal('Forbidden'), why: OpenLiterals(['admin', 'goals'], 'unknown') }),
     /** Something the call named isn't there any more: what it is, left out where the interface has no word for it. */

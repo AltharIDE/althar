@@ -3,7 +3,8 @@ import { isAgentDefault, knownModelName, standsFor } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { CommandIdReused, Commands, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import type { AgentConnection, AgentDefinition, AgentSession, ConfigOption, SessionEvent } from '@althar/provider-adapters'
-import { type Crypto, type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope, type Semaphore } from 'effect'
+import { type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope, type Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import type { SqlClient, SqlError } from 'effect/sql'
 import type { Account, Accounts } from './Accounts'
 import type { Artifacts } from './Artifacts'
@@ -536,7 +537,7 @@ export type Store =
   | SqlClient.SqlClient
   | Ledger
   | Commands
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Instance
   | Live
   | FollowUps

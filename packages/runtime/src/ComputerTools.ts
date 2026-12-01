@@ -1,6 +1,7 @@
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Duration, Effect, Layer } from 'effect'
+import { Context, Duration, Effect, Layer } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import type { Artifacts } from './Artifacts'
@@ -21,7 +22,7 @@ export class ComputerTools extends Context.Service<ComputerTools, object>()('@al
       const tools = yield* ToolServer
       if (computer === undefined) return ComputerTools.of({})
 
-      const context = yield* Effect.context<SqlClient.SqlClient | Artifacts | Ledger | Crypto.Crypto>()
+      const context = yield* Effect.context<SqlClient.SqlClient | Artifacts | Ledger | SecureRandom.SecureRandom>()
       const sql = yield* SqlClient.SqlClient
       const refuse = (message: string) => new ToolRefused({ message })
       const owners = new Map<string, ComputerOwner>()

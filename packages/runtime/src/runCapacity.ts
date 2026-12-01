@@ -1,7 +1,8 @@
 import type { LimitCall, MessageSender } from '@althar/contracts'
 import type { CommandEnvelope, ProjectId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, Clock, type Crypto, Duration, Effect, Option, Queue, type Schema, type Scope } from 'effect'
+import { Cause, Clock, Duration, Effect, Option, Queue, type Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
 import type { Order } from './Busy'
@@ -51,7 +52,7 @@ export interface RunCapacityDependencies {
     by?: Order,
     sender?: MessageSender,
     about?: 'limit' | 'stall',
-  ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger | Artifacts>
+  ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
   readonly connectivity: Connectivity['Service']
   readonly going: (run: RunRow) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly holdsChanged: Queue.Queue<void, never>
@@ -85,7 +86,7 @@ export interface RunCapacityDependencies {
   ) => Effect.Effect<
     boolean,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly usageLimitOfRun: (
     run: RunRow,

@@ -8,7 +8,7 @@ import { ConnectorFailed } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Clock, Duration, Effect, Layer } from 'effect'
+import { Array as Arr, Clock, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../src/Accounts'
@@ -621,7 +621,7 @@ describe('automations', () => {
         })}`
       }
       const history = yield* Effect.forEach(
-        Array.from({ length: RUNS_A_DAY }, (_, index) => index),
+        Arr.makeBy(RUNS_A_DAY, (index) => index),
         (index) =>
           Effect.map(newId(Ids.automationOccurrence), (id) => ({
             id,

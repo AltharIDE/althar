@@ -14,7 +14,8 @@ import {
 import { type ActorId, type ChangeTarget, Ids, type ProjectId, newId } from '@althar/domain'
 import type { CommandIdReused, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import type { PermissionRequest } from '@althar/provider-adapters'
-import { Clock, type Crypto, Deferred, Effect, Option, Ref, Schema, type Scope } from 'effect'
+import { Clock, Deferred, Effect, Option, Ref, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { touchCard, touchTask } from './cards'
 import {
@@ -116,7 +117,7 @@ export interface ChangeHostDependencies {
   readonly arrive: (
     link: LinkRow,
     content: Readonly<Record<string, unknown>>,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly askable: (
     taskId: string,
     url: string | null,
@@ -168,7 +169,7 @@ export interface ChangeHostDependencies {
   ) => Effect.Effect<
     boolean,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly heldBelow: (
     taskId: string,
@@ -182,7 +183,9 @@ export interface ChangeHostDependencies {
     row: { readonly projectId: ProjectId; readonly threadId: string | null },
     title: string,
     step?: Record<string, unknown>,
-  ) => Effect.Effect<void> | Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) =>
+    | Effect.Effect<void>
+    | Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly linksOf: (taskId: string) => Effect.Effect<readonly LinkRow[], SqlError.SqlError, SqlClient.SqlClient>
   readonly locked: (taskId: string) => <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   readonly memory: Memory
@@ -200,7 +203,7 @@ export interface ChangeHostDependencies {
     link: LinkRow,
     title: string,
     description?: string,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly scope: Scope.Scope
   readonly sessions: Sessions['Service']
   readonly settleIfDone: (
@@ -229,7 +232,7 @@ export interface ChangeHostDependencies {
     | CommandIdReused
     | RowNotFound
     | RevisionConflict,
-    SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
   >
   readonly urlsOf: (taskId: string) => Effect.Effect<Snapshot[], SqlError.SqlError, SqlClient.SqlClient>
   readonly wakeNow: (taskId: string | null) => void

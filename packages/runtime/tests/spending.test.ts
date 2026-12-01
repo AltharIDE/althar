@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { assert, describe, it } from '@effect/vitest'
 import { agents as registry } from '@althar/provider-adapters'
 import { scenarios } from '@althar/provider-adapters/testing'
-import { Duration, Effect, Layer } from 'effect'
+import { Array as Arr, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Accounts } from '../src/Accounts'
@@ -437,11 +437,11 @@ describe('an OpenCode account’s usage, by the provider each turn ran on', () =
         endedAt: at(to * MINUTE),
       })}`
     })
-  const weekOf = (accountId: string, ...readings: ReadonlyArray<readonly [minutes: number, usedPercent: number]>) =>
+  const weekOf = (accountId: string, ...readings: Arr.NonEmptyReadonlyArray<readonly [minutes: number, usedPercent: number]>) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       yield* sql`INSERT INTO plan_usage_weeks ${sql.insert(
-        readings.map(([minutes, usedPercent]) => ({ accountId, usedPercent, resetsAt: 'Thu', observedAt: at(minutes * MINUTE) })),
+        Arr.map(readings, ([minutes, usedPercent]) => ({ accountId, usedPercent, resetsAt: 'Thu', observedAt: at(minutes * MINUTE) })),
       )}`
     })
   /** A task with turns on Zen, Go and ChatGPT through OpenCode, and the two accounts. */

@@ -7,7 +7,8 @@ import {
   workerRepositoryLimit,
 } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
-import { type Crypto, Duration, Effect } from 'effect'
+import { Duration, Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../Changes'
@@ -43,7 +44,7 @@ export const text = {
  */
 export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiKit) =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<Instance | Crypto.Crypto>()
+    const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
     const projects = yield* Projects
     const sessions = yield* Sessions
     const queries = yield* Queries

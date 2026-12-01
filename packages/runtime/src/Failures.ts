@@ -1,5 +1,7 @@
 import { Cause, Clock, Context, Duration, Effect, Layer, PubSub, Stream } from 'effect'
 
+import { refusedOr } from './records'
+
 /*
  * What failed that Althar didn't expect (ADR-047). Each failure is kept to
  * what it belongs to: one agent's check, not every agent's; one call, not
@@ -83,13 +85,16 @@ export const contained =
     Effect.catchCause(effect, (cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.interrupt
-        : Effect.gen(function* () {
-            yield* Effect.logWarning('Kept to where it failed', cause).pipe(
-              Effect.annotateLogs(agent === undefined ? { where } : { where, agent }),
-            )
-            yield* (yield* Failures).report(cause, where, agent)
-            return fallback(cause)
-          }),
+        : refusedOr(
+            cause,
+            Effect.gen(function* () {
+              yield* Effect.logWarning('Kept to where it failed', cause).pipe(
+                Effect.annotateLogs(agent === undefined ? { where } : { where, agent }),
+              )
+              yield* (yield* Failures).report(cause, where, agent)
+              return fallback(cause)
+            }),
+          ),
     )
 
 /**

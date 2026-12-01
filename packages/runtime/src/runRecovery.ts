@@ -2,7 +2,8 @@ import { ConnectorFailed } from '@althar/connectors'
 import type { MessageSender } from '@althar/contracts'
 import { type CommandEnvelope, Ids, type InvalidTransition, type NodeAttemptId, type ProjectId, type RunState, newId } from '@althar/domain'
 import type { CommandIdReused, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, Clock, type Crypto, Duration, Effect, Option, Queue, type Schema } from 'effect'
+import { Cause, Clock, Duration, Effect, Option, Queue, type Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
 import { moveAttention } from './attentionRequests'
@@ -28,10 +29,10 @@ import { type ExternalWait, type Observation, externalWaitOf, observeExternal, w
 import { backoff, contained } from './Failures'
 import type { Instance, InstanceInfo } from './Instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from './Limits'
-import { moveAttempt } from './nodeAttempts'
+import { moveAttempt, reopenAttempt } from './nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import type { Questions } from './Questions'
-import { change, fact, timestamp } from './records'
+import { change, fact, refusedOr, timestamp } from './records'
 import type { LimitedStep } from './runCapacity'
 import {
   type Finding,
@@ -85,7 +86,7 @@ interface RunRecoveryDependencies {
   ) => Effect.Effect<
     { nodeId: string; attemptId: NodeAttemptId },
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict | RunStopped,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly asking: (threadId: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly atWork: (taskId: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
@@ -108,7 +109,7 @@ interface RunRecoveryDependencies {
   ) => Effect.Effect<boolean, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly busy: Busy['Service']
   readonly changes: Changes['Service']
-  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger>
+  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly connectivity: Connectivity['Service']
   readonly currentRun: (taskId: string) => Effect.Effect<RunRow | undefined, SqlError.SqlError, SqlClient.SqlClient>
   readonly externalEvery: number
@@ -145,7 +146,7 @@ interface RunRecoveryDependencies {
     | CommandIdReused
     | RowNotFound
     | RevisionConflict,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly limits: Limits['Service']
   readonly modelOnStep: (
@@ -164,7 +165,7 @@ interface RunRecoveryDependencies {
     on: LimitedStep,
     agentId: string,
     accountId: string | null,
-  ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger | Artifacts>
+  ) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E>
   readonly questions: Questions['Service']
   readonly quietly: (
@@ -190,7 +191,7 @@ interface RunRecoveryDependencies {
   ) => Effect.Effect<
     void | { nodeId: string; attemptId: NodeAttemptId },
     unknown,
-    SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger | Artifacts
+    SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts
   >
   readonly roundStartOf: (run: RunRow) => Effect.Effect<RoundInput | undefined, SqlError.SqlError, SqlClient.SqlClient>
   readonly sayOut: (
@@ -199,7 +200,7 @@ interface RunRecoveryDependencies {
     title: string,
     about?: 'limit' | 'stall',
     handover?: boolean,
-  ) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Crypto.Crypto | Ledger>
+  ) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger>
   readonly serviceOf: (agentId: string) => Effect.Effect<{ readonly name: string; readonly url: string } | undefined>
   readonly sessions: Sessions['Service']
   readonly settledBefore: (run: RunRow) => Effect.Effect<string | undefined, SqlError.SqlError, SqlClient.SqlClient>
@@ -230,7 +231,7 @@ interface RunRecoveryDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly unstuck: (
     run: RunRow,
@@ -380,7 +381,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         yield* carryOnPlaced(current, call.attemptId, info, answer, input.envelope, input.sender).pipe(
           Effect.tapCause(() =>
             reopenStuck(current, call.attemptId, input.attentionId, info).pipe(
-              Effect.catchCause((cause) => Effect.logWarning('Could not reopen a stuck call whose answer failed', cause)),
+              Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not reopen a stuck call whose answer failed', cause))),
             ),
           ),
         )
@@ -399,21 +400,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             const [call] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${attentionId}`
             if (call?.state !== 'answered') return false
             if (attemptId !== null) {
-              const [attempt] = yield* sql<{ nodeId: string; state: string }>`
-                  SELECT node_id, state FROM node_attempts WHERE id = ${attemptId}`
+              const [attempt] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attemptId}`
               if (attempt === undefined) return false
               if (attempt.state === 'failed') {
-                // Ended by the hand-over; no other attempt of its step took its place.
-                const [other] = yield* sql<{ id: string }>`
-                    SELECT id FROM node_attempts WHERE node_id = ${attempt.nodeId} AND id != ${attemptId}
-                      AND state NOT IN ('failed', 'cancelled', 'succeeded') LIMIT 1`
-                if (other !== undefined) return false
-                const revision = yield* moveAttempt(attemptId, {
-                  to: 'waiting_attention',
-                  set: { holdReason: null, endedAt: null },
-                  by: 'runRecovery.reopenStuck',
-                })
-                yield* change('nodes', attempt.nodeId, { state: 'running' })
+                // Ended by the hand-over: open again, unless another attempt of its step took its place.
+                const revision = yield* reopenAttempt(attemptId, 'runRecovery.reopenStuck')
+                if (revision === undefined) return false
                 yield* fact({
                   projectId: run.projectId,
                   aggregateType: 'node_attempt',
@@ -624,7 +616,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             carryOn(current, held.attemptId, info, answer, input.envelope, undefined, undefined, undefined, 'underway'),
           )
           if (carried._tag === 'Failure')
-            yield* stuck(current, { id: held.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null })
+            yield* refusedOr(
+              carried.cause,
+              stuck(current, { id: held.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null }),
+            )
         })
         if (info.step === 'review') {
           // A review asks for its own place as its new round starts.
@@ -690,6 +685,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             ? Effect.void
             : sql.withTransaction(
                 Effect.gen(function* () {
+                  // Stopped just before, its attempt was cut short with its run, and stays so.
+                  if (!(yield* going(current))) return
                   const at = yield* timestamp
                   // One held for a limit and handed on ends with its hold.
                   const revision = yield* moveAttempt(attempt.id, {
@@ -899,7 +896,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           carryOn(current, attemptId, info, { kind: 'retry', agentId: lead.agentId }, said, lead.model, undefined, lead.effort, 'person'),
         )
         if (carried._tag === 'Failure')
-          yield* stuck(current, { id: attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null })
+          yield* refusedOr(
+            carried.cause,
+            stuck(current, { id: attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null }),
+          )
       })
 
     const resume = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }) =>
@@ -1218,7 +1218,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         )
         // A lead that can't start, or one handed on for a limit that can't, leaves its step needing the person, as when a plan starts.
         if (carried._tag === 'Failure')
-          yield* stuck(current, { id: step.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null })
+          yield* refusedOr(
+            carried.cause,
+            stuck(current, { id: step.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null }),
+          )
       })
 
     /**
@@ -1251,7 +1254,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           carryOn(on.run, on.attemptId, asked, { kind: 'retry', agentId }, starting, model, undefined, effort),
         )
         if (carried._tag === 'Failure')
-          yield* stuck(on.run, { id: on.attemptId }, { ...asked, why: 'failed_to_start', detail: summarize(carried.cause) || null })
+          yield* refusedOr(
+            carried.cause,
+            stuck(on.run, { id: on.attemptId }, { ...asked, why: 'failed_to_start', detail: summarize(carried.cause) || null }),
+          )
       })
 
     /**
@@ -1650,7 +1656,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                     Effect.catchCause((cause) =>
                       Cause.hasInterruptsOnly(cause)
                         ? Effect.interrupt
-                        : stuck(current, { id: step.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(cause) || null }),
+                        : refusedOr(
+                            cause,
+                            stuck(current, { id: step.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(cause) || null }),
+                          ),
                     ),
                   ),
                 ),

@@ -97,10 +97,10 @@ One pull request each:
   webhooks.
 - **Marking ready and merging** are the person's.
 - **The apps Althar signs in with** (its GitHub App, its Linear OAuth app,
-  its GitLab application and its Trello Power-Up) are registered by the
-  maintainers. Their public ids are build configuration. Until one is
-  registered, its service takes a pasted token; Trello's goes with the API
-  key of a Power-Up the person makes.
+  its GitLab application and its Trello app's OAuth 2.0 client) are
+  registered by the maintainers. Their public ids are build configuration.
+  Until one is registered, its service takes a pasted token; Trello's goes
+  with the API key of a Power-Up the person makes.
 
 ## Done when
 

@@ -6,7 +6,8 @@ import { Ids, newId } from '@althar/domain'
 import { signInHost } from '@althar/contracts'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { adapterNode, type AgentDefinition, agentVersion, majorOf, removeFully, signOut } from '@althar/provider-adapters'
-import { Context, type Crypto, Effect, Layer, Schema } from 'effect'
+import { Context, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Agents, RuntimeConfig } from './Config'
@@ -68,7 +69,7 @@ const quoted = (word: string) => `'${word.replaceAll("'", `'\\''`)}'`
 
 const hostKey = (accountId: string) => `copilot.cli.host:${accountId}`
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance | Agents | RuntimeConfig | Copilot
+type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Instance | Agents | RuntimeConfig | Copilot
 type Failure = SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict
 
 export class Accounts extends Context.Service<

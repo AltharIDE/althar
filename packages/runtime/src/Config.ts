@@ -14,7 +14,8 @@ import {
   type NativeProvider,
   type Transport,
 } from '@althar/provider-adapters'
-import { Context, Crypto, type Duration, Effect, Layer } from 'effect'
+import { Context, type Duration, Effect, Layer } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import type { Machine } from './atOnce'
 import type { PortLook } from './ports'
@@ -98,6 +99,11 @@ export interface HostConfig {
  */
 export interface StoreConfig {
   readonly appVersion: string
+  /**
+   * A release, as a packaged app says it is: a move its lifecycle forbids is logged and made, never refused, whatever
+   * the environment says (records.ts, `RefuseForbidden`). Left out, as by the tests, their setup says.
+   */
+  readonly release?: boolean
   /** What this device is called, when the profile is new. */
   readonly deviceName: string
   /**
@@ -625,18 +631,8 @@ export const readingUntrusted: Readonly<Record<string, string>> = {
   GIT_CONFIG_VALUE_2: 'explicit',
 }
 
-/** Crypto from the platform's Web Crypto, which Node and Electron both have. */
-export const WebCrypto: Layer.Layer<Crypto.Crypto> = Layer.succeed(
-  Crypto.Crypto,
-  Crypto.make({
-    randomBytes: (size) => globalThis.crypto.getRandomValues(new Uint8Array(size)),
-    digest: (algorithm, data) =>
-      Effect.map(
-        Effect.promise(() => globalThis.crypto.subtle.digest(algorithm, Uint8Array.from(data))),
-        (buffer) => new Uint8Array(buffer),
-      ),
-  }),
-)
+/** Secure randomness from the platform's Web Crypto, which Node and Electron both have. */
+export const WebCrypto: Layer.Layer<SecureRandom.SecureRandom> = SecureRandom.layerWebCrypto
 
 /** A command-line tool for a code host, whose sign-in on this device Althar can take a copy of. */
 export type CliTool = 'gh' | 'glab'
@@ -683,13 +679,15 @@ export interface BakedSignIns {
   readonly githubApp: string
   readonly gitlab: string
   readonly linear: string
+  /** Trello's app, for its OAuth 2.0. */
+  readonly trello: string
   readonly copilot: string
 }
 
 /**
  * The runtime's sign-in options from what the build baked, each under a value the environment gives at run time:
- * ALTHAR_GITHUB_CLIENT_ID, ALTHAR_GITHUB_APP, ALTHAR_GITLAB_CLIENT_ID, ALTHAR_LINEAR_CLIENT_ID and
- * ALTHAR_COPILOT_CLIENT_ID. Copilot keeps its own app: the GitHub App's tokens aren't the OAuth app's it takes.
+ * ALTHAR_GITHUB_CLIENT_ID, ALTHAR_GITHUB_APP, ALTHAR_GITLAB_CLIENT_ID, ALTHAR_LINEAR_CLIENT_ID,
+ * ALTHAR_TRELLO_CLIENT_ID and ALTHAR_COPILOT_CLIENT_ID. Copilot keeps its own app: the GitHub App's tokens aren't the OAuth app's it takes.
  */
 export const signInsOf = (
   baked: BakedSignIns,
@@ -702,6 +700,7 @@ export const signInsOf = (
         ['github', given('ALTHAR_GITHUB_CLIENT_ID', baked.github)],
         ['gitlab', given('ALTHAR_GITLAB_CLIENT_ID', baked.gitlab)],
         ['linear', given('ALTHAR_LINEAR_CLIENT_ID', baked.linear)],
+        ['trello', given('ALTHAR_TRELLO_CLIENT_ID', baked.trello)],
       ] as const
     ).filter(([, id]) => id !== ''),
   )

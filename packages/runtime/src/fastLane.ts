@@ -1,6 +1,7 @@
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { envelope } from './envelope'
@@ -28,7 +29,7 @@ import { updateItem } from './threads'
 /** Why the fast lane couldn't do what the person pressed, in words for the window. */
 export class FastLaneRefused extends Schema.TaggedError<FastLaneRefused>()('FastLaneRefused', { message: Schema.String }) {}
 
-type Store = SqlClient.SqlClient | Instance | Reviews | Sessions | MergeReviews | Ledger | Crypto.Crypto
+type Store = SqlClient.SqlClient | Instance | Reviews | Sessions | MergeReviews | Ledger | SecureRandom.SecureRandom
 
 /** The item a card is, as the store keeps it. */
 interface Card {

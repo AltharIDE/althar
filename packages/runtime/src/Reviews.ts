@@ -19,7 +19,8 @@ import type { ReviewBrief, ReviewDraftCard } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, newId, type ProjectId, type ReviewDraftState, type ReviewVerdict } from '@althar/domain'
 import { Commands, type Ledger } from '@althar/persistence-sqlite'
 import { removeFully } from '@althar/provider-adapters'
-import { Cause, Context, type Crypto, Effect, Layer, Option, Result, Schema } from 'effect'
+import { Cause, Context, Effect, Layer, Option, Result, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { pullRequestRemotes } from './coordinatorPullRequests'
@@ -46,7 +47,7 @@ import {
   signed,
   standing,
 } from './pullRequestWords'
-import { change, fact, timestamp } from './records'
+import { change, fact, refusedOr, timestamp } from './records'
 import { automationOf, linkTask } from './automated'
 import { copyReviewed, type ReviewOf, reviewOf, type Reviewed, SAID_SHOWN } from './reviewing'
 import { indexTask } from './searchRows'
@@ -416,7 +417,7 @@ type Store =
   | SqlClient.SqlClient
   | Instance
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Commands
   | Connections
   | Sessions
@@ -1391,7 +1392,9 @@ export class Reviews extends Context.Service<
               instance.systemId,
               (row) => ({ error: row.error }),
             )
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not settle the review drafts left being posted', cause))),
+        }).pipe(
+          Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not settle the review drafts left being posted', cause))),
+        ),
       )
       // A review posted whose task an older Althar closed before settling it: settled now, unless it was settled or reopened since.
       yield* provide(
@@ -1409,7 +1412,11 @@ export class Reviews extends Context.Service<
             yield* sql.withTransaction(settle(row, instance.systemId))
             yield* touchCard(row.taskId)
           }
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not settle the reviews left posted on an open task', cause))),
+        }).pipe(
+          Effect.catchCause((cause) =>
+            refusedOr(cause, Effect.logWarning('Could not settle the reviews left posted on an open task', cause)),
+          ),
+        ),
       )
 
       // A review of one of the repository's own people has every lead tool, as its lead has. One from an outside author

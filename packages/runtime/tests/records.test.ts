@@ -1,27 +1,33 @@
 import { nodeAttemptLifecycle } from '@althar/domain'
 import { Database } from '@althar/persistence-sqlite'
+import { takeRefused } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Logger, References } from 'effect'
+import { Cause, Effect, Exit, Layer, Logger, References } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { move } from '../src/records'
+import { contained } from '../src/Failures'
+import { ForbiddenMove, move, RefuseForbidden } from '../src/records'
+import { moveTask } from '../src/taskStates'
+import { runtime, task } from './support'
 
 /*
  * A row's state moves along its lifecycle (records.ts, `move`): in one
- * statement from where it was expected to stand, and an edge its lifecycle
- * forbids said in the log and made all the same, for a release before such
- * moves are refused (docs/plans/refactor.md, 2.3). Node attempts stand in
- * for any row: the store's own table, with nothing around them.
+ * statement from where it was expected to stand. An edge its lifecycle
+ * forbids fails under the tests, and moves nothing; in a release it is said
+ * in the log and made all the same (docs/plans/refactor.md, 2.3). Node
+ * attempts stand in for any row: the store's own table, with nothing around
+ * them.
  */
 
 const hex = (n: number) => n.toString(16).padStart(32, '0')
 
 /** What was logged: each line's words and what it was annotated with. */
 const logged = () => {
-  const lines: Array<{ readonly message: string; readonly annotations: Readonly<Record<string, unknown>> }> = []
+  const lines: Array<{ readonly message: string; readonly level: string; readonly annotations: Readonly<Record<string, unknown>> }> = []
   const logger = Logger.make((options) =>
     lines.push({
       message: Array.isArray(options.message) ? options.message.join(' ') : String(options.message),
+      level: options.logLevel,
       annotations: { ...options.fiber.getRef(References.CurrentLogAnnotations) },
     }),
   )
@@ -58,6 +64,9 @@ const row = (id: string) =>
 
 /** A store of its own for each test, with what it logs kept. */
 const store = (logs: Layer.Layer<never>) => Layer.merge(Database.layer({ filename: ':memory:' }), logs)
+
+/** As a release moves rows, where nothing refuses an edge its lifecycle forbids. */
+const released = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, RefuseForbidden, false)
 
 describe('a move of a row’s state', () => {
   it.effect('moves it from where it stands along an edge, with what else changes and its next revision, and says nothing', () => {
@@ -96,45 +105,82 @@ describe('a move of a row’s state', () => {
     }).pipe(Effect.provide(store(layer)))
   })
 
-  it.effect('says an edge its lifecycle forbids, from where the row stood and whose move it was, and moves it all the same', () => {
+  it.effect('refuses an edge its lifecycle forbids under the tests, as a defect that names it, and moves nothing', () => {
     const { lines, layer } = logged()
     return Effect.gen(function* () {
-      const id = yield* attempt(1, 'held', 'machine_busy')
-      const revision = yield* move(nodeAttemptLifecycle, 'node_attempts', id, {
-        from: 'held',
-        to: 'admitted',
-        set: { holdReason: null },
-        by: 'Runs.startPlaced',
-      })
-      assert.strictEqual(revision, 2)
-      assert.deepInclude(yield* row(id), { state: 'admitted', holdReason: null, revision: 2 })
-      assert.deepStrictEqual(lines, [
-        {
-          message: 'A node attempt moved along an edge its lifecycle forbids',
-          annotations: { id, from: 'held', to: 'admitted', by: 'Runs.startPlaced' },
-        },
-      ])
+      const id = yield* attempt(1, 'succeeded')
+      const exit = yield* Effect.exit(
+        move(nodeAttemptLifecycle, 'node_attempts', id, { from: 'succeeded', to: 'running', by: 'Runs.started' }),
+      )
+      assert.isTrue(Exit.isFailure(exit) && Cause.hasDies(exit.cause))
+      const said = String(Cause.squash(Exit.isFailure(exit) ? exit.cause : Cause.empty))
+      assert.include(said, 'A node attempt may not move from succeeded to running')
+      assert.include(said, 'by Runs.started')
+      assert.deepInclude(yield* row(id), { state: 'succeeded', revision: 1 })
+      assert.lengthOf(lines, 0)
+      // Told to the tests' setup too, which fails a test that made one unless, as here, it takes it.
+      assert.deepStrictEqual(takeRefused(), [said.replace(/^ForbiddenMove: /, '').replace(/^Error: /, '')])
     }).pipe(Effect.provide(store(layer)))
   })
 
-  it.effect('says only the edge it took, of the states it may move from', () => {
-    const { lines, layer } = logged()
+  it.effect('lets a refused move through a catch that keeps every other failure to itself', () => {
+    const { layer } = logged()
     return Effect.gen(function* () {
-      const admitted = yield* attempt(1, 'admitted')
-      const running = yield* attempt(2, 'running')
-      for (const id of [admitted, running])
-        yield* move(nodeAttemptLifecycle, 'node_attempts', id, { from: ['admitted', 'running'], to: 'cancelled', by: 'Tasks.suspend' })
-      assert.deepInclude(yield* row(admitted), { state: 'cancelled', revision: 2 })
-      assert.deepInclude(yield* row(running), { state: 'cancelled', revision: 2 })
-      assert.deepStrictEqual(
-        lines.map((line) => line.annotations),
-        [{ id: running, from: 'running', to: 'cancelled', by: 'Tasks.suspend' }],
-      )
+      const id = yield* attempt(1, 'succeeded')
+      const forbidden = move(nodeAttemptLifecycle, 'node_attempts', id, { to: 'running', by: 'Runs.started' })
+      const exit = yield* Effect.exit(forbidden.pipe(contained('records.test', () => 'kept')))
+      assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ForbiddenMove)
+      assert.deepInclude(yield* row(id), { state: 'succeeded', revision: 1 })
+      assert.lengthOf(takeRefused(), 1)
+      // Any other failure is kept to where it failed, as before.
+      assert.strictEqual(yield* Effect.fail('gone').pipe(contained('records.test', () => 'kept')), 'kept')
+      assert.strictEqual(yield* Effect.die(new Error('gone')).pipe(contained('records.test', () => 'kept')), 'kept')
     }).pipe(Effect.provide(store(layer)))
   })
 
   it.effect(
-    'moves from wherever it stands where it says no state to move from, staying put is no edge, and nor is a state it doesn’t know',
+    'in a release, says an edge its lifecycle forbids as an error, from where the row stood and whose move it was, and moves it all the same',
+    () => {
+      const { lines, layer } = logged()
+      return Effect.gen(function* () {
+        const id = yield* attempt(1, 'succeeded')
+        const revision = yield* move(nodeAttemptLifecycle, 'node_attempts', id, {
+          from: 'succeeded',
+          to: 'running',
+          set: { startedAt: '2026-11-30T09:01:00.000Z' },
+          by: 'Runs.started',
+        })
+        assert.strictEqual(revision, 2)
+        assert.deepInclude(yield* row(id), { state: 'running', startedAt: '2026-11-30T09:01:00.000Z', revision: 2 })
+        assert.deepStrictEqual(lines, [
+          {
+            message: 'A node attempt moved along an edge its lifecycle forbids',
+            level: 'Error',
+            annotations: { id, from: 'succeeded', to: 'running', by: 'Runs.started' },
+          },
+        ])
+      }).pipe(released, Effect.provide(store(layer)))
+    },
+  )
+
+  it.effect('in a release, says only the edge it took, of the states it may move from', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      const admitted = yield* attempt(1, 'admitted')
+      const verifying = yield* attempt(2, 'verifying')
+      for (const id of [admitted, verifying])
+        yield* move(nodeAttemptLifecycle, 'node_attempts', id, { from: ['admitted', 'verifying'], to: 'cancelled', by: 'Tasks.suspend' })
+      assert.deepInclude(yield* row(admitted), { state: 'cancelled', revision: 2 })
+      assert.deepInclude(yield* row(verifying), { state: 'cancelled', revision: 2 })
+      assert.deepStrictEqual(
+        lines.map((line) => line.annotations),
+        [{ id: verifying, from: 'verifying', to: 'cancelled', by: 'Tasks.suspend' }],
+      )
+    }).pipe(released, Effect.provide(store(layer)))
+  })
+
+  it.effect(
+    'moves from wherever it stands where it says no state to move from, staying put is no edge, and in a release nor is a state it doesn’t know',
     () => {
       const { lines, layer } = logged()
       return Effect.gen(function* () {
@@ -156,7 +202,35 @@ describe('a move of a row’s state', () => {
           lines.map((line) => line.annotations),
           [{ id: unknown, from: 'paused', to: 'cancelled', by: 'Projects.remove' }],
         )
-      }).pipe(Effect.provide(store(layer)))
+      }).pipe(released, Effect.provide(store(layer)))
     },
+  )
+})
+
+describe('a runtime started as a release', () => {
+  it.live('never refuses a move its lifecycle forbids, though the tests’ setup says to: it says it and makes it', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      assert.isFalse(yield* RefuseForbidden)
+      const { task: created } = yield* task()
+      // Nothing moves an open task back to a draft; this test's own move stands for one that would.
+      yield* moveTask(created.taskId, { to: 'draft', by: 'records.test' })
+      const sql = yield* SqlClient.SqlClient
+      assert.deepStrictEqual(yield* sql`SELECT state FROM tasks WHERE id = ${created.taskId}`, [{ state: 'draft' }])
+      assert.deepInclude(
+        lines.map((line) => line.annotations),
+        { id: created.taskId, from: 'open', to: 'draft', by: 'records.test' },
+      )
+    }).pipe(Effect.provide(Layer.merge(runtime(':memory:', {}, { release: true }), layer)))
+  })
+
+  it.live('refuses one where it isn’t a release, as under the tests', () =>
+    Effect.gen(function* () {
+      assert.isTrue(yield* RefuseForbidden)
+      const { task: created } = yield* task()
+      const exit = yield* Effect.exit(moveTask(created.taskId, { to: 'draft', by: 'records.test' }))
+      assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ForbiddenMove)
+      assert.lengthOf(takeRefused(), 1)
+    }).pipe(Effect.provide(runtime())),
   )
 })

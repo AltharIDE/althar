@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 spec = importlib.util.spec_from_file_location('wire', '.github/scripts/wire.py')
 wire = importlib.util.module_from_spec(spec)
@@ -14,6 +15,9 @@ spec.loader.exec_module(wire)
 
 SCRIPT = os.path.abspath('.github/scripts/wire.py')
 FOLDERS = []
+# A rule taken from a call, acknowledged as ACKNOWLEDGED would have it: the tests' own, so they hold its machinery while
+# main has none.
+FIXTURE = {('SetThing', 'socket'): 'no socket could ever make it: its handler refused every socket.'}
 
 
 def tearDownModule():
@@ -170,18 +174,24 @@ class Calls(unittest.TestCase):
     def test_lets_a_call_change_its_lane(self):
         self.assertEqual(breaks(snapshot(GetThing=call()), snapshot(GetThing=call(lane='background'))), [])
 
+    @mock.patch.dict(wire.ACKNOWLEDGED, FIXTURE)
     def test_lets_through_only_the_rule_acknowledged_taken_from_the_call_it_names(self):
         def judged(before, after):
             passed, kept = wire.acknowledged(wire.check(before, after))
             return [problem.message for problem in passed], [problem.message for problem in kept]
-        taken = "SetThreadGoal: a socket can't make it now, and an older phone, which calls through one, can't make this call."
-        self.assertEqual(judged(snapshot(SetThreadGoal=call(socket=True)), snapshot(SetThreadGoal=call(socket=False))), ([taken], []))
+        taken = "SetThing: a socket can't make it now, and an older phone, which calls through one, can't make this call."
+        self.assertEqual(judged(snapshot(SetThing=call(socket=True)), snapshot(SetThing=call(socket=False))), ([taken], []))
         # Another rule taken from it, or the same rule taken from another call, is refused as ever.
-        self.assertEqual(judged(snapshot(SetThreadGoal=call(admin=False)), snapshot(SetThreadGoal=call(admin=True)))[0], [])
+        self.assertEqual(judged(snapshot(SetThing=call(admin=False)), snapshot(SetThing=call(admin=True)))[0], [])
         self.assertEqual(judged(snapshot(SetThread=call(socket=True)), snapshot(SetThread=call(socket=False)))[0], [])
         # And so is any other break of its own.
-        self.assertEqual(judged(snapshot(SetThreadGoal=call(socket=True)), snapshot(SetThreadGoal=call(socket=False, kind='stream'))),
-                         ([taken], ['SetThreadGoal streams now, where it answered once: an older desktop or phone fails to read its answer.']))
+        self.assertEqual(judged(snapshot(SetThing=call(socket=True)), snapshot(SetThing=call(socket=False, kind='stream'))),
+                         ([taken], ['SetThing streams now, where it answered once: an older desktop or phone fails to read its answer.']))
+
+    def test_lets_through_nothing_acknowledged_where_none_is(self):
+        passed, kept = wire.acknowledged(wire.check(snapshot(SetThing=call(socket=True)), snapshot(SetThing=call(socket=False))))
+        self.assertEqual((passed, [problem.message for problem in kept]),
+                         ([], ["SetThing: a socket can't make it now, and an older phone, which calls through one, can't make this call."]))
 
 
 class Payloads(unittest.TestCase):
@@ -455,8 +465,17 @@ class Run(unittest.TestCase):
         with open(path, 'w', encoding='utf-8') as handle:
             json.dump(document, handle)
 
-    def run_script(self, *args):
-        return subprocess.run([sys.executable, SCRIPT, *args], cwd=self.root, capture_output=True, text=True)
+    def run_script(self, *args, acknowledged=None):
+        if acknowledged is None:
+            return subprocess.run([sys.executable, SCRIPT, *args], cwd=self.root, capture_output=True, text=True)
+        # The script as CI runs it, with what a test acknowledges in ACKNOWLEDGED.
+        run = (f'import importlib.util, sys\n'
+               f'spec = importlib.util.spec_from_file_location("wire", {SCRIPT!r})\n'
+               f'wire = importlib.util.module_from_spec(spec)\n'
+               f'spec.loader.exec_module(wire)\n'
+               f'wire.ACKNOWLEDGED.update({acknowledged!r})\n'
+               f'sys.exit(wire.main())\n')
+        return subprocess.run([sys.executable, '-c', run, *args], cwd=self.root, capture_output=True, text=True)
 
     def test_passes_where_main_has_no_snapshot(self):
         with open(os.path.join(self.root, 'README.md'), 'w', encoding='utf-8') as handle:
@@ -502,15 +521,19 @@ class Run(unittest.TestCase):
         self.assertEqual(self.run_script('--base', 'HEAD').returncode, 0)
 
     def test_passes_an_acknowledged_change_with_a_notice_and_why(self):
-        self.write(snapshot(SetThreadGoal=call(socket=True)))
+        self.write(snapshot(SetThing=call(socket=True)))
         self.git('add', '.')
         self.git('commit', '--quiet', '-m', 'main')
-        self.write(snapshot(SetThreadGoal=call(socket=False)))
-        passed = self.run_script('--base', 'HEAD')
+        self.write(snapshot(SetThing=call(socket=False)))
+        passed = self.run_script('--base', 'HEAD', acknowledged=FIXTURE)
         self.assertEqual(passed.returncode, 0)
-        self.assertIn("::notice file=packages/contracts/api.schema.json,title=SetThreadGoal::SetThreadGoal: a socket can't make it now", passed.stdout)
+        self.assertIn("::notice file=packages/contracts/api.schema.json,title=SetThing::SetThing: a socket can't make it now", passed.stdout)
         self.assertIn('It passes: no socket could ever make it', passed.stdout)
         self.assertNotIn('::error', passed.stdout)
+        # Unacknowledged, as the script stands, it is refused.
+        refused = self.run_script('--base', 'HEAD')
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("::error file=packages/contracts/api.schema.json,title=SetThing::SetThing: a socket can't make it now", refused.stdout)
 
     def test_warns_of_api_version_raised_with_no_break(self):
         self.write(thread(literals(*ROLES)))

@@ -9,7 +9,11 @@ import { describe, expect, it, vi } from 'vitest'
  * window's own open handler has answered, not as that window's child, and once for a run however often it's pressed.
  */
 
-const made = vi.hoisted(() => ({ windows: [] as Array<{ options: Record<string, unknown> }> }))
+const made = vi.hoisted(() => ({
+  windows: [] as Array<{ options: Record<string, unknown>; loaded: string[]; emit: (event: string) => boolean }>,
+  /** What loading the run's page does: by default it loads. */
+  load: async (_url: string) => {},
+}))
 
 vi.mock('electron', async () => {
   const { EventEmitter: Emitter } = await import('node:events')
@@ -22,8 +26,12 @@ vi.mock('electron', async () => {
     isDestroyed = () => false
     show = vi.fn()
     focus = vi.fn()
+    readonly loaded: string[] = []
     close = () => this.emit('closed')
-    loadURL = async () => {}
+    loadURL = async (url: string) => {
+      this.loaded.push(url)
+      if (!url.startsWith('data:')) await made.load(url)
+    }
   }
   return {
     BrowserWindow: FakeWindow,
@@ -77,5 +85,23 @@ describe('a worker run’s preview', () => {
     expect(show(window, address)).toBe(true)
     await nextTurn()
     expect(made.windows).toHaveLength(0)
+  })
+
+  it('says why in the window, rather than staying blank, where its page doesn’t load', async () => {
+    made.windows.length = 0
+    made.load = async () => {
+      throw Object.assign(new Error('net::ERR_CONNECTION_REFUSED'), { code: 'ERR_CONNECTION_REFUSED' })
+    }
+    try {
+      const show = workerPreviews(() => new Promise(() => {}))
+      expect(show(owner(), address)).toBe(true)
+      await vi.waitFor(() => expect(made.windows[0]?.loaded).toHaveLength(2))
+      const [page, reason] = made.windows[0]?.loaded ?? []
+      expect(page).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/$/)
+      expect(decodeURIComponent(reason ?? '')).toContain('This preview isn’t answering.')
+      made.windows[0]?.emit('closed')
+    } finally {
+      made.load = async () => {}
+    }
   })
 })
