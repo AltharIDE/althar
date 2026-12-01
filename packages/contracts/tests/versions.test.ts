@@ -159,6 +159,11 @@ describe('a client and a home of another major version', () => {
     )
     // A client of another version than this release's says it from where it stands.
     assert.include(homeVersionWords(API_VERSION, API_VERSION + 1), 'an older Althar')
+    // A home that says the client's own version and refuses it is of two releases itself.
+    assert.strictEqual(
+      homeVersionWords(API_VERSION, API_VERSION),
+      'This home’s host and its runtime are different releases of Althar. Update Althar on the home, then connect again.',
+    )
     const refused = homeVersionRefusal(API_VERSION + 1)
     assert.strictEqual(refused.reason, API_VERSION_MISMATCH)
     assert.strictEqual(refused.clientVersion, API_VERSION)

@@ -73,12 +73,15 @@ export const API_VERSION_MISMATCH = 'ApiVersionMismatch'
 
 /**
  * What a client says where its home speaks another major version than it does: which of the two runs the older
- * Althar, and so which to update. The phone says it in the same words.
+ * Althar, and so which to update. The phone says it in the same words. A home that says the client's own version and
+ * refuses it all the same is of two releases itself, as an SSH host whose runtime another release left running.
  */
 export const homeVersionWords = (homeVersion: number, clientVersion: number = API_VERSION): string =>
-  homeVersion > clientVersion
-    ? 'This home runs a newer Althar than this one. Update this one, then connect again.'
-    : 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'
+  homeVersion === clientVersion
+    ? 'This home’s host and its runtime are different releases of Althar. Update Althar on the home, then connect again.'
+    : homeVersion > clientVersion
+      ? 'This home runs a newer Althar than this one. Update this one, then connect again.'
+      : 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'
 
 /** A home of another major version, as a client refuses it or it refuses the client: in words, with both versions. */
 export const homeVersionRefusal = (homeVersion: number, clientVersion: number = API_VERSION): ApiError =>

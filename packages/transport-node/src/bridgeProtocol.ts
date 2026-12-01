@@ -16,7 +16,8 @@ export const BridgeRejected = Schema.Struct({
 const Reply = Schema.Union([Authenticated, BridgeRejected])
 export const socketReady = (identity: ClientIdentity) => ({ type: 'Authenticated' as const, identity, apiVersion: API_VERSION })
 
-export const receiveBridgeIdentity = (port: StreamPort, expectedHome: string) =>
+/** `apiVersion` is the one this client speaks, as the SSH command told the host: this release's, but in a test. */
+export const receiveBridgeIdentity = (port: StreamPort, expectedHome: string, apiVersion = API_VERSION) =>
   Effect.gen(function* () {
     yield* Schema.decodeUnknownEffect(HomeId)(expectedHome).pipe(
       Effect.mapError(() => transportError('InvalidConnection', 'Name the expected Althar home before connecting.')),
@@ -28,7 +29,7 @@ export const receiveBridgeIdentity = (port: StreamPort, expectedHome: string) =>
       return yield* transportError(
         reply.reason,
         reply.reason === 'ApiVersionMismatch' && reply.apiVersion !== undefined
-          ? homeVersionWords(reply.apiVersion)
+          ? homeVersionWords(reply.apiVersion, apiVersion)
           : 'The remote host refused this connection. Check its service, expected home and API version.',
       )
     if (reply.identity.homeId !== expectedHome)
@@ -36,7 +37,7 @@ export const receiveBridgeIdentity = (port: StreamPort, expectedHome: string) =>
         'HomeMismatch',
         'This server is running a different Althar home. Check its identity before reconnecting.',
       )
-    if (reply.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(reply.apiVersion))
+    if (reply.apiVersion !== apiVersion) return yield* transportError('ApiVersionMismatch', homeVersionWords(reply.apiVersion, apiVersion))
     if (reply.identity.role !== 'socket')
       return yield* transportError('AuthenticationFailed', 'An SSH bridge cannot grant paired-client or window authority.')
     port.setFrameLimit(MAX_SOCKET_FRAME)
