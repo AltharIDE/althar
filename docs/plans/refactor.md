@@ -511,21 +511,47 @@ Its first slices start beside Phase 1.
   (`declined`), so no task was found by the files its lead edited, its test
   writing the window's shape: it reads the kind the recorder keeps, and a
   refusal from the call's last answer (`searchRows.ts`).
-  Left: the change feed carrying the task and thread of each change, which
-  its read and the card watcher work out by SQL for every change
-  (`taskOf.ts`, `queries/feed.ts`): the feed is never trimmed, so filling
-  columns for its history is the watcher's whole read at a launch, which a
-  migration would make the window wait for; it wants columns `Ledger` writes
-  from here on, and the history filled in batches in the background, the reads
-  falling back where a row isn't yet. External links' `snapshot.state`, read
-  27 times, the busiest field still in JSON, written in nine places that want
-  one writer first; a step result's `step` (14); the record's and the work
-  items' payloads (`sha`, `why`, `id`); the nested parts the item schemas
+  Landed, its second slice, in one migration (0112): each change in the feed
+  keeps the task and thread it is of beside it, in `change_log_of`, which the
+  ledger writes as it adds the change, worked out from the rows it names by
+  the mapping the runtime had (`TASK_OF`, now the store's `changeOf.ts`, with
+  the feed's threads beside it as `THREAD_OF`, both typed over every kind the
+  feed names). Not a column on `change_log`: SQLite reads every row of a STRICT
+  table with checks as a column is added, 2.2 s a column on a feed of two
+  million changes, and the feed is never trimmed. So nothing at a launch reads
+  the feed's history: 0112 says where the ledger began (`change_log_history`),
+  a loop started by name (`Feed.history`) fills the changes before it a batch
+  of 2,000 at a time, newest first, about 7 ms of the writer's time a batch
+  (8 s in all, under two minutes, for two million), and the card watcher and
+  the feed's read work out what isn't filled yet as they did
+  (`taskOfChange`, `threadOfChange`); adding a change costs SQLite about 8 µs
+  more.
+  An external link's snapshot has one writer, `linkSnapshots.ts`
+  (`keepSnapshot`, `snapshotColumns`), each write naming whose it is, a merged
+  pull request kept as anything else said in the log with it, and a measure
+  holds it at one (`runtime-link-snapshot-writers`); its state is a column it
+  keeps beside the snapshot, filled by 0112 (1.1 s on 200,000 links) and read
+  by the 28 queries that read it in JSON. A step result's step is the item's
+  own column, filled by 0112 (1.6 s on 400,000 items, 1.2 s of it SQLite
+  checking each as the column is added), written by `addItem` and
+  `updateItem` (`stepOf`) and read by the 14 queries that read it in JSON. Each
+  is indexed for what finds rows by it, the finder's marks set aside while
+  0112 fills them, and the JSON keeps both for a release. The transcript in
+  `threads.ts`, a task's latest report in `queries/standing.ts` and the fast
+  lane's line of a model move read their items with `contentOf`: a field of
+  another shape reads as absent, a card that isn't whole as far as it goes,
+  and a row that isn't an object reads as empty rather than failing the
+  transcript. `json_extract` in the runtime went from 362 to 320. Tests start
+  from a store the release before made (`schema.test.ts`, `storeBefore.test.ts`,
+  whose feed reads the same before and after its history is filled), and
+  write links as the store keeps them (`snapshotColumns`).
+  Left: the record's and the work items' payloads (`sha`, `why`, `id`) and the
+  other fields still read in JSON (320); the nested parts the item schemas
   leave `Unknown` (evidence, findings, a pull request's summary, line
-  comments), each read by its own reader; what still parses an item by hand
-  (the transcript in `threads.ts`, `queries/standing.ts`, `fastLane.ts`'s read
-  of a model move that may not be whole); and dropping the JSON's copies of
-  the keys a release on.
+  comments, a question's fields), each read by its own reader, the
+  transcript's included; a question's answers, read by hand from its call's
+  payload; the finder's view of a link, which still reads its state in JSON;
+  and dropping the JSON's copies of the keys a release on.
 
 For every item: a reconcile pass for rows already in states the lifecycle
 forbids, tests that start from a store the last release made, and migrations
@@ -871,12 +897,12 @@ work in flight follows, rather than a refactor under it.
 | Share of commits touching the contract | 27% | by hand |
 | Edits to add one RPC | 7, five of them mechanical | by hand |
 | Runtime modules on a value import cycle | 45 (cycles of 28, 8, 6 and 3) | `measures.json`, and lint |
-| `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice | `measures.json` |
+| `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice, 320 after its second | `measures.json` |
 | Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2; agents' 64 on 1 Dec, 1 after 3.3 | `measures.json`, and lint for both |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice, 6 after its third | `measures.json` |
-| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second | `measures.json` |
+| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second; 12 of an external link's snapshot, 1 after 2.4's second | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
@@ -952,12 +978,14 @@ work in flight follows, rather than a refactor under it.
   and the command line say in their own words, and a released client reads the
   same sentence as before. Left from it: the other errors' codes, the window's
   switches on `reason`, and the phone.
-- **2.4** has its first slice (above): a schema per kind of thread item,
-  which every write goes through and every read of an item for a screen
-  decodes with, and a card's record and a question's thread and session in
-  columns. Left from it: the change feed's task and thread, external links'
-  state and the other fields still read in JSON, and the nested parts and
-  readers by hand the schemas don't reach yet.
+- **2.4** has its second slice (above): a schema per kind of thread item,
+  which every write goes through and every read of an item decodes with, the
+  transcript and a task's card too; a card's record, a question's thread and
+  session, a link's state and a step result's step in columns; and the feed's
+  task and thread kept beside each change, its history filled in the
+  background. Left from it: the payloads and other fields still read in JSON,
+  the nested parts the schemas leave `Unknown`, and dropping the JSON's copies
+  a release on.
 - **2.3** has its third slice (above): each edge a lifecycle forbade is
   decided, the doc following the code for the real flows and the one race
   that could happen fixed, and what a lifecycle forbids fails the test that
@@ -976,4 +1004,5 @@ work in flight follows, rather than a refactor under it.
   first slice, 2.3's tasks, runs and attention requests and its edges, and
   2.2's second and third slices: a session's end, a call set aside, the
   person's words and the turn they start on FollowUps, done work swept, and
-  queued work settled (above).
+  queued work settled; and 2.4's second: the feed's task and thread, a
+  link's state and a step's in columns (above).
