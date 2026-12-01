@@ -17,6 +17,7 @@ import {
   type LoadRow,
   type LoadWorker,
   percent,
+  type WorkerLook,
   type WorkerState,
 } from './load'
 import s from './LoadPeek.module.css'
@@ -59,6 +60,13 @@ export interface LoadPeekText {
   workers: string
   /** Where a worker stands, at its row's end. */
   workerState: Record<WorkerState, string>
+  /** A worker's agents at work, of how many it takes at once. */
+  workerAgents: (running: number, atOnce: number) => string
+  /** Offline, and since when. */
+  workerAway: (since: string) => string
+  /** Its CPU and memory, as figures in its row. */
+  workerCpu: (percent: number) => string
+  workerMemory: (percent: number) => string
   processes: (n: number) => string
   otherApps: string
   nothingRuns: string
@@ -85,6 +93,10 @@ export const loadPeekText: LoadPeekText = {
   runningOn: (machine) => `Running on ${machine}`,
   workers: 'Workers',
   workerState: { working: 'At work', free: 'Free', full: 'Full', offline: 'Offline' },
+  workerAgents: (running, atOnce) => `${running} of ${atOnce}`,
+  workerAway: (since) => `Offline ${since}`,
+  workerCpu: (p) => `CPU ${p}%`,
+  workerMemory: (p) => `Mem ${p}%`,
   processes: (n) => (n === 1 ? '1 process' : `${n} processes`),
   otherApps: 'Other apps',
   nothingRuns: 'Nothing running',
@@ -234,18 +246,91 @@ export function LoadReadings({ load, agents, slots, width = 276, along = false, 
   )
 }
 
-/** Where a worker stands, said at its row's end; offline or full, in the danger colour. */
+/** Where a worker stands, said at its row's end; offline or full, in the danger colour. As the row was. */
 const troubled = (state: WorkerState) => state === 'offline' || state === 'full'
 
-function WorkerRow({ worker, t }: { worker: LoadWorker; t: LoadPeekText }) {
+/** The row as it was: its task under its name, where it stands at its end. */
+function TaskRow({ worker, t }: { worker: LoadWorker; t: LoadPeekText }) {
   return (
     <>
       <Icon name="worker" size={13} className={s.mark} />
       <span className={s.words}>
         <span className={s.title}>{worker.name}</span>
-        <span className={s.meta}>{worker.detail}</span>
+        {worker.detail !== undefined && <span className={s.meta}>{worker.detail}</span>}
       </span>
       <span className={cx(s.figure, s.standing, troubled(worker.state) && s.troubled)}>{t.workerState[worker.state]}</span>
+    </>
+  )
+}
+
+/** Where a worker stands, in a few words at its row's end: offline and since when, free, or its agents of its number. */
+function standingOf(worker: LoadWorker, t: LoadPeekText) {
+  if (worker.state === 'offline') return worker.away === undefined ? t.workerState.offline : t.workerAway(worker.away)
+  const agents = worker.agents
+  if (agents === undefined) return t.workerState[worker.state]
+  if (agents.running === 0) return worker.state === 'full' ? t.workerState.full : t.workerState.free
+  return t.workerAgents(agents.running, agents.atOnce)
+}
+
+/** A place for each agent it takes at once, those at work filled; past a dozen, one bar. Decoration: the words say it. */
+function Places({ running, atOnce }: { running: number; atOnce: number }) {
+  if (atOnce > 12) {
+    const share = clamp(running / Math.max(1, atOnce))
+    return (
+      <span className={cx(s.bar, s.placesBar)} aria-hidden="true">
+        <i className={s.ours} style={{ width: `${share * 100}%` }} />
+      </span>
+    )
+  }
+  return (
+    <span className={s.places} aria-hidden="true">
+      {Array.from({ length: atOnce }, (_, i) => (
+        <i key={i} className={cx(s.place, i < running && s.placeTaken)} />
+      ))}
+    </span>
+  )
+}
+
+/** A small meter, its share filled: a worker's CPU or memory, its number in its label. */
+function Meter({ name, share }: { name: string; share: number }) {
+  return (
+    <span className={s.meter} role="img" aria-label={name} title={name}>
+      <span className={s.meterName}>{name.split(' ')[0]}</span>
+      <span className={s.meterTrack}>
+        <i className={s.meterFill} style={{ width: `${clamp(share) * 100}%` }} />
+      </span>
+    </span>
+  )
+}
+
+/** A worker, on one line: its name, and its load as the look has it. Never one task: it runs as many as its number. */
+function WorkerRow({ worker, look, t }: { worker: LoadWorker; look: WorkerLook; t: LoadPeekText }) {
+  if (look === 'task') return <TaskRow worker={worker} t={t} />
+  const off = worker.state === 'offline'
+  const standing = <span className={cx(s.figure, s.standing, off && s.away)}>{standingOf(worker, t)}</span>
+  const agents = worker.agents
+  return (
+    <>
+      <Icon name="worker" size={13} className={cx(s.mark, s.markLine)} />
+      <span className={cx(s.words, s.line)}>
+        <span className={cx(s.title, off && s.away)}>{worker.name}</span>
+        {look === 'places' && !off && agents !== undefined && <Places running={agents.running} atOnce={agents.atOnce} />}
+      </span>
+      {look === 'usage' && !off ? (
+        <span className={s.usage}>
+          {standing}
+          {worker.cpu !== undefined && <span className={s.usageFigure}>{t.workerCpu(percent(worker.cpu))}</span>}
+          {worker.memory !== undefined && <span className={s.usageFigure}>{t.workerMemory(percent(worker.memory))}</span>}
+        </span>
+      ) : look === 'meters' && !off ? (
+        <span className={s.usage}>
+          {worker.cpu !== undefined && <Meter name={t.workerCpu(percent(worker.cpu))} share={worker.cpu} />}
+          {worker.memory !== undefined && <Meter name={t.workerMemory(percent(worker.memory))} share={worker.memory} />}
+          {standing}
+        </span>
+      ) : (
+        standing
+      )}
     </>
   )
 }
@@ -260,6 +345,8 @@ export type LoadPeekProps = RootProps<
     workers?: readonly LoadWorker[] | null
     /** Opens a worker from its row, by its id, where it is in Settings. Without it, the rows say, but aren't ways in. */
     onWorker?: (id: string) => void
+    /** How a worker's row shows its load, while the directions are tried. */
+    workerLook?: WorkerLook
     /** Opens a piece of work from its row, by its id. Without it, the rows say, but aren't ways in. */
     onOpen?: (id: string) => void
     /** Takes the meter out of the bar. Without it, there is no switch. */
@@ -278,6 +365,7 @@ export function LoadPeek({
   workers,
   onOpen,
   onWorker,
+  workerLook = 'count',
   onHide,
   slots,
   headingLevel = 2,
@@ -309,11 +397,11 @@ export function LoadPeek({
               <li key={worker.id}>
                 {onWorker === undefined ? (
                   <div className={s.share}>
-                    <WorkerRow worker={worker} t={t} />
+                    <WorkerRow worker={worker} look={workerLook} t={t} />
                   </div>
                 ) : (
                   <button type="button" className={cx(s.share, s.way)} onClick={() => onWorker(worker.id)}>
-                    <WorkerRow worker={worker} t={t} />
+                    <WorkerRow worker={worker} look={workerLook} t={t} />
                   </button>
                 )}
               </li>

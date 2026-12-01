@@ -154,6 +154,7 @@ export {
   type LoadPoint,
   type LoadRow,
   type LoadWorker,
+  type WorkerLook,
   type WorkerState,
 } from './chrome/LoadMeter/load'
 export * from './composer/Composer/Composer'

@@ -291,3 +291,82 @@
 .troubled {
   color: var(--danger);
 }
+
+/* ---- a worker on one line: its name, and its load at its end; ink, offline in grey ---- */
+.markLine {
+  margin-top: 0;
+  align-self: center;
+}
+.line {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.line > .title {
+  flex: 0 1 auto;
+}
+.away {
+  color: var(--t-3);
+}
+/* a place for each agent it takes at once, those at work in Althar's cobalt */
+.places {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.place {
+  width: 5px;
+  height: 8px;
+  border-radius: 1.5px;
+  background: var(--chip);
+}
+.placeTaken {
+  background: var(--live);
+}
+.placesBar {
+  flex: 1;
+  min-width: 36px;
+  max-width: 64px;
+  grid-column: auto;
+}
+.usage {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.usageFigure {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-3);
+  white-space: nowrap;
+}
+.meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.meterName {
+  font-size: 10px;
+  color: var(--t-3);
+}
+.meterTrack {
+  display: flex;
+  width: 28px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--chip);
+  overflow: hidden;
+}
+.meterFill {
+  background: var(--t-3);
+  border-radius: 99px;
+}
+/* the figures line up from row to row */
+.usage > .figure {
+  min-width: 34px;
+  text-align: right;
+}
+.usageFigure {
+  min-width: 48px;
+  text-align: right;
+}

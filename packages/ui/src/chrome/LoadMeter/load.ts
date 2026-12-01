@@ -91,9 +91,24 @@ export interface LoadWorker {
   /** As the person knows it: Linux worker 3f9a2c. */
   name: string
   state: WorkerState
-  /** Under the name: the task it runs and its project, or what it has free. */
-  detail: string
+  /** Under the name, as the row said it before it was the worker alone: the task it ran, or what it has free. */
+  detail?: string
+  /** How busy it is against its own number, where it says: the home's tasks at work there, and how many it takes at once. */
+  agents?: { running: number; atOnce: number }
+  /** Its CPU in use, 0 to 1, where it reports it. */
+  cpu?: number
+  /** Its memory in use, 0 to 1, where it reports it. */
+  memory?: number
+  /** Offline: since when, in words (12 min). */
+  away?: string
 }
+
+/**
+ * How a worker's row shows its load, while the directions are tried: as it was, with its task under it (`task`);
+ * agents at work of its number (`count`); the same as a place per agent (`places`); with its CPU and memory as figures
+ * (`usage`); or as two small meters (`meters`).
+ */
+export type WorkerLook = 'task' | 'count' | 'places' | 'usage' | 'meters'
 
 /** Fewer than the number may work for now, and why; null while as many may as it says. */
 export const fewerOf = ({ atOnce, configured, why }: Pick<LoadAgents, 'atOnce' | 'configured' | 'why'>) =>
