@@ -177,7 +177,10 @@ interface IdDefinition<S> {
   readonly schema: S
 }
 
-/** A new id of the given kind. Its time part comes from the Effect clock, so tests control it. */
+/**
+ * A new id of the given kind. Its time part comes from the Effect clock, so tests control it, while the clock goes
+ * forward: ids from one SecureRandom sort in the order they were made, so a clock set back keeps the last time they had.
+ */
 export const newId = <S extends Schema.Top & { make(input: string): S['Type'] }>(
   definition: IdDefinition<S>,
 ): Effect.Effect<S['Type'], never, SecureRandom.SecureRandom> =>
