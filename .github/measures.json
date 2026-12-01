@@ -33,7 +33,7 @@
       "baseline": 180,
       "detail": {
         "it.live": 3229,
-        "it.effect": 581
+        "it.effect": 584
       }
     },
     "runtime-node-attempt-writers": {
@@ -41,8 +41,8 @@
       "baseline": 1
     },
     "runtime-attention-writers": {
-      "what": "Places in packages/runtime/src that write an attention request's state, counted as for runtime-node-attempt-writers, of attention_requests.",
-      "baseline": 21
+      "what": "Places in packages/runtime/src that write an attention request's state, counted as for runtime-node-attempt-writers, of attention_requests. Two are left: the calls' own module, attentionRequests.ts, which every other place calls, and an undone turn's calls withdrawn in one UPDATE that moves no revision (turnUndo.ts), which `move` would.",
+      "baseline": 2
     },
     "runtime-task-writers": {
       "what": "Places in packages/runtime/src that write a task's state, counted as for runtime-node-attempt-writers, of tasks. The one left is the tasks' own module, taskStates.ts, which every other place calls.",
