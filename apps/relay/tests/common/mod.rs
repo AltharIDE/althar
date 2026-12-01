@@ -308,7 +308,7 @@ impl World {
         text += "[log]\nformat = \"text\"\nlevel = \"debug\"\nclient_addresses = true\n";
         let mut config = match Config::parse(&text, self.folder.path()) {
             Ok(config) => config,
-            Err(error) => panic!("{error}\n{text}"),
+            Err(error) => panic!("the test's configuration doesn't parse: {error}"),
         };
         config.timings.ping = options.ping;
         config.timings.pass_recheck = Duration::from_millis(50);
