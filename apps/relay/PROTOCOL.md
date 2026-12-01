@@ -136,7 +136,8 @@ the client** (it sends the connection preface and opens every stream) and the
 **home as the server**. Settings: the home sends `ENABLE_PUSH = 0`,
 `MAX_CONCURRENT_STREAMS = 256`, `INITIAL_WINDOW_SIZE = 1 MiB`; both sides
 raise the connection window to 16 MiB. A stream's window is sized for a home
-far from its region: 1 MiB over a 100 ms round trip carries 10 MB/s.
+far from its region: 1 MiB over a 100 ms round trip carries 10 MB/s. The
+control stream counts among the 256, so a link carries at most 255 clients.
 
 ### 3.4 The control stream
 
@@ -369,7 +370,7 @@ or its IPv6 address's /64.
 | `unrecognized_name` answers per client address | 30 a minute, bursts of 30, then silence |
 | Link attempts per address | 30 a minute, bursts of 10 |
 | Control messages from a home | 120 a minute |
-| Open client streams per home | 256 |
+| Open client streams per home | 255 (the control stream is the 256th) |
 | Throughput per client stream | 8 MB/s each way |
 | A client stream with no bytes either way | closed after 15 minutes |
 | ClientHello | 5 s |
