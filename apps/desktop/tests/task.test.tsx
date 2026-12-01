@@ -4,7 +4,16 @@ import userEvent from '@testing-library/user-event'
 import { Activity } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { type AgentStatus, ApiError, type LimitCall, PAGE, type StuckStep, type ThreadSnapshot, nextGoal } from '@althar/contracts'
+import {
+  type AgentStatus,
+  ApiError,
+  type LimitCall,
+  PAGE,
+  type StuckStep,
+  type ThreadSnapshot,
+  nextGoal,
+  socketCallsOf,
+} from '@althar/contracts'
 import { TaskStatus, TrackStep } from '@althar/ui/foundations'
 
 import { text as stuckWords } from '../src/renderer/features/task/StuckCall'
@@ -23,6 +32,7 @@ import {
   fakePagesHost,
   items,
   models,
+  remoteConnection,
   snapshot,
   status,
   streamed,
@@ -1692,6 +1702,32 @@ describe('a task', () => {
     expect(goal.getByRole('status').textContent).toBe('Active')
     await userEvent.click(goal.getByRole('button', { name: 'Clear' }))
     expect(screen.queryByRole('region', { name: 'Goal' })).toBeNull()
+    expect(client.send).not.toHaveBeenCalled()
+  })
+
+  it('offers no goal where its home won’t take one from this window, shows the one there is, and says where they’re set', async () => {
+    // A window on another computer, over SSH as its operator: its home lists every call a socket may make but the goal.
+    const goal = nextGoal(null, { action: 'set', objective: 'Verify staging' })
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => thread({ task: { ...thread().task, goal } })),
+      setThreadGoal: vi.fn<Client['setThreadGoal']>(async () => goal),
+      connection: remoteConnection(socketCallsOf(true)),
+    })
+    withServices(<Task />, client)
+    const composer = (await screen.findByRole('textbox', { name: 'Tell Claude Code something' })) as HTMLTextAreaElement
+    // The goal is there to read, with nothing to change it by.
+    const shown = within(await screen.findByRole('region', { name: 'Goal' }))
+    expect(shown.getByRole('status').textContent).toBe('Active')
+    await userEvent.click(shown.getByRole('button', { expanded: false }))
+    expect(shown.getByText('0 of 12 automatic turns used')).toBeTruthy()
+    for (const name of ['Pause', 'Resume', 'Edit', 'Clear']) expect(shown.queryByRole('button', { name })).toBeNull()
+    // A slash offers no /goal; one typed whole stays in the composer, with where goals are set.
+    await userEvent.type(composer, '/')
+    expect(within(screen.getByRole('listbox', { name: 'Commands' })).queryByRole('option', { name: /^goal/ })).toBeNull()
+    await userEvent.type(composer, 'goal pause{Enter}')
+    expect(await screen.findByText('Set goals from Althar’s window on the home itself.')).toBeTruthy()
+    expect(composer.value).toBe('/goal pause')
+    expect(client.setThreadGoal).not.toHaveBeenCalled()
     expect(client.send).not.toHaveBeenCalled()
   })
 
