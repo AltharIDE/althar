@@ -7,10 +7,7 @@ const limit = 4_000
 // Files the limit leaves until they are split along their responsibilities, each with the split it waits for. Cut by
 // size alone, a file comes apart where its lines run out, as Runs did, into parts that imported it back through its
 // re-exports (DEV-274). Remove each entry when its file is split.
-const unsplit: ReadonlySet<string> = new Set([
-  // By screen: each screen's reads a module of the read layer.
-  'Queries.ts',
-])
+const unsplit: ReadonlySet<string> = new Set<string>([])
 
 const paths = globSync('**/*.{ts,tsx,mts,cts}', { cwd: source })
 

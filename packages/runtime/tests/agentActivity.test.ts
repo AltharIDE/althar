@@ -4,7 +4,7 @@ import { Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Coordinator } from '../src/Coordinator'
-import { itemOf } from '../src/Queries'
+import { itemOf } from '../src/queries/items'
 import { Plans } from '../src/Plans'
 import { Projects } from '../src/Projects'
 import * as Runtime from '../src/Runtime'
