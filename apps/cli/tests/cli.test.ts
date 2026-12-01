@@ -333,6 +333,54 @@ describe('the printer', () => {
     assert.strictEqual(out.read(thread()), '')
   })
 
+  it('says a call only the window answers in its words, and offers /allow for a permission alone', () => {
+    const out = printer('t')
+    const call = (id: string, more: Record<string, unknown>) => ({ id, title: '', reason: '', stuck: null, ...more })
+    const permission = call('p', { kind: 'permission', title: 'make deploy', reason: 'Deploying always asks.' })
+    const stuck = (id: string, why: string, detail: string | null) => call(id, { kind: 'stuck', stuck: { step: 'implement', why, detail } })
+    const calls = [
+      permission,
+      call('q', {
+        kind: 'question',
+        title: 'Which database?',
+        question: { message: 'Which database?', fields: [], why: 'It sets up the store.' },
+      }),
+      call('c', { kind: 'checkout', title: 'meridian has uncommitted changes' }),
+      stuck('s', 'stalled', 'Codex has gone quiet.'),
+      stuck('l', 'usage_limit', null),
+      stuck('w', 'waiting_on_person', 'Which port should it listen on?'),
+    ]
+    const elsewhere = 'Answer it in the Althar window: this terminal can’t.'
+    assert.strictEqual(
+      out.read(thread({ attention: calls })),
+      [
+        '? make deploy',
+        '  Deploying always asks. Answer with /allow or /reject [reason].',
+        '? Question: Which database?',
+        `  It sets up the store. ${elsewhere}`,
+        '? Local: meridian has uncommitted changes',
+        `  ${elsewhere}`,
+        '? Stuck: Codex has gone quiet.',
+        `  ${elsewhere}`,
+        '? Out of usage',
+        `  ${elsewhere}`,
+        '? Waiting on you: Which port should it listen on?',
+        `  ${elsewhere}`,
+        '',
+      ].join('\n'),
+    )
+    // /allow answers the permission, though the calls after it came later.
+    assert.strictEqual(out.waiting, 'p')
+    // The question goes as its item says; a stuck step or a checkout that goes was answered in the window, or put right
+    // there, and isn't said to be withdrawn.
+    const withdrawn = { id: 'q-item', kind: 'question', content: { attentionId: 'q', state: 'withdrawn' } }
+    assert.strictEqual(out.read(thread({ attention: [permission], items: [withdrawn] })), '? The question was withdrawn.\n')
+    assert.strictEqual(out.read(thread()), '? The question was withdrawn.\n')
+    assert.isUndefined(out.waiting)
+    out.read(thread({ attention: [calls[2]] }))
+    assert.isUndefined(out.waiting)
+  })
+
   it('says an agent’s question went as its item says: withdrawn, or answered elsewhere', () => {
     const out = printer('t')
     const ask = (id: string) => ({ id, kind: 'question', title: 'Which database?', reason: 'The agent asks.' })

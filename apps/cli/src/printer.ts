@@ -1,4 +1,4 @@
-import { plainTitle, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
+import { type AttentionRequest, kindWords, plainTitle, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
 
 /*
  * What happens on the thread, as terminal output, from what the API sends any
@@ -15,7 +15,7 @@ export interface Printer {
   read(thread: ThreadSnapshot): string
   /** The text to write once the session was started here, on the agent and model asked for; none for one said already. */
   started(sessionId: string, agentId: string, model?: string): string
-  /** The text to write once the person answered the question waiting, here. */
+  /** The text to write once the person answered the permission waiting, here. */
   answered(attentionId: string, decision: 'allow' | 'reject'): string
   /**
    * The person asked here to stop the turn running, or the ask failed (false): the turn holding what the agent said last, or
@@ -24,15 +24,24 @@ export interface Printer {
   stopping(asked: boolean): void
   /** A line of the CLI's own, after whatever streams. */
   said(text: string): string
-  /** The question waiting for the person, if there is one. */
+  /** The permission waiting for the person's answer, here, if there is one. */
   readonly waiting: string | undefined
 }
 
-interface Question {
-  readonly attentionId: string
-  readonly title: string
-  readonly reason: string
-}
+/**
+ * A call the window answers and this terminal can't, in the word the window names its kind by (its `callKindOf`): an
+ * agent's question, a Local task's checkout, or a step that needs the person, out of usage or waiting on them included.
+ */
+const wordOf = (request: AttentionRequest) =>
+  request.kind === 'question'
+    ? kindWords.question
+    : request.kind === 'checkout'
+      ? kindWords.checkout
+      : request.stuck?.why === 'usage_limit'
+        ? kindWords.limit
+        : request.stuck?.why === 'waiting_on_person'
+          ? kindWords.waiting
+          : kindWords.stuck
 
 export const printer = (threadId: string): Printer => {
   // Whether a message is streaming, and which; and whether the thinking mark is the line's last.
@@ -55,9 +64,10 @@ export const printer = (threadId: string): Printer => {
   const turnsEnded = new Set<string>()
   const speaking = new Set<string>()
   let stopAsked: { readonly item: string | undefined } | undefined
-  const waiting = new Map<string, Question>()
+  // The calls open as the thread was last read, the person's answers here not yet read back, and the permission /allow answers.
+  const waiting = new Map<string, AttentionRequest>()
   const answers = new Set<string>()
-  const currentQuestion = () => Array.from(waiting.values()).at(-1)
+  const currentPermission = () => Array.from(waiting.values()).findLast((request) => request.kind === 'permission')
   // What it left running that has been said: where it answers, and how it ended.
   const said = new Set<string>()
 
@@ -68,7 +78,16 @@ export const printer = (threadId: string): Printer => {
     thinking = false
     return `${before}${text}\n`
   }
-  const question = ({ title, reason }: Question) => line(`? ${title}\n  ${reason} Answer with /allow or /reject [reason].`)
+  /** A call as it waits: a permission, to answer here; anything else in the window's words, to answer there, as `Answer` takes only a permission. */
+  const question = (request: AttentionRequest) => {
+    if (request.kind === 'permission') return line(`? ${request.title}\n  ${request.reason} Answer with /allow or /reject [reason].`)
+    // A stuck step has no title of its own: what went wrong, in the agent's or Althar's words, says it.
+    const what = request.title || (request.stuck?.detail ?? '')
+    const why = request.reason || (request.question?.why ?? '')
+    return line(
+      `? ${wordOf(request)}${what === '' ? '' : `: ${what}`}\n  ${why === '' ? '' : `${why} `}Answer it in the Althar window: this terminal can’t.`,
+    )
+  }
 
   /** A message's text from `offset`, as far as it hasn't been written. */
   const say = (itemId: string, offset: number, text: string) => {
@@ -186,32 +205,33 @@ export const printer = (threadId: string): Printer => {
   }
 
   /**
-   * Whether a question that went without an answer here was withdrawn: an agent's question says how it went on its item; a
+   * Whether a call that went without an answer here was withdrawn: an agent's question says how it went on its item; a
    * permission keeps no record once it goes, so it is taken to be, as only the person answers one here unless the project
-   * has the coordinator judge, or its rules change meanwhile.
+   * has the coordinator judge, or its rules change meanwhile. A stuck step or a checkout goes as it is answered in the window
+   * or put right, and isn't said to be withdrawn.
    */
-  const withdrawn = (thread: ThreadSnapshot, attentionId: string) => {
-    const asking = thread.items.flatMap((one) => (one.kind === 'question' && one.content.attentionId === attentionId ? [one.content] : []))
+  const withdrawn = (thread: ThreadSnapshot, request: AttentionRequest) => {
+    if (request.kind === 'stuck' || request.kind === 'checkout') return false
+    const asking = thread.items.flatMap((one) => (one.kind === 'question' && one.content.attentionId === request.id ? [one.content] : []))
     return asking.every((one) => one.state === 'withdrawn')
   }
 
-  /** Questions that went, said where they were withdrawn rather than answered, then those that came. */
+  /** Calls that went, said where they were withdrawn rather than answered, and the permission /allow answers now; then those that came. */
   const asked = (thread: ThreadSnapshot) => {
-    const open = new Map(thread.attention.map((request) => [request.id, request]))
+    const open = new Set(thread.attention.map((request) => request.id))
     let out = ''
-    for (const attentionId of waiting.keys()) {
-      if (open.has(attentionId)) continue
-      const wasCurrent = currentQuestion()?.attentionId === attentionId
-      waiting.delete(attentionId)
-      if (!answers.delete(attentionId) && withdrawn(thread, attentionId)) out += line('? The question was withdrawn.')
-      const next = wasCurrent ? currentQuestion() : undefined
+    for (const request of waiting.values()) {
+      if (open.has(request.id)) continue
+      const wasCurrent = currentPermission()?.id === request.id
+      waiting.delete(request.id)
+      if (!answers.delete(request.id) && withdrawn(thread, request)) out += line('? The question was withdrawn.')
+      const next = wasCurrent ? currentPermission() : undefined
       if (next !== undefined) out += question(next)
     }
     for (const request of thread.attention) {
       if (waiting.has(request.id)) continue
-      const asking = { attentionId: request.id, title: request.title, reason: request.reason }
-      waiting.set(request.id, asking)
-      out += question(asking)
+      waiting.set(request.id, request)
+      out += question(request)
     }
     return out
   }
@@ -267,18 +287,19 @@ export const printer = (threadId: string): Printer => {
     heard,
     read,
     started: (sessionId, agentId, model) => (sessionId === '' ? '' : started(sessionId, agentId, model ?? null)),
+    // A refusal shows on its tool call, as it is declined.
     answered: (attentionId, decision) => {
       answers.add(attentionId)
       return decision === 'allow' ? line('  allowed') : ''
     },
-    // A turn runs where the agent has said something no ended turn holds, or where the thread last said one ran.
     said: (text) => line(text),
+    // A turn runs where the agent has said something no ended turn holds, or where the thread last said one ran.
     stopping: (asked) => {
       const last = [...speaking].at(-1)
       stopAsked = !asked ? undefined : last !== undefined ? { item: last } : session?.running === true ? { item: undefined } : undefined
     },
     get waiting() {
-      return currentQuestion()?.attentionId
+      return currentPermission()?.id
     },
   }
 }

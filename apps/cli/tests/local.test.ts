@@ -85,7 +85,7 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
       for (const line of ['', '/help', '/dance', '/allow', '/agent nobody', '/model large']) Queue.offerUnsafe(lines, line)
       yield* until(saying, (text) => text.includes('! There is no agent nobody.'), 'the lines to be read')
       assert.include(said, 'There is no /dance.')
-      assert.include(said, 'No question is waiting.')
+      assert.include(said, 'No permission is waiting.')
 
       // A turn stopped here ends interrupted, whether a message stops it or the session is stopped.
       Queue.offerUnsafe(lines, 'slow')

@@ -150,7 +150,7 @@ export const localSession = (
           const attentionId = out.waiting
           if (attentionId === undefined)
             return Effect.as(
-              Effect.sync(() => write('No question is waiting.\n')),
+              Effect.sync(() => write('No permission is waiting.\n')),
               undefined,
             )
           return Effect.gen(function* () {

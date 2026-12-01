@@ -19,7 +19,7 @@ export const HELP = `Type to talk to the agent; it reads your message when its t
   /interrupt <text>        stop the turn, and say this first
   /model <id>              change the model; the session carries on
   /agent <id> [model]      hand the task to another agent: claude-code, codex, opencode
-  /allow [reason]          answer the question waiting for you
+  /allow [reason]          answer the permission waiting for you
   /reject [reason]
   /stop                    stop the session
   /quit                    stop everything and leave`
