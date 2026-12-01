@@ -66,10 +66,10 @@ export const PAGE_META = {
   '/docs': {
     path: '/docs',
     name: 'Docs',
-    title: 'Docs · Althar',
-    description: 'Althar’s documentation is being written. Until it’s published: the README, the thesis and the issues on GitHub.',
+    title: 'Install Althar · Althar docs',
+    description: 'Install Althar on macOS, Windows or Linux, from a download or with Homebrew, and what its first screen does.',
     image: '/og/home.jpg',
-    index: false,
+    index: true,
   },
   '/office-hours': {
     path: '/office-hours',

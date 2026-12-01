@@ -1,6 +1,100 @@
-.page { min-height: 100vh; }
-.main { padding-bottom: 16px; }
+/* The docs: the contents down the left, the page, its sections down the right; the site's bar over them and its footer under. */
 
-@media (max-width: 640px) {
-  .main { padding-bottom: 10px; }
+.page { min-height: 100vh; background: var(--n-2); }
+.narrow { display: none; }
+/* The kit's controls expect the app's reset of a button; the site has none, so a native button's edge and fill go here, at no specificity. */
+:where(.page) button { border: 0; background: none; font-family: inherit; color: inherit; }
+
+.layout {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 200px;
+  column-gap: 56px;
+  max-width: var(--max);
+  margin: 0 auto;
+  padding: 0 var(--gut) 96px;
+}
+
+/* ---- The contents ---------------------------------------------------------- */
+
+.side { position: sticky; top: 76px; align-self: start; height: calc(100svh - 76px); box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; margin-left: -10px; padding: 28px 14px 40px 10px; border-right: 1px solid var(--line-2); }
+.contents { display: grid; gap: 18px; }
+.group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.groupName { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 10px 6px; font-size: 12.5px; font-weight: 640; color: var(--t-1); }
+.groupName :global(svg) { color: var(--live); }
+.item { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 8px; font-size: 14px; line-height: 1.35; color: var(--t-2); text-decoration: none; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
+.item:hover { background: var(--n-4); color: var(--t-1); }
+.item[aria-current] { background: var(--live-dim); color: var(--live); font-weight: 600; }
+.item :global(svg) { color: var(--t-4); }
+
+/* The page's sections under it, only where the right column has no room for them. */
+.nested { display: none !important; margin: 2px 0 6px 10px !important; padding-left: 10px !important; border-left: 1px solid var(--line-2); }
+.sub { display: block; padding: 4px 8px; border-radius: 6px; font-size: 13px; line-height: 1.35; color: var(--t-3); text-decoration: none; }
+.sub:hover { color: var(--t-1); }
+
+/* ---- The page ---------------------------------------------------------------- */
+
+.main { min-width: 0; max-width: 720px; padding-top: 36px; }
+.main:focus { outline: none; }
+.eyebrow { display: flex; align-items: center; gap: 6px; margin: 0 0 14px; font-size: 13.5px; font-weight: 560; color: var(--live); }
+.title { font-family: var(--heading); font-size: 44px; line-height: 1.05; letter-spacing: -0.045em; font-weight: 640; text-wrap: balance; }
+.lede { margin-top: 14px; font-size: 18px; line-height: 1.55; color: var(--t-2); text-wrap: pretty; }
+
+.section { padding-top: 40px; scroll-margin-top: 92px; }
+.section h2 { margin-bottom: 12px; font-family: var(--heading); font-size: 24px; line-height: 1.25; letter-spacing: -0.03em; font-weight: 640; }
+.anchor { color: inherit; text-decoration: none; }
+.anchor span { margin-left: 8px; color: var(--t-4); opacity: 0; transition: opacity var(--fast) var(--ease); }
+.anchor:hover span, .anchor:focus-visible span { opacity: 1; }
+
+/* ---- On this page ---------------------------------------------------------- */
+
+.onThisPage { position: sticky; top: 76px; align-self: start; max-height: calc(100svh - 76px); overflow-y: auto; padding: 40px 0; }
+.onThisPageHead { margin: 0 0 10px; font-size: 12.5px; font-weight: 640; color: var(--t-1); }
+.onThisPage ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; border-left: 1px solid var(--line-2); }
+.onThisPage a { display: block; margin-left: -1px; padding: 5px 0 5px 12px; border-left: 1px solid transparent; font-size: 13px; line-height: 1.4; color: var(--t-3); text-decoration: none; transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.onThisPage a:hover { color: var(--t-1); }
+.onThisPage a.reading { color: var(--live); border-left-color: var(--live); font-weight: 560; }
+
+/* ---- Narrower ---------------------------------------------------------------- */
+
+.phoneBar { display: none; }
+.sheet { display: none; }
+
+/* A laptop: the page's sections go under it in the contents. */
+@media (max-width: 1180px) {
+  .layout { grid-template-columns: 232px minmax(0, 1fr); column-gap: 44px; }
+  .onThisPage { display: none; }
+  .nested { display: block !important; }
+}
+
+/* A tablet or a phone: the contents open from a bar under the site's own nav. */
+@media (max-width: 900px) {
+  .narrow { display: contents; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .side { display: none; }
+  .phoneBar {
+    position: sticky; top: 64px; z-index: 6;
+    display: flex; align-items: center;
+    padding: 6px var(--gut);
+    background: color-mix(in srgb, var(--n-2) 92%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line-2);
+  }
+  .contentsButton {
+    all: unset; box-sizing: border-box; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 12px;
+    border-radius: 10px; font-size: 14.5px; font-weight: 560; color: var(--t-1); cursor: pointer;
+  }
+  .contentsButton span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .contentsButton:hover { background: var(--n-4); }
+  .contentsButton:focus-visible { outline: 2px solid var(--live); outline-offset: 2px; }
+  .main { padding-top: 24px; }
+  .section { scroll-margin-top: 124px; }
+  .title { font-size: 34px; }
+  .sheet[open] {
+    display: block; position: fixed; inset: 0; width: auto; max-width: none; height: auto; max-height: none; margin: 0;
+    overflow-y: auto; padding: 12px var(--gut) 40px; border: 0; background: var(--n-2); color: var(--t-1);
+  }
+  .sheet::backdrop { background: var(--n-2); }
+  .sheetHead { display: flex; align-items: center; justify-content: space-between; padding: 4px 0 14px; font-size: 16px; }
+  .close { all: unset; box-sizing: border-box; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; color: var(--t-2); cursor: pointer; }
+  .close:hover { background: var(--n-4); }
+  .close:focus-visible { outline: 2px solid var(--live); outline-offset: 2px; }
 }
