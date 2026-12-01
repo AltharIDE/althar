@@ -171,15 +171,19 @@ describe('a Vitest run in quarantine', () => {
   test('skips a test whose quarantine lapsed, where its job read it, and gates the rest', async () => {
     const kept = join(mkdtempSync(join(tmpdir(), 'quarantine-')), 'quarantine.json')
     writeFileSync(kept, JSON.stringify(lapsing(FAILS)))
-    const was = process.env.QUARANTINE
-    // The setup skips it in the test's own worker, which reads the job's quarantine from QUARANTINE.
+    const was = { quarantine: process.env.QUARANTINE, lapsed: process.env.QUARANTINE_LAPSED }
+    // The setup skips it in the test's own worker, which reads the job's quarantine from QUARANTINE, unless the job
+    // runs lapsed tests (QUARANTINE_LAPSED=run, after merge).
     process.env.QUARANTINE = kept
+    process.env.QUARANTINE_LAPSED = 'skip'
     try {
       expect(await run(['fails.fixture.ts'], lapsing(FAILS))).toEqual({ exitCode: 0, recorded: [], warned: [] })
       expect((await run(['fails.fixture.ts', 'broken.fixture.ts'], lapsing(FAILS))).exitCode).toBe(1)
     } finally {
-      if (was === undefined) delete process.env.QUARANTINE
-      else process.env.QUARANTINE = was
+      if (was.quarantine === undefined) delete process.env.QUARANTINE
+      else process.env.QUARANTINE = was.quarantine
+      if (was.lapsed === undefined) delete process.env.QUARANTINE_LAPSED
+      else process.env.QUARANTINE_LAPSED = was.lapsed
     }
   })
 
