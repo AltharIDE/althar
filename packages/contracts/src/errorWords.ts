@@ -4,10 +4,10 @@ import type { ErrorCode } from './errorCodes'
 /*
  * What a client says went wrong, from the code it was sent (errorCodes.ts), in the interface's words
  * (docs/glossary.md, DESIGN.md). Made where it is shown, never read from the home: a window or a command line says
- * an error in the words of its own release, whatever release its home is. The window and the command line say every
- * error through `errorWords`. A home fills an error's `message` from `codeWords` too, for clients already released,
- * which show it as it is, and for its agents, so all of them read one sentence. A code a client doesn't know, or a
- * fact of one that it doesn't, it says by the home's message.
+ * an error in the words of its own release, whatever release its home is. The window (its client's `messageOf`) and
+ * the command line say an error through `errorWords`. A home fills an error's `message` from `codeWords` too, for
+ * clients already released, which show it as it is, and for its agents, so all of them read one sentence. A code a
+ * client doesn't know, or a fact of one that it doesn't, it says by the home's message.
  */
 
 /** What a client says of an error it has no words for, where its home sent none either, as no home of Althar's does. */

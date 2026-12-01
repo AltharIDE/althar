@@ -606,8 +606,9 @@ process (3.7).
   missing on this computer keeps the runtime's words, which name it. Errors the
   runtime sends with no code are a measure. Along the way, the places in the
   window that showed a home's words as they were (a code host's refusal, git's, a
-  token refused, a name taken, a folder changed) say an error through `messageOf`
-  too, so each takes the window's words once its error has a code.
+  token refused, a name taken, a folder changed) and pairing a phone say an error
+  through `messageOf` or `errorWords` too, so each takes the window's words once
+  its error has a code.
   Left: the other errors. 37 of the reasons words.ts says the person can put
   right (a folder, a clone or a publish refused, a project's, an image's, a
   file's and a note's refusals, the issue and review drafts, a code host's
@@ -618,10 +619,12 @@ process (3.7).
   which its code carries as the runtime lists them in words, not their paths;
   the window telling failures apart by `reason` and `why`, where a screen acts on
   one, rather than by the code; a screen that reads a home's words to decide what
-  to show (`HandedBack` looks for "too large"); the phone, which shows `message`
-  until its pin moves and it words codes itself; and, should a client's words
-  change, whether a released client reads the new ones from its home, or the
-  runtime keeps the old sentence for it, a decision the test that holds each
+  to show (`HandedBack` looks for "too large"), and those that show a caught
+  error's own message (a worker's refusals, Settings' tools, skills and presets),
+  whose errors have no code yet, as the home said it; the phone, which shows
+  `message` until its pin moves and it words codes itself; and, should a client's
+  words change, whether a released client reads the new ones from its home, or
+  the runtime keeps the old sentence for it, a decision the test that holds each
   sentence will ask for.
 
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
