@@ -18,7 +18,8 @@ import { change, timestamp } from './records'
  * nothing of the new launch's, nor what its module hears on Live, runs beside them. So a crash between a change and what follows
  * from it loses nothing, and a test waits for what follows by settling the registry, not by looking until it shows.
  * Everything here is known to the registry from the moment it is owed until it is done, and kept a week after, to read how
- * it went, then swept. Live stays what happens now, for the window and for what looks while work runs. First: a turn's end.
+ * it went, then swept. Live stays what happens now, for the window and for what looks while work runs. So far: a turn's end,
+ * a session's end, and the person's answer to a call its agent set aside.
  */
 
 /** A turn's end, as Live says it and what follows from it is given it. */

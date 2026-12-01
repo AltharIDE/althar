@@ -230,18 +230,47 @@ Its first slices start beside Phase 1.
   one order and said in the other; should the loop end, what waits for its
   place goes on in the order given. What an earlier launch owed goes first,
   before anything of the new launch for that module. Tests end a turn no
-  agent ran with `endTurn` and settle. Left: what
-  follows a session's end, the person's words, a turn's start, a call closed
-  and the connection, which Runs, Changes, Helpers, Busy and Situations still
-  take from Live, after which `among` goes; Stalls, Busy's wake, Overlaps
-  and the wait on a review's turn read a turn's end on Live as what happens
-  now, and stay; the coordinator's drafts with no plan are known in memory
-  only, so a restart still loses them; Changes' hold and push at launch
-  (`holdAfterRestart`, `pushNow`) overlap what a turn's end owes after a
-  restart, and go once a turn a stop cut short owes too; done work items are
-  kept, and nothing sweeps them yet; and a `run` loop that takes from a queue
-  yields between its rounds, where `settle` can find it idle with work still
-  queued, which FollowUps forks by name to avoid and other loops may share.
+  agent ran with `endTurn` and settle.
+  Its second slice: an end of three kinds, each a work item of its own kind
+  read back by it, which a reaction names as it listens (`after`) and is
+  given alone. A session's end is owed in the transaction that records it
+  (`sessionConnections.ts`) and given as Live says it: Runs checks the step
+  whose agent went, in its place among what its loop still hears; Changes
+  settles a conflict round, asks a lead gone about its checks, and pushes and
+  holds what it committed; Helpers fails a helper whose agent went and tells
+  its lead. After a restart Runs looks for a quick task's first write,
+  Changes pushes, holds and follows branches, and Helpers does nothing, a
+  helper at work being carried on as Althar starts. Changes and Helpers heard
+  nothing else on Live, so their loops went. The person's answer to a call
+  its agent set aside is owed in the answer's transaction
+  (`Permissions.answer`), and its lead told it (`Situations.answered`),
+  keyed by the call so that told twice it goes once; after a restart it is
+  only queued, for what carries the lead on. Situations' loop went too. The
+  coordinator's drafts with no plan are read from the store when its turn's
+  end is given again (`draftedIn`: the tasks asked for in the words the turn
+  read, made while it ran), the news queued rather than starting its agent,
+  and keyed by the turn. What is done is swept a week after
+  (`FollowUps.sweep`). On the way: a reaction that failed, or the work it
+  handed on, is kept on its work item (`last_error`) and logged with the
+  follow-up and its thread; a restart says in one line what it gave again,
+  and warns of each it couldn't read; and three loops that woke for every
+  event on Live, each message's every streamed growth among them, are gone:
+  Live's listeners went from 10 to 7, a count that only falls. Left: what
+  follows the person's words, a turn's start, the connection and a fresh
+  reading of an account's plan, which only Runs still takes from Live, so
+  its `among` stays (the person's words close a waiting lead's card and
+  release its wait on something outside, which the turn they start does
+  again); Busy's end of a session that waited for a place, in memory
+  (`turns`) and on its thread (`waits_for_place`), which rides on Live with
+  its wake; a call closed other than one set aside and answered, which owes
+  nothing; what ends as the runtime closes, once its modules have stopped
+  listening, which is done with nothing given, as a restart carries it on
+  itself; a turn a stop cut short, which owes nothing, so Changes' hold and
+  push at launch (`holdAfterRestart`, `pushNow`) stay; Stalls, Busy's wake,
+  Overlaps and the wait on a review's turn, which read Live as what happens
+  now, and stay; and a `run` loop that takes from a queue yields between its
+  rounds, where `settle` can find it idle with work still queued, which
+  FollowUps forks by name to avoid and other loops may share.
 - **2.3 One writer per aggregate (L).** One helper, extracted from the guarded
   transitions already in Plans, Reviews, IssueDrafts and IssueChanges and the
   worker ledger's fenced compare-and-set. Each aggregate's module alone writes
@@ -438,6 +467,7 @@ work in flight follows, rather than a refactor under it.
 | Code-host and agent name comparisons in the runtime | 62 and 58 | `measures.json` |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
+| Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
 | Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
@@ -488,5 +518,7 @@ work in flight follows, rather than a refactor under it.
   process's parts together. Left from it: the utility processes' messages,
   and schemas for what main is sent.
 - **Next:** 2.3's edges decided, so what the lifecycles forbid can be
-  refused; then 1.5, the rest of 2.2 and 2.4. 1.8 has landed, and 2.3's
-  tasks, runs and attention requests (above).
+  refused; then 1.5, the rest of 2.2 and 2.4. 1.8 has landed, 2.3's
+  tasks, runs and attention requests, and 2.2's second slice: a session's
+  end and a call set aside on FollowUps, the coordinator's drafts kept, and
+  done work swept (above).
