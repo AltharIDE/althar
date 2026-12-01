@@ -5,6 +5,10 @@
 //! (to a file beside the old one, flushed, then renamed over it) before it is used, so a restart starts from the
 //! newest bundle and never forgets a revocation. A bundle lasts until its `expiresAt`, and never more than 7 days
 //! from its `issuedAt`; a node holding none that is still current refuses new links and keeps the ones it has.
+//!
+//! Fields a bundle carries that this relay doesn't know are ignored, so Althar Cloud can add one (`revoked.keys`
+//! is coming) without taking every relay down. The signature is checked over the bundle exactly as received,
+//! unknown fields included; fields the relay reads must appear once.
 
 use std::{
     collections::HashSet,
@@ -13,7 +17,7 @@ use std::{
     sync::Arc,
 };
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use thiserror::Error;
 use tokio::sync::{Mutex, watch};
 
@@ -21,6 +25,7 @@ use crate::{
     canonical::canonical,
     keys::{self, PublicKey},
     names::HomeId,
+    pass::MAX_KID,
     time::Timestamp,
 };
 
@@ -44,7 +49,7 @@ pub struct SigningKey {
     pub key: PublicKey,
     /// Passes issued from this instant…
     pub from: Timestamp,
-    /// …to this one, inclusive, are this key's.
+    /// …until just before this one are this key's.
     pub until: Timestamp,
 }
 
@@ -77,8 +82,9 @@ pub enum BundleProblem {
     Signature,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
+// Unknown fields are ignored (see the module's notes); a known field that appears twice is refused by serde.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct BundleWire {
     v: u64,
     seq: u64,
@@ -88,8 +94,7 @@ struct BundleWire {
     revoked: RevokedWire,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Deserialize)]
 struct KeyWire {
     kid: String,
     key: String,
@@ -97,15 +102,13 @@ struct KeyWire {
     until: String,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Deserialize)]
 struct RevokedWire {
     homes: Vec<String>,
     serials: Vec<String>,
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SignedBundleWire {
     bundle: BundleWire,
     sig: String,
@@ -118,11 +121,14 @@ impl Bundle {
         if raw.len() > MAX_BYTES {
             return Err(BundleProblem::TooLarge);
         }
+        // Read twice: as the fields the relay uses (which refuses a repeated one), and as the JSON it is, whose
+        // canonical form, unknown fields and all, is what the root signed.
         let wire: SignedBundleWire =
             serde_json::from_slice(raw).map_err(|_| malformed("not a signed bundle"))?;
+        let whole: serde_json::Value =
+            serde_json::from_slice(raw).map_err(|_| malformed("not a signed bundle"))?;
         let signature = keys::signature(&wire.sig).ok_or(malformed("sig"))?;
-        let value = serde_json::to_value(&wire.bundle).map_err(|_| malformed("bundle"))?;
-        let message = format!("{DOMAIN}{}", canonical(&value));
+        let message = format!("{DOMAIN}{}", canonical(&whole["bundle"]));
         if !keys::verify(root, message.as_bytes(), &signature) {
             return Err(BundleProblem::Signature);
         }
@@ -150,8 +156,8 @@ impl Bundle {
                 until: time(&key.until, "keys.until")?,
                 kid: key.kid,
             };
-            if !keys::is_id(&entry.kid, "rk_")
-                || entry.from > entry.until
+            if entry.kid.len() > MAX_KID
+                || entry.from >= entry.until
                 || signing
                     .iter()
                     .any(|held: &SigningKey| held.kid == entry.kid)
@@ -183,14 +189,14 @@ impl Bundle {
         })
     }
 
-    /// The last instant the bundle can authorize a new link.
+    /// When the bundle stops authorizing new links: its `expiresAt`, or 7 days after its issue if that's sooner.
     pub fn lapses_at(&self) -> Timestamp {
         self.expires_at.min(self.issued_at.add_millis(LIFETIME_MS))
     }
 
     /// Whether the bundle can authorize a new link at `now`.
     pub fn current_at(&self, now: Timestamp) -> bool {
-        now <= self.lapses_at()
+        now < self.lapses_at()
     }
 
     /// The signing key `kid` names.
@@ -409,13 +415,20 @@ pub(crate) mod tests {
         serde_json::from_str(include_str!("../testdata/vectors.json")).unwrap_or(Value::Null)
     }
 
-    pub(crate) fn root() -> PublicKey {
-        keys::public_key(
-            vectors()["keys"]["root"]["publicKey"]
+    /// The vectors' key called `name`.
+    pub(crate) fn key(name: &str) -> PublicKey {
+        match keys::public_key(
+            vectors()["keys"][name]["publicKey"]
                 .as_str()
                 .unwrap_or_default(),
-        )
-        .unwrap_or([0; 32])
+        ) {
+            Some(key) => key,
+            None => panic!("the vectors' {name} key"),
+        }
+    }
+
+    pub(crate) fn root() -> PublicKey {
+        key("root")
     }
 
     /// The vectors' bundle, changed by `edit` and signed again with the vectors' root.
@@ -468,8 +481,8 @@ pub(crate) mod tests {
     fn lasts_to_its_expiry_and_never_more_than_seven_days() {
         let bundle = bundle_with(|_| {});
         assert_eq!(bundle.lapses_at(), at("2026-12-07T14:00:00.000Z"));
-        assert!(bundle.current_at(at("2026-12-07T14:00:00.000Z")));
-        assert!(!bundle.current_at(at("2026-12-07T14:00:00.001Z")));
+        assert!(bundle.current_at(at("2026-12-07T13:59:59.999Z")));
+        assert!(!bundle.current_at(at("2026-12-07T14:00:00.000Z")));
         let long = bundle_with(|body| body["expiresAt"] = json!("2027-01-01T00:00:00.000Z"));
         assert_eq!(long.lapses_at(), at("2026-12-07T14:00:00.000Z"));
         let short = bundle_with(|body| body["expiresAt"] = json!("2026-12-01T00:00:00.000Z"));
@@ -496,15 +509,31 @@ pub(crate) mod tests {
             ),
             (
                 "kid",
-                Box::new(|body| body["keys"][0]["kid"] = json!("rk_short")),
+                Box::new(|body| body["keys"][0]["kid"] = json!("k".repeat(MAX_KID + 1))),
             ),
             (
                 "key",
                 Box::new(|body| body["keys"][0]["key"] = json!("AAAA")),
             ),
             (
+                "small-order key",
+                Box::new(|body| {
+                    let mut identity = [0u8; 32];
+                    identity[0] = 1;
+                    body["keys"][0]["key"] = json!(keys::encode(&identity));
+                }),
+            ),
+            (
                 "window",
                 Box::new(|body| body["keys"][0]["until"] = json!("2026-10-01T00:00:00.000Z")),
+            ),
+            (
+                "empty window",
+                Box::new(|body| body["keys"][0]["until"] = json!("2026-11-01T00:00:00.000Z")),
+            ),
+            (
+                "missing",
+                Box::new(|body| body["revoked"] = json!({"homes": []})),
             ),
             (
                 "duplicate kid",
@@ -520,11 +549,6 @@ pub(crate) mod tests {
             (
                 "serials",
                 Box::new(|body| body["revoked"]["serials"] = json!(["-17"])),
-            ),
-            ("extra", Box::new(|body| body["regions"] = json!(["eu"]))),
-            (
-                "extra",
-                Box::new(|body| body["revoked"]["keys"] = json!([])),
             ),
         ];
         for (field, edit) in edits {
@@ -542,6 +566,39 @@ pub(crate) mod tests {
             Bundle::from_json(b"{}", &root()),
             Err(BundleProblem::Malformed(_))
         ));
+        // A known field twice is refused, so no reader can see a different bundle from the one checked.
+        let twice = String::from_utf8_lossy(&signed_bundle(|_| {})).replacen(
+            "\"seq\":7",
+            "\"seq\":7,\"seq\":7",
+            1,
+        );
+        assert!(matches!(
+            Bundle::from_json(twice.as_bytes(), &root()),
+            Err(BundleProblem::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn ignores_fields_it_does_not_know_but_checks_the_signature_over_them() {
+        let raw = signed_bundle(|body| {
+            body["revoked"]["keys"] = json!(["FaYgzpL_idkt2xkl1KQXmH5dcHBffTR6jEfZ3L2XMAw"]);
+            body["regions"] = json!(["eu"]);
+            body["keys"][0]["note"] = json!({"rotated": true});
+        });
+        let Ok(bundle) = Bundle::from_json(&raw, &root()) else {
+            panic!("a bundle with fields added reads");
+        };
+        assert_eq!(bundle.seq, 7);
+        let mut outer: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+        outer["served"] = json!("by a CDN");
+        assert!(Bundle::from_json(outer.to_string().as_bytes(), &root()).is_ok());
+        // The unknown field is signed like the rest: changing it breaks the signature.
+        let tampered =
+            String::from_utf8_lossy(&raw).replace("\"rotated\":true", "\"rotated\":false");
+        assert_eq!(
+            Bundle::from_json(tampered.as_bytes(), &root()).err(),
+            Some(BundleProblem::Signature)
+        );
     }
 
     #[tokio::test]
@@ -620,12 +677,7 @@ pub(crate) mod tests {
         let (trust, problem) = Trust::open(root(), path.clone());
         assert!(trust.held().is_none());
         assert!(matches!(problem, Some(LoadError::Invalid { .. })));
-        let other_root = keys::public_key(
-            vectors()["keys"]["signing"]["publicKey"]
-                .as_str()
-                .unwrap_or_default(),
-        )
-        .unwrap_or([0; 32]);
+        let other_root = key("signing");
         let _ = std::fs::write(&path, signed_bundle(|_| {}));
         let (trust, problem) = Trust::open(other_root, path.clone());
         assert!(trust.held().is_none());

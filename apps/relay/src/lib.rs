@@ -8,6 +8,7 @@
 
 pub mod canonical;
 pub mod client_hello;
+mod edwards;
 pub mod frames;
 pub mod h2io;
 pub mod keys;

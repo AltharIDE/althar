@@ -1,5 +1,11 @@
 //! Ed25519 keys and signatures as the protocol writes them, in unpadded base64url, and the random ids the relay
-//! makes. Verification is `ring`'s; nothing here signs.
+//! makes. Nothing here signs.
+//!
+//! Verification is strict, as `verify_strict` in ed25519-dalek is: a key must decode to a point outside the curve's
+//! small subgroup (checked when it is read, so a [`PublicKey`] can't hold one), and a signature's `R` likewise, with
+//! `S` below the group's order. Only then does `ring` check the equation. Without the first check, anyone could
+//! sign anything under a small-order key: the identity key, with `R` the identity and `S` zero, verifies every
+//! message.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::{
@@ -7,8 +13,25 @@ use ring::{
     signature::{ED25519, UnparsedPublicKey},
 };
 
-/// An Ed25519 public key.
-pub type PublicKey = [u8; 32];
+use crate::edwards::{Point, canonical_scalar};
+
+/// An Ed25519 public key that decodes to a point outside the small subgroup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PublicKey([u8; 32]);
+
+impl PublicKey {
+    /// The key in `bytes`, unless they aren't a point (RFC 8032 §5.1.3) or are one of small order.
+    pub fn from_bytes(bytes: [u8; 32]) -> Option<Self> {
+        let point = Point::decode(&bytes)?;
+        (!point.has_small_order()).then_some(Self(bytes))
+    }
+
+    /// The key's 32 bytes.
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
 /// An Ed25519 signature.
 pub type Signature = [u8; 64];
 
@@ -22,9 +45,9 @@ pub fn encode(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// A 32-byte Ed25519 public key in unpadded base64url.
+/// An Ed25519 public key in unpadded base64url: 32 bytes that make a key [`PublicKey::from_bytes`] accepts.
 pub fn public_key(text: &str) -> Option<PublicKey> {
-    decode(text)?.try_into().ok()
+    PublicKey::from_bytes(decode(text)?.try_into().ok()?)
 }
 
 /// A 64-byte Ed25519 signature in unpadded base64url.
@@ -32,9 +55,17 @@ pub fn signature(text: &str) -> Option<Signature> {
     decode(text)?.try_into().ok()
 }
 
-/// Whether `signature` is `key`'s over exactly `message`.
+/// Whether `signature` is `key`'s over exactly `message`, strictly: `S` below the group's order, `R` a point
+/// outside the small subgroup, then the equation.
 pub fn verify(key: &PublicKey, message: &[u8], signature: &Signature) -> bool {
-    UnparsedPublicKey::new(&ED25519, key)
+    let mut r = [0u8; 32];
+    let mut s = [0u8; 32];
+    r.copy_from_slice(&signature[..32]);
+    s.copy_from_slice(&signature[32..]);
+    if !canonical_scalar(&s) || Point::decode(&r).is_none_or(|point| point.has_small_order()) {
+        return false;
+    }
+    UnparsedPublicKey::new(&ED25519, key.as_bytes())
         .verify(message, signature)
         .is_ok()
 }
@@ -91,6 +122,7 @@ pub(crate) fn sign(seed: &str, message: &[u8]) -> Signature {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edwards::tests::{BASE, small_order_points};
     use serde_json::Value;
 
     fn vectors() -> Value {
@@ -130,9 +162,71 @@ mod tests {
         for text in ["AQ==", "AR", "A+/=", "A/", "A", "AAE C", "AAEC\n"] {
             assert_eq!(decode(text), None, "{text}");
         }
-        assert_eq!(public_key(&encode(&[7; 31])), None);
-        assert_eq!(public_key(&encode(&[7; 32])), Some([7; 32]));
+        assert_eq!(public_key(&encode(&BASE[..31])), None);
+        assert_eq!(
+            public_key(&encode(&BASE)).map(|key| *key.as_bytes()),
+            Some(BASE)
+        );
         assert_eq!(signature(&encode(&[7; 65])), None);
+    }
+
+    #[test]
+    fn refuses_every_key_of_small_order() {
+        for point in small_order_points() {
+            assert_eq!(PublicKey::from_bytes(point), None, "{point:02x?}");
+            assert_eq!(public_key(&encode(&point)), None);
+        }
+        // Not a point at all.
+        let mut off = BASE;
+        off[0] ^= 1;
+        let decodes = PublicKey::from_bytes(off).is_some();
+        assert_eq!(decodes, crate::edwards::Point::decode(&off).is_some());
+    }
+
+    #[test]
+    fn refuses_a_forged_proof_under_the_identity_key() {
+        // R = the identity, S = 0: [S]B = R + [k]A holds for any message when A is the identity.
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let mut forged = [0u8; 64];
+        forged[0] = 1;
+        let message = b"althar.relay-link.v1\nany exporter value at all";
+        // ring alone accepts it: this is what the checks above guard against.
+        let ring_alone = UnparsedPublicKey::new(&ED25519, &identity).verify(message, &forged);
+        assert!(ring_alone.is_ok());
+        assert_eq!(public_key(&encode(&identity)), None);
+        // Even handed a small-order R under a real key, verification refuses before the equation.
+        let Some(real) = public_key(&encode(&BASE)) else {
+            panic!("the base point is a key");
+        };
+        assert!(!verify(&real, message, &forged));
+    }
+
+    #[test]
+    fn refuses_a_signature_whose_s_is_not_below_the_order() {
+        let vectors = vectors();
+        let seed = vectors["keys"]["home"]["seed"].as_str().unwrap_or_default();
+        let Some(key) = public_key(
+            vectors["keys"]["home"]["publicKey"]
+                .as_str()
+                .unwrap_or_default(),
+        ) else {
+            panic!("the vectors' home key");
+        };
+        let message = b"a message";
+        let good = sign(seed, message);
+        assert!(verify(&key, message, &good));
+        // S + ℓ verifies in a lax verifier that reduces S; a strict one refuses it.
+        let mut malleated = good;
+        let mut carry = 0u16;
+        for index in 0..32 {
+            let sum =
+                u16::from(malleated[32 + index]) + u16::from(crate::edwards::ORDER[index]) + carry;
+            malleated[32 + index] = sum as u8;
+            carry = sum >> 8;
+        }
+        assert_eq!(carry, 0);
+        assert!(!verify(&key, message, &malleated));
     }
 
     #[test]

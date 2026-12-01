@@ -20,6 +20,8 @@ use crate::{
 pub const DOMAIN: &str = "althar.relay-pass.v1\n";
 /// The most regions a pass may list.
 const MAX_REGIONS: usize = 16;
+/// The longest `kid` read, in bytes, in a pass or a bundle.
+pub const MAX_KID: usize = 256;
 
 /// Who a home belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,7 +49,7 @@ pub struct Pass {
     pub issued_at: Timestamp,
     /// The pass is valid from this instant.
     pub not_before: Timestamp,
-    /// …to this one, inclusive.
+    /// …until this one, which is past it.
     pub not_after: Timestamp,
 }
 
@@ -125,7 +127,8 @@ impl SignedPass {
     pub fn from_json(json: &str) -> Result<Self, PassProblem> {
         let wire: SignedPassWire =
             serde_json::from_str(json).map_err(|_| PassProblem::Malformed("not a signed pass"))?;
-        if !keys::is_id(&wire.kid, "rk_") {
+        // A kid is only ever looked up, never read for what it says; it is bounded only so a log line stays a line.
+        if wire.kid.len() > MAX_KID {
             return Err(PassProblem::Malformed("kid"));
         }
         let signature = keys::signature(&wire.sig).ok_or(PassProblem::Malformed("sig"))?;
@@ -147,7 +150,7 @@ impl SignedPass {
         if now < self.pass.not_before {
             return Err(PassProblem::NotYetValid);
         }
-        if now > self.pass.not_after {
+        if now >= self.pass.not_after {
             return Err(PassProblem::Expired);
         }
         if self.revoked(bundle) {
@@ -163,7 +166,7 @@ impl SignedPass {
     /// signature is that key's.
     pub fn check_signature(&self, bundle: &Bundle) -> Result<(), PassProblem> {
         let key = bundle.key(&self.kid).ok_or(PassProblem::UnknownKey)?;
-        if self.pass.issued_at < key.from || self.pass.issued_at > key.until {
+        if self.pass.issued_at < key.from || self.pass.issued_at >= key.until {
             return Err(PassProblem::KeyWindow);
         }
         if !keys::verify(&key.key, &self.message, &self.signature) {
@@ -214,7 +217,7 @@ impl Pass {
         let issued_at = time(&wire.issued_at, "issuedAt")?;
         let not_before = time(&wire.not_before, "notBefore")?;
         let not_after = time(&wire.not_after, "notAfter")?;
-        if not_before > not_after {
+        if not_before >= not_after {
             return Err(malformed("window"));
         }
         Ok(Self {
@@ -282,9 +285,18 @@ pub(crate) mod tests {
             signed.pass.owner,
             Owner::Organization("org_5d1e0b9a7c3f42e8b6a1d0c9e8f7a6b5".into())
         );
-        // The window is inclusive at both ends.
+        // The window starts at notBefore and ends just before notAfter, with no leeway either side.
         assert_eq!(signed.check(&bundle, signed.pass.not_before, "eu"), Ok(()));
-        assert_eq!(signed.check(&bundle, signed.pass.not_after, "eu"), Ok(()));
+        let last = signed.pass.not_after.add_millis(-1);
+        assert_eq!(signed.check(&bundle, last, "eu"), Ok(()));
+        assert_eq!(
+            signed.check(&bundle, signed.pass.not_after, "eu"),
+            Err(PassProblem::Expired)
+        );
+        assert_eq!(
+            signed.check(&bundle, signed.pass.not_before.add_millis(-1), "eu"),
+            Err(PassProblem::NotYetValid)
+        );
     }
 
     #[test]
@@ -344,11 +356,40 @@ pub(crate) mod tests {
             bundle["keys"][0]["from"] = json!("2026-11-30T14:20:00.001Z");
         });
         assert_eq!(signed.check(&later, now, "eu"), Err(PassProblem::KeyWindow));
-        let exact = bundle_with(|bundle| {
-            bundle["keys"][0]["from"] = json!("2026-11-30T14:20:00.000Z");
+        // from ≤ issuedAt < until: a key whose window ends at the pass's issue didn't sign it.
+        let ends_at_issue = bundle_with(|bundle| {
             bundle["keys"][0]["until"] = json!("2026-11-30T14:20:00.000Z");
         });
+        assert_eq!(
+            signed.check(&ends_at_issue, now, "eu"),
+            Err(PassProblem::KeyWindow)
+        );
+        let exact = bundle_with(|bundle| {
+            bundle["keys"][0]["from"] = json!("2026-11-30T14:20:00.000Z");
+            bundle["keys"][0]["until"] = json!("2026-11-30T14:20:00.001Z");
+        });
         assert_eq!(signed.check(&exact, now, "eu"), Ok(()));
+        // The key's window is about the issue, never about now: a key retired since still vouches for the pass.
+        let retired = bundle_with(|bundle| {
+            bundle["keys"][0]["until"] = json!("2026-12-01T00:00:00.000Z");
+        });
+        assert_eq!(signed.check(&retired, now, "eu"), Ok(()));
+    }
+
+    #[test]
+    fn looks_a_kid_up_without_reading_anything_into_it() {
+        let now = at("2026-12-01T09:00:00.000Z");
+        let kid = "not shaped like an id at all";
+        let mut value = signed(|_| {});
+        value["kid"] = json!(kid);
+        let Ok(signed) = pass(&value) else {
+            panic!("any kid reads");
+        };
+        assert_eq!(signed.kid, kid);
+        let bundle = bundle_with(|bundle| bundle["keys"][0]["kid"] = json!(kid));
+        assert_eq!(signed.check(&bundle, now, "eu"), Ok(()));
+        value["kid"] = json!("k".repeat(MAX_KID + 1));
+        assert_eq!(pass(&value).err(), Some(PassProblem::Malformed("kid")));
     }
 
     #[test]
@@ -454,10 +495,13 @@ pub(crate) mod tests {
                 Err(PassProblem::Malformed(_))
             ));
         }
-        let bad_kid = signed(|_| {}).to_string().replace("rk_", "rx_");
+        let mut small_order = signed(|_| {});
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        small_order["pass"]["key"] = json!(keys::encode(&identity));
         assert_eq!(
-            SignedPass::from_json(&bad_kid).err(),
-            Some(PassProblem::Malformed("kid"))
+            pass(&small_order).err(),
+            Some(PassProblem::Malformed("key"))
         );
     }
 }
