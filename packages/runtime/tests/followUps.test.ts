@@ -651,6 +651,49 @@ describe('what follows a turn’s end', () => {
     })
   })
 
+  it.effect('says so once a launch, however many of this launch’s ends wait, and its module’s loop with them', () => {
+    const warned: Array<string> = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === 'Warn') warned.push(String(Array.isArray(message) ? message[0] : message))
+    })
+    return Effect.gen(function* () {
+      const file = profile()
+      yield* Effect.gen(function* () {
+        yield* owe(yield* project, ended('old'))
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+      yield* Effect.gen(function* () {
+        const projectId = yield* project
+        const followUps = yield* FollowUps
+        const events = yield* Queue.unbounded<LiveEvent>()
+        const gate = yield* Deferred.make<void>()
+        const runs = running()
+        yield* followUps.after(
+          'Test.slow',
+          ['TurnEnded'],
+          (turn, { afterRestart }) =>
+            runs.run(`${turn.turnId}${afterRestart ? ' again' : ''}`, afterRestart ? Deferred.await(gate) : Effect.void),
+          { among: { name: 'Test.heard', events: Stream.fromQueue(events), heard: () => Effect.void } },
+        )
+        yield* followUps.resume
+        // Two of this launch's turns end, and its module hears them, while what the earlier launch owed takes long.
+        const [one, two] = [ended('live-1'), ended('live-2')]
+        yield* end(projectId, one)
+        yield* end(projectId, two)
+        yield* Queue.offerAll(events, [one, two])
+        yield* turns
+        yield* TestClock.adjust(SLOW_AGAIN)
+        yield* turns
+        assert.deepStrictEqual(
+          warned.filter((line) => line.includes('taking long')),
+          ['What an earlier launch owed Test.slow is taking long: it hears nothing until it is over'],
+        )
+        yield* Deferred.succeed(gate, undefined)
+        yield* settle()
+        assert.deepStrictEqual(runs.seen.order, ['+old again', '-old again', '+live-1', '-live-1', '+live-2', '-live-2'])
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(launch(file), Logger.layer([logger]))))
+    })
+  })
+
   it.effect('lets go what waited for its place as its module’s loop dies, before what comes after, and warns', () => {
     const warned: Array<string> = []
     const logger = Logger.make(({ logLevel, message }) => {
