@@ -16,6 +16,7 @@ import {
 } from '@althar/transport-node'
 import { Clock, Effect, Queue, type Scope } from 'effect'
 
+import { Background } from './Background'
 import { DevicePairings } from './DevicePairings'
 import { Instance } from './Instance'
 import { doorway, MAX_BODY, rejected, reply, type Services } from './networkApi'
@@ -297,16 +298,14 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
     }
 
     // A stream whose TLS isn't through in 10 seconds, or that isn't through to the API in 20, is let go.
-    yield* Effect.forkScoped(
-      Effect.forever(
-        Effect.gen(function* () {
-          yield* Effect.sleep('1 second')
-          const now = yield* Clock.currentTimeMillis
-          for (const stream of held)
-            if (!stream.through && (now - stream.at >= THROUGH_WITHIN || (!stream.secure && now - stream.at >= HANDSHAKE_WITHIN)))
-              cut(stream)
-        }),
-      ),
+    yield* (yield* Background).every(
+      'relayedDoor.sweep',
+      '1 second',
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis
+        for (const stream of held)
+          if (!stream.through && (now - stream.at >= THROUGH_WITHIN || (!stream.secure && now - stream.at >= HANDSHAKE_WITHIN))) cut(stream)
+      }),
     )
     yield* pairings.relayed([...given.names])
     yield* Effect.addFinalizer(() =>
@@ -439,23 +438,27 @@ export const serveRelay = (given: RelayOptions): Effect.Effect<RelayLink, ApiErr
     }).pipe(Effect.mapError((error) => refused(error.message)))
     const renewal = given.renewal
     if (renewal !== undefined)
-      yield* Effect.forkScoped(
+      yield* (yield* Background).run('relayedDoor.renewal', (loop) =>
         Effect.forever(
           Effect.gen(function* () {
-            yield* Effect.raceFirst(Effect.sleep(RENEWAL_LOOK), Queue.take(asked))
-            const read = yield* renewal
-            const next = readRelayPass(read, { home: instance.homeId, key: given.relayKey.publicKey })
-            if (!next.ok || next.signed.pass.serial === (yield* link.pass).serial) return
-            yield* link.renew(read)
-            yield* door.rename(relayNamesOf(instance.homeId, next.signed.pass.regions, given.domain))
-          }).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning(
-                'This home’s renewed relay pass couldn’t be taken; it keeps the one it has.',
-                error instanceof Error ? error.message : 'Its pass couldn’t be read.',
+            yield* Effect.raceFirst(loop.sleep(RENEWAL_LOOK), Queue.take(asked))
+            yield* loop.round(
+              Effect.gen(function* () {
+                const read = yield* renewal
+                const next = readRelayPass(read, { home: instance.homeId, key: given.relayKey.publicKey })
+                if (!next.ok || next.signed.pass.serial === (yield* link.pass).serial) return
+                yield* link.renew(read)
+                yield* door.rename(relayNamesOf(instance.homeId, next.signed.pass.regions, given.domain))
+              }).pipe(
+                Effect.catch((error) =>
+                  Effect.logWarning(
+                    'This home’s renewed relay pass couldn’t be taken; it keeps the one it has.',
+                    error instanceof Error ? error.message : 'Its pass couldn’t be read.',
+                  ),
+                ),
               ),
-            ),
-          ),
+            )
+          }),
         ),
       )
     return link
