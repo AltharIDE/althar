@@ -39,6 +39,7 @@ import { roundsNow } from './plansAndReviews'
 import { Policies, usageLimitOf } from './Policies'
 import { filesLine } from './pullRequestWords'
 import { type Answered, Questions } from './Questions'
+import { admitAttempt, moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
 import { evidenceFolderOf, reviewCopyOf, snapshotForReview } from './reviewCopy'
 import { type LimitedStep, type RunCapacityDependencies, makeRunCapacity } from './runCapacity'
@@ -525,17 +526,15 @@ export class Runs extends Context.Service<
           else yield* change('nodes', nodeId, { state: 'running' })
           const [previous] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM node_attempts WHERE node_id = ${nodeId}`
           const attemptId = yield* newId(Ids.nodeAttempt)
-          yield* sql`INSERT INTO node_attempts ${sql.insert({
+          yield* admitAttempt({
             id: attemptId,
             projectId: run.projectId,
             nodeId,
             attemptNumber: (previous?.n ?? 0) + 1,
             runAttemptId: run.runAttemptId,
-            controllerGeneration: 1,
-            state: 'admitted',
             input: JSON.stringify(input),
             admittedAt: at,
-          })}`
+          })
           yield* fact({
             projectId: run.projectId,
             aggregateType: 'node_attempt',
@@ -556,10 +555,13 @@ export class Runs extends Context.Service<
        */
       const waitForPlace = (run: Pick<RunRow, 'projectId'>, attemptId: string, place: Place, since?: string) =>
         Effect.gen(function* () {
-          const revision = yield* change('node_attempts', attemptId, {
-            state: 'held',
-            holdReason: 'machine_busy',
-            output: JSON.stringify({ place, since: since ?? (yield* timestamp) } satisfies Waiting),
+          const revision = yield* moveAttempt(attemptId, {
+            to: 'held',
+            set: {
+              holdReason: 'machine_busy',
+              output: JSON.stringify({ place, since: since ?? (yield* timestamp) } satisfies Waiting),
+            },
+            by: 'Runs.waitForPlace',
           })
           yield* fact({
             projectId: run.projectId,
@@ -585,13 +587,16 @@ export class Runs extends Context.Service<
           const [now] = yield* sql<{ attempt: string }>`SELECT state AS attempt FROM node_attempts WHERE id = ${attemptId}`
           if (now === undefined || now.attempt === 'cancelled' || !(yield* going(run))) return 'stopped' as const
           if (!['admitted', 'running', 'waiting_attention', 'held'].includes(now.attempt)) return 'past' as const
-          const revision = yield* change('node_attempts', attemptId, {
-            state: 'running',
-            holdReason: null,
-            providerSessionId: sessionId,
-            startedAt: yield* timestamp,
-            // One that waited, for a place or a reset, starts with nothing said yet.
-            ...(fresh || now.attempt === 'held' ? { output: null } : {}),
+          const revision = yield* moveAttempt(attemptId, {
+            to: 'running',
+            set: {
+              holdReason: null,
+              providerSessionId: sessionId,
+              startedAt: yield* timestamp,
+              // One that waited, for a place or a reset, starts with nothing said yet.
+              ...(fresh || now.attempt === 'held' ? { output: null } : {}),
+            },
+            by: 'Runs.started',
           })
           yield* fact({
             projectId: run.projectId,
@@ -624,7 +629,11 @@ export class Runs extends Context.Service<
       ) =>
         Effect.gen(function* () {
           const at = yield* timestamp
-          const revision = yield* change('node_attempts', attempt.id, { state, output: JSON.stringify(output), endedAt: at })
+          const revision = yield* moveAttempt(attempt.id, {
+            to: state,
+            set: { output: JSON.stringify(output), endedAt: at },
+            by: 'Runs.ended',
+          })
           yield* change('nodes', attempt.nodeId, { state })
           yield* fact({
             projectId: run.projectId,
@@ -956,7 +965,11 @@ export class Runs extends Context.Service<
             sql.withTransaction(
               Effect.gen(function* () {
                 const admission = yield* admit(run, 'publish', 0, { end })
-                const revision = yield* change('node_attempts', admission.attemptId, { state: 'running', startedAt: yield* timestamp })
+                const revision = yield* moveAttempt(admission.attemptId, {
+                  to: 'running',
+                  set: { startedAt: yield* timestamp },
+                  by: 'Runs.conclude',
+                })
                 yield* fact({
                   projectId: run.projectId,
                   aggregateType: 'node_attempt',
@@ -1094,7 +1107,11 @@ export class Runs extends Context.Service<
               if (info.why === 'local_cause' && attempt !== null && now?.attempt !== 'running') return false
               if (attempt !== null) {
                 // One held for a limit, whose handover didn't go through, waits on the person instead.
-                const revision = yield* change('node_attempts', attempt.id, { state: 'waiting_attention', holdReason: null })
+                const revision = yield* moveAttempt(attempt.id, {
+                  to: 'waiting_attention',
+                  set: { holdReason: null },
+                  by: 'Runs.stuckAsked',
+                })
                 yield* fact({
                   projectId: run.projectId,
                   aggregateType: 'node_attempt',
@@ -1168,19 +1185,22 @@ export class Runs extends Context.Service<
               // second to see it finds the step held already, or gone on.
               const [now] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attemptId}`
               if (now?.state !== 'running' || !(yield* going(run))) return false
-              const revision = yield* change('node_attempts', attemptId, {
-                state: 'held',
-                holdReason: 'agent_unavailable',
-                output: JSON.stringify({
-                  heldFor: agentId,
-                  until,
-                  model: told.model ?? null,
-                  offline: false,
-                  tries: 0,
-                  service: agent,
-                  failure: words,
-                  local: { words, key: told.cause?.key ?? '', ...(told.cause?.path === undefined ? {} : { path: told.cause.path }) },
-                } satisfies typeof Hold.Encoded),
+              const revision = yield* moveAttempt(attemptId, {
+                to: 'held',
+                set: {
+                  holdReason: 'agent_unavailable',
+                  output: JSON.stringify({
+                    heldFor: agentId,
+                    until,
+                    model: told.model ?? null,
+                    offline: false,
+                    tries: 0,
+                    service: agent,
+                    failure: words,
+                    local: { words, key: told.cause?.key ?? '', ...(told.cause?.path === undefined ? {} : { path: told.cause.path }) },
+                  } satisfies typeof Hold.Encoded),
+                },
+                by: 'Runs.waitOnCause',
               })
               yield* fact({
                 projectId: run.projectId,
@@ -1304,7 +1324,7 @@ export class Runs extends Context.Service<
                   AND json_extract(q.payload, '$.why') = 'waiting_on_person'
                   AND NOT EXISTS (SELECT 1 FROM attention_requests o WHERE o.node_attempt_id = a.id AND o.state = 'open')`
             : []
-          for (const { attemptId } of waiting) yield* change('node_attempts', attemptId, { state: 'running' })
+          for (const { attemptId } of waiting) yield* moveAttempt(attemptId, { to: 'running', by: 'Runs.answerWaiting' })
           if (open.length > 0 || waiting.length > 0) yield* touchCard(thread.taskId)
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not answer a lead waiting on the person', cause)))
 
@@ -1748,7 +1768,11 @@ export class Runs extends Context.Service<
                 // A delayed turn-start event must not cancel a wait the lead set after reading that instruction.
                 const count = externalWaitOf(one.output)?.instructionCount
                 if (why === 'person' && count !== undefined && count >= (yield* externalInstructions(threadId)).total) continue
-                const revision = yield* change('node_attempts', one.id, { state: 'running', holdReason: null, output: null })
+                const revision = yield* moveAttempt(one.id, {
+                  to: 'running',
+                  set: { holdReason: null, output: null },
+                  by: 'Runs.releaseExternalOn',
+                })
                 yield* fact({
                   projectId: one.projectId,
                   aggregateType: 'node_attempt',
@@ -2119,10 +2143,10 @@ export class Runs extends Context.Service<
             const sql = yield* SqlClient.SqlClient
             const [attempt] = yield* sql<{ nodeId: string }>`SELECT node_id AS nodeId FROM node_attempts WHERE id = ${attemptId}`
             const at = yield* timestamp
-            yield* change('node_attempts', attemptId, {
-              state: 'cancelled',
-              output: JSON.stringify({ nothingBuilt: true }),
-              endedAt: at,
+            yield* moveAttempt(attemptId, {
+              to: 'cancelled',
+              set: { output: JSON.stringify({ nothingBuilt: true }), endedAt: at },
+              by: 'Runs.reviewOn',
             })
             if (attempt !== undefined) yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* addItem({ projectId: run.projectId, threadId: run.threadId }, 'notice', {
@@ -2974,7 +2998,11 @@ export class Runs extends Context.Service<
               const [still] = yield* sql<{ state: string; holdReason: string | null }>`
                 SELECT state, hold_reason FROM node_attempts WHERE id = ${row.attemptId}`
               if (still?.state !== 'held' || still.holdReason !== 'machine_busy') return false
-              const revision = yield* change('node_attempts', row.attemptId, { state: 'admitted', holdReason: null, output: null })
+              const revision = yield* moveAttempt(row.attemptId, {
+                to: 'admitted',
+                set: { holdReason: null, output: null },
+                by: 'Runs.startPlaced',
+              })
               // How long it waited, in milliseconds: what the first turn of the session it starts counts as waiting for a place.
               const placedAfter = Math.max(0, (yield* Clock.currentTimeMillis) - Date.parse(waited.since))
               yield* fact({
@@ -3451,11 +3479,14 @@ export class Runs extends Context.Service<
               SELECT a.id, a.node_id, a.output FROM node_attempts a JOIN nodes n ON n.id = a.node_id
               WHERE n.execution_id = ${current.executionId} AND a.state IN ('ready', 'admitted', 'running', 'waiting_attention', 'verifying', 'held', 'reconciling')`
             for (const attempt of attempts) {
-              const revision = yield* change('node_attempts', attempt.id, {
-                state: 'cancelled',
-                holdReason: null,
-                output: JSON.stringify({ ...(JSON.parse(attempt.output ?? '{}') as Readonly<Record<string, unknown>>), stopped: true }),
-                endedAt: at,
+              const revision = yield* moveAttempt(attempt.id, {
+                to: 'cancelled',
+                set: {
+                  holdReason: null,
+                  output: JSON.stringify({ ...(JSON.parse(attempt.output ?? '{}') as Readonly<Record<string, unknown>>), stopped: true }),
+                  endedAt: at,
+                },
+                by: 'Runs.unstart',
               })
               yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
               yield* fact({

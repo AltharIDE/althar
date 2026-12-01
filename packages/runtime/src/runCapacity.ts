@@ -15,7 +15,8 @@ import { type Limits, NEARLY_OUT, type Out, type Room, lowWords, type outStep, o
 import type { AutoModels } from './modelMoves'
 import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import { type Policies, type UsageLimit, usageLimitOf } from './Policies'
-import { change, fact, timestamp } from './records'
+import { moveAttempt } from './nodeAttempts'
+import { fact, timestamp } from './records'
 import { type Hold, type HoldWhy, type RunRow, type Store, type StuckAnswer, type StuckInfo, pauseWords } from './runRecords'
 import type { Sessions } from './Sessions'
 import { diagnose } from './startCause'
@@ -362,18 +363,21 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
           const until = out?.until ?? new Date(Date.parse(yield* timestamp) + Duration.toMillis(Duration.hours(1))).toISOString()
           // The account and model it was on, so it carries on there at the reset, after a restart too.
           const model = yield* modelOnStep(on.run.taskId, on.step, agentId)
-          const revision = yield* change('node_attempts', on.attemptId, {
-            state: 'held',
-            holdReason: 'usage_limit',
-            output: JSON.stringify({
-              heldFor: agentId,
-              until,
-              account: accountId,
-              model,
-              ...(why === undefined ? {} : { why }),
-              ...(choices === undefined ? {} : { choices }),
-              ...(low === undefined ? {} : { left: low.leftPercent }),
-            } satisfies typeof Hold.Encoded),
+          const revision = yield* moveAttempt(on.attemptId, {
+            to: 'held',
+            set: {
+              holdReason: 'usage_limit',
+              output: JSON.stringify({
+                heldFor: agentId,
+                until,
+                account: accountId,
+                model,
+                ...(why === undefined ? {} : { why }),
+                ...(choices === undefined ? {} : { choices }),
+                ...(low === undefined ? {} : { left: low.leftPercent }),
+              } satisfies typeof Hold.Encoded),
+            },
+            by: 'runCapacity.holdForLimit',
           })
           yield* fact({
             projectId: on.run.projectId,
@@ -628,19 +632,22 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
         Effect.gen(function* () {
           const [still] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${on.attemptId}`
           if (still?.state !== 'running' || !(yield* going(on.run))) return false
-          const revision = yield* change('node_attempts', on.attemptId, {
-            state: 'held',
-            holdReason: 'agent_unavailable',
-            output: JSON.stringify({
-              heldFor: agentId,
-              until: held.until,
-              account: accountId,
-              model,
-              offline: held.offline,
-              tries: held.tries,
-              service,
-              failure: held.failure,
-            } satisfies typeof Hold.Encoded),
+          const revision = yield* moveAttempt(on.attemptId, {
+            to: 'held',
+            set: {
+              holdReason: 'agent_unavailable',
+              output: JSON.stringify({
+                heldFor: agentId,
+                until: held.until,
+                account: accountId,
+                model,
+                offline: held.offline,
+                tries: held.tries,
+                service,
+                failure: held.failure,
+              } satisfies typeof Hold.Encoded),
+            },
+            by: 'runCapacity.holdForConnection',
           })
           yield* fact({
             projectId: on.run.projectId,

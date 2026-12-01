@@ -25,6 +25,7 @@ import { answeredIn, issueCardsWaiting, keepWaitsIn, quickIn, undraftedIn } from
 import { Launches } from './Launches'
 import { Plans } from './Plans'
 import { touchQuestion } from './Questions'
+import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
 import { repliedAt } from './replied'
 import { retitleTask } from './taskTitle'
@@ -331,11 +332,10 @@ export class Tasks extends Context.Service<
             JOIN workflow_executions e ON e.id = n.execution_id
             WHERE e.run_id = ${run.id} AND a.state IN ('ready', 'admitted', 'running', 'waiting_attention', 'verifying', 'held', 'reconciling')`
           for (const attempt of attempts) {
-            const revision = yield* change('node_attempts', attempt.id, {
-              state: 'cancelled',
-              holdReason: null,
-              output: stoppedOutput(attempt.output),
-              endedAt: at,
+            const revision = yield* moveAttempt(attempt.id, {
+              to: 'cancelled',
+              set: { holdReason: null, output: stoppedOutput(attempt.output), endedAt: at },
+              by: 'Tasks.suspend',
             })
             yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* fact({

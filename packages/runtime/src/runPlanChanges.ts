@@ -14,6 +14,7 @@ import type { MergeReviews } from './MergeReviews'
 import { PlanParameters, type PlanStep, type TaskEnd, endingOf } from './planParameters'
 import { roundsNow } from './plansAndReviews'
 import { touchQuestion } from './Questions'
+import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
 import { ReviewRefused } from './Reviews'
 import {
@@ -615,11 +616,10 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
                   AND a.state IN ('admitted', 'running', 'waiting_attention', 'held')`
           const at = yield* timestamp
           for (const attempt of reviews) {
-            const ended = yield* change('node_attempts', attempt.id, {
-              state: 'cancelled',
-              holdReason: null,
-              output: JSON.stringify({ skipped: true }),
-              endedAt: at,
+            const ended = yield* moveAttempt(attempt.id, {
+              to: 'cancelled',
+              set: { holdReason: null, output: JSON.stringify({ skipped: true }), endedAt: at },
+              by: 'runPlanChanges.skipReview',
             })
             yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* fact({

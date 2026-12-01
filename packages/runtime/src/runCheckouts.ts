@@ -26,6 +26,7 @@ import {
   waitMove,
 } from './local'
 import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
+import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
 import { type CheckoutHold, type Place, type RunRow, type Store, type StuckInfo, waitingOf } from './runRecords'
 import type { Sessions } from './Sessions'
@@ -95,10 +96,10 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
     /** Holds a first step for its checkout, with what it waits for: inside the caller's transaction. */
     const holdForCheckout = (run: RunRow, attemptId: string, hold: CheckoutHold) =>
       Effect.gen(function* () {
-        const revision = yield* change('node_attempts', attemptId, {
-          state: 'held',
-          holdReason: 'checkout',
-          output: JSON.stringify(hold),
+        const revision = yield* moveAttempt(attemptId, {
+          to: 'held',
+          set: { holdReason: 'checkout', output: JSON.stringify(hold) },
+          by: 'runCheckouts.holdForCheckout',
         })
         yield* fact({
           projectId: run.projectId,

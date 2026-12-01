@@ -39,6 +39,7 @@ import type { Instance, InstanceInfo } from './Instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from './Limits'
 import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import type { Questions } from './Questions'
+import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
 import type { LimitedStep } from './runCapacity'
 import {
@@ -411,10 +412,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                     SELECT id FROM node_attempts WHERE node_id = ${attempt.nodeId} AND id != ${attemptId}
                       AND state NOT IN ('failed', 'cancelled', 'succeeded') LIMIT 1`
                 if (other !== undefined) return false
-                const revision = yield* change('node_attempts', attemptId, {
-                  state: 'waiting_attention',
-                  holdReason: null,
-                  endedAt: null,
+                const revision = yield* moveAttempt(attemptId, {
+                  to: 'waiting_attention',
+                  set: { holdReason: null, endedAt: null },
+                  by: 'runRecovery.reopenStuck',
                 })
                 yield* change('nodes', attempt.nodeId, { state: 'running' })
                 yield* fact({
@@ -509,18 +510,21 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             // Stopped since the answer, the step waits for the person to resume it, not for the reset.
             const [still] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attemptId}`
             if (still?.state !== 'waiting_attention' || !(yield* going(current))) return false
-            const revision = yield* change('node_attempts', attemptId, {
-              state: 'held',
-              holdReason: 'usage_limit',
-              output: JSON.stringify({
-                heldFor: agentId,
-                until,
-                account: info.limit?.accountId ?? null,
-                model,
-                why: 'asked',
-                // Who could take it over still, so the person can change their mind before the reset.
-                ...(info.limit === undefined ? {} : { choices: info.limit.choices }),
-              } satisfies typeof Hold.Encoded),
+            const revision = yield* moveAttempt(attemptId, {
+              to: 'held',
+              set: {
+                holdReason: 'usage_limit',
+                output: JSON.stringify({
+                  heldFor: agentId,
+                  until,
+                  account: info.limit?.accountId ?? null,
+                  model,
+                  why: 'asked',
+                  // Who could take it over still, so the person can change their mind before the reset.
+                  ...(info.limit === undefined ? {} : { choices: info.limit.choices }),
+                } satisfies typeof Hold.Encoded),
+              },
+              by: 'runRecovery.waitForReset',
             })
             yield* fact({
               projectId: current.projectId,
@@ -599,7 +603,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               const [still] = yield* sql<{ state: string; holdReason: string | null }>`
                   SELECT state, hold_reason FROM node_attempts WHERE id = ${held.attemptId}`
               if (still?.state !== 'held' || still.holdReason !== 'usage_limit' || !(yield* going(current))) return false
-              const revision = yield* change('node_attempts', held.attemptId, { state: 'admitted', holdReason: null, output: null })
+              const revision = yield* moveAttempt(held.attemptId, {
+                to: 'admitted',
+                set: { holdReason: null, output: null },
+                by: 'runRecovery.handOverHeld',
+              })
               yield* fact({
                 projectId: current.projectId,
                 aggregateType: 'node_attempt',
@@ -688,11 +696,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 Effect.gen(function* () {
                   const at = yield* timestamp
                   // One held for a limit and handed on ends with its hold.
-                  const revision = yield* change('node_attempts', attempt.id, {
-                    state,
-                    holdReason: null,
-                    output: JSON.stringify(output),
-                    endedAt: at,
+                  const revision = yield* moveAttempt(attempt.id, {
+                    to: state,
+                    set: { holdReason: null, output: JSON.stringify(output), endedAt: at },
+                    by: 'runRecovery.carryOn',
                   })
                   yield* change('nodes', attempt.nodeId, { state })
                   yield* fact({
@@ -1125,7 +1132,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           }
           // A lead that asked the person a question still waits on them: their answer carries the step on.
           if (step.nodeKey !== 'review' && (yield* asking(current.threadId))) {
-            const revision = yield* change('node_attempts', step.attemptId, { state: 'waiting_attention' })
+            const revision = yield* moveAttempt(step.attemptId, { to: 'waiting_attention', by: 'runRecovery.interrupted' })
             yield* fact({
               projectId: current.projectId,
               aggregateType: 'node_attempt',
@@ -1301,10 +1308,13 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                   return false
                 }
                 // Back from the connection, it keeps how often its service failed, so one that keeps failing comes to the person.
-                const revision = yield* change('node_attempts', held.attemptId, {
-                  state: 'running',
-                  holdReason: null,
-                  output: connection === undefined || connection.tries === 0 ? null : JSON.stringify({ tries: connection.tries }),
+                const revision = yield* moveAttempt(held.attemptId, {
+                  to: 'running',
+                  set: {
+                    holdReason: null,
+                    output: connection === undefined || connection.tries === 0 ? null : JSON.stringify({ tries: connection.tries }),
+                  },
+                  by: 'runRecovery.resumeHeld',
                 })
                 yield* fact({
                   projectId: current.projectId,
@@ -1618,10 +1628,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 yield* waitForPlace(current, step.attemptId, { how: 'answered', info, answer })
                 return false
               }
-              const revision = yield* change('node_attempts', step.attemptId, {
-                state: 'admitted',
-                holdReason: null,
-                output: JSON.stringify({ externalResume: note }),
+              const revision = yield* moveAttempt(step.attemptId, {
+                to: 'admitted',
+                set: { holdReason: null, output: JSON.stringify({ externalResume: note }) },
+                by: 'runRecovery.pollExternal',
               })
               yield* fact({
                 projectId: current.projectId,
