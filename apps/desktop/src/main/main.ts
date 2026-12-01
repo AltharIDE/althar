@@ -1,72 +1,63 @@
-import { windowFolderOf } from './windowFolder'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-import { locations as locationsOf } from './locations'
-import { startHomeConnections } from './homes/main'
-
-import { FIRST_CHROME_WAIT } from './desktopChrome'
-import { startDictation } from './dictation'
-import { holdEdge } from './edgeWindows'
-import { startAtLogin, startedAtLogin, startLaunch } from './launch'
-import { startLogs } from './logs'
-import { showMenu } from './menu'
-import { idle, isQuitAnswer, type QuitAnswer, type QuitQuestion, type Work, workIn } from './quitWork'
-import { writeAppPreference } from './preferences'
-import { holdPreferences } from './heldPreferences'
-import { followAppearance } from './appearance'
-import { PICTURE_SCHEME } from './pictureAddress'
 import { CANVAS_SCHEME, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
-import { startReports } from './report/reports'
-import { holdUpdates } from './updater'
-import type { UpdateGlance } from './updates'
-import { startUsage } from './usage'
-import { startCrashReports } from './crashes'
+import { app, BrowserWindow, crashReporter, Notification, protocol, safeStorage } from 'electron'
+
+import { followAppearance } from './appearance'
 import { startAttention } from './attention'
 import { startBrowser } from './browser/main'
 import { showCanvases } from './canvases/main'
 import { startComputerUse } from './computer/main'
+import { startCrashReports } from './crashes'
+import { FIRST_CHROME_WAIT } from './desktopChrome'
+import { startDictation } from './dictation'
+import { holdEdge } from './edgeWindows'
 import { answerFolders } from './folders'
+import { holdPreferences } from './heldPreferences'
+import { startHomeConnections } from './homes/main'
+import { tell } from './ipc'
+import { passwordStore, protectConnectionCredential, sealsWithPortal, withPortalFeature } from './keyring'
+import { startAtLogin, startedAtLogin, startLaunch } from './launch'
+import { locations as locationsOf } from './locations'
+import { startLogs } from './logs'
+import { showMenu } from './menu'
+import { PICTURE_SCHEME } from './pictureAddress'
 import { answerPlaces, taskFoldersAtStart } from './places'
+import { askingToQuit } from './quit'
+import { startReports } from './report/reports'
+import { runtimeProcess } from './runtimeProcess'
 import { answerSeals } from './sealing'
 import { answerSystem } from './system'
-import { workerHome } from './workerHome'
-import { runtimeProcess } from './runtimeProcess'
-
-import { app, BrowserWindow, crashReporter, Notification, protocol, safeStorage } from 'electron'
-
+import { holdUpdates } from './updater'
+import type { UpdateGlance } from './updates'
+import { startUsage } from './usage'
+import { windowFolderOf } from './windowFolder'
 import { startWindows } from './windows'
-import { hearOnce, stopHearing, tell } from './ipc'
-import { protectConnectionCredential, passwordStore, sealsWithPortal, withPortalFeature } from './keyring'
+import { workerHome } from './workerHome'
 
 /*
  * Electron's main process (docs/architecture/02): windows, the app's
  * lifecycle, and a narrow bridge. It holds no workflow rules and no project
- * state. It starts the runtime in a utility process and restarts it if it
- * crashes, gives each window a message port to it, and on quit asks the
- * runtime to stop its sessions before the app goes. Folders reach the runtime
- * from here, never from the window, which gets a grant for each: one the
- * person picked or dropped, or one of the repositories it found where people
- * keep code (repositories.ts), for the first screen and a new project to
- * offer. It seals and opens the runtime's secrets, such as a code host's
- * token, with Electron's safeStorage; in a Flatpak it prefers the app-specific
- * Secret portal key and falls back only to a safe session keyring. The runtime keeps secrets sealed and never
- * holds the key. It gives the Dock the icon the
- * person chose, and puts Althar at the edge of the screen (edgeWindows.ts):
- * round the notch, or in the menu bar. It keeps the app's own preferences
- * (appPreferences.ts) and acts on them: the Mac kept awake while work runs
- * (awake.ts), and which notifications show, with a sound or not, and the
- * Dock's count (notify.ts).
- * Dictation's microphone, model and speech process are in dictation.ts.
- * The pages beside a conversation are in browser/ (ADR-100): each in its
- * owner's own session, with none of Althar's bridge.
- * A packaged app updates itself (updater.ts): it never restarts into an
- * update while work runs, and only when the person asks, or as they quit.
- * Anonymous usage data goes from here alone (usageData.ts): what the runtime
- * says happened, Althar opening and an update installed, each only while
- * the person's switch is on. So do crash reports (crashReports.ts), behind a
- * switch of their own: what main, the window and the runtime couldn't
- * handle, a process that stopped, and a native crash, masked.
+ * state. This file only puts its parts together, in the order they start:
+ * the process as it must be before the app is ready (its name, the keyring
+ * it asks for, its folder, Crashpad, one Althar to a profile, the schemes it
+ * serves), then each part, what each does once the app is ready, and
+ * quitting. Each part is a module that holds its own, takes what it uses and
+ * answers its own channels to the window, every one through ipc.ts, as
+ * ../channels.ts names them (ARCHITECTURE.md, "The main process"): this
+ * launch's log and first screen (launch.ts); the app's own preferences
+ * (heldPreferences.ts) and its appearance; what needs the person, outside
+ * the window, and the Mac kept awake while work runs (attention.ts); usage
+ * data and crash reports, each behind its switch (usage.ts, crashes.ts);
+ * Althar's own windows (windows.ts); homes on other computers (homes/); the
+ * runtime's utility process, which starts and restarts as it crashes, and
+ * each window's port to it (runtimeProcess.ts); computer use, the pages and
+ * the canvases beside the conversations (computer/, browser/, canvases/);
+ * what the runtime and the window ask of this computer: seals, folders,
+ * places, the system's bits and a worker's home; updates, the edge of the
+ * screen, the menu, dictation and Report a problem; and Quit with work
+ * under way (quit.ts).
  */
 
 const here = import.meta.dirname
@@ -74,12 +65,6 @@ const here = import.meta.dirname
 const SHUTDOWN_GRACE = 20_000
 
 let quitting = false
-/* The person has said Quit, or nothing is at work: the runtime may be asked to stop. */
-let quitConfirmed = false
-/* Quit asked what it stops and is waiting on the person: another Quit meanwhile is their yes. */
-let quitAsking: { readonly settle: (answer: QuitAnswer) => void } | undefined
-/* The person chose to keep working in the background: closing the last window doesn't quit, even after reopening it. */
-let keepingOn = false
 let dictation: ReturnType<typeof startDictation> | undefined
 
 /*
@@ -104,11 +89,6 @@ if (fakeMicrophone) {
  * them puts its own catcher in.
  */
 const quiet = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIET === '1'
-/*
- * The end-to-end tests close the app with work still running, which Quit would ask about and wait on: they quit without
- * asking, unless a spec of Quit's own says otherwise (ALTHAR_QUIT_WITHOUT_ASKING=0).
- */
-const quitWithoutAsking = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIT_WITHOUT_ASKING === '1'
 if (quiet) Notification.isSupported = () => false
 /* The end-to-end tests' PostHog, on this computer (ALTHAR_FAKE_POSTHOG): usage data goes there, under a key of its own. Packaged builds leave this out. */
 const fakePostHog = __ALTHAR_TEST_HOOKS__ ? (process.env.ALTHAR_FAKE_POSTHOG ?? '') : ''
@@ -198,7 +178,7 @@ const appearance = followAppearance(
 const preferences = holdPreferences({
   profile: () => locations().profile,
   read: (kept) => {
-    keepingOn = kept.keepWorkingOnClose
+    quit.keepOn(kept.keepWorkingOnClose)
     attention.wants(kept)
     appearance.apply()
     // A count the runtime gave before the file was read is shown again as the person has it.
@@ -206,7 +186,7 @@ const preferences = holdPreferences({
   },
   changed: (key, now) => {
     if (key === 'openAtLogin') startAtLogin(now.openAtLogin)
-    if (key === 'keepWorkingOnClose') keepingOn = now.keepWorkingOnClose
+    if (key === 'keepWorkingOnClose') quit.keepOn(now.keepWorkingOnClose)
     attention.wants(now)
     if (key === 'appearance') appearance.apply()
     if (key === 'showLoad') runtime.meter()
@@ -258,9 +238,7 @@ const windows = startWindows({
   connect: (window) => runtime.connect(window),
   hidePages: (window) => browser.hideIn(window),
   // Off a Mac, closing Althar's last window quits, as it did before the edge kept pages of its own open, unless the person chose to keep working in the background.
-  lastClosed: () => {
-    if (process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
-  },
+  lastClosed: () => quit.lastClosed(),
   opened: usage.windowOpened,
   preview: (window, url) => worker.preview(window, url),
 })
@@ -300,9 +278,12 @@ const runtime = runtimeProcess({
 
 /* Computer use, as the runtime's tools ask for it and Althar's window allows it (computer/main.ts). */
 const computers = startComputerUse({ here, runtime, windows, quitting: () => quitting })
+// Nothing runs without the runtime; a new one says again.
 runtime.gone(attention.stopped)
 
+/* The runtime's secrets, sealed and opened as it asks (sealing.ts). */
 answerSeals(runtime, portal)
+
 /* The pages beside the conversations, and the screenshots agents ask for (browser/main.ts). */
 const browser = startBrowser({ here, runtime, windows, preferences, quitting: () => quitting })
 
@@ -427,102 +408,19 @@ app.on('window-all-closed', () => {
   computers.stop('The Althar window closed.')
   // With no window left to draw, macOS still carries on with its background work.
   launch.firstScreen()
-  if (process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
+  quit.lastClosed()
 })
 
-/*
- * Quitting with work under way says what it will stop and asks (DEV-118): the
- * runtime counts the leads and reviews in a turn, the runs going, what
- * agents left running and the terminals running something, and the window asks the person to quit, to keep it all
- * working in the background (where the edge keeps Althar in reach), or to
- * carry on. A Quit asked again while the question is open is their yes. With
- * nothing at work it quits as it always did.
- */
-const NOT_COUNTED: Work = { leads: 0, reviews: 0, runs: 0, left: 0, terminals: 0 }
-const QUIT_ASK_WAIT = 4_000
-/** A spec of Quit's own makes the runtime give no answer (ALTHAR_QUIT_UNANSWERED=1), which waiting out the time would only make slow. */
-const quitUnanswered = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIT_UNANSWERED === '1'
-
-/** The runtime's answer, or nothing for it, if it doesn't give one in time. */
-const askRuntimeWork = () =>
-  quitUnanswered
-    ? Promise.resolve(null)
-    : Promise.race([runtime.ask('work', null), new Promise<null>((resolve) => setTimeout(() => resolve(null), QUIT_ASK_WAIT))])
-
-/**
- * The last window closing quits off a Mac, and so does the last of the app's
- * windows when no edge page is left: two requests for one quit, which is not
- * the person saying yes to the question the first one asks.
- */
-function quitWhenNoneLeft() {
-  if (quitAsking === undefined) app.quit()
-}
-
-/** Asks in the window, and waits for the answer: the window closing is a Cancel. */
-const askInWindow = (question: QuitQuestion, settle: Promise<QuitAnswer>) => {
-  const { window, fresh } = windows.bringForward()
-  const send = () => tell(window.webContents, 'althar:quit-ask', question)
-  if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
-  else send()
-  return new Promise<QuitAnswer>((resolve) => {
-    const gone = () => resolve('cancel')
-    window.once('closed', gone)
-    hearOnce('althar:quit-answer', (_event, answer: unknown) => resolve(isQuitAnswer(answer) ? answer : 'cancel'))
-    void settle.then((answer) => {
-      window.removeListener('closed', gone)
-      resolve(answer)
-    })
-  }).finally(() => {
-    stopHearing('althar:quit-answer')
-    if (!window.isDestroyed()) tell(window.webContents, 'althar:quit-ask', null)
-  })
-}
-
-const askToQuit = async () => {
-  if (quitAsking !== undefined) return quitAsking.settle('quit')
-  let settle: (answer: QuitAnswer) => void = () => undefined
-  let early: QuitAnswer | undefined
-  const asked = new Promise<QuitAnswer>((resolve) => {
-    settle = (answer) => {
-      early ??= answer
-      resolve(answer)
-    }
-  })
-  quitAsking = { settle }
-  try {
-    const work = workIn(await askRuntimeWork())
-    // A runtime that is gone has nothing at work; one that doesn't answer may have, so the question is asked without counts.
-    const unknown = work === null && runtime.current() !== undefined
-    let answer: QuitAnswer
-    if (early !== undefined) answer = early
-    else if (!unknown && (work === null || idle(work))) answer = 'quit'
-    else {
-      const place = await edge.state()
-      const background = place !== undefined && (place.place === 'island' || place.tray)
-      answer = await askInWindow({ work: work ?? NOT_COUNTED, background, update: updates.ready() }, asked)
-    }
-    if (answer === 'quit') {
-      preferences.hold({ keepWorkingOnClose: false })
-      await writeAppPreference(locations().profile, 'keepWorkingOnClose', false).catch((error: unknown) =>
-        logs.error('Could not remember the close choice', { error: String(error) }),
-      )
-      quitConfirmed = true
-      app.quit()
-    } else if (answer === 'background') {
-      keepingOn = true
-      preferences.hold({ keepWorkingOnClose: true })
-      for (const window of windows.all()) window.close()
-      await writeAppPreference(locations().profile, 'keepWorkingOnClose', true).catch((error: unknown) =>
-        logs.error('Could not remember the close choice', { error: String(error) }),
-      )
-    } else if (windows.count() === 0 && process.platform !== 'darwin') {
-      // The window that asked was closed, which is a Cancel; with no edge page either, Althar would be left with nothing to see.
-      windows.bringForward()
-    }
-  } finally {
-    quitAsking = undefined
-  }
-}
+/* Quit with work under way asks the person what to do (quit.ts). */
+const quit = askingToQuit({
+  runtime,
+  windows,
+  edge: edge.state,
+  update: updates.ready,
+  preferences,
+  profile: () => locations().profile,
+  logs,
+})
 
 // Quitting asks the runtime to stop every session and record it, then waits for it, within a limit.
 app.on('before-quit', (event) => {
@@ -534,9 +432,9 @@ app.on('before-quit', (event) => {
     void Promise.all([homes.stopAll(), sendersStopped()]).finally(() => app.exit(0))
     return
   }
-  if (!quitConfirmed && !quitWithoutAsking) {
+  if (!quit.confirmed()) {
     event.preventDefault()
-    void askToQuit()
+    void quit.ask()
     return
   }
   event.preventDefault()
