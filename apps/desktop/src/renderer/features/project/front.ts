@@ -7,7 +7,9 @@ import type {
   ProjectRulesView,
   ProjectTracker,
 } from '@althar/contracts'
-import { type MarkGlance, PermissionPolicy, permissionPolicyText, type ProjectPart, RuleKind } from '@althar/ui'
+import { type ProjectPart } from '@althar/ui/chrome'
+import { PermissionPolicy, permissionPolicyText, RuleKind } from '@althar/ui/foundations'
+import { type MarkGlance } from '@althar/ui/setup'
 import { projectRulesText } from '@althar/ui/screens'
 
 import { productBrand, productName } from '../../shared/products'

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
 import { originStoreOf } from '../src/renderer/features/task/origin'

@@ -1,5 +1,5 @@
 import type { TaskBlocker, TaskPhase } from '@althar/contracts'
-import { TaskStatus } from '@althar/ui'
+import { TaskStatus } from '@althar/ui/foundations'
 
 import { openBlockers } from './blockers'
 

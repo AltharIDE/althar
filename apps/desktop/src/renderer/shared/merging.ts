@@ -1,5 +1,5 @@
 import type { ThreadItem } from '@althar/contracts'
-import type { MergingRow } from '@althar/ui'
+import type { MergingRow } from '@althar/ui/composer'
 
 /*
  * What is on its way into a branch, as the pill on the composer's edge shows

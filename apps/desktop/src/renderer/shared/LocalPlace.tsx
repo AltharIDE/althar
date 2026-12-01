@@ -1,4 +1,5 @@
-import { Icon, Tooltip } from '@althar/ui'
+import { Icon } from '@althar/ui/foundations'
+import { Tooltip } from '@althar/ui/primitives'
 
 import { localText } from './local'
 import s from './LocalPlace.module.css'

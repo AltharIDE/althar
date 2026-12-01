@@ -9,23 +9,11 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import type { BoardTask, ThreadItem } from '@althar/contracts'
 
-import {
-  Behind,
-  DictationTray,
-  LinkButton,
-  ResizeHandle,
-  Room,
-  TaskFace,
-  Thread,
-  ThreadMeasure,
-  ThreadShellProvider,
-  ThreadSkeleton,
-  ProjectHeader,
-  type Pane,
-  keys,
-  modKey,
-  Problem,
-} from '@althar/ui'
+import { ProjectHeader, type Pane } from '@althar/ui/chrome'
+import { Behind, DictationTray } from '@althar/ui/composer'
+import { Room, keys, modKey } from '@althar/ui/foundations'
+import { LinkButton, ResizeHandle, Problem } from '@althar/ui/primitives'
+import { TaskFace, Thread, ThreadMeasure, ThreadShellProvider, ThreadSkeleton } from '@althar/ui/thread'
 
 import { contextMeter } from '../../shared/ContextMeter'
 import {

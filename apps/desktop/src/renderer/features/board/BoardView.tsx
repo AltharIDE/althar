@@ -10,7 +10,6 @@ import {
   type ReviewBrief,
 } from '@althar/contracts'
 import {
-  AbandonTask,
   Board,
   BoardCard as KitBoardCard,
   boardCardText,
@@ -19,40 +18,28 @@ import {
   BoardDivider,
   BoardEmpty,
   type BoardFolds,
-  BoardLane,
   BoardList,
   BranchChip,
-  Button,
   CallCard,
   Fact,
   FactLine,
   FileChips,
   Findings,
   FoldedRow,
-  heldBackWords,
   KeptRow as KitKeptRow,
-  LinkButton,
-  MenuItem,
-  MergeButton,
   NextLine,
   NextRow as KitNextRow,
-  NextStep,
-  Outcome,
   PullChip,
   SettledRow as KitSettledRow,
   ScratchShelf,
   SettleWays,
   StartedBy,
-  TaskKind,
-  TaskStatus,
-  taskStatusText,
   Thumbs,
-  trackOf as trackItems,
   type ChangeMarkTone,
-  unreachable,
-  Wait,
-  Problem,
-} from '@althar/ui'
+} from '@althar/ui/board'
+import { AbandonTask, heldBackWords } from '@althar/ui/chrome'
+import { BoardLane, Outcome, TaskKind, TaskStatus, taskStatusText, unreachable, Wait } from '@althar/ui/foundations'
+import { Button, LinkButton, MenuItem, MergeButton, NextStep, trackOf as trackItems, Problem } from '@althar/ui/primitives'
 import { type ComponentProps, createContext, Fragment, type ReactNode, useContext, useEffect, useState } from 'react'
 
 import { pictureUrl } from '../../../main/pictureAddress'

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-import type { EdgeSpot } from '@althar/ui'
+import type { EdgeSpot } from '@althar/ui/foundations'
 
 import { useServices } from '../../data/services'
 import { type EdgePlace, type EdgeRoom, edgeSpotOf, isEdgePlace } from '../../shared/edge'

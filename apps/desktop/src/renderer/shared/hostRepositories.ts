@@ -4,7 +4,7 @@ import { canCall, type Client } from '../data/client'
 import type { Host } from '../data/services'
 
 import type { ConnectionList, ConnectionSummary, Product, Service } from '@althar/contracts'
-import type { HostedRepository, SetupHost, SetupLimited } from '@althar/ui'
+import type { HostedRepository, SetupHost, SetupLimited } from '@althar/ui/setup'
 
 import { reads } from '../data/reads'
 import { useServices } from '../data/services'

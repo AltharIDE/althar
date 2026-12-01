@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { type AgentStatus, ApiError, type HomeWorker, type HomeWorkers } from '@althar/contracts'
-import { EdgeSpot } from '@althar/ui'
+import { EdgeSpot } from '@althar/ui/foundations'
 
 import { DEFAULT_PREFERENCES } from '../src/main/appPreferences'
 import { CODE_GRACE, CONNECT_DEADLINE, CONNECT_GRACE } from '../src/renderer/features/settings/useAddWorker'
@@ -763,7 +763,7 @@ describe('the Settings tab', () => {
         workers = workers.filter((one) => one.workerId !== id)
       }),
       // The home keeps a worker's number, and reads say it from then on.
-      setWorkerAgentsAtOnce: vi.fn(async (id: string, count: number | null) => {
+      setWorkerAgentsAtOnce: vi.fn(async ({ workerId: id, count }: { readonly workerId: string; readonly count: number | null }) => {
         workers = workers.map((one) =>
           one.workerId !== id || one.atOnce === undefined ? one : { ...one, atOnce: { ...one.atOnce, own: count, count: count ?? 3 } },
         )
@@ -800,7 +800,7 @@ describe('the Settings tab', () => {
     const count = within(page).getByRole('slider', { name: 'Agents at once' })
     count.focus()
     await userEvent.keyboard('{ArrowRight}')
-    expect(client.setWorkerAgentsAtOnce).toHaveBeenCalledWith(working.workerId, 4)
+    expect(client.setWorkerAgentsAtOnce).toHaveBeenCalledWith({ workerId: working.workerId, count: 4 })
     expect(await within(page).findByText('Its tests may slow down')).toBeTruthy()
   })
 
@@ -826,7 +826,7 @@ describe('the Settings tab', () => {
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => ({ enabled: true, workers })),
       setWorkerAgentsAtOnce: vi.fn(
-        (workerId: string) =>
+        ({ workerId }: { readonly workerId: string }) =>
           new Promise<void>((resolve, reject) => {
             answers.push({ workerId, settle: (error) => (error === undefined ? resolve() : reject(error)) })
           }),
@@ -904,7 +904,7 @@ describe('the Settings tab', () => {
     await userEvent.keyboard('{ArrowRight}')
     await userEvent.keyboard('{ArrowLeft}')
     expect(slider().getAttribute('aria-valuenow')).toBe('3')
-    expect(client.setWorkerAgentsAtOnce).toHaveBeenLastCalledWith(worker.workerId, null)
+    expect(client.setWorkerAgentsAtOnce).toHaveBeenLastCalledWith({ workerId: worker.workerId, count: null })
     // The home kept the four, and its read lands while the reset is on its way: the slider stays at the default.
     kept = { ...worker, atOnce: { ...atOnce, own: 4, count: 4 } }
     await act(async () => answers[0]?.())
@@ -944,7 +944,7 @@ describe('the Settings tab', () => {
         if (readFails) throw new Error('The home didn’t answer.')
         return { enabled: true, workers: [kept] }
       }),
-      setWorkerAgentsAtOnce: vi.fn(async (_workerId: string, count: number | null) => {
+      setWorkerAgentsAtOnce: vi.fn(async ({ count }: { readonly count: number | null }) => {
         kept = { ...worker, atOnce: { ...atOnce, own: count, count: count ?? 3 } }
         // The read right after it is kept fails.
         readFails = true

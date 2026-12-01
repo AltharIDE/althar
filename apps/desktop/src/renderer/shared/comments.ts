@@ -1,7 +1,8 @@
 import { Schema } from 'effect'
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 
-import { lineCommentsText, type CommentFact, type ComposerComment } from '@althar/ui'
+import { type CommentFact, type ComposerComment } from '@althar/ui/composer'
+import { lineCommentsText } from '@althar/ui/outputs'
 
 import { DEVICES, isViewport, type Viewport } from '../../main/browser/devices'
 import { pickedOf, type Picked } from '../../main/browser/picked'

@@ -1,5 +1,5 @@
 import type { ClientPage, PhoneAccess, RegisteredClient } from '@althar/contracts'
-import type { PairedPhone, PairPhoneState } from '@althar/ui'
+import type { PairedPhone, PairPhoneState } from '@althar/ui/setup'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 

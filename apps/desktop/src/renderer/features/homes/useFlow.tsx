@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button } from '@althar/ui'
+import { Button } from '@althar/ui/primitives'
 
 import type { HomesHost } from '../../../homes'
 import { useConnect } from './ConnectHome'

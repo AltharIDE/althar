@@ -1,5 +1,6 @@
 import type { PlanStep, TaskStopped } from '@althar/contracts'
-import { TaskStatus, taskStatusText, type TrackItem, trackOf } from '@althar/ui'
+import { TaskStatus, taskStatusText } from '@althar/ui/foundations'
+import { type TrackItem, trackOf } from '@althar/ui/primitives'
 
 /*
  * A task's steps as its card and its header show them: the plan's steps,

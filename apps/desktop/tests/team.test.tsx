@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type BoardSnapshot, type BoardTask } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { BoardView } from '../src/renderer/features/board/BoardView'
 import { lanesOf } from '../src/renderer/features/board/lanes'

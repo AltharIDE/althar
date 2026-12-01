@@ -1,4 +1,4 @@
-import { Brand } from '@althar/ui'
+import { Brand } from '@althar/ui/foundations'
 
 /*
  * The person's MCP servers as the window marks them: the brand of the host

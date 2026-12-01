@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
-import { TaskAsk, Problem } from '@althar/ui'
+import { TaskAsk } from '@althar/ui/coordinator'
+import { Problem } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'

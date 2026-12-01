@@ -4,7 +4,8 @@ import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type BoardCall, type BoardSnapshot, type BoardTask, type ChangeSummary, type ReviewBrief } from '@althar/contracts'
-import { BoardCard, TaskStatus } from '@althar/ui'
+import { BoardCard } from '@althar/ui/board'
+import { TaskStatus } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
 import { ServicesProvider } from '../src/renderer/data/services'

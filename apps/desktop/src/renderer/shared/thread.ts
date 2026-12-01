@@ -11,7 +11,8 @@ import type {
   TurnTime,
   Unfurl,
 } from '@althar/contracts'
-import { Delivery, headingOf, oneLine, PlanState, ToolKind, ToolState } from '@althar/ui'
+import { Delivery, PlanState, ToolKind, ToolState } from '@althar/ui/foundations'
+import { headingOf, oneLine } from '@althar/ui/thread'
 
 import { type Handed, handedBy, type OutputSoFar, type PartHanded, type Ran, ranOf } from './handed'
 import { isSending, locallyReading, messageMove } from './items'

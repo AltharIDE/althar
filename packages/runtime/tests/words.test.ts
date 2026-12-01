@@ -30,7 +30,8 @@ import {
   withIssues,
 } from '../src/pullRequestWords'
 import { listenDue } from '../src/changeRecords'
-import { itemOf, stuckOf } from '../src/Queries'
+import { stuckOf } from '../src/queries/calls'
+import { itemOf } from '../src/queries/items'
 import { changeOf } from '../src/changeSnapshot'
 
 const dana = { id: 'u2', login: 'dana', name: 'Dana', bot: false }

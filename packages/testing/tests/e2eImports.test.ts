@@ -6,7 +6,7 @@ import { expect, test } from 'vite-plus/test'
 
 /*
  * No end-to-end spec imports what Node can't load. Playwright loads a spec, and everything it imports, in Node, which
- * has no CSS: a spec that reaches the UI kit's components (`@althar/ui`, `@althar/ui/screens`) or the renderer's
+ * has no CSS: a spec that reaches the UI kit's components (`@althar/ui/thread`, `@althar/ui/screens`) or the renderer's
  * modules, which import their styles, fails to load, and every spec run with it fails too (#217). What a spec may take
  * from the kit is what reaches no styles, as `@althar/ui/device`. This follows every end-to-end file's imports through
  * the repository's own files and packages, and finds any that reaches a stylesheet, or anything else only Vite loads (an
@@ -127,7 +127,8 @@ test('no end-to-end spec imports what Node can’t load', () => {
 
 test('finds styles through the UI kit’s components and the renderer, and none through what a spec may use', () => {
   const from = (specifier: string) => onlyViteFrom(resolved('apps/desktop/e2e/support.ts', specifier) ?? '')
-  expect(from('@althar/ui')?.at(-1)).toMatch(ONLY_VITE)
+  expect(from('@althar/ui/primitives')?.at(-1)).toMatch(ONLY_VITE)
+  expect(from('@althar/ui/thread')?.at(-1)).toMatch(ONLY_VITE)
   expect(from('@althar/ui/screens')?.at(-1)).toMatch(ONLY_VITE)
   expect(from('../src/renderer/main.tsx')?.at(-1)).toMatch(ONLY_VITE)
   expect(from('@althar/ui/device')).toBeUndefined()

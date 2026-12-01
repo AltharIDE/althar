@@ -82,7 +82,7 @@ check('layers', layers, {
     { filename: at('api/projects.ts'), code: `import { Sessions } from '../Sessions'\nimport { Queries } from '../Queries'` },
     // Packages, and files outside the runtime's src/.
     { filename: at('git.ts'), code: `import { Effect } from 'effect'` },
-    { filename: '/work/packages/ui/src/Button.ts', code: `import { Sessions } from './Sessions'` },
+    { filename: '/work/packages/contracts/src/Api.ts', code: `import { Sessions } from './Sessions'` },
   ],
   invalid: [
     {

@@ -1,19 +1,9 @@
 import { useNavigate } from '@tanstack/react-router'
 
 import { MOST_AT_ONCE } from '@althar/contracts'
-import {
-  AgentsAtOnce,
-  AppVersion,
-  Button,
-  ControlCenter,
-  ControlFoot,
-  ControlFootStart,
-  ControlSheet,
-  fewerOf,
-  IconButton,
-  LinkButton,
-  Problem,
-} from '@althar/ui'
+import { fewerOf } from '@althar/ui/chrome'
+import { Button, IconButton, LinkButton, Problem } from '@althar/ui/primitives'
+import { AgentsAtOnce, AppVersion, ControlCenter, ControlFoot, ControlFootStart, ControlSheet } from '@althar/ui/setup'
 
 import { useServices } from '../../data/services'
 import { useAppVersion } from '../../shared/appVersion'

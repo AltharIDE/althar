@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 
-import { fleetUpdate, type UpdateKind, type UpdateRow, Updates } from '@althar/ui'
+import { type UpdateKind, type UpdateRow, Updates } from '@althar/ui/chrome'
+import { fleetUpdate } from '@althar/ui/setup'
 
 import { LAST_WITHOUT_HOME_SETTINGS, newer } from '../../../homes'
 import { keys, reads } from '../../data/reads'

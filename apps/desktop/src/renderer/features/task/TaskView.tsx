@@ -32,43 +32,26 @@ import {
   workerUnfit,
 } from '@althar/contracts'
 import { useQuery } from '@tanstack/react-query'
+import { SettleWays } from '@althar/ui/board'
 import {
-  CheckoutAsk,
   AbandonTask,
   AttachPullRequest,
-  ChangeView,
   BackCrumb,
-  Button,
-  Delivery,
-  DiffLineKind,
-  type FileView,
-  commandDown,
-  Behind,
-  Goal,
-  keys,
-  modKey,
-  DictationTray,
-  Issue,
-  IssuePart,
-  LinkButton,
-  type ModelInfo,
   TaskHeader,
   type TaskHeaderStep,
   ReachLine,
   type TaskConflicts,
   TaskMenu,
-  TaskStatus,
-  taskStatusText,
-  Thread,
-  ThreadShellProvider,
-  ThreadMeasure,
-  ThreadSkeleton,
   TitleBar,
-  SettleWays,
   TaskParts,
-  Problem,
   TaskWaitedBy,
-} from '@althar/ui'
+} from '@althar/ui/chrome'
+import { Behind, Goal, DictationTray } from '@althar/ui/composer'
+import { Issue, IssuePart } from '@althar/ui/coordinator'
+import { Delivery, DiffLineKind, commandDown, keys, modKey, TaskStatus, taskStatusText } from '@althar/ui/foundations'
+import { ChangeView, type FileView } from '@althar/ui/outputs'
+import { Button, LinkButton, type ModelInfo, Problem } from '@althar/ui/primitives'
+import { CheckoutAsk, Thread, ThreadShellProvider, ThreadMeasure, ThreadSkeleton } from '@althar/ui/thread'
 
 import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls'
 import { text as boardText } from '../board/BoardView'

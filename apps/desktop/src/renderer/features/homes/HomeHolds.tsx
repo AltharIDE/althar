@@ -1,6 +1,7 @@
 import type { KeyboardEvent, ReactNode, SyntheticEvent } from 'react'
 
-import { EmptyState, Icon, type IconName } from '@althar/ui'
+import { Icon, type IconName } from '@althar/ui/foundations'
+import { EmptyState } from '@althar/ui/setup'
 
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/services'

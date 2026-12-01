@@ -73,6 +73,14 @@ export default defineConfig({
         },
       },
       /*
+       * The kit's modules import down its layers, and its areas of parts don't import each other (packages/ui/ARCHITECTURE.md,
+       * "Layers"; lint/layers.js, packages/ui/layers.js).
+       */
+      {
+        files: ['packages/ui/src/**'],
+        rules: { 'althar/layers': 'error' },
+      },
+      /*
        * A call is made in its area, and each package's Api.ts only puts the areas together (lint/areas.js; AGENTS.md,
        * "Where a change goes").
        */

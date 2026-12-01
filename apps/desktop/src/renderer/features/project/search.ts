@@ -1,4 +1,4 @@
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { isProjectSection, type ProjectSection } from '../projectSettings/sections'
 

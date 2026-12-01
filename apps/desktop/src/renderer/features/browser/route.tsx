@@ -1,7 +1,8 @@
 import { createRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { useEffect } from 'react'
 
-import { CommentChip, Room } from '@althar/ui'
+import { CommentChip } from '@althar/ui/composer'
+import { Room } from '@althar/ui/foundations'
 
 import { useServices } from '../../data/services'
 import { rootRoute } from '../../root'

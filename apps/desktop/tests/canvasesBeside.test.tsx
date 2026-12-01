@@ -11,7 +11,8 @@ import {
   type CanvasVersionFacts,
   type ThreadItem,
 } from '@althar/contracts'
-import { DocPanel, ThreadShellProvider, Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
+import { DocPanel, ThreadShellProvider } from '@althar/ui/thread'
 
 import { ServicesProvider } from '../src/renderer/data/services'
 import { useBoard } from '../src/renderer/features/board/useBoard'

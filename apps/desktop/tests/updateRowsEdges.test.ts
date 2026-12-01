@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import type { FleetUpdate } from '@althar/ui'
+import type { FleetUpdate } from '@althar/ui/setup'
 import { homeWelcomeText } from '@althar/ui/screens'
 
 import { appRow, homeRow, rowsText, workersRow } from '../src/renderer/features/updates/rows'

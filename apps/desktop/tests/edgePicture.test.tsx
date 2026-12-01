@@ -1,7 +1,7 @@
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 
-import { ProjectInk } from '@althar/ui'
+import { ProjectInk } from '@althar/ui/foundations'
 
 import { EXAMPLE, IslandPicture, MenuPicture, shownGlance } from '../src/renderer/features/settings/EdgePicture'
 

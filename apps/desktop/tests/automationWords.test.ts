@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { AutomationRunState } from '@althar/ui'
+import { AutomationRunState } from '@althar/ui/foundations'
 
 import { usualLead } from '../src/renderer/features/automations/lead'
 import { blankDefinition } from '../src/renderer/features/automations/useAutomations'

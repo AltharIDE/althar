@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
 
 import { type HomeCall, type HomeTask, issuesWordOf } from '@althar/contracts'
-import { Button, type EdgeWork, Fact, LinkButton, MergeButton, NeedLine, type ProjectRef } from '@althar/ui'
+import { Fact } from '@althar/ui/board'
+import { type EdgeWork, NeedLine, type ProjectRef } from '@althar/ui/home'
+import { Button, LinkButton, MergeButton } from '@althar/ui/primitives'
 
 import { abandonedBlocker, blockerText } from '../../shared/blockers'
 import { commandOf, titleOf } from '../../shared/callCommand'
