@@ -1,4 +1,5 @@
 import { realPath, removeTreeSync, slashPath } from '@althar/testing'
+import { until } from '@althar/testing/effect'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,6 +28,7 @@ import {
   type SetupOptions,
   type StallOptions,
 } from '../src/Config'
+import { Background } from '../src/Background'
 import type { CliUnanswered } from '../src/errors'
 import { Instance } from '../src/Instance'
 import { Policies } from '../src/Policies'
@@ -581,6 +583,25 @@ export const onTestClock = <A, E, R>(test: Effect.Effect<A, E, R>) =>
       return yield* test
     }),
   )
+
+/**
+ * Waits until no background work of the runtime's is in a round (Background.ts), as long as its test may take: what a
+ * change woke has run its course. Giving up, it says what was still at it.
+ */
+export const settle = Effect.gen(function* () {
+  const background = yield* Background
+  // What was just woken starts its round first.
+  yield* Effect.yieldNow
+  yield* until(background.running, (running) => running.every((work) => !work.busy), 'background work to settle')
+})
+
+/** Runs a timer loop's next round now, rather than once its sleep is over, and waits until that round is. */
+export const tick = (name: string) =>
+  Effect.gen(function* () {
+    const background = yield* Background
+    yield* background.tick(name)
+    yield* until(background.running, (running) => !running.some((work) => work.name === name && work.ticked), `a round of ${name}`)
+  })
 
 /** The thread's items, oldest first, with their content parsed. */
 export const items = (threadId: string) =>

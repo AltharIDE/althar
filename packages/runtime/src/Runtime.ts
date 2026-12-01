@@ -8,6 +8,7 @@ import { startupLayer } from './startup'
 import { Accounts } from './Accounts'
 import { AgentCatalog } from './AgentCatalog'
 import { Artifacts } from './Artifacts'
+import { backgroundLayer } from './Background'
 import { Automations } from './Automations'
 import { AccountSignIns } from './AccountSignIns'
 import { Copilot } from './Copilot'
@@ -140,6 +141,8 @@ export const layer = (options: RuntimeLayerOptions) => {
       ),
     ),
     Layer.provideMerge(WebCrypto),
+    // What runs in the background, by name: this runtime's own (Background.ts).
+    Layer.provideMerge(backgroundLayer),
   )
   const base = Layer.mergeAll(
     ToolServer.layer.pipe(
