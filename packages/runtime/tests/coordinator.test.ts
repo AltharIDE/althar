@@ -1016,6 +1016,45 @@ describe('the coordinator’s edges', () => {
     }).pipe(Effect.provide(withQueries(undefined, undefined, { signedOut: ['claude-code'] }))),
   )
 
+  it.live('tells the coordinator of the drafts its turn made as it ends, not of the next turn’s, though they came first', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, threadId } = yield* opened
+      const { access, turn } = yield* turnsFor({ role: 'coordinator', projectId, threadId, sessionId: 'none', taskId: null })
+      const delivered = Effect.map(
+        sql<{ id: string }>`SELECT id FROM turn_deliveries WHERE thread_id = ${threadId} AND state = 'delivered'`,
+        ([one]) => one?.id ?? assert.fail('no turn'),
+      )
+      const told = () => sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${threadId} AND body LIKE ${'%no plan, so%'}`
+      // A turn drafts a task and never plans it; the next drafts another, and only then does what follows the first's end
+      // come, as where it waits behind what came before it.
+      yield* turn('Add a retry.')
+      const first = yield* delivered
+      yield* callTool(access, 'draft_task', { title: 'First draft' })
+      yield* turn('And a timeout.')
+      const second = yield* delivered
+      yield* callTool(access, 'draft_task', { title: 'Second draft' })
+      // Its turns played here are over, its session too, though what follows their ends hasn't come: what it is told starts it.
+      const now = new Date().toISOString()
+      yield* sql`UPDATE turn_deliveries SET state = 'completed', ended_at = ${now} WHERE id = ${second}`
+      yield* sql`UPDATE provider_sessions SET state = 'completed', ended_at = ${now} WHERE id = ${access.sessionId}`
+      yield* endTurn({ threadId, turnId: first, state: 'completed' })
+      yield* settle()
+      // Told of the first turn's draft alone: the second's plan may still come in its turn.
+      const [news, ...more] = yield* told()
+      assert.lengthOf(more, 0)
+      assert.include(news?.body ?? '', 'first-draft is a draft that has no plan')
+      assert.notInclude(news?.body ?? '', 'second-draft')
+      // The second turn's end, without its plan: told of its draft then.
+      yield* endTurn({ threadId, turnId: second, state: 'completed' })
+      yield* settle()
+      const all = yield* told()
+      assert.lengthOf(all, 2)
+      assert.include(all[1]?.body ?? '', 'second-draft is a draft that has no plan')
+      assert.notInclude(all[1]?.body ?? '', 'first-draft')
+    }).pipe(Effect.provide(withQueries(undefined, undefined, { signedOut: ['claude-code'] }))),
+  )
+
   it.live('tells the coordinator of a draft with no plan, though Althar stopped as its turn ended, once and without starting it', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'althar-unplanned-')), 'althar.sqlite')
     const launch = () => withQueries(file, undefined, { signedOut: ['claude-code'] })

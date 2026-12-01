@@ -208,6 +208,11 @@ const adminCalls: ReadonlySet<string> = new Set(
   [...Api.requests.values()].filter((rpc) => Context.get(rpc.annotations, AdminOnly)).map((rpc) => rpc._tag),
 )
 /**
+ * Whether only the person's own clients may make a call (`AdminOnly`), as pairing a device: a socket from another
+ * computer can't on any home, of any release, so a home that keeps it from one keeps it for good.
+ */
+export const ownClientsOnly = (tag: string): boolean => adminCalls.has(tag)
+/**
  * Whether a client's home lacks a call this connection could make there, being of an older release: what updating it
  * would give. One a socket can't make by this client's contract, a socket's connection couldn't make on a newer home
  * either, so the home's age isn't why.

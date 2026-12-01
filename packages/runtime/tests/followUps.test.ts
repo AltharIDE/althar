@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { Database, Ledger } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber, Layer, Logger, Queue, Stream } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Queue, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -250,6 +250,46 @@ describe('what follows a turn’s end', () => {
           ['t2', 'done', 'Test.later: It failed late.'],
         ],
       )
+    }).pipe(Effect.scoped, Effect.provide(launch())),
+  )
+
+  it.effect('refuses work handed on from a fiber a reaction forked, once what follows the end is done', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* project
+      const followUps = yield* FollowUps
+      const scope = yield* Effect.scope
+      const gate = yield* Deferred.make<void>()
+      const handed = yield* Deferred.make<Exit.Exit<unknown>>()
+      // The reaction forks a fiber of its own, which hands work on only once the end is done.
+      const late = Effect.andThen(
+        Deferred.await(gate),
+        Effect.flatMap(Effect.exit(followUps.later('Test.late', Effect.fail(new Error('It failed late.')), scope)), (exit) =>
+          Deferred.succeed(handed, exit),
+        ),
+      )
+      yield* followUps.after('Test.forks', ['TurnEnded'], () => Effect.asVoid(Effect.forkIn(late, scope)))
+      yield* followUps.resume
+      yield* end(projectId, ended('t1'))
+      yield* settle()
+      const done = yield* sql<{ updatedAt: string }>`SELECT updated_at FROM work_items`
+      assert.deepStrictEqual(
+        (yield* keptAll).map((one) => [one.state, one.lastError]),
+        [['done', null]],
+      )
+      // A while later, so what marks it done again would say so.
+      yield* TestClock.adjust(Duration.seconds(1))
+      yield* Deferred.succeed(gate, undefined)
+      const exit = yield* Deferred.await(handed)
+      assert.isTrue(Exit.hasDies(exit))
+      assert.include(String(Cause.squash(Exit.isFailure(exit) ? exit.cause : Cause.empty)), 'Test.late was handed on once')
+      // What followed the end is as it was: not done again, nor what failed of it kept there.
+      yield* settle()
+      assert.deepStrictEqual(
+        (yield* keptAll).map((one) => [one.state, one.lastError]),
+        [['done', null]],
+      )
+      assert.deepStrictEqual(yield* sql<{ updatedAt: string }>`SELECT updated_at FROM work_items`, done)
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 
@@ -647,6 +687,49 @@ describe('what follows a turn’s end', () => {
         yield* Deferred.succeed(gate, undefined)
         yield* settle()
         assert.deepStrictEqual(runs.seen.order, ['+old again', '-old again', '+live', '-live'])
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(launch(file), Logger.layer([logger]))))
+    })
+  })
+
+  it.effect('says so once a launch, however many of this launch’s ends wait, and its module’s loop with them', () => {
+    const warned: Array<string> = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === 'Warn') warned.push(String(Array.isArray(message) ? message[0] : message))
+    })
+    return Effect.gen(function* () {
+      const file = profile()
+      yield* Effect.gen(function* () {
+        yield* owe(yield* project, ended('old'))
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+      yield* Effect.gen(function* () {
+        const projectId = yield* project
+        const followUps = yield* FollowUps
+        const events = yield* Queue.unbounded<LiveEvent>()
+        const gate = yield* Deferred.make<void>()
+        const runs = running()
+        yield* followUps.after(
+          'Test.slow',
+          ['TurnEnded'],
+          (turn, { afterRestart }) =>
+            runs.run(`${turn.turnId}${afterRestart ? ' again' : ''}`, afterRestart ? Deferred.await(gate) : Effect.void),
+          { among: { name: 'Test.heard', events: Stream.fromQueue(events), heard: () => Effect.void } },
+        )
+        yield* followUps.resume
+        // Two of this launch's turns end, and its module hears them, while what the earlier launch owed takes long.
+        const [one, two] = [ended('live-1'), ended('live-2')]
+        yield* end(projectId, one)
+        yield* end(projectId, two)
+        yield* Queue.offerAll(events, [one, two])
+        yield* turns
+        yield* TestClock.adjust(SLOW_AGAIN)
+        yield* turns
+        assert.deepStrictEqual(
+          warned.filter((line) => line.includes('taking long')),
+          ['What an earlier launch owed Test.slow is taking long: it hears nothing until it is over'],
+        )
+        yield* Deferred.succeed(gate, undefined)
+        yield* settle()
+        assert.deepStrictEqual(runs.seen.order, ['+old again', '-old again', '+live-1', '-live-1', '+live-2', '-live-2'])
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(launch(file), Logger.layer([logger]))))
     })
   })

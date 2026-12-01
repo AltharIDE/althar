@@ -7,7 +7,7 @@ import { Ids, newId, type ProjectId } from '@althar/domain'
 import { identify } from '@althar/testing'
 import { readClock } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer, Tracer } from 'effect'
+import { Duration, Effect, Layer, Logger, Tracer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../src/Changes'
@@ -496,5 +496,95 @@ describe('a kept card', () => {
       yield* (yield* Tasks).see({ taskId: task.taskId })
       assert.isUndefined((yield* cardOf)?.replied)
     }).pipe(Effect.provide(keeping), Effect.provide(traced.layer))
+  })
+})
+
+/** Something of a task's thread the store can't read, as a row written otherwise: its card fails each time it is worked out. */
+const unreadable = (taskId: string, projectId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
+    const [next] = yield* sql<{ sequence: number }>`
+      SELECT coalesce(max(sequence), 0) + 1 AS sequence FROM thread_items WHERE thread_id = ${thread?.id ?? ''}`
+    const id = yield* newId(Ids.threadItem)
+    yield* sql`PRAGMA ignore_check_constraints = ON`
+    yield* sql`INSERT INTO thread_items ${sql.insert({
+      id,
+      projectId,
+      threadId: thread?.id ?? '',
+      sequence: next?.sequence ?? 1,
+      kind: 'setup',
+      content: 'Not what it should be.',
+      createdAt: new Date().toISOString(),
+    })}`
+    yield* sql`PRAGMA ignore_check_constraints = OFF`
+    return id
+  })
+
+/** What was warned of, with when. */
+const warnings = () => {
+  const warned: Array<{ readonly line: string; readonly at: number }> = []
+  const logger = Logger.make(({ logLevel, message }) => {
+    if (logLevel === 'Warn') warned.push({ line: String(Array.isArray(message) ? message[0] : message), at: Date.now() })
+  })
+  return { warned, layer: Logger.layer([logger]) }
+}
+
+describe('a card that can’t be worked out', () => {
+  it.live('holds back no other card’s change, is said in the log once, and is tried again in a while', () => {
+    const { warned, layer } = warnings()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const queries = yield* Queries
+      const from = yield* queries.cursor
+      const { projectId, made } = yield* tasks('Fails', 'Goes on')
+      const [failing, other] = made.map((one) => one.taskId)
+      if (failing === undefined || other === undefined) return assert.fail('no tasks')
+      yield* watched(from, [failing, other])
+      const row = yield* unreadable(failing, projectId)
+      // Both move, again and again: the other's card is said each time.
+      for (const round of [1, 2, 3]) {
+        const before = yield* queries.cursor
+        yield* retitleTask({ envelope: yield* Runtime.envelope('task.retitle', {}), taskId: failing, title: `Fails, ${round}` })
+        yield* retitleTask({ envelope: yield* Runtime.envelope('task.retitle', {}), taskId: other, title: `Goes on, ${round}` })
+        yield* watched(before, [other])
+      }
+      assert.deepStrictEqual(
+        warned.map((one) => one.line).filter((line) => line.startsWith('Could not work out')),
+        ['Could not work out a task’s card: it is tried again in a while'],
+      )
+      // Read as it should be again, it is tried again once its wait is over, though nothing else moves, and said.
+      const before = yield* queries.cursor
+      yield* sql`DELETE FROM thread_items WHERE id = ${row}`
+      yield* watched(before, [failing])
+      assert.strictEqual(titleIn(yield* queries.board(projectId), failing), 'Fails, 3')
+    }).pipe(Effect.provide(keeping), Effect.provide(layer))
+  })
+
+  it.live('waits before trying it again where the round fails before any card, as where the feed can’t be read', () => {
+    const { warned, layer } = warnings()
+    const rounds = () => warned.filter((one) => one.line.startsWith('Could not work out the cards that changed'))
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const queries = yield* Queries
+      const from = yield* queries.cursor
+      const { projectId, made } = yield* tasks('Fails')
+      const failing = made[0]?.taskId ?? assert.fail('no task')
+      yield* watched(from, [failing])
+      yield* unreadable(failing, projectId)
+      yield* retitleTask({ envelope: yield* Runtime.envelope('task.retitle', {}), taskId: failing, title: 'Fails, renamed' })
+      yield* until(
+        Effect.sync(() => warned),
+        (all) => all.some((one) => one.line.startsWith('Could not work out a task’s card')),
+        'its card to fail',
+      )
+      // The feed can't be read: each round fails before it reaches the card, which is due again all the while.
+      yield* sql`ALTER TABLE change_log RENAME TO change_log_aside`
+      yield* until(Effect.sync(rounds), (failed) => failed.length >= 3, 'three rounds to fail')
+      yield* sql`ALTER TABLE change_log_aside RENAME TO change_log`
+      const [first, second, third] = rounds()
+      assert.isAtLeast((second?.at ?? 0) - (first?.at ?? 0), 900, 'it waited before going round again')
+      assert.isAtLeast((third?.at ?? 0) - (second?.at ?? 0), 900, 'it waited again, the card due all the while')
+    }).pipe(Effect.provide(keeping), Effect.provide(layer))
   })
 })

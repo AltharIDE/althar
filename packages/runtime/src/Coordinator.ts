@@ -1166,7 +1166,11 @@ export class Coordinator extends Context.Service<
           return { created, issue, issues: tied }
         })
 
-      /** The drafts the coordinator made in its turn now, by thread: told at its end if none has a plan (`unplannedNews`). */
+      /**
+       * The drafts the coordinator made, by the turn it made them in: told at that turn's end if none has a plan
+       * (`unplannedNews`). What follows a turn's end may come once the next has drafted, as it waits behind what came before
+       * it: by turn, it never takes the next turn's. A draft whose call names no turn is kept by its thread, for its next end.
+       */
       const draftedThisTurn = new Map<string, Map<string, string>>()
 
       /**
@@ -1180,10 +1184,13 @@ export class Coordinator extends Context.Service<
         Effect.gen(function* () {
           const made = afterRestart
             ? new Map((yield* draftedIn(event.turnId)).map((draft) => [draft.taskId, draft.slug]))
-            : draftedThisTurn.get(event.threadId)
-          if (made === undefined || made.size === 0) return
+            : new Map([...(draftedThisTurn.get(event.threadId) ?? []), ...(draftedThisTurn.get(event.turnId) ?? [])])
+          if (made.size === 0) return
           // What this launch's turns drafted is its own: one given again leaves it be.
-          if (!afterRestart) draftedThisTurn.delete(event.threadId)
+          if (!afterRestart) {
+            draftedThisTurn.delete(event.threadId)
+            draftedThisTurn.delete(event.turnId)
+          }
           if (event.state !== 'completed') return
           const bare: Array<string> = []
           for (const [taskId, slug] of made) if (yield* stillDraft(taskId)) bare.push(slug)
@@ -1428,7 +1435,8 @@ export class Coordinator extends Context.Service<
           const { created, issues: tied } = yield* drafting(access, drafted)
           if (placing !== undefined) yield* placeDraft(access.projectId, created.taskId, placing)
           if (access.role === 'coordinator') {
-            draftedThisTurn.set(access.threadId, (draftedThisTurn.get(access.threadId) ?? new Map()).set(created.taskId, created.slug))
+            const turn = access.turnId ?? access.threadId
+            draftedThisTurn.set(turn, (draftedThisTurn.get(turn) ?? new Map()).set(created.taskId, created.slug))
             yield* redraft(access.threadId, (drafts) =>
               draftMade(drafts, { taskId: created.taskId, slug: created.slug, title: drafted.title }),
             )

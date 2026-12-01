@@ -188,6 +188,8 @@ interface Reaction {
   lastAgain: Deferred.Deferred<void>
   /** By end, while its module's loop hears Live; undefined once it doesn't, when each waits for the one before it instead. */
   places: Map<string, Place> | undefined
+  /** Said in the log this launch that what an earlier launch owed it is taking long (`ready`): it is said once. */
+  saidSlow: boolean
   /** What runs in its place now, as its module's loop heard it: what it lets go as the loop ends waits for it. */
   inPlace: Deferred.Deferred<void> | undefined
 }
@@ -232,7 +234,9 @@ export class FollowUps extends Context.Service<
     ) => Effect.Effect<void, never, Scope.Scope>
     /**
      * Work a reaction hands to a fiber of its own, forked by name in `scope` through the registry (`fork`): what follows
-     * from the end is done once it ends too. Outside a reaction, a fork by name and no more.
+     * from the end is done once it ends too. Outside a reaction, a fork by name and no more. Handed on from a fiber the
+     * reaction forked otherwise, once all that follows from the end is done, a defect: it would mark it done again, with what
+     * failed of it.
      */
     readonly later: <A, E>(name: string, effect: Effect.Effect<A, E>, scope: Scope.Scope) => Effect.Effect<Fiber.Fiber<A, E>>
     /**
@@ -254,8 +258,8 @@ export class FollowUps extends Context.Service<
       const resumed = Deferred.makeUnsafe<void>()
       /**
        * Once what was given again is over for a reaction, and not before: what this launch gives it waits for that. A wait
-       * past `SLOW_AGAIN` is said once, by the reaction's name: what an earlier launch owed is taking long, and the module
-       * hears nothing meanwhile.
+       * past `SLOW_AGAIN` is said once a launch, by the reaction's name, however many of its ends and its module's loop wait:
+       * what an earlier launch owed is taking long, and the module hears nothing meanwhile.
        */
       const ready = (reaction: Reaction) =>
         Effect.andThen(
@@ -266,7 +270,13 @@ export class FollowUps extends Context.Service<
                 duration: SLOW_AGAIN,
                 orElse: () =>
                   Effect.andThen(
-                    Effect.logWarning(`What an earlier launch owed ${reaction.name} is taking long: it hears nothing until it is over`),
+                    Effect.suspend(() => {
+                      if (reaction.saidSlow) return Effect.void
+                      reaction.saidSlow = true
+                      return Effect.logWarning(
+                        `What an earlier launch owed ${reaction.name} is taking long: it hears nothing until it is over`,
+                      )
+                    }),
                     Deferred.await(reaction.lastAgain),
                   ),
               }),
@@ -449,6 +459,7 @@ export class FollowUps extends Context.Service<
               lastAgain: nothing(),
               places: among === undefined ? undefined : new Map(),
               inPlace: undefined,
+              saidSlow: false,
             }
             reactions.add(reaction)
             yield* Effect.addFinalizer(() => Effect.sync(() => void reactions.delete(reaction)))
@@ -498,6 +509,11 @@ export class FollowUps extends Context.Service<
             const at = yield* Following
             if (at === undefined) return yield* background.fork(name, effect, scope)
             const { left } = at
+            // A fiber the reaction forked of its own keeps where it was, after it too: once nothing of it is left, it is done.
+            if (left.count === 0)
+              return yield* Effect.die(
+                new Error(`${name} was handed on once what follows ${saidOf(at.end)} was done: fork it by name, not with FollowUps.later`),
+              )
             left.count += 1
             // Stopped as the runtime closes, it leaves what follows owed, for the next launch; failed, it is said as a reaction is.
             const counted = effect.pipe(

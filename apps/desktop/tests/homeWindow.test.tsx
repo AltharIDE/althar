@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
 
-import { Api, SOCKET_CALLS } from '@althar/contracts'
+import { Api, SOCKET_CALLS, socketCallsOf } from '@althar/contracts'
 
 import { ServicesProvider } from '../src/renderer/data/services'
 import { AutomationsView } from '../src/renderer/features/automations/AutomationsView'
@@ -145,6 +145,33 @@ describe('a window on another computer’s home', () => {
     expect(screen.getByText(/They still run there on their schedules/)).toBeTruthy()
     await settled()
     expect(fake.client.getAutomations).not.toHaveBeenCalled()
+  })
+
+  it('says under Phones where they’re paired, in a window paired over the network, and asks the home for none', async () => {
+    // As its home answers it: pairing devices isn't among what it may call. A window over SSH, its operator, may.
+    for (const [calls, pairs] of [
+      [socketCallsOf(false), false],
+      [SOCKET_CALLS, true],
+    ] as const) {
+      const fake = onHomeWindow({}, calls)
+      function Page() {
+        return <SettingsPage start={useStart({ recheck: true })} section="computers" onSection={() => {}} />
+      }
+      const view = render(
+        <ServicesProvider value={servicesFor(fake.client, fakeHost({ homes: runner.homes }))}>
+          <Page />
+        </ServicesProvider>,
+      )
+      const phones = await within(screen.getByRole('main')).findByRole('region', { name: 'Phones' })
+      expect(within(phones).queryByRole('button', { name: 'Pair a phone…' }) !== null).toBe(pairs)
+      if (pairs) await waitFor(() => expect(fake.client.listClientDevices).toHaveBeenCalled())
+      else {
+        expect(within(phones).getByText('Pair and remove devices from a window over SSH, or on the home itself.')).toBeTruthy()
+        await settled()
+        expect(fake.client.listClientDevices).not.toHaveBeenCalled()
+      }
+      view.unmount()
+    }
   })
 
   it.each(SECTIONS.map((section) => [section]))('loads Settings › %s, with what it can show', async (section) => {

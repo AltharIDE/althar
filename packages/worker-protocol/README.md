@@ -39,6 +39,12 @@ A **lease** is a short permission to keep running. The worker renews it on the s
 
 A renewable grant lasts up to two seconds at a time. The diagnostic has a three-second budget, and a project run has one minute. The worker stops when it loses the connection or the grant expires. For a project run, systemd also stops the command's detached children. The worker confirms they're stopped before reporting `cancelled`. On reconnect, the worker can report a saved result or `unknown`. Each attempt has one start. Older version 1 peers can still use the single diagnostic grant.
 
+## A busy ledger
+
+The home's ledger is one SQLite file. An operator's command, such as `worker-cancel`, `worker-result` or `althar workers enroll`, opens it from its own process, and the ledger is busy while that command reads or writes. The home never waits for it on its event loop. A frame that finds the ledger busy waits, and the frames behind it wait too. The home stops reading the stream meanwhile and tries the frame again every 25 ms. A frame that finds the ledger busy for two seconds ends its stream as `UNAVAILABLE`, saying the home's worker ledger was busy, never that the worker sent something invalid.
+
+The worker doesn't read the status a stream ends with. It reconnects after a pause, from one second up to 30. A project run or diagnostic loses its grant and settles `unknown` on reconnect. An agent run stops on the worker once its eight-second lease runs out, and the home reconciles it when the worker reconnects. Only a kept run of a folder opened with no agent of its own is taken up again.
+
 ## Live diagnostic output
 
 Run `althar-host worker-log --attempt-id <id> --json` while a command is running or after reconnecting. It returns the run's state and the saved output as `bytesBase64`. Decode those bytes before assembling text. To fetch only new bytes, pass the returned `nextOffset` back as `--offset`.

@@ -1,5 +1,5 @@
 import type { BoardSnapshot } from '@althar/contracts'
-import { Cause, Deferred, Duration, Effect } from 'effect'
+import { Cause, Clock, Deferred, Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { Database, Ledger } from '@althar/persistence-sqlite'
 
@@ -11,6 +11,18 @@ import { AT_ONCE, type QueriesKit, type Store } from './kit'
 
 /** How long changes are gathered before the cards they moved are worked out again: a burst works each out once. */
 const CARDS_GATHER = Duration.millis(50)
+
+/** How long a card that couldn't be worked out waits to be tried again, the first time: twice as long each time after. */
+const FAILED_WAIT = Duration.seconds(1)
+/** The longest it waits. */
+const FAILED_WAIT_MOST = Duration.minutes(5)
+
+/** What a card failed with: its error and what that came of, so one that fails the same way again says nothing. */
+const failureOf = (cause: Cause.Cause<unknown>) => {
+  const said: Array<string> = []
+  for (let error = Cause.squash(cause); error instanceof Error && said.length < 4; error = error.cause) said.push(error.message)
+  return said.length === 0 ? Cause.pretty(cause) : said.join(': ')
+}
 
 /*
  * The board keeps up (feed.ts): as a change of a task is recorded, whatever it changed, the task's card is worked
@@ -54,6 +66,25 @@ export const watchCards = (
       })
     // What of a project's board is no task's: the questions its coordinator asks the person, which wait in Needs you.
     const shownCalls = new Map<string, string>()
+    /**
+     * The cards that couldn't be worked out, by task, each with its project as far as a change said it: passed by until it
+     * is tried again (`at`), so one that keeps failing holds back no other's, its wait doubling each time it fails. Why is
+     * said in the log once, and again only where it fails otherwise.
+     */
+    const failing = new Map<string, { projectId: string | undefined; readonly at: number; readonly wait: number; readonly why: string }>()
+    const failed = (taskId: string, projectId: string | undefined, cause: Cause.Cause<unknown>) =>
+      Effect.gen(function* () {
+        const before = failing.get(taskId)
+        const wait = before === undefined ? Duration.toMillis(FAILED_WAIT) : Math.min(before.wait * 2, Duration.toMillis(FAILED_WAIT_MOST))
+        const why = failureOf(cause)
+        failing.set(taskId, { projectId: projectId ?? before?.projectId, at: (yield* Clock.currentTimeMillis) + wait, wait, why })
+        // A board that asked for it reads what was recorded meanwhile, and asks again in a while: not at every round.
+        yield* projections.checked(taskId)
+        if (before?.why !== why)
+          yield* Effect.logWarning('Could not work out a task’s card: it is tried again in a while', cause).pipe(
+            Effect.annotateLogs({ task: taskId }),
+          )
+      })
     const cardsMoved = (ledger: Ledger['Service'], after: number) =>
       Effect.gen(function* () {
         // Every change up to where the feed stands, read for what it moved (`readUpTo`), by this or a read ahead of it.
@@ -64,6 +95,17 @@ export const watchCards = (
           [...movedAt].filter(([, moved]) => moved.cursor > after).map(([id, moved]) => [id, moved.projectId]),
         )
         for (const id of projections.pending(AT_ONCE)) if (!tasks.has(id)) tasks.set(id, undefined)
+        // One that failed is tried again once its wait is over, moved or not, and passed by until then, though it moved again.
+        const now = yield* Clock.currentTimeMillis
+        for (const [taskId, failure] of failing) {
+          if (failure.at <= now) {
+            if (!tasks.has(taskId)) tasks.set(taskId, failure.projectId)
+          } else if (tasks.has(taskId)) {
+            failure.projectId ??= tasks.get(taskId)
+            tasks.delete(taskId)
+            yield* projections.checked(taskId)
+          }
+        }
         // And each project a change of no task was in, whose own calls it may have moved: not what this said of a card.
         const projects = [...projectMovedAt].filter(([, cursor]) => cursor > after).map(([projectId]) => projectId)
         // Each project's calls are read once, however many of its cards are worked out.
@@ -100,7 +142,10 @@ export const watchCards = (
               if (shown === 'gone') shownCards.delete(taskId)
               else shownCards.set(taskId, shown)
               yield* projections.checked(taskId)
-            }),
+            }).pipe(
+              Effect.andThen(Effect.sync(() => void failing.delete(taskId))),
+              Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : failed(taskId, projectId, cause))),
+            ),
           { concurrency: AT_ONCE, discard: true },
         )
         // A project's own calls came out different: said as its card, of the project, so its board and the home read again.
@@ -142,9 +187,14 @@ export const watchCards = (
           ),
         )
         yield* Deferred.succeed(primed, undefined)
-        // Changes are gathered for a moment, so a burst works each card out once: from the change that woke it, its round.
+        // Changes are gathered for a moment, so a burst works each card out once: from the change that woke it, its round. A
+        // card that failed wakes it too, once its wait is over, though nothing moved meanwhile.
+        const due = Effect.gen(function* () {
+          const at = Math.min(...[...failing.values()].map((failure) => failure.at))
+          yield* loop.sleep(Duration.millis(Math.max(0, at - (yield* Clock.currentTimeMillis))))
+        })
         const round = Effect.gen(function* () {
-          yield* projections.wait(grown)
+          yield* failing.size === 0 ? projections.wait(grown) : Effect.raceFirst(projections.wait(grown), due)
           at = yield* loop.round(
             Effect.andThen(
               loop.sleep(CARDS_GATHER),
@@ -152,10 +202,21 @@ export const watchCards = (
             ),
           )
         })
+        // A round that fails before it reaches the cards, as where the feed can't be read, waits as a card that failed does,
+        // so it never goes round again at once, though a card is due or a board asks for one.
+        let stalled: number | undefined
         yield* Effect.forever(
           round.pipe(
+            Effect.andThen(Effect.sync(() => void (stalled = undefined))),
             Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not work out the cards that changed', cause),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.gen(function* () {
+                    stalled =
+                      stalled === undefined ? Duration.toMillis(FAILED_WAIT) : Math.min(stalled * 2, Duration.toMillis(FAILED_WAIT_MOST))
+                    yield* Effect.logWarning('Could not work out the cards that changed: they are tried again in a while', cause)
+                    yield* loop.sleep(Duration.millis(stalled))
+                  }),
             ),
           ),
         )

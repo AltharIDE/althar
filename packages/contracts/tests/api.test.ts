@@ -14,6 +14,7 @@ import {
   apiVersionRefusal,
   PAGE,
   SOCKET_CALLS,
+  ownClientsOnly,
   socketCallsOf,
   socketCanCall,
 } from '../src/Api'
@@ -770,9 +771,11 @@ describe('the calls a socket may make', () => {
     // A home's status line: its runs, and terminals opened there, read and typed into, the stream of what they print too.
     for (const tag of ['ListLaunches', 'StopLaunch', 'OpenTerminal', 'ListTerminals', 'AttachTerminal', 'WriteTerminal', 'CloseTerminal'])
       assert.include(SOCKET_CALLS, tag)
-    // Putting a repository on a host, a project's tracker, and the person's word stay with the person's own window.
-    for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'SetProjectTracker', 'ListContainers', 'Answer'])
+    // Putting a repository on a host, a project's tracker, and the person's word stay with the person's own window: an
+    // answer, and a goal, which a socket's /goal to a lead doesn't set either, though it talks to leads.
+    for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'SetProjectTracker', 'ListContainers', 'Answer', 'SetThreadGoal'])
       assert.notInclude(SOCKET_CALLS, tag)
+    assert.include(SOCKET_CALLS, 'Send')
     // Where a plan runs is chosen and started from any window, a remote home's too.
     for (const tag of ['StartPlan', 'PlacePlan']) assert.include(SOCKET_CALLS, tag)
     // The home's own settings change from its window; a project's rules stay with the project's own settings.
@@ -789,6 +792,9 @@ describe('the calls a socket may make', () => {
     const admin = ['IssueDevicePairing', 'CreatePairingCode', 'ListClientDevices', 'AddWorker', 'RemoveWorker', 'SetWorkerProjects']
     for (const tag of admin) assert.include(socketCallsOf(true), tag)
     for (const tag of admin) assert.notInclude(socketCallsOf(false), tag)
+    // Which no home takes from one, of any release: what a window refuses for good, rather than until its home updates.
+    for (const tag of admin) assert.isTrue(ownClientsOnly(tag), tag)
+    for (const tag of ['UpdateWorker', 'ListProjects', 'Answer']) assert.isFalse(ownClientsOnly(tag), tag)
     assert.deepStrictEqual(socketCallsOf(true), SOCKET_CALLS)
     // Updating a worker only runs its own updater: any of the home's clients may ask.
     assert.include(socketCallsOf(false), 'UpdateWorker')

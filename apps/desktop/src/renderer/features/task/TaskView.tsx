@@ -18,6 +18,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { type CSSProperties, memo, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import {
+  codeWords,
   GOAL_LENGTH,
   goalCommand,
   type AttentionRequest,
@@ -124,6 +125,7 @@ import { ConnectPanel } from '../connections/ConnectPanel'
 import { serviceOfProduct } from '../connections/ways'
 import { reads } from '../../data/reads'
 import { hostChoices, PutOnHost, thingOn } from '../../shared/PutOnHost'
+import { canCall } from '../../data/client'
 import { useServices } from '../../data/services'
 import { text as reportText } from '../report/reportWords'
 import { BackgroundOutput } from './BackgroundOutput'
@@ -191,6 +193,8 @@ export const text = {
   needsAgent: 'No agent is signed in. Sign one in from Settings.',
   /** Another agent's model, picked: nothing happens until the person says something. */
   handingOver: (to: string, from: string) => `${to} takes over from ${from} when you send.`,
+  /** A goal command in a window that can't set goals, as one on another computer can't: where they're set, as the home says. */
+  goalsElsewhere: codeWords({ _tag: 'Forbidden', why: 'goals' }) ?? '',
   /** A conflict with its default branch Althar didn't ask its lead to resolve, and why; the button asks it anyway (ADR-030). */
   conflictUnsent: (why: string) => `Conflicts with its default branch. ${why}`,
   resolveNow: 'Resolve now',
@@ -608,6 +612,8 @@ export function TaskView({
   const [commanding, setCommanding] = useState<string | null>(null)
   const [savingWorkerCopy, setSavingWorkerCopy] = useState(false)
   const [goalNote, setGoalNote] = useState<string | null>(null)
+  // Goals are set on the person's word, which a window on another computer doesn't give: its home doesn't take them from it.
+  const setsGoals = canCall(client, 'SetThreadGoal')
   // Who leads it, as the picker says it (shared/conversation), and what the composer sends it.
   const who = useLead(model.snapshot?.session ?? null, model.choose)
   const composing = useComposer(kept, images, who, model)
@@ -998,6 +1004,12 @@ export function TaskView({
   const runGoal = (body: string) => {
     const goal = goalCommand(body)
     if (goal === undefined) return false
+    // Where this window can't set one, it says where they're set, the words kept; a goal there is only shown.
+    if (!setsGoals && !(goal.action === 'show' && snapshot.task.goal != null)) {
+      setGoalNote(text.goalsElsewhere)
+      setDraft((current) => (current === '' ? body : current))
+      return true
+    }
     const attached = images.props(receiver)
     if (attached.images.length > 0 || attached.files.length > 0 || comments.length > 0) {
       setGoalNote('Send attachments in a message alongside the goal.')
@@ -1419,7 +1431,7 @@ export function TaskView({
     (snapshot.task.scratch === true || (snapshot.task.kind === 'plain' && snapshot.task.changes.length === 0))
   const reviewed = snapshot.task.steps.some((step) => step.key === 'review' && !step.skipped)
   const commands = commandsOf(
-    goalCommandOf(snapshot.task.goal ?? null, (body) => void runGoal(body)),
+    setsGoals && goalCommandOf(snapshot.task.goal ?? null, (body) => void runGoal(body)),
     model.agents.length > 0 && choice !== null && modelCommandOf(models, text.lead.toLowerCase(), model.agents, choice, who.choose),
     compactCommandOf(session, () => void model.compact()),
     interruptCommandOf(busy, text.lead.toLowerCase(), () => void model.interrupt()),
@@ -1505,10 +1517,14 @@ export function TaskView({
                 expanded={goalExpanded}
                 onExpand={setGoalExpanded}
                 objectiveLimit={GOAL_LENGTH}
-                onPause={() => void model.setGoal({ action: 'pause' })}
-                onResume={() => void model.setGoal({ action: 'resume' }, session?.held === true ? undefined : (chosen ?? undefined))}
-                onEdit={(objective) => void model.setGoal({ action: 'edit', objective })}
-                onClear={() => void model.setGoal({ action: 'clear' })}
+                {...(setsGoals
+                  ? {
+                      onPause: () => void model.setGoal({ action: 'pause' }),
+                      onResume: () => void model.setGoal({ action: 'resume' }, session?.held === true ? undefined : (chosen ?? undefined)),
+                      onEdit: (objective: string) => void model.setGoal({ action: 'edit', objective }),
+                      onClear: () => void model.setGoal({ action: 'clear' }),
+                    }
+                  : {})}
               />
             )}
             <Now ticking={clockRuns}>

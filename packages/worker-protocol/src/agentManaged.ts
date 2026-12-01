@@ -18,6 +18,7 @@ import { validWorkerProtocolId } from './handshake.ts'
 import { deferred, type Deferred } from './deferred.ts'
 import { MAX_WORKER_BUNDLE_BYTES, sourceOf, transferMsOf, validCheckout, type WorkerCheckout } from './agentCheckout.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
+import { askedWhenFree } from './ledgerFrames.ts'
 
 /** The most commands, helpers and terminals at once in a folder on a worker of an older release; a newer one runs as many as it has room for. */
 export const OLDER_WORKER_COMMANDS = 8
@@ -97,7 +98,8 @@ export const makeManagedCommands = (
   available: boolean,
   ownsRun: () => boolean,
   send: (payload: HomePayload) => Promise<void>,
-  invalid: (message: string) => void,
+  /** Ends the stream for what the worker did wrong, or, `cause` being a busy ledger, as busy. */
+  invalid: (message: string, cause?: unknown) => void,
   /** Why the worker can't start a helper of this agent, with skills or a checkout: it hasn't the agent, or is too old; none where it can. */
   helperUnfit: (providerId: string, withSkills: boolean, withCheckout: boolean) => 'agent' | 'update' | undefined,
   previews?: {
@@ -111,6 +113,8 @@ export const makeManagedCommands = (
    * release does (OLDER_WORKER_COMMANDS).
    */
   release: { readonly terminals?: boolean; readonly most?: number } = { most: OLDER_WORKER_COMMANDS },
+  /** Whether `ownsRun` failed only because another connection held the home's worker ledger for a moment. */
+  busy: (error: unknown) => boolean = () => false,
 ) => {
   const active = new Map<string, Command>()
   const expired = () => invalid('The worker did not confirm the managed command in time.')
@@ -186,9 +190,11 @@ export const makeManagedCommands = (
     void record.exit.promise.catch(() => undefined)
     active.set(input.id, record)
     if (helper && transfer) {
+      // Asked between chunks: a busy ledger is asked again, as a frame is, never taken for the run's end.
+      const uploading = () => askedWhenFree(() => ownsRun() && active.get(input.id) === record && record.phase === 'starting', busy)
       uploads = uploads
         .then(async () => {
-          if (!ownsRun() || active.get(input.id) !== record || record.phase !== 'starting') return
+          if (!(await uploading())) return
           record.timeout = setTimeout(expired, HELPER_UPLOAD_TIMEOUT + transferMsOf(checkout?.size ?? 0)).unref()
           await send({
             case: 'helperStart',
@@ -202,9 +208,8 @@ export const makeManagedCommands = (
                 : { skills: { size: assets.byteLength, sha256: createHash('sha256').update(assets).digest() } }),
             }),
           })
-          const uploading = () => ownsRun() && active.get(input.id) === record && record.phase === 'starting'
           const deliver = async (bytes: Uint8Array, kind: 'helperCheckoutChunk' | 'helperSkillsChunk') => {
-            for (let offset = 0; uploading() && offset < bytes.byteLength; offset += MAX_CHUNK) {
+            for (let offset = 0; (await uploading()) && offset < bytes.byteLength; offset += MAX_CHUNK) {
               await send({
                 case: kind,
                 value: create(AgentManagedInputSchema, { managed, data: bytes.subarray(offset, offset + MAX_CHUNK) }),
@@ -214,17 +219,17 @@ export const makeManagedCommands = (
           if (checkout !== undefined) {
             let sent = 0
             for await (const bytes of checkout.contents(record.delivery.signal)) {
-              if (!uploading()) return
+              if (!(await uploading())) return
               sent += bytes.byteLength
               if (sent > checkout.size) throw new Error('The helper checkout changed during transfer.')
               await deliver(bytes, 'helperCheckoutChunk')
             }
-            if (sent !== checkout.size && uploading()) throw new Error('The helper checkout ended during transfer.')
+            if (sent !== checkout.size && (await uploading())) throw new Error('The helper checkout ended during transfer.')
           }
           if (assets !== undefined) await deliver(assets, 'helperSkillsChunk')
         })
-        .catch(() => {
-          if (!record.delivery.signal.aborted) invalid('Could not send the checkout or selected skills to the worker helper.')
+        .catch((error: unknown) => {
+          if (!record.delivery.signal.aborted) invalid('Could not send the checkout or selected skills to the worker helper.', error)
         })
     } else if (helper) {
       post({
