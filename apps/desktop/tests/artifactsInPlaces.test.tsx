@@ -317,7 +317,8 @@ describe('an artifact’s own chat on the board', () => {
       },
     })
     viewOf(board([chatOn('waiting')], [merge]), async () => [canvas(1)])
-    expect(await screen.findByText('Merge #635. Can’t be undone.')).toBeTruthy()
+    // One line, whole on hover.
+    expect((await screen.findByText('Merge #635. Can’t be undone.')).getAttribute('title')).toBe('Merge #635. Can’t be undone.')
   })
 
   it('keeps the command off the board for a permission set aside, its chat no longer waiting, and opens its room', async () => {

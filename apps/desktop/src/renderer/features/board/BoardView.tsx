@@ -808,7 +808,7 @@ export const permissionCardOf = (call: BoardCall, artifact = false): Card => ({
   title: whereOf(call),
   at: ago(call.createdAt),
   // An artifact's chat never has its command on the board: it is in its chat.
-  ...(artifact ? { why: askedIn(call) } : askedOf(call)),
+  ...(artifact ? { why: askedIn(call), whyOneLine: true } : askedOf(call)),
 })
 
 /**
