@@ -2,7 +2,7 @@ import type { PlaceTo, TaskPlaced } from './taskPlaces'
 import { readGoal } from './threadGoals'
 import { createHash } from 'node:crypto'
 import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRoute } from '@althar/contracts'
-import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId, taskLifecycle, transition } from '@althar/domain'
+import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
 import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
@@ -88,6 +88,7 @@ import { Sessions } from './Sessions'
 import { type GiveUp, watchStalls } from './Stalls'
 import { codexHomeOf, diagnose } from './startCause'
 import { type StandIn, standInOf } from './standIn'
+import { moveTask } from './taskStates'
 import { addItem } from './threads'
 import { ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
@@ -825,10 +826,7 @@ export class Runs extends Context.Service<
                 Effect.gen(function* () {
                   const [now] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${taskId}`
                   if (now?.state !== 'done') return
-                  const revision = yield* change('tasks', taskId, {
-                    state: yield* transition(taskLifecycle, 'done', 'open'),
-                    settledAt: null,
-                  })
+                  const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null }, by: 'Runs.publish' })
                   yield* fact({
                     projectId: task.projectId,
                     aggregateType: 'task',
@@ -2710,7 +2708,7 @@ export class Runs extends Context.Service<
               const [still] = yield* sql<{ state: string }>`SELECT state FROM task_plans WHERE id = ${planId}`
               if (still?.state !== 'accepted') return
               if (task?.state === 'draft') {
-                const revision = yield* change('tasks', plan.taskId, { state: 'open' })
+                const revision = yield* moveTask(plan.taskId, { to: 'open', by: 'Runs.run' })
                 yield* fact({
                   projectId: plan.projectId,
                   aggregateType: 'task',

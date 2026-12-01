@@ -28,6 +28,7 @@ import { Plans } from './Plans'
 import { touchQuestion } from './Questions'
 import { change, fact, timestamp } from './records'
 import { repliedAt } from './replied'
+import { moveTask } from './taskStates'
 import { retitleTask } from './taskTitle'
 import { Runs } from './Runs'
 import type { Lead } from './runRecords'
@@ -450,7 +451,7 @@ export class Tasks extends Context.Service<
               const at = yield* timestamp
               const said = { actorId: input.envelope.actorId, commandId: input.envelope.commandId }
               yield* letGo(input.taskId, standing.projectId, input.envelope, 'abandoned')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: at })
+              const revision = yield* moveTask(input.taskId, { to: state, set: { settledAt: at }, by: 'Tasks.abandon' })
               yield* fact({
                 projectId: standing.projectId,
                 aggregateType: 'task',
@@ -504,7 +505,7 @@ export class Tasks extends Context.Service<
               // A review is never a draft: it is open from the start, its lead waiting for its plan (Reviews.ts).
               const reads = declined !== undefined && (JSON.parse(declined.parameters) as { reads?: boolean }).reads === true
               const state = yield* transition(taskLifecycle, now, declined === undefined || reads ? 'open' : 'draft')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: null })
+              const revision = yield* moveTask(input.taskId, { to: state, set: { settledAt: null }, by: 'Tasks.reopen' })
               yield* fact({
                 projectId: standing.projectId,
                 aggregateType: 'task',
@@ -674,8 +675,7 @@ export class Tasks extends Context.Service<
               // Read again where it is written: a round opened, a call came or a pull request opened meanwhile, and it stays.
               const task = yield* doneable(input.taskId)
               if (task === undefined) return false
-              const state = yield* transition(taskLifecycle, 'open', 'done')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: at, keptAt: null })
+              const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.markDone' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -718,9 +718,8 @@ export class Tasks extends Context.Service<
               const [task] = yield* sql<{ projectId: ProjectId; state: string; shelf: string | null }>`
                 SELECT project_id, state, shelf FROM tasks WHERE id = ${input.taskId}`
               if (task === undefined || task.state !== 'open' || task.shelf !== 'scratch') return undefined
-              const state = yield* transition(taskLifecycle, 'open', 'done')
               yield* letGo(input.taskId, task.projectId, input.envelope, 'stopped')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: at, keptAt: null })
+              const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.clear' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -790,8 +789,7 @@ export class Tasks extends Context.Service<
               // A review posted has no round to open again (Runs.openRound does for any other): it opens here, and what its lead
               // drafts or says next waits on the person, in Needs you.
               if (task.state === 'done' && task.review === 1) {
-                const state = yield* transition(taskLifecycle, 'done', 'open')
-                const revision = yield* change('tasks', taskId, { state, settledAt: null, keptAt: null })
+                const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null, keptAt: null }, by: 'Tasks.bringBack' })
                 yield* fact({
                   projectId: task.projectId,
                   aggregateType: 'task',

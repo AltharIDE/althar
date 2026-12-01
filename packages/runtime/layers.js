@@ -323,11 +323,12 @@ export const layers = {
       },
     },
     {
-      /* What every part writes and is told: records and their revisions, a state's moves along its lifecycle, a node attempt's state, this launch and reconciling the last, the runtime's config, what is live and what follows from a change, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, and failures. */
+      /* What every part writes and is told: records and their revisions, a state's moves along its lifecycle, a node attempt's and a task's state, this launch and reconciling the last, the runtime's config, what is live and what follows from a change, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, and failures. */
       name: 'store',
       modules: [
         'records.ts',
         'nodeAttempts.ts',
+        'taskStates.ts',
         'outward.ts',
         'Instance.ts',
         'reconcile.ts',
