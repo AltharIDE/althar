@@ -224,6 +224,27 @@ export const workerExecution = (
   /** Where a folder closed without its last changes coming home, by worktree: what to say of the home's copy. */
   const behindAt = new Map<string, string>()
   /**
+   * Each worktree whose task's folder is opening on its worker now, or being taken up again, by when that is over: a ref
+   * asked for meanwhile waits for it, then goes into the open folder, so nothing joins it before what it was asked to have.
+   */
+  const openingNow = new Map<string, Promise<void>>()
+  const whileOpening = <A, E, R>(worktrees: ReadonlyArray<string>, effect: Effect.Effect<A, E, R>) =>
+    Effect.suspend(() => {
+      let over!: () => void
+      const done = new Promise<void>((resolve) => {
+        over = resolve
+      })
+      for (const worktree of worktrees) openingNow.set(worktree, done)
+      return effect.pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            for (const worktree of worktrees) if (openingNow.get(worktree) === done) openingNow.delete(worktree)
+            over()
+          }),
+        ),
+      )
+    })
+  /**
    * Refs the home brought for a task's worktree, by name, at their commits: brought again each time its folder opens on its
    * worker, as a start carries only the task's own commit there, so its lead finds them whichever folder it works in.
    */
@@ -604,7 +625,7 @@ export const workerExecution = (
    * started, or, where the worker opens a folder with no agent of its own, none (`folder`), kept through the home's
    * absence; kept, with the run, as long as the scope it is opened in.
    */
-  const openRun = (input: {
+  const openRunNow = (input: {
     readonly workerId: string
     readonly projectId: string
     readonly workspaceId: string
@@ -777,6 +798,9 @@ export const workerExecution = (
       return hold
     })
 
+  const openRun = (input: Parameters<typeof openRunNow>[0]) =>
+    whileOpening([input.worktree, ...(input.repositories ?? []).map((one) => one.worktree)], openRunNow(input))
+
   /** Keeps a shared hold open while its work comes home as it goes, and closes it as its run ends, or the worker goes. */
   const watch = (hold: Hold, scope: Scope.Closeable) =>
     Effect.gen(function* () {
@@ -824,60 +848,63 @@ export const workerExecution = (
     }
     const port = homeToolPort
     void Effect.runPromise(
-      Effect.gen(function* () {
-        // A sync under way as the home went: its files go in first, then its commits. Taken up from where it got to: nothing
-        // landed; its files only, the checkout still at its last commit (its commits come again); or all of it.
-        const entries: Array<HoldEntry> = []
-        for (const { pending, ...entry } of record.entries) {
-          let base = entry.base
-          if (pending !== undefined) {
-            const head = yield* git(entry.worktree, 'rev-parse', '--verify', 'HEAD').pipe(Effect.option)
-            const now = yield* treeOf(entry.worktree).pipe(Effect.option)
-            if (Option.isSome(head) && Option.isSome(now)) {
-              const untouched = now.value === (base.home ?? base.tree) && head.value === base.head
-              if (!untouched && head.value === pending.head) base = { head: pending.head, tree: pending.tree, home: now.value }
-              else if (!untouched && head.value === base.head) base = { head: base.head, tree: pending.tree, home: now.value }
+      whileOpening(
+        record.entries.map((entry) => entry.worktree),
+        Effect.gen(function* () {
+          // A sync under way as the home went: its files go in first, then its commits. Taken up from where it got to: nothing
+          // landed; its files only, the checkout still at its last commit (its commits come again); or all of it.
+          const entries: Array<HoldEntry> = []
+          for (const { pending, ...entry } of record.entries) {
+            let base = entry.base
+            if (pending !== undefined) {
+              const head = yield* git(entry.worktree, 'rev-parse', '--verify', 'HEAD').pipe(Effect.option)
+              const now = yield* treeOf(entry.worktree).pipe(Effect.option)
+              if (Option.isSome(head) && Option.isSome(now)) {
+                const untouched = now.value === (base.home ?? base.tree) && head.value === base.head
+                if (!untouched && head.value === pending.head) base = { head: pending.head, tree: pending.tree, home: now.value }
+                else if (!untouched && head.value === base.head) base = { head: base.head, tree: pending.tree, home: now.value }
+              }
             }
+            entries.push({ worktree: entry.worktree, directory: entry.directory, workspaceId: entry.workspaceId, base })
           }
-          entries.push({ worktree: entry.worktree, directory: entry.directory, workspaceId: entry.workspaceId, base })
-        }
-        // What the home brought the task while its worker kept it goes before the folder is taken up: a lead joining it then,
-        // as one asked to resolve a conflict meanwhile, finds it.
-        yield* bringCarried({ workerId, agent }, entries)
-        const scope = yield* Scope.make()
-        // Its run stops as its hold closes, as one opened here does.
-        yield* Scope.addFinalizer(
-          scope,
-          Effect.promise(() =>
-            agent.stop().then(
-              () => undefined,
-              () => undefined,
+          // What the home brought the task while its worker kept it goes before the folder is taken up: a lead joining it then,
+          // as one asked to resolve a conflict meanwhile, finds it.
+          yield* bringCarried({ workerId, agent }, entries)
+          const scope = yield* Scope.make()
+          // Its run stops as its hold closes, as one opened here does.
+          yield* Scope.addFinalizer(
+            scope,
+            Effect.promise(() =>
+              agent.stop().then(
+                () => undefined,
+                () => undefined,
+              ),
             ),
-          ),
-        )
-        const made = yield* Effect.exit(
-          holdOf({
-            workerId,
-            projectId: record.projectId,
-            workspaceId: record.workspaceId,
-            agent,
-            entries,
-            limits: limitsOf(workerId, record.projectId),
-            homeToolPort: port,
-            shared: true,
-            kept: true,
-            opened: {},
-          }).pipe(Scope.provide(scope)),
-        )
-        if (made._tag === 'Failure') return yield* Scope.close(scope, made)
-        const hold = made.value
-        yield* watch(hold, scope)
-        // Held for a while by its taking up, then let go where nothing else uses it, or at once where its task settles.
-        hold.agents += 1
-        hold.lingering = true
-        yield* Effect.forkIn(Effect.sync(() => endLinger(hold)).pipe(Effect.delay(takenUpFor)), scope)
-        yield* Effect.ignore(hold.checkpoint)
-      }),
+          )
+          const made = yield* Effect.exit(
+            holdOf({
+              workerId,
+              projectId: record.projectId,
+              workspaceId: record.workspaceId,
+              agent,
+              entries,
+              limits: limitsOf(workerId, record.projectId),
+              homeToolPort: port,
+              shared: true,
+              kept: true,
+              opened: {},
+            }).pipe(Scope.provide(scope)),
+          )
+          if (made._tag === 'Failure') return yield* Scope.close(scope, made)
+          const hold = made.value
+          yield* watch(hold, scope)
+          // Held for a while by its taking up, then let go where nothing else uses it, or at once where its task settles.
+          hold.agents += 1
+          hold.lingering = true
+          yield* Effect.forkIn(Effect.sync(() => endLinger(hold)).pipe(Effect.delay(takenUpFor)), scope)
+          yield* Effect.ignore(hold.checkpoint)
+        }),
+      ),
     ).catch(() => undefined)
   }
   /** Something starting in a folder, counted as starting until it runs there (`running`) or doesn't. */
@@ -1507,6 +1534,9 @@ export const workerExecution = (
         }
         for (const name of [...kept.keys()].slice(0, Math.max(0, kept.size - CARRIED_REFS))) kept.delete(name)
         carried.set(input.worktree, kept)
+        // Its folder opening there now: once it has, they go into it, as the open may have read what it carries before.
+        const opening = workspaces.has(input.worktree) ? undefined : openingNow.get(input.worktree)
+        if (opening !== undefined) yield* Effect.promise(() => opening)
         const found = holdAt(input)
         const entry = found?.hold.entries.find((one) => one.worktree === input.worktree)
         if (found === undefined || entry === undefined) return 'later' as const

@@ -33,8 +33,9 @@ fn refused(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-/// The commits a bundle builds on, from its header: those its checkout must hold already.
-fn prerequisites(bundle: &Path) -> io::Result<Vec<String>> {
+/// What a bundle's header says: the commits it builds on, which its checkout must hold already, and the refs it carries.
+/// Git leaves out of it a ref whose commit the bundle builds on already (bundle.c): one the checkout holds.
+fn header(bundle: &Path) -> io::Result<(Vec<String>, Vec<String>)> {
     // The header is text up to a blank line; the pack after it isn't.
     let mut bytes = Vec::new();
     fs::File::open(bundle)?
@@ -50,6 +51,7 @@ fn prerequisites(bundle: &Path) -> io::Result<Vec<String>> {
         return Err(refused("The home sent a bundle Git can't read."));
     }
     let mut found = Vec::new();
+    let mut carried = Vec::new();
     for line in lines.take_while(|line| !line.is_empty()) {
         if let Some(rest) = line.strip_prefix('-') {
             let commit = rest.split(' ').next().unwrap_or_default();
@@ -57,9 +59,14 @@ fn prerequisites(bundle: &Path) -> io::Result<Vec<String>> {
                 return Err(refused("The home sent a bundle Git can't read."));
             }
             found.push(commit.to_owned());
+        } else if !line.starts_with('@')
+            && let Some((object, name)) = line.split_once(' ')
+            && object_id(object)
+        {
+            carried.push(name.to_owned());
         }
     }
-    Ok(found)
+    Ok((found, carried))
 }
 
 /// Whether each ref is one the home may set here, at a commit, and none twice.
@@ -147,7 +154,8 @@ pub(crate) async fn bring(
             .args(["-c", "gc.auto=0", "-c", "maintenance.auto=false"]);
         git
     };
-    for (at, commit) in prerequisites(bundle)?.iter().enumerate() {
+    let (prerequisites, carried) = header(bundle)?;
+    for (at, commit) in prerequisites.iter().enumerate() {
         if !git()
             .args(["update-ref", &format!("{HAVE}{at}"), commit])
             .status()
@@ -160,28 +168,43 @@ pub(crate) async fn bring(
             )));
         }
     }
-    let specs: Vec<String> = refs
-        .iter()
-        .enumerate()
-        .map(|(at, one)| format!("+{}:{INCOMING}{at}", one.name))
-        .collect();
+    // Those the bundle carries are fetched from it; one it leaves out, as the checkout holds its commit already, is that
+    // commit, which the checkout must have.
+    let mut specs = Vec::new();
+    for (at, one) in refs.iter().enumerate() {
+        if carried.contains(&one.name) {
+            specs.push(format!("+{}:{INCOMING}{at}", one.name));
+        } else if !git()
+            .args(["update-ref", &format!("{INCOMING}{at}"), &one.commit])
+            .status()
+            .await?
+            .success()
+        {
+            return Err(refused(format!(
+                "The worker's checkout lacks {}, and the home's send doesn't carry it.",
+                one.name
+            )));
+        }
+    }
     let bundle_path = bundle
         .to_str()
         .ok_or_else(|| refused("The worker's workspace folder must be UTF-8"))?;
-    let fetched = git()
-        .args([
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--no-write-fetch-head",
-            "--no-recurse-submodules",
-            "--no-auto-gc",
-            bundle_path,
-        ])
-        .args(&specs)
-        .status()
-        .await?;
-    if !fetched.success() {
+    let fetched = specs.is_empty()
+        || git()
+            .args([
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--no-write-fetch-head",
+                "--no-recurse-submodules",
+                "--no-auto-gc",
+                bundle_path,
+            ])
+            .args(&specs)
+            .status()
+            .await?
+            .success();
+    if !fetched {
         return Err(refused(
             "The worker couldn't take in what the home sent: its checkout lacks what the send builds on.",
         ));
@@ -725,6 +748,88 @@ mod tests {
         .await?;
         run_git(&home, &["merge-base", "--is-ancestor", &main, "merged"]).await?;
         run_git(&home, &["merge-base", "--is-ancestor", &task, "merged"]).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sets_a_ref_the_checkout_holds_already_beside_one_the_bundle_carries() -> io::Result<()>
+    {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let (home, checkout, start, main) = fixture(&root).await?;
+        // A ref fetched long ago, at the commit the task started from, beside main, new since: Git leaves the old one out of
+        // a bundle built on that commit.
+        run_git(
+            &home,
+            &["update-ref", "refs/remotes/origin/feature", &start],
+        )
+        .await?;
+        let sent = root.join("refs.bundle");
+        bundle(
+            &home,
+            &sent,
+            &["refs/remotes/origin/main", "refs/remotes/origin/feature"],
+            &start,
+        )
+        .await?;
+        let heads = run_git(
+            &home,
+            &["bundle", "list-heads", sent.to_str().unwrap_or_default()],
+        )
+        .await?;
+        assert!(!heads.contains("origin/feature"), "{heads}");
+        let scratch = root.join("scratch");
+        fs::create_dir(&scratch)?;
+        bring(
+            &checkout,
+            &sent,
+            &[
+                one("refs/remotes/origin/main", &main),
+                one("refs/remotes/origin/feature", &start),
+            ],
+            &scratch,
+        )
+        .await?;
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "origin/main"])
+                .await?
+                .trim(),
+            main
+        );
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "origin/feature"])
+                .await?
+                .trim(),
+            start
+        );
+        // One it leaves out whose commit the checkout doesn't hold: nothing is set.
+        let other = root.join("other");
+        fs::create_dir(&other)?;
+        let Err(lacking) = bring(
+            &checkout,
+            &sent,
+            &[
+                one("refs/remotes/origin/main", &main),
+                one("refs/remotes/origin/elsewhere", &"e".repeat(40)),
+            ],
+            &other,
+        )
+        .await
+        else {
+            panic!("It set a ref the checkout lacks and the send doesn't carry");
+        };
+        assert!(
+            lacking.to_string().contains("doesn't carry it"),
+            "{lacking}"
+        );
+        assert!(
+            run_git(
+                &checkout,
+                &["rev-parse", "--verify", "--quiet", "origin/elsewhere"]
+            )
+            .await
+            .is_err()
+        );
         Ok(())
     }
 }

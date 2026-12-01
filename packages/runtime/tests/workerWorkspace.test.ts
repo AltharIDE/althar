@@ -8,7 +8,7 @@ import { assert, it } from '@effect/vitest'
 import { sendSizeWords } from '@althar/worker-protocol/agent-runs'
 import { Effect, Exit } from 'effect'
 import { git, treeOf } from '../src/git'
-import { acceptWorkerPatch, prepareWorkerWorkspace, verifyWorkerIndex } from '../src/workerWorkspace'
+import { acceptWorkerPatch, prepareWorkerRefs, prepareWorkerWorkspace, verifyWorkerIndex } from '../src/workerWorkspace'
 import { sentWords } from '../src/words'
 import { repository } from './support'
 
@@ -326,4 +326,51 @@ it.live('takes what the home ignores as the worker has it, with a commit in the 
       assert.include(changed.reason, 'changed on the home (README.md)')
     }),
   ),
+)
+
+it.live(
+  'bundles refs for a worker with only what its checkout lacks, at the commits they were asked at, a held one left for the worker to set',
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const root = repository()
+        const run = (...args: Array<string>) =>
+          execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@t.test', ...args], { cwd: root })
+            .toString()
+            .trim()
+        const start = run('rev-parse', 'HEAD')
+        // A ref fetched long ago, at the commit the worker's checkout started from; main, new since; and one gone.
+        run('update-ref', 'refs/remotes/origin/feature', start)
+        run('commit', '-q', '--allow-empty', '-m', 'On main')
+        const main = run('rev-parse', 'HEAD')
+        run('update-ref', 'refs/remotes/origin/main', main)
+        // Fetched again on the home since it was asked for: it still goes at the commit it was asked at.
+        run('commit', '-q', '--allow-empty', '-m', 'Main again')
+        run('update-ref', 'refs/remotes/origin/main', run('rev-parse', 'HEAD'))
+        const bundle = yield* prepareWorkerRefs(
+          root,
+          [
+            { name: 'refs/remotes/origin/main', commit: main },
+            { name: 'refs/remotes/origin/feature', commit: start },
+            { name: 'refs/remotes/origin/gone', commit: 'f'.repeat(40) },
+          ],
+          [start],
+        )
+        assert.deepStrictEqual(
+          bundle.refs.map((ref) => ref.name),
+          ['refs/remotes/origin/main', 'refs/remotes/origin/feature'],
+        )
+        const file = join(mkdtempSync(join(tmpdir(), 'althar-refs-')), 'refs.bundle')
+        const chunks: Array<Uint8Array> = []
+        yield* Effect.promise(async () => {
+          for await (const chunk of bundle.contents(new AbortController().signal)) chunks.push(chunk as Uint8Array)
+        })
+        writeFileSync(file, Buffer.concat(chunks))
+        // Main as it was asked; the held one left out, for the worker to set at its commit, which its checkout holds.
+        assert.strictEqual(
+          execFileSync('git', ['bundle', 'list-heads', file], { cwd: root }).toString().trim(),
+          `${main} refs/remotes/origin/main`,
+        )
+      }),
+    ),
 )

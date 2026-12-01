@@ -307,6 +307,15 @@ export const prepareWorkerRefs = (
     // Where the checkout holds them all already, Git makes no bundle of nothing: one of their tips alone, on their parents,
     // which it holds too, still sets them.
     yield* make(known.map((commit) => '^' + commit)).pipe(Effect.catchTag('GitFailed', () => make(sent.map((ref) => `^${ref.commit}^@`))))
+    // Git leaves out a ref whose commit the bundle builds on (bundle.c): the checkout holds it already, and the worker sets
+    // it there at that commit. Any other left out, it couldn't, and the bundle isn't sent.
+    const heads = new Set((yield* git(target, 'bundle', 'list-heads', bundle)).split('\n').map((line) => line.slice(line.indexOf(' ') + 1)))
+    for (const ref of sent) {
+      if (heads.has(ref.name)) continue
+      const held = yield* Effect.forEach(known, (commit) => gitOutcome(worktree, 'merge-base', '--is-ancestor', ref.commit, commit))
+      if (!held.some((outcome) => outcome.code === 0))
+        return yield* failed(`The refs’ bundle left out ${ref.name}, which the worker lacks.`)
+    }
     const { size } = yield* io(() => stat(bundle), 'The refs’ bundle was not written.')
     const sha256 = yield* Effect.tryPromise({
       try: async (signal) => {

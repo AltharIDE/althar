@@ -359,15 +359,23 @@ it.live('brings refs the home brought a kept folder meanwhile before it is taken
     const asking = { workerId, projectId, worktree }
     assert.strictEqual(yield* after.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/main', commit: main }] }), 'later')
     const brought: Array<{ refs: Array<string>; open: boolean }> = []
+    // Another asked for while the first is on its way: it waits for the folder, then goes into it before it says so.
+    let second: Promise<'brought' | 'later'> | undefined
     after.kept!.taken(workerId, assignment, {
       ...worker.agentOf(runId!, '/worker/kept'),
       bringRefs: async (refs) => {
+        second ??= Effect.runPromise(after.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/feature', commit: main }] }))
+        await new Promise((resolve) => setTimeout(resolve, 50))
         brought.push({ refs: refs.map((ref) => `${ref.name} ${ref.commit}`), open: after.holds!(asking) })
       },
     })
-    yield* waitFor(() => after.holds!(asking))
-    // Brought before the folder was anyone's to join.
-    assert.deepStrictEqual(brought, [{ refs: [`refs/remotes/origin/main ${main}`], open: false }])
+    yield* waitFor(() => second !== undefined)
+    assert.strictEqual(yield* Effect.promise(() => second!), 'brought')
+    // The first before the folder was anyone's to join, and the second into it once it was, before its ask went on.
+    assert.deepStrictEqual(brought, [
+      { refs: [`refs/remotes/origin/main ${main}`], open: false },
+      { refs: [`refs/remotes/origin/feature ${main}`], open: true },
+    ])
     yield* Scope.close(scope, Exit.void)
   }),
 )
