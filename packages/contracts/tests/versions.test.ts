@@ -70,9 +70,9 @@ describe('what a home has', () => {
     const older = { identity, has: ['GetConnectionInfo'] }
     // A socket may make GetMachine on a newer home: updating this one would give it.
     assert.isTrue(homeTooOldFor(older, 'GetMachine'))
-    // It may make GetMissedReports on none, so the home's age isn't why it can't here.
-    assert.isFalse(homeTooOldFor(older, 'GetMissedReports'))
-    assert.isTrue(homeTooOldFor({ ...older, identity: { ...identity, role: 'paired_device' } }, 'GetMissedReports'))
+    // It may make GetAgentCatalog on none, so the home's age isn't why it can't here.
+    assert.isFalse(homeTooOldFor(older, 'GetAgentCatalog'))
+    assert.isTrue(homeTooOldFor({ ...older, identity: { ...identity, role: 'paired_device' } }, 'GetAgentCatalog'))
     assert.isFalse(homeTooOldFor({ identity }, 'GetMachine'))
   })
 })
