@@ -82,8 +82,14 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
       yield* until(saying, (text) => text.includes('— completed\n'), 'the first turn to end')
       Queue.offerUnsafe(lines, 'hello')
       yield* until(saying, (text) => text.includes('Hello') && count(text, '— completed\n') === 2, 'the agent to answer')
-      for (const line of ['', '/help', '/dance', '/allow', '/agent nobody', '/model large']) Queue.offerUnsafe(lines, line)
-      yield* until(saying, (text) => text.includes('! There is no agent nobody.'), 'the lines to be read')
+      // `/goal` asks the thread its goal, as the window's composer does with it: said in the thread, and no turn stopped.
+      for (const line of ['', '/help', '/dance', '/allow', '/interrupt /goal', '/agent nobody', '/model large'])
+        Queue.offerUnsafe(lines, line)
+      yield* until(
+        saying,
+        (text) => text.includes('! There is no agent nobody.') && text.includes('● Set an objective with /goal.'),
+        'the lines to be read',
+      )
       assert.include(said, 'There is no /dance.')
       assert.include(said, 'No permission is waiting.')
 

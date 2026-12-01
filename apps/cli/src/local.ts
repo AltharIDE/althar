@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { MessageChannel } from 'node:worker_threads'
 
-import { Api, ApiError, clientProtocol, emitterPort } from '@althar/contracts'
+import { Api, ApiError, clientProtocol, emitterPort, goalCommand } from '@althar/contracts'
 import { CALL_FAILED } from '@althar/runtime'
 import { type Host, type HostOptions, startHost } from '@althar/runtime/host'
 import { Cause, Deferred, Duration, Effect, Exit, Layer, Logger, Queue } from 'effect'
@@ -141,7 +141,10 @@ export const localSession = (
         case 'Say':
           return Effect.as(Effect.andThen(send(action.text, 'after_current'), idleWarning), undefined)
         case 'Interrupt':
-          return Effect.as(Effect.andThen(stopping(send(action.text, 'interrupt_and_continue')), idleWarning), undefined)
+          // `/goal …` sets the thread's goal, as the window's composer does with it: nothing is sent, and no turn stopped.
+          return goalCommand(action.text) === undefined
+            ? Effect.as(Effect.andThen(stopping(send(action.text, 'interrupt_and_continue')), idleWarning), undefined)
+            : Effect.as(send(action.text, 'interrupt_and_continue'), undefined)
         case 'Model':
           return Effect.as(api.SetModel({ commandId: newCommand(), threadId, model: action.model }), undefined)
         case 'Agent':

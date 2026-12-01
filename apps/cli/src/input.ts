@@ -17,7 +17,7 @@ export type Action =
 
 export const HELP = `Type to talk to the agent; it reads your message when its turn ends.
   /interrupt <text>        stop the turn, and say this first
-  /model <id>              change the model; the session carries on
+  /model <id>              change the model from the next turn; the session carries on
   /agent <id> [model]      hand the task to another agent: claude-code, codex, opencode
   /allow [reason]          answer the permission waiting for you
   /reject [reason]
