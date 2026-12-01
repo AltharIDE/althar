@@ -886,6 +886,34 @@ describe('following what a lead does with git', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('says a change’s folder is on no branch once, though what its lead’s turns’ ends owed is given again after a restart', () => {
+    const { working, github } = onGitHub()
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-follow-')), 'profile.sqlite')
+    const launch = () =>
+      Queries.layer.pipe(Layer.provideMerge(runtime(file, {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })))
+    const nowhere = 'The folder of althar/add-a-retry is on no branch: its lead puts it back on althar/add-a-retry.'
+    const said = (threadId: string) => Effect.map(notices(threadId), (all) => all.filter((title) => title === nowhere))
+    return Effect.gen(function* () {
+      // Said as its lead's turn ends; then Althar stops as a launch would that said it and never marked what followed done.
+      const task = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* opened(working)
+        git(task.path, 'switch', '-q', '--detach')
+        yield* say(task.threadId, 'How is it going?')
+        yield* settle()
+        assert.lengthOf(yield* said(task.threadId), 1)
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${task.threadId}`
+        return task
+      }).pipe(Effect.provide(launch()))
+      // Given again, its folder still on no branch: the thread has the line, so it isn't said again.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* said(task.threadId), 1)
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
   it.live('follows a folder its lead switched once Althar is back, where it stopped before it looked, and only once', () => {
     const { working, github } = onGitHub()
     const file = join(mkdtempSync(join(tmpdir(), 'althar-follow-')), 'profile.sqlite')
