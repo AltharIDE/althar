@@ -50,3 +50,37 @@ export const callsInAreas = defineRule({
     }
   },
 })
+
+/** The annotations a call's rules are kept in (`packages/contracts/src/api/rpc.ts`). */
+const RULES = new Set(['SocketAllowed', 'AdminOnly', 'Lane', 'IsCommand'])
+
+/*
+ * Each call's rules are said where it is made (docs/plans/refactor.md, 1.2): who besides the person's own window may make
+ * it, and how it is answered. `call`, `command` and `stream` take them; an RPC they can't make, as a read with no
+ * payload, is given to `ruled` as it is made. This rule, set on the contract's areas, refuses an RPC made with no rules
+ * said and a rule written onto one by hand, which would say a socket may make a call without the call saying so.
+ */
+export const callRules = defineRule({
+  meta: {
+    type: 'problem',
+    messages: {
+      unruled: "Make a call with call, command or stream, which take its rules; or give Rpc.make's to ruled (api/rpc.ts).",
+      annotated: 'A call’s rules are said as it is made, to call, command, stream or ruled (api/rpc.ts): never annotated onto it.',
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const callee = node.callee
+        if (callee.type !== 'MemberExpression' || callee.property.type !== 'Identifier') return
+        if (callee.object.type === 'Identifier' && callee.object.name === 'Rpc' && callee.property.name === 'make') {
+          const parent = node.parent
+          const given = parent?.type === 'CallExpression' && parent.callee.type === 'Identifier' && parent.callee.name === 'ruled'
+          if (!given || parent.arguments[0] !== node) context.report({ node, messageId: 'unruled' })
+        }
+        if (callee.property.name === 'annotate' && node.arguments[0]?.type === 'Identifier' && RULES.has(node.arguments[0].name))
+          context.report({ node, messageId: 'annotated' })
+      },
+    }
+  },
+})

@@ -87,8 +87,9 @@ def open_union(key, *members, defs=None):
     return union(*members, {'additionalProperties': True, 'properties': {key: none_of(tags)}, 'required': [key], 'type': 'object'})
 
 
-def call(payload=NOTHING, success=STRING, error=ERROR, socket=True, kind='call', lane='immediate'):
-    return {'error': error, 'kind': kind, 'lane': lane, 'payload': payload, 'socket': socket, 'success': success}
+def call(payload=NOTHING, success=STRING, error=ERROR, socket=True, kind='call', lane='immediate', admin=False):
+    shape = {'error': error, 'kind': kind, 'lane': lane, 'payload': payload, 'socket': socket, 'success': success}
+    return shape if admin is None else {**shape, 'admin': admin}
 
 
 API_ERROR = struct(_tag=literals('ApiError'), reason=STRING, message=STRING, detail=maybe(nullable(STRING)))
@@ -149,6 +150,15 @@ class Calls(unittest.TestCase):
         self.assertEqual(breaks(snapshot(GetThing=call(socket=True)), snapshot(GetThing=call(socket=False))),
                          ["GetThing: a socket can't make it now, and an older phone, which calls through one, can't make this call."])
         self.assertEqual(breaks(snapshot(GetThing=call(socket=False)), snapshot(GetThing=call(socket=True))), [])
+
+    def test_refuses_a_call_only_the_persons_own_clients_may_make_now(self):
+        self.assertEqual(breaks(snapshot(GetThing=call(admin=False)), snapshot(GetThing=call(admin=True))),
+                         ["GetThing: only the person's own clients may make it now, and an older phone, paired over the network, can't make this call."])
+        self.assertEqual(breaks(snapshot(GetThing=call(admin=True)), snapshot(GetThing=call(admin=False))), [])
+
+    def test_takes_the_admin_rule_from_a_snapshot_that_had_none(self):
+        # Before calls said so, the rule was in their handlers: saying it now refuses no call that was taken.
+        self.assertEqual(breaks(snapshot(GetThing=call(admin=None)), snapshot(GetThing=call(admin=True))), [])
 
     def test_refuses_a_call_that_streams_now_or_no_longer(self):
         self.assertEqual(breaks(snapshot(GetThing=call()), snapshot(GetThing=call(kind='stream'))),

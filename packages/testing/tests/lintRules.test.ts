@@ -27,6 +27,7 @@ const specTime = await rule('budget.js', 'specTime')
 const systemKeys = await rule('keys.js', 'systemKeys')
 const noFutureDates = await rule('dates.js', 'noFutureDates')
 const callsInAreas = await rule('areas.js', 'callsInAreas')
+const callRules = await rule('areas.js', 'callRules')
 const statusWords = await rule('words.js', 'statusWords')
 const layers = await rule('layers.js', 'layers')
 
@@ -271,6 +272,30 @@ check(ts, 'calls-in-areas', callsInAreas, {
     {
       code: `const more = { Planted: () => Effect.void, Again() { return Effect.void } } satisfies Partial<ApiHandlers>`,
       errors: [{ messageId: 'handled' }, { messageId: 'handled' }],
+    },
+  ],
+})
+
+check(ts, 'call-rules', callRules, {
+  valid: [
+    // A call says its rules as it is made, and says none where a socket may not make it.
+    `export const ThingsApi = RpcGroup.make(call('GetThing', {}, Thing, { socket: true }), command('SetThing', { on: Schema.Boolean }, Thing))`,
+    `const streamed = stream('WatchThings', {}, Thing, { socket: true })`,
+    // What call, command and stream can't make is given to ruled as it is made.
+    `const listed = ruled(Rpc.make('ListThings', { success: Things, error: ApiError }), { socket: true, lane: 'background' })`,
+    // An annotation that is no rule is the RPC's own.
+    `const traced = call('GetThing', {}, Thing).annotate(Traced, true)`,
+  ],
+  invalid: [
+    { code: `const bare = Rpc.make('ListThings', { success: Things, error: ApiError })`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const late = ruled(Schema.Void, Rpc.make('ListThings', { success: Things, error: ApiError }))`,
+      errors: [{ messageId: 'unruled' }],
+    },
+    { code: `const opened = call('GetThing', {}, Thing).annotate(SocketAllowed, true)`, errors: [{ messageId: 'annotated' }] },
+    {
+      code: `const both = Rpc.make('WatchThings', { success: Thing, error: ApiError, stream: true }).annotate(Lane, 'background')`,
+      errors: [{ messageId: 'annotated' }, { messageId: 'unruled' }],
     },
   ],
 })

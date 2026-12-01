@@ -88,6 +88,12 @@ export default defineConfig({
         files: ['packages/contracts/src/Api.ts', 'packages/runtime/src/Api.ts'],
         rules: { 'althar/calls-in-areas': 'error' },
       },
+      /* Each call says its rules as it is made, never annotated on after (lint/areas.js; packages/contracts/src/api/rpc.ts). */
+      {
+        files: ['packages/contracts/src/**/*.ts'],
+        excludeFiles: ['packages/contracts/src/api/rpc.ts'],
+        rules: { 'althar/call-rules': 'error' },
+      },
       /* A press in the window or the kit shows its result at once, never after a call answers (lint/press.js). */
       {
         files: ['apps/desktop/src/renderer/**/*.tsx', 'packages/ui/src/**/*.tsx'],
