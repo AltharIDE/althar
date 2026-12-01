@@ -23,7 +23,9 @@ export interface Press<A> {
 /**
  * Presses, each shown at once and sent behind it; `press` answers whether it
  * was kept. Of presses that change one thing (`latest`), a failure is taken
- * back only where no press was made after it; otherwise each is.
+ * back only where no press was made after it; otherwise each is. A `send`
+ * that throws as it is called, which only a test's fake does, is taken back
+ * as one that fails.
  */
 export const usePress = ({ latest = false }: { readonly latest?: boolean } = {}) => {
   const made = useRef(0)
