@@ -1,6 +1,6 @@
 import { basename, dirname, join } from 'node:path'
 
-import type { WorkerReadiness } from '@althar/contracts'
+import { type ProjectWorker, type WorkerReadiness, type WorkerUnfit, workerName, workerNameOf, workerUnfitWords } from '@althar/contracts'
 import { WORKER_REPOSITORY_FOLDER, type WorkerSetup } from '@althar/worker-protocol/agent-runs'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -80,3 +80,32 @@ export const workerOpeningOf = (input: {
         ),
     }
   })
+
+/**
+ * What keeps a worker from taking an agent's run, from its own check (ADR-103): it hasn't said, its sandbox can't start,
+ * or the agent couldn't start there; none where its check found both start. Not whether it is busy: placement says that.
+ */
+export const unreadyFor = (worker: ProjectWorker, agentId: string): WorkerUnfit | undefined => {
+  const readiness = worker.readiness
+  if (readiness === undefined) return { kind: 'unchecked' }
+  if (!readiness.sandbox.starts)
+    return {
+      kind: 'sandbox',
+      problem: readiness.sandbox.problem,
+      ...(readiness.sandbox.fix === undefined ? {} : { fix: readiness.sandbox.fix }),
+    }
+  const started = readiness.agents?.find((agent) => agent.providerId === agentId)
+  return started?.starts === true
+    ? undefined
+    : { kind: 'agentStarts', agentId, ...(started?.problem === undefined ? {} : { problem: started.problem }) }
+}
+
+/**
+ * Why a run doesn't open on its worker, in words, or none: one not connected to the project now (nothing is known of it,
+ * so nothing opens there), or one its own check didn't find ready for this agent (`unreadyFor`).
+ */
+export const workerRefusal = (placedOn: ProjectWorker | undefined, workerId: string, agentId: string): string | undefined => {
+  if (placedOn === undefined) return workerUnfitWords({ kind: 'gone' }, workerNameOf(workerId))
+  const refusal = unreadyFor(placedOn, agentId)
+  return refusal === undefined ? undefined : workerUnfitWords(refusal, workerName(placedOn))
+}

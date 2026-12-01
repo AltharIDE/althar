@@ -38,7 +38,7 @@ function Project({
 }: {
   room?: Room
   onRoomChange?: (room: Room) => void
-  onAutomationChange?: (automation: string | null) => void
+  onAutomationChange?: (automation: string | null, room: Room) => void
 }) {
   return (
     <ProjectView
@@ -132,7 +132,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     expect(client.pauseAutomation).toHaveBeenCalledWith('auto1')
     await userEvent.click(screen.getByRole('button', { name: 'Open in Automations' }))
     await waitFor(() => expect(onRoomChange).toHaveBeenLastCalledWith(Room.Automations))
-    expect(onAutomationChange).toHaveBeenLastCalledWith('auto1')
+    expect(onAutomationChange).toHaveBeenLastCalledWith('auto1', Room.Automations)
     expect(await screen.findByRole('heading', { name: 'Morning review' })).toBeTruthy()
     expect(screen.getByText('Runs next tomorrow at 9:00')).toBeTruthy()
   })

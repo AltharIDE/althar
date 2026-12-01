@@ -5,7 +5,8 @@ import { describe, expect, it } from 'vitest'
 import { AgentStartFailed } from '@althar/provider-adapters'
 
 import type { Setups } from '../src/Setups'
-import type { EnrolledWorkerState, ProjectWorker, WorkerExecutionPlatform } from '../src/workerExecution'
+import type { ProjectWorker } from '@althar/contracts'
+import type { EnrolledWorkerState, WorkerExecutionPlatform } from '../src/workerExecution'
 import { workerCalled, workerRunOpening, workerRunRefusal } from '../src/workerRun'
 
 /*
