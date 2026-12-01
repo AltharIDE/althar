@@ -470,7 +470,7 @@ describe('the window’s tabs', () => {
     }
     expect(row().textContent).toContain('hermes-box can update to 0.3.0')
     await userEvent.click(within(row()).getByRole('button', { name: 'Update' }))
-    expect(client.updateWorker).toHaveBeenCalledWith('wrk_hermes')
+    expect(client.updateWorker).toHaveBeenCalledWith({ workerId: 'wrk_hermes' })
     // Asked, it shows at once, before the home says.
     expect(row().textContent).toContain('Updating hermes-box')
   })

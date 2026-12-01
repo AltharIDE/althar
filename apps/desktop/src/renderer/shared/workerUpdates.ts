@@ -226,7 +226,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
       })
       for (const workerId of workerIds) {
         const pressed = press(workerId)
-        client.updateWorker(workerId).then(
+        client.updateWorker({ workerId }).then(
           () => settle(workerId, pressed),
           (error: unknown) => {
             change((was) => ({ refused: new Map(was.refused).set(workerId, error instanceof Error ? error.message : updateText.refused) }))
@@ -242,7 +242,7 @@ export const useWorkerUpdates = (): WorkerUpdatesModel => {
       void cache.cancelQueries({ queryKey: keys.workers })
       change((was) => ({ intents: new Map(was.intents).set(workerId, 'cancel'), cancelRefused: without(was.cancelRefused, workerId) }))
       const pressed = press(workerId)
-      client.cancelWorkerUpdate(workerId).then(
+      client.cancelWorkerUpdate({ workerId }).then(
         () => settle(workerId, pressed),
         () => {
           // Told already: it goes on, and says so where Cancel was pressed.

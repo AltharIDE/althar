@@ -759,7 +759,7 @@ describe('the Settings tab', () => {
     let workers: Array<HomeWorker> = [free, working, away]
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => ({ enabled: true, workers })),
-      removeWorker: vi.fn(async (id: string) => {
+      removeWorker: vi.fn(async ({ workerId: id }: { workerId: string }) => {
         workers = workers.filter((one) => one.workerId !== id)
       }),
       // The home keeps a worker's number, and reads say it from then on.
@@ -788,7 +788,7 @@ describe('the Settings tab', () => {
     await userEvent.click(
       within(screen.getByRole('dialog', { name: 'Remove Linux worker 111111?' })).getByRole('button', { name: 'Remove' }),
     )
-    expect(client.removeWorker).toHaveBeenCalledWith(free.workerId)
+    expect(client.removeWorker).toHaveBeenCalledWith({ workerId: free.workerId })
     expect(within(page).queryByRole('button', { name: /Linux worker 111111/ })).toBeNull()
     expect(within(page).getByRole('button', { name: /Linux worker 222222/ })).toBeTruthy()
 
@@ -1320,7 +1320,7 @@ describe('the Settings tab', () => {
     expect(screen.queryByRole('dialog', { name: 'Add a worker to This Mac' })).toBeNull()
     expect(bridge.act).toHaveBeenCalledWith({ kind: 'dismiss' })
     await userEvent.click(await within(page).findByRole('checkbox', { name: 'Meridian' }))
-    expect(client.setWorkerProjects).toHaveBeenCalledWith(workerId, ['proj_m'])
+    expect(client.setWorkerProjects).toHaveBeenCalledWith({ workerId, projectIds: ['proj_m'] })
     expect(within(page).getByText('Signed in')).toBeTruthy()
   })
 

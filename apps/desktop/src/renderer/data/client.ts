@@ -50,7 +50,6 @@ import {
   type FolderWait,
   type OutputText,
   type PlaceOutcome,
-  type ProjectWorker,
   type TaskPlace,
   type ReviewVerdict,
   type PlanStep,
@@ -161,7 +160,6 @@ interface Written {
   readonly connection?: ConnectionInfo
   /** The runtime's version and the agents on this Mac; `recheck` asks each agent again rather than trust the last minute's answer. */
   readonly status: (options?: { readonly recheck?: boolean }) => Promise<Status>
-  readonly listProjectWorkers: (projectId: string) => Promise<ReadonlyArray<ProjectWorker>>
   /** Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last. */
   readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
   readonly getSearchFiles: (threadId: string) => Promise<{ readonly files: ReadonlyArray<string> }>
@@ -381,16 +379,6 @@ interface Written {
   readonly pushHere: (taskId: string) => Promise<void>
   /** Pushes the task's branch to its repositories' remotes, up to the commit the person saw in each, with their own git sign-in. */
   readonly pushBranch: (taskId: string, heads: ReadonlyArray<{ readonly repository: string; readonly head: string }>) => Promise<void>
-  /** Takes a worker out of this home: its certificate is no longer accepted. */
-  readonly removeWorker: (workerId: string) => Promise<void>
-  /** Asks a worker to update now: between its runs, or once it connects. Its update unfolds on `HomeWorker.update`. */
-  readonly updateWorker: (workerId: string) => Promise<void>
-  /** Takes back an update asked of a worker that hasn't started. */
-  readonly cancelWorkerUpdate: (workerId: string) => Promise<void>
-  /** A one-time code for a machine without SSH to add itself with. */
-  readonly createWorkerCode: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number; readonly id?: string }>
-  /** The projects a worker works on, as the person picks them. */
-  readonly setWorkerProjects: (workerId: string, projectIds: ReadonlyArray<string>) => Promise<void>
   /** Downloads an agent for the person, checks it, and keeps it for Althar to run; done once it is ready. */
   readonly installAgent: (agentId: string) => Promise<void>
   readonly getAgentCatalog: (refresh?: boolean) => Promise<AcpCatalog>
@@ -673,7 +661,6 @@ export const connect = async (
   const written: Written = {
     ...(connection === undefined ? {} : { connection }),
     status: (options = {}) => settle(api.Status(options.recheck === undefined ? {} : { recheck: options.recheck })),
-    listProjectWorkers: (projectId) => settle(api.ListProjectWorkers({ projectId })),
     getSearchDocuments: (after, search, signal) =>
       settle(
         api.GetSearchDocuments({
@@ -824,11 +811,6 @@ export const connect = async (
     mergeHere: (taskId, heads) => command((commandId) => api.MergeHere({ commandId, taskId, heads })),
     pushHere: (taskId) => command((commandId) => api.PushHere({ commandId, taskId })),
     pushBranch: (taskId, heads) => command((commandId) => api.PushBranch({ commandId, taskId, heads })),
-    removeWorker: (workerId) => command((commandId) => api.RemoveWorker({ commandId, workerId })),
-    updateWorker: (workerId) => command((commandId) => api.UpdateWorker({ commandId, workerId })),
-    cancelWorkerUpdate: (workerId) => command((commandId) => api.CancelWorkerUpdate({ commandId, workerId })),
-    createWorkerCode: (name) => settle(api.CreateWorkerCode({ name })),
-    setWorkerProjects: (workerId, projectIds) => command((commandId) => api.SetWorkerProjects({ commandId, workerId, projectIds })),
     installAgent: (agentId) => command((commandId) => api.InstallAgent({ commandId, agentId })),
     getAgentCatalog: (refresh = false) => settle(api.GetAgentCatalog({ refresh })),
     saveAcpConnection: (connection) => command((commandId) => api.SaveAcpConnection({ commandId, connection })),
