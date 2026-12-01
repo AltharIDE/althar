@@ -7,6 +7,7 @@ import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
 import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema, Stream } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { Background } from './Background'
 import { Busy, type Order } from './Busy'
 import { touchCard } from './cards'
 import { Changes } from './Changes'
@@ -2643,14 +2644,15 @@ export class Runs extends Context.Service<
       const { answerCheckout, checkoutWakes, checkoutsEvery, lookAtCheckouts, moving, place, placeFirst, workToward, worksInOf } =
         yield* makeRunCheckouts({ busy, changes, currentRun, instance, notYetStopped, sessions, stepsOf, stuck, waitForPlace })
 
-      yield* Effect.forkScoped(
+      const background = yield* Background
+      yield* background.run('Runs.checkouts', (loop) =>
         provide(
           keptGoing(
             'Runs.checkouts',
             // With no task Local here, nothing to look at until one is.
             Effect.forever(
-              Effect.flatMap(lookAtCheckouts, (waits) =>
-                waits ? Effect.raceFirst(Queue.take(checkoutWakes), Effect.sleep(checkoutsEvery)) : Queue.take(checkoutWakes),
+              Effect.flatMap(loop.round(lookAtCheckouts), (waits) =>
+                waits ? Effect.raceFirst(Queue.take(checkoutWakes), loop.sleep(checkoutsEvery)) : Queue.take(checkoutWakes),
               ),
             ),
           ),
@@ -2915,11 +2917,13 @@ export class Runs extends Context.Service<
 
       // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs.
       const events = yield* live.subscribe
-      yield* Effect.forkScoped(
+      yield* background.run('Runs.watch', (loop) =>
         Stream.runForEach(events, (event) =>
-          provide(watch(event)).pipe(
-            Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
+          loop.round(
+            provide(watch(event)).pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
+              ),
             ),
           ),
         ),

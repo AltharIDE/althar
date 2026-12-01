@@ -7,6 +7,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 
 import { type AtOnceDefault, atOnceFor, clamp } from './atOnce'
 import { automatedTasks } from './automated'
+import { Background } from './Background'
 import { touchTask } from './cards'
 import { RuntimeConfig } from './Config'
 import { Connectivity } from './Connectivity'
@@ -1271,25 +1272,26 @@ export class Busy extends Context.Service<
       )
 
       // Looked at whenever something may have freed a place, and every few seconds while anything waits.
-      yield* Effect.forkScoped(
+      const background = yield* Background
+      yield* background.run('Busy.look', (loop) =>
         Effect.gen(function* () {
           for (;;) {
-            const still = yield* look.pipe(
-              Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not look at what waits for a place', cause), true)),
+            const still = yield* loop.round(
+              look.pipe(
+                Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not look at what waits for a place', cause), true)),
+              ),
             )
-            if (still) yield* Effect.raceFirst(Queue.take(wakes), Effect.sleep(every))
+            if (still) yield* Effect.raceFirst(Queue.take(wakes), loop.sleep(every))
             else yield* Queue.take(wakes)
           }
         }),
       )
       // What agents left running is read for CPU as long as any is, so a server gone idle frees its place without another event.
-      yield* Effect.forkScoped(
-        Effect.forever(
-          sample.pipe(
-            Effect.catchCause((cause) => Effect.logWarning('Could not read what agents left running', cause)),
-            Effect.andThen(Effect.sleep(sampleEvery)),
-          ),
-        ),
+      yield* background.every(
+        'Busy.sample',
+        sampleEvery,
+        sample.pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read what agents left running', cause))),
+        { first: 'now' },
       )
       /**
        * A session that ended takes the turn it waited to give with it: one
@@ -1306,26 +1308,28 @@ export class Busy extends Context.Service<
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not let a waiting turn go', cause)))
 
       const events = yield* live.subscribe
-      yield* Effect.forkScoped(
+      yield* background.run('Busy.heard', (loop) =>
         Stream.runForEach(events, (event) =>
-          event._tag === 'SessionEnded'
-            ? Effect.andThen(ended(event.threadId, event.sessionId, event.state), wake)
-            : event._tag === 'Background'
-              ? Effect.suspend(() => {
-                  // Nothing left running: whatever it leaves running next starts afresh, counted until it has been quiet.
-                  if (event.background.every((left) => left.ended !== null)) sampled.delete(event.threadId)
-                  // What a task keeps a place by is on the cards of those that wait: read them again.
-                  said = ''
-                  return wake
-                })
-              : event._tag === 'SessionStarted' ||
-                  event._tag === 'TurnStarted' ||
-                  event._tag === 'TurnEnded' ||
-                  event._tag === 'AttentionNeeded' ||
-                  event._tag === 'AttentionClosed' ||
-                  event._tag === 'Connection'
-                ? wake
-                : Effect.void,
+          loop.round(
+            event._tag === 'SessionEnded'
+              ? Effect.andThen(ended(event.threadId, event.sessionId, event.state), wake)
+              : event._tag === 'Background'
+                ? Effect.suspend(() => {
+                    // Nothing left running: whatever it leaves running next starts afresh, counted until it has been quiet.
+                    if (event.background.every((left) => left.ended !== null)) sampled.delete(event.threadId)
+                    // What a task keeps a place by is on the cards of those that wait: read them again.
+                    said = ''
+                    return wake
+                  })
+                : event._tag === 'SessionStarted' ||
+                    event._tag === 'TurnStarted' ||
+                    event._tag === 'TurnEnded' ||
+                    event._tag === 'AttentionNeeded' ||
+                    event._tag === 'AttentionClosed' ||
+                    event._tag === 'Connection'
+                  ? wake
+                  : Effect.void,
+          ),
         ),
       )
 

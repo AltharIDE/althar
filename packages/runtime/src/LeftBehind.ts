@@ -3,6 +3,7 @@ import type { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { RuntimeConfig } from './Config'
 import { contained } from './Failures'
 import { Launches } from './Launches'
@@ -265,14 +266,17 @@ export class LeftBehind extends Context.Service<
        * and stops it in a fiber of its own, so none waits on another.
        */
       const asked = yield* Queue.unbounded<{ readonly taskId: string; readonly at: string }>()
-      yield* Effect.forkIn(
-        provide(
-          Effect.forever(
-            Effect.flatMap(Queue.take(asked), ({ taskId, at }) =>
-              Effect.forkIn(provide(settle(taskId, at).pipe(Effect.ensuring(Effect.sync(() => owe(taskId, -1))))), scope),
+      const background = yield* Background
+      yield* background.run(
+        'LeftBehind.settled',
+        (loop) =>
+          provide(
+            Effect.forever(
+              Effect.flatMap(Queue.take(asked), ({ taskId, at }) =>
+                loop.round(Effect.forkIn(provide(settle(taskId, at).pipe(Effect.ensuring(Effect.sync(() => owe(taskId, -1))))), scope)),
+              ),
             ),
           ),
-        ),
         scope,
       )
 
@@ -337,20 +341,14 @@ export class LeftBehind extends Context.Service<
       })
 
       // A while after Althar starts, then every few minutes: what ran before it, and what settling missed.
-      yield* Effect.forkIn(
-        provide(
-          Effect.sleep(config.leftFirst ?? FIRST).pipe(
-            Effect.andThen(
-              Effect.forever(
-                sweep.pipe(
-                  contained('LeftBehind.sweep', () => undefined),
-                  Effect.andThen(Effect.sleep(config.leftEvery ?? EVERY)),
-                ),
-              ),
-            ),
-          ),
-        ),
-        scope,
+      yield* background.every(
+        'LeftBehind.sweep',
+        config.leftEvery ?? EVERY,
+        provide(sweep.pipe(contained('LeftBehind.sweep', () => undefined))),
+        {
+          first: config.leftFirst ?? FIRST,
+          scope,
+        },
       )
 
       return LeftBehind.of({
