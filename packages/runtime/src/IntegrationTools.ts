@@ -16,7 +16,6 @@ import { Connections } from './Connections'
 import { agentFolderOf } from './sentFiles'
 import { defineTool } from './toolDefinition'
 import { type ToolAccess, ToolServer } from './ToolServer'
-import { ToolRefused } from './toolErrors'
 
 import {
   connected,
