@@ -1,7 +1,7 @@
 import { budget } from '@althar/testing'
 import { ConnectorFailed } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
-import { BUILT, BUILT_FIXED, DESCRIBED, script, type Turn } from '@althar/provider-adapters/testing'
+import { BUILT, BUILT_FIXED, DESCRIBED, played, type Script, script, type Turn } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -11,7 +11,7 @@ import { FIX_ROUNDS } from '../src/changeRecords'
 import { Queries } from '../src/Queries'
 import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
-import { callTool, fakeConnectors, HOST, hosted, items, promptsGot, runtime, until } from './support'
+import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from './support'
 
 import { refused, runtimeWith, connect, ask, cards, tipOf, git, arrivals, pushByHand } from './changesSupport'
 
@@ -38,6 +38,20 @@ const fixes = (n: number): Turn => [
 ]
 /** A lead that does the task, then fixes the failure it is told of: or would, where none should be told it. */
 const fixing = () => script({ lead: [did, fixes(1)] })
+/** What each of the lead's scripted turns was given, in order. */
+const toldLead = (agent: Script) => agent.given.flatMap((one) => (one.role === 'lead' ? [one.prompt] : []))
+/** Its lead was told its checks failed in the turn it fixed or brought them to the person, after the turn that did the task. */
+const toldFailed = (agent: Script) => {
+  played(agent)
+  const [, failed] = toldLead(agent)
+  assert.include(failed, 'Checks failed on PR #1')
+}
+/** Its lead did the task, and was told nothing of its checks: the fix it had for them is left. */
+const toldNothing = (agent: Script) => {
+  assert.deepStrictEqual(agent.wrong, [])
+  assert.lengthOf(toldLead(agent), 1)
+  assert.lengthOf(agent.lead, 1)
+}
 /** Told its checks failed, it reads main's, which fail too, and brings the failure to the person, changing nothing. */
 const failsOnMain = () =>
   script({
@@ -232,7 +246,8 @@ describe('a change whose checks Althar sees through', () => {
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && fixesOn(bare).length === 1)
       // Its lead was told what failed, and fixed it.
-      assert.isTrue(promptsGot.some((got) => got.text.includes('Checks failed on PR #1: test.')))
+      toldFailed(agent)
+      assert.include(toldLead(agent)[1], 'Checks failed on PR #1: test.')
       // The fix went up without the person: nothing asked of them, and their card comes once the checks pass.
       assert.lengthOf(yield* pushRequests(ready?.threadId ?? ''), 0)
       assert.strictEqual(ready?.change?.unpushed ?? 0, 0)
@@ -266,6 +281,7 @@ describe('a change whose checks Althar sees through', () => {
         outcomes.map((one) => one.outcome),
         ['passed'],
       )
+      toldNothing(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -290,6 +306,7 @@ describe('a change whose checks Althar sees through', () => {
       const sql = yield* SqlClient.SqlClient
       const started = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${running?.threadId ?? ''}`
       assert.lengthOf(started, 2)
+      toldFailed(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -335,6 +352,15 @@ describe('a change whose checks Althar sees through', () => {
         assert.strictEqual(why?.phase, 'ready')
         assert.lengthOf(yield* pushRequests(threadId), 0)
         assert.lengthOf(fixesOn(bare), FIX_ROUNDS)
+        // Told of each failure as it fixed it, and only then that it was out of tries, as it brought them to the person.
+        played(agent)
+        const told = toldLead(agent)
+        assert.lengthOf(told, FIX_ROUNDS + 2)
+        for (const fixing of told.slice(1, -1)) {
+          assert.include(fixing, 'Checks failed on PR #1')
+          assert.notInclude(fixing, 'last of your')
+        }
+        assert.include(told.at(-1), `That was the last of your ${FIX_ROUNDS} tries`)
       }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
     },
     budget.large,
@@ -377,6 +403,7 @@ describe('a change whose checks Althar sees through', () => {
       const sql = yield* SqlClient.SqlClient
       const started = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${threadId}`
       assert.lengthOf(started, 2)
+      toldFailed(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -435,6 +462,11 @@ describe('a change whose checks Althar sees through', () => {
       const lost = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${threadId} AND state = 'lost'`
       assert.lengthOf(lost, 2)
       assert.lengthOf(fixesOn(bare), 0)
+      // Told of the failure, it went; told its agent stopped before it dealt with them, it went again.
+      played(agent)
+      const [, failed, stopped] = toldLead(agent)
+      assert.include(failed, 'Checks failed on PR #1')
+      assert.include(stopped, 'Your agent stopped')
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -462,6 +494,7 @@ describe('a change whose checks Althar sees through', () => {
       const [asked] = yield* until(pushRequests(threadId), (all) => all.length === 1)
       assert.strictEqual(asked?.content.count, 2)
       assert.lengthOf(fixesOn(bare), 0)
+      toldFailed(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -493,6 +526,7 @@ describe('a change whose checks Althar sees through', () => {
       assert.strictEqual(git(bare, 'rev-parse', 'althar/add-a-retry'), theirs)
       const [card] = yield* until(cards(projectId), (all) => all[0]?.change?.pushing?.held != null)
       assert.strictEqual(card?.change?.pushing?.held, 'Someone else pushed to PR #1')
+      toldFailed(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -514,6 +548,7 @@ describe('a change whose checks Althar sees through', () => {
       yield* (yield* Changes).stopListening(handed?.taskId ?? '', handed?.change?.url ?? '')
       const [after] = yield* until(cards(projectId), (all) => all[0]?.checksBack == null)
       assert.notStrictEqual(after?.phase, 'running')
+      toldFailed(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -534,6 +569,7 @@ describe('a change whose checks Althar sees through', () => {
       // Looked at every 100 ms, it is the person's once the 2 s for checks to show are up.
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       assert.isNull(ready?.step)
+      toldFailed(agent)
     }).pipe(
       Effect.provide(
         Queries.layer.pipe(
@@ -580,6 +616,7 @@ describe('a change whose checks Althar sees through', () => {
       // Its line stands: the same failure isn't the lead's again.
       yield* Effect.sleep('500 millis')
       assert.strictEqual((yield* cards(projectId))[0]?.phase, 'ready')
+      toldFailed(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -675,6 +712,7 @@ describe('what failed, in full', () => {
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && fixesOn(bare).length === 1)
       assert.lengthOf(github.reruns, 1)
       assert.include(yield* notices(ready?.threadId ?? ''), AGAIN)
+      toldFailed(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -694,6 +732,7 @@ describe('what failed, in full', () => {
       yield* Effect.sleep('500 millis')
       assert.lengthOf(fixesOn(bare), 0)
       assert.include(yield* notices(ready?.threadId ?? ''), AGAIN)
+      toldNothing(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
@@ -775,6 +814,7 @@ describe('what failed, in full', () => {
       yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && fixesOn(bare).length === 1)
       assert.isAtLeast(reads, 3)
       assert.isFalse(github.reruns.some((one) => JSON.stringify(one).includes('preview')))
+      toldFailed(agent)
     }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
