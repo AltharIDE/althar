@@ -161,7 +161,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
       setInstallFailed((now) => Object.fromEntries(Object.entries(now).filter(([id]) => id !== agentId)))
       // The runtime says it downloads as soon as it starts, so the row changes at once; that read is waited for before the
       // last one, so it can never land after it and say the agent still downloads.
-      const done = client.installAgent(agentId)
+      const done = client.installAgent({ agentId })
       const first = reloadStatus(false)
       try {
         await done

@@ -499,7 +499,7 @@ describe('the Settings tab', () => {
     const install = screen.getByRole('region', { name: 'OpenCode isn’t on this Mac' })
     expect(within(install).getByText(/from GitHub, about 45 MB/)).toBeTruthy()
     await userEvent.click(within(install).getByRole('button', { name: 'Download OpenCode' }))
-    expect(client.installAgent).toHaveBeenCalledWith('opencode')
+    expect(client.installAgent).toHaveBeenCalledWith({ agentId: 'opencode' })
   })
 
   it('never sends anyone to install Antigravity themselves: its download, or that there is no build for this computer', async () => {
@@ -523,7 +523,7 @@ describe('the Settings tab', () => {
     expect(within(install).getByText('Google Antigravity 1.3.0, from Google, about 125 MB.')).toBeTruthy()
     expect(within(install).queryByText(/installer/)).toBeNull()
     await userEvent.click(within(install).getByRole('button', { name: 'Download Google Antigravity' }))
-    expect(client.installAgent).toHaveBeenCalledWith('antigravity')
+    expect(client.installAgent).toHaveBeenCalledWith({ agentId: 'antigravity' })
     // Where Google builds none for this computer, it says so, and offers nothing to press.
     here = { ...antigravity, download: null, noBuild: true }
     await userEvent.click(within(install).getByRole('button', { name: 'Check again' }))

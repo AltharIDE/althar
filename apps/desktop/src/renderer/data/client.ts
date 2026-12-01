@@ -9,7 +9,7 @@ import {
   type SearchDocuments,
 } from '@althar/contracts'
 import { checkedPosition, checkedWatch } from './checkedWatch'
-import type { AcpCatalog, AcpConnection, ShipRoute } from '@althar/contracts'
+import type { ShipRoute } from '@althar/contracts'
 
 import {
   type ShownTerminal,
@@ -53,7 +53,6 @@ import {
   type TaskPlace,
   type ReviewVerdict,
   type PlanStep,
-  type Status,
   type TaskEnd,
   type ThreadItem,
   type ThreadSnapshot,
@@ -158,8 +157,6 @@ export type Client = Written & Omit<Calls, keyof Written>
  */
 interface Written {
   readonly connection?: ConnectionInfo
-  /** The runtime's version and the agents on this Mac; `recheck` asks each agent again rather than trust the last minute's answer. */
-  readonly status: (options?: { readonly recheck?: boolean }) => Promise<Status>
   /** Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last. */
   readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
   readonly getSearchFiles: (threadId: string) => Promise<{ readonly files: ReadonlyArray<string> }>
@@ -379,12 +376,6 @@ interface Written {
   readonly pushHere: (taskId: string) => Promise<void>
   /** Pushes the task's branch to its repositories' remotes, up to the commit the person saw in each, with their own git sign-in. */
   readonly pushBranch: (taskId: string, heads: ReadonlyArray<{ readonly repository: string; readonly head: string }>) => Promise<void>
-  /** Downloads an agent for the person, checks it, and keeps it for Althar to run; done once it is ready. */
-  readonly installAgent: (agentId: string) => Promise<void>
-  readonly getAgentCatalog: (refresh?: boolean) => Promise<AcpCatalog>
-  readonly saveAcpConnection: (connection: AcpConnection) => Promise<number>
-  readonly startAcpCheck: (agentId: string) => Promise<number>
-  readonly removeAcpConnection: (agentId: string) => Promise<number>
   /** Pushes the task's branch to its pull request, up to the commit the person saw; in a task of several repositories, the one at `url`. */
   readonly push: (taskId: string, head: string, url?: string) => Promise<void>
   /** Ships what waits on the task's branch for Ship: its review first, where its plan has one before the work ships, then the commits go up. */
@@ -660,7 +651,6 @@ export const connect = async (
         })
   const written: Written = {
     ...(connection === undefined ? {} : { connection }),
-    status: (options = {}) => settle(api.Status(options.recheck === undefined ? {} : { recheck: options.recheck })),
     getSearchDocuments: (after, search, signal) =>
       settle(
         api.GetSearchDocuments({
@@ -811,11 +801,6 @@ export const connect = async (
     mergeHere: (taskId, heads) => command((commandId) => api.MergeHere({ commandId, taskId, heads })),
     pushHere: (taskId) => command((commandId) => api.PushHere({ commandId, taskId })),
     pushBranch: (taskId, heads) => command((commandId) => api.PushBranch({ commandId, taskId, heads })),
-    installAgent: (agentId) => command((commandId) => api.InstallAgent({ commandId, agentId })),
-    getAgentCatalog: (refresh = false) => settle(api.GetAgentCatalog({ refresh })),
-    saveAcpConnection: (connection) => command((commandId) => api.SaveAcpConnection({ commandId, connection })),
-    startAcpCheck: (agentId) => command((commandId) => api.CheckAcpConnection({ commandId, agentId })),
-    removeAcpConnection: (agentId) => command((commandId) => api.RemoveAcpConnection({ commandId, agentId })),
     push: (taskId, head, url) => command((commandId) => api.Push({ commandId, taskId, head, ...(url === undefined ? {} : { url }) })),
     ship: (taskId, change, route) =>
       command((commandId) =>

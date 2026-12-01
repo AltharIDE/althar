@@ -608,7 +608,7 @@ describe('the start', () => {
     expect(within(away).getByText('OpenCode')).toBeTruthy()
     expect(screen.queryByText(/latest release from GitHub/)).toBeNull()
     await userEvent.click(within(away).getByRole('button', { name: 'Download OpenCode, 45 MB' }))
-    expect(client.installAgent).toHaveBeenCalledWith('opencode')
+    expect(client.installAgent).toHaveBeenCalledWith({ agentId: 'opencode' })
     expect(await screen.findByText('Downloading, 45 MB…')).toBeTruthy()
     finish()
     expect((await screen.findByRole('alert')).textContent).toBe('GitHub couldn’t be reached to find OpenCode.')
