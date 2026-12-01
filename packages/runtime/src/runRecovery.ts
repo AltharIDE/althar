@@ -32,7 +32,7 @@ import { type Limits, type Out, capitalized, outStep, whenWords } from './Limits
 import { moveAttempt, reopenAttempt } from './nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import type { Questions } from './Questions'
-import { change, fact, timestamp } from './records'
+import { change, fact, refusedOr, timestamp } from './records'
 import type { LimitedStep } from './runCapacity'
 import {
   type Finding,
@@ -381,7 +381,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         yield* carryOnPlaced(current, call.attemptId, info, answer, input.envelope, input.sender).pipe(
           Effect.tapCause(() =>
             reopenStuck(current, call.attemptId, input.attentionId, info).pipe(
-              Effect.catchCause((cause) => Effect.logWarning('Could not reopen a stuck call whose answer failed', cause)),
+              Effect.catchCause((cause) => refusedOr(cause, Effect.logWarning('Could not reopen a stuck call whose answer failed', cause))),
             ),
           ),
         )
@@ -616,7 +616,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             carryOn(current, held.attemptId, info, answer, input.envelope, undefined, undefined, undefined, 'underway'),
           )
           if (carried._tag === 'Failure')
-            yield* stuck(current, { id: held.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null })
+            yield* refusedOr(
+              carried.cause,
+              stuck(current, { id: held.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null }),
+            )
         })
         if (info.step === 'review') {
           // A review asks for its own place as its new round starts.
@@ -891,7 +894,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           carryOn(current, attemptId, info, { kind: 'retry', agentId: lead.agentId }, said, lead.model, undefined, lead.effort, 'person'),
         )
         if (carried._tag === 'Failure')
-          yield* stuck(current, { id: attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null })
+          yield* refusedOr(
+            carried.cause,
+            stuck(current, { id: attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null }),
+          )
       })
 
     const resume = (input: { readonly envelope: CommandEnvelope; readonly taskId: string; readonly lead?: Lead }) =>
@@ -1210,7 +1216,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
         )
         // A lead that can't start, or one handed on for a limit that can't, leaves its step needing the person, as when a plan starts.
         if (carried._tag === 'Failure')
-          yield* stuck(current, { id: step.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null })
+          yield* refusedOr(
+            carried.cause,
+            stuck(current, { id: step.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(carried.cause) || null }),
+          )
       })
 
     /**
@@ -1243,7 +1252,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
           carryOn(on.run, on.attemptId, asked, { kind: 'retry', agentId }, starting, model, undefined, effort),
         )
         if (carried._tag === 'Failure')
-          yield* stuck(on.run, { id: on.attemptId }, { ...asked, why: 'failed_to_start', detail: summarize(carried.cause) || null })
+          yield* refusedOr(
+            carried.cause,
+            stuck(on.run, { id: on.attemptId }, { ...asked, why: 'failed_to_start', detail: summarize(carried.cause) || null }),
+          )
       })
 
     /**
@@ -1642,7 +1654,10 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                     Effect.catchCause((cause) =>
                       Cause.hasInterruptsOnly(cause)
                         ? Effect.interrupt
-                        : stuck(current, { id: step.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(cause) || null }),
+                        : refusedOr(
+                            cause,
+                            stuck(current, { id: step.attemptId }, { ...info, why: 'failed_to_start', detail: summarize(cause) || null }),
+                          ),
                     ),
                   ),
                 ),

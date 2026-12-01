@@ -4,7 +4,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Cause, Effect, Exit, Layer, Logger, References } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { move, RefuseForbidden } from '../src/records'
+import { contained } from '../src/Failures'
+import { ForbiddenMove, move, RefuseForbidden } from '../src/records'
 
 /*
  * A row's state moves along its lifecycle (records.ts, `move`): in one
@@ -114,6 +115,20 @@ describe('a move of a row’s state', () => {
       assert.include(said, 'by Runs.started')
       assert.deepInclude(yield* row(id), { state: 'succeeded', revision: 1 })
       assert.lengthOf(lines, 0)
+    }).pipe(Effect.provide(store(layer)))
+  })
+
+  it.effect('lets a refused move through a catch that keeps every other failure to itself', () => {
+    const { layer } = logged()
+    return Effect.gen(function* () {
+      const id = yield* attempt(1, 'succeeded')
+      const forbidden = move(nodeAttemptLifecycle, 'node_attempts', id, { to: 'running', by: 'Runs.started' })
+      const exit = yield* Effect.exit(forbidden.pipe(contained('records.test', () => 'kept')))
+      assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ForbiddenMove)
+      assert.deepInclude(yield* row(id), { state: 'succeeded', revision: 1 })
+      // Any other failure is kept to where it failed, as before.
+      assert.strictEqual(yield* Effect.fail('gone').pipe(contained('records.test', () => 'kept')), 'kept')
+      assert.strictEqual(yield* Effect.die(new Error('gone')).pipe(contained('records.test', () => 'kept')), 'kept')
     }).pipe(Effect.provide(store(layer)))
   })
 

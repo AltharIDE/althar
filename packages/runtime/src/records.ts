@@ -1,6 +1,6 @@
 import { type ActorId, type AggregateType, canTransition, type CommandId, type Lifecycle, now, type ProjectId } from '@althar/domain'
 import { Ledger, type RevisionConflict, type RevisionedTable, RowNotFound } from '@althar/persistence-sqlite'
-import { Context, Effect } from 'effect'
+import { Cause, Context, Effect } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 /*
@@ -55,6 +55,20 @@ export const RefuseForbidden = Context.Reference<boolean>('@althar/runtime/recor
   defaultValue: () => process.env.ALTHAR_REFUSE_FORBIDDEN_MOVES === '1',
 })
 
+/** A move `move` refused under the tests: a defect no catch keeps to itself (`refusedOr`). */
+export class ForbiddenMove extends Error {}
+
+/**
+ * `otherwise`, where a catch keeps a failure to itself, unless the cause
+ * holds a move `move` refused under the tests: that dies again, so the test
+ * fails where the move was made rather than with a warning and a rollback a
+ * release wouldn't make. A release refuses none.
+ */
+export const refusedOr = <A, E, R>(cause: Cause.Cause<unknown>, otherwise: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
+  const refused = cause.reasons.filter(Cause.isDieReason).find((reason) => reason.defect instanceof ForbiddenMove)
+  return refused === undefined ? otherwise : Effect.die(refused.defect)
+}
+
 /**
  * Moves a row's state from where `from` says to `to`, with what else `set`
  * changes and its next revision, in one statement: nothing comes between
@@ -105,7 +119,7 @@ export const move = <S extends string>(
         // Refused, the transaction takes the move back.
         if (yield* RefuseForbidden)
           return yield* Effect.die(
-            new Error(
+            new ForbiddenMove(
               `${a} ${lifecycle.name} may not move from ${row.state} to ${edge.to}, which its lifecycle doesn't draw: by ${edge.by} (${id})`,
             ),
           )
