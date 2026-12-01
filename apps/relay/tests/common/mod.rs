@@ -274,6 +274,10 @@ impl World {
             if options.proxy { "required" } else { "off" },
             options.top,
         );
+        // Every test connects from loopback, which stands in for the balancer unless a test names its own.
+        if options.proxy && !options.top.contains("proxy_protocol_from") {
+            text += "proxy_protocol_from = [\"127.0.0.0/8\"]\n";
+        }
         text += "[listen]\npublic = \"127.0.0.1:0\"\nadmin = \"127.0.0.1:0\"\n";
         if options.mesh {
             text += "mesh = \"127.0.0.1:0\"\n";
@@ -312,9 +316,9 @@ impl World {
         };
         config.timings.ping = options.ping;
         config.timings.pass_recheck = Duration::from_millis(50);
-        config.timings.renewal_spacing = Duration::ZERO;
+        config.timings.renewal_spacing = options.renewal_spacing;
         config.timings.stream_open = Duration::from_secs(5);
-        config.timings.close_grace = Duration::from_millis(500);
+        config.timings.close_grace = options.close_grace;
         config.timings.lookup = Duration::from_secs(2);
         config.timings.peer_request = Duration::from_secs(2);
         config.timings.peer_backoff = Duration::from_millis(200);
@@ -376,6 +380,10 @@ pub struct NodeOptions {
     pub trust_url: Option<(String, PathBuf)>,
     pub ping: Duration,
     pub drain: Option<althar_relay::config::DrainSettings>,
+    /// How long a link that was told why it ends is held open for its home to hear it.
+    pub close_grace: Duration,
+    /// How soon after one renewed pass the next is checked.
+    pub renewal_spacing: Duration,
 }
 
 impl NodeOptions {
@@ -391,6 +399,8 @@ impl NodeOptions {
             trust_url: None,
             ping: Duration::from_secs(1),
             drain: None,
+            close_grace: Duration::from_millis(500),
+            renewal_spacing: Duration::ZERO,
         }
     }
 }
@@ -538,6 +548,8 @@ pub struct HomeOptions {
     pub app: App,
     pub proxy_header: Option<Vec<u8>>,
     pub server_name: String,
+    /// Once welcomed, the home waits for this before it answers the relay's HTTP/2, control stream and all.
+    pub answer_after: Option<Arc<Notify>>,
 }
 
 impl HomeOptions {
@@ -551,6 +563,7 @@ impl HomeOptions {
             app: App::Echo,
             proxy_header: None,
             server_name: LINK_NAME.to_owned(),
+            answer_after: None,
         }
     }
 }
@@ -575,6 +588,11 @@ impl Home {
     /// Sends a frame on the control stream.
     pub fn send(&self, message: Value) {
         let _ = self.to_relay.send(message);
+    }
+
+    /// Ends the home's side of the control stream, as a home does once it has heard why its link ends.
+    pub fn end_control(&self) {
+        let _ = self.to_relay.send(Value::Null);
     }
 
     /// The next control frame from the relay, within `within`.
@@ -764,6 +782,9 @@ async fn serve_home(
     ended: CancellationToken,
     hang_up: CancellationToken,
 ) {
+    if let Some(signal) = &options.answer_after {
+        signal.notified().await;
+    }
     let handshake = h2::server::Builder::new()
         .initial_window_size(1 << 20)
         .initial_connection_window_size(16 << 20)
@@ -805,6 +826,9 @@ async fn serve_home(
                 _ => break,
             },
             message = from_test.recv() => match (message, control_writer.as_mut()) {
+                (Some(Value::Null), Some(writer)) => {
+                    let _ = writer.send_data(Bytes::new(), true);
+                }
                 (Some(message), Some(writer)) => {
                     let _ = writer.send_data(Bytes::from(frame(&message)), false);
                 }

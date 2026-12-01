@@ -138,11 +138,11 @@ impl Histogram {
 #[derive(Debug)]
 pub struct Metrics {
     /// What became of each connection to the public port.
-    pub connections: Family<11>,
+    pub connections: Family<13>,
     /// How each link's hello ended.
     pub link_handshakes: Family<10>,
     /// Why each link closed.
-    pub link_closes: Family<9>,
+    pub link_closes: Family<10>,
     /// Links held now.
     pub links: Gauge,
     /// How each attempt to open a client's stream to its home ended.
@@ -154,7 +154,7 @@ pub struct Metrics {
     /// From a client's ClientHello to its home's answer.
     pub stream_open_seconds: Histogram,
     /// How each fetch of the trust bundle ended.
-    pub trust_fetches: Family<4>,
+    pub trust_fetches: Family<5>,
     /// The seq of the bundle held, or -1.
     pub trust_seq: Gauge,
     /// When the bundle held lapses, in Unix seconds, or 0.
@@ -189,6 +189,8 @@ impl Default for Metrics {
                     "malformed",
                     "timeout",
                     "full",
+                    "crowded",
+                    "local",
                     "other",
                 ],
             ),
@@ -209,6 +211,7 @@ impl Default for Metrics {
                     "pass",
                     "displaced",
                     "misbehaved",
+                    "drained",
                     "drain",
                     "other",
                 ],
@@ -230,7 +233,10 @@ impl Default for Metrics {
             stream_open_seconds: Histogram::new(&[
                 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
             ]),
-            trust_fetches: Family::new("result", ["accepted", "stale", "rejected", "failed"]),
+            trust_fetches: Family::new(
+                "result",
+                ["accepted", "stale", "early", "rejected", "failed"],
+            ),
             trust_seq: Gauge::default(),
             trust_lapses_at: Gauge::default(),
             peers: Gauge::default(),

@@ -73,12 +73,11 @@ async fn handle(node: Arc<Node>, mut socket: TcpStream, peer: IpAddr) {
     let client = match node.config.proxy_protocol {
         ProxyProtocol::Off => peer,
         ProxyProtocol::Required => {
-            if !node.config.proxy_from.is_empty()
-                && !node
-                    .config
-                    .proxy_from
-                    .iter()
-                    .any(|range| range.contains(peer))
+            if !node
+                .config
+                .proxy_from
+                .iter()
+                .any(|range| range.contains(peer))
             {
                 node.metrics.connections.get("proxy").inc();
                 debug!(%peer, "a connection from outside proxy_protocol_from; closed");
@@ -86,8 +85,11 @@ async fn handle(node: Arc<Node>, mut socket: TcpStream, peer: IpAddr) {
             }
             match tokio::time::timeout_at(deadline, proxy::read(&mut socket)).await {
                 Ok(Ok(Header::Proxied { source, .. })) => source.ip(),
-                // The balancer's own connection, a health check: it is its own client.
-                Ok(Ok(Header::Local)) => peer,
+                // The balancer's own connection, a health check: it has its answer, and is closed.
+                Ok(Ok(Header::Local)) => {
+                    node.metrics.connections.get("local").inc();
+                    return;
+                }
                 Ok(Err(error)) => {
                     node.metrics.connections.get("proxy").inc();
                     debug!(%error, "no PROXY header; closed");
@@ -101,6 +103,13 @@ async fn handle(node: Arc<Node>, mut socket: TcpStream, peer: IpAddr) {
         }
     }
     .to_canonical();
+    // Counted against its client from here until its ClientHello (or, for a link, its hello) is read: one address
+    // can hold only so many connections open by sending nothing. Others' connections are counted apart, so a stranger
+    // fills only its own share.
+    let Some(admitted) = node.limits.handshakes.enter(client_key(client)) else {
+        node.metrics.connections.get("crowded").inc();
+        return;
+    };
     let (hello, raw) =
         match tokio::time::timeout_at(deadline, client_hello::read(&mut socket)).await {
             Ok(Ok(read)) => read,
@@ -137,12 +146,16 @@ async fn handle(node: Arc<Node>, mut socket: TcpStream, peer: IpAddr) {
                 return;
             }
             node.metrics.connections.get("link").inc();
-            link::serve(node, socket, raw, client).await;
+            link::serve(node, socket, raw, client, admitted).await;
         }
         Some(Name::Home { home, region }) if region == node.config.region => {
+            drop(admitted);
             passthrough(node, socket, client, home, &hello, raw, started).await;
         }
-        _ => unrecognized(&node, socket, client).await,
+        _ => {
+            drop(admitted);
+            unrecognized(&node, socket, client).await;
+        }
     }
 }
 

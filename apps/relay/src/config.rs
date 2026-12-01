@@ -20,6 +20,9 @@ use crate::{
     proxy::Cidr,
 };
 
+/// The most client streams a link carries: the home takes 256 at once (§3.3), and one is the control stream.
+pub const MAX_STREAMS_PER_LINK: usize = 255;
+
 /// Why the configuration can't be used.
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -137,8 +140,12 @@ pub struct LimitSettings {
     pub unrecognized: Rate,
     /// Link attempts per address, before any is authenticated.
     pub link_attempts: Rate,
-    /// Open client streams per home.
+    /// Open client streams per home's link: at most 255, as the home's 256 concurrent streams include the control
+    /// stream.
     pub streams_per_home: usize,
+    /// Connections from one client address that may be at once before their ClientHello (or, for a link, its
+    /// hello) has been read.
+    pub handshakes_per_address: usize,
     /// Bytes a second through a client stream, each way.
     pub stream_bytes_per_second: u64,
     /// How long a client stream may carry nothing either way.
@@ -174,7 +181,8 @@ impl Default for LimitSettings {
                 per_minute: 30,
                 burst: 10,
             },
-            streams_per_home: 256,
+            streams_per_home: 255,
+            handshakes_per_address: 16,
             stream_bytes_per_second: 8_000_000,
             stream_idle: Duration::from_secs(15 * 60),
             client_hello: Duration::from_secs(5),
@@ -360,6 +368,7 @@ struct LimitsFile {
     unrecognized: Option<RateFile>,
     link_attempts: Option<RateFile>,
     streams_per_home: Option<usize>,
+    handshakes_per_address: Option<usize>,
     stream_bytes_per_second: Option<u64>,
     stream_idle_seconds: Option<u64>,
     client_hello_seconds: Option<u64>,
@@ -532,6 +541,14 @@ impl Config {
                 "only applies with proxy_protocol = \"required\"",
             ));
         }
+        // Without it, anyone who reaches the node could name any address as the client's, and take a fresh limit
+        // with every connection.
+        if proxy_from.is_empty() && file.proxy_protocol == ProxyProtocol::Required {
+            return Err(invalid(
+                "proxy_protocol_from",
+                "required with proxy_protocol = \"required\": the load balancer's address ranges",
+            ));
+        }
 
         let limits = limits(file.limits)?;
         let drain = DrainSettings {
@@ -614,10 +631,25 @@ fn limits(file: LimitsFile) -> Result<LimitSettings, ConfigError> {
             file.link_attempts,
             defaults.link_attempts,
         )?,
-        streams_per_home: count(
-            "limits.streams_per_home",
-            file.streams_per_home,
-            defaults.streams_per_home,
+        streams_per_home: match file.streams_per_home {
+            Some(streams) if streams > MAX_STREAMS_PER_LINK => {
+                return Err(invalid(
+                    "limits.streams_per_home",
+                    format!(
+                        "at most {MAX_STREAMS_PER_LINK}: a home takes 256 streams, one of them its control stream"
+                    ),
+                ));
+            }
+            streams => count(
+                "limits.streams_per_home",
+                streams,
+                defaults.streams_per_home,
+            )?,
+        },
+        handshakes_per_address: count(
+            "limits.handshakes_per_address",
+            file.handshakes_per_address,
+            defaults.handshakes_per_address,
         )?,
         stream_bytes_per_second: positive(
             "limits.stream_bytes_per_second",
@@ -662,6 +694,7 @@ mod tests {
         region = "eu"
         node = "eu-2"
         proxy_protocol = "required"
+        proxy_protocol_from = ["10.0.0.0/8"]
 
         [listen]
         public = "[::]:443"
@@ -713,7 +746,6 @@ mod tests {
         let text = format!(
             "{MINIMAL}\n{}",
             r#"
-            proxy_protocol_from = ["10.0.0.0/8", "fd00::/8"]
             [mesh]
             ca = "mesh-ca.pem"
             certificate = "mesh.pem"
@@ -731,15 +763,8 @@ mod tests {
             client_addresses = true
             "#
         )
-        .replace("proxy_protocol = \"required\"\n", "proxy_protocol = \"required\"\n")
-        .replace("admin = \"127.0.0.1:9090\"", "admin = \"127.0.0.1:9090\"\nmesh = \"10.0.0.2:8443\"");
-        // TOML wants top-level keys before the first table: move the range list up.
-        let text = text
-            .replace("\n            proxy_protocol_from = [\"10.0.0.0/8\", \"fd00::/8\"]", "")
-            .replace(
-                "proxy_protocol = \"required\"",
-                "proxy_protocol = \"required\"\nproxy_protocol_from = [\"10.0.0.0/8\", \"fd00::/8\"]",
-            );
+        .replace("admin = \"127.0.0.1:9090\"", "admin = \"127.0.0.1:9090\"\nmesh = \"10.0.0.2:8443\"")
+        .replace("[\"10.0.0.0/8\"]", "[\"10.0.0.0/8\", \"fd00::/8\"]");
         let Ok(config) = parse(&text) else {
             panic!("{}", reason(&text));
         };
@@ -806,15 +831,26 @@ mod tests {
             ),
             ("[tls]", "[log]\nlevel = \"loud\"\n[tls]", "log.level:"),
             ("[tls]", "[limits]\nstreams = 3\n[tls]", "unknown field"),
-            (
-                "region = \"eu\"",
-                "region = \"eu\"\nproxy_protocol_from = [\"10.0.0.1/8\"]",
-                "proxy_protocol_from:",
-            ),
+            ("\"10.0.0.0/8\"", "\"10.0.0.1/8\"", "proxy_protocol_from:"),
             (
                 "proxy_protocol = \"required\"",
-                "proxy_protocol = \"off\"\nproxy_protocol_from = [\"10.0.0.0/8\"]",
-                "proxy_protocol_from:",
+                "proxy_protocol = \"off\"",
+                "proxy_protocol_from: only applies",
+            ),
+            (
+                "proxy_protocol_from = [\"10.0.0.0/8\"]",
+                "",
+                "proxy_protocol_from: required with proxy_protocol",
+            ),
+            (
+                "[tls]",
+                "[limits]\nstreams_per_home = 256\n[tls]",
+                "limits.streams_per_home: at most 255",
+            ),
+            (
+                "[tls]",
+                "[limits]\nhandshakes_per_address = 0\n[tls]",
+                "limits.handshakes_per_address:",
             ),
             (
                 "[tls]",

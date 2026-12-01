@@ -194,9 +194,9 @@ impl Bundle {
         self.expires_at.min(self.issued_at.add_millis(LIFETIME_MS))
     }
 
-    /// Whether the bundle can authorize a new link at `now`.
+    /// Whether the bundle is in force at `now` (§6): from its `issuedAt`, until it lapses.
     pub fn current_at(&self, now: Timestamp) -> bool {
-        now < self.lapses_at()
+        self.issued_at <= now && now < self.lapses_at()
     }
 
     /// The signing key `kid` names.
@@ -246,6 +246,9 @@ pub enum TrustError {
     /// It has already lapsed, so it could never be used.
     #[error("the bundle lapsed at {0}")]
     Lapsed(Timestamp),
+    /// It isn't in force until this instant, ahead of this node's clock.
+    #[error("the bundle isn't in force until {0}")]
+    NotYet(Timestamp),
     /// It couldn't be written to disk, so it isn't used either.
     #[error("couldn't store the trust bundle: {0}")]
     Store(#[source] io::Error),
@@ -341,6 +344,12 @@ impl Trust {
                 held: held.seq,
                 offered: bundle.seq,
             });
+        }
+        // A bundle issued ahead of this node's clock isn't stored for later: holding it would put the one in force
+        // out of use until then, refusing every new link. It is fetched again in 30 seconds, and taken once it's
+        // in force.
+        if now < bundle.issued_at {
+            return Err(TrustError::NotYet(bundle.issued_at));
         }
         if !bundle.current_at(now) {
             return Err(TrustError::Lapsed(bundle.lapses_at()));
@@ -483,6 +492,9 @@ pub(crate) mod tests {
         assert_eq!(bundle.lapses_at(), at("2026-12-07T14:00:00.000Z"));
         assert!(bundle.current_at(at("2026-12-07T13:59:59.999Z")));
         assert!(!bundle.current_at(at("2026-12-07T14:00:00.000Z")));
+        // In force from its issue, not before.
+        assert!(bundle.current_at(at("2026-11-30T14:00:00.000Z")));
+        assert!(!bundle.current_at(at("2026-11-30T13:59:59.999Z")));
         let long = bundle_with(|body| body["expiresAt"] = json!("2027-01-01T00:00:00.000Z"));
         assert_eq!(long.lapses_at(), at("2026-12-07T14:00:00.000Z"));
         let short = bundle_with(|body| body["expiresAt"] = json!("2026-12-01T00:00:00.000Z"));
@@ -647,6 +659,17 @@ pub(crate) mod tests {
             trust.offer(lapsed, now).await,
             Err(TrustError::Lapsed(_))
         ));
+        // A bundle issued ahead of the clock isn't held for later; once in force, it's taken.
+        let ahead = signed_bundle(|body| {
+            body["seq"] = json!(8);
+            body["issuedAt"] = json!("2026-12-01T10:00:00.000Z");
+        });
+        assert!(matches!(
+            trust.offer(ahead.clone(), now).await,
+            Err(TrustError::NotYet(_))
+        ));
+        assert_eq!(trust.held().map(|bundle| bundle.seq), Some(7));
+        assert!(trust.current(now).is_some());
         let forged = String::from_utf8_lossy(&signed_bundle(|body| body["seq"] = json!(9)))
             .replace("\"seq\":9", "\"seq\":10");
         assert!(matches!(
@@ -665,6 +688,14 @@ pub(crate) mod tests {
             .map(|entries| entries.count())
             .unwrap_or(0);
         assert_eq!(files, 1);
+        // The bundle that was ahead is taken once its issue comes round.
+        assert_eq!(
+            trust
+                .offer(ahead, at("2026-12-01T10:00:00.000Z"))
+                .await
+                .ok(),
+            Some(Offer::Accepted { seq: 8 })
+        );
     }
 
     #[tokio::test]

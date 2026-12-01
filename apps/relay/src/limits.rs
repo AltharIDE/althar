@@ -3,15 +3,19 @@
 //!
 //! Every key comes from a stranger, so each limiter holds at most a fixed number of them. A bucket that has filled
 //! up again says nothing a new one wouldn't, so those are swept away; when a limiter is full of buckets still
-//! draining, a new key is refused until room is made. That fails closed: under an attack from more addresses than
-//! the limiter holds, new clients wait, and the node's memory doesn't grow. IPv6 clients are keyed by their /64, the
-//! block one subscriber gets, so one machine can't take a new key per address.
+//! draining, the one longest untouched makes room. That never refuses a key for others' sake: under an attack from
+//! more addresses than a limiter holds, an evicted address may start again with a full bucket, but no client is
+//! locked out by strangers (§8), and the node's memory doesn't grow. IPv6 clients are keyed by their /64, the block
+//! one subscriber gets, so one machine can't take a new key per address.
+//!
+//! Before its ClientHello a connection is counted against its address at once ([`Concurrency`]), so one address
+//! can't hold the node's connections open by sending nothing.
 
 use std::{
     collections::HashMap,
     hash::{BuildHasher, Hash, RandomState},
     net::IpAddr,
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
@@ -117,8 +121,16 @@ impl<K: Hash + Eq + Clone> Limiter<K> {
                     .buckets
                     .retain(|_, bucket| self.level(bucket, now) < self.burst);
             }
-            if shard.buckets.len() >= self.per_shard {
-                return false;
+            // Still full of buckets in use: the one longest untouched makes room. Refusing the new key instead would
+            // let a stranger with enough addresses lock out every other client (§8).
+            if shard.buckets.len() >= self.per_shard
+                && let Some(oldest) = shard
+                    .buckets
+                    .iter()
+                    .min_by_key(|(_, bucket)| bucket.at)
+                    .map(|(key, _)| key.clone())
+            {
+                shard.buckets.remove(&oldest);
             }
         }
         shard.buckets.insert(
@@ -159,6 +171,75 @@ impl<K: Hash + Eq + Clone> Limiter<K> {
     /// Whether no key is held.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+/// How many connections each key has at once in a short phase (before its ClientHello, say), at most `cap` each.
+/// A key is held only while it has a connection in the phase, so the table never holds more keys than there are
+/// connections: it needs no bound of its own, and no key is ever refused for another's sake.
+#[derive(Debug)]
+pub struct Concurrency<K> {
+    counts: Mutex<HashMap<K, usize>>,
+    cap: usize,
+}
+
+/// One connection counted against its key, until dropped.
+#[derive(Debug)]
+pub struct Admitted<K: Hash + Eq> {
+    table: Arc<Concurrency<K>>,
+    key: K,
+}
+
+impl<K: Hash + Eq + Clone> Concurrency<K> {
+    /// A table allowing `cap` at once per key.
+    pub fn new(cap: usize) -> Arc<Self> {
+        Arc::new(Self {
+            counts: Mutex::new(HashMap::new()),
+            cap,
+        })
+    }
+
+    /// Counts one more for `key`, unless it already has `cap`.
+    pub fn enter(self: &Arc<Self>, key: K) -> Option<Admitted<K>> {
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = counts.entry(key.clone()).or_insert(0);
+        if *count >= self.cap {
+            return None;
+        }
+        *count += 1;
+        Some(Admitted {
+            table: self.clone(),
+            key,
+        })
+    }
+
+    /// How many keys have a connection in the phase now.
+    pub fn len(&self) -> usize {
+        self.counts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    /// Whether no key has one.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl<K: Hash + Eq> Drop for Admitted<K> {
+    fn drop(&mut self) {
+        let mut counts = self
+            .table
+            .counts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = counts.get_mut(&self.key) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                counts.remove(&self.key);
+            }
+        }
     }
 }
 
@@ -226,21 +307,22 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn holds_a_bounded_number_of_keys_and_makes_room_from_full_buckets() {
+    async fn holds_a_bounded_number_of_keys_and_never_locks_a_new_one_out() {
         let limiter = Limiter::new(rate(60, 2), SHARDS * 4);
         let start = Instant::now();
-        let mut allowed = 0;
+        // Far more strangers than the limiter holds, each still draining its bucket: memory stays bounded...
         for key in 0..10_000u32 {
-            allowed += usize::from(limiter.allow(&key, start));
+            assert!(limiter.allow(&key, start));
         }
         assert!(limiter.len() <= SHARDS * 4);
-        assert_eq!(allowed, limiter.len());
-        // Keys already held still get their burst; new ones wait for room.
-        assert!(!limiter.allow(&20_000u32, start));
-        // Once buckets have filled again, they make room for new keys.
-        let later = start + Duration::from_secs(5);
-        assert!(limiter.allow(&20_000u32, later));
-        limiter.sweep(later + Duration::from_secs(5));
+        // ...and a client arriving after them still gets in: the longest untouched bucket makes room.
+        assert!(limiter.allow(&20_000u32, start + Duration::from_millis(1)));
+        assert!(limiter.len() <= SHARDS * 4);
+        // A key that was just used is kept, and still held to its limit.
+        assert!(limiter.allow(&20_000u32, start + Duration::from_millis(2)));
+        assert!(!limiter.allow(&20_000u32, start + Duration::from_millis(3)));
+        // Buckets that have filled again are swept away.
+        limiter.sweep(start + Duration::from_secs(10));
         assert!(limiter.is_empty());
     }
 
@@ -249,6 +331,23 @@ mod tests {
         let limiter = Limiter::new(rate(60, 0), 10);
         assert!(!limiter.allow(&1, Instant::now()));
         assert!(limiter.is_empty());
+    }
+
+    #[test]
+    fn counts_each_keys_connections_at_once_and_forgets_a_key_with_none() {
+        let table = Concurrency::new(2);
+        let first = table.enter("stranger");
+        let second = table.enter("stranger");
+        assert!(first.is_some() && second.is_some());
+        assert!(table.enter("stranger").is_none());
+        // Another key isn't held back by the first's.
+        let device = table.enter("device");
+        assert!(device.is_some());
+        assert_eq!(table.len(), 2);
+        drop(first);
+        assert!(table.enter("stranger").is_some());
+        drop((second, device));
+        assert!(table.is_empty());
     }
 
     #[test]

@@ -6,7 +6,11 @@
 //! checked against the clock: six hours before `notAfter` the home is told `expiring`, and at `notAfter` the link
 //! closes unless a renewed pass has arrived. A new trust bundle that revokes the pass, or drops its signing key,
 //! closes it at once. A newer link for the home, here or on a peer, displaces it. When the node drains, the home is
-//! told `draining`, no new streams open, and the ones in flight carry on until the node stops.
+//! told `draining`, no new streams open, and the link closes once the ones in flight have ended.
+//!
+//! A link takes its place under `max_links` when its hello is welcomed, and is weighed against every other link for
+//! its home when its control stream is open: one that a newer link has superseded by then is never routed to, and
+//! is told `displaced`.
 
 use std::{
     net::IpAddr,
@@ -17,11 +21,12 @@ use std::{
 use bytes::Bytes;
 use h2::{Ping, PingPong, SendStream, client::SendRequest};
 use http::{Method, Request, StatusCode};
+use serde_json::value::RawValue;
 use thiserror::Error;
 use tokio::{
     io::AsyncWriteExt,
     net::TcpStream,
-    sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch},
+    sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, watch},
     task::JoinHandle,
     time::Instant,
 };
@@ -34,11 +39,12 @@ use crate::{
     frames::{self, FrameError, Hello, HomeMessage, Refusal, RelayMessage},
     h2io::{H2Reader, H2Writer},
     keys,
+    limits::Admitted,
     metrics::Held,
     names::HomeId,
     node::Node,
     pass::{PassProblem, SignedPass},
-    router::Holder,
+    router::{Holder, Registration, Slot},
     time::Timestamp,
     tls::{LINK_ALPN, Prefixed},
     trust::{Bundle, SigningKey},
@@ -84,8 +90,27 @@ pub struct LinkHandle {
     pub address: IpAddr,
     sender: Mutex<Option<SendRequest<Bytes>>>,
     streams: Arc<Semaphore>,
+    /// How many client streams the link may have open, all of `streams` when none are.
+    capacity: usize,
+    /// Told each time a client stream ends.
+    released: Arc<Notify>,
     orders: watch::Sender<Order>,
     closed: CancellationToken,
+}
+
+/// A client stream's place on its link. Giving it back tells the link, which closes once drained and idle.
+#[derive(Debug)]
+pub struct StreamPermit {
+    permit: Option<OwnedSemaphorePermit>,
+    released: Arc<Notify>,
+}
+
+impl Drop for StreamPermit {
+    fn drop(&mut self) {
+        // The place first, so the link counts it free when it wakes.
+        drop(self.permit.take());
+        self.released.notify_one();
+    }
 }
 
 /// A client's stream on a link, or to a peer: what the home sends, what it is sent, and a token that fires when
@@ -98,7 +123,7 @@ pub struct Tunnel {
     pub writer: H2Writer,
     /// Fires when the link closes.
     pub closed: CancellationToken,
-    _permit: Option<OwnedSemaphorePermit>,
+    _permit: Option<StreamPermit>,
 }
 
 impl Tunnel {
@@ -107,7 +132,7 @@ impl Tunnel {
         reader: H2Reader,
         writer: H2Writer,
         closed: CancellationToken,
-        permit: Option<OwnedSemaphorePermit>,
+        permit: Option<StreamPermit>,
     ) -> Self {
         Self {
             reader,
@@ -152,11 +177,15 @@ impl LinkHandle {
         authority: &str,
         within: Duration,
     ) -> Result<Tunnel, OpenError> {
-        let permit = self
-            .streams
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| OpenError::Busy)?;
+        let permit = StreamPermit {
+            permit: Some(
+                self.streams
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|_| OpenError::Busy)?,
+            ),
+            released: self.released.clone(),
+        };
         let sender = lock(&self.sender).clone().ok_or(OpenError::Closed)?;
         let request = Request::builder()
             .method(Method::CONNECT)
@@ -221,6 +250,19 @@ impl LinkHandle {
     pub fn is_closed(&self) -> bool {
         self.closed.is_cancelled()
     }
+
+    /// The node's orders to the link, starting with the one it holds now: an order given before anyone listened is
+    /// heard all the same. (A plain subscription counts what it holds as already seen.)
+    fn listen(&self) -> watch::Receiver<Order> {
+        let mut orders = self.orders.subscribe();
+        orders.mark_changed();
+        orders
+    }
+
+    /// Whether no client stream is open on the link.
+    fn idle(&self) -> bool {
+        self.streams.available_permits() >= self.capacity
+    }
 }
 
 /// Why a link's hello didn't end in a welcome.
@@ -245,16 +287,27 @@ enum Failure {
 /// A hello the relay accepted.
 struct Accepted {
     pass: SignedPass,
+    /// The signing key the pass was checked against.
+    key: SigningKey,
+    /// The link's place under `max_links`.
+    slot: Slot,
     id: String,
     epoch: i64,
     software: Option<String>,
 }
 
 /// Takes a connection whose ClientHello named the link (`first` is what was read of it), from `address`, and holds
-/// the link for as long as it lives.
-pub async fn serve(node: Arc<Node>, socket: TcpStream, first: Vec<u8>, address: IpAddr) {
+/// the link for as long as it lives. `admitted` counts it against its address until its hello is decided.
+pub async fn serve(
+    node: Arc<Node>,
+    socket: TcpStream,
+    first: Vec<u8>,
+    address: IpAddr,
+    admitted: Admitted<IpAddr>,
+) {
     let within = node.config.limits.link_hello;
     let handshake = tokio::time::timeout(within, handshake(&node, socket, first, address)).await;
+    drop(admitted);
     let (tls, accepted) = match handshake {
         Ok(Ok(accepted)) => accepted,
         Ok(Err(Failure::Refused(_))) => return,
@@ -295,8 +348,8 @@ async fn handshake(
     frames::read_preamble(&mut tls).await?;
     let hello = Hello::from_payload(&frames::read(&mut tls).await?)?;
     let checked = check(node, &hello, &exporter);
-    let pass = match checked {
-        Ok(pass) => pass,
+    let (pass, key, slot) = match checked {
+        Ok(checked) => checked,
         Err((refusal, detail)) => {
             node.metrics.link_handshakes.get(refusal.as_str()).inc();
             info!(%refusal, detail, address = %address, "link refused");
@@ -327,6 +380,8 @@ async fn handshake(
         tls,
         Accepted {
             pass,
+            key,
+            slot,
             id,
             epoch,
             software: hello.software,
@@ -334,12 +389,13 @@ async fn handshake(
     ))
 }
 
-/// Checks a hello in PROTOCOL.md §3.2's order, then whether the node has room.
+/// Checks a hello in PROTOCOL.md §3.2's order, then takes a place for the link if the node has room. Hands back
+/// the pass, the signing key it was checked against, and the place.
 fn check(
     node: &Node,
     hello: &Hello,
     exporter: &[u8; 32],
-) -> Result<SignedPass, (Refusal, &'static str)> {
+) -> Result<(SignedPass, SigningKey, Slot), (Refusal, &'static str)> {
     if !hello.protocols.contains(&1) {
         return Err((Refusal::Protocol, "no protocol 1"));
     }
@@ -352,6 +408,10 @@ fn check(
         SignedPass::from_json(hello.pass.get()).map_err(|_| (Refusal::Pass, "malformed pass"))?;
     pass.check(&bundle, now, &node.config.region)
         .map_err(|problem| (refusal(problem), problem_detail(problem)))?;
+    let key = bundle
+        .key(&pass.kid)
+        .cloned()
+        .ok_or((Refusal::Pass, "unknown kid"))?;
     let proof = keys::signature(&hello.proof).ok_or((Refusal::Proof, "malformed proof"))?;
     let mut message = PROOF_DOMAIN.to_vec();
     message.extend_from_slice(exporter);
@@ -363,13 +423,13 @@ fn check(
     if node.lifecycle.phase() >= Phase::Leaving {
         return Err((Refusal::Busy, "leaving"));
     }
-    // A home linking again replaces its own link, so it takes no more room.
-    if node.router.count() >= node.config.limits.max_links
-        && node.router.local(&pass.pass.home).is_none()
-    {
-        return Err((Refusal::Busy, "at max_links"));
-    }
-    Ok(pass)
+    // Held from the welcome, so hellos welcomed together can't all count the same free place. A home linking again
+    // replaces its own link, so it takes no more room.
+    let slot = node
+        .router
+        .reserve(&pass.pass.home, node.config.limits.max_links)
+        .ok_or((Refusal::Busy, "at max_links"))?;
+    Ok((pass, key, slot))
 }
 
 /// The reason a home is told for what's wrong with its pass.
@@ -416,6 +476,8 @@ enum End {
     Displaced(Timestamp),
     /// The home sent far more control messages than it has reason to.
     Misbehaved,
+    /// The link was told `draining`, and its last client stream has ended.
+    Drained,
     /// The node stopped.
     Stopped,
 }
@@ -430,8 +492,15 @@ impl End {
             Self::Pass => "pass",
             Self::Displaced(_) => "displaced",
             Self::Misbehaved => "misbehaved",
+            Self::Drained => "drained",
             Self::Stopped => "drain",
         }
+    }
+
+    /// Whether the home is owed a moment to read what it was last told (§3.4): this ending's word, or the
+    /// `draining` it was sent just before.
+    fn held(self) -> bool {
+        self == Self::Drained || self.last_word().is_some()
     }
 
     /// The control frame the home is told last, if any.
@@ -447,7 +516,7 @@ impl End {
                 reason: Refusal::Pass,
             }),
             Self::Displaced(at) => Some(RelayMessage::Displaced { at: at.to_string() }),
-            Self::Closed | Self::Dead | Self::Misbehaved | Self::Stopped => None,
+            Self::Closed | Self::Dead | Self::Misbehaved | Self::Drained | Self::Stopped => None,
         }
     }
 }
@@ -513,87 +582,121 @@ async fn run(
     accepted: Accepted,
     address: IpAddr,
 ) {
+    let Accepted {
+        pass,
+        key,
+        slot,
+        id,
+        epoch,
+        software,
+    } = accepted;
     let started = start_http2(tls, node.config.limits.link_hello).await;
     let (sender, ping_pong, mut driver, control) = match started {
         Ok(started) => started,
         Err(error) => {
-            debug!(link = %accepted.id, %error, "the link's HTTP/2 didn't start");
+            debug!(link = %id, %error, "the link's HTTP/2 didn't start");
             node.metrics.link_closes.get("closed").inc();
             return;
         }
     };
     let (control_reader, control_writer) = control;
+    let capacity = node.config.limits.streams_per_home;
     let handle = Arc::new(LinkHandle {
-        id: accepted.id,
-        home: accepted.pass.pass.home,
-        epoch: accepted.epoch,
+        id,
+        home: pass.pass.home,
+        epoch,
         address,
         sender: Mutex::new(Some(sender)),
-        streams: Arc::new(Semaphore::new(node.config.limits.streams_per_home)),
+        streams: Arc::new(Semaphore::new(capacity)),
+        capacity,
+        released: Arc::new(Notify::new()),
         orders: watch::Sender::new(Order::Serve),
         closed: CancellationToken::new(),
     });
     let _held = Held::on(&node.metrics.links);
-    let registered = node.router.register(handle.clone());
-    let at = Timestamp::from_millis(handle.epoch);
-    if let Some(older) = registered.displaced {
-        warn!(
-            home = %handle.home,
-            link = %handle.id,
-            address = %handle.address,
-            displaced = %older.id,
-            displaced_address = %older.address,
-            security = true,
-            "a newer link for this home displaced an older one: two homes may hold one relay key",
-        );
-        if node.lifecycle.phase() < Phase::Draining {
-            older.displace(at);
-        }
-    }
-    if let Some(newer) = registered.superseded_by {
-        warn!(home = %handle.home, link = %handle.id, newer_node = %newer.node, newer = %newer.link, security = true,
-            "a newer link for this home already holds it elsewhere");
-        handle.displace(Timestamp::from_millis(newer.epoch));
-    } else if let Some(mesh) = &node.mesh {
-        mesh.announce(&node, handle.home, handle.holder(&node.config.node));
-    }
-    if node.lifecycle.phase() >= Phase::Draining {
-        handle.drain();
-    }
-    info!(
-        home = %handle.home,
-        link = %handle.id,
-        address = %handle.address,
-        software = accepted.software.as_deref().unwrap_or("-"),
-        not_after = %accepted.pass.pass.not_after,
-        "link up",
-    );
-    let opened = Instant::now();
+    // Listened to before the link can be routed to, so no order given it is missed.
+    let orders = handle.listen();
+    let (mut messages, reader) = read_control(control_reader);
+    let not_after = pass.pass.not_after;
     let mut supervisor = Supervisor {
         node: node.clone(),
         handle: handle.clone(),
-        // The hello's pass was just checked against the bundle held; its key stands until a bundle changes it.
-        verified_with: node
-            .trust
-            .held()
-            .and_then(|bundle| bundle.key(&accepted.pass.kid).cloned()),
-        pass: accepted.pass,
+        pass,
+        // A bundle taken since the hello is weighed against the key that checked it, not against itself.
+        verified_with: Some(key),
         control: control_writer,
         expiring_sent: false,
         last_renewal: None,
+        pending_renewal: None,
         draining: false,
         messages: 0,
         window_start: Instant::now(),
     };
-    let (messages, reader) = read_control(control_reader);
-    let end = supervisor
-        .watch(
-            messages,
-            liveness(ping_pong, node.config.timings.ping),
-            &mut driver,
-        )
-        .await;
-    close(&node, &handle, supervisor.control, end, driver, reader).await;
+    let opened = Instant::now();
+    let end = match node.router.register(handle.clone(), slot) {
+        Registration::Superseded(newer) => {
+            warn!(
+                home = %handle.home,
+                link = %handle.id,
+                address = %handle.address,
+                newer_node = %newer.node,
+                newer = %newer.link,
+                security = true,
+                "a newer link for this home already holds it: two homes may hold one relay key",
+            );
+            End::Displaced(Timestamp::from_millis(newer.epoch))
+        }
+        Registration::Registered { displaced } => {
+            if let Some(older) = displaced {
+                warn!(
+                    home = %handle.home,
+                    link = %handle.id,
+                    address = %handle.address,
+                    displaced = %older.id,
+                    displaced_address = %older.address,
+                    security = true,
+                    "a newer link for this home displaced an older one: two homes may hold one relay key",
+                );
+                if node.lifecycle.phase() < Phase::Draining {
+                    older.displace(Timestamp::from_millis(handle.epoch));
+                }
+            }
+            if let Some(mesh) = &node.mesh {
+                mesh.announce(&node, handle.home, handle.holder(&node.config.node));
+            }
+            // The node may have told its links to drain while this one was starting; registered now, it can't be
+            // missed by both.
+            if node.lifecycle.phase() >= Phase::Draining {
+                handle.drain();
+            }
+            info!(
+                home = %handle.home,
+                link = %handle.id,
+                address = %handle.address,
+                software = software.as_deref().unwrap_or("-"),
+                %not_after,
+                "link up",
+            );
+            supervisor
+                .watch(
+                    &mut messages,
+                    orders,
+                    liveness(ping_pong, node.config.timings.ping),
+                    &mut driver,
+                )
+                .await
+        }
+    };
+    close(
+        &node,
+        &handle,
+        supervisor.control,
+        end,
+        driver,
+        reader,
+        messages,
+    )
+    .await;
     node.metrics.link_closes.get(end.reason()).inc();
     info!(
         home = %handle.home,
@@ -698,6 +801,8 @@ struct Supervisor {
     control: SendStream<Bytes>,
     expiring_sent: bool,
     last_renewal: Option<Instant>,
+    /// The newest renewed pass that came too soon after the last, checked once the spacing has passed.
+    pending_renewal: Option<Box<RawValue>>,
     draining: bool,
     /// Control messages since `window_start`, which a minute's passing resets.
     messages: u32,
@@ -742,15 +847,32 @@ impl Supervisor {
         }
     }
 
+    /// Does what the node asked: `draining` told once, or the link ended as displaced, unless it was told
+    /// `draining` first (§3.4: a link's first ending stands).
+    fn obey(&mut self, order: Order) -> Option<End> {
+        match order {
+            Order::Serve => None,
+            Order::Drain => {
+                if !self.draining {
+                    self.draining = true;
+                    self.send(&RelayMessage::Draining);
+                }
+                None
+            }
+            Order::Displace { .. } if self.draining => None,
+            Order::Displace { at } => Some(End::Displaced(at)),
+        }
+    }
+
     async fn watch(
         &mut self,
-        mut messages: mpsc::Receiver<Result<HomeMessage, FrameError>>,
+        messages: &mut mpsc::Receiver<Result<HomeMessage, FrameError>>,
+        mut orders: watch::Receiver<Order>,
         liveness: impl std::future::Future<Output = ()>,
         driver: &mut Driver,
     ) -> End {
-        let mut orders = self.handle.orders.subscribe();
         let mut trust = self.node.trust.subscribe();
-        // The bundle may have changed since the hello was checked; this also notes the key that checked it.
+        // The bundle may have changed since the hello was checked.
         let current = trust.borrow_and_update().clone();
         if let Some(end) = self.recheck(current) {
             return end;
@@ -761,7 +883,11 @@ impl Supervisor {
             if let Some(end) = self.check_window() {
                 return end;
             }
+            if self.draining && self.handle.idle() {
+                return End::Drained;
+            }
             let wake = self.next_check();
+            let renewal_due = self.renewal_due().unwrap_or_else(Instant::now);
             tokio::select! {
                 message = messages.recv() => match message {
                     Some(Ok(_)) if !self.count_message() => {
@@ -769,7 +895,7 @@ impl Supervisor {
                         return End::Misbehaved;
                     }
                     Some(Ok(HomeMessage::Pass(raw))) => {
-                        if let Some(end) = self.renew(raw.get()) {
+                        if let Some(end) = self.offered(raw) {
                             return end;
                         }
                     }
@@ -782,23 +908,23 @@ impl Supervisor {
                 },
                 () = &mut liveness => return End::Dead,
                 () = tokio::time::sleep(wake) => {}
+                () = tokio::time::sleep_until(renewal_due), if self.pending_renewal.is_some() => {
+                    if let Some(raw) = self.pending_renewal.take()
+                        && let Some(end) = self.renew(raw.get())
+                    {
+                        return end;
+                    }
+                }
+                // A drained link closes once its last stream has; each stream's end is a look.
+                () = self.handle.released.notified(), if self.draining => {}
                 changed = orders.changed(), if orders_open => {
                     if changed.is_err() {
                         orders_open = false;
                         continue;
                     }
                     let order = *orders.borrow_and_update();
-                    match order {
-                        Order::Serve => {}
-                        Order::Drain if !self.draining => {
-                            self.draining = true;
-                            self.send(&RelayMessage::Draining);
-                        }
-                        Order::Drain => {}
-                        // A link already leaving with its node keeps its streams to the end; it is out of the
-                        // routes either way.
-                        Order::Displace { .. } if self.draining => {}
-                        Order::Displace { at } => return End::Displaced(at),
+                    if let Some(end) = self.obey(order) {
+                        return end;
                     }
                 }
                 changed = trust.changed(), if trust_open => {
@@ -853,17 +979,28 @@ impl Supervisor {
         Duration::from_millis(wait).min(self.node.config.timings.pass_recheck)
     }
 
+    /// When the next renewed pass may be checked: one renewal per spacing, so a home can't make the relay check
+    /// signatures as fast as it can send.
+    fn renewal_due(&self) -> Option<Instant> {
+        self.last_renewal
+            .map(|last| last + self.node.config.timings.renewal_spacing)
+    }
+
+    /// A renewed pass from the home: checked now, or kept until the spacing has passed if it came too soon after
+    /// the last. Only the newest waits: a home that sends several in a row means its last.
+    fn offered(&mut self, raw: Box<RawValue>) -> Option<End> {
+        if self.renewal_due().is_some_and(|due| Instant::now() < due) {
+            debug!(link = %self.handle.id, "renewed pass soon after the last; checked once the spacing has passed");
+            self.pending_renewal = Some(raw);
+            return None;
+        }
+        self.renew(raw.get())
+    }
+
     /// A renewed pass (§3.4): the same home and key, checked as a hello's pass would be. One that fails is
     /// ignored, and the link ends when the old pass does, unless it is revoked: that ends it now.
     fn renew(&mut self, raw: &str) -> Option<End> {
-        let now_instant = Instant::now();
-        if self.last_renewal.is_some_and(|last| {
-            now_instant.saturating_duration_since(last) < self.node.config.timings.renewal_spacing
-        }) {
-            debug!(link = %self.handle.id, "renewed pass too soon after the last; ignored");
-            return None;
-        }
-        self.last_renewal = Some(now_instant);
+        self.last_renewal = Some(Instant::now());
         let now = self.node.clock.now();
         let Some(bundle) = self.node.trust.current(now) else {
             warn!(link = %self.handle.id, "no current trust bundle to check a renewed pass against");
@@ -912,18 +1049,26 @@ async fn close(
     handle: &LinkHandle,
     mut control: SendStream<Bytes>,
     end: End,
-    driver: Driver,
+    mut driver: Driver,
     reader: JoinHandle<()>,
+    mut messages: mpsc::Receiver<Result<HomeMessage, FrameError>>,
 ) {
     node.router.unregister(&handle.home, &handle.id);
     lock(&handle.sender).take();
     handle.closed.cancel();
-    let mut driver = driver;
-    if let Some(word) = end.last_word() {
-        let _ = control.send_data(Bytes::from(word.frame()), true);
+    if end.held() {
+        let word = end.last_word().map(|word| word.frame()).unwrap_or_default();
+        let _ = control.send_data(Bytes::from(word), true);
         // The stream stays open while the frame goes out: h2 ends a connection with no streams left at once,
-        // dropping whatever was still queued. The home closes on hearing it, or the grace runs out.
-        let _ = tokio::time::timeout(node.config.timings.close_grace, driver.ended()).await;
+        // dropping whatever was still queued. It is held until the home ends the control stream or the
+        // connection, or the grace runs out (§3.4).
+        let heard = async {
+            tokio::select! {
+                _ = driver.ended() => {}
+                () = async { while let Some(Ok(_)) = messages.recv().await {} } => {}
+            }
+        };
+        let _ = tokio::time::timeout(node.config.timings.close_grace, heard).await;
     }
     reader.abort();
     drop(control);
@@ -943,6 +1088,8 @@ pub(crate) mod tests {
             address: IpAddr::from([192, 0, 2, 1]),
             sender: Mutex::new(None),
             streams: Arc::new(Semaphore::new(1)),
+            capacity: 1,
+            released: Arc::new(Notify::new()),
             orders: watch::Sender::new(Order::Serve),
             closed: CancellationToken::new(),
         })
@@ -969,15 +1116,18 @@ pub(crate) mod tests {
         let id = HomeId::from_hex(&"ab".repeat(16)).unwrap_or_else(|| panic!("an id"));
         let serving = handle(id, "lnk_s", 1);
         serving.displace(Timestamp::from_millis(5));
+        let mut orders = serving.listen();
+        // Given before anyone listened, and heard all the same.
+        assert!(orders.has_changed().unwrap_or(false));
         assert_eq!(
-            *serving.orders.borrow(),
+            *orders.borrow_and_update(),
             Order::Displace {
                 at: Timestamp::from_millis(5)
             }
         );
         let link = handle(id, "lnk_a", 1);
-        let mut orders = link.orders.subscribe();
         link.drain();
+        let mut orders = link.listen();
         assert!(orders.has_changed().unwrap_or(false));
         assert_eq!(*orders.borrow_and_update(), Order::Drain);
         link.drain();
@@ -997,5 +1147,25 @@ pub(crate) mod tests {
             Err(OpenError::Closed)
         ));
         assert!(!link.is_closed());
+    }
+
+    #[tokio::test]
+    async fn a_stream_ending_wakes_its_link_with_its_place_free() {
+        let id = HomeId::from_hex(&"ab".repeat(16)).unwrap_or_else(|| panic!("an id"));
+        let link = handle(id, "lnk_a", 1);
+        assert!(link.idle());
+        let Ok(place) = link.streams.clone().try_acquire_owned() else {
+            panic!("a place");
+        };
+        let permit = StreamPermit {
+            permit: Some(place),
+            released: link.released.clone(),
+        };
+        assert!(!link.idle());
+        drop(permit);
+        // Woken, the link finds the stream gone: a drained link waiting on its last stream closes.
+        let woken = tokio::time::timeout(Duration::from_secs(1), link.released.notified()).await;
+        assert!(woken.is_ok());
+        assert!(link.idle());
     }
 }

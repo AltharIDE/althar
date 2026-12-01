@@ -16,7 +16,7 @@ use crate::{
     config::{Config, ConfigError},
     drain::{self, Lifecycle},
     fetch::{self, FetchError, Fetcher},
-    limits::Limiter,
+    limits::{Concurrency, Limiter},
     link::LinkHandle,
     listener,
     mesh::{self, Mesh},
@@ -27,6 +27,9 @@ use crate::{
     tls::{self, TlsError},
     trust::Trust,
 };
+
+/// TLS handshakes one address may have under way at once on the mesh port: a peer makes one at a time.
+const PEER_HANDSHAKES_PER_ADDRESS: usize = 4;
 
 /// How often limiters forget buckets that have filled again.
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
@@ -64,6 +67,10 @@ pub struct Limits {
     pub unrecognized: Limiter<IpAddr>,
     /// Link attempts per address.
     pub link_attempts: Limiter<IpAddr>,
+    /// Connections per client address not yet past their ClientHello, or a link's hello.
+    pub handshakes: Arc<Concurrency<IpAddr>>,
+    /// Connections per address to the mesh port not yet past TLS.
+    pub peer_handshakes: Arc<Concurrency<IpAddr>>,
 }
 
 impl Limits {
@@ -194,6 +201,7 @@ impl Node {
             ("client_per_home", self.limits.client_per_home.len()),
             ("unrecognized", self.limits.unrecognized.len()),
             ("link_attempts", self.limits.link_attempts.len()),
+            ("handshakes", self.limits.handshakes.len()),
             ("announcements", announced),
             ("lookup_answers", answers),
         ];
@@ -251,6 +259,8 @@ pub fn prepare(config: Config, clock: Arc<dyn Clock>) -> Result<Node, StartError
             client_per_home: Limiter::new(limits.client_per_home, limits.limiter_keys),
             unrecognized: Limiter::new(limits.unrecognized, limits.limiter_keys),
             link_attempts: Limiter::new(limits.link_attempts, limits.limiter_keys),
+            handshakes: Concurrency::new(limits.handshakes_per_address),
+            peer_handshakes: Concurrency::new(PEER_HANDSHAKES_PER_ADDRESS),
         },
         metrics: Metrics::default(),
         lifecycle: Lifecycle::default(),

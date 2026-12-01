@@ -1,13 +1,17 @@
 //! The limits (PROTOCOL.md §8) as a client meets them: new connections per home and per client, unrecognized names
-//! answered then met with silence, streams per home, and the time a ClientHello may take.
+//! answered then met with silence, streams per home, the time a ClientHello may take, and connections one address
+//! may hold before its ClientHello.
 
 mod common;
 
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use common::*;
 use rustls::AlertDescription;
-use tokio::{io::AsyncReadExt, net::TcpStream};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 
 fn bundle() -> Option<Vec<u8>> {
     Some(signed_bundle(|_| {}))
@@ -179,5 +183,70 @@ async fn a_connection_that_sends_no_client_hello_is_closed_in_time() {
         node.metric("althar_relay_connections_total{outcome=\"malformed\"}")
             .await,
         Some(1.0)
+    );
+}
+
+#[tokio::test]
+async fn one_address_holding_sockets_open_cannot_shut_anyone_else_out() {
+    let world = World::new();
+    let mut options = limited("max_connections = 20\nhandshakes_per_address = 4");
+    options.proxy = true;
+    let node = world.start(options, bind(false).await, bundle());
+    let address =
+        |text: &str| -> SocketAddr { text.parse().unwrap_or_else(|error| panic!("{error}")) };
+    let balancer = address("203.0.113.200:443");
+    let _home = linked(
+        &world,
+        &node,
+        HomeOptions {
+            proxy_header: Some(proxy_header(address("198.51.100.7:40000"), balancer)),
+            ..HomeOptions::default()
+        },
+    )
+    .await;
+    // A stranger opens 19 connections and says nothing past the balancer's header: enough, unchecked, to fill the
+    // node with the link.
+    let stranger = address("203.0.113.9:50000");
+    let mut idle = Vec::new();
+    for _ in 0..19 {
+        let Ok(mut socket) = TcpStream::connect(node.public).await else {
+            panic!("a connection");
+        };
+        if socket
+            .write_all(&proxy_header(stranger, balancer))
+            .await
+            .is_err()
+        {
+            panic!("the header goes out");
+        }
+        idle.push(socket);
+    }
+    // Four wait out their ClientHello's time; the rest are closed at once.
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            node.metric("althar_relay_connections_total{outcome=\"crowded\"}")
+                .await
+                == Some(15.0)
+        })
+        .await
+    );
+    // A device of the home's, from its own address, still gets through.
+    let device = proxy_header(address("198.51.100.20:50001"), balancer);
+    let stream = client(
+        &world,
+        node.public,
+        &home_name("eu"),
+        &[b"h2"],
+        Some(device),
+    )
+    .await;
+    let Ok(mut stream) = stream else {
+        panic!("the home's device gets through: {:?}", stream.err());
+    };
+    assert!(echo_round(&mut stream, b"still here").await);
+    assert_eq!(
+        node.metric("althar_relay_connections_total{outcome=\"full\"}")
+            .await,
+        Some(0.0)
     );
 }

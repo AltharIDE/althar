@@ -32,6 +32,7 @@ use crate::{
     drain::Phase,
     h2io::{H2Reader, H2Writer},
     keys,
+    limits::{Admitted, client_key},
     link::{CONNECTION_WINDOW, MAX_HEADERS, OpenError, STREAM_WINDOW, Tunnel, liveness},
     metrics::Held,
     names::{HomeId, Name},
@@ -448,10 +449,15 @@ pub async fn listen(node: Arc<Node>, listener: TcpListener) {
                         debug!(%address, "too many mesh connections; closed");
                         continue;
                     };
+                    // A peer makes one handshake at a time; one address can't hold the port's every place.
+                    let Some(admitted) = node.limits.peer_handshakes.enter(client_key(address.ip())) else {
+                        debug!(%address, "too many mesh handshakes from one address; closed");
+                        continue;
+                    };
                     let node = node.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        serve_peer(node, socket).await;
+                        serve_peer(node, socket, admitted).await;
                     });
                 }
                 Err(error) => {
@@ -465,7 +471,7 @@ pub async fn listen(node: Arc<Node>, listener: TcpListener) {
     }
 }
 
-async fn serve_peer(node: Arc<Node>, socket: TcpStream) {
+async fn serve_peer(node: Arc<Node>, socket: TcpStream, admitted: Admitted<IpAddr>) {
     let Some(mesh) = &node.mesh else {
         return;
     };
@@ -512,14 +518,17 @@ async fn serve_peer(node: Arc<Node>, socket: TcpStream) {
     let Some(ping_pong) = connection.ping_pong() else {
         return;
     };
+    drop(admitted);
     let alive = liveness(ping_pong, node.config.timings.ping);
     tokio::pin!(alive);
+    // What the peer announces on this connection stands as long as the connection does.
+    let claims = node.router.next_connection();
     debug!(peer, "peer connection accepted");
     loop {
         tokio::select! {
             request = connection.accept() => match request {
                 Some(Ok((request, respond))) => {
-                    tokio::spawn(answer(node.clone(), peer.clone(), request, respond));
+                    tokio::spawn(answer(node.clone(), peer.clone(), claims, request, respond));
                 }
                 Some(Err(error)) => {
                     debug!(peer, %error, "peer connection failed");
@@ -534,8 +543,9 @@ async fn serve_peer(node: Arc<Node>, socket: TcpStream) {
             () = node.stop.cancelled() => break,
         }
     }
-    // What it announced may no longer hold; ask again when it matters.
-    node.router.forget_node(&peer);
+    // What it announced here may no longer hold; ask again when it matters. What it announced on another of its
+    // connections, one that replaced this, stands.
+    node.router.forget_connection(claims);
 }
 
 fn reply(mut respond: SendResponse<Bytes>, status: StatusCode, body: Option<Vec<u8>>) {
@@ -554,6 +564,7 @@ fn reply(mut respond: SendResponse<Bytes>, status: StatusCode, body: Option<Vec<
 async fn answer(
     node: Arc<Node>,
     peer: String,
+    claims: u64,
     request: Request<RecvStream>,
     respond: SendResponse<Bytes>,
 ) {
@@ -565,7 +576,7 @@ async fn answer(
     let path = request.uri().path().to_owned();
     if method == Method::POST && path == "/v1/links" {
         node.metrics.peer_requests.get("announce").inc();
-        let status = announced(&node, &peer, request.into_body()).await;
+        let status = announced(&node, &peer, claims, request.into_body()).await;
         return reply(respond, status, None);
     }
     if method == Method::GET
@@ -586,8 +597,8 @@ async fn answer(
     reply(respond, StatusCode::NOT_FOUND, None);
 }
 
-/// A peer's announcement: recorded, and this node's older link for the home displaced.
-async fn announced(node: &Node, peer: &str, body: RecvStream) -> StatusCode {
+/// A peer's announcement on its connection `claims`: recorded, and this node's older link for the home displaced.
+async fn announced(node: &Node, peer: &str, claims: u64, body: RecvStream) -> StatusCode {
     let Ok(Ok(body)) =
         tokio::time::timeout(node.config.timings.peer_request, read_body(body)).await
     else {
@@ -611,7 +622,7 @@ async fn announced(node: &Node, peer: &str, body: RecvStream) -> StatusCode {
         link: announcement.link,
         epoch: announcement.epoch,
     };
-    if let Some(older) = node.router.announced(home, holder.clone()) {
+    if let Some(older) = node.router.announced(home, holder.clone(), claims) {
         warn!(
             %home,
             link = %older.id,

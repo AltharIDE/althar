@@ -280,3 +280,41 @@ async fn the_admin_port_answers_health_readiness_and_metrics() {
     assert!(metrics.contains("althar_relay_table_entries{table=\"client\"} 0"));
     assert_eq!(admin_get(node.admin, "/nothing").await.0, 404);
 }
+
+#[tokio::test]
+async fn a_proxy_header_that_names_no_client_is_closed() {
+    let world = World::new();
+    let mut options = NodeOptions::named("eu-1");
+    options.proxy = true;
+    let node = world.start(options, bind(false).await, bundle());
+    let balancer: SocketAddr = "203.0.113.200:443"
+        .parse()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let home_side: SocketAddr = "198.51.100.7:40000"
+        .parse()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let _home = linked(
+        &world,
+        &node,
+        HomeOptions {
+            proxy_header: Some(proxy_header(home_side, balancer)),
+            ..HomeOptions::default()
+        },
+    )
+    .await;
+    // LOCAL is the balancer's own connection, a health check: there is no client to limit or to name to the home.
+    let local = b"\r\n\r\n\0\r\nQUIT\n\x20\x00\x00\x00".to_vec();
+    let error = client(&world, node.public, &home_name("eu"), &[b"h2"], Some(local))
+        .await
+        .err();
+    assert!(error.is_some());
+    assert_eq!(error.as_ref().and_then(alert_of), None);
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            node.metric("althar_relay_connections_total{outcome=\"local\"}")
+                .await
+                == Some(1.0)
+        })
+        .await
+    );
+}
