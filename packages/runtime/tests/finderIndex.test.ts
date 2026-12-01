@@ -4,6 +4,7 @@ import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { findDocuments, updateFinder } from '../src/finderIndex'
 import { Projects } from '../src/Projects'
 import { timestamp } from '../src/records'
@@ -115,7 +116,7 @@ describe('the search index', () => {
         ref: '51',
         key: '51',
         url,
-        snapshot: JSON.stringify({ title: 'Retry with an idempotency key', state: 'open', draft: true }),
+        ...snapshotColumns({ title: 'Retry with an idempotency key', state: 'open', draft: true }),
         createdAt: at,
         updatedAt: at,
       })}`

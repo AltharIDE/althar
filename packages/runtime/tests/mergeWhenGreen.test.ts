@@ -5,6 +5,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Changes } from '../src/Changes'
 import { Connections } from '../src/Connections'
 import { Instance } from '../src/Instance'
@@ -72,7 +73,7 @@ const taskOf = (path: string, number: number) =>
     const linkId = yield* newId(Ids.externalLink)
     const at = yield* timestamp
     const [connection] = yield* sql<{ id: string }>`SELECT id FROM connections WHERE product = 'github' LIMIT 1`
-    yield* sql`INSERT INTO external_links ${sql.insert({ id: linkId, projectId: project.projectId, taskId: task.taskId, connectionId: connection?.id ?? null, product: 'github', kind: 'change', externalId: String(number), ref: String(number), key: String(number), url, snapshot: JSON.stringify({ number, title: 'Retry refunds', url, state: 'open', draft: false, headSha: `head-${number}`, additions: null, deletions: null, changedFiles: null, checks: null, target: 'main', words: { noun: 'pull request', short: 'PR', prefix: '#' }, repository: ['meridian', 'api'] }), listening: 1, createdAt: at, updatedAt: at })}`
+    yield* sql`INSERT INTO external_links ${sql.insert({ id: linkId, projectId: project.projectId, taskId: task.taskId, connectionId: connection?.id ?? null, product: 'github', kind: 'change', externalId: String(number), ref: String(number), key: String(number), url, ...snapshotColumns({ number, title: 'Retry refunds', url, state: 'open', draft: false, headSha: `head-${number}`, additions: null, deletions: null, changedFiles: null, checks: null, target: 'main', words: { noun: 'pull request', short: 'PR', prefix: '#' }, repository: ['meridian', 'api'] }), listening: 1, createdAt: at, updatedAt: at })}`
     return { projectId: project.projectId, taskId: task.taskId, threadId: task.threadId, url, linkId }
   })
 
@@ -581,7 +582,7 @@ describe('Merge when checks pass, where the host has moved on behind the press',
       )
       yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.draft', json('true')) WHERE id = ${task.linkId}`
       assert.strictEqual((yield* pressed).message, 'It’s a draft: mark it ready first.')
-      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.state', 'closed') WHERE id = ${task.linkId}`
+      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.state', 'closed'), state = 'closed' WHERE id = ${task.linkId}`
       assert.strictEqual((yield* pressed).message, 'It isn’t open.')
     }).pipe(Effect.provide(layer(service)))
   })

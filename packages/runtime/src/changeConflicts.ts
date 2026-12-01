@@ -377,7 +377,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         const [open] = yield* sql<{ id: string; url: string; head: string | null }>`
             SELECT id, url, json_extract(snapshot, '$.headSha') AS head FROM external_links WHERE task_id = ${taskId} AND kind = 'change'
               AND listening = 1 AND connection_id IS NOT NULL
-              AND json_extract(snapshot, '$.state') = 'open' AND json_extract(snapshot, '$.conflicts') = 1
+              AND state = 'open' AND json_extract(snapshot, '$.conflicts') = 1
             ORDER BY created_at DESC LIMIT 1`
         if (open === undefined) return null
         const clean = cleanHere.get(open.id)

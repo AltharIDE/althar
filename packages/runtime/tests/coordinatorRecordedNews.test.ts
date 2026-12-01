@@ -4,6 +4,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { coordinatorNews } from '../src/coordinatorNews'
@@ -93,7 +94,7 @@ describe('recorded outcomes in the coordinator’s news', () => {
         ref: 'api#42',
         key: '#42',
         url: 'https://github.test/org/api/pull/42',
-        snapshot: JSON.stringify({ number: 42 }),
+        ...snapshotColumns({ number: 42 }),
         createdAt: at,
         updatedAt: at,
       })}`

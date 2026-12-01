@@ -4,6 +4,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { coordinatorNews, modelNamer, withEffort } from '../src/coordinatorNews'
@@ -102,7 +103,7 @@ describe('what the coordinator hears since it last spoke', () => {
         ref: 'api#42',
         key: '#42',
         url: 'https://github.com/org/api/pull/42',
-        snapshot: JSON.stringify({ number: 42 }),
+        ...snapshotColumns({ number: 42 }),
         createdAt: at,
         updatedAt: at,
       })}`
@@ -187,11 +188,11 @@ describe('what the coordinator hears since it last spoke', () => {
       assert.isNull(yield* news(threadId, projectId))
       // A partial snapshot cannot identify the PR; omit its news until the host supplies its number.
       for (const snapshot of [{}, { number: null }]) {
-        yield* sql`UPDATE external_links SET snapshot = ${JSON.stringify(snapshot)} WHERE id = ${id}`
+        yield* sql`UPDATE external_links SET ${sql.update(snapshotColumns(snapshot))} WHERE id = ${id}`
         yield* record({ kind: 'closed' })
         assert.isNull(yield* news(threadId, projectId))
       }
-      yield* sql`UPDATE external_links SET snapshot = ${JSON.stringify({ number: 42 })} WHERE id = ${id}`
+      yield* sql`UPDATE external_links SET ${sql.update(snapshotColumns({ number: 42 }))} WHERE id = ${id}`
       assert.include(yield* news(threadId, projectId), 'Pull request #42: Closed.')
       // The turn before is the last that neither failed nor compacted: one the person stopped carried its news, and so did
       // one that kept no prompt (turns from before prompts were kept).

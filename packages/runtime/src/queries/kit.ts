@@ -416,7 +416,7 @@ export const queriesKit = Effect.gen(function* () {
                   JOIN external_links l ON l.url = oc.pull_request_url AND l.kind = 'change' AND l.task_id = w.task_id
                   -- Its change below in the same repository, as Merge finds it: a branch of that name elsewhere isn't.
                   WHERE o.task_id = w.task_id AND o.binding_id = w.binding_id AND o.branch = w.toward AND o.id <> w.id
-                    AND json_extract(l.snapshot, '$.state') = 'open'
+                    AND l.state = 'open'
                   ORDER BY l.created_at DESC LIMIT 1) AS below
               FROM repository_changes c JOIN repository_bindings b ON b.id = c.binding_id
               LEFT JOIN workspaces w ON w.id = c.workspace_id

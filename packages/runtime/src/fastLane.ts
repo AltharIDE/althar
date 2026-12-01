@@ -224,7 +224,7 @@ export class FastLane extends Context.Service<
         const missed = yield* sql<{ taskId: string; url: string }>`
           SELECT x.task_id AS taskId, x.url FROM external_links x
           JOIN tasks k ON k.id = x.task_id
-          WHERE x.kind = 'change' AND json_extract(x.snapshot, '$.state') = 'merged'
+          WHERE x.kind = 'change' AND x.state = 'merged'
             AND k.state <> 'abandoned' AND k.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
             AND EXISTS (
               SELECT 1 FROM task_plans p WHERE p.task_id = x.task_id

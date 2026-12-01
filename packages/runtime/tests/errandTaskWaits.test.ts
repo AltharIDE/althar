@@ -3,6 +3,7 @@ import { Ids, newId } from '@althar/domain'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { taskWaitStatus } from '../src/errandTaskWaits'
 import { timestamp } from '../src/records'
 import { runtime, task } from './support'
@@ -56,7 +57,12 @@ describe('task results an errand waits for', () => {
       const headSha = 'a'.repeat(40)
       const oldHead = 'b'.repeat(40)
       const draw = (state: string, sha: string | null) =>
-        JSON.stringify({ state, repository: ['meridian', 'api'], headSha, ...(sha === null ? {} : { checks: { sha, outcome: 'passed' } }) })
+        snapshotColumns({
+          state,
+          repository: ['meridian', 'api'],
+          headSha,
+          ...(sha === null ? {} : { checks: { sha, outcome: 'passed' } }),
+        })
       yield* sql`INSERT INTO external_links ${sql.insert({
         id,
         projectId,
@@ -67,16 +73,16 @@ describe('task results an errand waits for', () => {
         ref: '#42',
         key: '#42',
         url: 'https://github.com/meridian/api/pull/42',
-        snapshot: draw('open', oldHead),
+        ...draw('open', oldHead),
         createdAt: at,
         updatedAt: at,
       })}`
       const wait = taskWaitStatus(projectId, [{ kind: 'checks_passed', target: taskId }])
       assert.deepStrictEqual(yield* wait, { state: 'waiting' })
-      yield* sql`UPDATE external_links SET snapshot = ${draw('open', headSha)} WHERE id = ${id}`
+      yield* sql`UPDATE external_links SET ${sql.update(draw('open', headSha))} WHERE id = ${id}`
       assert.deepStrictEqual(yield* wait, { state: 'ready' })
 
-      yield* sql`UPDATE external_links SET snapshot = ${draw('merged', null)} WHERE id = ${id}`
+      yield* sql`UPDATE external_links SET ${sql.update(draw('merged', null))} WHERE id = ${id}`
       assert.deepStrictEqual(yield* wait, {
         state: 'unreachable',
         reason: 'Task “retry-checkout” merged without a record of passing checks.',

@@ -11,6 +11,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Array as Arr, Clock, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Accounts } from '../src/Accounts'
 import { AutomationRefused, Automations, OPEN_AT_ONCE, REVIEWS_A_RUN, RUNS_A_DAY } from '../src/Automations'
 import type { AutomationOptions } from '../src/Config'
@@ -615,7 +616,7 @@ describe('automations', () => {
           ref: `#${index}`,
           key: `meridian/api#${index}`,
           url: `${HOST}/meridian/api/pull/${index}`,
-          snapshot: '{"state":"open"}',
+          ...snapshotColumns({ state: 'open' }),
           createdAt: at,
           updatedAt: at,
         })}`
@@ -640,7 +641,7 @@ describe('automations', () => {
       yield* sql`INSERT INTO automation_occurrences ${sql.insert(history)}`
       const run = automations.runNow(automationId, actorId)
       assert.deepInclude(yield* Effect.flip(run), { message: `${OPEN_AT_ONCE} of its pull requests were open.` })
-      yield* sql`UPDATE external_links SET snapshot = '{"state":"merged"}' WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE external_links SET snapshot = '{"state":"merged"}', state = 'merged' WHERE task_id = ${task.taskId}`
       assert.deepInclude(yield* Effect.flip(run), { message: `Automations had run ${RUNS_A_DAY} times today.` })
       assert.lengthOf(yield* occurrencesOf(automationId), RUNS_A_DAY)
     }).pipe(Effect.provide(clock.on(runtime(':memory:', {}, { automations: clock.options }))))

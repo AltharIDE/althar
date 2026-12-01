@@ -79,7 +79,7 @@ export const asideIn = (task: string) => `coalesce(${task}.shelf, '') = 'scratch
  */
 export const keepWaitsIn = (task: string) =>
   `EXISTS (SELECT 1 FROM external_links kl WHERE kl.task_id = ${task}.id AND kl.kind = 'change'
-      AND coalesce(json_extract(kl.snapshot, '$.state'), 'open') = 'open')`
+      AND coalesce(kl.state, 'open') = 'open')`
 
 /**
  * Whether the task `task` (a table alias) is a quick task still, as SQL:

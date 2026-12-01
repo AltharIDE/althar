@@ -580,7 +580,7 @@ export class Automations extends Context.Service<
             const [open] = yield* sql<{ count: number }>`
               SELECT count(DISTINCT x.id) AS count FROM automation_occurrences o
               JOIN tasks k ON k.id = o.task_id JOIN external_links x ON x.task_id = k.id AND x.kind = 'change'
-              WHERE o.automation_id = ${row.id} AND k.state = 'open' AND json_extract(x.snapshot, '$.state') = 'open'`
+              WHERE o.automation_id = ${row.id} AND k.state = 'open' AND x.state = 'open'`
             if ((open?.count ?? 0) >= OPEN_AT_ONCE) return stop(`${OPEN_AT_ONCE} of its pull requests were open.`)
           }
           const midnight = new Date(instantOf(`${localOf(nowOf(), zoneOf()).slice(0, 10)}T00:00`, zoneOf())).toISOString()

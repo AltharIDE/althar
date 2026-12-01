@@ -1055,7 +1055,7 @@ export class MergeLine extends Context.Service<
               JOIN workspaces a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
               JOIN repository_changes ac ON ac.workspace_id = a.id AND lower(ac.pull_request_url) = ${url.toLowerCase()}
               JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ${taskId}
-              WHERE w.task_id = ${taskId} AND json_extract(l.snapshot, '$.state') = 'open'`
+              WHERE w.task_id = ${taskId} AND l.state = 'open'`
             return below.some((row) => row.n > 0)
           }),
         )

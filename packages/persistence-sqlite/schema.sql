@@ -663,10 +663,13 @@ CREATE TABLE external_links (
   updated_at TEXT NOT NULL CHECK (updated_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   part_of INTEGER NOT NULL DEFAULT 0 CHECK (part_of IN (0, 1)),
+  state TEXT,
   UNIQUE (task_id, kind, product, external_id),
   FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id),
   UNIQUE (id, project_id)
 ) STRICT;
+
+CREATE INDEX external_links_by_state ON external_links (state) WHERE state IS NOT NULL;
 
 CREATE INDEX external_links_by_task ON external_links (task_id);
 

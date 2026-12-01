@@ -8,6 +8,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Exit, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Changes } from '../src/Changes'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
@@ -1093,7 +1094,7 @@ describe('a Ship', () => {
           ref: '9',
           key: '9',
           url: 'https://github.com/meridian/api/pull/9',
-          snapshot: JSON.stringify({
+          ...snapshotColumns({
             number: 9,
             title: 'Retry',
             url: 'https://github.com/meridian/api/pull/9',

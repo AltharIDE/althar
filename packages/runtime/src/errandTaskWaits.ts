@@ -25,7 +25,7 @@ const pullRequests = (taskId: string) =>
         CASE
           WHEN json_extract(l.snapshot, '$.checks.sha') = json_extract(l.snapshot, '$.headSha')
             THEN json_extract(l.snapshot, '$.checks.outcome') = 'passed'
-          WHEN json_extract(l.snapshot, '$.state') = 'merged' THEN (
+          WHEN l.state = 'merged' THEN (
             SELECT json_extract(o.payload, '$.outcome') = 'passed' FROM observations o
             WHERE o.subject_type = 'external_link' AND o.subject_id = l.id AND o.kind = 'checks'
               AND json_extract(o.payload, '$.sha') = json_extract(l.snapshot, '$.headSha')

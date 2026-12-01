@@ -813,7 +813,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             JOIN workspaces a ON a.task_id = w.task_id AND a.binding_id = w.binding_id AND a.toward = w.branch AND a.id <> w.id
             JOIN repository_changes ac ON ac.workspace_id = a.id AND ac.pull_request_url = ${snapshot.url}
             JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change' AND l.task_id = ${taskId}
-            WHERE w.task_id = ${taskId} AND json_extract(l.snapshot, '$.state') = 'open'
+            WHERE w.task_id = ${taskId} AND l.state = 'open'
             ORDER BY l.created_at DESC LIMIT 1`
       if (below !== undefined) {
         const under = yield* current(taskId, below.url)
@@ -1049,7 +1049,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         if (into == null) continue
         const [open] = yield* sql<{ url: string }>`
               SELECT l.url FROM repository_changes c JOIN external_links l ON l.url = c.pull_request_url AND l.kind = 'change'
-              WHERE c.workspace_id = ${one.id} AND json_extract(l.snapshot, '$.state') = 'open'
+              WHERE c.workspace_id = ${one.id} AND l.state = 'open'
                 AND json_extract(l.snapshot, '$.target') = ${below.branch}
               ORDER BY l.created_at DESC LIMIT 1`
         if (open === undefined) continue

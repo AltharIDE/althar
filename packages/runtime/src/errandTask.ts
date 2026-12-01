@@ -30,7 +30,7 @@ export const errandTaskPull = (projectId: string, reference: string, errand?: st
         ? following
         : yield* sql<{ url: string }>`SELECT url FROM external_links
       WHERE project_id = ${projectId} AND task_id = ${task.id} AND kind = 'change'
-      AND json_extract(snapshot, '$.state') = 'merged' ORDER BY updated_at DESC, rowid DESC LIMIT 1`
+      AND state = 'merged' ORDER BY updated_at DESC, rowid DESC LIMIT 1`
     if (links.length === 0) return null
     if (links.length !== 1)
       return yield* new ToolRefused({ message: `${reference} has several pull requests. Keep a step for each PR by its link.` })

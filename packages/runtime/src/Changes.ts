@@ -1372,7 +1372,7 @@ export class Changes extends Context.Service<
           SELECT l.id, l.project_id, l.task_id, l.connection_id, l.product, l.snapshot, l.cursor, l.listening FROM external_links l
           JOIN tasks k ON k.id = l.task_id
           WHERE l.kind = 'change' AND l.listening = 0 AND l.connection_id IS NOT NULL AND k.state IN ('done', 'abandoned')
-            AND json_extract(l.snapshot, '$.state') = 'open'
+            AND l.state = 'open'
             AND l.project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)`
         for (const link of left)
           yield* locked(link.taskId)(
@@ -1567,7 +1567,7 @@ export class Changes extends Context.Service<
           yield* errands.remind(project.id).pipe(contained('Errands.remind', () => undefined))
         const links = yield* sql<{ id: string; taskId: string }>`
           SELECT id, task_id FROM external_links
-          WHERE kind = 'change' AND listening = 1 AND json_extract(snapshot, '$.state') = 'open'
+          WHERE kind = 'change' AND listening = 1 AND state = 'open'
             AND project_id IN (SELECT id FROM projects WHERE archived_at IS NULL)
           ORDER BY created_at`
         for (const listed of links)

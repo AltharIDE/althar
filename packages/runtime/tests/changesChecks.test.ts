@@ -6,6 +6,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Changes } from '../src/Changes'
 import { FIX_ROUNDS } from '../src/changeRecords'
 import { Queries } from '../src/Queries'
@@ -181,7 +182,7 @@ describe('a change whose checks Althar sees through', () => {
       assert.deepStrictEqual(yield* readResults, results)
       // Model an observation committed before its snapshot write failed. The retry must repair the revision too.
       if (failedSnapshot === undefined) throw new Error('Missing failed snapshot')
-      yield* sql`UPDATE external_links SET snapshot = ${failedSnapshot.snapshot} WHERE id = ${failedSnapshot.id}`
+      yield* sql`UPDATE external_links SET ${sql.update(snapshotColumns(JSON.parse(failedSnapshot.snapshot) as object))} WHERE id = ${failedSnapshot.id}`
       yield* changes.refresh(taskId)
       const repaired = yield* until(
         sql<{ snapshot: string }>`SELECT snapshot FROM external_links WHERE id = ${failedSnapshot.id}`,

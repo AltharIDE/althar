@@ -11,6 +11,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { coordinatorFolder } from '../src/coordinatorFolder'
@@ -155,7 +156,7 @@ describe('the coordinator tagging', () => {
       assert.lengthOf(yield* heard(), 0)
       const pull = host.addPullRequest({ path: PATH, title: 'Release 0.9.0', author: 'you', draft: true })
       const at = yield* timestamp
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: coordinator.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: pull.id, ref: String(pull.number), key: String(pull.number), url: pull.url.replace('https://github.com', HOST), snapshot: JSON.stringify({ ...pull, repository: PATH }), listening: 1, createdAt: at, updatedAt: at })}`
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: coordinator.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: pull.id, ref: String(pull.number), key: String(pull.number), url: pull.url.replace('https://github.com', HOST), ...snapshotColumns({ ...pull, repository: PATH }), listening: 1, createdAt: at, updatedAt: at })}`
       yield* line.tick(coordinator.projectId)
       assert.lengthOf(yield* heard(), 0, 'a draft is not bound')
       yield* host.markReady(repository, pull)
@@ -192,7 +193,7 @@ describe('the coordinator tagging', () => {
       yield* host.merge(repository, later)
       assert.notStrictEqual(yield* host.commitOf(repository, 'main'), landed)
       // Even a new PR attached to this same task cannot retarget the tag step.
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: coordinator.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: later.id, ref: String(later.number), key: String(later.number), url: later.url.replace('https://github.com', HOST), snapshot: JSON.stringify({ ...later, repository: PATH }), listening: 1, createdAt: yield* timestamp, updatedAt: yield* timestamp })}`
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: coordinator.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: later.id, ref: String(later.number), key: String(later.number), url: later.url.replace('https://github.com', HOST), ...snapshotColumns({ ...later, repository: PATH }), listening: 1, createdAt: yield* timestamp, updatedAt: yield* timestamp })}`
       yield* line.tick(coordinator.projectId)
       assert.strictEqual((yield* heard())[0]?.id, mergeNews!.id, 'the tag still waits on the lead')
       yield* report({ step: 'implement', summary: 'Release prep complete.' })
@@ -269,7 +270,7 @@ describe('the coordinator tagging', () => {
       const pull = host.addPullRequest({ path: PATH, title: 'A worker says when it’s ready', author: 'you', draft: true })
       const url = pull.url.replace('https://github.com', HOST)
       const at = yield* timestamp
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: coordinator.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: pull.id, ref: String(pull.number), key: String(pull.number), url, snapshot: JSON.stringify({ ...pull, repository: PATH }), listening: 1, createdAt: at, updatedAt: at })}`
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: coordinator.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: pull.id, ref: String(pull.number), key: String(pull.number), url, ...snapshotColumns({ ...pull, repository: PATH }), listening: 1, createdAt: at, updatedAt: at })}`
       yield* host.markReady(repository, pull)
       yield* (yield* MergeLine).tick(coordinator.projectId)
       const bound = yield* latest

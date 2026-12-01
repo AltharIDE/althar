@@ -458,7 +458,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               ORDER BY created_at DESC, rowid DESC LIMIT 1)
             WHERE k.id = ${taskId} AND k.state = 'open' AND r.state = 'succeeded'
               AND r.ended_at IS NOT NULL AND (k.seen_at IS NULL OR k.seen_at < r.ended_at)
-              AND json_extract(l.snapshot, '$.state') = 'open' AND l.listening = 1
+              AND l.state = 'open' AND l.listening = 1
               -- Nor once the person has said anything on the task since, or stopped its lead: it is theirs.
               AND NOT EXISTS (SELECT 1 FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id JOIN threads h ON h.id = i.thread_id
                 WHERE h.task_id = k.id AND a.kind = 'person' AND i.accepted_at >= r.ended_at)
@@ -515,7 +515,7 @@ export const makeChangeListening = (dependencies: ChangeListeningDependencies) =
               (SELECT max(i.accepted_at) FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id JOIN threads h ON h.id = i.thread_id
                 WHERE h.task_id = k.id AND a.kind = 'person') AS spoken_at
             FROM tasks k JOIN external_links l ON l.task_id = k.id AND l.kind = 'change'
-            WHERE k.id = ${taskId} AND k.state = 'open' AND json_extract(l.snapshot, '$.state') = 'open' AND l.listening = 1`
+            WHERE k.id = ${taskId} AND k.state = 'open' AND l.state = 'open' AND l.listening = 1`
         // A card kept from this is worked out again once each one's checks have had their moment to show (standsOn.ts).
         const now = yield* nowUntil(
           ...links.map(

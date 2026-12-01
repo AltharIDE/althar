@@ -11,6 +11,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { RuntimeConfig, type StallOptions } from '../src/Config'
 import { Coordinator, CoordinatorUnavailable } from '../src/Coordinator'
 import { coordinatorNews, modelNamer } from '../src/coordinatorNews'
@@ -230,7 +231,7 @@ describe('the coordinator loop', () => {
       const [taskRow] = yield* sql<{ id: string; projectId: string }>`SELECT id, project_id FROM tasks WHERE slug = 'add-a-retry'`
       const at = new Date().toISOString()
       const change = (state: string, snapshot: Record<string, unknown> = {}) =>
-        sql`UPDATE external_links SET snapshot = ${JSON.stringify({ number: 106, title: 'Add a retry', url: 'https://github.com/acme/app/pull/106', state, draft: false, words: {}, repository: ['acme', 'app'], ...snapshot })} WHERE task_id = ${taskRow?.id ?? ''}`
+        sql`UPDATE external_links SET ${sql.update(snapshotColumns({ number: 106, title: 'Add a retry', url: 'https://github.com/acme/app/pull/106', state, draft: false, words: {}, repository: ['acme', 'app'], ...snapshot }))} WHERE task_id = ${taskRow?.id ?? ''}`
       yield* sql`INSERT INTO external_links ${sql.insert({
         id: `xlink_${'2'.repeat(32)}`,
         projectId: taskRow?.projectId ?? '',

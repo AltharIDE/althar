@@ -29,6 +29,8 @@ import { repository, runtime, tick } from './support'
  * what comes after the last it finds, so each later one is undone too, newest first.
  */
 const BEFORE_0110 = [
+  'DROP INDEX external_links_by_state',
+  'ALTER TABLE external_links DROP COLUMN state',
   'DROP TABLE change_log_history',
   'DROP TABLE change_log_of',
   'DELETE FROM schema_migrations WHERE migration_id = 112',
@@ -104,6 +106,21 @@ describe('a store the release before made', () => {
                 state: 'open',
                 createdAt,
               })}`
+              // Its task's pull request, its state only in what was last seen of it.
+              yield* sql`INSERT INTO external_links ${sql.insert({
+                id: `xlink_${'c'.repeat(32)}`,
+                projectId: made.projectId,
+                taskId: made.taskId,
+                product: 'github',
+                kind: 'change',
+                externalId: '12',
+                ref: 'meridian/api#12',
+                key: '#12',
+                url: 'https://github.test/meridian/api/pull/12',
+                snapshot: JSON.stringify({ number: 12, state: 'merged', url: 'https://github.test/meridian/api/pull/12' }),
+                createdAt,
+                updatedAt: createdAt,
+              })}`
             }).pipe(Effect.provide(Layer.fresh(Database.layer({ filename: database }))))
 
             // This release opens it, and reads what it finds by the columns the keys moved to.
@@ -135,6 +152,10 @@ describe('a store the release before made', () => {
               const [question] = yield* sql<{ revision: number; toolCallId: unknown }>`
               SELECT revision, json_extract(content, '$.toolCallId') AS tool_call_id FROM thread_items WHERE id = ${`item_${'b'.repeat(32)}`}`
               assert.deepStrictEqual(question, { revision: 2, toolCallId: 7 })
+              // Its pull request is read by the state it moved to, kept in its snapshot too.
+              const [link] = yield* sql<{ state: string | null; kept: string | null }>`
+                SELECT state, json_extract(snapshot, '$.state') AS kept FROM external_links WHERE task_id = ${made.taskId}`
+              assert.deepStrictEqual(link, { state: 'merged', kept: 'merged' })
 
               // Its feed reads the same before its history is filled in the background and after, the thread of each
               // change as a window follows it and the task as the card watcher does.

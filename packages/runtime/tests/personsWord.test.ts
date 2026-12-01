@@ -9,6 +9,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Cause, Deferred, Duration, Effect, Fiber, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { ActionNotPerformed, ToolRefused } from '../src/toolErrors'
 import { Live } from '../src/Live'
 import { postCard } from '../src/cards'
@@ -308,7 +309,7 @@ describe('the person’s word through the tool boundary', () => {
             ref: '1',
             key: '1',
             url,
-            snapshot: JSON.stringify(snapshot),
+            ...snapshotColumns(snapshot),
             createdAt: at,
             updatedAt: at,
           })}`
@@ -394,7 +395,7 @@ describe('the person’s word through the tool boundary', () => {
             ref: '1',
             key: '1',
             url,
-            snapshot: JSON.stringify({ repository: ['meridian', 'api'], state: 'merged' }),
+            ...snapshotColumns({ repository: ['meridian', 'api'], state: 'merged' }),
             createdAt: at,
             updatedAt: at,
           })}`

@@ -10,6 +10,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { Changes } from '../src/Changes'
 import { Errands } from '../src/Errands'
 import { Connections } from '../src/Connections'
@@ -217,7 +218,7 @@ describe('sanity pass: the merge line and queue', () => {
       const number = pr.number
       const at = new Date().toISOString()
       const linkId = 'xlink_5a17000000000000000000000000000a'
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: linkId, projectId: access.projectId, taskId: task.taskId, connectionId: null, product: 'github', kind: 'change', externalId: String(number), ref: String(number), key: String(number), url: pr.url, snapshot: JSON.stringify({ number, title: pr.title, url: pr.url, state: 'open', draft: false, words: { noun: 'pull request', short: 'PR', prefix: '#' }, repository: ['meridian', 'api'] }), createdAt: at, updatedAt: at })}`
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: linkId, projectId: access.projectId, taskId: task.taskId, connectionId: null, product: 'github', kind: 'change', externalId: String(number), ref: String(number), key: String(number), url: pr.url, ...snapshotColumns({ number, title: pr.title, url: pr.url, state: 'open', draft: false, words: { noun: 'pull request', short: 'PR', prefix: '#' }, repository: ['meridian', 'api'] }), createdAt: at, updatedAt: at })}`
       set(`head-${number}`, 'failed')
       const message = yield* turn(access, 'person')
       assert.match(yield* merge(access, { pull_request: `#${number}`, head: `head-${number}`, message }), /checks failed/)
@@ -433,7 +434,7 @@ describe('sanity pass: the merge line and queue', () => {
       const pr = pull('Late hold')
       const sql = yield* SqlClient.SqlClient
       const at = yield* timestamp
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: access.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: String(pr.number), ref: String(pr.number), key: String(pr.number), url: pr.url, snapshot: JSON.stringify({ state: 'open', url: pr.url, headSha: pr.headSha }), createdAt: at, updatedAt: at })}`
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: access.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: String(pr.number), ref: String(pr.number), key: String(pr.number), url: pr.url, ...snapshotColumns({ state: 'open', url: pr.url, headSha: pr.headSha }), createdAt: at, updatedAt: at })}`
       // The first hold read is clear, then the host check read gives another fiber the opportunity to record the hold.
       hold = sql`UPDATE workspaces SET held_at = ${at} WHERE task_id = ${task.taskId}`.pipe(Effect.asVoid, Effect.orDie)
       const message = yield* turn(access, 'person')
@@ -460,7 +461,7 @@ describe('sanity pass: the merge line and queue', () => {
       const pr = pull('A held change')
       const sql = yield* SqlClient.SqlClient
       const at = yield* timestamp
-      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: access.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: String(pr.number), ref: String(pr.number), key: String(pr.number), url: pr.url, snapshot: JSON.stringify({ state: 'open', url: pr.url, headSha: pr.headSha }), createdAt: at, updatedAt: at })}`
+      yield* sql`INSERT INTO external_links ${sql.insert({ id: yield* newId(Ids.externalLink), projectId: access.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: String(pr.number), ref: String(pr.number), key: String(pr.number), url: pr.url, ...snapshotColumns({ state: 'open', url: pr.url, headSha: pr.headSha }), createdAt: at, updatedAt: at })}`
       yield* sql`UPDATE workspaces SET held_at = ${at} WHERE task_id = ${task.taskId}`
       const message = yield* turn(access, 'person')
       assert.match(yield* merge(access, { pull_request: `#${pr.number}`, head: pr.headSha, message }), /held for Ship/)

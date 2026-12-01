@@ -674,35 +674,72 @@ describe('schema', () => {
       ),
   )
 
-  it.effect('opens a store from before the feed kept each change’s task and thread with its history left to fill', () =>
-    withFile((filename) =>
-      Effect.gen(function* () {
-        const before = migrations.findIndex((migration) => migration.key === '0112_changes_of')
-        const made = Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const { projectId, createdAt } = yield* seed
-          for (const revision of [1, 2, 3])
-            yield* sql`INSERT INTO change_log ${sql.insert({ projectId, aggregateType: 'project', aggregateId: projectId, aggregateRevision: revision, changedAt: createdAt })}`
-        }).pipe(Effect.provide(WebCrypto))
-        yield* Effect.provide(made, Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })))
-        const read = Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const changes = yield* sql<{ cursor: number }>`SELECT cursor FROM change_log ORDER BY cursor`
-          const kept = yield* sql`SELECT * FROM change_log_of`
-          const history = yield* sql<{ unfilledBefore: number }>`SELECT unfilled_before FROM change_log_history`
-          return { changes, kept, history }
-        })
-        const { changes, kept, history } = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
-        // Nothing kept of what they are of, nor read to work it out: the runtime fills them in the background, below the
-        // first the ledger keeps.
-        assert.deepStrictEqual(changes, [{ cursor: 1 }, { cursor: 2 }, { cursor: 3 }])
-        assert.deepStrictEqual(kept, [])
-        assert.deepStrictEqual(history, [{ unfilledBefore: 4 }])
-        // A store with no changes has no history to fill.
-        const empty = yield* Effect.provide(read, InMemory)
-        assert.deepStrictEqual(empty, { changes: [], kept: [], history: [] })
-      }),
-    ),
+  it.effect(
+    'opens a store from before the feed kept each change’s task and thread with its history left to fill, and each link’s state as a column',
+    () =>
+      withFile((filename) =>
+        Effect.gen(function* () {
+          const before = migrations.findIndex((migration) => migration.key === '0112_more_keys_out_of_json')
+          const made = Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const { projectId, actorId, createdAt } = yield* seed
+            for (const revision of [1, 2, 3])
+              yield* sql`INSERT INTO change_log ${sql.insert({ projectId, aggregateType: 'project', aggregateId: projectId, aggregateRevision: revision, changedAt: createdAt })}`
+            const taskId = yield* newId(Ids.task)
+            yield* sql`INSERT INTO tasks ${sql.insert({ id: taskId, projectId, title: 'Retry', slug: 'retry', state: 'open', createdByActorId: actorId, createdAt })}`
+            // As the release before kept them: a pull request's state only in its snapshot, an issue's status with none.
+            const links = [
+              ['change', '1', { number: 1, state: 'merged' }],
+              ['review', '2', { number: 2, state: 'open' }],
+              ['issue', '3', { status: { name: 'Todo' } }],
+              // A state of another shape is none.
+              ['change', '4', { number: 4, state: 7 }],
+            ] as const
+            for (const [kind, ref, snapshot] of links)
+              yield* sql`INSERT INTO external_links ${sql.insert({
+                id: yield* newId(Ids.externalLink),
+                projectId,
+                taskId,
+                product: 'github',
+                kind,
+                externalId: ref,
+                ref,
+                key: ref,
+                url: `https://github.test/meridian/api/pull/${ref}`,
+                snapshot: JSON.stringify(snapshot),
+                createdAt,
+                updatedAt: createdAt,
+              })}`
+          }).pipe(Effect.provide(WebCrypto))
+          yield* Effect.provide(made, Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })))
+          const read = Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const changes = yield* sql<{ cursor: number }>`SELECT cursor FROM change_log ORDER BY cursor`
+            const kept = yield* sql`SELECT * FROM change_log_of`
+            const history = yield* sql<{ unfilledBefore: number }>`SELECT unfilled_before FROM change_log_history`
+            const links = yield* sql<{ ref: string; state: string | null }>`SELECT ref, state FROM external_links ORDER BY ref`
+            // Found by the column, through its index, not the JSON.
+            const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN SELECT id FROM external_links WHERE state = 'open'`
+            return { changes, kept, history, links, plan: plan.map((step) => step.detail).join('\n') }
+          })
+          const { changes, kept, history, links, plan } = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
+          // Nothing kept of what they are of, nor read to work it out: the runtime fills them in the background, below the
+          // first the ledger keeps.
+          assert.deepStrictEqual(changes, [{ cursor: 1 }, { cursor: 2 }, { cursor: 3 }])
+          assert.deepStrictEqual(kept, [])
+          assert.deepStrictEqual(history, [{ unfilledBefore: 4 }])
+          assert.deepStrictEqual(links, [
+            { ref: '1', state: 'merged' },
+            { ref: '2', state: 'open' },
+            { ref: '3', state: null },
+            { ref: '4', state: null },
+          ])
+          assert.match(plan, /USING INDEX external_links_by_state/)
+          // A store with no changes has no history to fill.
+          const empty = yield* Effect.provide(read, InMemory)
+          assert.deepInclude(empty, { changes: [], kept: [], history: [], links: [] })
+        }),
+      ),
   )
 
   it.effect('refuses to open a database whose rows point at nothing', () =>

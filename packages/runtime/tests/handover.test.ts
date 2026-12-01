@@ -6,6 +6,7 @@ import { Duration, Effect, Layer, Option } from 'effect'
 import { TestClock } from 'effect/testing'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { COMPACT, contextFull } from '../src/compact'
 import { Coordinator } from '../src/Coordinator'
 import { Errands } from '../src/Errands'
@@ -136,7 +137,7 @@ const withPullRequest = (projectId: string, title: string, commits: number) =>
       ref: 'meridian/api#12',
       key: '#12',
       url: 'https://github.test/meridian/api/pull/12',
-      snapshot: JSON.stringify({ state: 'open', number: 12, url: 'https://github.test/meridian/api/pull/12', headSha: pushed }),
+      ...snapshotColumns({ state: 'open', number: 12, url: 'https://github.test/meridian/api/pull/12', headSha: pushed }),
       createdAt: '2020-01-01T00:00:00.000Z',
       updatedAt: '2020-01-01T00:00:00.000Z',
     })}`
@@ -348,7 +349,7 @@ describe('recovering a lost coordinator session', () => {
           ref: 'meridian/api#12',
           key: '#12',
           url: 'https://github.test/meridian/api/pull/12',
-          snapshot: JSON.stringify({ state: 'open', number: 12, url: 'https://github.test/meridian/api/pull/12', headSha: pushed }),
+          ...snapshotColumns({ state: 'open', number: 12, url: 'https://github.test/meridian/api/pull/12', headSha: pushed }),
           createdAt: '2020-01-01T00:00:00.000Z',
           updatedAt: '2020-01-01T00:00:00.000Z',
         })}`
@@ -689,7 +690,7 @@ describe("a handover brief's open tasks", () => {
           ref: `meridian/api#1${n}`,
           key: `#1${n}`,
           url: `https://github.test/meridian/api/pull/1${n}`,
-          snapshot: JSON.stringify({ number: 10 + n, url: `https://github.test/meridian/api/pull/1${n}`, ...snapshot }),
+          ...snapshotColumns({ number: 10 + n, url: `https://github.test/meridian/api/pull/1${n}`, ...snapshot }),
           createdAt: `2026-10-11T00:00:0${n}.000Z`,
           updatedAt: `2026-10-11T00:00:0${n}.000Z`,
         })}`

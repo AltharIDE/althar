@@ -3,6 +3,7 @@ import { assert, it } from '@effect/vitest'
 import { Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { snapshotColumns } from '../src/linkSnapshots'
 import { checksAppearing } from '../src/checksAppear'
 import { Projects } from '../src/Projects'
 import { timestamp } from '../src/records'
@@ -23,7 +24,7 @@ it.live('binds the checks-registration wait to a known CI repository and the exa
     const linkId = yield* newId(Ids.externalLink)
     const url = 'https://github.test/meridian/api/pull/1'
     const at = yield* timestamp
-    yield* sql`INSERT INTO external_links ${sql.insert({ id: linkId, projectId: opened.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: '1', ref: '#1', key: '#1', url, snapshot: JSON.stringify({ repository: ['meridian', 'api'] }), createdAt: at, updatedAt: at })}`
+    yield* sql`INSERT INTO external_links ${sql.insert({ id: linkId, projectId: opened.projectId, taskId: task.taskId, product: 'github', kind: 'change', externalId: '1', ref: '#1', key: '#1', url, ...snapshotColumns({ repository: ['meridian', 'api'] }), createdAt: at, updatedAt: at })}`
     const observation = (kind: string, payload: object, observedAt: string = at) =>
       Effect.gen(function* () {
         yield* sql`INSERT INTO observations ${sql.insert({ id: yield* newId(Ids.observation), projectId: opened.projectId, subjectType: 'external_link', subjectId: linkId, kind, payload: JSON.stringify(payload), source: 'althar', observedAt })}`

@@ -289,7 +289,7 @@ describe('how far a Ship goes', () => {
       assert.isFalse(yield* changes.onlyBaseWaits(task.taskId))
       assert.deepStrictEqual(yield* changes.sendBaseOnly(task.taskId), [])
       yield* sql`UPDATE workspaces SET path = ${task.path} WHERE task_id = ${task.taskId}`
-      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.state', 'closed') WHERE task_id = ${task.taskId}`
+      yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.state', 'closed'), state = 'closed' WHERE task_id = ${task.taskId}`
       assert.deepStrictEqual(yield* changes.shipToOpen(task.taskId), [])
       assert.isFalse(yield* changes.onlyBaseWaits(task.taskId))
       assert.deepStrictEqual(yield* changes.sendBaseOnly(task.taskId), [])
