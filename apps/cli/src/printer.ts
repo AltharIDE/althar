@@ -194,19 +194,26 @@ export const printer = (threadId: string): Printer => {
     return 'completed'
   }
 
-  /** Each turn that ended since the thread was last read, after what it said, oldest first: the thread's turns with their times kept. */
+  /**
+   * Each turn that ended since the thread was last read, oldest first, by where its last item is: the thread's turns with
+   * their times kept. Its end is said after what it said and before anything after it (`endsBefore`).
+   */
   const ended = (thread: ThreadSnapshot) => {
     const at = new Map<string, number>()
     for (const one of thread.items) if (one.turn !== undefined) at.set(one.turn, Math.max(at.get(one.turn) ?? 0, one.sequence))
     const turns = (thread.turns ?? []).map((turn) => turn.id).sort((a, b) => (at.get(a) ?? 0) - (at.get(b) ?? 0))
-    let out = ''
-    for (const turnId of turns) {
-      if (turnsEnded.has(turnId)) continue
-      turnsEnded.add(turnId)
-      for (const one of thread.items) if (one.turn === turnId) speaking.delete(one.id)
-      out += line(`— ${outcomeOf(thread, turnId, turnId === turns.at(-1))}`)
+    const newest = turns.at(-1)
+    /** The end of each turn that ended before `sequence`, or of every one left, said once. */
+    return (sequence = Infinity) => {
+      let out = ''
+      for (const turnId of turns) {
+        if (turnsEnded.has(turnId) || (at.get(turnId) ?? 0) >= sequence) continue
+        turnsEnded.add(turnId)
+        for (const one of thread.items) if (one.turn === turnId) speaking.delete(one.id)
+        out += line(`— ${outcomeOf(thread, turnId, turnId === newest)}`)
+      }
+      return out
     }
-    return out
   }
 
   /**
@@ -245,8 +252,10 @@ export const printer = (threadId: string): Printer => {
     if (thread.threadId !== threadId) return ''
     const now = thread.session
     let out = session === undefined && now !== null ? startedOn(now) : ''
-    for (const one of thread.items) out += item(one)
-    out += ended(thread)
+    // A turn's end goes before what came after it: never inside the next turn's message, read with it.
+    const endsBefore = ended(thread)
+    for (const one of thread.items) out += endsBefore(one.sequence) + item(one)
+    out += endsBefore()
     if (session !== undefined && now?.id !== session.id) {
       // As the thread tells it: it went on its own, another session took the thread over, or it was stopped.
       const how = session.lost ? 'lost' : now !== null ? 'superseded' : 'completed'
