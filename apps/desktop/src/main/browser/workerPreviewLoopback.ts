@@ -1,13 +1,36 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { createServer, request, type IncomingHttpHeaders, type IncomingMessage } from 'node:http'
+import { createServer, request, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import type { WorkerPreviewResponse } from '@althar/contracts'
+import { ApiError, errorWords, type WorkerPreviewResponse } from '@althar/contracts'
 
 export const PREVIEW_HEADER = 'x-althar-preview-session'
 /** What the browser shows where the run on the worker doesn't answer: what to look at. */
 const unavailable = 'This preview isn’t answering. Check in Althar that its run is still going.'
+
+const escaped = (text: string) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`)
+
+/** Why a preview didn't open, in a line: the home's words where it answered, else that it isn't answering. */
+export const reasonOf = (error: unknown): string => (error instanceof ApiError ? errorWords(error) : unavailable)
+
+/** A page of one line, in place of a blank window, saying why the preview didn't open. */
+export const reasonPage = (line: string): string =>
+  '<!doctype html><html><head><meta charset="utf-8"><title>Preview</title><style>' +
+  'html{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;' +
+  'font:14px/1.5 system-ui,-apple-system,sans-serif;color:CanvasText;background:Canvas}' +
+  'p{max-width:32rem;margin:24px;text-align:center;opacity:.75}</style></head>' +
+  `<body><p>${escaped(line)}</p></body></html>`
+
+/** Answers a page that couldn't be reached with why, or, begun already, cuts it off. */
+const refuse = (response: ServerResponse, line: string) => {
+  if (!response.headersSent && !response.destroyed)
+    response.writeHead(502, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(reasonPage(line))
+  else response.destroy()
+}
+
+/** Whether the home answered for its own release: one without the socket calls, older, reads a page whole instead. */
+const answered = (error: unknown) => error instanceof ApiError && error.code?._tag !== 'HomeLacks'
 const REMOTE_ORIGIN = 'http://localhost'
 const API_ORIGIN = new URL(REMOTE_ORIGIN)
 const HOPS = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']
@@ -73,7 +96,7 @@ export const workerPreviewLoopback = async (
     const localSignal = AbortSignal.any([signal, controller.signal])
     void (async () => {
       const socket = await connect(localSignal).catch(async (error: unknown) => {
-        if (olderHome === undefined || (method !== 'GET' && method !== 'HEAD')) throw error
+        if (olderHome === undefined || answered(error) || (method !== 'GET' && method !== 'HEAD')) throw error
         const cached = await olderHome(incoming.url ?? '/', method, localSignal)
         const location = cached.location === null ? null : linkFor(cached.location, origin)
         response.writeHead(cached.status, {
@@ -93,10 +116,7 @@ export const workerPreviewLoopback = async (
         createConnection: () => socket,
         signal: localSignal,
       })
-      peer.on('error', () => {
-        if (!response.headersSent && !response.destroyed) response.writeHead(502).end(unavailable)
-        else response.destroy()
-      })
+      peer.on('error', () => refuse(response, unavailable))
       peer.once('response', (result) => {
         const headers = headersFor(result.headers, ['location', 'set-cookie'])
         const location = result.headers.location === undefined ? null : linkFor(result.headers.location, origin)
@@ -108,10 +128,7 @@ export const workerPreviewLoopback = async (
       })
       incoming.once('error', () => peer.destroy())
       incoming.pipe(peer)
-    })().catch(() => {
-      if (!response.headersSent && !response.destroyed) response.writeHead(502).end(unavailable)
-      else response.destroy()
-    })
+    })().catch((error: unknown) => refuse(response, reasonOf(error)))
   })
   local.maxConnections = 16
   local.on('connection', (socket) => {

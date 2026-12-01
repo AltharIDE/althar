@@ -3,7 +3,7 @@ import { BrowserWindow, session } from 'electron'
 import { Effect, Exit, Layer, Scope } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { clientProtocol, emitterPort, untraced, WorkerPreviewApi, workerPreviewTarget } from '@althar/contracts'
-import { PREVIEW_HEADER, workerPreviewLoopback } from './workerPreviewLoopback'
+import { PREVIEW_HEADER, reasonOf, reasonPage, workerPreviewLoopback } from './workerPreviewLoopback'
 import { workerPreviewTransport } from './workerPreviewTransport'
 
 const LIMIT = 4
@@ -21,7 +21,10 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
     const controller = new AbortController()
     const browser = session.fromPartition(`worker-preview:${randomUUID()}`)
     let local: Awaited<ReturnType<typeof workerPreviewLoopback>> | undefined
+    /** The one page of its own the window may show: why the preview didn't open. */
+    let reason: string | undefined
     const allowed = (value: string) => {
+      if (value === reason) return true
       const url = URL.parse(value)
       return (
         local !== undefined &&
@@ -47,6 +50,10 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
     browser.on('will-download', (event) => event.preventDefault())
     browser.webRequest.onBeforeRequest((request, reply) => reply({ cancel: !allowed(request.url) }))
     browser.webRequest.onBeforeSendHeaders((request, reply) => {
+      if (request.url === reason) {
+        reply({ requestHeaders: request.requestHeaders })
+        return
+      }
       if (local === undefined || !allowed(request.url)) {
         reply({ cancel: true })
         return
@@ -94,7 +101,13 @@ export const workerPreviews = (connect: (owner: BrowserWindow, signal: AbortSign
         local = loopback
         if (!preview.isDestroyed()) await preview.loadURL(loopback.origin + target.path)
       })
-      .catch(() => close())
+      .catch(async (error: unknown) => {
+        // The page going elsewhere before it loaded, or the window closing, is no failure to say.
+        const aborted = error instanceof Error && 'code' in error && error.code === 'ERR_ABORTED'
+        if (preview.isDestroyed() || controller.signal.aborted || aborted) return
+        reason = 'data:text/html;charset=utf-8,' + encodeURIComponent(reasonPage(reasonOf(error)))
+        await preview.loadURL(reason).catch(() => close())
+      })
   }
   return (owner: BrowserWindow, address: string): boolean => {
     const target = workerPreviewTarget(address)

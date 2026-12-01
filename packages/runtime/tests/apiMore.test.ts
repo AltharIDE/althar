@@ -1493,8 +1493,9 @@ describe('a normal task assigned to a worker', () => {
         assert.strictEqual(remoteRunShell.id, 'term_worker_run')
         assert.deepStrictEqual(terminals, [{ cols: 80, rows: 24 }])
         previewMode = 'refuse'
-        assert.include((yield* Effect.flip(client.ReadLaunchPreview(readPreview))).message, 'couldn’t reach the app')
-        yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))
+        assert.include((yield* Effect.flip(client.ReadLaunchPreview(readPreview))).message, 'couldn’t reach the app on port')
+        // The run is going: what the window says is that nothing answered on its port, not that it stopped.
+        assert.include((yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))).message, 'couldn’t reach the app on port')
         previewMode = 'closed'
         yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))
         previewMode = 'live'
