@@ -512,14 +512,14 @@ export class Sessions extends Context.Service<
           ),
         )
       }
-      // What a session says of one of the person's servers, kept for Settings' tiles (mcpHealth.ts); Claude Code is who says it.
+      // What a session says of one of the person's servers, kept for Settings' tiles (mcpHealth.ts), under the agent the notice says keeps it.
       const heardServer = (event: SessionEvent) => {
         const server = event._tag === 'Notice' ? event.server : undefined
         if (event._tag !== 'Notice' || server === undefined) return Effect.void
         return Effect.gen(function* () {
           const io = yield* syncIo.pipe(Effect.provideService(RuntimeConfig, runtimeConfig))
           const why = [event.title, event.description ?? ''].filter((words) => words.trim() !== '').join(' ')
-          if (io !== undefined) noteServerStatus(io, 'claude', server.name, server.status, why)
+          if (io !== undefined) noteServerStatus(io, server.keeper, server.name, server.status, why)
         }).pipe(Effect.ignore)
       }
       /**
