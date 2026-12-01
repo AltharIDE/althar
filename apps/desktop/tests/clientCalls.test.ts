@@ -237,11 +237,11 @@ describe('what the client sends', () => {
 
   it('lists archived artifacts only on request and sets a project default only when saving asks for it', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.listCanvases('p1', true))).toEqual({
+    expect(await sent(heard, client.listCanvases({ projectId: 'p1', archived: true }))).toEqual({
       tag: 'ListCanvases',
       payload: { projectId: 'p1', archived: true },
     })
-    expect((await sent(heard, client.listCanvases('p1', false))).payload).toEqual({ projectId: 'p1' })
+    expect((await sent(heard, client.listCanvases({ projectId: 'p1' }))).payload).toEqual({ projectId: 'p1' })
     const save = { canvasId: 'cv1', repositoryId: 'repo_1', path: 'docs/design.md', how: 'pr', follow: false } as const
     expect(await sent(heard, client.saveCanvas(save))).toEqual({ tag: 'SaveCanvas', payload: save })
     expect((await sent(heard, client.saveCanvas({ ...save, follow: true, makeHome: true }))).payload).toEqual({
@@ -249,7 +249,10 @@ describe('what the client sends', () => {
       follow: true,
       makeHome: true,
     })
-    expect(await sent(heard, client.stopSavingCanvas('cv1'))).toEqual({ tag: 'StopSavingCanvas', payload: { canvasId: 'cv1' } })
+    expect(await sent(heard, client.stopSavingCanvas({ canvasId: 'cv1' }))).toEqual({
+      tag: 'StopSavingCanvas',
+      payload: { canvasId: 'cv1' },
+    })
   })
 
   it('keeps terminal keystrokes out of the command retry path', async () => {

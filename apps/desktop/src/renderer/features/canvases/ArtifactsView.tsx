@@ -123,7 +123,7 @@ export function ArtifactsView({
     )
     if (summary !== undefined) host.canvases?.forget?.(projectId, id)
     // One still being drawn is only its chat: abandoning it takes it away.
-    const done = summary === undefined ? client.abandonTask(id) : client.deleteCanvas(id)
+    const done = summary === undefined ? client.abandonTask(id) : client.deleteCanvas({ canvasId: id })
     void done.catch((error: unknown) => {
       setGone(messageOf(error))
       void cache.invalidateQueries({ queryKey: key })

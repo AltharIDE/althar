@@ -473,9 +473,9 @@ describe('the client’s calls', () => {
       GetModelRooms: [],
       GetRunnableRefs: [],
     })
-    expect(await client.listCanvases('p1')).toEqual([])
-    await client.listCanvases('p1', true)
-    expect(await client.listArtifactsDrawing('p1')).toEqual([])
+    expect(await client.listCanvases({ projectId: 'p1' })).toEqual([])
+    await client.listCanvases({ projectId: 'p1', archived: true })
+    expect(await client.listArtifactsDrawing({ projectId: 'p1' })).toEqual([])
     await client.listPresets()
     await client.listPresets({ projectId: 'p1' })
     await client.getTaskFindings('t1')

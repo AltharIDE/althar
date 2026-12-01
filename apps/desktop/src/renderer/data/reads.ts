@@ -234,23 +234,23 @@ export const reads = (client: Client) => ({
       queryFn: () => client.readDocument(threadId, path),
       gcTime: 5 * 60_000,
     }),
-  canvases: (projectId: string) => queryOptions({ queryKey: keys.canvases(projectId), queryFn: () => client.listCanvases(projectId) }),
+  canvases: (projectId: string) => queryOptions({ queryKey: keys.canvases(projectId), queryFn: () => client.listCanvases({ projectId }) }),
   artifactsDrawing: (projectId: string) =>
-    queryOptions({ queryKey: keys.artifactsDrawing(projectId), queryFn: () => client.listArtifactsDrawing(projectId) }),
-  canvas: (canvasId: string) => queryOptions({ queryKey: keys.canvas(canvasId), queryFn: () => client.getCanvas(canvasId) }),
+    queryOptions({ queryKey: keys.artifactsDrawing(projectId), queryFn: () => client.listArtifactsDrawing({ projectId }) }),
+  canvas: (canvasId: string) => queryOptions({ queryKey: keys.canvas(canvasId), queryFn: () => client.getCanvas({ canvasId }) }),
   artifactsPlace: (projectId: string) =>
-    queryOptions({ queryKey: keys.artifactsPlace(projectId), queryFn: () => client.getArtifactsPlace(projectId) }),
+    queryOptions({ queryKey: keys.artifactsPlace(projectId), queryFn: () => client.getArtifactsPlace({ projectId }) }),
   repositoryFolders: (projectId: string, repositoryId: string) =>
     queryOptions({
       queryKey: keys.repositoryFolders(projectId, repositoryId),
-      queryFn: () => client.listRepositoryFolders(projectId, repositoryId),
+      queryFn: () => client.listRepositoryFolders({ projectId, repositoryId }),
       // Read when Save to repo opens; a folder made since shows the next time it opens.
       staleTime: 60_000,
     }),
   canvasText: (canvasId: string, version: number) =>
     queryOptions({
       queryKey: keys.canvasText(canvasId, version),
-      queryFn: () => client.readCanvasText(canvasId, version),
+      queryFn: () => client.readCanvasText({ canvasId, version }),
       // A version never changes.
       staleTime: Number.POSITIVE_INFINITY,
       gcTime: 5 * 60_000,
