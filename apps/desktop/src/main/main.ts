@@ -4,7 +4,7 @@ import { compiledIn, windowFolderOf } from './windowFolder'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
-import { homedir, hostname, userInfo } from 'node:os'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { chosenWorktrees, taskRoot as taskRootOf } from '@althar/runtime/locations'
@@ -25,7 +25,6 @@ import { keepingAwake } from './awake'
 import { availableWindows, bringForward as raiseWindow, focusedLast, openFromEdge } from './bringForward'
 import { attachedOf, clipboardPaths, pastedOf, rawFormat } from './attachments'
 import { tokenIn } from './clipboard'
-import { childKind, type CrashReports, crashReports, goneBadly, type HiddenNames, namesLearned, newDumps } from './crashReports'
 import { startDictation } from './dictation'
 import { isEdgePlace } from './edge'
 import { type Edge, startEdge } from './edgeWindows'
@@ -55,8 +54,6 @@ import { type Resize, servePicture } from './pictures'
 import type { Shot } from '@althar/runtime'
 import { pageWindow } from './screenshotWindow'
 import { takeScreenshot } from './screenshots'
-import { storeFacts } from './report/mainFacts'
-import { factsIn, type RuntimeFacts } from './report/facts'
 import { factsAsker, startReports } from './report/reports'
 import { clonePlaceFor, findRepositories, foundIds, forWindow, placesFor, shownAt, stillFound } from '@althar/runtime/repositories'
 import { watchOnline } from './online'
@@ -65,8 +62,8 @@ import { alertSounds, playSound } from './sounds'
 import { failureForWindow, type StoreFailure, storeFailureOf } from './storeFailure'
 import { checkNow, startUpdates } from './updater'
 import type { UpdateGlance, Updates } from './updates'
-import { installOf, usageData, WELCOME_STEPS } from './usageData'
-import { masker } from '../logs/mask'
+import { startUsage } from './usage'
+import { startCrashReports } from './crashes'
 import { outsideOf } from './browser/addresses'
 import { browserAgent } from './browser/devices'
 import { type Bridge, bridgeOf } from './browser/bridge'
@@ -359,142 +356,34 @@ const preferences = holdPreferences({
   },
 })
 
-/*
- * Anonymous usage data, once the preferences are read, so an event never
- * goes before the person's switch is known (and the install is read after
- * them, so its first write can't race a damaged file's), and once the app
- * is ready, as its network needs: from a release build, while the switch is
- * on and DO_NOT_TRACK isn't set. Its first events: Althar opened,
- * and an update installed when it opens on another version than last time.
- */
-const install = preferences.read.then(() => installOf(locations().profile, app.getVersion()))
-const usage = Promise.all([install, ready]).then(([install]) => {
-  const sender = usageData({
-    ...usageTarget,
-    installId: install.id,
-    app: { version: app.getVersion(), platform: process.platform, arch: process.arch },
-    allowed: preferences.usage.allowed,
-    generation: preferences.usage.generation,
-    fetch: (url, options) => net.fetch(url, options),
-  })
-  sender.record({
-    name: 'app_opened',
-    properties: { launch: startedAtLogin() ? 'login' : 'foreground', install: install.first ? 'new' : 'returning' },
-  })
-  if (install.updatedFrom !== null) sender.record({ name: 'update_installed', properties: { from: install.updatedFrom } })
-  return sender
+/* Anonymous usage data from this launch, while the person's switch is on (usage.ts). */
+const usage = startUsage({
+  target: usageTarget,
+  profile: () => locations().profile,
+  ready,
+  preferences,
+  mineLocal: (contents) => mineLocal(contents),
 })
-const recordUsage = (said: unknown, at = Date.now()) => {
-  if (!preferences.usage.allowed() || at <= preferences.usageSince()) return
-  const generation = preferences.usage.generation()
-  void usage.then((sender) => {
-    if (preferences.usage.generation() === generation) sender.record(said, at)
-  })
-}
 
-let lastWindowDay: number | undefined
-const windowOpenedForUsage = () => {
-  if (!preferences.usage.allowed()) return
-  const at = Date.now()
-  if (at <= preferences.usageSince()) return
-  const day = Math.floor(at / 86_400_000)
-  if (day === lastWindowDay) return
-  lastWindowDay = day
-  recordUsage({ name: 'app_window_opened' }, at)
-}
-
-/* The projects' and repositories' names to hide, all those learned this launch: the runtime holds the store while it runs, so it is asked; without one, main reads it. */
+/* The projects' and repositories' names to hide, asked of the runtime while it runs and holds the store. */
 const names = factsAsker('names')
 /* What Quit would stop, asked of the runtime as the person quits. */
 const works = factsAsker('work')
-let namesKnown: HiddenNames = { projects: [], repositories: [] }
-const namesNow = async () => {
-  let read: Pick<RuntimeFacts, 'projects' | 'repositories'> | null = null
-  try {
-    read =
-      runtime === undefined
-        ? storeFacts(locations().profile)
-        : factsIn(await Promise.race([names.ask(runtime, null), new Promise((resolve) => setTimeout(() => resolve(null), 2_000))]))
-  } catch {
-    read = null
-  }
-  // Added to what was learned, never in its place: a name renamed or removed is hidden still. A store that couldn't be read, or a runtime that couldn't say, adds none.
-  namesKnown = namesLearned(namesKnown, read)
-  return namesKnown
-}
 
-/** What hides the person in a crash report, as Report a problem does: their home, who they are, this computer, and every project's and repository's name learned this launch. */
-const maskHere = async () => {
-  const known = await namesNow()
-  let user: string | undefined
-  try {
-    user = userInfo().username
-  } catch {
-    user = undefined
-  }
-  return masker({
-    // The end-to-end tests give a home of their own, as the repositories found do; packaged builds leave this out.
-    home: (__ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_CODE_HOME) || homedir(),
-    ...(user === undefined ? {} : { user }),
-    device: hostname(),
-    names: { project: known.projects, repository: known.repositories },
-  })
-}
-
-/*
- * Crash reports, as usage data: once the preferences and the install are
- * read and the app is ready, from a release build, while their own switch
- * is on and DO_NOT_TRACK isn't set. What fails before then waits for it.
- * Their first: a native crash since the last launch, once each.
- */
-const crashes = Promise.all([install, ready]).then(([install]) => {
-  const sender = crashReports({
-    ...usageTarget,
-    installId: install.id,
-    app: { version: app.getVersion(), platform: process.platform, arch: process.arch },
-    allowed: preferences.crashes.allowed,
-    generation: preferences.crashes.generation,
-    fetch: (url, options) => net.fetch(url, options),
-    mask: maskHere,
-  })
-  void newDumps(app.getPath('crashDumps'), locations().profile)
-    .then((dumps) => {
-      for (const dump of dumps) sender.native(dump)
-    })
-    .catch(() => undefined)
-  return sender
+/* Crash reports from this launch, while their own switch is on (crashes.ts). */
+const crashes = startCrashReports({
+  target: usageTarget,
+  profile: () => locations().profile,
+  install: usage.install,
+  ready,
+  preferences,
+  askNames: () => (runtime === undefined ? undefined : names.ask(runtime, null)),
+  isPage: (contents) => pages?.has(contents) === true,
+  quitting: () => quitting,
 })
-/** Reports a crash once the sender is there; reporting never fails into what failed. */
-const reportCrash = (report: (sender: CrashReports) => void) => {
-  if (!preferences.crashes.allowed()) return
-  const accepted = preferences.crashes.generation()
-  void crashes
-    .then((sender) => {
-      if (preferences.crashes.allowed() && preferences.crashes.generation() === accepted) report(sender)
-    })
-    .catch(() => undefined)
-}
 /** Lets crash reports and usage data on their way go, a few seconds at most. */
 const sendersStopped = () =>
-  Promise.race([
-    Promise.all([usage.then((sender) => sender.stop()), crashes.then((sender) => sender.stop())]),
-    new Promise((resolve) => setTimeout(resolve, 4_000)),
-  ]).catch(() => undefined)
-
-// Watched, not handled, as the log does (logs.ts): what Electron does with them stays as it was.
-process.on('uncaughtExceptionMonitor', (thrown) => reportCrash((sender) => sender.thrown(thrown, 'main', 'uncaught')))
-process.on('unhandledRejection', (reason) => reportCrash((sender) => sender.thrown(reason, 'main', 'rejection')))
-// The window's own, as it sends them for the log (renderer/shared/windowErrors.ts).
-hear('althar:window-error', (_event, report: unknown) => reportCrash((sender) => sender.fromWindow(report)))
-// A window's page, or a process of Althar's, that crashed or failed; nothing Althar stopped itself, nor anything as it quits.
-app.on('render-process-gone', (_event, contents, details) => {
-  // A page beside a conversation is the web's, not Althar's: its line under its bar says it stopped.
-  if (pages?.has(contents) === true) return
-  if (goneBadly(details.reason) && !quitting) reportCrash((sender) => sender.gone('window', details))
-})
-app.on('child-process-gone', (_event, details) => {
-  if (goneBadly(details.reason) && !quitting) reportCrash((sender) => sender.gone(childKind(details), details))
-})
+  Promise.race([Promise.all([usage.stop(), crashes.stop()]), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
 
 /* Althar's own windows, apart from the edge's pages. */
 const windows = new Set<BrowserWindow>()
@@ -537,30 +426,9 @@ const homes = startHomeConnections({
   },
   log: (message) => logs.error(message),
   logs,
-  usage: recordUsage,
+  usage: usage.record,
 })
 const mineLocal = (contents: WebContents) => mine(contents) && homes.state(contents.id).current.kind === 'local'
-const welcomeSeen = new Set<string>()
-hear('althar:welcome-usage', (event, action?: unknown, value?: unknown, outcome?: unknown) => {
-  if (!mineLocal(event.sender) || event.senderFrame !== event.sender.mainFrame || !preferences.usage.allowed()) return
-  if (
-    action === 'project' &&
-    (value === 'folder' || value === 'clone' || value === 'new') &&
-    (outcome === 'created' || outcome === 'not_created')
-  ) {
-    recordUsage({ name: 'onboarding_project_attempt', properties: { source: value, outcome } })
-  }
-  if (action === 'step') {
-    const step = WELCOME_STEPS.find((one) => one === value)
-    if (step === undefined || welcomeSeen.has(step)) return
-    welcomeSeen.add(step)
-    recordUsage({ name: 'onboarding_step_seen', properties: { step } })
-  }
-  if (action === 'completed' && !welcomeSeen.has(action)) {
-    welcomeSeen.add(action)
-    recordUsage({ name: 'onboarding_completed' })
-  }
-})
 const localWindows = () =>
   new Set([...windows].filter((window) => !window.isDestroyed() && homes.state(window.webContents.id).current.kind === 'local'))
 const handleLocal = <C extends keyof Asks>(channel: C, listener: Answering<C>) =>
@@ -820,10 +688,10 @@ const startRuntime = () => {
     if (message.type === 'work') return works.answer(message)
     if (message.type === 'usage') {
       const at = message.usageAt
-      if (typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= Date.now()) recordUsage(message.usage, at)
+      if (typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= Date.now()) usage.record(message.usage, at)
       return
     }
-    if (message.type === 'crash') return reportCrash((sender) => sender.fromRuntime(message.crash))
+    if (message.type === 'crash') return crashes.report((sender) => sender.fromRuntime(message.crash))
     if (message.type === 'store-failed' || message.type === 'profile-in-use') {
       storeFailure = storeFailureOf(message)
       // What stopped it goes in main's log too, so a report of it carries it. A profile in use is the person's to put right, not an error.
@@ -874,7 +742,7 @@ const startRuntime = () => {
       return
     }
     logs.error('Runtime keeps stopping; quitting', { restarts: restarts.length })
-    reportCrash((sender) => sender.keepsStopping(restarts.length, code))
+    crashes.report((sender) => sender.keepsStopping(restarts.length, code))
     dialog.showErrorBox('Althar stopped', `Althar's runtime keeps stopping (code ${code}). Open Althar again to carry on.`)
     // Its report gets a moment to go.
     void sendersStopped().finally(() => app.quit())
@@ -1081,8 +949,8 @@ const openWindow = (home: WindowHome = { kind: 'local' }) => {
   // A document of the window's gone, as it reloads when the runtime restarts, takes with it what said where its pages show: they hide until the new one says.
   window.webContents.on('did-navigate', () => pages?.hideIn(window))
   window.once('ready-to-show', () => (quiet ? window.showInactive() : window.show()))
-  window.on('show', windowOpenedForUsage)
-  window.on('focus', windowOpenedForUsage)
+  window.on('show', usage.windowOpened)
+  window.on('focus', usage.windowOpened)
   // The window shows Althar and nothing else: links open in the browser, and the window never goes anywhere.
   window.webContents.setWindowOpenHandler(({ url, features }) => {
     if (showWorkerPreview(window, url)) return { action: 'deny' }
@@ -1548,13 +1416,13 @@ void ready.then(() => {
   startReports({
     profile: () => locations().profile,
     // The install's one id, the one usage data keeps (usageData.ts), whether or not its switch is on.
-    installId: () => install.then((kept) => kept.id),
+    installId: () => usage.install.then((kept) => kept.id),
     logs: logs.dir,
     askRuntime: (threadId) => facts.ask(runtime, threadId),
     mine: mineLocal,
     address: process.env.ALTHAR_REPORT_URL ?? __ALTHAR_REPORT_URL__,
     email: process.env.ALTHAR_REPORT_EMAIL ?? __ALTHAR_REPORT_EMAIL__,
-    sent: () => recordUsage({ name: 'problem_reported' }),
+    sent: () => usage.record({ name: 'problem_reported' }),
   })
   edge = startEdge({
     profile: () => locations().profile,
