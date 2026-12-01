@@ -1,7 +1,5 @@
-import { createWriteStream, mkdirSync, renameSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-
 import { CALL_FAILED } from '@althar/runtime'
+import { type LogFileOptions, logLine, openLogFile } from '@althar/runtime/logFile'
 import { Logger } from 'effect'
 
 /*
@@ -18,27 +16,24 @@ export const terminalLogger = Logger.make((options) => {
   if (!(Array.isArray(options.message) && options.message[0] === CALL_FAILED)) Logger.defaultLogger.log(options)
 })
 
-/** How large the CLI's log grows before it starts afresh, as it opens. */
-export const LOG_BYTES = 2_000_000
-
 /**
- * The CLI's log, cli.log in `dir`: each line the runtime logs, with its time and its whole cause, as logfmt, the line of a
- * call that failed among them, where "Its log has the details" points. Past `most` as it opens, it starts afresh, the one
- * before kept as cli.1.log. Written as it comes, off the thread; `output` is what to wait for before leaving.
+ * The CLI's log, cli.log in `dir`, kept as the app keeps runtime.log (`@althar/runtime/logFile`): the runtime's lines the
+ * CLI is shown, warnings and errors, each stamped, with its whole cause; the line of a call that failed among them, which the
+ * terminal leaves out, where "Its log has the details" points. It starts afresh past its size, a few kept before it, for
+ * about a week, and cuts a runaway line. Opening it never stops the CLI: where it can't be opened, as where a file is in the
+ * way of its folder, the lines go nowhere.
  */
-export const logFile = (dir: string, most = LOG_BYTES) => {
-  mkdirSync(dir, { recursive: true })
-  const path = join(dir, 'cli.log')
-  const size = (() => {
+export const logFile = (dir: string, options: Omit<LogFileOptions, 'dir' | 'name'> = {}) => {
+  const log = (() => {
     try {
-      return statSync(path).size
+      return openLogFile({ dir, name: 'cli', ...options })
     } catch {
-      return 0
+      return undefined
     }
   })()
-  if (size > most) renameSync(path, join(dir, 'cli.1.log'))
-  const output = createWriteStream(path, { flags: 'a' })
-  // A log that can't be written says nothing of it on the terminal.
-  output.on('error', () => undefined)
-  return { path, output, logger: Logger.make((options) => void output.write(`${Logger.formatLogFmt.log(options)}\n`)) }
+  return {
+    logger: Logger.make((line) => log?.raw(logLine(line))),
+    /** Once what was logged so far is on disk; as the process exits, it is written at once. */
+    flushed: () => log?.flushed() ?? Promise.resolve(),
+  }
 }

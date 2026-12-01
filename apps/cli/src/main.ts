@@ -95,7 +95,7 @@ const signedIn = (agentId: string) =>
   })
 
 mkdirSync(options.profile, { recursive: true })
-/* The CLI's log, beside the app's in the profile: what the runtime logs, with the causes the terminal leaves out (logs.ts). */
+/* The CLI's log, beside the app's in the profile: the runtime's warnings and errors, with the causes the terminal leaves out (logs.ts). */
 const log = logFile(join(options.profile, 'logs'))
 /* The runtime this process starts for its task, served to it over a port as a window is (local.ts). */
 const local = startLocal({
@@ -143,4 +143,4 @@ const exit = await Effect.runPromiseExit(
 // What the session said last goes out before the process does, as a pipe may hold it yet.
 const failed = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
 if (failed) process.stderr.write(`${messageOf(exit.cause)}\n`)
-await exitWhenWritten(failed ? 1 : 0, [process.stdout, process.stderr, log.output])
+await exitWhenWritten(failed ? 1 : 0)

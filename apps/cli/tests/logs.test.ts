@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -9,7 +9,6 @@ import { Cause, Effect, Logger } from 'effect'
 import { vi } from 'vitest'
 
 import { logFile, terminalLogger } from '../src/logs'
-import { exitWhenWritten } from '../src/terminalWrite'
 
 describe('the runtime’s log lines', () => {
   it('leaves the line about a call that failed off the terminal, and writes the rest as before', () => {
@@ -28,25 +27,53 @@ describe('the runtime’s log lines', () => {
     }
   })
 
-  it('keeps the line about a call that failed in the CLI’s log, with its cause, and starts it afresh once it is full', async () => {
+  it('keeps the line about a call that failed in the CLI’s log, with its cause, stamped', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althar-cli-logs-'))
+    try {
+      const log = logFile(join(dir, 'logs'), { atExit: () => () => undefined })
+      Effect.runSync(
+        Effect.logWarning(CALL_FAILED, Cause.fail(new Error('the store is locked'))).pipe(Effect.provide(Logger.layer([log.logger]))),
+      )
+      await log.flushed()
+      const kept = readFileSync(join(dir, 'logs', 'cli.log'), 'utf8')
+      assert.match(kept, /^\d{4}-\d\d-\d\dT[\d:.]+Z level=WARN message="A call from the window did not succeed" cause=/)
+      assert.include(kept, 'the store is locked')
+    } finally {
+      removeTreeSync(dir)
+    }
+  })
+
+  it('starts the log afresh past its size while the CLI runs, and cuts a runaway line', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'althar-cli-logs-'))
     try {
       const logs = join(dir, 'logs')
-      const first = logFile(logs, 100)
-      Effect.runSync(
-        Effect.logWarning(CALL_FAILED, Cause.fail(new Error('the store is locked'))).pipe(Effect.provide(Logger.layer([first.logger]))),
+      const log = logFile(logs, { maxBytes: 300, atExit: () => () => undefined })
+      const logged = (message: string) => Effect.runSync(Effect.logWarning(message).pipe(Effect.provide(Logger.layer([log.logger]))))
+      for (let at = 0; at < 6; at++) {
+        logged(`line ${at}`)
+        await log.flushed()
+      }
+      assert.isTrue(existsSync(join(logs, 'cli.1.log')))
+      logged('x'.repeat(10_000))
+      await log.flushed()
+      const longest = Math.max(
+        ...readFileSync(join(logs, 'cli.log'), 'utf8')
+          .split('\n')
+          .map((line) => line.length),
       )
-      await exitWhenWritten(0, [first.output], () => undefined)
-      const kept = readFileSync(join(logs, 'cli.log'), 'utf8')
-      assert.include(kept, 'level=WARN')
-      assert.include(kept, `message="${CALL_FAILED}"`)
-      assert.include(kept, 'the store is locked')
-      // Past its size as it opens, it starts afresh, the one before kept beside it.
-      writeFileSync(join(logs, 'cli.log'), 'x'.repeat(101))
-      const second = logFile(logs, 100)
-      await exitWhenWritten(0, [second.output], () => undefined)
-      assert.strictEqual(readFileSync(join(logs, 'cli.1.log'), 'utf8'), 'x'.repeat(101))
-      assert.strictEqual(readFileSync(join(logs, 'cli.log'), 'utf8'), '')
+      assert.isBelow(longest, 4_100)
+    } finally {
+      removeTreeSync(dir)
+    }
+  })
+
+  it('never stops the CLI where its log can’t be opened', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'althar-cli-logs-'))
+    try {
+      // A file where its folder would be.
+      writeFileSync(join(dir, 'logs'), '')
+      const log = logFile(join(dir, 'logs'))
+      Effect.runSync(Effect.logWarning('Event loop ran late').pipe(Effect.provide(Logger.layer([log.logger]))))
     } finally {
       removeTreeSync(dir)
     }
