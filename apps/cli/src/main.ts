@@ -11,7 +11,7 @@ import { defaultProfile, parseOptions, taskFoldersFor, USAGE } from './options'
 import { localSession, messageOf, startLocal, terminalLogger } from './local'
 import { attachmentFailure, runAttachment } from './attachment'
 import { ATTACH_USAGE, parseAttachmentOptions } from './attachmentOptions'
-import { terminalWrite } from './terminalWrite'
+import { exitWhenWritten, terminalWrite } from './terminalWrite'
 
 if (process.argv[2] === 'workers') {
   const { runWorkers, WORKER_USAGE } = await import('./workers')
@@ -38,9 +38,7 @@ if (process.argv[2] === 'workers') {
     process.off('SIGINT', disconnect)
     process.off('SIGTERM', disconnect)
   }
-  await new Promise<void>((resolve) => process.stdout.write('', () => resolve()))
-  await new Promise<void>((resolve) => process.stderr.write('', () => resolve()))
-  process.exit(process.exitCode ?? 0)
+  await exitWhenWritten(typeof process.exitCode === 'number' ? process.exitCode : 0)
 }
 
 if (process.argv[2] === 'attach' || process.argv[2] === 'inspect') {
@@ -69,10 +67,7 @@ if (process.argv[2] === 'attach' || process.argv[2] === 'inspect') {
     process.off('SIGINT', disconnect)
     process.off('SIGTERM', disconnect)
   }
-  await new Promise<void>((resolve) => {
-    process.stderr.write('', () => resolve())
-  })
-  process.exit(code)
+  await exitWhenWritten(code)
 }
 
 const write = (text: string) => {
@@ -142,8 +137,7 @@ const exit = await Effect.runPromiseExit(
   ),
   { signal: stop.signal },
 )
-if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
-  process.stderr.write(`${messageOf(exit.cause)}\n`)
-  process.exit(1)
-}
-process.exit(0)
+// What the session said last goes out before the process does, as a pipe may hold it yet.
+const failed = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+if (failed) process.stderr.write(`${messageOf(exit.cause)}\n`)
+await exitWhenWritten(failed ? 1 : 0)
