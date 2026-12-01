@@ -273,7 +273,13 @@ export class LeftBehind extends Context.Service<
           provide(
             Effect.forever(
               Effect.flatMap(Queue.take(asked), ({ taskId, at }) =>
-                loop.round(Effect.forkIn(provide(settle(taskId, at).pipe(Effect.ensuring(Effect.sync(() => owe(taskId, -1))))), scope)),
+                loop.round(
+                  background.fork(
+                    'LeftBehind.settle',
+                    provide(settle(taskId, at).pipe(Effect.ensuring(Effect.sync(() => owe(taskId, -1))))),
+                    scope,
+                  ),
+                ),
               ),
             ),
           ),

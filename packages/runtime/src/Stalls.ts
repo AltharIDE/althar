@@ -194,7 +194,7 @@ export const watchStalls = <R>(onGiveUp: (giveUp: GiveUp) => Effect.Effect<boole
         loop.round(
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis
-            for (const action of watch.observe(event, now)) yield* Effect.forkScoped(act(action))
+            for (const action of watch.observe(event, now)) yield* background.fork('Stalls.act', act(action))
           }),
         ),
       ),
@@ -215,7 +215,7 @@ export const watchStalls = <R>(onGiveUp: (giveUp: GiveUp) => Effect.Effect<boole
           const pid = pids.get(threadId)
           return pid === undefined ? null : (used.get(pid) ?? null)
         }
-        for (const action of watch.look(now, cpu)) yield* Effect.forkScoped(act(action))
+        for (const action of watch.look(now, cpu)) yield* background.fork('Stalls.act', act(action))
       }),
     )
     return {
