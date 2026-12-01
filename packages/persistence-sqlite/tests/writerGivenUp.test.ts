@@ -6,11 +6,11 @@ import * as Database from '../src/Database'
 import { InMemory } from './support'
 
 /*
- * The store's one writer, waited for by a fiber given up just as it takes it. The SQLite client takes the writer's
- * connection in a lease that lets an interrupt land between taking it and saying how to give it back, where the fiber
- * yields to the scheduler there: the connection is then kept for good, and every write after waits for ever, as the
- * runtime's tests hung closing. Each test gives up a wait for the writer at every point it can, the fiber yielding after
- * so few steps that one lands in that gap, and holds that the writer is free after each.
+ * The store's one writer, waited for by a fiber given up just as it takes it. Before Effect 4.1 the SQLite client took
+ * the writer's connection in a lease that let an interrupt land between taking it and saying how to give it back, where
+ * the fiber yields to the scheduler there: the connection was then kept for good, and every write after waited for ever,
+ * as the runtime's tests hung closing. Each test gives up a wait for the writer at every point it can, the fiber yielding
+ * after so few steps that one lands in that gap, and holds that the writer is free after each.
  */
 
 /** More turns of the scheduler than a fiber forked takes to reach the writer. */
