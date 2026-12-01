@@ -144,6 +144,8 @@ export const cardReads = (kit: QueriesKit) => {
     readonly card: TaskCard
     /** Its task's row as its card read it, by state and times: the board's row read otherwise, it moved with nothing recorded. */
     readonly row: string
+    /** Its links as its card read them: those its thread read beside it otherwise, they moved after where that read stands. */
+    readonly links: string
     /** It as its board shows it, once worked out. */
     readonly board?: Shown
   }
@@ -269,10 +271,13 @@ export const cardReads = (kit: QueriesKit) => {
 
   /**
    * A task's card, as kept where it still holds, else worked out and kept; with its links, where its caller read them
-   * already, after where its read stands (`readAt`).
+   * already, after where its read stands (`readAt`). Kept, it was worked out with the same links, so it says what they do:
+   * where they moved after that, which the feed up to there doesn't say, it is worked out again with them.
    */
   const keptCard = (taskId: string, links?: Parameters<typeof standingFor>[1]) => {
-    const served = Effect.map(keptOf(taskId), (kept): TaskCard | undefined => kept?.card)
+    const served = Effect.map(keptOf(taskId), (kept): TaskCard | undefined =>
+      kept === undefined || (links !== undefined && kept.links !== JSON.stringify(links)) ? undefined : kept.card,
+    )
     return keptOrOnce(
       taskId,
       served,
@@ -282,7 +287,7 @@ export const cardReads = (kit: QueriesKit) => {
         const at = yield* timeNow
         const [found, on] = yield* cardWorkedOut(taskId, standingFor(taskId, links))
         if (found === undefined) keptCards.delete(taskId)
-        else keepCard(taskId, { projectId: found.projectId, cursor, at, on, memory, card: found.card, row: found.row })
+        else keepCard(taskId, { projectId: found.projectId, cursor, at, on, memory, card: found.card, row: found.row, links: found.links })
         const made: TaskCard | undefined = found?.card
         return made
       }),
@@ -327,7 +332,17 @@ export const cardReads = (kit: QueriesKit) => {
           return none
         }
         const board = { read: [found.read], json: JSON.stringify([found.read]) }
-        keepCard(row.id, { projectId: found.projectId, cursor, at, on, memory, card: found.card, row: found.row, board })
+        keepCard(row.id, {
+          projectId: found.projectId,
+          cursor,
+          at,
+          on,
+          memory,
+          card: found.card,
+          row: found.row,
+          links: found.links,
+          board,
+        })
         const shown: Shown = board
         return shown
       }),

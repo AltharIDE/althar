@@ -561,7 +561,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       // under way, its lead on its way, never stopped. Its first turn waits for the setup.
       const settingUp = task.turns === 0 && task.settingUp !== null
       const unstarted = task.turns === 0 && (task.planState === 'accepted' || task.runState === 'running')
-      const { issue, issueConnection, fromIssues: issues, changes } = links ?? (yield* linksOf(taskId))
+      const read = links ?? (yield* linksOf(taskId))
+      const { issue, issueConnection, fromIssues: issues, changes } = read
       // The first still open, for the person to act on: one merged while another isn't leaves the other. Else its latest.
       const shown = changes.find((candidate) => candidate.state === 'open') ?? changes.at(-1) ?? null
       // A chat's latest exchange, as Scratch lists it: who said it, when, and its first line.
@@ -1016,8 +1017,14 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         // Its parts, offered to keep as a preset, while they are.
         ...offering(yield* presetOfferOn(task.projectId, taskId)),
       } satisfies Extract<ThreadItem, { kind: 'task' }>['content']
-      // Its row as the board reads it beside the card: one the board reads otherwise moved since.
-      return { projectId: task.projectId, card, row: `${task.state} ${task.createdAt} ${task.settledAt} ${task.keptAt}` }
+      // Its row as the board reads it beside the card: one the board reads otherwise moved since. And its links, as one
+      // its thread reads beside it: read otherwise, they moved since.
+      return {
+        projectId: task.projectId,
+        card,
+        row: `${task.state} ${task.createdAt} ${task.settledAt} ${task.keptAt}`,
+        links: JSON.stringify(read),
+      }
     })
 
   /** The automation whose run a task is, by its name now; null where none started it. */
