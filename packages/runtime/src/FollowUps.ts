@@ -70,6 +70,16 @@ const PERSON_SAID = 'person_said'
 const TURN_STARTED = 'turn_started'
 const KINDS = [TURN_ENDED, SESSION_ENDED, CALL_CLOSED, PERSON_SAID, TURN_STARTED]
 
+/** The kind of work item an end owes, by its tag: what reads the store for an end still owed names it so. */
+export const kindOf = (tag: End['_tag']) =>
+  ({
+    TurnEnded: TURN_ENDED,
+    SessionEnded: SESSION_ENDED,
+    AttentionClosed: CALL_CLOSED,
+    PersonSaid: PERSON_SAID,
+    TurnStarted: TURN_STARTED,
+  })[tag]
+
 /**
  * How long a launch holds what it owes, as outward's actions do: a lease nothing reads yet, as a launch's own is never
  * taken from it, and an earlier launch's is taken at the next (`resume`).
