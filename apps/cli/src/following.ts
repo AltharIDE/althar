@@ -35,6 +35,9 @@ export const HOLD = Duration.seconds(1)
 /** How long what was heard waits for a read of the thread that keeps failing, at most, before it is written all the same. */
 export const WAITS = Duration.seconds(5)
 
+/** How long the read as the person leaves may take before what waited is written as it is: leaving never waits on it. */
+export const LEAVING_READ = Duration.seconds(2)
+
 /**
  * Prints each step in the order it came: what the watch heard as it is, and a change as the thread reads again in its
  * place, so nothing heard after a change comes out before what the change brought, however long the read takes. Changes
@@ -108,14 +111,19 @@ export const inOrder = (
           let settle: Array<string> = []
           for (const [at, step] of taken.entries()) {
             if (step._tag === 'Settled') {
-              // The person leaves: a turn's end that waits is said as the thread tells it now, where it can be read, and what
-              // was heard after it goes after it.
-              if (out.holding.length > 0 || waiting !== undefined) yield* printed(true)
+              // The person leaves: a turn's end that waits is said as the thread tells it now, where it can be read in a
+              // moment, and what was heard after it goes after it, read or not.
+              if (out.holding.length > 0 || waiting !== undefined) yield* printed(true).pipe(Effect.timeout(LEAVING_READ), Effect.ignore)
               release()
               yield* Deferred.succeed(step.done, undefined)
             } else if (step._tag !== 'Changed') {
-              if (waiting !== undefined) waiting.steps.push(step)
-              else if (step._tag !== 'Heard' || !out.holds(step.event)) show(step)
+              // What the CLI says itself goes as it is said; only what was heard waits for what it follows.
+              if (step._tag !== 'Heard') show(step)
+              else if (waiting !== undefined) waiting.steps.push(step)
+              else if (!out.holds(step.event)) show(step)
+              // A change taken with it reads for it: it waits for that read rather than reading twice.
+              else if (taken.slice(at + 1).some((one) => one._tag === 'Changed'))
+                waiting = { since: yield* Clock.currentTimeMillis, steps: [step] }
               // Read first, unless reads are failing: then a change, or the time on, reads again.
               else if (lastFailed === undefined && (yield* printed(true))) show(step)
               else {

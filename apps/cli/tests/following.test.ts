@@ -238,6 +238,79 @@ describe('following the thread', () => {
     ),
   )
 
+  it.effect('says its own lines as they are said, while what was heard waits for a read', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const out = printer('t')
+        let said = ''
+        let reads = 0
+        const done = { id: 'a', kind: 'agent_message', turn: 'u1', sequence: 1, content: { text: 'Done.' } }
+        const read = Effect.suspend(() =>
+          (reads += 1) === 1
+            ? Effect.succeed(thread({ items: [done], turns: [{ id: 'u1' }] }))
+            : Effect.fail(new ApiError({ reason: 'RequestFailed', message: 'Althar could not complete this action.' })),
+        )
+        const tell = yield* inOrder(out, read, (text) => (said += text), messageOf, Duration.seconds(1), Duration.seconds(5))
+        tell({ _tag: 'Changed' })
+        yield* TestClock.adjust(Duration.millis(1))
+        tell({ _tag: 'Heard', event: streaming('n', 'Next', { sequence: 2 }) })
+        tell({ _tag: 'Said', text: '  allowed' })
+        yield* TestClock.adjust(Duration.millis(1))
+        assert.include(said, '  allowed')
+        assert.notInclude(said, 'Next')
+      }),
+    ),
+  )
+
+  it.effect('writes what waited as the person leaves, though the read then never answers', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const out = printer('t')
+        let said = ''
+        let reads = 0
+        const done = { id: 'a', kind: 'agent_message', turn: 'u1', sequence: 1, content: { text: 'Done.' } }
+        const read = Effect.suspend(() =>
+          (reads += 1) === 1
+            ? Effect.succeed(thread({ items: [done], turns: [{ id: 'u1' }] }))
+            : reads === 2
+              ? Effect.fail(new ApiError({ reason: 'RequestFailed', message: 'Althar could not complete this action.' }))
+              : Effect.never,
+        )
+        const tell = yield* inOrder(out, read, (text) => (said += text), messageOf, Duration.seconds(1), Duration.seconds(5))
+        tell({ _tag: 'Changed' })
+        yield* TestClock.adjust(Duration.millis(1))
+        tell({ _tag: 'Heard', event: streaming('n', 'Waiting words', { sequence: 2 }) })
+        yield* TestClock.adjust(Duration.millis(1))
+        const done_ = yield* Deferred.make<void>()
+        tell({ _tag: 'Settled', done: done_ })
+        yield* TestClock.adjust(Duration.seconds(3))
+        assert.isTrue(yield* Deferred.isDone(done_))
+        assert.isTrue(said.endsWith('Waiting words'), said)
+      }),
+    ),
+  )
+
+  it.effect('reads once for the first of a message and a change taken with it', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const out = printer('t')
+        let said = ''
+        let reads = 0
+        const next = { id: 'n', kind: 'agent_message', turn: 'u2', sequence: 2, content: { text: 'Next' } }
+        const read = Effect.sync(() => {
+          reads += 1
+          return thread({ items: [next], turns: [] })
+        })
+        const tell = yield* inOrder(out, read, (text) => (said += text), messageOf, Duration.seconds(1), Duration.seconds(5))
+        tell({ _tag: 'Heard', event: streaming('n', 'Next', { sequence: 2 }) })
+        tell({ _tag: 'Changed' })
+        yield* TestClock.adjust(Duration.millis(1))
+        assert.strictEqual(reads, 1)
+        assert.strictEqual(said, 'Next')
+      }),
+    ),
+  )
+
   it.effect('writes what waits for a read that keeps failing once it has waited long enough', () =>
     Effect.scoped(
       Effect.gen(function* () {
