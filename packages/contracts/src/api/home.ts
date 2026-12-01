@@ -370,13 +370,13 @@ export const HomeApi = RpcGroup.make(
     lane: 'background',
   }),
   /** The person left the home: what the loop does from now on is new to them. */
-  command('LeftHome', {}, Schema.Void),
+  command('LeftHome', {}, Schema.Void, { socket: true }),
   /** How hard this computer works now, and Althar's work's part, for the window's bar while it shows it. */
   call('GetLoad', {}, Load, { socket: true }),
   /** The agents this computer runs at once as they stand: at work, the number, fewer for now and why, what waits. */
   call('GetPlaces', {}, Places, { socket: true }),
   /** Each model that ended steps without its report in the last week, once reminded, with how often. */
-  call('GetMissedReports', {}, Schema.Array(MissedReports)),
+  call('GetMissedReports', {}, Schema.Array(MissedReports), { socket: true }),
   /**
    * What changes after `since`, or from now without it. With `deltas`, an
    * agent's message as it streams comes as what was added since this watch

@@ -38,6 +38,7 @@ import { commitsWord, nameOf } from './pullRequestWords'
 import { change, fact, timestamp } from './records'
 import type { Sessions } from './Sessions'
 import { noteUnsure, nowFor, there, unnoted } from './standsOn'
+import { moveTask } from './taskStates'
 import { addItem } from './threads'
 import { ToolRefused } from './toolErrors'
 import { words } from './words'
@@ -596,7 +597,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           sql.withTransaction(
             Effect.gen(function* () {
               const at = yield* timestamp
-              const revision = yield* change('tasks', taskId, { state: 'done', settledAt: at })
+              const revision = yield* moveTask(taskId, { to: 'done', set: { settledAt: at }, by: 'changeShipping.settleIfDone' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -733,6 +734,16 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       yield* touchCard(link.taskId)
     })
 
+  /** Whether the task's lead is in a turn now; nothing where the task has no thread of its own. */
+  const leadInTurn = (taskId: string) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
+      if (thread === undefined) return undefined
+      const lead = yield* sessions.running(thread.id)
+      return Option.isSome(lead) && lead.value.turnRunning
+    })
+
   /**
    * Pushes what the lead committed to one of its task's open pull
    * requests, as the project's rules have it (ADR-072), saying so in the
@@ -797,6 +808,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const why = yield* heldOf(taskId, link, snapshot, workspace.path, workspace.branch, ahead)
       if (why !== null) return yield* holdPush(link, ahead.head, why)
       if (ahead.kind !== 'ahead') return
+      // A turn of its lead's begun since its last ended is that turn's to push, with push_to_pull_request or as it ends: what
+      // the branch holds may be what the lead is committing in it. Asked once its head was read, so one that begins after
+      // has nothing in the head that goes up.
+      if (yield* leadInTurn(taskId)) return
       const pushed = yield* Effect.exit(push(taskId, ahead.head, snapshot.url, 'althar'))
       if (pushed._tag === 'Success')
         return yield* sayOn(link, `Pushed ${commitsWord(ahead.count)} to ${nameOf(snapshot)} as the lead's turn ended.`)
@@ -1146,11 +1161,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // Stepped back into prototyping: its pull request stays as it is, whatever its lead commits.
       if (yield* keptOpenOf(taskId)) return
       if ((yield* publishing(taskId)) || (yield* roundUnderWay(taskId))) return
-      const sql = yield* SqlClient.SqlClient
-      const [thread] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
-      if (thread === undefined) return
-      const lead = yield* sessions.running(thread.id)
-      if (Option.isSome(lead) && lead.value.turnRunning) return
+      if ((yield* leadInTurn(taskId)) !== false) return
       // What the person committed by hand meanwhile is held first: Althar's own push would carry it up.
       yield* holdHands(taskId)
       for (const link of yield* linksOf(taskId)) {

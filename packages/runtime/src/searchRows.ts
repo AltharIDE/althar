@@ -78,12 +78,16 @@ export const indexTask = Effect.fn('Search.indexTask')(function* (taskId: string
     SELECT branch FROM workspaces WHERE task_id = ${taskId} AND branched_at IS NOT NULL
     UNION SELECT c.branch FROM repository_changes c JOIN change_sets s ON s.id = c.change_set_id WHERE s.task_id = ${taskId}`
   const worktrees = yield* sql<{ path: string }>`SELECT path FROM workspaces WHERE task_id = ${taskId}`
-  // What its agents changed, as their tool calls name the files: read in the store, in SQLite's own JSON.
+  // What its agents changed, as their tool calls name the files: read in the store, in SQLite's own JSON, as the recorder
+  // keeps a call (`threads.ts`), its kind as ACP says it. Not one refused as it asked: the last answer to it a refusal.
   const touched = yield* sql<{ path: string }>`
     SELECT json_extract(l.value, '$.path') AS path FROM threads t
     JOIN thread_items i ON i.thread_id = t.id AND i.kind = 'tool_call', json_each(i.content, '$.locations') l
-    WHERE t.task_id = ${taskId} AND i.undone_at IS NULL AND json_extract(i.content, '$.toolKind') IN ('edit', 'delete', 'move')
-      AND json_extract(i.content, '$.declined') IS NOT 1 AND json_type(l.value, '$.path') = 'text'
+    WHERE t.task_id = ${taskId} AND i.undone_at IS NULL AND json_extract(i.content, '$.kind') IN ('edit', 'delete', 'move')
+      AND (SELECT d.outcome FROM permission_requests r JOIN decisions d ON d.permission_request_id = r.id
+        WHERE r.provider_session_id = i.provider_session_id AND r.tool_call_id = i.tool_call_id
+        ORDER BY d.decided_at DESC, d.id DESC LIMIT 1) IS NOT 'reject'
+      AND json_type(l.value, '$.path') = 'text'
     GROUP BY 1 ORDER BY max(i.created_at) DESC`
   const files = new Set<string>()
   for (const { path } of touched) {

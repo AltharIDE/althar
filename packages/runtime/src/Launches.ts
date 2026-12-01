@@ -37,12 +37,12 @@ import { change, fact, timestamp } from './records'
 import { shortCommand } from './shellCommands'
 import { lineOf, type RunCommand, runOf, type Script, scriptsIn, setupIn } from './runCommand'
 import { endedHow, installedAsLocked, runSpec } from './runProcess'
-import { shotOf, shotWords, VIEWPORT } from './screenshots'
+import { originsOf, shotOf, shotWords, VIEWPORT } from './screenshots'
 import { ASIDE_BUILDS, onScratch } from './scratch'
 import { Setups } from './Setups'
-import { POOL, type Tool, type ToolAccess, ToolServer } from './ToolServer'
+import { defineTool, POOL } from './toolDefinition'
+import { type ToolAccess, ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
-import { toolRefusalOf } from './toolRefusal'
 import { taskWorker, type AssignedTerminal } from './workerExecution'
 import { workerCalled, workerRunOpening, workerRunRefusal } from './workerRun'
 import { readWorkerPreview, workerPreviewPort } from './workerPreviewHttp'
@@ -351,7 +351,7 @@ export class Launches extends Context.Service<
             SELECT id, project_id, content FROM thread_items WHERE kind = 'run' AND json_extract(content, '$.ended') IS NULL`
           const at = yield* timestamp
           for (const card of open)
-            yield* updateItem(card.projectId as ProjectId, card.id, {
+            yield* updateItem(card.projectId as ProjectId, card.id, 'run', {
               ...(JSON.parse(card.content) as Record<string, unknown>),
               ended: { at, code: null, stopped: true, last: null },
             })
@@ -546,7 +546,7 @@ export class Launches extends Context.Service<
       const toldCard = (launch: Launch) =>
         launch.card === null
           ? Effect.void
-          : provide(updateItem(launch.projectId as ProjectId, launch.card, cardOf(launch))).pipe(
+          : provide(updateItem(launch.projectId as ProjectId, launch.card, 'run', cardOf(launch))).pipe(
               Effect.catchCause((cause) => Effect.logWarning('Could not keep a run’s card', cause)),
             )
 
@@ -1489,26 +1489,20 @@ export class Launches extends Context.Service<
         run: Schema.optional(Schema.String),
         repository: Schema.optional(Schema.String),
       })
-      const read = <A>(schema: Schema.Codec<A, unknown>, input: unknown) =>
-        Schema.decodeUnknownEffect(schema)(input).pipe(
-          Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
-        )
-      /** A refusal in words for the agent; anything else, said as Althar's own failing. */
-      const said = <A>(effect: Effect.Effect<A, unknown>) =>
+      /** A run refused, in words for the agent, with what it can do about it; anything else as it failed. */
+      const said = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         effect.pipe(
-          Effect.catch((error) =>
-            error instanceof ToolRefused
-              ? Effect.fail(error)
-              : error instanceof LaunchRefused
-                ? Effect.fail(
-                    new ToolRefused({
-                      message:
-                        error.why === 'unknown'
-                          ? `${error.message.replace(/ Ask the coordinator to keep how it runs\.$/, '')} Read the repository and keep how it runs with set_run_command, then run it again.`
-                          : error.message,
-                    }),
-                  )
-                : Effect.andThen(Effect.logWarning('A run tool did not succeed', error), Effect.fail(toolRefusalOf(error))),
+          Effect.catchIf(
+            (error): error is Extract<E, LaunchRefused> => error instanceof LaunchRefused,
+            (error) =>
+              Effect.fail(
+                new ToolRefused({
+                  message:
+                    error.why === 'unknown'
+                      ? `${error.message.replace(/ Ask the coordinator to keep how it runs\.$/, '')} Read the repository and keep how it runs with set_run_command, then run it again.`
+                      : error.message,
+                }),
+              ),
           ),
         )
 
@@ -1525,8 +1519,12 @@ export class Launches extends Context.Service<
             .join('\n')}`
         })
 
-      const keepTool = (actorOf: (access: ToolAccess) => ActorId): Tool => ({
+      // One set for leads and the coordinator (ADR-097): each reads its role where they differ.
+      const actorOf = (access: ToolAccess) => (access.role === 'coordinator' ? instance.coordinatorId : instance.systemId)
+
+      const keepTool = defineTool({
         name: 'set_run_command',
+        roles: POOL,
         description:
           "Keeps how the project runs, for Althar to run it for the person with no agent: the command that runs it (such as `bun run dev`), and setup, what makes a fresh copy ready (such as `test -d node_modules || bun install --frozen-lockfile`). Althar runs the setup itself, outside any agent's sandbox: before each run, and in each new task's worktree as it is made, before its lead starts, where no setup is recorded with record_setup, so the lead finds its dependencies installed. Without a setup, Althar works it out: installing the packages the lockfile names, never changing the lockfile. Use it when Althar can't work out how it runs, or works it out wrong, or when you change how it runs or what it needs installed first. A null command goes back to working both out from the repository. In a project of several repositories, say which, as repository. For more things to run beside it, such as Storybook or a watcher, use keep_run.",
         input: {
@@ -1538,10 +1536,10 @@ export class Launches extends Context.Service<
           },
           required: ['command'],
         },
-        call: (input, access) =>
+        decode: KeptCommand,
+        call: (asked, access) =>
           said(
             Effect.gen(function* () {
-              const asked = yield* read(KeptCommand, input)
               const command = asked.command?.trim() ?? ''
               const setup = asked.setup?.trim() ?? ''
               const repository = yield* keep({
@@ -1557,8 +1555,9 @@ export class Launches extends Context.Service<
           ),
       })
 
-      const keepRunTool = (actorOf: (access: ToolAccess) => ActorId): Tool => ({
+      const keepRunTool = defineTool({
         name: 'keep_run',
+        roles: POOL,
         description:
           "Keeps something more for the project to run, beside how it runs by default, for the person to run with no agent from the Run button's list: a dev server, Storybook, the app itself, tests in watch mode, a docs site, a one-off script. Give it a short name the person knows it by (Storybook) and the command that runs it from the repository's root (`bun --filter @althar/ui storybook`); Althar runs its repository's setup first. A name kept already changes to the command given; a null command drops it. Keep only what is worth running by hand: not every script. In a project of several repositories, say which, as repository. It says what the project runs after.",
         input: {
@@ -1570,10 +1569,10 @@ export class Launches extends Context.Service<
           },
           required: ['name', 'command'],
         },
-        call: (input, access) =>
+        decode: KeptRun,
+        call: (asked, access) =>
           said(
             Effect.gen(function* () {
-              const asked = yield* read(KeptRun, input)
               const name = asked.name.trim()
               if (name === '') return yield* new ToolRefused({ message: 'Give it a name, such as Storybook.' })
               const all = yield* runnables(access.projectId, null)
@@ -1669,8 +1668,9 @@ export class Launches extends Context.Service<
        * runs its own worktree unless it names something else; the coordinator a fresh copy of the branch the project works
        * toward. Either may name a task's worktree, a branch or a pull request, which run in a copy Althar fetches itself.
        */
-      const runTool: Tool = {
+      const runTool = defineTool({
         name: 'run_project',
+        roles: POOL,
         description:
           "Runs the project as Althar runs it for the person, with no agent and outside your sandbox: its default run command, or with run the one of its runnables by that name (Storybook), after its setup. Use it rather than starting a dev server yourself: the person sees it in Run’s list, in the task’s bar or on the project’s front, with where it answers once it says, and can open or stop it there. It returns once it says where it answers, or ends, with its last lines if it did; a run of it already going is the one returned. Where: a task's lead without task, branch or pull_request runs its own worktree; the coordinator, a fresh copy of the branch the project works toward (its default branch, unless its Work toward says another). With task, in that task's worktree, to see what it built. With branch (its name on the remote) or pull_request (its number or link), in a throwaway copy of it that Althar fetches from the code host itself, with its own sign-in, so it needs nothing pulled or checked out: when the person asks to start, run, try or see a branch or a pull request, even one not pulled yet, use this rather than starting a task. An unknown branch is refused, with the names like it. It stays running until it is stopped (stop_project, or the person); a branch's copy goes when it stops. Stop what you ran once you no longer need it. In a project of several repositories, say which, as repository.",
         input: {
@@ -1686,11 +1686,11 @@ export class Launches extends Context.Service<
             repository: { type: 'string' },
           },
         },
-        call: (input, access) =>
+        decode: Asked,
+        call: (asked, access) =>
           said(
             provide(
               Effect.gen(function* () {
-                const asked = yield* read(Asked, input)
                 // An aside's lead runs nothing, its own copy, a task's worktree or a branch's: each is set up to run (an install).
                 if (access.role === 'lead' && access.taskId !== null && (yield* onScratch(access.taskId)))
                   return yield* new ToolRefused({ message: ASIDE_BUILDS })
@@ -1745,19 +1745,20 @@ export class Launches extends Context.Service<
               }),
             ),
           ),
-      }
+      })
 
       const StopAsked = Schema.Struct({ run: Schema.optional(Schema.String), task: Schema.optional(Schema.String) })
-      const stopTool: Tool = {
+      const stopTool = defineTool({
         name: 'stop_project',
+        roles: POOL,
         description:
           "Stops what runs from run_project, or what the person ran: with run, the one by that name or command; without, each of them. A task's lead without task stops its own worktree's runs; with task, that task's; the coordinator without task, what runs in its copies of a branch. It goes from Run’s list.",
         input: { type: 'object', properties: { run: { type: 'string' }, task: { type: 'string', description: "The task's slug." } } },
-        call: (input, access) =>
+        decode: StopAsked,
+        call: (asked, access) =>
           said(
             provide(
               Effect.gen(function* () {
-                const asked = yield* read(StopAsked, input)
                 const sql = yield* SqlClient.SqlClient
                 const [task] =
                   asked.task === undefined
@@ -1785,15 +1786,17 @@ export class Launches extends Context.Service<
               }),
             ),
           ),
-      }
+      })
 
       /*
        * A screenshot Althar takes itself, headless, outside the agent's
        * sandbox, where Chromium in the agent's would fail: of a page served on
        * this computer, a run's or a dev server's, given back as a picture.
        */
-      const screenshotTool: Tool = {
+      const screenshotTool = defineTool({
         name: 'screenshot',
+        roles: POOL,
+        inHelper: true,
         description: `Takes a screenshot of any HTTP or HTTPS web page, including a dev server or Storybook on localhost, and gives it back to you as a picture, at 1×. Althar draws it itself, headless, outside your sandbox, so use it rather than starting a browser yourself. The viewport is ${VIEWPORT.width}×${VIEWPORT.height} without width and height; full_page takes the whole page, as tall as it is; selector takes only the first element a CSS selector finds. It waits for the page to load, not for what it fetches after: for a page that fills in later, take it again. Each picture stays in your context, so take only what you need to see.`,
         input: {
           type: 'object',
@@ -1806,7 +1809,11 @@ export class Launches extends Context.Service<
           },
           required: ['url'],
         },
-        call: (input, access) =>
+        decode: (input) => {
+          const shot = shotOf(input, [])
+          return typeof shot === 'string' ? Effect.fail(new ToolRefused({ message: shot })) : Effect.succeed(shot)
+        },
+        call: (asked, access) =>
           Effect.gen(function* () {
             const take = config.screenshot
             if (take === undefined)
@@ -1815,16 +1822,13 @@ export class Launches extends Context.Service<
             const running = [...launches.values()].flatMap((launch) =>
               launch.projectId === access.projectId && launch.ended === null && launch.url !== null ? [launch.url] : [],
             )
-            const shot = shotOf(input, running)
-            if (typeof shot === 'string') return yield* new ToolRefused({ message: shot })
+            const shot = { ...asked, origins: originsOf(running) }
             const taken = yield* take(shot).pipe(Effect.mapError((why) => new ToolRefused({ message: `Althar couldn’t take it: ${why}` })))
             return { text: shotWords(shot, taken), image: { data: taken.png, mimeType: 'image/png' } }
           }),
-      }
+      })
 
-      // One set for leads and the coordinator (ADR-097): each reads its role where they differ.
-      const actorOf = (access: ToolAccess) => (access.role === 'coordinator' ? instance.coordinatorId : instance.systemId)
-      yield* toolServer.serve(POOL, [screenshotTool, runTool, stopTool, keepTool(actorOf), keepRunTool(actorOf)])
+      yield* toolServer.serve([screenshotTool, runTool, stopTool, keepTool, keepRunTool])
       // What tasks' leads kept for tasks whose worktrees went while Althar was away, or before it said which task kept each,
       // goes now: away from the start, as it reads each repository's default branch.
       yield* Effect.forkIn(

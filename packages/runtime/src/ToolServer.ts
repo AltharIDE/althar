@@ -8,8 +8,9 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import type { McpServer } from '@althar/provider-adapters'
 import { Context, Effect, Exit, Layer } from 'effect'
 
-import { Errands, type AskedAction, type TurnWord } from './Errands'
+import { Errands, type TurnWord } from './Errands'
 import { errandTools } from './errandTools'
+import type { Tool, ToolNeeds } from './toolDefinition'
 import type { ToolRefused } from './toolErrors'
 import { refusalWords } from './toolRefusal'
 import { redactCredentials } from './diagnostics'
@@ -23,7 +24,8 @@ import { workerMcpMounts, WORKER_MCP_PATH } from './workerMcp'
  * (scripts/probe-tools.ts), so the runtime serves them itself, on this
  * machine only, with a token for each session that says who is calling. A
  * session sees only its role's tools, and its token stops working when the
- * session ends.
+ * session ends. Each tool is said once, in its area, with `defineTool`
+ * (toolDefinition.ts), and served to the roles it says.
  */
 
 /** Who is calling a tool: the session, its role, and what it works on. */
@@ -46,41 +48,11 @@ export const KEEP_ALIVE_MS = 10 * 60_000
 
 export type ToolRole = 'coordinator' | 'lead' | 'reviewer'
 
-/** Leads and the coordinator: one pool of tools (ADR-097). */
-export const POOL: ReadonlyArray<ToolRole> = ['coordinator', 'lead']
-
 /** A tool's answer with a picture beside its words, as a screenshot's: the picture as base64, and its type. */
 export interface ToolPicture {
   readonly text: string
   readonly image: { readonly data: string; readonly mimeType: string }
 }
-
-interface ToolBase {
-  readonly name: string
-  readonly description: string
-  /** The input, as JSON Schema. */
-  readonly input: Readonly<Record<string, unknown>>
-  /**
-   * Given to the lead of a review of someone else's pull request too: it only
-   * reads, or drafts that review. A review's lead is refused every other tool
-   * (Reviews.ts guards the lead's), whatever is added later.
-   */
-  readonly inReview?: boolean
-  /** Leave potentially sensitive arguments out of Althar's tool-call observations. */
-  readonly privateInput?: boolean
-  /** Interrupt the call if the agent drops the connection. */
-  readonly cancelWithRequest?: boolean
-}
-
-/** Asked-for tools must supply a fresh read; the server owns authorization and receipts. */
-export type Tool = ToolBase &
-  (
-    | {
-        readonly kind?: 'ordinary'
-        readonly call: (input: unknown, access: ToolAccess) => Effect.Effect<string | ToolPicture, ToolRefused>
-      }
-    | { readonly kind: 'asked-for'; readonly action: (input: unknown, access: ToolAccess) => Effect.Effect<AskedAction, ToolRefused> }
-  )
 
 /**
  * Why a session may not call a tool, or null where it may, asked before
@@ -97,6 +69,12 @@ export interface ToolCalled {
   readonly error?: string
 }
 
+/** A tool whose call is given what the module that serves it has. */
+const given = <R>(tool: Tool<R>, context: Context.Context<R>): Tool =>
+  tool.kind === 'asked-for'
+    ? { ...tool, action: (input: unknown, access: ToolAccess) => Effect.provideContext(tool.action(input, access), context) }
+    : { ...tool, call: (input: unknown, access: ToolAccess) => Effect.provideContext(tool.call(input, access), context) }
+
 export class ToolServer extends Context.Service<
   ToolServer,
   {
@@ -112,11 +90,12 @@ export class ToolServer extends Context.Service<
       workerPort: number,
     ): Effect.Effect<{ readonly server: McpServer; readonly revoke: Effect.Effect<void> } | null>
     /**
-     * Adds tools to a role, or to several, replacing any of the same name. Each service that owns tools adds them once it is
-     * built. Leads and the coordinator share one tool set (ADR-097): a tool is defined once and served to both, and reads
-     * `access.role` where the two differ (a lead's own task and folder).
+     * Adds tools, each to the roles it is defined for, replacing any of the same name there. Each service that owns tools
+     * adds them once it is built, and its calls are given what that service has. Leads and the coordinator share one tool
+     * set (ADR-097): a tool is defined once and served to both, and reads `access.role` where the two differ (a lead's own
+     * task and folder).
      */
-    serve(role: ToolRole | ReadonlyArray<ToolRole>, tools: ReadonlyArray<Tool>): Effect.Effect<void>
+    serve<T extends Tool<unknown>>(tools: ReadonlyArray<T>): Effect.Effect<void, never, ToolNeeds<T>>
     /** Adds a guard to a role's tools: a tool it refuses isn't listed to that session, and is refused if called. */
     guard(role: ToolRole | ReadonlyArray<ToolRole>, check: ToolGuard): Effect.Effect<void>
     /** Hears of every call a session makes, as it ends: failed or not. A hook that fails is ignored; it never changes the call. */
@@ -129,10 +108,7 @@ export class ToolServer extends Context.Service<
       const errands = yield* Errands
       const grants = new Map<string, { readonly access: ToolAccess; readonly prepare?: Effect.Effect<void, ToolRefused> }>()
       const mounts = workerMcpMounts()
-      const roles = new Map<ToolRole, ReadonlyArray<Tool>>([
-        ['coordinator', errandTools(errands)],
-        ['lead', errandTools(errands)],
-      ])
+      const roles = new Map<ToolRole, ReadonlyArray<Tool>>()
       const guards = new Map<ToolRole, ReadonlyArray<ToolGuard>>()
       const observers: Array<(called: ToolCalled) => Effect.Effect<void>> = []
 
@@ -254,6 +230,22 @@ export class ToolServer extends Context.Service<
       const port = (http.address() as AddressInfo).port
       const url = `http://127.0.0.1:${port}/mcp`
 
+      const serve = <T extends Tool<unknown>>(tools: ReadonlyArray<T>): Effect.Effect<void, never, ToolNeeds<T>> =>
+        Effect.contextWith((context: Context.Context<ToolNeeds<T>>) =>
+          Effect.sync(() => {
+            // Each tool to the roles it is defined for, its calls given what the serving module has.
+            const served = tools.map((tool) => given(tool as Tool<ToolNeeds<T>>, context))
+            for (const role of new Set(served.flatMap((tool) => tool.roles))) {
+              const added = served.filter((tool) => tool.roles.includes(role))
+              const kept = (roles.get(role) ?? []).filter((tool) => !added.some((one) => one.name === tool.name))
+              roles.set(role, [...kept, ...added])
+            }
+          }),
+        )
+
+      // The errands' own tools come first, as the server holds them.
+      yield* serve(errandTools(errands))
+
       return ToolServer.of({
         port,
         mountWorkerServer: (server, workerPort) =>
@@ -270,13 +262,7 @@ export class ToolServer extends Context.Service<
               revoke: Effect.sync(() => void grants.delete(token)),
             }
           }),
-        serve: (to, tools) =>
-          Effect.sync(() => {
-            for (const role of typeof to === 'string' ? [to] : to) {
-              const kept = (roles.get(role) ?? []).filter((tool) => !tools.some((added) => added.name === tool.name))
-              roles.set(role, [...kept, ...tools])
-            }
-          }),
+        serve,
         observe: (hook) =>
           Effect.sync(() => {
             observers.push(hook)

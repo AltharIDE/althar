@@ -185,11 +185,12 @@ export const SettingsApi = RpcGroup.make(
       asNew: Schema.optional(Schema.Boolean),
     },
     Schema.Struct({ name: Schema.String }),
+    { socket: true },
   ),
   /** Removes one of the person's presets; a built-in one stays. */
   command('RemovePreset', { id: Schema.String }, Schema.Void),
   /** Says not to offer a task's parts as a preset: its card stops offering them, and they aren't offered again. */
-  command('DeclinePresetOffer', { taskId: Schema.String }, Schema.Void),
+  command('DeclinePresetOffer', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /** Edits one of the person's presets, from Settings: its name, its parts, and whether it is kept to its task's project. */
   command(
     'EditPreset',
@@ -208,7 +209,7 @@ export const SettingsApi = RpcGroup.make(
    * Picks another preset for a plan before it starts (a task is a conversation plus parts, "How a task starts"), by its id or
    * name: the plan's parts change to match. The preset's name.
    */
-  command('ApplyPreset', { planId: Schema.String, preset: Schema.String }, Schema.String),
+  command('ApplyPreset', { planId: Schema.String, preset: Schema.String }, Schema.String, { socket: true }),
   /** Whether a pull request Althar opens says how its change was reviewed: the seal and the folded review. */
   command('SetReviewSeal', { on: Schema.Boolean }, Schema.Void, { socket: true }),
   /** How the review seal looks. */
@@ -221,7 +222,7 @@ export const SettingsApi = RpcGroup.make(
    * The settings an agent changed last and that are still as it left them, with who and when (ADR-097): a project's, or,
    * with no project, Althar's own.
    */
-  call('GetSettingChanges', { projectId: Schema.NullOr(Schema.String) }, Schema.Array(SettingChanged)),
+  call('GetSettingChanges', { projectId: Schema.NullOr(Schema.String) }, Schema.Array(SettingChanged), { socket: true }),
   /**
    * How many agents may be at work at once on this machine, from now on:
    * the person's number, or, null, the default again. What waits starts if

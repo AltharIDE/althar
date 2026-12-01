@@ -1,5 +1,4 @@
 import {
-  type AutomationCard,
   type AutomationDefinition,
   type AutomationRun,
   type AutomationSummary,
@@ -13,6 +12,7 @@ import type { Commands, Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Schema, Semaphore } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { definitionOf, partsOf } from './automated'
 import { Background, type Loop } from './Background'
 import { RuntimeConfig } from './Config'
@@ -34,6 +34,7 @@ import type { PlanStep } from './planParameters'
 import { instantOf, lastCome, localOf, localZone, nextToCome, type Slot, staggerOf, windowOf } from './slots'
 import { Tasks } from './Tasks'
 import { addItem, updateItem } from './threads'
+import { contentOf } from './itemContent'
 
 /*
  * Automations (docs/plans/automations.md): work Althar starts by itself on a
@@ -330,7 +331,7 @@ export class Automations extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const items = yield* sql<{ id: string; projectId: ProjectId; content: string }>`
-            SELECT id, project_id, content FROM thread_items WHERE kind = 'automation' AND json_extract(content, '$.automationId') = ${automationId}`
+            SELECT id, project_id, content FROM thread_items WHERE kind = 'automation' AND subject_id = ${automationId}`
           if (items.length === 0) return
           const [row] = yield* sql<Row>`
             SELECT a.id, a.project_id, a.device_id, a.state, a.paused_by, a.pause_reason, a.definition, a.posts_reviews, a.since,
@@ -341,8 +342,9 @@ export class Automations extends Context.Service<
           const definition = Option.getOrNull(definitionOf(row))
           const paused = yield* allPaused
           for (const item of items) {
-            const content = JSON.parse(item.content) as AutomationCard & Record<string, unknown>
-            yield* updateItem(item.projectId, item.id, {
+            const content = contentOf('automation', item.content)
+            if (content === undefined) continue
+            yield* updateItem(item.projectId, item.id, 'automation', {
               ...content,
               // A card showing what the coordinator changed keeps it; any other shows the automation as it is now.
               ...(content.was === null && definition !== null ? { definition } : {}),
@@ -380,9 +382,9 @@ export class Automations extends Context.Service<
           const [item] = yield* sql<{ projectId: ProjectId; content: string }>`
             SELECT project_id, content FROM thread_items WHERE id = ${itemId} AND kind = 'automation'`
           if (item === undefined) return
-          const content = JSON.parse(item.content) as Record<string, unknown> & { ask: AutomationCard['ask'] }
-          if (content.ask === null) return
-          yield* updateItem(item.projectId, itemId, { ...content, ask: { ...content.ask, done: true } })
+          const content = contentOf('automation', item.content)
+          if (content === undefined || content.ask === null) return
+          yield* updateItem(item.projectId, itemId, 'automation', { ...content, ask: { ...content.ask, done: true } })
         })
 
       /* ---- Making and changing ---- */
@@ -1069,6 +1071,8 @@ export class Automations extends Context.Service<
                 taskId: null,
                 kind: 'question',
                 addresseeActorId: instance.personId,
+                // Althar asks, in no session: its payload keeps the thread too, for a release (migration 0110).
+                threadId: thread.id,
                 payload: JSON.stringify({
                   threadId: thread.id,
                   sessionId: '',
@@ -1099,14 +1103,14 @@ export class Automations extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const open = yield* sql<{ id: string; projectId: ProjectId; payload: string; threadId: string }>`
-            SELECT id, project_id, payload, json_extract(payload, '$.threadId') AS thread_id FROM attention_requests
+            SELECT id, project_id, payload, thread_id FROM attention_requests
             WHERE kind = 'question' AND state = 'open' AND json_extract(payload, '$.automationId') = ${automationId}`
           for (const call of open) {
             const taken = yield* sql.withTransaction(
               Effect.gen(function* () {
                 const [still] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${call.id}`
                 if (still?.state !== 'open') return false
-                const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Automations.withdrawAsk' })
                 yield* fact({
                   projectId: call.projectId,
                   aggregateType: 'attention_request',
@@ -1536,8 +1540,8 @@ export class Automations extends Context.Service<
               const sql = yield* SqlClient.SqlClient
               const [item] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE id = ${itemId} AND kind = 'automation'`
               if (item === undefined) return yield* new NotFound({ kind: 'thread item', id: itemId })
-              const card = JSON.parse(item.content) as AutomationCard & { readonly wasState?: Row['state'] }
-              if (card.was === null) return
+              const card = contentOf('automation', item.content)
+              if (card === undefined || card.was === null) return
               const row = yield* load(card.automationId)
               // Back to what it was, and where it stood: the person had turned that one on.
               const stood = card.wasState === 'on' || card.wasState === 'paused' ? card.wasState : row.state

@@ -5,6 +5,7 @@ import {
   type HttpsHomeTarget,
   type PermissionApproval,
   clientChallengeMessage,
+  homeVersionWords,
 } from '@althar/contracts'
 import { Effect, Schema } from 'effect'
 import WebSocket, { createWebSocketStream, WebSocketServer } from 'ws'
@@ -44,8 +45,10 @@ const deviceProof = (
     const challenge = yield* Schema.decodeUnknownEffect(ClientChallenge)(
       yield* httpsJson(origin, '/v1/connections/challenge', agent, { homeId: target.homeId, deviceId: target.deviceId }),
     ).pipe(Effect.mapError(() => transportError('AuthenticationFailed', 'The home returned an invalid device challenge.')))
-    if (challenge.homeId !== target.homeId || challenge.deviceId !== target.deviceId || challenge.apiVersion !== API_VERSION)
+    if (challenge.homeId !== target.homeId || challenge.deviceId !== target.deviceId)
       return yield* transportError('AuthenticationFailed', 'The home returned another device or home identity.')
+    // The home says its API's major version first, so one of another is told apart from a home that isn't this one.
+    if (challenge.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(challenge.apiVersion))
     const proof = { challenge, signature: yield* sign(clientChallengeMessage(challenge)) }
     return { agent, origin, authorization: `Althar-Device ${Buffer.from(JSON.stringify(proof)).toString('base64url')}` }
   })
@@ -148,13 +151,9 @@ export const openHttpsConnection = (target: HttpsHomeTarget, sign: Parameters<ty
       Effect.mapError(() => transportError('AuthenticationFailed', 'The home did not confirm the authenticated device.')),
     )
     const identity = ready.identity
-    if (
-      identity.homeId !== target.homeId ||
-      identity.deviceId !== target.deviceId ||
-      identity.role !== 'socket' ||
-      ready.apiVersion !== API_VERSION
-    )
+    if (identity.homeId !== target.homeId || identity.deviceId !== target.deviceId || identity.role !== 'socket')
       return yield* transportError('AuthenticationFailed', 'The home returned an unexpected identity or authority.')
+    if (ready.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(ready.apiVersion))
     port.setFrameLimit(MAX_SOCKET_FRAME)
     return { port, identity }
   })

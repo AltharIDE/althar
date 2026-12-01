@@ -1,11 +1,12 @@
 import { Effect, Schema } from 'effect'
 
-import type { IssueChangeState, RunState, TaskState } from './vocabulary'
+import type { AttentionState, IssueChangeState, RunState, TaskState } from './vocabulary'
 
 /*
  * The lifecycles drawn in docs/architecture/03 (provider session) and 05 (node
- * attempt, run and task), and the issue changes of 06, as data. A state may
- * move only along an edge listed here; a state with no edges is terminal.
+ * attempt, run, task and attention request), and the issue changes of 06, as
+ * data. A state may move only along an edge listed here; a state with no edges
+ * is terminal.
  */
 
 export const NodeAttemptState = Schema.Literals([
@@ -126,6 +127,22 @@ export const runLifecycle: Lifecycle<RunState> = {
     succeeded: [],
     failed: [],
     cancelled: [],
+  },
+}
+
+/**
+ * A call waits on the person while it is open (docs/architecture/01, "Core
+ * lifetimes"), and ends answered, by the person or by the rules, expired, or
+ * withdrawn: taken back, or with nothing left to answer it for. Ended, it
+ * stays ended; what is asked again is a new call.
+ */
+export const attentionRequestLifecycle: Lifecycle<AttentionState> = {
+  name: 'attention request',
+  edges: {
+    open: ['answered', 'expired', 'withdrawn'],
+    answered: [],
+    expired: [],
+    withdrawn: [],
   },
 }
 

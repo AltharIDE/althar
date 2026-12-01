@@ -19,9 +19,9 @@ export const CanvasesApi = RpcGroup.make(
   /** A version's entry as the window draws it, for a document, a diagram or an SVG: its words, read from the artifact store. */
   call('ReadCanvasText', { canvasId: Schema.String, version: Schema.Number }, CanvasText, { socket: true }),
   /** Where a project's artifacts go when saved to a repository: its place for them, or Althar's pick for the first save. */
-  call('GetArtifactsPlace', { projectId: Schema.String }, ArtifactsPlace),
+  call('GetArtifactsPlace', { projectId: Schema.String }, ArtifactsPlace, { socket: true }),
   /** One of a project's repositories' folders at the head of its default branch: where an artifact could be saved. */
-  call('ListRepositoryFolders', { projectId: Schema.String, repositoryId: Schema.String }, RepositoryFolders),
+  call('ListRepositoryFolders', { projectId: Schema.String, repositoryId: Schema.String }, RepositoryFolders, { socket: true }),
   /** Sets the project's place for artifacts, or clears it with null: where Save to repo puts one unless someone picks elsewhere. */
   command(
     'SetArtifactsHome',
@@ -52,7 +52,7 @@ export const CanvasesApi = RpcGroup.make(
   /** Stops saving a canvas to its repository: what was committed stays there, and new versions stay in Althar. */
   command('StopSavingCanvas', { canvasId: Schema.String }, Schema.Void),
   /** The person opened a canvas at a version: it is seen, up to that version, and no longer new to them. */
-  command('SeeCanvas', { canvasId: Schema.String, version: Schema.Number }, Schema.Void),
+  command('SeeCanvas', { canvasId: Schema.String, version: Schema.Number }, Schema.Void, { socket: true }),
   /**
    * The person deletes a canvas for good: its versions, comments and save settings go, and its own chat is abandoned.
    * What was committed to a repository stays there. Agents only ever archive (canvas_archive).

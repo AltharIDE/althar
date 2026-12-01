@@ -12,7 +12,7 @@ import { fileErrorCode, PrivateFileError, readPrivate, writePrivate } from '../p
 import { WorkerHomeError } from './errors'
 import { homeAddresses, SERVER_NAME, workerAuthority } from './authority'
 import { keyFingerprint, workerCodes, type WorkerGrant } from './codes'
-import { openWorkerStore, type EnrolledWorker } from './store'
+import { ledgerBusy, openWorkerStore, type EnrolledWorker } from './store'
 
 export interface WorkerHomePaths {
   readonly profile: string
@@ -188,8 +188,9 @@ const startListener = async (
       const ip = address.includes(':') ? `[${address}]` : address
       // Each worker's connections kept as they come: the window tells one that never reached this home from one gone offline.
       // Its kept runs are taken up by what the home gives once this listener is its own (`keepRuns`): none reconciled before.
+      // Its streams, as its other listener, take a frame again where the ledger was busy (`ledgerBusy`).
       const agentWorkers = makeAgentWorkerPool(
-        store.agents,
+        { ...store.agents, busy: ledgerBusy },
         (outcome, workerId) => {
           try {
             store.seen(workerId, outcome)
@@ -205,6 +206,7 @@ const startListener = async (
         ...tls,
         workerForCertificate: store.workerForCertificate,
         workerRemoved: store.workerRemoved,
+        busy: ledgerBusy,
         diagnostics: store,
         agentWorkers,
       })

@@ -324,11 +324,14 @@ export const layers = {
       },
     },
     {
-      /* What every part writes and is told: records and their revisions, a state's moves along its lifecycle, a node attempt's state, this launch and reconciling the last, the runtime's config, what is live and what follows from a change, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, and failures. */
+      /* What every part writes and is told: records and their revisions, a state's moves along its lifecycle, a node attempt's, a task's, a run's and an attention request's state, this launch and reconciling the last, the runtime's config, what is live and what follows from a change, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, failures, and what a tool is and how a failed one is worded. */
       name: 'store',
       modules: [
         'records.ts',
         'nodeAttempts.ts',
+        'taskStates.ts',
+        'runStates.ts',
+        'attentionRequests.ts',
         'outward.ts',
         'Instance.ts',
         'reconcile.ts',
@@ -338,7 +341,9 @@ export const layers = {
         'Live.ts',
         'FollowUps.ts',
         'drafts.ts',
+        'itemContent.ts',
         'threads.ts',
+        'broughtTools.ts',
         'toolCalls.ts',
         'toolMoves.ts',
         'mcpActs.ts',
@@ -367,14 +372,16 @@ export const layers = {
         'words.ts',
         'pushFailure.ts',
         'toolRefusal.ts',
+        'toolDefinition.ts',
         'device.ts',
       ],
     },
     {
-      /* Tools that know nothing of Althar's records, and the errors every layer fails with: git, processes and the machine, pictures, files and where things are kept on disk, time, background work by name, the bridges to the app's main process. */
+      /* Tools that know nothing of Althar's records, and the errors every layer fails with and their codes: git, processes and the machine, pictures, files and where things are kept on disk, time, background work by name, the bridges to the app's main process. */
       name: 'kit',
       modules: [
         'errors.ts',
+        'errorCodes.ts',
         'toolErrors.ts',
         'git.ts',
         'gitSaid.ts',

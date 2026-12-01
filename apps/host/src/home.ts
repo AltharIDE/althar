@@ -11,6 +11,7 @@ import { configuredHome } from './configuration'
 import { readRelayPassFile } from './relay'
 import { HostError } from './errors'
 import type { HostOptions } from './options'
+import { journalStderr } from './agentLog'
 import { initializeVault, openVault } from './vault'
 import { listenWorkers, openWorkers } from './workers'
 import { workerExecution } from './agentExecution'
@@ -19,7 +20,7 @@ import { HOST_VERSION } from './version'
 export { HOST_VERSION } from './version'
 export type HostDependencies = Pick<
   RuntimeOptions,
-  'agents' | 'connectors' | 'agentSearch' | 'agentConfigs' | 'usage' | 'fetch' | 'workers'
+  'agents' | 'connectors' | 'agentSearch' | 'agentConfigs' | 'usage' | 'fetch' | 'workers' | 'modelFacts'
 > & { readonly maintenanceToken?: string }
 export interface HomeReady {
   readonly homeId: string
@@ -54,6 +55,8 @@ const runtime = (options: HostOptions, secrets: Layer.Layer<Secrets>, dependenci
     ...signIns(),
     // The person's browser is on another computer, so no sign-in comes back to the home's loopback address, as Linear's would.
     loopbackSignIn: false,
+    // What agents and the MCP servers they start say on stderr, in the home's journal, as the desktop keeps agents.log.
+    agentStderr: journalStderr(),
     ...(maintenanceToken === undefined ? {} : { databaseMaintenanceToken: maintenanceToken }),
     ...runtimeDependencies,
   })

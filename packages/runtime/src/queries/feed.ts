@@ -61,6 +61,8 @@ export const feedReads = ({ run, instance, cursor }: QueriesKit) => {
     })
 
   return {
+    // On the writer: the feed has nothing new until a write commits, so waiting for the writer costs it nothing, where on
+    // a reader it would wait behind the screens' reads, and every window hears of a change only once it is read.
     changesSince: (after, limit) => run(changesSince(after, limit)),
     cursor: run(cursor),
   } satisfies Partial<Queries['Service']>

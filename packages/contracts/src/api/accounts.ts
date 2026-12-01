@@ -88,9 +88,10 @@ export const AccountsApi = RpcGroup.make(
       only: Schema.NullOr(Schema.Record(Schema.String, Schema.Array(Schema.String))),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** What the project does when an agent reaches its usage limit. */
-  command('SetUsageLimit', { projectId: Schema.String, policy: UsageLimit }, Schema.Void),
+  command('SetUsageLimit', { projectId: Schema.String, policy: UsageLimit }, Schema.Void, { socket: true }),
   /** Every account's plan usage: read again first where `refresh`, else as kept (at most a minute old). */
   call('GetPlanUsage', { refresh: Schema.optional(Schema.Boolean) }, PlanUsage, { socket: true }),
   /** Puts aside the warning that an account's sign-in ends at `endsAt`: it isn't raised again for that sign-in. */
@@ -98,5 +99,6 @@ export const AccountsApi = RpcGroup.make(
     'DismissSignInEnding',
     { accountId: Schema.String, endsAt: Schema.String, stage: Schema.Literals(['soon', 'last', 'ended']) },
     Schema.Void,
+    { socket: true },
   ),
 ).middleware(ClientAuthority)

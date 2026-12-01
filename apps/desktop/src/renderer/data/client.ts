@@ -1,6 +1,14 @@
 import {
   API_VERSION,
+  codedError,
+  errorWords,
+  homeHas,
+  homeLacks,
+  homeTooOldFor,
+  homeVersionRefusal,
   IsCommand,
+  ownClientsOnly,
+  refusingCalls,
   socketCanCall,
   type ClientIdentity,
   type ConnectionInfo,
@@ -212,9 +220,12 @@ export type RunRef =
   | { readonly branch: string; readonly repository?: string }
   | { readonly pullRequest: string; readonly repository?: string }
 
-/** What went wrong with a call, in words a view can show. */
+/**
+ * What went wrong with a call, in words a view can show: the window's own words for its code, else what its home
+ * said (`errorWords`).
+ */
 export const messageOf = (error: unknown): string =>
-  error instanceof ApiError ? error.message : "Althar's runtime didn't answer. If it keeps happening, restart Althar."
+  error instanceof ApiError ? errorWords(error) : "Althar's runtime didn't answer. If it keeps happening, restart Althar."
 
 /** A new command id, as the contract has them. */
 export const newCommandId = (): string => `cmd_${globalThis.crypto.randomUUID().replaceAll('-', '')}`
@@ -348,13 +359,8 @@ export const connect = async (
   try {
     if (expected !== undefined) {
       connection = await settle(rawApi.GetConnectionInfo({}).pipe(Effect.timeout('10 seconds')))
-      if (connection.apiVersion !== API_VERSION)
-        throw new ApiError({
-          reason: 'ApiVersionMismatch',
-          message: 'This home and app use different API versions.',
-          clientVersion: API_VERSION,
-          runtimeVersion: connection.apiVersion,
-        })
+      // A home of another major version: which of the two to update, in words, with both versions.
+      if (connection.apiVersion !== API_VERSION) throw homeVersionRefusal(connection.apiVersion)
       if (
         expected.role !== 'socket' ||
         connection.identity.role !== 'socket' ||
@@ -371,16 +377,16 @@ export const connect = async (
   }
   const command: Command =
     expected === undefined ? retryingCommand : <A>(run: (id: string) => Effect.Effect<A, unknown>) => settle(run(newCommandId()))
+  // On another computer's home, a call is refused before it goes where the home doesn't have it, being of an older
+  // release, though a window on another computer could make it there; or where the home doesn't take it from this
+  // window: by what it says this connection may call, where it says, else by what this app's own contracts allow a socket.
+  const home = connection
   const api =
-    expected === undefined
+    home === undefined
       ? rawApi
-      : new Proxy(rawApi, {
-          get(target, tag, receiver): unknown {
-            // What the home says this connection may call, where it says; else what this app's own contracts allow a socket.
-            if (typeof tag === 'string' && tag in target && !(connection?.calls?.includes(tag) ?? socketCanCall(tag)))
-              return () => Effect.fail(refusedHere(tag))
-            return Reflect.get(target, tag, receiver)
-          },
+      : refusingCalls(rawApi, (tag) => {
+          if (homeTooOldFor(home, tag)) return homeLacks(tag)
+          return (home.calls?.includes(tag) ?? socketCanCall(tag)) ? undefined : refusedHere(tag)
         })
   const written: Written = {
     ...(connection === undefined ? {} : { connection }),
@@ -506,18 +512,27 @@ export const receivePort = (
   })
 
 /**
- * A call the window's home doesn't take from it, refused before it goes: in plain words, and with a reason of its own,
- * so a screen can say calmly what isn't shown here rather than an error.
+ * A call the window's home doesn't take from it, refused before it goes: with a code of its own, so a screen can say
+ * calmly what isn't shown here rather than an error. One only the person's own clients make, as pairing a device, no
+ * home takes from this window, now or later (`ownClientsOnly`): refused as its home refuses it, saying where it's made.
  */
-const HOME_KEEPS = 'HomeKeeps'
 export const refusedHere = (tag: string) =>
-  new ApiError({ reason: HOME_KEEPS, message: 'This home doesn’t take that from a window on another computer yet.', detail: tag })
+  ownClientsOnly(tag)
+    ? codedError({ _tag: 'Forbidden', why: 'admin' }, { detail: tag })
+    : codedError({ _tag: 'HomeKeeps', call: tag }, { detail: tag })
 
 /**
  * Whether this window may make a call: any, on this computer's own runtime;
- * on another computer's home, what the home says its connection may. A home
- * from before it said is taken to allow none of what came since, such as
- * making projects from a window: its window offers no more than it can do.
+ * on another computer's home, one the home has and says its connection may.
+ * A home from before it said is taken to allow none of what came since, such
+ * as making projects from a window: its window offers no more than it can do.
  */
 export const canCall = (client: Pick<Client, 'connection'>, tag: string) =>
-  client.connection === undefined || (client.connection.calls?.includes(tag) ?? false)
+  client.connection === undefined || (homeHas(client.connection, tag) && (client.connection.calls?.includes(tag) ?? false))
+
+/**
+ * Whether this window's home doesn't have a call it could make there, being of an older release: updating it there
+ * would give it. One a window on another computer can't make anyway is held as before, whatever the home's age.
+ */
+export const homeLacksCall = (client: Pick<Client, 'connection'>, tag: string) =>
+  client.connection !== undefined && homeTooOldFor(client.connection, tag)

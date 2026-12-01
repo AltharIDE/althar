@@ -1,5 +1,5 @@
 import type { RegisteredClient } from '@althar/contracts'
-import { ApiError } from '@althar/contracts'
+import { ApiError, codedError, homeLacks, socketCallsOf } from '@althar/contracts'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PairPhone } from '@althar/ui/setup'
 
 import { PhonesDialog } from '../src/renderer/features/phones/PhonesDialog'
-import { fakeClient } from './fixtures'
+import { fakeClient, onHomeWindow } from './fixtures'
 import { withServices } from './render'
 
 /*
@@ -100,7 +100,42 @@ describe('pairing a phone from the homes menu', () => {
     expect(screen.getByText('Pixel 9')).toBeTruthy()
   })
 
-  it('says why a window that may not make codes can’t, with nothing to try again', async () => {
+  it('says a refusal by its code in the window’s words, and one that says nothing as the home not answering', async () => {
+    const refusing = (error: ApiError) =>
+      fakeClient({
+        getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
+        createPairingCode: vi.fn(async () => made()),
+        listClientDevices: vi.fn(async () => ({ clients: [pixel], next: null })),
+        revokeConnectionDevice: vi.fn(async () => {
+          throw error
+        }),
+      }).client
+    for (const [error, said] of [
+      [
+        new ApiError({ reason: 'Forbidden', message: 'Admins only.', code: { _tag: 'Forbidden', why: 'admin' } }),
+        'Pair and remove devices from a window over SSH, or on the home itself.',
+      ],
+      [new ApiError({ reason: 'Unavailable', message: '' }), 'The home didn’t answer. Try again.'],
+    ] as const) {
+      const view = withServices(<PhonesDialog home="studio" onClose={() => undefined} />, refusing(error))
+      await screen.findByText('Pixel 9')
+      await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+      await userEvent.click(within(screen.getByRole('dialog', { name: 'Remove Pixel 9?' })).getByRole('button', { name: 'Remove' }))
+      expect(await screen.findByText(said)).toBeTruthy()
+      view.unmount()
+    }
+  })
+
+  it('says why a window paired over the network can’t, as its client refuses it, with nothing to try again', async () => {
+    // Its home doesn't list pairing among the calls this window may make: the window's client refuses it before it goes.
+    const { client } = onHomeWindow({}, socketCallsOf(false))
+    withServices(<PhonesDialog home="studio" onClose={() => undefined} />, client)
+    expect(await screen.findByText('Pair and remove devices from a window over SSH, or on the home itself.')).toBeTruthy()
+    expect(screen.queryByText(/another computer yet/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('says why a window an older home refuses codes can’t, with nothing to try again', async () => {
     const { client } = fakeClient({
       getPhoneAccess: vi.fn(async () => {
         throw new ApiError({ reason: 'Forbidden', message: 'Pair and remove devices from a window over SSH, or on the home itself.' })
@@ -109,6 +144,22 @@ describe('pairing a phone from the homes menu', () => {
     withServices(<PhonesDialog home="studio" onClose={() => undefined} />, client)
     expect(await screen.findByText('Pair and remove devices from a window over SSH, or on the home itself.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('offers nothing to try again where the window’s client keeps a code from its home, or its home has none', async () => {
+    for (const [error, said] of [
+      [codedError({ _tag: 'HomeKeeps', call: 'CreatePairingCode' }), 'This home doesn’t take that from a window on another computer yet.'],
+      [homeLacks('CreatePairingCode'), 'This home runs an older Althar, without this yet. Update Althar on the home to use it.'],
+    ] as const) {
+      const { client } = fakeClient({
+        getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
+        createPairingCode: vi.fn(async () => Promise.reject(error)),
+      })
+      const view = withServices(<PhonesDialog home="studio" onClose={() => undefined} />, client)
+      expect(await screen.findByText(said)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+      view.unmount()
+    }
   })
 
   it('shows a remote home’s setup command where its host doesn’t take phones', async () => {

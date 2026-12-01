@@ -98,7 +98,7 @@ describe('the thread recorder, at its edges', () => {
           _tag: 'Notice',
           severity: 'info',
           title: 'MCP server "linear" needs authentication',
-          server: { name: 'linear', status: 'needs-auth' },
+          server: { name: 'linear', status: 'needs-auth', keeper: 'claude' },
         },
         { _tag: 'ToolCall', toolCallId: 'c1', title: 'mcp__linear__save_issue', kind: 'other', status: 'in_progress', server: 'linear' },
         // What the agent sends when a call fails is its id and status alone: the server is the one the call was made to.

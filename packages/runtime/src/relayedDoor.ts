@@ -3,7 +3,7 @@ import { isIPv4, isIPv6 } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { createSecureContext, TLSSocket } from 'node:tls'
 
-import { ApiError, readRelayPass, relayNamesOf } from '@althar/contracts'
+import { type ApiError, readRelayPass, relayNamesOf } from '@althar/contracts'
 import {
   relayLink,
   type RelayAnswer,
@@ -14,7 +14,7 @@ import {
   type RelayLinkEvent,
   type RelayLinkOptions,
 } from '@althar/transport-node'
-import { Clock, Effect, Queue, type Scope } from 'effect'
+import { Clock, Data, Effect, Queue, type Scope } from 'effect'
 
 import { Background } from './Background'
 import { DevicePairings } from './DevicePairings'
@@ -399,15 +399,21 @@ export interface RelayOptions extends Pick<RelayedDoorOptions, 'certificate' | '
 }
 
 /**
+ * Why the home won't serve the relay: told to the host that asked, which says it as its configuration's fault. No
+ * client hears it, so it is no ApiError.
+ */
+export class RelayRefused extends Data.TaggedError('RelayRefused')<{ readonly message: string }> {}
+
+/**
  * Phones in through the relay: the relayed door, the link that brings them
  * to it, and the pass kept current, for as long as the scope is open. Fails
  * only on a pass that isn't this home's; one that has ended waits for its
  * renewal.
  */
-export const serveRelay = (given: RelayOptions): Effect.Effect<RelayLink, ApiError, Services | Scope.Scope> =>
+export const serveRelay = (given: RelayOptions): Effect.Effect<RelayLink, ApiError | RelayRefused, Services | Scope.Scope> =>
   Effect.gen(function* () {
     const instance = yield* Instance
-    const refused = (message: string) => new ApiError({ reason: 'RelayPassInvalid', message })
+    const refused = (message: string) => new RelayRefused({ message })
     const first = readRelayPass(given.pass, { home: instance.homeId, key: given.relayKey.publicKey })
     if (!first.ok)
       return yield* refused(

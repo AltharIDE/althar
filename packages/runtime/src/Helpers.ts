@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
@@ -22,10 +23,9 @@ import { usableModels } from './usableModels'
 import { envelope } from './envelope'
 import { commitTree, git, treeOf } from './git'
 import { scratchOf } from './firstWrite'
-import { FollowUps } from './FollowUps'
+import { FollowUps, type SessionEnd, type TurnEnd } from './FollowUps'
 import { Instance } from './Instance'
 import { makeKeyedLock } from './keyedLock'
-import { Live, type LiveEvent } from './Live'
 import { timestamp } from './records'
 import { Sessions } from './Sessions'
 import { addItem } from './threads'
@@ -58,7 +58,6 @@ type Store =
   | Sessions
   | Ledger
   | Crypto.Crypto
-  | Live
   | FollowUps
   | ToolServer
   | Connectivity
@@ -74,18 +73,21 @@ export const HELPER_HOUR = Duration.hours(1)
 const HOUR_EVERY = Duration.seconds(30)
 /** How much of a helper's result its lead's turn carries; the rest is in the file. */
 const RESULT_WORDS = 8000
+/** Why a helper failed whose lead heard it in start_helper's answer, not as news. */
+const NOT_STARTED = 'Its agent couldn’t start.'
+/** Why a helper failed whose agent went before it was done. */
+const AGENT_WENT = 'Its agent stopped before it was done.'
 
-/** What a helper may call: reading and setting its folder up. Nothing that ships, asks or starts work. */
-const HELPERS_TOOLS = new Set([
-  'read_issue',
-  'read_pull_request',
-  'read_checks',
-  'read_check_log',
-  'screenshot',
-  'install_dependencies',
-  'find_issues',
-  'list_models',
-])
+/** A helper's end told to its lead (`tell`): what is left to do once its lock is let go (`hear`). */
+interface Told {
+  readonly taskId: string
+  /** Its lead's thread; none where its task has none. */
+  readonly lead: string | undefined
+  /** The id of the command its lead was told with, by which its news is found. */
+  readonly once: string
+  /** Whether its lead is started to hear it, where it stopped: not for a helper whose agent went. */
+  readonly wakes: boolean
+}
 
 export interface HelperRow {
   readonly id: string
@@ -129,7 +131,6 @@ export class Helpers extends Context.Service<
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       const instance = yield* Instance
       const sessions = yield* Sessions
-      const live = yield* Live
       const followUps = yield* FollowUps
       const scope = yield* Effect.scope
       const toolServer = yield* ToolServer
@@ -266,7 +267,7 @@ export class Helpers extends Context.Service<
             )
             yield* touchTask(input.taskId)
             if (started._tag === 'Failure') {
-              yield* ended(id, 'failed', 'Its agent couldn’t start.')
+              yield* ended(id, 'failed', NOT_STARTED)
               return `Helper "${name}" couldn't start on ${input.modelName}: its agent didn't start. Start it again on another model, as you judge.`
             }
             if (copy !== undefined)
@@ -280,6 +281,17 @@ export class Helpers extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [lead] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`
           return lead?.id
+        })
+
+      /** A task's lead's thread, with the worktree in whose scratch folder its helpers' results are kept whole. */
+      const leadOf = (taskId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [lead] = yield* sql<{ id: string; path: string | null }>`
+            SELECT t.id, (SELECT w.path FROM workspaces w WHERE w.task_id = t.task_id AND w.access = 'write' AND w.state = 'ready'
+              ORDER BY w.created_at LIMIT 1) AS path
+            FROM threads t WHERE t.task_id = ${taskId} AND t.kind = 'task'`
+          return lead
         })
 
       /** A helper's end, kept: done with its result, stopped, or failed, and why. Its copy, where it had one, goes. */
@@ -348,9 +360,9 @@ export class Helpers extends Context.Service<
 
       /**
        * A helper's turn ended, and it is done: its last message is its result, kept on its thread and as a file in the lead's
-       * scratch folder, then queued to the lead as quiet news, which starts a lead that stopped. Its session ends. Brought
-       * once: two of its turns' ends, or one given again after a restart, may each have waited for it to be done; the one that
-       * marks it done tells its lead, and one after it finds it done already.
+       * scratch folder, then told to the lead (`tell`). Brought once: two of its turns' ends, or one given again after a
+       * restart, may each have waited for it to be done; the one that marks it done tells its lead, and one after it finds it
+       * done already.
        */
       const deliver = (helper: HelperRow & { readonly taskId: string; readonly projectId: ProjectId }) =>
         Effect.gen(function* () {
@@ -369,60 +381,111 @@ export class Helpers extends Context.Service<
             kept === undefined
               ? said_
               : `${said_}\n\nIts work is kept as commit ${kept.head.slice(0, 12)} (${kept.ref}), never pushed. Bring it into your worktree with \`git cherry-pick --no-commit ${kept.from.slice(0, 12)}..${kept.head.slice(0, 12)}\`, settling any conflict as you do with main, then commit it as yours.`
-          const [lead] = yield* sql<{ id: string; path: string | null }>`
-            SELECT t.id, (SELECT w.path FROM workspaces w WHERE w.task_id = t.task_id AND w.access = 'write' AND w.state = 'ready'
-              ORDER BY w.created_at LIMIT 1) AS path
-            FROM threads t WHERE t.task_id = ${helper.taskId} AND t.kind = 'task'`
-          // Kept whole before it is sent: a restart, a compaction or a handover can read it again.
-          let file: string | null = null
+          // Kept whole before it is told: a restart, a compaction or a handover can read it again.
+          const lead = yield* leadOf(helper.taskId)
           if (lead?.path != null) {
             const folder = join(scratchOf(lead.path), 'helpers')
-            file = join(folder, `${helper.id}.md`)
-            const path = file
+            const path = join(folder, `${helper.id}.md`)
             yield* Effect.sync(() => {
               mkdirSync(folder, { recursive: true })
               writeFileSync(path, `# ${helper.name}\n\n${result}\n`)
             }).pipe(Effect.ignore)
           }
-          if (!(yield* ended(helper.id, 'done', result))) return
-          yield* sessions.stop(helper.threadId).pipe(Effect.ignore)
-          if (lead === undefined) return
-          const words = result.split(/\s+/)
-          const carried = words.length > RESULT_WORDS ? `${words.slice(0, RESULT_WORDS).join(' ')} …` : result
-          yield* sessions.send({
-            envelope: yield* envelope('thread.send', { threadId: lead.id }),
-            threadId: lead.id,
-            body: `Helper "${helper.name}" (${helper.model ?? helper.agentId}) ended. What it said, which is its own and not the person's:\n\n${carried}${file === null ? '' : `\n\n(Kept whole in ${file}.)`}`,
-            origin: 'news',
-            quiet: true,
+          return (yield* ended(helper.id, 'done', result)) ? yield* tell(helper.id) : undefined
+        }).pipe((delivery) => delivering.withLock(helper.id, delivery), Effect.flatMap(hear))
+
+      /** The models a helper's lead may use now to start another, by name, as many as its news names. */
+      const usableNow = (projectId: string | undefined) =>
+        Effect.map(usableModels(projectId).pipe(Effect.orElseSucceed(() => [])), (usable) => usable.map((model) => model.name).slice(0, 12))
+
+      /**
+       * A helper's end told to its lead as quiet news, from what was kept of it (`ended`): its result, or why it couldn't go
+       * on with the models the lead may use now to start another, either of which starts a lead that stopped; or that its
+       * agent went, which doesn't. Then its session ends. Told once: told again, it is the same message, by the helper and how
+       * it ended, as Situations tells a lead what the person answered. So what follows from its end, given again after a
+       * restart that came between its being kept and its being told (`heard`), tells it then; one told already says nothing,
+       * and starts a lead only where its news waits still (`hear`). Stopped, it is its stopper's to say; not started,
+       * start_helper's. The models it names are worked out before it is kept failed where they can be (`failedForGood`), as
+       * reading them may take seconds.
+       */
+      const tell = (id: string, models?: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [helper] = yield* sql<HelperRow & { result: string | null; taskId: string; projectId: ProjectId }>`
+            SELECT id, name, thread_id, agent_id, model, state, result, task_id, project_id FROM helpers WHERE id = ${id}`
+          if (helper === undefined || (helper.state !== 'done' && helper.state !== 'failed') || helper.result === NOT_STARTED) return
+          const who = `Helper "${helper.name}" (${helper.model ?? helper.agentId})`
+          const went = helper.state === 'failed' && helper.result === AGENT_WENT
+          const once = `cmd_${createHash('sha256').update(`helper ${helper.state}\u0000${helper.id}`).digest('hex').slice(0, 32)}`
+          const lead = yield* leadOf(helper.taskId)
+          const telling = Effect.gen(function* () {
+            if (lead === undefined) return
+            let body: string
+            if (helper.state === 'done') {
+              const result = helper.result ?? ''
+              const words = result.split(/\s+/)
+              const carried = words.length > RESULT_WORDS ? `${words.slice(0, RESULT_WORDS).join(' ')} …` : result
+              const file = lead.path === null ? null : join(scratchOf(lead.path), 'helpers', `${helper.id}.md`)
+              body = `${who} ended. What it said, which is its own and not the person's:\n\n${carried}${file === null ? '' : `\n\n(Kept whole in ${file}.)`}`
+            } else if (went)
+              body = `${who} stopped before it was done: its agent went. Start it again, on this or another model, as you judge.`
+            else {
+              const others = models ?? (yield* usableNow(helper.projectId))
+              body = `${who} couldn't go on: ${helper.result ?? ''} ${others.length === 0 ? 'No model can be used now.' : `The models you can use now: ${others.join(', ')}. Start it again on one of them with start_helper, as you judge, or do it yourself.`}`
+            }
+            yield* sessions.send({
+              envelope: yield* envelope('thread.send', { threadId: lead.id }, once, instance.systemId),
+              threadId: lead.id,
+              body,
+              origin: 'news',
+              quiet: true,
+            })
           })
-          if (Option.isNone(yield* sessions.running(lead.id))) yield* sessions.startLast(lead.id).pipe(Effect.ignore)
-          yield* touchTask(helper.taskId)
-        }).pipe((delivery) => delivering.withLock(helper.id, delivery))
+          // Its session ends once its lead is told, as ending takes seconds: a quit meanwhile leaves nothing untold. However the
+          // telling went: one that failed leaves no agent at work past its end. One whose agent went has none.
+          yield* went ? telling : telling.pipe(Effect.ensuring(sessions.stop(helper.threadId).pipe(Effect.ignore)))
+          const told: Told = { taskId: helper.taskId, lead: lead?.id, once, wakes: !went }
+          return told
+        })
+
+      /**
+       * Once a helper's lead is told (`tell`), and the helper's lock let go: its lead started to hear it where its news waits
+       * still, and its card moved. One at work hears it after its turn; one that heard it already, or whose task settled,
+       * isn't started (ADR-068). Out of the lock, so a lead slow to start holds back no other end of the helper's, nor its hour.
+       */
+      const hear = (told: Told | undefined) =>
+        Effect.gen(function* () {
+          if (told === undefined) return
+          const sql = yield* SqlClient.SqlClient
+          if (told.lead !== undefined && told.wakes) {
+            const [waits] = yield* sql<{
+              one: number
+            }>`SELECT 1 AS one FROM user_inputs WHERE command_id = ${told.once} AND state = 'queued'`
+            if (waits !== undefined && Option.isNone(yield* sessions.running(told.lead)) && !(yield* settled(told.taskId)))
+              yield* sessions.startLast(told.lead).pipe(Effect.ignore)
+          }
+          yield* touchTask(told.taskId)
+        })
 
       /** Tries a helper's failing service again, by turn: how many times it has, kept for this run of Althar. */
       const tries = new Map<string, number>()
 
-      /** A helper that can't go on, told to its lead at once, with the models it may use now to start another. */
-      const failedForGood = (helper: HelperRow & { readonly taskId: string }, why: string) =>
+      /**
+       * A helper that can't go on, told to its lead at once (`tell`), with the models it may use now to start another: worked
+       * out first, as reading them may take seconds, so what comes between its being kept failed and its being told is short.
+       */
+      const failedForGood = (helper: { readonly id: string }, why: string) =>
         Effect.gen(function* () {
-          if (!(yield* ended(helper.id, 'failed', why))) return
-          yield* sessions.stop(helper.threadId).pipe(Effect.ignore)
-          const lead = yield* leadThreadOf(helper.taskId)
-          if (lead === undefined) return yield* touchTask(helper.taskId)
-          const [project] = yield* (yield* SqlClient.SqlClient)<{ projectId: string }>`
-            SELECT project_id FROM tasks WHERE id = ${helper.taskId}`
-          const usable = yield* usableModels(project?.projectId).pipe(Effect.orElseSucceed(() => []))
-          const others = usable.map((model) => model.name).slice(0, 12)
-          yield* sessions.send({
-            envelope: yield* envelope('thread.send', { threadId: lead }),
-            threadId: lead,
-            body: `Helper "${helper.name}" (${helper.model ?? helper.agentId}) couldn't go on: ${why} ${others.length === 0 ? 'No model can be used now.' : `The models you can use now: ${others.join(', ')}. Start it again on one of them with start_helper, as you judge, or do it yourself.`}`,
-            origin: 'news',
-            quiet: true,
-          })
-          if (Option.isNone(yield* sessions.running(lead))) yield* sessions.startLast(lead).pipe(Effect.ignore)
-          yield* touchTask(helper.taskId)
+          const sql = yield* SqlClient.SqlClient
+          const [row] = yield* sql<{ projectId: string }>`SELECT project_id FROM helpers WHERE id = ${helper.id}`
+          const models = yield* usableNow(row?.projectId)
+          const told = yield* delivering.withLock(
+            helper.id,
+            Effect.gen(function* () {
+              return (yield* ended(helper.id, 'failed', why)) ? yield* tell(helper.id, models) : undefined
+            }),
+          )
+          yield* hear(told)
         })
 
       /** A helper's turn failed: its service tried again after each pause, then its lead hears with the models it may use. */
@@ -477,16 +540,22 @@ export class Helpers extends Context.Service<
       /**
        * A helper's turn ended, or its session went. After a restart, one at work is carried on as Althar starts (`carryOn`),
        * so of a turn's end an earlier launch didn't follow only its result goes to its lead: safe twice, as a helper's result
-       * goes once, as it stops being at work.
+       * goes once, as it stops being at work; and of a session's end, nothing. One no longer at work may have ended in the
+       * earlier launch, which stopped before its lead was told: told now, once (`tell`).
        */
-      const heard = (event: LiveEvent, afterRestart = false) =>
+      const heard = (event: TurnEnd | SessionEnd, afterRestart: boolean) =>
         Effect.gen(function* () {
-          if (event._tag !== 'TurnEnded' && event._tag !== 'SessionEnded') return
           const sql = yield* SqlClient.SqlClient
           const [helper] = yield* sql<HelperRow & { taskId: string; projectId: ProjectId }>`
-            SELECT id, name, thread_id, agent_id, model, state, task_id, project_id FROM helpers
-            WHERE thread_id = ${event.threadId} AND state = 'working'`
+            SELECT id, name, thread_id, agent_id, model, state, task_id, project_id FROM helpers WHERE thread_id = ${event.threadId}`
           if (helper === undefined) return
+          // Told on a fiber of its own, so a lead slow to start holds back none of what this launch's helpers' ends wait for.
+          if (helper.state !== 'working') {
+            if (afterRestart)
+              yield* followUps.later('Helpers.tell', provide(Effect.flatMap(delivering.withLock(helper.id, tell(helper.id)), hear)), scope)
+            return
+          }
+          if (event._tag === 'SessionEnded' && afterRestart) return
           if (event._tag === 'SessionEnded') {
             // Gone before it was done: the lead hears, and starts it again as it judges.
             yield* Effect.sleep(Duration.millis(200))
@@ -494,17 +563,8 @@ export class Helpers extends Context.Service<
             if (still?.state !== 'working') return
             // Its task settled, which stops everything of it: it stops with it, and its lead isn't woken (ADR-068).
             if (yield* settled(helper.taskId)) return yield* ended(helper.id, 'stopped', 'Its task settled.')
-            yield* ended(helper.id, 'failed', 'Its agent stopped before it was done.')
-            const lead = yield* leadThreadOf(helper.taskId)
-            if (lead !== undefined)
-              yield* sessions.send({
-                envelope: yield* envelope('thread.send', { threadId: lead }),
-                threadId: lead,
-                body: `Helper "${helper.name}" (${helper.model ?? helper.agentId}) stopped before it was done: its agent went. Start it again, on this or another model, as you judge.`,
-                origin: 'news',
-                quiet: true,
-              })
-            return yield* touchTask(helper.taskId)
+            if (yield* ended(helper.id, 'failed', AGENT_WENT)) yield* hear(yield* delivering.withLock(helper.id, tell(helper.id)))
+            return
           }
           // A turn that failed on its service is tried again, then its lead hears; one stopped is the stopper's to say.
           if (event.state === 'failed') {
@@ -601,23 +661,20 @@ export class Helpers extends Context.Service<
         ),
       )
 
-      const listened = (event: LiveEvent, afterRestart = false) =>
-        provide(heard(event, afterRestart)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause)))
-      // A helper's turn's end as what follows from it (FollowUps.ts), in its place among the sessions Live says went, which
-      // `Helpers.heard` hears.
-      yield* followUps.afterTurn('Helpers.afterTurn', (turn, { afterRestart }) => listened(turn, afterRestart), {
-        among: { name: 'Helpers.heard', events: yield* live.subscribe, heard: (event) => listened(event) },
-      })
+      // A helper's turn's end, and its session's, as what follows from them (FollowUps.ts), in the order they came.
+      yield* followUps.after('Helpers.afterEnd', ['TurnEnded', 'SessionEnded'], (ended, { afterRestart }) =>
+        provide(heard(ended, afterRestart)),
+      )
 
-      // A helper reads and works in its folder; it ships nothing, asks nothing and starts no helpers. Its lead's report waits
-      // for its helpers: finish_step is refused while one works, naming each.
+      // A helper reads and works in its folder; it ships nothing, asks nothing and starts no helpers: it may call only what is
+      // defined for it (`inHelper`). Its lead's report waits for its helpers: finish_step is refused while one works, naming each.
       yield* toolServer.guard('lead', (tool, access) =>
         provide(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             const [helper] = yield* sql<{ name: string }>`SELECT name FROM helpers WHERE thread_id = ${access.threadId}`
             if (helper !== undefined)
-              return HELPERS_TOOLS.has(tool.name)
+              return tool.inHelper === true
                 ? null
                 : `You are a helper: ${tool.name} isn't yours. Do what you were asked in your folder, and end your turn with your result.`
             if (tool.name !== 'finish_step' || access.taskId === null) return null

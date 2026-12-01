@@ -1,7 +1,7 @@
-import { type Fetch, makeServiceApi, type Product, products } from '@althar/connectors'
+import { type Fetch, type Product, products } from '@althar/connectors'
 import { assert, describe, it } from '@effect/vitest'
 import { makeFakeService } from '@althar/connectors/testing'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Logger } from 'effect'
 
 import { Connectors } from '../src/Config'
 import { Connections } from '../src/Connections'
@@ -11,93 +11,19 @@ import { Projects } from '../src/Projects'
 import * as Runtime from '../src/Runtime'
 import { callTool, hosted, repository, runtime, turnsFor } from './support'
 
-import { bitbucketThreadRequest, reviewerRequest } from '../src/integrationHostTools'
-
-describe('adding pull request reviewers', () => {
-  it.effect('resolves and reopens Bitbucket conversations without changing their text', () =>
-    Effect.gen(function* () {
-      const api = makeServiceApi('bitbucket_dc', {
-        apiUrl: 'https://host.test/rest/api/latest',
-        webUrl: 'https://host.test',
-        credential: Effect.succeed({ kind: 'bearer', token: 'test-token' }),
-        fetch: async () => new Response(JSON.stringify({ version: 4, text: 'Original comment' })),
-      })
-      assert.deepStrictEqual(yield* bitbucketThreadRequest('bitbucket_dc', api, '/pulls/1', '42', true), {
-        method: 'PUT',
-        path: '/pulls/1/comments/42',
-        body: { version: 4, state: 'RESOLVED' },
-      })
-      assert.deepStrictEqual(yield* bitbucketThreadRequest('bitbucket_cloud', api, '/pulls/1', '42', false), {
-        method: 'DELETE',
-        path: '/pulls/1/comments/42/resolve',
-        body: {},
-      })
-    }),
-  )
-  it.effect('asks GitHub for reviewers and teams at once, and refuses what a host can’t take', () =>
-    Effect.gen(function* () {
-      const api = makeServiceApi('github', {
-        apiUrl: 'https://api.github.test',
-        webUrl: 'https://github.test',
-        credential: Effect.succeed({ kind: 'bearer', token: 'test-token' }),
-        fetch: async () => new Response(JSON.stringify({ version: 2 })),
-      })
-      assert.deepStrictEqual(yield* reviewerRequest('github', api, '/pulls/1', ['ada'], ['core']), {
-        method: 'POST',
-        path: '/pulls/1/requested_reviewers',
-        body: { reviewers: ['ada'], team_reviewers: ['core'] },
-      })
-      // GitLab takes user ids, not names, and GitHub's threads have no resolution this asks for.
-      assert.isDefined(yield* Effect.flip(reviewerRequest('gitlab', api, '/pulls/1', ['ada'], [])))
-      assert.isDefined(yield* Effect.flip(bitbucketThreadRequest('github', api, '/pulls/1', '42', true)))
-      assert.deepStrictEqual(yield* bitbucketThreadRequest('bitbucket_cloud', api, '/pulls/1', '42', true), {
-        method: 'POST',
-        path: '/pulls/1/comments/42/resolve',
-        body: {},
-      })
-      assert.deepStrictEqual(yield* bitbucketThreadRequest('bitbucket_dc', api, '/pulls/1', '42', false), {
-        method: 'PUT',
-        path: '/pulls/1/comments/42',
-        body: { version: 2, state: 'OPEN' },
-      })
-    }),
-  )
-  for (const fixture of [
-    {
-      product: 'gitlab' as const,
-      current: { reviewers: [{ id: 12 }, { id: 21 }] },
-      asked: ['21', '34'],
-      expected: { reviewer_ids: [12, 21, 34] },
-    },
-    {
-      product: 'bitbucket_cloud' as const,
-      current: { reviewers: [{ uuid: '{ada}' }, { uuid: '{bea}' }] },
-      asked: ['{bea}', '{cy}'],
-      expected: { reviewers: [{ uuid: '{ada}' }, { uuid: '{bea}' }, { uuid: '{cy}' }] },
-    },
-    {
-      product: 'bitbucket_dc' as const,
-      current: { version: 7, reviewers: [{ user: { name: 'ada' } }, { user: { name: 'bea' } }] },
-      asked: ['bea', 'cy'],
-      expected: { version: 7, reviewers: [{ user: { name: 'ada' } }, { user: { name: 'bea' } }, { user: { name: 'cy' } }] },
-    },
-  ])
-    it.effect(`preserves existing reviewers and deduplicates additions on ${fixture.product}`, () =>
-      Effect.gen(function* () {
-        const api = makeServiceApi(fixture.product, {
-          apiUrl: 'https://host.test/api',
-          webUrl: 'https://host.test',
-          credential: Effect.succeed({ kind: 'bearer', token: 'test-token' }),
-          fetch: async () => new Response(JSON.stringify(fixture.current)),
-        })
-        const request = yield* reviewerRequest(fixture.product, api, '/pulls/1', fixture.asked, [])
-        assert.strictEqual(request.method, 'PUT')
-        assert.deepStrictEqual(request.body, fixture.expected)
-      }),
-    )
-})
+// What each host's calls build is tested with its adapter (packages/connectors/tests/hosting.test.ts); here, the tools that send them.
 
 const path = ['meridian', 'api']
+
+/** The tools' failures the runtime logged: a refusal of Althar's own is said to the agent, and logs nothing. */
+const failures = () => {
+  const lines: Array<string> = []
+  const logger = Logger.make((options) => {
+    const said = String(Array.isArray(options.message) ? options.message[0] : options.message)
+    if (said.startsWith("Althar's tool ")) lines.push(said)
+  })
+  return { lines, layer: Logger.layer([logger]) }
+}
 
 const hostTools = (
   product: Extract<Product, 'github' | 'gitlab' | 'bitbucket_cloud' | 'bitbucket_dc'>,
@@ -199,6 +125,65 @@ describe('pull request tools across code hosts', () => {
       )
       assert.isTrue(pathSent.some((one) => one.endsWith(`/pulls/${pull.number}/requested_reviewers`)))
     }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('refuses as Althar what a host can’t take, in Althar’s own words, without asking the host for it', () => {
+    const sent: Array<string> = []
+    const github = hostTools('github', {
+      webUrl: 'https://github.com',
+      fetch: async (url, init) => {
+        sent.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+        // The thread is another pull request's.
+        return Response.json({ data: { node: { pullRequest: { url: 'https://github.com/meridian/api/pull/999' } } } })
+      },
+    })
+    const pull = github.service.addPullRequest({ path, title: 'Retry', author: 'ada' })
+    const logged = failures()
+    return Effect.gen(function* () {
+      const { access, turn, connect } = yield* github.open
+      yield* connect
+      assert.strictEqual(
+        yield* callTool(access, 'search_pull_requests', { query: 'retry', page: 11, limit: 100 }),
+        'GitHub Search returns at most 1000 matches per query. Split by created or updated dates and search each range.',
+      )
+      assert.lengthOf(sent, 0)
+      const message = yield* turn('Resolve that thread')
+      assert.strictEqual(
+        yield* callTool(access, 'resolve_review_thread', { pull_request: pull.url, thread: 'PRRT_1', message }),
+        'That review thread belongs to another pull request.',
+      )
+      // Only the read of whose thread it is went: nothing was resolved.
+      assert.deepStrictEqual(sent, ['POST /graphql'])
+      assert.deepStrictEqual(logged.lines, [])
+    }).pipe(Effect.provide(github.layer), Effect.provide(logged.layer))
+  })
+
+  it.live('refuses a GitLab reviewer by name in Althar’s own words, without asking GitLab', () => {
+    const sent: Array<string> = []
+    const h = hostTools('gitlab', {
+      webUrl: 'https://gitlab.com',
+      fetch: async (url, init) => {
+        sent.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+        return Response.json({ reviewers: [] })
+      },
+    })
+    const pull = h.service.addPullRequest({ path, title: 'Retry', author: 'ada' })
+    const logged = failures()
+    return Effect.gen(function* () {
+      const { access, turn, connect } = yield* h.open
+      yield* connect
+      const message = yield* turn('Ask Bea to review')
+      assert.strictEqual(
+        yield* callTool(access, 'request_pull_request_reviewers', {
+          pull_request: `https://gitlab.com/meridian/api/-/merge_requests/${pull.number}`,
+          reviewers: ['bea'],
+          message,
+        }),
+        'GitLab reviewers are numeric user IDs; read /users with code_host_api to resolve names.',
+      )
+      assert.lengthOf(sent, 0)
+      assert.deepStrictEqual(logged.lines, [])
+    }).pipe(Effect.provide(h.layer), Effect.provide(logged.layer))
   })
 
   it.live('pages GitLab search, keeps reviewer requests individual, and reopens its discussion', () => {

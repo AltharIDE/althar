@@ -1,4 +1,4 @@
-import type { ApiError, PortLike } from '@althar/contracts'
+import type { ApiError, NewServer, PortLike } from '@althar/contracts'
 import type { LocalApiEndpoint, RelayLink } from '@althar/transport-node'
 import { Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
@@ -10,12 +10,12 @@ import { DevicePairings, type PhoneSwitch } from './DevicePairings'
 import { envelope } from './envelope'
 import { type Failure, Failures } from './Failures'
 import { Folders } from './Folders'
-import { type AgentFact, atWork, type AtWork, reportFacts, storeNames, storeSize } from './hostReads'
+import { type AgentFact, atWork, type AtWork, type OwnSkill, ownServers, ownSkills, reportFacts, storeNames, storeSize } from './hostReads'
 import { Instance } from './Instance'
 import { MachineLoad } from './MachineLoad'
 import { listenNetworkApi, type NetworkApiOptions } from './networkApi'
 import { type OpenedProject, Projects } from './Projects'
-import { type RelayOptions, serveRelay } from './relayedDoor'
+import { type RelayOptions, type RelayRefused, serveRelay } from './relayedDoor'
 import type { RuntimeLayerOptions } from './Runtime'
 import { settledAmong, settling } from './settled'
 import { ToolServer } from './ToolServer'
@@ -53,7 +53,7 @@ export interface Host {
    * serves only what a paired phone may ask through it (apps/relay/PROTOCOL.md, section 9), to the same certificate and
    * key as `listenNetwork`.
    */
-  readonly serveRelay: (options: RelayOptions) => Effect.Effect<RelayLink, ApiError, Scope.Scope>
+  readonly serveRelay: (options: RelayOptions) => Effect.Effect<RelayLink, ApiError | RelayRefused, Scope.Scope>
   /** Lets a window turn the listener for phones on and off with `change`, which is on or off as the host starts. */
   readonly phones: (change: PhoneSwitch, on: boolean) => Effect.Effect<void>
   /** Opens a folder as a project on the host's own word, as its operator sets a home up: no client's command. */
@@ -99,6 +99,12 @@ export interface Host {
   >
   /** The names a report may carry, for the host to hide: the projects', and the rows that name repositories. */
   readonly names: Effect.Effect<Effect.Success<typeof storeNames>, SqlError.SqlError>
+  /**
+   * The person's own MCP servers here, as a server is added, and the skills they added from GitHub, each at the commit
+   * they approved: for the desktop's main process to add to a home a window is on, the window told only their names.
+   */
+  readonly ownServers: Effect.Effect<ReadonlyArray<NewServer>>
+  readonly ownSkills: Effect.Effect<ReadonlyArray<OwnSkill>>
 }
 
 /**
@@ -136,6 +142,8 @@ export const startHost = (options: HostOptions) =>
       work: atWork.pipe(Effect.provideContext(context)),
       facts: (threadId) => reportFacts(threadId).pipe(Effect.provideContext(context)),
       names: storeNames.pipe(Effect.provideContext(context)),
+      ownServers: ownServers.pipe(Effect.provideContext(context)),
+      ownSkills: ownSkills.pipe(Effect.provideContext(context)),
     }
     return host
   })

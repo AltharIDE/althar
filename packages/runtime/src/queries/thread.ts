@@ -25,7 +25,7 @@ import { Coordinator } from '../Coordinator'
 import { changedFiles } from '../diffs'
 import { beforeShipReviewStep, changedWords, smallChangeOf, smallChangeSkips } from '../smallChange'
 import { afterMergeNow } from '../afterMergeReview'
-import { evidenceGallery } from '../evidenceGallery'
+import { reportsAndGallery } from '../evidenceGallery'
 import { graphOf, type RunRows, type StepRow } from '../graph'
 import { picturesOf } from '../handed'
 import { shipUnderWayOf, taskShipRoute } from '../shipRoute'
@@ -108,7 +108,7 @@ const ROUND_ASK = `(i.kind = 'user_message' AND coalesce(u.state, 'delivered') =
 
 /** A thread as its screen shows it: a task's, with its head, or a project's coordinator's; each a page of its items at a time. */
 export const threadReads = (
-  { run, instance, readAt, live, launches, itemRows, linksOf, gitOf, worktreesOf }: QueriesKit,
+  { run, onReaders, instance, readAt, live, launches, itemRows, linksOf, gitOf, worktreesOf }: QueriesKit,
   { keptCard, cardOf }: Cards,
 ) => {
   /** The session working on a thread now, as a screen shows it. */
@@ -684,12 +684,11 @@ export const threadReads = (
       // What the store says comes first, together, so it is as of the cursor; git after.
       const { items, earlier, turns } = yield* pageOf(threadId, page, true)
       // Its steps' reports, whatever page they're on: the task's finished view is read from the lead's, its graph from all.
-      const { reports, gallery } = yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const reports = (yield* itemRows(threadId, { reports: true, limit: REPORTS })).items.map(itemOf)
-          return { reports, gallery: yield* evidenceGallery(threadId) }
-        }),
+      const { reports: reportRows, gallery } = yield* reportsAndGallery(
+        threadId,
+        Effect.map(itemRows(threadId, { reports: true, limit: REPORTS }), (page) => page.items),
       )
+      const reports = reportRows.map(itemOf)
       // The tasks its lead started, all of them: its thread's page may not reach the line that says so.
       const started = yield* sql<{ taskId: string; slug: string; title: string; threadId: string }>`
         SELECT k.id AS task_id, k.slug AS slug, k.title AS title, t.id AS thread_id
@@ -703,8 +702,8 @@ export const threadReads = (
         askerAgentId: string | null
         askerModel: string | null
       }>`
-        SELECT a.id, a.kind, a.payload, a.created_at, (SELECT agent_id FROM provider_sessions WHERE id = json_extract(a.payload, '$.sessionId')) AS asker_agent_id,
-          (SELECT model FROM provider_sessions WHERE id = json_extract(a.payload, '$.sessionId')) AS asker_model
+        SELECT a.id, a.kind, a.payload, a.created_at, (SELECT agent_id FROM provider_sessions WHERE id = a.provider_session_id) AS asker_agent_id,
+          (SELECT model FROM provider_sessions WHERE id = a.provider_session_id) AS asker_model
         FROM attention_requests a WHERE a.task_id = ${head.taskId} AND a.state = 'open' ORDER BY a.created_at`
       // Since when the step it is on has run, or been held.
       const [onStep] = yield* sql<{ admittedAt: string }>`
@@ -1071,7 +1070,7 @@ export const threadReads = (
     })
 
   return {
-    thread: (threadId, page) => run(thread(threadId, page)),
-    coordinator: (projectId, page) => run(coordinator(projectId, page)),
+    thread: (threadId, page) => run(onReaders(thread(threadId, page))),
+    coordinator: (projectId, page) => run(onReaders(coordinator(projectId, page))),
   } satisfies Partial<Queries['Service']>
 }

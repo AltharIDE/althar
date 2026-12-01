@@ -2,11 +2,12 @@ import type { PlaceTo, TaskPlaced } from './taskPlaces'
 import { readGoal } from './threadGoals'
 import { createHash } from 'node:crypto'
 import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRoute } from '@althar/contracts'
-import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId, taskLifecycle, transition } from '@althar/domain'
+import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
 import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { moveAttention } from './attentionRequests'
 import { Background } from './Background'
 import { Busy, type Order } from './Busy'
 import { touchCard } from './cards'
@@ -83,11 +84,13 @@ import {
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from './planParameters'
 import { type Placed, makeRunRecovery } from './runRecovery'
 import { makeRunShipping } from './runShipping'
+import { moveRun } from './runStates'
 import { makeRunTools } from './runTools'
 import { Sessions } from './Sessions'
 import { type GiveUp, watchStalls } from './Stalls'
-import { codexHomeOf, diagnose } from './startCause'
+import { diagnose, sessionLogs } from './startCause'
 import { type StandIn, standInOf } from './standIn'
+import { moveTask } from './taskStates'
 import { addItem } from './threads'
 import { ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
@@ -261,6 +264,8 @@ export class Runs extends Context.Service<
       readonly steps: ReadonlyArray<PlanStep>
       readonly actorId: ActorId
       readonly atShip?: boolean | undefined
+      /** False for a change without the person's word (a socket's): refused where it would stop a review or drop the one after the merge. */
+      readonly word?: boolean | undefined
     }): Effect.Effect<TeamChanged, unknown>
     /**
      * Opens the round a quick task made a change after its last run ended
@@ -347,8 +352,8 @@ export class Runs extends Context.Service<
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
-      // The Codex home each account's sessions run with, where Codex's own log of them is (DEV-285).
-      const homeOf = codexHomeOf(yield* Accounts)
+      // Each agent's own log of an account's sessions, where it keeps one, as the sessions run with it (DEV-285).
+      const logOf = sessionLogs(yield* Accounts, yield* Agents)
       const sessions = yield* Sessions
       const leftBehind = yield* LeftBehind
       const mergeReviews = yield* MergeReviews
@@ -694,7 +699,7 @@ export class Runs extends Context.Service<
           const at = yield* timestamp
           yield* change('run_attempts', run.runAttemptId, { state, endedAt: at })
           yield* change('workflow_executions', run.executionId, { state, endedAt: at })
-          const revision = yield* change('runs', run.runId, { state, endedAt: at })
+          const revision = yield* moveRun(run.runId, { to: state, set: { endedAt: at }, by: 'Runs.ends' })
           yield* fact({
             projectId: run.projectId,
             aggregateType: 'run',
@@ -825,10 +830,7 @@ export class Runs extends Context.Service<
                 Effect.gen(function* () {
                   const [now] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${taskId}`
                   if (now?.state !== 'done') return
-                  const revision = yield* change('tasks', taskId, {
-                    state: yield* transition(taskLifecycle, 'done', 'open'),
-                    settledAt: null,
-                  })
+                  const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null }, by: 'Runs.publish' })
                   yield* fact({
                     projectId: task.projectId,
                     aggregateType: 'task',
@@ -1063,7 +1065,7 @@ export class Runs extends Context.Service<
                   agentId: classed.agentId,
                   deviceId: instance.deviceId,
                   said: classed.detail ?? '',
-                  homeOf,
+                  logOf,
                 })
               : undefined
           const told: StuckInfo =
@@ -1249,7 +1251,7 @@ export class Runs extends Context.Service<
           const open = yield* sql<{ id: string }>`
             SELECT id FROM attention_requests WHERE task_id = ${run.taskId} AND kind = 'stuck' AND state = 'open'`
           for (const call of open) {
-            const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+            const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Runs.unstuck' })
             yield* fact({
               projectId: run.projectId,
               aggregateType: 'attention_request',
@@ -1269,7 +1271,7 @@ export class Runs extends Context.Service<
             SELECT task_id AS taskId FROM threads WHERE id = ${threadId} AND kind = 'task'`
           const [open] = yield* sql<{ id: string }>`
             SELECT id FROM attention_requests
-            WHERE ((kind = 'question' AND json_extract(payload, '$.threadId') = ${threadId}
+            WHERE ((kind = 'question' AND thread_id = ${threadId}
                 AND (state = 'open' OR (state = 'answered' AND json_extract(payload, '$.waitsForPlace') IS NOT NULL)))
               OR (${thread?.taskId ?? ''} <> '' AND kind = 'stuck' AND state = 'open' AND task_id = ${thread?.taskId ?? ''}
                 AND json_extract(payload, '$.why') = 'waiting_on_person')) LIMIT 1`
@@ -1305,7 +1307,7 @@ export class Runs extends Context.Service<
               AND json_extract(payload, '$.why') = 'waiting_on_person'`
           for (const call of open) {
             const at = yield* timestamp
-            const revision = yield* change('attention_requests', call.id, { state: 'answered', answeredAt: at })
+            const revision = yield* moveAttention(call.id, { to: 'answered', set: { answeredAt: at }, by: 'Runs.answerWaiting' })
             yield* fact({
               projectId: call.projectId,
               aggregateType: 'attention_request',
@@ -2646,7 +2648,7 @@ export class Runs extends Context.Service<
         unavailable,
       } = makeRunCapacity({
         agentsHere,
-        homeOf,
+        logOf,
         autoModels,
         get carryOn(): RunCapacityDependencies['carryOn'] {
           return carryOn
@@ -2710,7 +2712,7 @@ export class Runs extends Context.Service<
               const [still] = yield* sql<{ state: string }>`SELECT state FROM task_plans WHERE id = ${planId}`
               if (still?.state !== 'accepted') return
               if (task?.state === 'draft') {
-                const revision = yield* change('tasks', plan.taskId, { state: 'open' })
+                const revision = yield* moveTask(plan.taskId, { to: 'open', by: 'Runs.run' })
                 yield* fact({
                   projectId: plan.projectId,
                   aggregateType: 'task',
@@ -2940,19 +2942,21 @@ export class Runs extends Context.Service<
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep where the person’s turn began', cause))),
       )
 
-      // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs. A turn's end is
-      // checked as what follows from it (FollowUps.ts), in its place among what Live says of sessions, the person and the
-      // connection, which `Runs.watch` hears; after a restart, which carries a step on itself (runRecovery.ts), only a quick
-      // task's first write is looked for again, which is safe twice: it branches only a worktree with no branch yet.
+      // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs, as what follows
+      // from it (FollowUps.ts), in its place among what Live says of the person, a turn's start and the connection, which
+      // `Runs.watch` hears; after a restart, which carries a step on itself (runRecovery.ts), only a quick task's first write
+      // is looked for again, which is safe twice: it branches only a worktree with no branch yet.
       const checked = (effect: Effect.Effect<void, unknown, Store>) =>
         provide(effect).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
           ),
         )
-      yield* (yield* FollowUps).afterTurn(
-        'Runs.afterTurn',
-        (turn, { afterRestart }) => checked(afterRestart ? firstWriteOn(turn.threadId) : watch(turn)),
+      yield* (yield* FollowUps).after(
+        'Runs.afterEnd',
+        ['TurnEnded', 'SessionEnded'],
+        // Left to fail there, where what failed is kept with what followed.
+        (ended, { afterRestart }) => provide(afterRestart ? firstWriteOn(ended.threadId) : watch(ended)),
         { among: { name: 'Runs.watch', events: yield* live.subscribe, heard: (event) => checked(watch(event)) } },
       )
 
@@ -3140,7 +3144,7 @@ export class Runs extends Context.Service<
         const sql = yield* SqlClient.SqlClient
         const rows = yield* sql<{ id: string; taskId: string; kind: string; since: string }>`
           SELECT q.id, q.task_id, t.kind, json_extract(q.payload, '$.waitsForPlace') AS since
-          FROM attention_requests q JOIN threads t ON t.id = json_extract(q.payload, '$.threadId')
+          FROM attention_requests q JOIN threads t ON t.id = q.thread_id
           JOIN tasks k ON k.id = q.task_id JOIN projects p ON p.id = q.project_id
           WHERE q.kind = 'question' AND q.state = 'answered' AND json_extract(q.payload, '$.waitsForPlace') IS NOT NULL
             AND k.state IN ('draft', 'open') AND p.archived_at IS NULL
@@ -3455,7 +3459,7 @@ export class Runs extends Context.Service<
               const open = yield* sql<{ id: string }>`
                 SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind = 'checkout' AND state = 'open'`
               for (const call of open) {
-                const withdrawn = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const withdrawn = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Runs.changeWaiting' })
                 yield* fact({
                   projectId: current.projectId,
                   aggregateType: 'attention_request',
@@ -3506,7 +3510,7 @@ export class Runs extends Context.Service<
             const calls = yield* sql<{ id: string }>`
               SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind IN ('checkout', 'stuck') AND state = 'open'`
             for (const call of calls) {
-              const withdrawn = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+              const withdrawn = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Runs.unstart' })
               yield* fact({
                 projectId: current.projectId,
                 aggregateType: 'attention_request',
@@ -3519,7 +3523,7 @@ export class Runs extends Context.Service<
             yield* change('run_attempts', current.runAttemptId, { state: 'interrupted', endedAt: at })
             yield* change('workflow_executions', current.executionId, { state: 'cancelled', endedAt: at })
             // Detached from its plan, which waits to be started: a start makes its run anew.
-            const revision = yield* change('runs', current.runId, { state: 'cancelled', endedAt: at, planId: null })
+            const revision = yield* moveRun(current.runId, { to: 'cancelled', set: { endedAt: at, planId: null }, by: 'Runs.unstart' })
             yield* fact({
               projectId: current.projectId,
               aggregateType: 'run',
@@ -3536,7 +3540,7 @@ export class Runs extends Context.Service<
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
               const [on] = yield* sql<{ taskId: string | null; kind: string | null }>`
-                SELECT q.task_id, t.kind FROM attention_requests q LEFT JOIN threads t ON t.id = json_extract(q.payload, '$.threadId')
+                SELECT q.task_id, t.kind FROM attention_requests q LEFT JOIN threads t ON t.id = q.thread_id
                 WHERE q.id = ${input.attentionId}`
               const onward = (told: Answered) =>
                 told.told

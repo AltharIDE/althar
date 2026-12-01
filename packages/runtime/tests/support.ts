@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { type AgentDefinition, type AgentId, agents as registry, type SessionOptions } from '@althar/provider-adapters'
+import { type AgentDefinition, type AgentId, agents as registry, PLAIN_STRATEGY, type SessionOptions } from '@althar/provider-adapters'
 import { codexLikeMeanings, fakeAgent, type FakeAgentOptions, fakeAgentMain } from '@althar/provider-adapters/testing'
 import { Clock, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -227,6 +227,9 @@ export const definition = (
   reviewing: {},
   knownGaps: [],
   ownHelpers: { off: true, how: 'nothing of its own', kept: 'none' },
+  // Where agents differ, as the registry's agent of the same id says it, so the runtime takes each one's ways as it would
+  // that agent's; an id the registry hasn't has none.
+  strategy: registry[id as AgentId]?.strategy ?? PLAIN_STRATEGY,
 })
 
 /**
@@ -658,7 +661,7 @@ export const endTurn = (turn: Omit<TurnEnd, '_tag'>) =>
     const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${turn.threadId}`
     if (thread === undefined) return yield* Effect.die(new Error(`No thread ${turn.threadId} to end a turn on.`))
     const ended: TurnEnd = { _tag: 'TurnEnded', ...turn }
-    const owed = yield* sql.withTransaction(followUps.turnEnded(thread.projectId, ended))
+    const owed = yield* sql.withTransaction(followUps.owe(thread.projectId, ended))
     yield* Effect.uninterruptible(Effect.andThen(followUps.release(owed), live.publish(ended)))
   })
 

@@ -15,7 +15,7 @@ import type { Queries } from '../Queries'
 import type { QueriesKit } from './kit'
 
 /** A task's changes and the code a thread names: one file's diff, what its reviews found, the comments on its lines, and the files where its agent works. */
-export const codeReads = ({ run, instance, config, worktreesOf, removedDiff }: QueriesKit) => {
+export const codeReads = ({ run, onReaders, instance, config, worktreesOf, removedDiff }: QueriesKit) => {
   /** One file a task changed, as a diff from its base to its worktree on this device; in several repositories, named under its repository's. */
   const diffOf = (taskId: string, path: string, untouched = false) =>
     Effect.gen(function* () {
@@ -184,13 +184,15 @@ export const codeReads = ({ run, instance, config, worktreesOf, removedDiff }: Q
     })
 
   return {
-    fileDiff: (taskId, path, untouched) => run(diffOf(taskId, path, untouched)),
-    findings: (taskId, review) => run(findingsOf(taskId, review)),
-    lineComments: (taskId) => run(Effect.flatMap(commentedWorktrees(taskId), (worktrees) => lineCommentsOf(taskId, worktrees))),
+    fileDiff: (taskId, path, untouched) => run(onReaders(diffOf(taskId, path, untouched))),
+    findings: (taskId, review) => run(onReaders(findingsOf(taskId, review))),
+    lineComments: (taskId) => run(onReaders(Effect.flatMap(commentedWorktrees(taskId), (worktrees) => lineCommentsOf(taskId, worktrees)))),
+    // What a message sends with it, read as the person sends it: a command's, not a screen's.
     keepLineComments: (threadId, comments) => run(keptComments(threadId, comments)),
-    codeRoots: (threadId) => run(codeRoots(threadId)),
-    findCode: (threadId, messages) => run(codeFound(threadId, messages)),
-    readCode: (threadId, path, commit, line) => run(Effect.flatMap(codeRoots(threadId), (place) => readCode(place, path, commit, line))),
-    readCodeImage: (threadId, path) => run(Effect.flatMap(codeRoots(threadId), (place) => readCodeImage(place, path))),
+    codeRoots: (threadId) => run(onReaders(codeRoots(threadId))),
+    findCode: (threadId, messages) => run(onReaders(codeFound(threadId, messages))),
+    readCode: (threadId, path, commit, line) =>
+      run(onReaders(Effect.flatMap(codeRoots(threadId), (place) => readCode(place, path, commit, line)))),
+    readCodeImage: (threadId, path) => run(onReaders(Effect.flatMap(codeRoots(threadId), (place) => readCodeImage(place, path)))),
   } satisfies Partial<Queries['Service']>
 }

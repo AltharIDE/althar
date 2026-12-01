@@ -21,6 +21,7 @@ import { timestamp } from '../src/records'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { addItem } from '../src/threads'
+import { defineTool } from '../src/toolDefinition'
 import { ToolServer, type ToolAccess } from '../src/ToolServer'
 import { callTool, callToolAtOnce, repository, runtime, task, turns, until } from './support'
 
@@ -102,22 +103,25 @@ const setup = (role: 'coordinator' | 'lead' = 'coordinator') =>
       request: { method: 'test' },
       waits: [{ kind: 'checks', target: 'head-a' }],
     }
-    yield* (yield* ToolServer).serve(role, [
-      {
+    yield* (yield* ToolServer).serve([
+      defineTool({
         name: step.tool,
-        kind: 'asked-for',
+        roles: role,
         description: 'Test only; counts actions and reaches no host.',
         input: { type: 'object' },
-        action: (input, current) =>
-          Effect.sync(() => {
-            assert.strictEqual(current.byPerson, current.origin === 'person')
-            const args = input as {
+        decode: (input) =>
+          Effect.succeed(
+            input as {
               messageId?: string
               errandId?: string
               step?: string
               target?: string
               request?: Record<string, unknown>
-            }
+            },
+          ),
+        action: (args, current) =>
+          Effect.sync(() => {
+            assert.strictEqual(current.byPerson, current.origin === 'person')
             return {
               ...args,
               target: args.target ?? step.target,
@@ -142,7 +146,7 @@ const setup = (role: 'coordinator' | 'lead' = 'coordinator') =>
                 }),
             } satisfies AskedAction
           }),
-      },
+      }),
     ])
     return {
       sql,
@@ -975,10 +979,10 @@ describe('the person’s word through the tool boundary', () => {
         yield* sql`INSERT INTO provider_sessions ${sql.insert({ id: sessionId, projectId: access.projectId, threadId: access.threadId, agentId: 'claude-code', state: 'active', startedAt: yield* timestamp })}`
         const turnId = yield* newId(Ids.turnDelivery)
         yield* sql`INSERT INTO turn_deliveries ${sql.insert({ id: turnId, projectId: access.projectId, threadId: access.threadId, providerSessionId: sessionId, controllerGeneration: 1, state: 'delivered', origin: 'news', requestedAt: yield* timestamp })}`
-        yield* (yield* ToolServer).serve('coordinator', [
-          {
+        yield* (yield* ToolServer).serve([
+          defineTool({
             name: 'test_asked',
-            kind: 'asked-for',
+            roles: 'coordinator',
             description: 'Read back only.',
             input: { type: 'object' },
             action: () =>
@@ -992,7 +996,7 @@ describe('the person’s word through the tool boundary', () => {
                 read: Effect.succeed({ state: 'done' as const, head: 'head-a', branch: 'main', answer: 'Read back after restart.' }),
                 act: () => Effect.die('Must not act twice'),
               }),
-          },
+          }),
         ])
         assert.strictEqual(yield* callTool(access, 'test_asked'), 'Read back after restart.')
         assert.strictEqual((yield* sql<{ state: string }>`SELECT state FROM errands WHERE id = ${saved.id}`)[0]?.state, 'done')
@@ -1113,10 +1117,10 @@ describe('the word in real Sessions turns', () => {
           const word = yield* (yield* Errands).turn(access)
           assert.strictEqual(word.origin, input.origin)
           assert.isFalse(word.byPerson)
-          yield* (yield* ToolServer).serve('lead', [
-            {
+          yield* (yield* ToolServer).serve([
+            defineTool({
               name: 'test_live_asked',
-              kind: 'asked-for',
+              roles: 'lead',
               description: 'Test only.',
               input: { type: 'object' },
               action: () =>
@@ -1127,7 +1131,7 @@ describe('the word in real Sessions turns', () => {
                   read: Effect.die('Must refuse before reading'),
                   act: () => Effect.die('Must not act'),
                 }),
-            },
+            }),
           ])
           assert.match(yield* callTool(access, 'test_live_asked'), /window or a paired device/)
         }),

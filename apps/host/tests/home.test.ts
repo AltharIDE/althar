@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { Api, clientProtocol } from '@althar/contracts'
 import { Agents } from '@althar/runtime'
 import { authenticateApiClient, LocalApiEndpoint, openApiSocket } from '@althar/transport-node'
+import { agents as registry } from '@althar/provider-adapters'
 import { fakeAgent, codexLikeMeanings } from '@althar/provider-adapters/testing'
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
@@ -241,6 +242,8 @@ describe('a persistent headless home', () => {
                 ownHelpers: { off: true, how: 'Fixture', kept: 'None' },
                 skills: null,
                 knownGaps: [],
+                // Codex's ways, whose id it takes.
+                strategy: registry.codex.strategy,
               },
               transport: () => ({
                 _tag: 'InProcess',

@@ -1,4 +1,4 @@
-import type { ApiHandlers } from '@althar/contracts'
+import { type ApiHandlers, codedError } from '@althar/contracts'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
 import { type Crypto, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -24,7 +24,7 @@ import type { ApiKit } from './kit'
  * A thread's agent session and its turns: starting and stopping it, interrupting, trying again, compacting, undoing a turn.
  * The answers the person gives an agent: permissions, questions, a stuck step, a held step, a checkout.
  */
-export const sessionsHandlers = ({ sender, actorId, api, envelope }: ApiKit) =>
+export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: ApiKit) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<Instance | Crypto.Crypto>()
     const sessions = yield* Sessions
@@ -70,6 +70,9 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope }: ApiKit) =>
       TryAgain: ({ threadId }) =>
         api(
           Effect.gen(function* () {
+            // What goes again counts as the person's word: a socket tries again only the latest turn, which failed, with nothing said since.
+            if (identity.role === 'socket' && !(yield* sessions.retriesLastFailedAlone(threadId)))
+              return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
             if (!(yield* sessions.tryAgain(threadId))) return yield* new RetryRefused()
           }),
         ),
@@ -137,7 +140,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope }: ApiKit) =>
             const said = yield* envelope('attention.answer_question', { attentionId, answers }, commandId)
             const [on] = yield* sql<{ kind: string | null; automationId: string | null; state: string }>`
                 SELECT t.kind, q.state, json_extract(q.payload, '$.automationId') AS automation_id FROM attention_requests q
-                LEFT JOIN threads t ON t.id = json_extract(q.payload, '$.threadId')
+                LEFT JOIN threads t ON t.id = q.thread_id
                 WHERE q.id = ${attentionId}`
             // A task's lead or reviewer carries on with the answer once it has a place among the agents at work here (Runs).
             const answer =

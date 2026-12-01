@@ -472,7 +472,7 @@ export const canCompactWhileIdle = (running: Running) => {
     running.callsOpen.size === 0 &&
     (thread.role === 'coordinator' || (thread.role === 'task' && thread.review === null && thread.helper === undefined)) &&
     contextFull(running.context, thread.role === 'task') &&
-    canCompact(running.entry.definition.id)
+    canCompact(running.entry.definition)
   )
 }
 

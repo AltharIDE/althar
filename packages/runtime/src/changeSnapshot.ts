@@ -1,4 +1,4 @@
-import { MergeRules } from '@althar/connectors'
+import { MergeRules, productInfo } from '@althar/connectors'
 import { type ChangeSummary, ChecksSummary } from '@althar/contracts'
 import { Option, Schema } from 'effect'
 
@@ -48,7 +48,7 @@ export const changeOf = (value: unknown, product: string, listening: boolean): C
   const words = field(value, 'words')
   const repository = field(value, 'repository')
   const checks = field(value, 'checks')
-  const productIs = PRODUCTS.find((candidate) => candidate === product)
+  const productIs = productInfo(product)?.product
   const n = number(value, 'number')
   if (n === null || productIs === undefined || (state !== 'open' && state !== 'merged' && state !== 'closed')) return null
   const outcome = text(checks, 'outcome')

@@ -1,7 +1,7 @@
 import { basename, dirname } from 'node:path'
 
-import { MESSAGE_FILES, MESSAGE_IMAGES, NOTE_LENGTH } from '@althar/contracts'
-import { products } from '@althar/connectors'
+import { codeWords, MESSAGE_FILES, MESSAGE_IMAGES, NOTE_LENGTH } from '@althar/contracts'
+import { productInfo, products } from '@althar/connectors'
 import {
   closingErrorLine,
   closingFailureOf,
@@ -15,18 +15,10 @@ import { Cause, Option } from 'effect'
 
 import { thisDevice } from './device'
 import { redact } from './diagnostics'
+import { codeOf } from './errorCodes'
 import { type GitFailure, gitLine, gitSummary, redacted, subcommandOf } from './gitSaid'
 import type { AccountRefused } from './Accounts'
-import type {
-  CantMerge,
-  DocumentRefused,
-  FileRefused,
-  ImageRefused,
-  NoChangeToOpen,
-  ProjectRefused,
-  ShipRefused,
-  TaskRefused,
-} from './errors'
+import type { DocumentRefused, FileRefused, ImageRefused, ProjectRefused } from './errors'
 import { type NoteRefused, NOTES_KEPT } from './notes'
 import { pushDetailOf, secondsOf } from './pushFailure'
 import type { ReviewDraftIncomplete } from './Reviews'
@@ -35,7 +27,10 @@ import type { ReviewDraftIncomplete } from './Reviews'
  * What went wrong, in words a person reads in the window. The runtime's
  * errors carry what happened for the log; these say it the way the interface
  * does (docs/glossary.md: tasks, leads and agents, never sessions, runs or
- * failures). Anything not listed here says only that the runtime couldn't do
+ * failures). An error with a code (errorCodes.ts) is said in the words a
+ * client says of it (@althar/contracts' codeWords), so a client already
+ * released, which shows these as they are, an agent and the window read one
+ * sentence. Anything not listed here says only that the runtime couldn't do
  * it; the log has the rest.
  */
 
@@ -297,36 +292,18 @@ export const summarize = (cause: Cause.Cause<unknown>, whose?: Whose): string =>
   return first === '' ? '' : sentence(first)
 }
 
-const kinds: Readonly<Record<string, string>> = {
-  project: 'project',
-  task: 'task',
-  'task thread': 'task',
-  thread: 'task',
-  'task thread with a ready worktree': 'task’s worktree',
-  'thread item': 'message',
-  plan: 'plan',
-  automation: 'automation',
-  attention_request: 'call',
-  provider_session: 'agent',
-  folder: 'folder',
-  account: 'account',
-  repository: 'repository',
-  output: 'output',
-  document: 'document',
-  file: 'file',
-  note: 'note',
-  preset: 'preset',
-  helper: 'helper',
-  change: 'change',
-}
-
 /** What went wrong, for the window: the error's tag as its reason, and words for the person. */
 export const words = (
   error: unknown,
   agentName: (agentId: string) => string,
 ): { readonly reason: string; readonly message: string; readonly why?: string; readonly detail?: string } => {
   const reason = tagOf(error)
+  const code = codeOf(error)
   const message = ((): string => {
+    if (code !== undefined) {
+      const coded = codeWords(code)
+      if (coded !== undefined) return coded
+    }
     switch (reason) {
       case 'NotARepository':
         return `${text(error, 'path')} isn't a git repository. Choose another folder.`
@@ -395,13 +372,6 @@ export const words = (
         return text(error, 'message')
       case 'ProjectRefused':
         return projectRefused[text(error, 'reason') as ProjectRefused['reason']] ?? "Althar can't change the project that way."
-      case 'NotFound':
-        // A push with nowhere to go: none of its repositories has a remote.
-        if (text(error, 'kind') === 'remote') return 'Its repositories have no remote to push to. Add one with git, then push again.'
-        // A model only an account the project keeps out offers.
-        if (text(error, 'kind') === 'offered_model')
-          return 'No account this project uses offers that model. Allow the account that does in the project’s settings, or pick another model.'
-        return `That ${kinds[text(error, 'kind')] ?? 'thing'} isn't there any more.`
       case 'UnknownAgent':
         return `Althar has no agent called ${text(error, 'agentId')}.`
       case 'DocumentRefused':
@@ -421,16 +391,8 @@ export const words = (
       }
       case 'NoteRefused':
         return noteRefused[text(error, 'why') as NoteRefused['why']] ?? 'Althar can’t keep that note.'
-      case 'SessionRunning':
-        return 'An agent is already working on this task.'
-      case 'RetryRefused':
-        return 'There is no failed turn or lost connection to try again.'
       case 'UndoRefused':
         return `${text(error, 'message')}${Array.isArray(fieldOf(error, 'files')) ? ` ${(fieldOf(error, 'files') as unknown[]).join(', ')}` : ''}`.trim()
-      case 'NoSession':
-        return 'The task isn’t running.'
-      case 'NothingToClear':
-        return 'The view is already clear.'
       case 'InstallFailed':
         return text(error, 'summary')
       case 'SessionFailed': {
@@ -447,25 +409,11 @@ export const words = (
       }
       case 'CoordinatorUnavailable':
         return `${text(error, 'agentName')} isn't signed in. Sign it in, or pick another agent for the coordinator.`
-      case 'AttentionClosed':
-        return 'That call is closed.'
       case 'RuleOnAnotherList': {
         const words = fieldOf(error, 'exact') === true ? `“${text(error, 'pattern')}”` : `Commands starting “${text(error, 'pattern')}”`
         const list = text(error, 'list') === 'never' ? '“Never”' : '“Always ask me”'
         return `${words} ${fieldOf(error, 'exact') === true ? 'is' : 'are'} on ${list}. Take ${fieldOf(error, 'exact') === true ? 'it' : 'them'} off ${list} first.`
       }
-      case 'RulesChanged':
-        return "The project's rules changed meanwhile. Make the change again."
-      case 'AlwaysNotOffered':
-        return "That can't be kept as a rule. Answer it once."
-      case 'QuestionUnanswered':
-        return 'Answer each question: pick an option, or write your own.'
-      case 'NothingToWaitFor':
-        return "The agent didn't say when its limit resets. Pick another model, or try again."
-      case 'NotHeld':
-        return "The step isn't waiting for its usage limit any more."
-      case 'AlreadyDelivered':
-        return 'The agent already has that message.'
       case 'GitFailed': {
         const args = fieldOf(error, 'args')
         const command = `git ${Array.isArray(args) ? subcommandOf(args.map(String)) : ''}`
@@ -555,20 +503,18 @@ export const words = (
           return `${host} didn’t accept your sign-in, so nothing was pushed. Sign git in to ${host} from a terminal, then try again.`
         return `git couldn’t sign in to push to ${remote}. Push once from a terminal so your sign-in is kept, then push again here.`
       }
-      case 'CantMerge': {
-        const detail = text(error, 'detail')
-        const files = fieldOf(error, 'files')
-        const said = {
-          detail,
-          into: text(error, 'into') === '' ? 'the default branch' : text(error, 'into'),
-          files: Array.isArray(files) ? files.filter((file): file is string => typeof file === 'string') : [],
-        }
-        return cantMerge[text(error, 'why') as CantMerge['why']]?.(said) ?? `Althar couldn't merge it. ${detail}`
-      }
+      // Said by its code, but where this computer has no branch to merge into, which only the runtime here can name.
+      case 'CantMerge':
+        return text(error, 'why') === 'missing'
+          ? `${thisDevice().replace(/^t/, 'T')} has no ${text(error, 'detail')} branch to merge into.`
+          : `Althar couldn't merge it. ${text(error, 'detail')}`
+      // Said by their codes, but for a why the contract doesn't list: as the task at work, or the pull request.
       case 'NoChangeToOpen':
-        return (noChangeToOpen[text(error, 'why') as NoChangeToOpen['why']] ?? noChangeToOpen.working)(text(error, 'detail'))
+        return codeWords({ _tag: 'NoChangeToOpen', why: 'working' }) ?? ''
       case 'ShipRefused':
-        return shipRefused[text(error, 'why') as ShipRefused['why']] ?? shipRefused.working
+        return codeWords({ _tag: 'ShipRefused', why: 'working' }) ?? ''
+      case 'ChangedSinceSeen':
+        return codeWords({ _tag: 'ChangedSinceSeen' }) ?? ''
       case 'LaunchRefused':
       case 'AttachRefused':
       case 'ReviewRefused':
@@ -582,19 +528,13 @@ export const words = (
       case 'AutomationRefused':
         return text(error, 'message')
       case 'TaskRefused':
-        return taskRefused[text(error, 'why') as TaskRefused['why']] ?? "Althar can't change the task that way."
+        return "Althar can't change the task that way."
       case 'SignOutFailed':
         return fieldOf(error, 'staying') === true
           ? `Couldn't sign this account out. Try again, or run ${text(error, 'line')} in Terminal.`
           : `Couldn't sign this account out. Try again, or remove it anyway: its sign-in may stay on ${thisDevice()}.`
       case 'AccountRefused':
         return accountRefused[text(error, 'reason') as AccountRefused['reason']] ?? "Althar can't add that account."
-      case 'ChangedSinceSeen':
-        return text(error, 'what') === 'branch'
-          ? 'The branch changed since you looked. Look again, then push.'
-          : text(error, 'what') === 'folder'
-            ? 'The task’s folder changed since you looked. Look again, then remove it.'
-            : 'The pull request changed since you looked. Look again, then accept it.'
       case 'NotConnected':
         return `Althar isn't connected to ${productOf(text(error, 'product'))}. Connect it, then try again.`
       case 'NotAnIssue':
@@ -712,11 +652,13 @@ export const refusedSignIn = (
   if (cause === 'role')
     return `${service} won’t take a push to ${repository} from ${account}: the account may only read there. Ask its owners for write access, or connect ${service} as an account that can push, then try again.`
   const owner = repository.split('/')[0] ?? repository
+  // What a token needs to push, where the host's tokens say it.
+  const writes = productInfo(product)?.hosting?.says.tokenWrites
   const fix =
     kind === 'app'
       ? `Give Althar’s app access to ${repository} on ${owner}`
-      : product === 'github'
-        ? `Give the token write access to ${repository} (a fine-grained token’s Contents: Read and write, made for ${owner}), or connect ${service} with one that can push there`
+      : writes != null
+        ? `Give the token write access to ${repository} (${writes(owner)}), or connect ${service} with one that can push there`
         : `Give the token write access to ${repository}, or connect ${service} with one that can push there`
   // The host said it is about writing: the sign-in reads there, and may not push.
   if (cause === 'token' || /write access|permission to \S+ denied|not allowed to push/i.test(said))
@@ -754,75 +696,6 @@ const hostSaid = (host: string, reason: string, said: string) => {
       return sentence(`${host} said no${what}`)
   }
 }
-
-/** A couple of files by name, the rest counted: a.ts, b.ts and 3 more. */
-const fewOf = (files: ReadonlyArray<string>) => {
-  const names = files.map((file) => file.slice(file.lastIndexOf('/') + 1))
-  if (names.length <= 2) return names.join(' and ')
-  return `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`
-}
-
-/** What a refused merge says of itself: the branch, and the files in the way. */
-interface MergeSaid {
-  readonly detail: string
-  readonly into: string
-  readonly files: ReadonlyArray<string>
-}
-
-/** Why Althar won't merge a task here, by reason: in a few words, a couple of files by name. */
-const cantMerge = {
-  pull_request: () => 'The task has a pull request: merge it there.',
-  settled: () => 'The task is settled.',
-  changed: () => 'The task’s branch changed since you looked. Look again, then merge.',
-  conflicts: ({ into, files, detail }) => `It conflicts with ${into} in ${files.length > 0 ? fewOf(files) : detail}.`,
-  resolving: ({ into, files, detail }) =>
-    `It conflicts with ${into} in ${files.length > 0 ? fewOf(files) : detail}. The lead is resolving it.`,
-  busy: ({ into, files }) =>
-    files.length > 0
-      ? `Your ${into} checkout has uncommitted changes to ${fewOf(files)}.`
-      : `Your ${into} checkout has changes in the way.`,
-  submodule: ({ files, detail }) => `Submodule ${files[0] ?? detail} has uncommitted changes, or isn’t at the commit recorded for it.`,
-  unreadable: () => 'Couldn’t read the default branch’s checkout. Nothing was merged.',
-  untracked: ({ into, files }) =>
-    `Your ${into} checkout has ${files.length === 1 ? 'an untracked file' : 'untracked files'} in the way: ${fewOf(files)}.`,
-  moved: ({ detail }) => `${detail} moved meanwhile. Merge again.`,
-  missing: ({ detail }) => `${thisDevice().replace(/^t/, 'T')} has no ${detail} branch to merge into.`,
-  nothing: ({ into }) => `Its work is already in ${into}: there's nothing to merge.`,
-} as const satisfies Record<CantMerge['why'], (said: MergeSaid) => string>
-
-/** Why a task has no pull request to open, by reason, with the files it concerns where it says them. */
-const noChangeToOpen = {
-  working: () => "The task's work isn't done yet.",
-  settled: () => 'The task is settled.',
-  opened: () => 'The task already has its pull request.',
-  nothing: () => 'Every commit is in a pull request already.',
-  uncommitted: (files: string) =>
-    `The lead left changes it didn’t commit${files === '' ? '' : `, in ${files}`}. Ask it to commit them, then open the pull request again.`,
-  conflicts: (files: string) =>
-    `It conflicts with the default branch${files === '' ? '' : `, in ${files}`}. Ask the lead to merge the default branch in, then open the pull request again.`,
-} as const satisfies Record<NoChangeToOpen['why'], (detail: string) => string>
-
-/** Why a task can't ship as asked, by reason (a task is a conversation plus parts, "A tweak waits for Ship"). */
-const shipRefused = {
-  held: 'These commits wait for Ship, which runs the review first.',
-  working: 'The task is at work. Ship once it’s done.',
-  nothing: 'Nothing waits to ship.',
-  not_shipping: 'The task isn’t shipping now, so there is no route to change.',
-  merging: 'It’s merging already: the merge reached its host before the change.',
-} as const satisfies Record<ShipRefused['why'], string>
-
-/** Why a task can't be abandoned, reopened or renamed, by reason. */
-const taskRefused = {
-  merged: 'The task is merged.',
-  branch_gone: 'The task’s worktree and branch are gone.',
-  abandoned: 'The task is abandoned. Reopen it to carry on.',
-  no_title: 'Give the task a title.',
-  title_too_long: 'Keep the title to a few words.',
-  folder_in_use: 'Something is running in the task’s folder. Stop it, then remove the folder.',
-  folder_in_way: 'Something else is where the task’s folder goes. Move it away, then try again.',
-  no_lead: 'The task has no lead to change.',
-  pull_open: 'Its pull request is open, so it waits there: merge or close it first.',
-} as const satisfies Record<TaskRefused['why'], string>
 
 /** Why an issue draft can't change, by where it stands. */
 const draftClosed: Readonly<Record<string, string>> = {

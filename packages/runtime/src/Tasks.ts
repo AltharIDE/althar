@@ -1,20 +1,11 @@
 import { pauseTaskGoal } from './threadGoals'
-import {
-  type CommandEnvelope,
-  Ids,
-  newId,
-  type ProjectId,
-  RunState,
-  runLifecycle,
-  TaskState,
-  taskLifecycle,
-  transition,
-} from '@althar/domain'
+import { type CommandEnvelope, Ids, newId, type ProjectId, RunState, TaskState, taskLifecycle, transition } from '@althar/domain'
 import type { OnePressAction } from '@althar/contracts'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { touchCard } from './cards'
 import { Changes } from './Changes'
 import { NotFound, TaskRefused } from './errors'
@@ -28,9 +19,11 @@ import { Plans } from './Plans'
 import { touchQuestion } from './Questions'
 import { change, fact, timestamp } from './records'
 import { repliedAt } from './replied'
+import { moveTask } from './taskStates'
 import { retitleTask } from './taskTitle'
 import { Runs } from './Runs'
 import type { Lead } from './runRecords'
+import { moveRun } from './runStates'
 import { PlanParameters } from './planParameters'
 import { Sessions } from './Sessions'
 import { LeftBehind } from './LeftBehind'
@@ -310,7 +303,7 @@ export class Tasks extends Context.Service<
           const calls = yield* sql<{ id: string; projectId: ProjectId }>`
             SELECT id, project_id FROM attention_requests WHERE task_id = ${taskId} AND kind IN ('stuck', 'question') AND state = 'open'`
           for (const call of calls) {
-            const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+            const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Tasks.suspend' })
             yield* fact({
               projectId: call.projectId,
               aggregateType: 'attention_request',
@@ -352,8 +345,7 @@ export class Tasks extends Context.Service<
           const active = yield* sql<{ id: string }>`SELECT id FROM run_attempts WHERE run_id = ${run.id} AND state = 'active'`
           for (const attempt of active) yield* change('run_attempts', attempt.id, { state: 'interrupted', endedAt: at })
           if (run.state !== 'running') return
-          const state = yield* transition(runLifecycle, 'running', 'suspended')
-          const revision = yield* change('runs', run.id, { state })
+          const revision = yield* moveRun(run.id, { to: 'suspended', by: 'Tasks.suspend' })
           yield* fact({
             projectId: run.projectId,
             aggregateType: 'run',
@@ -420,7 +412,7 @@ export class Tasks extends Context.Service<
           // Its calls go: there is nothing left to answer them for.
           const calls = yield* sql<{ id: string }>`SELECT id FROM attention_requests WHERE task_id = ${taskId} AND state = 'open'`
           for (const call of calls) {
-            const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+            const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Tasks.letGo' })
             yield* fact({
               projectId,
               aggregateType: 'attention_request',
@@ -450,7 +442,7 @@ export class Tasks extends Context.Service<
               const at = yield* timestamp
               const said = { actorId: input.envelope.actorId, commandId: input.envelope.commandId }
               yield* letGo(input.taskId, standing.projectId, input.envelope, 'abandoned')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: at })
+              const revision = yield* moveTask(input.taskId, { to: state, set: { settledAt: at }, by: 'Tasks.abandon' })
               yield* fact({
                 projectId: standing.projectId,
                 aggregateType: 'task',
@@ -504,7 +496,7 @@ export class Tasks extends Context.Service<
               // A review is never a draft: it is open from the start, its lead waiting for its plan (Reviews.ts).
               const reads = declined !== undefined && (JSON.parse(declined.parameters) as { reads?: boolean }).reads === true
               const state = yield* transition(taskLifecycle, now, declined === undefined || reads ? 'open' : 'draft')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: null })
+              const revision = yield* moveTask(input.taskId, { to: state, set: { settledAt: null }, by: 'Tasks.reopen' })
               yield* fact({
                 projectId: standing.projectId,
                 aggregateType: 'task',
@@ -666,7 +658,8 @@ export class Tasks extends Context.Service<
             return true
           }
           const ready = yield* doneable(input.taskId)
-          // Only the person's own press clears an aside as it stands: an agent's Done waits for what waits on the person.
+          // Only a press of Done clears an aside as it stands, from the person's window or any client of theirs (MarkTaskDone): an
+          // agent's Done waits for what waits on the person.
           if (ready === undefined) return input.clear === true ? yield* clearing(input) : false
           const at = yield* timestamp
           const settled = yield* sql.withTransaction(
@@ -674,8 +667,7 @@ export class Tasks extends Context.Service<
               // Read again where it is written: a round opened, a call came or a pull request opened meanwhile, and it stays.
               const task = yield* doneable(input.taskId)
               if (task === undefined) return false
-              const state = yield* transition(taskLifecycle, 'open', 'done')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: at, keptAt: null })
+              const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.markDone' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -718,9 +710,8 @@ export class Tasks extends Context.Service<
               const [task] = yield* sql<{ projectId: ProjectId; state: string; shelf: string | null }>`
                 SELECT project_id, state, shelf FROM tasks WHERE id = ${input.taskId}`
               if (task === undefined || task.state !== 'open' || task.shelf !== 'scratch') return undefined
-              const state = yield* transition(taskLifecycle, 'open', 'done')
               yield* letGo(input.taskId, task.projectId, input.envelope, 'stopped')
-              const revision = yield* change('tasks', input.taskId, { state, settledAt: at, keptAt: null })
+              const revision = yield* moveTask(input.taskId, { to: 'done', set: { settledAt: at, keptAt: null }, by: 'Tasks.clear' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -790,8 +781,7 @@ export class Tasks extends Context.Service<
               // A review posted has no round to open again (Runs.openRound does for any other): it opens here, and what its lead
               // drafts or says next waits on the person, in Needs you.
               if (task.state === 'done' && task.review === 1) {
-                const state = yield* transition(taskLifecycle, 'done', 'open')
-                const revision = yield* change('tasks', taskId, { state, settledAt: null, keptAt: null })
+                const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null, keptAt: null }, by: 'Tasks.bringBack' })
                 yield* fact({
                   projectId: task.projectId,
                   aggregateType: 'task',

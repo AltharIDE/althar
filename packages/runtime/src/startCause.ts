@@ -1,6 +1,6 @@
 import type { StuckStep } from '@althar/contracts'
 import type { CommandEnvelope, ProjectId } from '@althar/domain'
-import { codexHome, codexLogSaid, inRepository, type LocalCause, localCauseOf, stillThere, strayIn } from '@althar/provider-adapters'
+import { type AgentDefinition, inRepository, type LocalCause, localCauseOf, stillThere, strayIn } from '@althar/provider-adapters'
 import { isAbsolute } from 'node:path'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -77,17 +77,17 @@ export const localFoundIn = async (agentId: string, said: string, folder: string
 }
 
 /**
- * The local cause of a task's agent's failure, where there is one: from what it said, and for Codex its own log of the
- * session it has on the task, since the turn that failed began, read from the account's own Codex home (`homeOf`), with
- * the task's folder here to look in. Undefined where none is found, or it can't be looked for.
+ * The local cause of a task's agent's failure, where there is one: from what it said, and its own log of the session it
+ * has on the task where it keeps one (Codex's), since the turn that failed began, read as the account's sessions run
+ * (`logOf`), with the task's folder here to look in. Undefined where none is found, or it can't be looked for.
  */
 export const diagnose = (input: {
   readonly taskId: string
   readonly agentId: string
   readonly deviceId: string
   readonly said: string
-  /** The Codex home of an account's sessions, as they run with it. */
-  readonly homeOf: (accountId: string | null) => Effect.Effect<string>
+  /** An agent's own log of an account's session, where it keeps one. */
+  readonly logOf: SessionLogs
 }) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
@@ -100,16 +100,12 @@ export const diagnose = (input: {
       FROM provider_sessions s JOIN threads t ON t.id = s.thread_id
       WHERE t.task_id = ${input.taskId} AND s.agent_id = ${input.agentId}
       ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1`
-    // Codex's log of this session since its last turn began: an earlier turn's error, put right since, is no reason now.
+    // Its own log of this session since its last turn began, where it keeps one: an earlier turn's error, put right since,
+    // is no reason now.
     const thread = session?.externalSessionId ?? null
     const logged =
-      input.agentId === 'codex' && session !== undefined && thread !== null && session.turnAt !== null
-        ? yield* Effect.promise(() =>
-            input.homeOf(session.accountId).pipe(
-              Effect.flatMap((home) => Effect.promise(() => codexLogSaid(home, { id: thread, since: Date.parse(session.turnAt ?? '') }))),
-              Effect.runPromise,
-            ),
-          )
+      session !== undefined && thread !== null && session.turnAt !== null
+        ? yield* input.logOf(input.agentId, session.accountId, { id: thread, since: Date.parse(session.turnAt) })
         : ''
     return yield* Effect.promise(() =>
       localFoundIn(input.agentId, [input.said, logged].filter((one) => one !== '').join('\n'), where?.path ?? null),
@@ -178,19 +174,38 @@ export const askToFix = (attentionId: string, envelope: CommandEnvelope) =>
     return { threadId: home.id, body }
   })
 
-/** The Codex home an account's sessions run with: its own, as `Accounts.env` points them at it, else the usual one. */
-export const codexHomeOf =
-  (accounts: {
-    readonly get: (id: string) => Effect.Effect<Account, unknown>
-    readonly env: (account: Account) => Readonly<Record<string, string>>
-  }) =>
-  (accountId: string | null): Effect.Effect<string> =>
-    accountId === null
-      ? Effect.sync(() => codexHome())
-      : accounts.get(accountId).pipe(
-          Effect.map((account) => accounts.env(account)['CODEX_HOME'] ?? codexHome()),
-          Effect.orElseSucceed(() => codexHome()),
-        )
+/** An agent's own log of an account's session since a turn began; nothing where the agent keeps none. */
+export type SessionLogs = (
+  agentId: string,
+  accountId: string | null,
+  turn: { readonly id: string; readonly since: number },
+) => Effect.Effect<string>
+
+/**
+ * Each agent's own log of a session, where its strategy keeps one (`sessionLog`, Codex's), read with the environment the
+ * account's sessions run with: its own home, as `Accounts.env` points them at it, else none, for the usual one, and for an
+ * account that is gone.
+ */
+export const sessionLogs =
+  (
+    accounts: {
+      readonly get: (id: string) => Effect.Effect<Account, unknown>
+      readonly env: (account: Account) => Readonly<Record<string, string>>
+    },
+    agents: { readonly list: ReadonlyArray<{ readonly definition: AgentDefinition }> },
+  ): SessionLogs =>
+  (agentId, accountId, turn) => {
+    const log = agents.list.find((entry) => entry.definition.id === agentId)?.definition.strategy.sessionLog
+    if (log === undefined) return Effect.succeed('')
+    const env: Effect.Effect<Readonly<Record<string, string>>> =
+      accountId === null
+        ? Effect.succeed({})
+        : accounts.get(accountId).pipe(
+            Effect.map((account) => accounts.env(account)),
+            Effect.orElseSucceed(() => ({})),
+          )
+    return Effect.flatMap(env, (each) => Effect.promise(() => log(each, turn)))
+  }
 
 /** A local cause's path and when the coordinator was asked, as a stuck call keeps them; its key stays in the runtime. */
 export const causeOf = (cause: unknown): NonNullable<StuckStep['cause']> => {

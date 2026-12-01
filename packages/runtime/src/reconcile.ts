@@ -3,6 +3,7 @@ import { osStartTime, platformTrees, stopProcessGroup, type StopReport } from '@
 import { Duration, Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { currentBranch, git } from './git'
 import { change, fact, timestamp } from './records'
 
@@ -164,7 +165,7 @@ export const reconcile = Effect.fn('reconcile')(function* (instance: {
   const attention = yield* sql<{ id: string; projectId: ProjectId }>`
     SELECT id, project_id FROM attention_requests WHERE state = 'open' AND kind = 'permission'`
   for (const request of attention) {
-    const revision = yield* change('attention_requests', request.id, { state: 'withdrawn' })
+    const revision = yield* moveAttention(request.id, { to: 'withdrawn', by: 'reconcile.reconcile' })
     yield* fact({
       projectId: request.projectId,
       aggregateType: 'attention_request',

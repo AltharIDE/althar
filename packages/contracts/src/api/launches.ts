@@ -62,7 +62,7 @@ const TerminalSize = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 2_
  */
 export const LaunchesApi = RpcGroup.make(
   /** What a command a thread's session left running has printed so far, while its session lives. */
-  call('ReadBackgroundOutput', { threadId: Schema.String, id: Schema.String }, OutputText),
+  call('ReadBackgroundOutput', { threadId: Schema.String, id: Schema.String }, OutputText, { socket: true }),
   /** The editors on this device a task's files open in, by the name people know them. */
   call('ListEditors', {}, Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))),
   /** Opens a task's folder in an editor, at one of its files and a line where given; whether it could. The path is the task's, as its changes list it. */
@@ -83,9 +83,9 @@ export const LaunchesApi = RpcGroup.make(
     Schema.Boolean,
   ),
   /** Stops a command the session on a thread left running; it goes from the list. */
-  command('StopBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void),
+  command('StopBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void, { socket: true }),
   /** Clears one that ended by itself from the list. */
-  command('ClearBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void),
+  command('ClearBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Runs one of the project's runnables with no agent, its default without
    * one: what the task built, in its worktree, or, with no task, a copy of the
@@ -115,7 +115,7 @@ export const LaunchesApi = RpcGroup.make(
    * With words, only the open pull requests whose titles have them, searched
    * on the host, for one past those a first listing had room for.
    */
-  call('GetRunnableRefs', { projectId: Schema.String, text: Schema.optional(Schema.String) }, Schema.Array(OfferedRefs)),
+  call('GetRunnableRefs', { projectId: Schema.String, text: Schema.optional(Schema.String) }, Schema.Array(OfferedRefs), { socket: true }),
   /**
    * Keeps something for the project to run (ADR-044): a new one, at the end
    * of the list, or, by id, a change to one. A null command is the
@@ -132,11 +132,12 @@ export const LaunchesApi = RpcGroup.make(
       repository: Schema.optional(Schema.String),
     },
     Schema.Struct({ id: Schema.String }),
+    { socket: true },
   ),
   /** Drops one of the project's runnables; one running goes on until stopped. */
-  command('DropRunnable', { projectId: Schema.String, id: Schema.String }, Schema.Void),
+  command('DropRunnable', { projectId: Schema.String, id: Schema.String }, Schema.Void, { socket: true }),
   /** Puts the project's runnables in the person's order: the first is its default. */
-  command('OrderRunnables', { projectId: Schema.String, ids: Schema.Array(Schema.String) }, Schema.Void),
+  command('OrderRunnables', { projectId: Schema.String, ids: Schema.Array(Schema.String) }, Schema.Void, { socket: true }),
   /** The scripts in the project's package.json files, to pick something to run from; its repositories as they are here. */
   call('GetRepositoryScripts', { projectId: Schema.String }, Schema.Array(RepositoryScript), { socket: true }),
   /** Stops a run of the project; it goes from the list. */

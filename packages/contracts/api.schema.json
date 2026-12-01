@@ -1678,6 +1678,16 @@
             }
           ]
         },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "detail": {
           "anyOf": [
             {
@@ -6785,6 +6795,19 @@
             }
           ]
         },
+        "has": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "hostDeviceId": {
           "$ref": "#/$defs/ClientDeviceId"
         },
@@ -7968,6 +7991,582 @@
       ],
       "type": "object"
     },
+    "ErrorCode": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ApiVersionMismatch"],
+              "type": "string"
+            },
+            "clientVersion": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "runtimeVersion": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": ["_tag", "runtimeVersion"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["HomeLacks"],
+              "type": "string"
+            },
+            "call": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "call"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["HomeKeeps"],
+              "type": "string"
+            },
+            "call": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "call"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PersonRequired"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["socket", "trackers"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["socket", "trackers"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Forbidden"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["admin", "goals"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["admin", "goals"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NotFound"],
+              "type": "string"
+            },
+            "what": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "project",
+                    "task",
+                    "worktree",
+                    "message",
+                    "plan",
+                    "automation",
+                    "call",
+                    "agent",
+                    "folder",
+                    "account",
+                    "repository",
+                    "output",
+                    "document",
+                    "file",
+                    "note",
+                    "preset",
+                    "helper",
+                    "change",
+                    "remote",
+                    "offered_model"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "project",
+                          "task",
+                          "worktree",
+                          "message",
+                          "plan",
+                          "automation",
+                          "call",
+                          "agent",
+                          "folder",
+                          "account",
+                          "repository",
+                          "output",
+                          "document",
+                          "file",
+                          "note",
+                          "preset",
+                          "helper",
+                          "change",
+                          "remote",
+                          "offered_model"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["TaskRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "merged",
+                    "branch_gone",
+                    "abandoned",
+                    "no_title",
+                    "title_too_long",
+                    "folder_in_use",
+                    "folder_in_way",
+                    "no_lead",
+                    "pull_open"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "merged",
+                          "branch_gone",
+                          "abandoned",
+                          "no_title",
+                          "title_too_long",
+                          "folder_in_use",
+                          "folder_in_way",
+                          "no_lead",
+                          "pull_open"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ShipRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["held", "working", "nothing", "not_shipping", "merging"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["held", "working", "nothing", "not_shipping", "merging"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CantMerge"],
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "into": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pull_request",
+                    "settled",
+                    "changed",
+                    "conflicts",
+                    "resolving",
+                    "busy",
+                    "submodule",
+                    "unreadable",
+                    "untracked",
+                    "moved",
+                    "missing",
+                    "nothing"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "pull_request",
+                          "settled",
+                          "changed",
+                          "conflicts",
+                          "resolving",
+                          "busy",
+                          "submodule",
+                          "unreadable",
+                          "untracked",
+                          "moved",
+                          "missing",
+                          "nothing"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "files", "detail"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NoChangeToOpen"],
+              "type": "string"
+            },
+            "files": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ChangedSinceSeen"],
+              "type": "string"
+            },
+            "what": {
+              "anyOf": [
+                {
+                  "enum": ["branch", "folder"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["branch", "folder"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["SessionRunning"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NoSession"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RetryRefused"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NothingToClear"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AlreadyDelivered"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AttentionClosed"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["QuestionUnanswered"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AlwaysNotOffered"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NothingToWaitFor"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NotHeld"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RulesChanged"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": [
+                      "ApiVersionMismatch",
+                      "HomeLacks",
+                      "HomeKeeps",
+                      "PersonRequired",
+                      "Forbidden",
+                      "NotFound",
+                      "TaskRefused",
+                      "ShipRefused",
+                      "CantMerge",
+                      "NoChangeToOpen",
+                      "ChangedSinceSeen",
+                      "SessionRunning",
+                      "NoSession",
+                      "RetryRefused",
+                      "NothingToClear",
+                      "AlreadyDelivered",
+                      "AttentionClosed",
+                      "QuestionUnanswered",
+                      "AlwaysNotOffered",
+                      "NothingToWaitFor",
+                      "NotHeld",
+                      "RulesChanged"
+                    ]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        }
+      ]
+    },
     "Evidence": {
       "additionalProperties": true,
       "properties": {
@@ -9124,7 +9723,22 @@
               "type": "string"
             },
             "kind": {
-              "$ref": "#/$defs/NudgeKind"
+              "anyOf": [
+                {
+                  "enum": ["call", "stopped", "ready"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["call", "stopped", "ready"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
             },
             "threadId": {
               "type": "string"
@@ -14360,8 +14974,22 @@
                       ]
                     },
                     "kind": {
-                      "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
+                          "type": "string"
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "not": {
+                                "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"]
+                              }
+                            }
+                          ],
+                          "type": "string"
+                        }
+                      ]
                     },
                     "name": {
                       "type": "string"
@@ -14485,10 +15113,6 @@
       },
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
-    },
-    "NudgeKind": {
-      "enum": ["call", "stopped", "ready"],
-      "type": "string"
     },
     "OfferedPullRequest": {
       "additionalProperties": true,
@@ -25365,7 +25989,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -25857,7 +26481,7 @@
         "required": ["commandId", "planId", "preset"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "string"
       }
@@ -26170,7 +26794,7 @@
         "required": ["commandId", "draftId", "title", "body", "labels"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26237,7 +26861,7 @@
         "required": ["commandId", "planId", "steps"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26322,7 +26946,7 @@
         "required": ["commandId", "draftId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26353,7 +26977,7 @@
         "required": ["commandId", "taskId", "steps"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26510,7 +27134,7 @@
         "required": ["commandId", "threadId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26560,7 +27184,7 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26742,7 +27366,7 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27039,7 +27663,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27064,7 +27688,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27189,7 +27813,7 @@
         "required": ["commandId", "draftId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27246,7 +27870,7 @@
         "required": ["commandId", "accountId", "endsAt", "stage"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27327,7 +27951,7 @@
         "required": ["commandId", "projectId", "noteId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27355,7 +27979,7 @@
         "required": ["commandId", "projectId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27427,7 +28051,7 @@
         "required": ["commandId", "projectId", "noteId", "body"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27818,7 +28442,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/ArtifactsPlace"
       }
@@ -27840,7 +28464,7 @@
         "required": ["automationId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/AutomationSnapshot"
       }
@@ -27862,7 +28486,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/AutomationsSnapshot"
       }
@@ -28147,7 +28771,7 @@
           "type": "null"
         }
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/MissedReports"
@@ -28178,7 +28802,7 @@
         },
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/ModelRoom"
@@ -28345,7 +28969,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/ProjectNote"
@@ -28370,7 +28994,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/ProjectRulesView"
       }
@@ -28392,7 +29016,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -28481,7 +29105,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/OfferedRefs"
@@ -28615,7 +29239,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/SettingChanged"
@@ -29101,7 +29725,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "type": "string"
@@ -29197,7 +29821,7 @@
         "required": ["commandId", "threadId", "key"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -29247,7 +29871,7 @@
         "required": ["commandId", "agentId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -29400,7 +30024,7 @@
         "required": ["commandId", "projectId", "name", "command"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "additionalProperties": true,
         "properties": {
@@ -29432,7 +30056,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -29457,7 +30081,7 @@
         "required": ["commandId", "itemId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -29598,7 +30222,7 @@
         "required": ["commandId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -29623,7 +30247,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -29961,7 +30585,7 @@
         "required": ["projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/RepositoryFolders"
       }
@@ -30025,7 +30649,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/TaskList"
       }
@@ -30113,7 +30737,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30183,7 +30807,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30268,7 +30892,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30474,7 +31098,7 @@
         "required": ["commandId", "taskId", "to"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30613,7 +31237,7 @@
         "required": ["commandId", "taskId", "to"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/PlaceOutcome"
       }
@@ -30956,7 +31580,7 @@
         "required": ["commandId", "projectId", "ids"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -31009,7 +31633,7 @@
         "required": ["commandId", "automationId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -31469,7 +32093,7 @@
         "required": ["threadId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/OutputText"
       }
@@ -31849,7 +32473,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32163,7 +32787,7 @@
         "required": ["commandId", "projectId", "name"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32191,7 +32815,7 @@
         "required": ["commandId", "taskId", "title"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32216,7 +32840,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32834,7 +33458,7 @@
         "required": ["commandId", "name"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "additionalProperties": true,
         "properties": {
@@ -32922,7 +33546,7 @@
         "required": ["commandId", "canvasId", "version"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32947,7 +33571,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33252,7 +33876,7 @@
         "required": ["commandId", "agentId", "model", "effort"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33384,7 +34008,7 @@
         "required": ["commandId", "agentId", "model", "blocked"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33647,7 +34271,7 @@
         "required": ["commandId", "projectId", "rotate", "only"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33675,7 +34299,7 @@
         "required": ["commandId", "projectId", "ink"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34467,7 +35091,7 @@
         "required": ["commandId", "threadId", "control"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "anyOf": [
           {
@@ -34662,7 +35286,7 @@
         "required": ["commandId", "projectId", "policy"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34776,7 +35400,7 @@
         "required": ["commandId", "action"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34804,7 +35428,7 @@
         "required": ["commandId", "taskId", "preset"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34840,7 +35464,7 @@
         "required": ["commandId", "taskId", "shelf"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34913,7 +35537,7 @@
         "required": ["commandId", "threadId", "open"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35138,7 +35762,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "boolean"
       }
@@ -35472,7 +36096,7 @@
         "required": ["commandId", "threadId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35500,7 +36124,7 @@
         "required": ["commandId", "taskId", "helper"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35553,7 +36177,7 @@
         "required": ["commandId", "taskId", "url"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35578,7 +36202,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "string"
       }
@@ -35681,7 +36305,7 @@
         "required": ["commandId", "taskId", "on"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35857,7 +36481,7 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35970,7 +36594,7 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -36020,7 +36644,7 @@
         "required": ["commandId", "itemId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }

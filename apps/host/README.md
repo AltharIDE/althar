@@ -63,6 +63,18 @@ systemctl --user stop althar-host.service
 
 The service gets its key through systemd credentials. On stop, it closes its API and releases the database. systemd also stops child processes, including detached agents. For unit behavior and recovery details, see the [host architecture](ARCHITECTURE.md).
 
+### What the home's agents run with
+
+The home's agents, and the MCP servers they start, run with what a terminal on the home has. As it starts serving, the home asks its account's login shell what it sets (`$SHELL -i -l`, as a terminal starts it) and runs with that PATH and those variables. So a server that starts with `npx` or `uvx`, or reads a `${TOKEN}` your shell exports, works in a task as it does in a terminal there. Put what agents need in the account's usual startup files (`~/.profile`, `~/.bashrc`, `~/.zshrc`) and restart the home. If the shell doesn't answer within ten seconds, the home runs with the service's own environment and says so in its journal.
+
+What each agent writes to stderr, an MCP server that wouldn't start included, goes to the home's journal, one JSON line each with the agent and its process:
+
+```sh
+journalctl --user -u althar-host.service -g 'agent stderr' -n 100
+```
+
+The home's MCP servers and skills are its account's own. A window on the home offers the ones your computer has that the home hasn't, at the top of **Settings › MCP servers** and **Settings › Skills**, and adds them in one press.
+
 ## SSH clients
 
 If you already sign in to your server over SSH, you can use the same connection to open its running home. First check that your desktop can sign in with its SSH key and that it knows the server's host key. Then enter the same SSH target in **Homes → Connect a home… → SSH**. Compare the home ID shown by **Check host** with `althar-host status` on the server before connecting. [Step-by-step desktop test](preview/README.md#connect-the-desktop-to-a-test-home-over-ssh)

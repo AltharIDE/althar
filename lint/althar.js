@@ -1,10 +1,12 @@
 import { definePlugin } from 'vite-plus/lint/plugins'
 
+import { noAgentIds } from './agents.js'
 import { callRules, callsInAreas } from './areas.js'
 import { specTime, testTime } from './budget.js'
 import { oneClock } from './clock.js'
 import { noFutureDates } from './dates.js'
 import { exportedWhereMade } from './exports.js'
+import { noHostNames } from './hosts.js'
 import { systemKeys } from './keys.js'
 import { layers } from './layers.js'
 import { pressAtOnce } from './press.js'
@@ -29,5 +31,7 @@ export default definePlugin({
     'calls-in-areas': callsInAreas,
     'call-rules': callRules,
     'status-words': statusWords,
+    'no-host-names': noHostNames,
+    'no-agent-ids': noAgentIds,
   },
 })

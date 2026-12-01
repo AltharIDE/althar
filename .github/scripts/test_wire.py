@@ -119,6 +119,7 @@ def payloads(before, after, **defs):
 
 
 READS = 'GetThing: an older desktop or phone fails to read its answer'
+BEHIND = 'GetThing: a newer desktop or phone fails to read its answer from an older home'
 CALLS = "SetThing: an older desktop or phone can't make this call. Its payload"
 
 
@@ -168,6 +169,19 @@ class Calls(unittest.TestCase):
 
     def test_lets_a_call_change_its_lane(self):
         self.assertEqual(breaks(snapshot(GetThing=call()), snapshot(GetThing=call(lane='background'))), [])
+
+    def test_lets_through_only_the_rule_acknowledged_taken_from_the_call_it_names(self):
+        def judged(before, after):
+            passed, kept = wire.acknowledged(wire.check(before, after))
+            return [problem.message for problem in passed], [problem.message for problem in kept]
+        taken = "SetThreadGoal: a socket can't make it now, and an older phone, which calls through one, can't make this call."
+        self.assertEqual(judged(snapshot(SetThreadGoal=call(socket=True)), snapshot(SetThreadGoal=call(socket=False))), ([taken], []))
+        # Another rule taken from it, or the same rule taken from another call, is refused as ever.
+        self.assertEqual(judged(snapshot(SetThreadGoal=call(admin=False)), snapshot(SetThreadGoal=call(admin=True)))[0], [])
+        self.assertEqual(judged(snapshot(SetThread=call(socket=True)), snapshot(SetThread=call(socket=False)))[0], [])
+        # And so is any other break of its own.
+        self.assertEqual(judged(snapshot(SetThreadGoal=call(socket=True)), snapshot(SetThreadGoal=call(socket=False, kind='stream'))),
+                         ([taken], ['SetThreadGoal streams now, where it answered once: an older desktop or phone fails to read its answer.']))
 
 
 class Payloads(unittest.TestCase):
@@ -273,7 +287,10 @@ class Answers(unittest.TestCase):
         self.assertEqual(answers(before, struct(id=STRING, title=nullable(STRING))), [f'{READS} at title: it can be null now, where it reads only a string.'])
 
     def test_refuses_a_field_whose_type_changed(self):
-        self.assertEqual(answers(struct(count=INTEGER), struct(count=STRING)), [f'{READS} at count: it can be a string now, where it reads only a whole number.'])
+        self.assertEqual(answers(struct(count=INTEGER), struct(count=STRING)), [
+            f'{READS} at count: it can be a string now, where it reads only a whole number.',
+            f'{BEHIND} at count: it reads only a string now, where an older home sends a whole number.',
+        ])
         # Effect's number says what JSON can't as words, which a whole number doesn't take either.
         self.assertEqual(answers(struct(count=INTEGER), struct(count=NUMBER)), [
             f'{READS} at count: it can be a number now, where it reads only a whole number.',
@@ -281,34 +298,27 @@ class Answers(unittest.TestCase):
             f'{READS} at count: it can be "-Infinity" now, where it reads only a whole number.',
             f'{READS} at count: it can be "NaN" now, where it reads only a whole number.',
         ])
-        self.assertEqual(answers(struct(count=NUMBER), struct(count=INTEGER)), [])
 
     def test_refuses_any_string_where_it_read_a_few(self):
         self.assertEqual(answers(struct(state=literals('open', 'done')), struct(state=STRING)),
                          [f'{READS} at state: it can be any value now, where it reads only "open" or "done".'])
-        self.assertEqual(answers(struct(state=STRING), struct(state=literals('open', 'done'))), [])
 
     def test_refuses_a_looser_limit(self):
         self.assertEqual(answers(struct(title={'maxLength': 100, 'type': 'string'}), struct(title=STRING)),
                          [f'{READS} at title: it can be longer than 100 characters now, which an older client refuses.'])
-        self.assertEqual(answers(struct(title=STRING), struct(title={'maxLength': 100, 'type': 'string'})), [])
 
-    def test_lets_a_field_be_added_and_an_optional_one_dropped(self):
-        self.assertEqual(answers(struct(id=STRING), struct(id=STRING, title=STRING, note=maybe(STRING))), [])
+    def test_lets_a_field_be_added_as_optional_and_an_optional_one_dropped(self):
+        self.assertEqual(answers(struct(id=STRING), struct(id=STRING, note=maybe(STRING))), [])
         self.assertEqual(answers(struct(id=STRING, note=maybe(STRING)), struct(id=STRING)), [])
-
-    def test_lets_a_union_narrow(self):
-        self.assertEqual(answers(struct(state=literals('open', 'done')), struct(state=literals('open'))), [])
-        self.assertEqual(answers(struct(title=nullable(STRING)), struct(title=STRING)), [])
-        self.assertEqual(answers(union(ref('NoticeItem'), ref('AgentMessageItem')), ref('AgentMessageItem'),
-                                 NoticeItem=notice(literals(*ROLES)), AgentMessageItem=AGENT_MESSAGE), [])
 
     def test_tells_a_struct_by_each_value_of_its_tag(self):
         # Two structs merged into one that says either kind: each kind is still read as it was.
         message, thought = struct(kind=literals('agent_message'), text=STRING), struct(kind=literals('agent_thought'), text=STRING)
         self.assertEqual(answers(union(message, thought), struct(kind=literals('agent_message', 'agent_thought'), text=STRING)), [])
-        self.assertEqual(answers(union(message, thought), struct(kind=literals('agent_message', 'agent_said'), text=STRING)),
-                         [f'{READS}: a member whose kind is "agent_said" is new there, and the union it reads isn\'t open.'])
+        self.assertEqual(answers(union(message, thought), struct(kind=literals('agent_message', 'agent_said'), text=STRING)), [
+            f'{READS}: a member whose kind is "agent_said" is new there, and the union it reads isn\'t open.',
+            f'{BEHIND}: a member whose kind is "agent_thought" is gone there, which an older home may send, and the union it reads isn\'t open.',
+        ])
 
     def test_judges_each_element_of_a_stream_and_the_error(self):
         heard = lambda *tags: union(*(struct(_tag=literals(tag), at=STRING) for tag in tags))
@@ -321,6 +331,61 @@ class Answers(unittest.TestCase):
                          ['GetThing: an older desktop or phone fails to read its error at reason, in ApiErrorEncoded: "Gone" is new there, and the union it reads isn\'t open.'])
 
 
+class OlderHomes(unittest.TestCase):
+    """What an older home sends, as success, each element of a stream and error, which a newer client must read, for a call both have."""
+
+    def test_refuses_a_field_added_as_required_or_made_required(self):
+        self.assertEqual(answers(struct(id=STRING), struct(id=STRING, title=STRING)),
+                         [f"{BEHIND} at title: it is new and required, and an older home doesn't send it."])
+        self.assertEqual(answers(struct(id=STRING, title=maybe(STRING)), struct(id=STRING, title=STRING)),
+                         [f'{BEHIND} at title: it is required now, and an older home may leave it out.'])
+
+    def test_lets_a_call_be_added_whatever_it_answers(self):
+        # A newer client doesn't make a call its home doesn't say it has.
+        self.assertEqual(breaks(snapshot(GetThing=call()), snapshot(GetThing=call(), GetOther=call(success=struct(id=STRING)))), [])
+
+    def test_refuses_a_closed_union_that_loses_a_member_and_lets_an_open_one(self):
+        reads = 'GetThread: a newer desktop or phone fails to read its answer from an older home at items[kind=notice].content.role, in NoticeItem'
+        self.assertEqual(breaks(thread(literals(*ROLES, 'compacted')), thread(literals(*ROLES))),
+                         [f'{reads}: "compacted" is gone there, which an older home may send, and the union it reads isn\'t open.'])
+        self.assertEqual(breaks(thread(open_literals(*ROLES, 'compacted')), thread(open_literals(*ROLES))), [])
+
+    def test_refuses_a_union_of_structs_that_loses_a_member_and_lets_an_open_one(self):
+        defs = {'NoticeItem': notice(literals(*ROLES)), 'AgentMessageItem': AGENT_MESSAGE}
+        self.assertEqual(answers(union(ref('NoticeItem'), ref('AgentMessageItem')), ref('AgentMessageItem'), **defs),
+                         [f'{BEHIND}: a member whose kind is "notice" is gone there, which an older home may send, and the union it reads isn\'t open.'])
+        known, task = [ref('NoticeItem'), ref('AgentMessageItem')], struct(kind=literals('task'), taskId=STRING)
+        for shape in (lambda *members: open_union('kind', *members, defs=defs), lambda *members: array(open_union('kind', *members, defs=defs))):
+            self.assertEqual(answers(shape(*known, task), shape(*known), **defs), [])
+
+    def test_refuses_an_answer_narrowed(self):
+        self.assertEqual(answers(struct(title=nullable(STRING)), struct(title=STRING)),
+                         [f'{BEHIND} at title: it reads only a string now, where an older home sends null.'])
+        self.assertEqual(answers(struct(state=STRING), struct(state=literals('open', 'done'))),
+                         [f'{BEHIND} at state: it reads only "open" or "done" now, where an older home sends any value.'])
+        self.assertEqual(answers(struct(title=STRING), struct(title={'maxLength': 100, 'type': 'string'})),
+                         [f'{BEHIND} at title: it refuses longer than 100 characters now, which an older home may send.'])
+        self.assertEqual(answers(struct(count=NUMBER), struct(count=INTEGER))[0],
+                         f'{BEHIND} at count: it reads only a whole number now, where an older home sends a number.')
+
+    def test_judges_the_error_too(self):
+        closed = {'ApiErrorEncoded': struct(_tag=literals('ApiError'), reason=literals('NotFound'), message=STRING)}
+        wider = {'ApiErrorEncoded': struct(_tag=literals('ApiError'), reason=literals('NotFound', 'Gone'), message=STRING)}
+        self.assertEqual(breaks(snapshot(GetThing=call(), defs=wider), snapshot(GetThing=call(), defs=closed)),
+                         ['GetThing: a newer desktop or phone fails to read its error from an older home at reason, in ApiErrorEncoded: '
+                          '"Gone" is gone there, which an older home may send, and the union it reads isn\'t open.'])
+
+    def test_lets_a_field_be_dropped_or_made_optional_and_a_union_be_opened_or_widened(self):
+        # Each of these an older client may not survive, which the checks above judge; a newer one reads the older home.
+        self.assertEqual(answers(struct(id=STRING, note=STRING), struct(id=STRING)), [f'{READS} at note: it is gone, and an older client needs it.'])
+        self.assertEqual(answers(struct(id=STRING, note=STRING), struct(id=STRING, note=maybe(STRING))),
+                         [f'{READS} at note: it can be left out now, and an older client needs it.'])
+        self.assertEqual(answers(struct(state=literals('open')), struct(state=open_literals('open'))), [])
+        self.assertEqual(answers(struct(state=open_literals('open')), struct(state=open_literals('open', 'done'))), [])
+        self.assertEqual(answers(struct(count=INTEGER), struct(count=NUMBER))[-1],
+                         f'{READS} at count: it can be "NaN" now, where it reads only a whole number.')
+
+
 class Definitions(unittest.TestCase):
     def test_reads_a_definition_by_its_shape_not_its_name(self):
         self.assertEqual(answers(ref('Thing'), ref('Renamed'), Thing=struct(id=STRING), Renamed=struct(id=STRING)), [])
@@ -329,11 +394,13 @@ class Definitions(unittest.TestCase):
         tree = lambda leaf: {'Tree': struct(name=STRING, leaf=leaf, children=array(ref('Tree')))}
         self.assertEqual(answers(ref('Tree'), ref('Tree'), **tree(STRING)), [])
         self.assertEqual(breaks(snapshot(GetTree=call(success=ref('Tree')), defs=tree(STRING)), snapshot(GetTree=call(success=ref('Tree')), defs=tree(INTEGER))),
-                         ['GetTree: an older desktop or phone fails to read its answer at leaf, in Tree: it can be a whole number now, where it reads only a string.'])
+                         ['GetTree: an older desktop or phone fails to read its answer at leaf, in Tree: it can be a whole number now, where it reads only a string.',
+                          'GetTree: a newer desktop or phone fails to read its answer from an older home at leaf, in Tree: it reads only a whole number now, where an older home sends a string.'])
 
     def test_judges_a_records_values_and_a_lists_items(self):
         self.assertEqual(answers(struct(env=record(STRING)), struct(env=record(INTEGER))),
-                         [f'{READS} at env[*]: it can be a whole number now, where it reads only a string.'])
+                         [f'{READS} at env[*]: it can be a whole number now, where it reads only a string.',
+                          f'{BEHIND} at env[*]: it reads only a whole number now, where an older home sends a string.'])
         self.assertEqual(answers(struct(ids=array(STRING)), struct(ids=array(nullable(STRING)))),
                          [f'{READS} at ids[]: it can be null now, where it reads only a string.'])
         self.assertEqual(payloads(struct(env=record(STRING)), struct(env=record(nullable(STRING)))), [])
@@ -359,6 +426,16 @@ class Contract(unittest.TestCase):
         with open(wire.FILE, encoding='utf-8') as handle:
             document = json.load(handle)
         self.assertEqual(wire.check(document, copy.deepcopy(document), walk_all=True), [])
+
+    def test_acknowledges_only_a_rule_the_contract_has_taken_from_a_call_it_has(self):
+        with open(wire.FILE, encoding='utf-8') as handle:
+            rpcs = json.load(handle)['rpcs']
+        for (rpc, rule), why in wire.ACKNOWLEDGED.items():
+            self.assertIn(rpc, rpcs)
+            self.assertIn(rule, ('socket', 'admin'))
+            # Taken: a socket may no longer make it, or only the person's own clients may now.
+            self.assertEqual(rpcs[rpc][rule], rule == 'admin', rpc)
+            self.assertTrue(why.strip(), rpc)
 
 
 class Run(unittest.TestCase):
@@ -409,6 +486,43 @@ class Run(unittest.TestCase):
         self.assertEqual(passed.returncode, 0)
         self.assertIn('::warning file=packages/contracts/api.schema.json,title=GetThread::', passed.stdout)
         self.assertIn('API_VERSION goes from 1 to 2 here', passed.stdout)
+
+    def test_refuses_a_newer_clients_break_on_an_older_home_unless_api_version_goes_up(self):
+        self.write(thread(literals(*ROLES, 'compacted')))
+        self.git('add', '.')
+        self.git('commit', '--quiet', '-m', 'main')
+        self.write(thread(literals(*ROLES)))
+        refused = self.run_script('--base', 'HEAD')
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn('GetThread: a newer desktop or phone fails to read its answer from an older home '
+                      'at items[kind=notice].content.role, in NoticeItem: "compacted" is gone there', refused.stdout)
+        raised = thread(literals(*ROLES))
+        raised['apiVersion'] = 2
+        self.write(raised)
+        self.assertEqual(self.run_script('--base', 'HEAD').returncode, 0)
+
+    def test_passes_an_acknowledged_change_with_a_notice_and_why(self):
+        self.write(snapshot(SetThreadGoal=call(socket=True)))
+        self.git('add', '.')
+        self.git('commit', '--quiet', '-m', 'main')
+        self.write(snapshot(SetThreadGoal=call(socket=False)))
+        passed = self.run_script('--base', 'HEAD')
+        self.assertEqual(passed.returncode, 0)
+        self.assertIn("::notice file=packages/contracts/api.schema.json,title=SetThreadGoal::SetThreadGoal: a socket can't make it now", passed.stdout)
+        self.assertIn('It passes: no socket could ever make it', passed.stdout)
+        self.assertNotIn('::error', passed.stdout)
+
+    def test_warns_of_api_version_raised_with_no_break(self):
+        self.write(thread(literals(*ROLES)))
+        self.git('add', '.')
+        self.git('commit', '--quiet', '-m', 'main')
+        raised = thread(literals(*ROLES))
+        raised['apiVersion'] = 2
+        self.write(raised)
+        passed = self.run_script('--base', 'HEAD')
+        self.assertEqual(passed.returncode, 0)
+        self.assertIn('::warning file=packages/contracts/api.schema.json,title=API_VERSION::API_VERSION goes from 1 to 2 here, '
+                      'though no change to the wire breaks a client of another release', passed.stdout)
 
     def test_refuses_api_version_falling(self):
         higher = thread(literals(*ROLES))

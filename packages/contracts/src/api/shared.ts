@@ -1,6 +1,7 @@
 import { Schema } from 'effect'
 import { AutomationCard, FromAutomation } from '../automations'
 import { CanvasKind } from '../canvases'
+import { HeardCode } from '../errorCodes'
 import { MESSAGE_FILES } from '../files'
 import { SentLineComment } from '../lineComments'
 import { KnownArray, OpenLiterals } from '../open'
@@ -12,7 +13,7 @@ import { SettingChangeCard } from '../settings'
 export class ApiError extends Schema.TaggedError<ApiError>()('ApiError', {
   /** What kind of failure: the runtime's error tag, such as `NotARepository` or `SessionFailed`. */
   reason: Schema.String,
-  /** What went wrong, in words the window can show. */
+  /** What went wrong, in the home's words: what a client already released shows, and one of this release where it knows no `code`. */
   message: Schema.String,
   /** Its own kind within the reason, where it has one: why a merge couldn't happen (`conflicts`). */
   why: Schema.optional(Schema.String),
@@ -22,6 +23,11 @@ export class ApiError extends Schema.TaggedError<ApiError>()('ApiError', {
   clientVersion: Schema.optional(Schema.Int),
   /** For `ApiVersionMismatch`: the API version the runtime serves. */
   runtimeVersion: Schema.optional(Schema.Int),
+  /**
+   * What went wrong as a code, with the facts its words need, which a client says in its own words (`errorWords`):
+   * left out by a home from before codes, and for what has none yet, which a client says by `message`.
+   */
+  code: Schema.optional(HeardCode),
 }) {}
 
 /** A command's id, made by the client: `cmd_` and 32 hex digits. The same id twice is a retry. */
@@ -981,8 +987,11 @@ export const NoticeItem = Schema.Struct({
      */
     step: Schema.optional(
       Schema.Struct({
-        /** A change started, shipped, merged, kept together with another, or dropped; or a helper its lead started (ADR-087). */
-        kind: Schema.Literals(['new_change', 'shipped', 'merged', 'joined', 'dropped', 'helper']),
+        /**
+         * A change started, shipped, merged, kept together with another, or dropped; or a helper its lead started (ADR-087).
+         * One a newer home draws that this client doesn't know is `unknown`: the line is drawn as Althar's own.
+         */
+        kind: OpenLiterals(['new_change', 'shipped', 'merged', 'joined', 'dropped', 'helper'], 'unknown'),
         name: Schema.String,
         /** Its branch; for one shipped or merged, its pull request as people say it (PR #714). */
         branch: Schema.String,

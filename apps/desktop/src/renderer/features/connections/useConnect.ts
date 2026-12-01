@@ -396,7 +396,7 @@ export const useConnect = ({ service, again: againId = null, server = false, onC
             // A token the service didn't take is said on the check, where its account would be; the field is empty for the next.
             if (failure instanceof ApiError && failure.reason === 'ConnectorFailed' && failure.why === 'unauthorized') {
               setTokenState((was) => ({ ...was, value: '', saving: false }))
-              setRefused(failure.message)
+              setRefused(messageOf(failure))
               setCheck(null)
               goTo('check')
               return

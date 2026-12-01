@@ -474,11 +474,11 @@ export const ThreadsApi = RpcGroup.make(
    * what is still open carried in. Nothing is forgotten: the coordinator keeps
    * the conversation, and the earlier part stays a press away.
    */
-  command('ClearView', { threadId: Schema.String }, Schema.Void),
+  command('ClearView', { threadId: Schema.String }, Schema.Void, { socket: true }),
   /** Opens the conversation before a cleared view in the thread's place, or puts it away again. */
-  command('ShowEarlier', { threadId: Schema.String, open: Schema.Boolean }, Schema.Void),
+  command('ShowEarlier', { threadId: Schema.String, open: Schema.Boolean }, Schema.Void, { socket: true }),
   /** Takes back a cleared view: the whole thread shows again. */
-  command('UndoClearView', { threadId: Schema.String }, Schema.Void),
+  command('UndoClearView', { threadId: Schema.String }, Schema.Void, { socket: true }),
   /** Says something to a thread's agent, with any images, files and folders: empty words with any of them are a message too. */
   command(
     'Send',
@@ -498,6 +498,7 @@ export const ThreadsApi = RpcGroup.make(
     Schema.Void,
     { socket: true },
   ),
+  /** Sets, changes, pauses, resumes or clears a task's goal: on the person's word alone, which a socket never gives. */
   command(
     'SetThreadGoal',
     {
@@ -508,7 +509,6 @@ export const ThreadsApi = RpcGroup.make(
       ),
     },
     Schema.NullOr(ThreadGoal),
-    { socket: true },
   ),
   /** Takes back a message still waiting its turn, by its item: to edit it, or to drop it. One the agent already has stays. */
   command('TakeBack', { itemId: Schema.String }, Schema.Void, { socket: true }),

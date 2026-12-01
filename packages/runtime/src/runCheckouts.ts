@@ -3,6 +3,7 @@ import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { type Crypto, Duration, Effect, Option, Queue, type Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { moveAttention } from './attentionRequests'
 import type { Busy } from './Busy'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
@@ -386,10 +387,10 @@ export const makeRunCheckouts = (dependencies: RunCheckoutsDependencies) =>
             // Only what fits what was asked: waiting is for changes not committed, the branch's two answers for a branch.
             const fits = answer === 'worktree' || (answer === 'wait' ? ask.holdup === 'changes' : ask.holdup === 'branch')
             if (!fits) return yield* new NothingToWaitFor({ attentionId: input.attentionId })
-            const revision = yield* change('attention_requests', input.attentionId, {
-              state: 'answered',
-              answeredAt: yield* timestamp,
-              payload: JSON.stringify({ ...ask, answer }),
+            const revision = yield* moveAttention(input.attentionId, {
+              to: 'answered',
+              set: { answeredAt: yield* timestamp, payload: JSON.stringify({ ...ask, answer }) },
+              by: 'runCheckouts.answerCheckout',
             })
             yield* fact({
               projectId: row.projectId,

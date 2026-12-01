@@ -16,6 +16,7 @@ import type { RuntimeOptions } from '../src/Config'
 import { Folders } from '../src/Folders'
 import { Secrets } from '../src/Secrets'
 import { refusalWords, toolRefusalOf } from '../src/toolRefusal'
+import { defineTool } from '../src/toolDefinition'
 import { ToolServer, type ToolAccess } from '../src/ToolServer'
 import { ToolRefused } from '../src/toolErrors'
 import type { EnrolledWorkerState } from '../src/workerExecution'
@@ -529,17 +530,17 @@ describe('what a failed tool tells its agent (toolRefusal.ts)', () => {
         // A credential in a recognised error's words, or in a tool's own refusal, is taken out before the agent reads it.
         const leaky = new ApiError({ reason: 'Invalid', message: 'The host said: token ghp_abcdefghijklmnopqrstuvwxyz is bad.' })
         const refusedLeaky = new ToolRefused({ message: 'Connect with Bearer sk-abcdefghijklmnop0123 again.' })
-        yield* Context.get(context, ToolServer).serve('coordinator', [
-          { name: 'fails_in_runtime', description: 'Fails.', input: { type: 'object' }, call: () => Effect.fail(invalid as never) },
-          { name: 'fails_silently', description: 'Fails.', input: { type: 'object' }, call: () => Effect.die('gone') },
-          { name: 'fails_leaking', description: 'Fails.', input: { type: 'object' }, call: () => Effect.fail(leaky as never) },
-          { name: 'refuses_leaking', description: 'Fails.', input: { type: 'object' }, call: () => Effect.fail(refusedLeaky) },
-          {
+        const failing = { roles: 'coordinator', description: 'Fails.', input: { type: 'object' } } as const
+        yield* Context.get(context, ToolServer).serve([
+          defineTool({ ...failing, name: 'fails_in_runtime', call: () => Effect.fail(invalid) }),
+          defineTool({ ...failing, name: 'fails_silently', call: () => Effect.die('gone') }),
+          defineTool({ ...failing, name: 'fails_leaking', call: () => Effect.fail(leaky) }),
+          defineTool({ ...failing, name: 'refuses_leaking', call: () => Effect.fail(refusedLeaky) }),
+          defineTool({
+            ...failing,
             name: 'refuses_naming_a_file',
-            description: 'Fails.',
-            input: { type: 'object' },
             call: () => Effect.fail(new ToolRefused({ message: '../../etc/passwd:1 isn’t in the pull request’s code.' })),
-          },
+          }),
         ])
         const said = (name: string) => callToolWhole(coordinator, name, {}).pipe(Effect.provideContext(context))
         const failed = yield* said('fails_in_runtime')
@@ -556,8 +557,14 @@ describe('what a failed tool tells its agent (toolRefusal.ts)', () => {
         ])
         // A guard's refusal, which answers before the tool runs, is taken out of too.
         const toolServer = Context.get(context, ToolServer)
-        yield* toolServer.serve('coordinator', [
-          { name: 'guarded_leaking', description: 'Guarded.', input: { type: 'object' }, call: () => Effect.succeed('ran') },
+        yield* toolServer.serve([
+          defineTool({
+            name: 'guarded_leaking',
+            roles: 'coordinator',
+            description: 'Guarded.',
+            input: { type: 'object' },
+            call: () => Effect.succeed('ran'),
+          }),
         ])
         yield* toolServer.guard('coordinator', (tool) =>
           Effect.succeed(tool.name === 'guarded_leaking' ? 'A helper named ghp_abcdefghijklmnopqrstuvwxyz is still at work.' : null),

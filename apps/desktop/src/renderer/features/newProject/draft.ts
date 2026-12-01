@@ -634,7 +634,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
           } catch (failure) {
             // A name the host has already is said at the name.
             if (failure instanceof ApiError && failure.reason === 'PublishRefused' && failure.why === 'taken') {
-              stop({ homeError: failure.message })
+              stop({ homeError: messageOf(failure) })
               return null
             }
             throw failure

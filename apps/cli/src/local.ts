@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { MessageChannel } from 'node:worker_threads'
 
-import { Api, ApiError, clientProtocol, emitterPort, goalCommand } from '@althar/contracts'
+import { Api, ApiError, clientProtocol, emitterPort, errorWords, goalCommand } from '@althar/contracts'
 import { type Host, type HostOptions, startHost } from '@althar/runtime/host'
 import { Cause, Deferred, Duration, Effect, Exit, Layer, Queue } from 'effect'
 import { RpcClient } from 'effect/rpc'
@@ -22,10 +22,13 @@ import { printer } from './printer'
 
 const newCommand = () => `cmd_${randomUUID().replaceAll('-', '')}`
 
-/** What went wrong, in a line: the API's reason and its words, or a runtime error by its tag and what it carries. */
+/**
+ * What went wrong, in a line: the API's reason and the words for it, said from its code where this release knows it
+ * (`errorWords`), or a runtime error by its tag and what it carries.
+ */
 export const messageOf = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
-  if (error instanceof ApiError) return `${error.reason}: ${error.message}`
+  if (error instanceof ApiError) return `${error.reason}: ${errorWords(error)}`
   if (typeof error === 'string') return error
   if (typeof error === 'object' && error !== null && '_tag' in error) {
     const { _tag, ...fields } = error as unknown as Record<string, unknown>

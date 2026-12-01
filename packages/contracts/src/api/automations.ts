@@ -9,9 +9,9 @@ import { call, ClientAuthority, command } from './rpc'
  */
 export const AutomationsApi = RpcGroup.make(
   /** A project's automations, for its Automations tab. */
-  call('GetAutomations', { projectId: Schema.String }, AutomationsSnapshot),
+  call('GetAutomations', { projectId: Schema.String }, AutomationsSnapshot, { socket: true }),
   /** One automation, for its own page: its definition, its limits and its runs. */
-  call('GetAutomation', { automationId: Schema.String }, AutomationSnapshot),
+  call('GetAutomation', { automationId: Schema.String }, AutomationSnapshot, { socket: true }),
   /** Makes an automation in a project, on this computer: proposed, waiting for the person to turn it on, unless `on`. */
   command(
     'MakeAutomation',
@@ -23,7 +23,7 @@ export const AutomationsApi = RpcGroup.make(
   /** Turns an automation on, or back on: no time before now counts. `itemId`, where the person did it from the coordinator's card asking it. */
   command('TurnOnAutomation', { automationId: Schema.String, itemId: Schema.optional(Schema.String) }, Schema.Void),
   /** Pauses an automation: nothing of it starts until it is turned on again. A run under way finishes. */
-  command('PauseAutomation', { automationId: Schema.String }, Schema.Void),
+  command('PauseAutomation', { automationId: Schema.String }, Schema.Void, { socket: true }),
   /** Runs an automation once now, with every limit a run has, whether it is on or not yet. */
   command('RunAutomationNow', { automationId: Schema.String, itemId: Schema.optional(Schema.String) }, Schema.Void),
   /** Deletes an automation: nothing of it starts again. The tasks its runs made stay. */

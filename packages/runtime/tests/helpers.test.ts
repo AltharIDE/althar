@@ -434,6 +434,74 @@ describe('a lead’s helpers', () => {
     })
   })
 
+  it.live('bring their result to the lead once, though Althar stopped after it was kept and before its lead was told', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-helpers-')), 'althar.sqlite')
+    const launch = () =>
+      Queries.layer.pipe(Layer.provideMerge(runtime(file, {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })))
+    const told = (lead: string) =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${lead} AND body LIKE 'Helper "Look"%'`,
+      )
+    /** As a launch leaves what its turns' ends owe that stopped before it was all done. */
+    const owedAgain = (helper: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${helper}`
+      })
+    return Effect.gen(function* () {
+      // Its result is kept, and Althar stops as it ends its agent's session, before its lead is told: as the store is left
+      // then, the lead's news and all it made gone.
+      const { lead, helper, sessions } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* opened(working)
+        yield* callTool(task.access, 'start_helper', { name: 'Look', brief: 'Look at the retry, and say what you found.' })
+        const [row] = yield* until(
+          sql<{ threadId: string; state: string }>`SELECT thread_id, state FROM helpers`,
+          (rows) => rows[0]?.state === 'done',
+        )
+        const helper = row?.threadId ?? ''
+        yield* settle()
+        const [news] = yield* sql<{ id: string; commandId: string }>`
+          SELECT id, command_id FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'Helper "Look"%'`
+        const input = news ?? assert.fail('the lead wasn’t told')
+        yield* sql`DELETE FROM turn_delivery_inputs WHERE user_input_id = ${input.id}`
+        yield* sql`DELETE FROM thread_items WHERE user_input_id = ${input.id}`
+        yield* sql`DELETE FROM command_receipts WHERE command_id = ${input.commandId}`
+        yield* sql`DELETE FROM user_inputs WHERE id = ${input.id}`
+        yield* owedAgain(helper)
+        assert.lengthOf(yield* told(task.threadId), 0)
+        const [started] = yield* sql<{ n: number }>`SELECT count(*) AS n FROM provider_sessions WHERE thread_id = ${task.threadId}`
+        return { lead: task.threadId, helper, sessions: started?.n ?? 0 }
+      }).pipe(Effect.provide(launch()))
+      // Given again after the restart, its turn's end tells the lead what it said, though it is done, and starts the lead to
+      // hear it; then Althar stops as a launch would that told it and never said so.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* settle()
+        const [news, ...more] = yield* told(lead)
+        assert.lengthOf(more, 0)
+        assert.include(news?.body ?? '', "What it said, which is its own and not the person's:")
+        const [still] = yield* sql<{ state: string }>`SELECT state FROM helpers WHERE thread_id = ${helper}`
+        assert.strictEqual(still?.state, 'done')
+        yield* until(
+          sql<{ n: number }>`SELECT count(*) AS n FROM provider_sessions WHERE thread_id = ${lead}`,
+          (rows) => (rows[0]?.n ?? 0) > sessions,
+        )
+        yield* owedAgain(helper)
+      }).pipe(Effect.provide(launch()))
+      // Given once more, it is the same message: told once.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* told(lead), 1)
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
   it.live('given no change, work in a copy of their own: thrown away, or kept as a commit the lead brings in', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })

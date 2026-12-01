@@ -1,20 +1,26 @@
-import { agentVersion, type SignInStatus } from '@althar/provider-adapters'
+import type { NewServer } from '@althar/contracts'
+import { agentServers, agentVersion, type SignInStatus, SYNCED_AGENTS } from '@althar/provider-adapters'
 import { Effect, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { syncIo } from './agentTools'
 import { Busy } from './Busy'
-import { Agents } from './Config'
+import { Agents, RuntimeConfig } from './Config'
 import { Installs } from './Installs'
 import { Launches } from './Launches'
+import { newServerOf } from './mcpAdd'
 import { Sessions } from './Sessions'
 import { SignIns } from './SignIns'
+import { listSkills } from './Skills'
 import { Terminals } from './Terminals'
 
 /*
  * What a host reads of the runtime for itself, rather than a window (Host.ts):
  * what Quit would stop, what a report needs, and how much the store holds.
  * Counts, ids, versions and states, and names only for the host to hide:
- * never what anyone wrote, and never who an agent is signed in as.
+ * never what anyone wrote, and never who an agent is signed in as. And the
+ * person's own MCP servers and skills here, which the desktop's main process
+ * adds to a home a window is on without handing the window their settings.
  */
 
 /**
@@ -159,3 +165,44 @@ export const reportFacts = (threadId: string | null) =>
       turns,
     }
   })
+
+/**
+ * The person's own servers here, each once by its name as the first of their agents keeps it, in the shape a server is
+ * added in: what a window on another computer's home offers to add there, so a task on it has what one here has. One
+ * the person turned off isn't offered, nor one over SSE, which a server is never added as.
+ */
+export const ownServers = Effect.gen(function* () {
+  const io = yield* syncIo
+  if (io === undefined) return []
+  const found = new Map<string, NewServer>()
+  for (const agent of SYNCED_AGENTS)
+    for (const spec of agentServers(agent, io.home).servers)
+      if (!found.has(spec.name) && spec.off !== true && spec.transport !== 'sse') found.set(spec.name, newServerOf(spec))
+  return [...found.values()]
+})
+
+/** A skill the person added here from GitHub: by its name, where it came from, the commit they approved, and its files' hash then. */
+export interface OwnSkill {
+  readonly name: string
+  readonly repo: string
+  readonly subpath: string
+  readonly sha: string
+  readonly treeHash: string
+}
+
+/**
+ * The skills the person added here from GitHub and keeps on, each by its name, where it came from, the commit they
+ * approved and the hash of its files then: what a window on another computer's home offers to add there, as it was. None where this runtime keeps
+ * no store or can't read it; one whose files can't be read isn't offered.
+ */
+export const ownSkills = Effect.gen(function* () {
+  const config = yield* RuntimeConfig
+  if (config.skills === undefined) return []
+  const { skills } = yield* listSkills(config.skills).pipe(Effect.orElseSucceed(() => ({ enabled: true, skills: [] })))
+  // One added from where it can be fetched again is the one with where it came from and its commit.
+  return skills.flatMap((skill): ReadonlyArray<OwnSkill> =>
+    skill.active && !('problem' in skill) && skill.repo !== null && skill.subpath !== null && skill.sha !== null
+      ? [{ name: skill.id, repo: skill.repo, subpath: skill.subpath, sha: skill.sha, treeHash: skill.treeHash }]
+      : [],
+  )
+})

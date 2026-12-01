@@ -28,6 +28,7 @@ import {
 } from '../../shared/composerCommands'
 import { useModels } from '../../data/models'
 import { reads } from '../../data/reads'
+import { canCall } from '../../data/client'
 import { useServices } from '../../data/services'
 import { catalogRead } from '../finder/catalog'
 import { CarriedOver } from '../../shared/dictation/Carried'
@@ -765,13 +766,15 @@ export function ProjectView({
       </>
     ) : null
 
-  // What a slash in the coordinator's composer offers; a new aside's is only its first words. A goal is said to it, for a task.
+  // What a slash in the coordinator's composer offers; a new aside's is only its first words. A goal is said to it, for a task,
+  // on the person's word, which a window on another computer doesn't give: its home takes no goal from it.
+  const setsGoals = canCall(catalogClient, 'SetThreadGoal')
   const commands =
     talkingTo.kind === 'new'
       ? []
       : commandsOf(
           asideCommandOf((words) => startAsideFrom(words)),
-          coordinatorGoalOf((body) => send(body, false)),
+          setsGoals && coordinatorGoalOf((body) => send(body, false)),
           model.agents.length > 0 &&
             picking !== null &&
             modelCommandOf(models, text.coordinator.toLowerCase(), model.agents, picking, who.choose),

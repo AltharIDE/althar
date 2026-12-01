@@ -338,11 +338,13 @@ describe('an aside opened with +', () => {
           const reminder = new Promise<void>((resolve) => {
             resumeReminder = resolve
           })
-          // Whether the reminder's turn is under way: its prompt has reached the agent, which holds it.
+          // Whether the reminder's turn is under way: its prompt has reached the agent, which holds it. It is the next prompt after
+          // the one that makes the aside a task (`given`, counted from then), whatever it says.
           let reminderAsked = false
+          let given: number | undefined
           const { client, store, project } = yield* connectedWith({
-            promptAsked: (prompt) => {
-              if (!prompt.startsWith("Your step isn't done")) return undefined
+            promptAsked: () => {
+              if (given === undefined || ++given !== 2) return undefined
               reminderAsked = true
               return reminder
             },
@@ -405,6 +407,7 @@ describe('an aside opened with +', () => {
 
           // Made a task, its next turn is told a lead's whole brief and its sandbox, but not the thread, which it has; once.
           yield* client.ShelveTask({ commandId: commandId(), taskId, shelf: null })
+          given = 0
           const work = yield* said('Fix it then.')
           assert.isTrue(work.startsWith(WORK))
           assert.include(work, 'gather evidence')
