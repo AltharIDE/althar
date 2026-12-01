@@ -6,36 +6,13 @@ import type { Fetch } from '@althar/connectors'
 import { emitterPort } from '@althar/contracts'
 import { type EndpointRead, probeClaudeSandbox } from '@althar/provider-adapters'
 import type { PageDone } from '@althar/runtime/pageBridge'
-import {
-  AfterOpen,
-  backupsIn,
-  connection,
-  Connectivity,
-  databaseIn,
-  taskRoot,
-  Failures,
-  Folders,
-  Instance,
-  MachineLoad,
-  listenLocalApi,
-  Secrets,
-  ToolServer,
-  services,
-  settledAmong,
-  settling,
-  signInsOf,
-  startup,
-  UsageData,
-  lagLogged,
-  watchLag,
-} from '@althar/runtime'
-import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Queue, Stream } from 'effect'
+import { AfterOpen, backupsIn, databaseIn, taskRoot, Secrets, signInsOf, startup, lagLogged, watchLag } from '@althar/runtime'
+import { type Host, startHost } from '@althar/runtime/host'
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Logger, Queue, Stream } from 'effect'
 import { net } from 'electron'
-import { SqlClient } from 'effect/sql'
 import { keepCompiledNow } from '../compileCache'
 import { appFetchOf } from './appFetch'
 import { handledOf, watchCrashes } from './crashes'
-import { runtimeWork } from './atWork'
 import { editorsHere, openInEditor } from './editors'
 import { runtimeFacts, runtimeNames } from './facts'
 import { agentsLog, stdoutLogger } from './logging'
@@ -45,6 +22,7 @@ import { profileInUse } from './profileInUse'
 import { pagesWith } from './pages'
 import { computerWith } from './computer'
 import type { ComputerDone, ComputerOwner } from '@althar/runtime/computerBridge'
+import type { Work } from '../main/quitWork'
 import { canvasTokens } from '../main/canvases/tokens'
 import { screenshotsWith, type Taken } from './screenshots'
 import { sealingWith } from './sealing'
@@ -266,14 +244,13 @@ interface ClientPort {
 }
 const early: Array<ClientPort> = []
 let accept = (port: Port, role: ClientPort['role']) => void early.push({ port, role })
-/* Everything the runtime's services provide, for the main process's requests to reach. */
-type Ready = Context.Context<Layer.Success<ReturnType<typeof services>>>
-let isReady: (context: Ready) => void = () => {}
+/* The runtime as its host has it, for the main process's requests to reach. */
+let isReady: (host: Host) => void = () => {}
 let readyNow = false
-const ready = new Promise<Ready>((resolve) => {
-  isReady = (context) => {
+const ready = new Promise<Host>((resolve) => {
+  isReady = (host) => {
     readyNow = true
-    resolve(context)
+    resolve(host)
   }
 })
 
@@ -345,24 +322,22 @@ const program = Effect.gen(function* () {
     (port) => parent.postMessage({ type: 'listening', ports: [port] }),
   )
   const workerOptions = { workers: workerHome.execution }
-  const context = yield* startup(
+  const host = yield* startup(
     'services',
-    Layer.build(
-      services(
-        liveRoot(
-          fake === undefined
-            ? {
-                ...(device === undefined ? options : { ...options, onDevice: device.onDevice, probeRoot: join(profile, 'probe') }),
-                ...workerOptions,
-                ...signIns,
-                secrets,
-                fetch: appFetch,
-                // What is known of models, for the coordinator to weigh (ADR-015): fetched as the runtime starts, kept in the profile.
-                modelFacts: { url: MODEL_LIST, cache: join(profile, 'model-facts.json'), fetch: appFetch },
-                ...fakeHost,
-              }
-            : { ...options, ...fake, ...workerOptions },
-        ),
+    startHost(
+      liveRoot(
+        fake === undefined
+          ? {
+              ...(device === undefined ? options : { ...options, onDevice: device.onDevice, probeRoot: join(profile, 'probe') }),
+              ...workerOptions,
+              ...signIns,
+              secrets,
+              fetch: appFetch,
+              // What is known of models, for the coordinator to weigh (ADR-015): fetched as the runtime starts, kept in the profile.
+              modelFacts: { url: MODEL_LIST, cache: join(profile, 'model-facts.json'), fetch: appFetch },
+              ...fakeHost,
+            }
+          : { ...options, ...fake, ...workerOptions },
       ),
     ).pipe(
       Effect.catchTags({
@@ -374,50 +349,34 @@ const program = Effect.gen(function* () {
       }),
     ),
   )
-  const sql = Context.get(context, SqlClient.SqlClient)
-  const [size] = yield* sql<{
-    projects: number
-    tasks: number
-    threads: number
-  }>`SELECT (SELECT count(*) FROM projects) AS projects, (SELECT count(*) FROM tasks) AS tasks, (SELECT count(*) FROM threads) AS threads`
+  const size = yield* host.size
   yield* Effect.logInfo('Startup profile').pipe(Effect.annotateLogs({ ...size, database_bytes: statSync(databaseIn(profile)).size }))
   const workerPort = yield* workerHome
-    .listen(Context.get(context, Instance).homeId)
+    .listen(host.homeId)
     .pipe(Effect.catch((error) => Effect.as(Effect.logWarning('The worker listener could not start', error.message), undefined)))
   // Phones reach This Mac's home once the person lets them in (Settings › Computers), and again after a restart.
-  yield* phonesIn(profile, context as never).pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', String(error))))
-  isReady(context)
+  yield* phonesIn(profile, host).pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', String(error))))
+  isReady(host)
   parent.postMessage({ type: 'runtime-ready' })
   // The ports the runtime listens on, which no canvas may reach (ADR-104).
   parent.postMessage({
     type: 'listening',
-    ports: [Context.get(context, ToolServer).port, ...(workerPort === undefined ? [] : [workerPort])],
+    ports: [host.toolPort, ...(workerPort === undefined ? [] : [workerPort])],
   })
   yield* Effect.logInfo('Runtime ready').pipe(Effect.annotateLogs({ version: options.appVersion, pid: process.pid }))
   // The log says when the runtime's thread ran late, and which window's calls took long (lag.ts), packaged or not.
   if (lagLogged()) yield* watchLag()
   // Socket access is opt-in; its private descriptor grants only the restricted socket role.
   if (process.env.ALTHAR_API_SOCKET === '1')
-    yield* listenLocalApi(profile).pipe(
-      Effect.provideContext(context),
-      Effect.catch((error) => Effect.logWarning('The private local API could not start', error)),
-    )
+    yield* host.listenLocal(profile).pipe(Effect.catch((error) => Effect.logWarning('The private local API could not start', error)))
   yield* Effect.forkScoped(
-    Stream.runForEach(Context.get(context, UsageData).events, ({ event, at }) =>
-      Effect.sync(() => parent.postMessage({ type: 'usage', usage: event, usageAt: at })),
-    ),
+    Stream.runForEach(host.usage, ({ event, at }) => Effect.sync(() => parent.postMessage({ type: 'usage', usage: event, usageAt: at }))),
   )
   // Tasks over and projects removed, for the main process to clear what their pages kept, where the person keeps it that long (ADR-100).
-  yield* Effect.forkScoped(
-    Stream.runForEach(settling, (owners) => Effect.sync(() => parent.postMessage({ type: 'settled', owners }))).pipe(
-      Effect.provideContext(context),
-    ),
-  )
+  yield* Effect.forkScoped(Stream.runForEach(host.settling, (owners) => Effect.sync(() => parent.postMessage({ type: 'settled', owners }))))
   // What the runtime kept to what it belonged to and carried on past goes too, as a handled crash report (crashes.ts, ADR-047).
   yield* Effect.forkScoped(
-    Stream.runForEach(Context.get(context, Failures).events, (failure) =>
-      Effect.sync(() => parent.postMessage({ type: 'crash', crash: handledOf(failure) })),
-    ),
+    Stream.runForEach(host.failures, (failure) => Effect.sync(() => parent.postMessage({ type: 'crash', crash: handledOf(failure) }))),
   )
   const ports = yield* Queue.unbounded<ClientPort>()
   accept = (port, role) => void Queue.offerUnsafe(ports, { port, role })
@@ -425,7 +384,7 @@ const program = Effect.gen(function* () {
   for (;;) {
     const { port, role } = yield* Queue.take(ports)
     // Each window's connection lives until its port closes, as when it reloads.
-    yield* Effect.forkScoped(Layer.launch(connection(emitterPort(port), { kind: role })).pipe(Effect.provideContext(context)))
+    yield* Effect.forkScoped(host.serve(emitterPort(port), role))
   }
 })
 
@@ -452,7 +411,7 @@ fiber.addObserver((exit) => {
 const tellFacts = (requestId: string, threadId: string | null) => {
   if (!readyNow) return parent.postMessage({ type: 'facts', requestId, error: 'The store isn’t open.' })
   void ready
-    .then((context) => Effect.runPromise(runtimeFacts(threadId).pipe(Effect.provideContext(context))))
+    .then((host) => Effect.runPromise(runtimeFacts(host, threadId)))
     .then(
       (value) => parent.postMessage({ type: 'facts', requestId, value }),
       (error: unknown) => parent.postMessage({ type: 'facts', requestId, error: error instanceof Error ? error.message : String(error) }),
@@ -463,18 +422,18 @@ const tellFacts = (requestId: string, threadId: string | null) => {
 const tellNames = (requestId: string) => {
   if (!readyNow) return parent.postMessage({ type: 'names', requestId, error: 'The store isn’t open.' })
   void ready
-    .then((context) => Effect.runPromise(runtimeNames.pipe(Effect.provideContext(context))))
+    .then((host) => Effect.runPromise(runtimeNames(host)))
     .then(
       (value) => parent.postMessage({ type: 'names', requestId, value }),
       (error: unknown) => parent.postMessage({ type: 'names', requestId, error: error instanceof Error ? error.message : String(error) }),
     )
 }
 
-/** What Quit would stop (atWork.ts), for the main process to ask the person about; an error answer while the store isn't open, which main takes as nothing to ask. */
+/** What Quit would stop (`Host.work`), for the main process to ask the person about; an error answer while the store isn't open, which main takes as nothing to ask. */
 const tellWork = (requestId: string) => {
   if (!readyNow) return parent.postMessage({ type: 'work', requestId, error: 'The store isn’t open.' })
   void ready
-    .then((context) => Effect.runPromise(runtimeWork.pipe(Effect.provideContext(context))))
+    .then((host) => Effect.runPromise<Work, unknown>(host.work))
     .then(
       (value) => parent.postMessage({ type: 'work', requestId, value }),
       (error: unknown) => parent.postMessage({ type: 'work', requestId, error: error instanceof Error ? error.message : String(error) }),
@@ -485,7 +444,7 @@ const tellWork = (requestId: string) => {
 const tellSettled = (requestId: string, owners: ReadonlyArray<string>) => {
   if (!readyNow) return parent.postMessage({ type: 'settled-among', requestId, value: [] })
   void ready
-    .then((context) => Effect.runPromise(settledAmong(owners).pipe(Effect.provideContext(context))))
+    .then((host) => Effect.runPromise(host.settledAmong(owners)))
     .then(
       (value) => parent.postMessage({ type: 'settled-among', requestId, value }),
       () => parent.postMessage({ type: 'settled-among', requestId, value: [] }),
@@ -494,17 +453,15 @@ const tellSettled = (requestId: string, owners: ReadonlyArray<string>) => {
 
 /** A folder the person chose, from the main process: its grant goes back, for the window to open it by. */
 const allowFolder = (requestId: string, path: string) =>
-  void ready.then((context) =>
-    Effect.runPromise(Context.get(context, Folders).allow(path)).then((grant) =>
-      parent.postMessage({ type: 'folder-allowed', requestId, grant }),
-    ),
+  void ready.then((host) =>
+    Effect.runPromise(host.allowFolder(path)).then((grant) => parent.postMessage({ type: 'folder-allowed', requestId, grant })),
   )
 
 /** Whether the computer is online, as the main process reads it (ADR-060): the last said, once the store is open. */
-const tellOnline = (online: boolean) => void ready.then((context) => Effect.runPromise(Context.get(context, Connectivity).set(online)))
+const tellOnline = (online: boolean) => void ready.then((host) => Effect.runPromise(host.online(online)))
 
 /** Whether the meter is on, as the main process keeps it (`showLoad`): only then does the runtime read the computer on its own, for the trace. */
-const tellLoad = (on: boolean) => void ready.then((context) => Effect.runPromise(Context.get(context, MachineLoad).meter(on)))
+const tellLoad = (on: boolean) => void ready.then((host) => Effect.runPromise(host.meter(on)))
 
 parent.on('message', (message) => {
   const data = message.data as {

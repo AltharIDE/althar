@@ -17,6 +17,7 @@ export const layers = {
         'api/**',
         'index.ts',
         'Runtime.ts',
+        'Host.ts',
         'ApiCommands.ts',
         'ClientIdentities.ts',
         'DevicePairings.ts',
@@ -52,6 +53,7 @@ export const layers = {
         'Spending.ts',
         'StorageSizes.ts',
         'MachineLoad.ts',
+        'hostReads.ts',
       ],
     },
     {

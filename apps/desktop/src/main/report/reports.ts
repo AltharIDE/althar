@@ -118,7 +118,7 @@ const factsFrom = async (ask: () => Promise<unknown>): Promise<RuntimeFacts | nu
 /**
  * The runtime's answers to what the reports ask it, by request: asked over
  * its port, answered with a message of the same type, `facts` by default
- * (runtime/facts.ts), `names` for a crash report's names to hide, or `work` for what Quit would stop (runtime/atWork.ts).
+ * (runtime/facts.ts), `names` for a crash report's names to hide, or `work` for what Quit would stop (`Host.work`).
  * Whatever is waiting when the runtime goes is answered with nothing.
  */
 export const factsAsker = (type: 'facts' | 'names' | 'work' = 'facts') => {
