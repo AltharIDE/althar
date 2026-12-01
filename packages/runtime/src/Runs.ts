@@ -22,6 +22,7 @@ import { evidenceForReview } from './evidence'
 import { externalWaitOf } from './externalWaits'
 import { keptGoing } from './Failures'
 import { branchOnFirstWrite, unbranched } from './firstWrite'
+import { FollowUps } from './FollowUps'
 import { commitOf, git } from './git'
 import { Instance } from './Instance'
 import { Issues } from './Issues'
@@ -2939,17 +2940,25 @@ export class Runs extends Context.Service<
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep where the person’s turn began', cause))),
       )
 
-      // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs.
+      // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs. A turn's end is
+      // checked as what follows from it (FollowUps.ts), in its place among what Live says of sessions, the person and the
+      // connection; after a restart, which carries a step on itself (runRecovery.ts), only a quick task's first write is
+      // looked for again, which is safe twice: it branches only a worktree with no branch yet.
       const events = yield* live.subscribe
+      const checked = (effect: Effect.Effect<void, unknown, Store>) =>
+        provide(effect).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
+          ),
+        )
+      const inOrder = yield* (yield* FollowUps).afterTurn(
+        'Runs.afterTurn',
+        (turn, { afterRestart }) => checked(afterRestart ? firstWriteOn(turn.threadId) : watch(turn)),
+        { inPlace: true },
+      )
       yield* background.run('Runs.watch', (loop) =>
         Stream.runForEach(events, (event) =>
-          loop.round(
-            provide(watch(event)).pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
-              ),
-            ),
-          ),
+          loop.round(Effect.andThen(inOrder(event), event._tag === 'TurnEnded' ? Effect.void : checked(watch(event)))),
         ),
       )
 

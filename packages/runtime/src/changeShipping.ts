@@ -24,6 +24,7 @@ import {
 import type { Connections } from './Connections'
 import { ChangedSinceSeen, type GitFailed, NotFound, PushRefused, ShipRefused } from './errors'
 import { evidencePaths } from './evidence'
+import type { FollowUps } from './FollowUps'
 import { forkOf, workRemotes } from './forks'
 import { commitOf, commitsAhead, commitsOf, countBetween, git, gitOutcome, isUnder, namedRemotes, remoteTip, uncommittedFiles } from './git'
 import type { InstanceInfo } from './Instance'
@@ -81,6 +82,8 @@ export interface ChangeShippingDependencies {
     SqlClient.SqlClient
   >
   readonly decodeSnapshot: (input: unknown) => Effect.Effect<Snapshot, Schema.SchemaError>
+  /** What waits out a lead's turn before its commits go up or its branches are followed counts toward what follows from it. */
+  readonly followUps: FollowUps['Service']
   readonly goingFor: number
   readonly heard: (
     link: LinkRow,
@@ -144,6 +147,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     connections,
     current,
     decodeSnapshot,
+    followUps,
     goingFor,
     heard,
     hostOfRemotes,
@@ -1182,7 +1186,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const talked = (yield* turnHeadsOf(thread.taskId, event.threadId)) !== undefined
       if (!pushes && !talked) return
       holdingCommits.add(event.threadId)
-      yield* Effect.forkIn(
+      yield* followUps.later(
+        'Changes.commitsAfterTurn',
         Effect.sleep(dependencies.reportsWithin).pipe(
           Effect.andThen(sessions.untilIdle(event.threadId, dependencies.busyUpTo)),
           Effect.ensuring(Effect.sync(() => holdingCommits.delete(event.threadId))),
@@ -1282,7 +1287,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             WHERE t.id = ${event.threadId} AND t.kind = 'task' AND k.state IN ('open', 'done')`
       if (thread === undefined) return
       followed.add(event.threadId)
-      yield* Effect.forkIn(
+      yield* followUps.later(
+        'Changes.branchesAfterTurn',
         Effect.sleep(dependencies.reportsWithin).pipe(
           Effect.andThen(sessions.untilIdle(event.threadId, dependencies.busyUpTo)),
           Effect.ensuring(Effect.sync(() => followed.delete(event.threadId))),

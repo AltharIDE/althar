@@ -45,6 +45,7 @@ import { ChangedSinceSeen, NotFound, ShipRefused } from './errors'
 import { taskShown } from './evidence'
 import { contained } from './Failures'
 import { FastLane } from './fastLane'
+import { FollowUps } from './FollowUps'
 import { makeFollowing } from './Follow'
 import { commitOf, onHead } from './git'
 import { Instance } from './Instance'
@@ -501,6 +502,7 @@ export class Changes extends Context.Service<
       const agents = yield* Agents
       const models = yield* Models
       const live = yield* Live
+      const followUps = yield* FollowUps
       const scope = yield* Scope.Scope
       const issueChanges = yield* IssueChanges
       const fastLane = yield* FastLane
@@ -1062,6 +1064,7 @@ export class Changes extends Context.Service<
         connections,
         current,
         decodeSnapshot,
+        followUps,
         goingFor,
         heard,
         hostOfRemotes,
@@ -1109,6 +1112,7 @@ export class Changes extends Context.Service<
         decodeSnapshot,
         fetchedAt,
         fixingOn,
+        followUps,
         heard,
         instance,
         locked,
@@ -1257,7 +1261,8 @@ export class Changes extends Context.Service<
           if (!waited && !gone) {
             if (holdingChecks.has(event.threadId)) return
             holdingChecks.add(event.threadId)
-            return yield* Effect.forkIn(
+            return yield* followUps.later(
+              'Changes.checksAfterTurn',
               Effect.sleep(reportsWithin).pipe(
                 Effect.andThen(sessions.untilIdle(event.threadId, busyUpTo)),
                 Effect.ensuring(Effect.sync(() => holdingChecks.delete(event.threadId))),
@@ -1297,16 +1302,24 @@ export class Changes extends Context.Service<
           )
         })
 
-      const onLive = (event: LiveEvent) =>
+      /**
+       * What a lead's turn ending, or its session going, is looked at for, each once the lead is done: its conflict round, the
+       * checks it was to fix, what it committed and what it did with git. After a restart, a round an earlier launch left is
+       * settled as Althar starts (`resumeRound`) and a lead gone isn't asked about its checks; what it committed still goes up,
+       * and its branches are still followed, each from what git and the store say then, so done twice it does nothing more.
+       */
+      const lookAfter = (event: LiveEvent, afterRestart = false) =>
         Effect.andThen(
-          Effect.andThen(
-            look(event, false).pipe(
-              Effect.catchCause((cause) => Effect.logWarning('Could not look at a conflict the lead was resolving', cause)),
-            ),
-            lookAtChecks(event, false).pipe(
-              Effect.catchCause((cause) => Effect.logWarning('Could not look at the checks the lead was to fix', cause)),
-            ),
-          ),
+          afterRestart
+            ? Effect.void
+            : Effect.andThen(
+                look(event, false).pipe(
+                  Effect.catchCause((cause) => Effect.logWarning('Could not look at a conflict the lead was resolving', cause)),
+                ),
+                lookAtChecks(event, false).pipe(
+                  Effect.catchCause((cause) => Effect.logWarning('Could not look at the checks the lead was to fix', cause)),
+                ),
+              ),
           Effect.andThen(
             lookAtCommits(event).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at what the lead committed', cause))),
             followTurns(event).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not follow what the lead did with git', cause))),
@@ -1315,7 +1328,17 @@ export class Changes extends Context.Service<
 
       const background = yield* Background
       const events = yield* live.subscribe
-      yield* background.run('Changes.heard', (loop) => provide(Stream.runForEach(events, (event) => loop.round(onLive(event)))))
+      // A turn's end is looked at as what follows from it (FollowUps.ts), in its place among the sessions Live says went.
+      const inOrder = yield* followUps.afterTurn('Changes.afterTurn', (turn, { afterRestart }) => provide(lookAfter(turn, afterRestart)), {
+        inPlace: true,
+      })
+      yield* background.run('Changes.heard', (loop) =>
+        provide(
+          Stream.runForEach(events, (event) =>
+            loop.round(Effect.andThen(inOrder(event), event._tag === 'TurnEnded' ? Effect.void : lookAfter(event))),
+          ),
+        ),
+      )
       // As a lead's turn begins, before it reads anything, what the person committed by hand since its last is held first.
       yield* sessions.onLeadTurn((lead) => provide(holdHands(lead.taskId)).pipe(Effect.ignore))
 

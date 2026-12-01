@@ -22,6 +22,7 @@ import { usableModels } from './usableModels'
 import { envelope } from './envelope'
 import { commitTree, git, treeOf } from './git'
 import { scratchOf } from './firstWrite'
+import { FollowUps } from './FollowUps'
 import { Instance } from './Instance'
 import { Live, type LiveEvent } from './Live'
 import { timestamp } from './records'
@@ -50,7 +51,18 @@ import { taskWorker } from './workerExecution'
  */
 
 type Models = Agents | ModelsService | ModelFacts | SignIns | Installs | Limits | Accounts | PlanUsage
-type Store = SqlClient.SqlClient | Instance | Sessions | Ledger | Crypto.Crypto | Live | ToolServer | Connectivity | Models | RuntimeConfig
+type Store =
+  | SqlClient.SqlClient
+  | Instance
+  | Sessions
+  | Ledger
+  | Crypto.Crypto
+  | Live
+  | FollowUps
+  | ToolServer
+  | Connectivity
+  | Models
+  | RuntimeConfig
 
 /** How many of a task's helpers may be at work or waiting for a place (four at work at once: Busy.ts), and in its life. */
 export const HELPERS_AT_WORK_OR_WAITING = 10
@@ -117,6 +129,8 @@ export class Helpers extends Context.Service<
       const instance = yield* Instance
       const sessions = yield* Sessions
       const live = yield* Live
+      const followUps = yield* FollowUps
+      const scope = yield* Effect.scope
       const toolServer = yield* ToolServer
       const workerPlatform = (yield* RuntimeConfig).workers
       // A failing service is tried again after each of a step's pauses (ADR-060): 15 s, 1 min, 4 min.
@@ -452,7 +466,12 @@ export class Helpers extends Context.Service<
           )
         })
 
-      const heard = (event: LiveEvent) =>
+      /**
+       * A helper's turn ended, or its session went. After a restart, one at work is carried on as Althar starts (`carryOn`),
+       * so of a turn's end an earlier launch didn't follow only its result goes to its lead: safe twice, as a helper's result
+       * goes once, as it stops being at work.
+       */
+      const heard = (event: LiveEvent, afterRestart = false) =>
         Effect.gen(function* () {
           if (event._tag !== 'TurnEnded' && event._tag !== 'SessionEnded') return
           const sql = yield* SqlClient.SqlClient
@@ -480,14 +499,19 @@ export class Helpers extends Context.Service<
             return yield* touchTask(helper.taskId)
           }
           // A turn that failed on its service is tried again, then its lead hears; one stopped is the stopper's to say.
-          if (event.state === 'failed') return yield* turnFailed(helper, event.errorClass, event.failure)
+          if (event.state === 'failed') {
+            if (!afterRestart) yield* turnFailed(helper, event.errorClass, event.failure)
+            return
+          }
           if (event.state === 'interrupted') return
           tries.delete(helper.id)
           // Done once nothing of its own is still at work.
-          yield* Effect.forkDetach(
+          yield* followUps.later(
+            'Helpers.deliver',
             Effect.andThen(sessions.untilIdle(helper.threadId, Duration.minutes(2)), provide(deliver(helper))).pipe(
               Effect.catchCause((cause) => Effect.logWarning('Could not bring a helper’s result to its lead', cause)),
             ),
+            scope,
           )
         })
 
@@ -570,9 +594,15 @@ export class Helpers extends Context.Service<
       )
 
       const events = yield* live.subscribe
+      const listened = (event: LiveEvent, afterRestart = false) =>
+        provide(heard(event, afterRestart)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause)))
+      // A helper's turn's end as what follows from it (FollowUps.ts), in its place among the sessions Live says went.
+      const inOrder = yield* followUps.afterTurn('Helpers.afterTurn', (turn, { afterRestart }) => listened(turn, afterRestart), {
+        inPlace: true,
+      })
       yield* background.run('Helpers.heard', (loop) =>
         Stream.runForEach(events, (event) =>
-          loop.round(provide(heard(event)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause)))),
+          loop.round(Effect.andThen(inOrder(event), event._tag === 'TurnEnded' ? Effect.void : listened(event))),
         ),
       )
 
