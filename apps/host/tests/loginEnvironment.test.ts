@@ -63,6 +63,18 @@ describe('the home’s login environment', () => {
     }),
   )
 
+  it.effect.skipIf(process.platform === 'win32')('takes what the shell said even where it then ends badly', () =>
+    Effect.gen(function* () {
+      const root = temporary()
+      const shell = join(root, 'shell')
+      // It runs what it was given, then fails, as a startup file's last line might.
+      writeFileSync(shell, `#!/bin/sh\nexport SAID=yes\nwhile [ "$1" != "-c" ]; do shift; done\nshift\n/bin/sh -c "$1"\nexit 3\n`)
+      chmodSync(shell, 0o755)
+      const taken = yield* loginEnvironment({ node: process.execPath, shell, env: { PATH: '/usr/bin:/bin' } })
+      assert.strictEqual(taken['SAID'], 'yes')
+    }),
+  )
+
   it('reads only what is between its marks, as variables', () => {
     const mark = '__ALTHAR_LOGIN_ENVIRONMENT__'
     assert.deepStrictEqual(readPrinted(`motd\n${mark}{"PATH":"/a","N":1}${mark}\nbye`), { PATH: '/a' })

@@ -96,7 +96,9 @@ export const loginEnvironment = (options: LoginEnvironmentOptions) =>
         shell,
         ['-i', '-l', '-c', print],
         { env, timeout: options.within ?? WITHIN_MS, maxBuffer: MOST, windowsHide: true },
-        (error, stdout) => resume(Effect.succeed(error === null ? stdout : null)),
+        // What it printed is read whether or not it ended well: a startup file that leaves something running (an
+        // ssh-agent started there) holds its output open until the time is up, after it said all there is to say.
+        (_error, stdout) => resume(Effect.succeed(typeof stdout === 'string' ? stdout : null)),
       )
       // Nothing to read from: an interactive shell waits on none.
       child.stdin?.end()
