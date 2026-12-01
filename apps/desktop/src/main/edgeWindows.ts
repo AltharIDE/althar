@@ -17,6 +17,7 @@ import {
   trayItems,
   writeEdge,
 } from './edge'
+import { tell } from './ipc'
 
 /*
  * The edge of the screen, drawn (edge.ts holds the choice and finds the
@@ -202,7 +203,7 @@ export const startEdge = (host: EdgeHost): Edge => {
     if (pointed) {
       pointed = false
       island.setIgnoreMouseEvents(true, { forward: true })
-      island.webContents.send('althar:edge-pointed', false)
+      tell(island.webContents, 'althar:edge-pointed', false)
     }
     island.hide()
   }
@@ -215,7 +216,7 @@ export const startEdge = (host: EdgeHost): Edge => {
     if (on === pointed) return
     pointed = on
     island.setIgnoreMouseEvents(!on, { forward: true })
-    island.webContents.send('althar:edge-pointed', on)
+    tell(island.webContents, 'althar:edge-pointed', on)
   }, POINTER)
   watch.unref?.()
 

@@ -1,3 +1,4 @@
+import type { Asks } from '../channels'
 import { isStartupStage, type StartupStage } from '../startup'
 import { keepCompiledNow } from '../compileCache'
 import { compiledIn, windowFolderOf } from './windowFolder'
@@ -84,7 +85,6 @@ import {
   clipboard,
   crashReporter,
   dialog,
-  ipcMain,
   Menu,
   MessageChannelMain,
   nativeImage,
@@ -105,6 +105,7 @@ import {
 } from 'electron'
 
 import { appMenu, PAGE, windowOptions } from './windowOptions'
+import { answer, type Answering, handPort, hear, hearOnce, stopHearing, tell } from './ipc'
 import {
   keyringIsSafe,
   protectConnectionCredential,
@@ -283,7 +284,7 @@ let releaseBackground: () => void = () => {}
 const backgroundReady = new Promise<void>((resolve) => {
   releaseBackground = resolve
 })
-ipcMain.on('althar:startup', (event, stage: unknown, duration: unknown) => {
+hear('althar:startup', (event, stage: unknown, duration: unknown) => {
   if (typeof stage !== 'string' || !/^[a-z-]{1,60}$/.test(stage)) return
   startupMark(stage, typeof duration === 'number' && Number.isFinite(duration) ? duration : undefined, event.sender.id)
   if (stage === 'first-screen-drawn') {
@@ -524,7 +525,7 @@ const sendersStopped = () =>
 process.on('uncaughtExceptionMonitor', (thrown) => reportCrash((sender) => sender.thrown(thrown, 'main', 'uncaught')))
 process.on('unhandledRejection', (reason) => reportCrash((sender) => sender.thrown(reason, 'main', 'rejection')))
 // The window's own, as it sends them for the log (renderer/shared/windowErrors.ts).
-ipcMain.on('althar:window-error', (_event, report: unknown) => reportCrash((sender) => sender.fromWindow(report)))
+hear('althar:window-error', (_event, report: unknown) => reportCrash((sender) => sender.fromWindow(report)))
 // A window's page, or a process of Althar's, that crashed or failed; nothing Althar stopped itself, nor anything as it quits.
 app.on('render-process-gone', (_event, contents, details) => {
   // A page beside a conversation is the web's, not Althar's: its line under its bar says it stopped.
@@ -564,15 +565,15 @@ const homes = startHomeConnections({
     if (existing !== undefined) {
       existing.show()
       if (!quiet) existing.focus()
-      if (projectId !== undefined) existing.webContents.send('althar:homes-project', projectId)
-      if (fresh === true) existing.webContents.send('althar:homes-new-project')
+      if (projectId !== undefined) tell(existing.webContents, 'althar:homes-project', projectId)
+      if (fresh === true) tell(existing.webContents, 'althar:homes-new-project')
       return
     }
     const opened = openWindow(home)
     // Its preload holds the project, or New project, until the page listens, once the window has drawn its first projects.
     if (projectId !== undefined)
-      opened.webContents.once('did-finish-load', () => opened.webContents.send('althar:homes-project', projectId))
-    if (fresh === true) opened.webContents.once('did-finish-load', () => opened.webContents.send('althar:homes-new-project'))
+      opened.webContents.once('did-finish-load', () => tell(opened.webContents, 'althar:homes-project', projectId))
+    if (fresh === true) opened.webContents.once('did-finish-load', () => tell(opened.webContents, 'althar:homes-new-project'))
   },
   log: (message) => logs.error(message),
   logs,
@@ -580,7 +581,7 @@ const homes = startHomeConnections({
 })
 const mineLocal = (contents: WebContents) => mine(contents) && homes.state(contents.id).current.kind === 'local'
 const welcomeSeen = new Set<string>()
-ipcMain.on('althar:welcome-usage', (event, action: unknown, value: unknown, outcome: unknown) => {
+hear('althar:welcome-usage', (event, action?: unknown, value?: unknown, outcome?: unknown) => {
   if (!mineLocal(event.sender) || event.senderFrame !== event.sender.mainFrame || !usagePolicy.allowed()) return
   if (
     action === 'project' &&
@@ -602,15 +603,15 @@ ipcMain.on('althar:welcome-usage', (event, action: unknown, value: unknown, outc
 })
 const localWindows = () =>
   new Set([...windows].filter((window) => !window.isDestroyed() && homes.state(window.webContents.id).current.kind === 'local'))
-const handleLocal: typeof ipcMain.handle = (channel, listener) =>
-  ipcMain.handle(channel, (event, ...args) => {
+const handleLocal = <C extends keyof Asks>(channel: C, listener: Answering<C>) =>
+  answer(channel, (event, ...args) => {
     if (homes.state(event.sender.id).current.kind !== 'local') throw new Error(localServicesUnavailable)
     return listener(event, ...args)
   })
 const showHomes = () => {
   const focused = BrowserWindow.getFocusedWindow()
   const window = focused !== null && mine(focused.webContents) ? focused : bringForward().window
-  window.webContents.send('althar:homes-open')
+  tell(window.webContents, 'althar:homes-open')
 }
 
 /* What the runtime is asked of which tasks and projects are over, by request. */
@@ -636,7 +637,7 @@ const bringForward = () => {
  */
 const openThread = (threadId: string, asked = false) => {
   const { window, fresh } = bringForward()
-  const send = () => window.webContents.send('althar:open', threadId, asked)
+  const send = () => tell(window.webContents, 'althar:open', threadId, asked)
   if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
   else send()
 }
@@ -673,7 +674,7 @@ const computers = computerSessions({
     return displayInputProblem(action, frame, bounds, protectedWindows, inFront, menuBar)
   },
   changed: (state) => {
-    for (const window of localWindows()) window.webContents.send('althar:computer-state', state)
+    for (const window of localWindows()) tell(window.webContents, 'althar:computer-state', state)
     if (state.phase === 'asking') openThread(state.threadId, true)
   },
 })
@@ -819,12 +820,12 @@ const startRuntime = () => {
   child.on('message', (message: RuntimeMessage) => {
     if (message.type === 'startup-stage' && isStartupStage(message.stage)) {
       startupStage = message.stage
-      for (const window of windows) if (!window.isDestroyed()) window.webContents.send('althar:startup-stage', startupStage)
+      for (const window of windows) if (!window.isDestroyed()) tell(window.webContents, 'althar:startup-stage', startupStage)
       return
     }
     if (message.type === 'runtime-ready') {
       startupStage = 'screen'
-      for (const window of windows) if (!window.isDestroyed()) window.webContents.send('althar:startup-stage', startupStage)
+      for (const window of windows) if (!window.isDestroyed()) tell(window.webContents, 'althar:startup-stage', startupStage)
       startupMark('runtime-ready')
       // What pages kept for tasks that were settled while Althar wasn't running goes now, where the person keeps it only that long.
       void ownersOnDisk(partitionsIn(app.getPath('userData')))
@@ -936,12 +937,12 @@ const allowFolder = (path: string): Promise<string | null> =>
 /** Gives a window a port to the runtime: once per page load, so a reload gets a fresh connection. */
 const connect = (window: BrowserWindow) => {
   if (homes.connect(window)) return
-  window.webContents.send('althar:startup-stage', startupStage)
-  if (storeFailure !== undefined) return window.webContents.send('althar:store-failed', failureForWindow(storeFailure, homedir()))
+  tell(window.webContents, 'althar:startup-stage', startupStage)
+  if (storeFailure !== undefined) return tell(window.webContents, 'althar:store-failed', failureForWindow(storeFailure, homedir()))
   if (runtime === undefined) return
   const { port1, port2 } = new MessageChannelMain()
   runtime.postMessage({ type: 'connect' }, [port1])
-  window.webContents.postMessage('althar:port', null, [port2])
+  handPort(window.webContents, port2)
   startupMark('port-handed-over', undefined, window.webContents.id)
 }
 
@@ -955,7 +956,7 @@ const workerHomePort = async (window: BrowserWindow, signal: AbortSignal) => {
 }
 const showWorkerPreview = workerPreviews(workerHomePort)
 const copyWorkerSnapshot = saveWorkerSnapshot(workerHomePort)
-ipcMain.handle('althar:save-worker-snapshot', async (event, value: unknown) => {
+answer('althar:save-worker-snapshot', async (event, value: unknown) => {
   if (!mine(event.sender)) throw new Error('Select the task from the Althar window.')
   const window = BrowserWindow.fromWebContents(event.sender)
   if (window === null) return
@@ -1034,7 +1035,7 @@ const startDesktopLook = () => {
   )
   desktopLook.follow(() => {
     const chrome = chromeNow()
-    for (const window of windows) if (!window.isDestroyed()) window.webContents.send('althar:chrome', chrome)
+    for (const window of windows) if (!window.isDestroyed()) tell(window.webContents, 'althar:chrome', chrome)
   })
   process.once('exit', () => desktopLook?.stop())
   return desktopLook
@@ -1106,8 +1107,8 @@ const openWindow = (home: WindowHome = { kind: 'local' }) => {
   window.on('focus', () => focusedLast(windows, window))
   window.on('close', () => closingWindows.add(window))
   // The window's own buttons say maximize or restore by what the window is (windowOptions.ts).
-  window.on('maximize', () => window.webContents.send('althar:maximized', true))
-  window.on('unmaximize', () => window.webContents.send('althar:maximized', false))
+  window.on('maximize', () => tell(window.webContents, 'althar:maximized', true))
+  window.on('unmaximize', () => tell(window.webContents, 'althar:maximized', false))
   window.on('closed', () => {
     windows.delete(window)
     // The pages it showed stay, hidden, for a window opened after to show again.
@@ -1159,14 +1160,14 @@ handleLocal('althar:pick-folder', async (event, purpose: unknown) => {
 })
 
 // Whether the window is maximized, as its own buttons ask.
-ipcMain.handle('althar:maximized', (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false)
+answer('althar:maximized', (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false)
 // A terminal's paste key (Ctrl+V on Windows, Ctrl+Shift+V on Linux): the clipboard pasted where the window's focus is, as the Edit menu's Paste does.
-ipcMain.on('althar:paste', (event) => {
+hear('althar:paste', (event) => {
   if (mine(event.sender)) event.sender.paste()
 })
 
 // The window's own buttons, from its strip: close, minimize, or maximize and back (windowOptions.ts names the chrome).
-ipcMain.on('althar:window', (event, action: unknown) => {
+hear('althar:window', (event, action: unknown) => {
   const window = BrowserWindow.fromWebContents(event.sender)
   if (window === null) return
   if (action === 'close') window.close()
@@ -1241,14 +1242,14 @@ handleLocal('althar:find-repositories', async () => {
 })
 
 // Where the person lets Althar into a folder the system keeps closed, as macOS keeps Documents and Desktop: false off a Mac, where there's no such place.
-ipcMain.handle('althar:open-folder-access', async () => {
+answer('althar:open-folder-access', async () => {
   if (process.platform !== 'darwin') return false
   await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders').catch(() => undefined)
   return true
 })
 
 // Where a clone for a new project goes, as the person knows the place, and a grant for it; null where there is nowhere usual, and the person is asked.
-ipcMain.handle('althar:clone-place', async () => {
+answer('althar:clone-place', async () => {
   const home = process.env.ALTHAR_CODE_HOME || homedir()
   const places = placesFor(home, process.platform)
   const path = await clonePlaceFor(await findRepositories(places), places)
@@ -1259,7 +1260,7 @@ ipcMain.handle('althar:clone-place', async () => {
 })
 
 // Another place for it, chosen by the person: as above, or null where they cancel.
-ipcMain.handle('althar:pick-clone-place', async (event) => {
+answer('althar:pick-clone-place', async (event) => {
   const window = BrowserWindow.fromWebContents(event.sender)
   const home = process.env.ALTHAR_CODE_HOME || homedir()
   const options = {
@@ -1297,8 +1298,8 @@ handleLocal('althar:show-backup', () => {
 
 // About › Storage (DEV-147): where Althar keeps its data, and the system's file manager opened on one. How big each is, the runtime measures. The window names a place by id, never by path.
 const storagePlaces = () => ({ profile: locations().profile, logs: logs.dir, worktrees: taskRoot.root() })
-ipcMain.handle('althar:storage-places', () => storagePlaces())
-ipcMain.handle('althar:storage-show', async (_event, place: unknown) => {
+answer('althar:storage-places', () => storagePlaces())
+answer('althar:storage-show', async (_event, place: unknown) => {
   if (!isPlace(place)) throw new Error(`Althar keeps nothing in ${String(place)}.`)
   await showPlace(storagePlaces(), place, (path) => shell.openPath(path))
 })
@@ -1343,7 +1344,7 @@ const keepTaskFolders = (chosen: string | null) => {
   return kept
 }
 
-ipcMain.handle('althar:task-folders', () => taskFolders())
+answer('althar:task-folders', () => taskFolders())
 
 // Another folder, from the system's picker: checked, made with Althar's mark, kept. A refusal says why in a line; a cancel is null.
 handleLocal('althar:choose-task-folders', async (event) => {
@@ -1373,18 +1374,18 @@ handleLocal('althar:choose-task-folders', async (event) => {
 })
 
 // Back to where the platform keeps them.
-ipcMain.handle('althar:default-task-folders', () => keepTaskFolders(null))
+answer('althar:default-task-folders', () => keepTaskFolders(null))
 
 // Opens the folder in the system's file manager; fails with what the system said, as where a drive isn't connected.
-ipcMain.handle('althar:show-task-folders', async () => {
+answer('althar:show-task-folders', async () => {
   const { folder } = await taskFolders()
   const failed = await shell.openPath(folder)
   if (failed !== '') throw new Error(failed)
 })
 
 // The icon the person chose, or null where there is no Dock to show one; and a new one, shown on the Dock, then kept. Anything else fails, and the window says so.
-ipcMain.handle('althar:app-icon', () => (app.dock === undefined ? null : readAppIcon(locations().profile)))
-ipcMain.handle('althar:set-app-icon', async (_event, icon: unknown) => {
+answer('althar:app-icon', () => (app.dock === undefined ? null : readAppIcon(locations().profile)))
+answer('althar:set-app-icon', async (_event, icon: unknown) => {
   if (!isAppIcon(icon)) throw new Error(`Althar has no icon ${String(icon)}.`)
   showIcon(icon)
   await writeAppIcon(locations().profile, icon)
@@ -1410,12 +1411,12 @@ const claimHomesExperimental = claimOnce(
     preferences = { ...preferences, homesExperimentalSaid: kept }
   },
 )
-ipcMain.handle('althar:claim-homes-experimental', () => claimHomesExperimental())
-ipcMain.handle('althar:preferences', async () => {
+answer('althar:claim-homes-experimental', () => claimHomesExperimental())
+answer('althar:preferences', async () => {
   await preferencesRead
   return preferences
 })
-ipcMain.handle('althar:set-preference', async (_event, key: unknown, value: unknown) => {
+answer('althar:set-preference', async (_event, key: unknown, value: unknown) => {
   if (!isPreferenceKey(key)) throw new Error(`Althar has no preference ${String(key)}.`)
   if (OWN_CONTROL.includes(key)) throw new Error(`Althar changes ${key} only from its own control.`)
   // Pause reporting before any asynchronous work, including the preference's disk write.
@@ -1454,39 +1455,39 @@ handleLocal('althar:editor-picture', async (_event, id: unknown) => {
 })
 
 // The Mac's alert sounds a notification can play, and one played once, as Settings offers them.
-ipcMain.handle('althar:sounds', () => alertSounds())
-ipcMain.handle('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
+answer('althar:sounds', () => alertSounds())
+answer('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
 
 // A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone.
 handleLocal('althar:clipboard-token', async () => tokenIn(await clipboard.readText()))
 
 // An update ready to install, as a window shows it (null where the app doesn't update, as in development); and restarting into it, at the person's word, only while no work runs.
-ipcMain.handle('althar:update', () => updates?.glance() ?? null)
-ipcMain.handle('althar:update-restart', () => updates?.restart() ?? false)
+answer('althar:update', () => updates?.glance() ?? null)
+answer('althar:update-restart', () => updates?.restart() ?? false)
 // About's Check for updates: the app menu's check, whose dialog says what it found.
-ipcMain.handle('althar:update-check', async () => {
+answer('althar:update-check', async () => {
   if (updates !== undefined) await checkNow(updates)
 })
 
 // Where Althar shows while the person is in another app, and what this computer has room for: a notch to choose the island by, a tray.
-ipcMain.handle('althar:edge', () => edge?.state() ?? null)
-ipcMain.handle('althar:set-edge', async (_event, place: unknown) => {
+answer('althar:edge', () => edge?.state() ?? null)
+answer('althar:set-edge', async (_event, place: unknown) => {
   if (!isEdgePlace(place)) throw new Error(`Althar can't show at ${String(place)}.`)
   await edge?.choose(place)
 })
 // From an edge page: where the island draws, how tall the menu bar's sheet is, and what to open in the window.
-ipcMain.on('althar:edge-drawn', (event, rect: unknown) => {
+hear('althar:edge-drawn', (event, rect: unknown) => {
   const window = BrowserWindow.fromWebContents(event.sender)
   if (window === null || typeof rect !== 'object' || rect === null) return
   const { x, y, width, height } = rect as Record<string, unknown>
   if ([x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n)))
     edge?.drawn(window, { x: x as number, y: y as number, width: width as number, height: height as number })
 })
-ipcMain.on('althar:edge-size', (event, height: unknown) => {
+hear('althar:edge-size', (event, height: unknown) => {
   const window = BrowserWindow.fromWebContents(event.sender)
   if (window !== null && typeof height === 'number') edge?.sized(window, height)
 })
-ipcMain.on('althar:edge-open', (_event, threadId: unknown) => {
+hear('althar:edge-open', (_event, threadId: unknown) => {
   openFromEdge(
     () => {
       if (typeof threadId === 'string' && threadId !== '') openThread(threadId)
@@ -1521,19 +1522,19 @@ void ready.then(() => {
       if (out !== null) void shell.openExternal(out)
     },
     tell: (state) => {
-      for (const window of localWindows()) if (!window.isDestroyed()) window.webContents.send('althar:page', state)
+      for (const window of localWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page', state)
     },
     pressed: (owner, key) => {
-      for (const window of localWindows()) if (!window.isDestroyed()) window.webContents.send('althar:page-key', owner, key)
+      for (const window of localWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-key', owner, key)
     },
     closed: (owner) => {
-      for (const window of localWindows()) if (!window.isDestroyed()) window.webContents.send('althar:page-closed', owner)
+      for (const window of localWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-closed', owner)
     },
     chrome: process.versions.chrome,
     agent: browserAgent(app.userAgentFallback),
     // A page a lead opened, or woke, with no window showing it: the windows place it beside its conversation.
     opened: (owner) => {
-      for (const window of localWindows()) if (!window.isDestroyed()) window.webContents.send('althar:page-opened', owner)
+      for (const window of localWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-opened', owner)
     },
     windows: () => [...windows].filter((window) => !window.isDestroyed()).length,
     quitting: () => quitting,
@@ -1559,7 +1560,7 @@ void ready.then(() => {
     chip: () => (chipScript ??= readFileSync(join(here, '../overlay/chip.js'), 'utf8')),
     stills: join(locations().profile, 'canvas-stills'),
     tell: (window, key, news) => {
-      if (!window.isDestroyed()) window.webContents.send('althar:canvas-ground', key, news)
+      if (!window.isDestroyed()) tell(window.webContents, 'althar:canvas-ground', key, news)
     },
     listening: () => listening,
     outside: (address) => {
@@ -1600,7 +1601,7 @@ void ready.then(() => {
   )
     updates = startUpdates(
       (glance: UpdateGlance) => {
-        for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send('althar:update', glance)
+        for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:update', glance)
       },
       backgroundReady,
       startupMark,
@@ -1612,7 +1613,7 @@ void ready.then(() => {
     setAppMenu({
       name: app.name,
       ...(checking === undefined ? {} : { checkForUpdates: () => void checkNow(checking) }),
-      report: () => bringForward().window.webContents.send('althar:report'),
+      report: () => tell(bringForward().window.webContents, 'althar:report'),
       homes: showHomes,
     })
   } else {
@@ -1733,20 +1734,20 @@ function quitWhenNoneLeft() {
 /** Asks in the window, and waits for the answer: the window closing is a Cancel. */
 const askInWindow = (question: QuitQuestion, settle: Promise<QuitAnswer>) => {
   const { window, fresh } = bringForward()
-  const send = () => window.webContents.send('althar:quit-ask', question)
+  const send = () => tell(window.webContents, 'althar:quit-ask', question)
   if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
   else send()
   return new Promise<QuitAnswer>((resolve) => {
     const gone = () => resolve('cancel')
     window.once('closed', gone)
-    ipcMain.once('althar:quit-answer', (_event, answer: unknown) => resolve(isQuitAnswer(answer) ? answer : 'cancel'))
+    hearOnce('althar:quit-answer', (_event, answer: unknown) => resolve(isQuitAnswer(answer) ? answer : 'cancel'))
     void settle.then((answer) => {
       window.removeListener('closed', gone)
       resolve(answer)
     })
   }).finally(() => {
-    ipcMain.removeAllListeners('althar:quit-answer')
-    if (!window.isDestroyed()) window.webContents.send('althar:quit-ask', null)
+    stopHearing('althar:quit-answer')
+    if (!window.isDestroyed()) tell(window.webContents, 'althar:quit-ask', null)
   })
 }
 

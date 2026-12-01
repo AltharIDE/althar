@@ -1,5 +1,7 @@
 import { shownAt } from '@althar/runtime/repositories'
 
+import type { StoreFailure as ShownFailure } from '../renderer/data/services'
+
 /*
  * A store the runtime can't serve, as it says it: an update that couldn't
  * move it (what stopped, a migration or the copy before it, and where the
@@ -31,9 +33,8 @@ export const storeFailureOf = (message: unknown): StoreFailure | undefined => {
   return { stopped, backup, reason }
 }
 
-/** What the window shows: the copy where the person knows it, from ~. */
-export const failureForWindow = (failure: StoreFailure, home: string) => ({
-  stopped: failure.stopped,
-  backup: failure.backup === null ? null : shownAt(failure.backup, home),
-  reason: failure.reason,
-})
+/** What the window shows: the copy where the person knows it, from ~. A profile in use has none. */
+export const failureForWindow = (failure: StoreFailure, home: string): ShownFailure =>
+  failure.stopped === 'held'
+    ? { stopped: 'held', backup: null, reason: failure.reason }
+    : { stopped: failure.stopped, backup: failure.backup === null ? null : shownAt(failure.backup, home), reason: failure.reason }

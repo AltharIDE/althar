@@ -6,10 +6,11 @@ import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionAppro
 import { ClientIdentity, PermissionApproval } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
 import { Effect, Schema } from 'effect'
-import { app, BrowserWindow, ipcMain, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { app, BrowserWindow, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { sshEnvironment, sshProgram } from '@althar/transport-node'
 
-import type { WindowHome } from '../../homes'
+import type { HomeState, WindowHome } from '../../homes'
+import { answer, handPort, hear, tell } from '../ipc'
 import { homeController, type HomeUsageEvent } from './controller'
 import { homeGlances } from './glances'
 import { homePictures } from './pictures'
@@ -94,9 +95,9 @@ export const startHomeConnections = ({
     child.stderr?.resume()
     return child
   }
-  const tell = (owner: number, state: unknown) => {
+  const tellState = (owner: number, state: HomeState) => {
     const contents = BrowserWindow.getAllWindows().find((window) => window.webContents.id === owner)?.webContents
-    if (contents !== undefined && !contents.isDestroyed()) contents.send('althar:home-state', state)
+    if (contents !== undefined && !contents.isDestroyed()) tell(contents, 'althar:home-state', state)
   }
   const store = homeStore(profile)
   const credentials = connectionCredentials(profile, protect)
@@ -122,7 +123,7 @@ export const startHomeConnections = ({
         .overview()
         .then((overview) => {
           for (const window of BrowserWindow.getAllWindows())
-            if (!window.isDestroyed() && mine(window.webContents)) window.webContents.send('althar:homes-overview', overview)
+            if (!window.isDestroyed() && mine(window.webContents)) tell(window.webContents, 'althar:homes-overview', overview)
         })
         .catch(() => undefined)
     }, 16)
@@ -147,7 +148,7 @@ export const startHomeConnections = ({
     },
     inspect: (target, signal) => inspectHomeProcess(fork, target, signal),
     open,
-    changed: tell,
+    changed: tellState,
     overviewChanged,
     glances,
     usage,
@@ -157,7 +158,7 @@ export const startHomeConnections = ({
   const system = nativeSetupSystem(profile, (arch, signal) => findRelease(arch, source, signal), source.tools)
   const setups = homeSetups(system, (setup) => {
     for (const window of BrowserWindow.getAllWindows())
-      if (!window.isDestroyed() && mine(window.webContents)) window.webContents.send('althar:home-setup', setup)
+      if (!window.isDestroyed() && mine(window.webContents)) tell(window.webContents, 'althar:home-setup', setup)
   })
   // Workers added over SSH from Settings › Computers, from the worker's own releases, published beside the home's.
   const workers = startWorkerSetups({
@@ -174,19 +175,19 @@ export const startHomeConnections = ({
       throw new Error('Home connections are available only in Althar’s own window.')
     return event.sender.id
   }
-  ipcMain.handle('althar:homes-state', (event) => controller.state(owner(event)))
-  ipcMain.handle('althar:homes-list', (event) => {
+  answer('althar:homes-state', (event) => controller.state(owner(event)))
+  answer('althar:homes-list', (event) => {
     owner(event)
     return controller.list()
   })
-  ipcMain.handle('althar:homes-pairing-info', (event, value: unknown) => {
+  answer('althar:homes-pairing-info', (event, value: unknown) => {
     owner(event)
     if (typeof value !== 'string') throw new Error('Paste a pairing code from the host.')
     const code = decodePairingCode(value.trim())
     if (code.expiresAt <= Date.now()) throw new Error('This pairing code expired. Create a new one on the host.')
     return { origin: code.origin, homeId: code.homeId, expiresAt: code.expiresAt }
   })
-  ipcMain.handle('althar:homes-pair', (event, code: unknown, name: unknown) => controller.pair(owner(event), code, name))
+  answer('althar:homes-pair', (event, code: unknown, name: unknown) => controller.pair(owner(event), code, name))
   const currentHttpsHome = (caller: number) => {
     const state = controller.state(caller)
     if (state.current.kind !== 'https' || state.connection !== 'connected' || state.current.home.https === undefined)
@@ -215,7 +216,7 @@ export const startHomeConnections = ({
       if (approvals.get(caller) === abort) approvals.delete(caller)
     }
   }
-  ipcMain.handle('althar:homes-answer-permission', (event, input: unknown) => {
+  answer('althar:homes-answer-permission', (event, input: unknown) => {
     const caller = owner(event)
     const action = Schema.decodeUnknownSync(PermissionApproval)(input)
     return withApprovalPage(caller, (key, target, signal) =>
@@ -225,7 +226,7 @@ export const startHomeConnections = ({
       ),
     )
   })
-  ipcMain.handle('althar:homes-enroll-approval-key', (event) =>
+  answer('althar:homes-enroll-approval-key', (event) =>
     withApprovalPage(owner(event), async (key, target, signal) => ({
       url: await Effect.runPromise(
         prepareApprovalKeyEnrollment(target, (message) => signDeviceMessage(key.privateKey, message)),
@@ -233,19 +234,19 @@ export const startHomeConnections = ({
       ),
     })),
   )
-  ipcMain.handle('althar:homes-inspect', (event, target: unknown) => controller.inspect(owner(event), target))
-  ipcMain.handle('althar:homes-connect', (event, check: unknown, name: unknown) => controller.connect(owner(event), check, name))
-  ipcMain.handle('althar:homes-overview', (event) => {
+  answer('althar:homes-inspect', (event, target: unknown) => controller.inspect(owner(event), target))
+  answer('althar:homes-connect', (event, check: unknown, name: unknown) => controller.connect(owner(event), check, name))
+  answer('althar:homes-overview', (event) => {
     owner(event)
     return controller.overview()
   })
-  ipcMain.handle('althar:homes-save', (event, check: unknown, name: unknown) => controller.save(owner(event), check, name))
-  ipcMain.handle('althar:homes-open', (event, id: unknown, projectId: unknown, fresh: unknown) =>
+  answer('althar:homes-save', (event, check: unknown, name: unknown) => controller.save(owner(event), check, name))
+  answer('althar:homes-open', (event, id: unknown, projectId: unknown, fresh: unknown) =>
     controller.open(owner(event), id, projectId, fresh),
   )
-  ipcMain.handle('althar:homes-rename', (event, id: unknown, name: unknown) => controller.rename(owner(event), id, name))
-  ipcMain.handle('althar:homes-change', (event, id: unknown, check: unknown) => controller.change(owner(event), id, check))
-  ipcMain.handle('althar:homes-forget', (event, id: unknown) => {
+  answer('althar:homes-rename', (event, id: unknown, name: unknown) => controller.rename(owner(event), id, name))
+  answer('althar:homes-change', (event, id: unknown, check: unknown) => controller.change(owner(event), id, check))
+  answer('althar:homes-forget', (event, id: unknown) => {
     const caller = owner(event)
     if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error('Choose a saved home to forget.')
     return changingKey(async () => {
@@ -268,7 +269,7 @@ export const startHomeConnections = ({
         })
     })
   })
-  ipcMain.handle('althar:homes-restore', (event, id: unknown) => {
+  answer('althar:homes-restore', (event, id: unknown) => {
     const caller = owner(event)
     if (typeof id !== 'string' || !/^remote_[0-9a-f]{32}$/.test(id)) throw new Error('Choose a saved home to restore.')
     return changingKey(async () => {
@@ -285,7 +286,7 @@ export const startHomeConnections = ({
     })
   })
   // A window's projects, as it reads them: a report main can't read, or from anything but Althar's own window, is dropped.
-  ipcMain.on('althar:homes-report', (event, projects: unknown) => {
+  hear('althar:homes-report', (event, projects: unknown) => {
     try {
       if (!mine(event.sender) || event.senderFrame !== event.sender.mainFrame) return
       controller.report(event.sender.id, projects)
@@ -293,16 +294,16 @@ export const startHomeConnections = ({
       // Nothing to answer: the window reports again as its projects change.
     }
   })
-  ipcMain.handle('althar:homes-setup', (event) => {
+  answer('althar:homes-setup', (event) => {
     owner(event)
     return setups.state()
   })
-  ipcMain.handle('althar:homes-set-up', (event, target: unknown) => {
+  answer('althar:homes-set-up', (event, target: unknown) => {
     owner(event)
     if (!canSetUp()) throw new Error('Set the home up by hand, then connect to it over SSH or with a pairing code.')
     setups.start(homeTarget(target))
   })
-  ipcMain.handle('althar:homes-setup-act', (event, action: unknown) => {
+  answer('althar:homes-setup-act', (event, action: unknown) => {
     owner(event)
     if (action !== 'trust' && action !== 'stop' && action !== 'resume' && action !== 'upload' && action !== 'dismiss')
       throw new Error('Choose what to do with the setup.')
@@ -324,14 +325,12 @@ export const startHomeConnections = ({
     if (current.kind !== 'ssh' || current.home.ssh === undefined) throw new Error('Only a home reached over SSH updates from its window.')
     return current.home
   }
-  ipcMain.handle('althar:homes-update', (event, accept: unknown) =>
-    updates.update(sshHome(event), typeof accept === 'string' ? accept : undefined),
-  )
-  ipcMain.handle('althar:homes-update-check', (event) => updates.check(sshHome(event)))
+  answer('althar:homes-update', (event, accept: unknown) => updates.update(sshHome(event), typeof accept === 'string' ? accept : undefined))
+  answer('althar:homes-update-check', (event) => updates.check(sshHome(event)))
   // The newest host release, for an older home's welcome to offer its update by: asked of GitHub a few minutes apart at
   // most, from here rather than over the home's own network, and afresh on Check again.
   let news: { readonly at: number; readonly newest: Promise<string | null> } | undefined
-  ipcMain.handle('althar:homes-release', async (event, fresh: unknown) => {
+  answer('althar:homes-release', async (event, fresh: unknown) => {
     owner(event)
     if (fresh === true || news === undefined || Date.now() - news.at > 10 * 60_000) {
       const newest = newestHostVersion(source, AbortSignal.any([quitting.signal, AbortSignal.timeout(20_000)]))
@@ -348,7 +347,7 @@ export const startHomeConnections = ({
       throw new Error('Couldn’t find out the newest host release.')
     }
   })
-  ipcMain.handle('althar:homes-cancel', (event) => controller.cancel(owner(event)))
+  answer('althar:homes-cancel', (event) => controller.cancel(owner(event)))
   const stop = (id: number) => {
     approvals.get(id)?.abort()
     approvals.delete(id)
@@ -383,7 +382,7 @@ export const startHomeConnections = ({
             connected: (identity) => {
               if (!window.isDestroyed() && controller.connected(id, generation, identity)) {
                 handed = true
-                window.webContents.postMessage('althar:port', null, [port2])
+                handPort(window.webContents, port2)
               } else {
                 port2.close()
                 void stop(id)
@@ -470,7 +469,7 @@ export const startHomeConnections = ({
       const { current } = controller.state(window.webContents.id)
       return current.kind !== 'local' && current.home.homeId === homeId
     })
-  ipcMain.handle('althar:homes-reconnect', (event) => {
+  answer('althar:homes-reconnect', (event) => {
     const id = owner(event)
     if (controller.state(id).current.kind === 'local') return
     // The replacement renderer must not read the previous disconnected state before its port is ready.
