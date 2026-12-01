@@ -357,6 +357,39 @@ fake reading the briefs (3.4); compatibility beyond the snapshot, with
 (3.5); codes across the wire and words at home (3.6); typed IPC and a split main
 process (3.7).
 
+- **3.1 `defineTool` (M).** Landed: every one of Althar's tools, 162 by name
+  in 170 definitions (a name the coordinator and a lead each have their own
+  of counts twice), is one `defineTool` in its area
+  (`packages/runtime/src/toolDefinition.ts`): its name and description, its
+  input as the agent reads it (JSON Schema, as listed) and as its call reads
+  it (a schema it is decoded with, or a reading of its own that refuses with
+  why), who is offered it, and its call. Who is offered it is on the
+  definition: its roles, and whether a review's lead from outside or a
+  helper may use it (`inReview`, `inHelper`), in place of the coordinator's
+  list of what a lead keeps its own of and the list of a helper's tools.
+  The server lists, decodes, words and guards each from that, gives each
+  call what the module serving it has, and takes nothing else: a tool
+  written out another way doesn't type-check. `tools.md` is what each kind
+  of session is offered, as the agent reads it, which a test compares, so
+  the wire to the agents is reviewed as `api.schema.json` is; it was written
+  before the move and didn't change. Left: the canvas tools (8) and a lead's
+  `push_tag` read their input as they go, field by field or by three
+  readers in `changeHost.ts`, not decoded first; a tool's JSON Schema and
+  the schema its input is decoded with are written side by side, where one
+  could be made from the other; and the decisions below.
+  - **Decoding comes first.** A call both malformed and refused for another
+    reason (not a task's lead, no page here) hears of its input first, and
+    one whose input a handler read only on one of its ways (a lead's reply
+    or edit naming its `message`) is decoded whole. Where a handler took a
+    `why` it only says in the threads, one that isn't text is still passed
+    over, not refused.
+  - **A lead's own `comment_on_issue`**, its task's issue unless it names
+    another and several at once, was never offered: the pool's took its
+    place when leads and the coordinator shared one tool set (#663). Its
+    definition is gone and a lead is offered the pool's as before, whose
+    call still takes the task's issue where it names none; whether a lead
+    should read its own is a decision.
+
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
   tells main, 25 main tells it), is one entry in `apps/desktop/src/channels.ts`
@@ -396,6 +429,7 @@ work in flight follows, rather than a refactor under it.
 | Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
+| Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
 | Lines with no coverage gate | about 43k | by hand |
@@ -434,6 +468,9 @@ work in flight follows, rather than a refactor under it.
   session's state, the option a permission was answered with, how a closed
   permission request went, an agent resuming after a refusal, and whether a
   turn the person stopped from the CLI was cut short (apps/cli/ARCHITECTURE.md).
+- **3.1** has landed (above): every tool is one definition, and `tools.md`
+  holds what agents are offered. Left from it: the canvas tools and a lead's
+  `push_tag` read their input as they go, and two decisions, above.
 - **3.7** has landed (above), ahead of the rest of Phase 3: the window's
   channels to main are typed in one module, and `main.ts` only puts the main
   process's parts together. Left from it: the utility processes' messages,
