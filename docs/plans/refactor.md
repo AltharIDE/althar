@@ -250,8 +250,9 @@ work in flight follows, rather than a refactor under it.
   - `shared.ts` in the contract is 2,721 lines: what two or more areas use,
     which 2.4 should thin.
 - **1.7** has landed (above). Left from it: a module still reads the whole of
-  `RuntimeConfig`, not its area's part; and the CLI's printer says less than
-  the agent's own events said (a turn's end without how it ended, a session's
-  end without its state), which the API doesn't carry (apps/cli/ARCHITECTURE.md).
+  `RuntimeConfig`, not its area's part; and the CLI's printer can't say what
+  the API doesn't carry: a turn's state where no notice says it, an ended
+  session's state, the option a permission was answered with, and how a closed
+  permission request went (apps/cli/ARCHITECTURE.md).
 - **Next:** the rest of 1.6, one feature at a time; 2.3, node attempts first;
   then 1.5, 1.8, 2.2 and 2.4.
