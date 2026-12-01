@@ -1395,7 +1395,7 @@ export class MergeLine extends Context.Service<
 
       // Under the project's lock, as the sweep is: the line moves one step at a time.
       const mergeTool = (asked: typeof MergeAsked.Type, access: ToolAccess) =>
-        locks.withLock(access.projectId, mergeNow(asked, access)).pipe(Effect.mapError(asRefused), Effect.ensuring(Queue.offer(poke, true)))
+        locks.withLock(access.projectId, mergeNow(asked, access)).pipe(Effect.ensuring(Queue.offer(poke, true)))
 
       const mergeNow = (asked: typeof MergeAsked.Type, access: ToolAccess) =>
         Effect.gen(function* () {
@@ -1513,7 +1513,7 @@ export class MergeLine extends Context.Service<
               return `${said.join(' ')} merge_pull_request puts it back in, on the person’s word.`
             }),
           )
-          .pipe(Effect.mapError(asRefused), Effect.ensuring(Queue.offer(poke, true)))
+          .pipe(Effect.ensuring(Queue.offer(poke, true)))
 
       // Leads and the coordinator alike (ADR-097); merging still only on the person's own message.
       yield* toolServer.serve([

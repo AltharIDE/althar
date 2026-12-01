@@ -1,5 +1,7 @@
-import { Effect, Schema } from 'effect'
+import { ConnectorFailed } from '@althar/connectors'
+import { Cause, Effect, Schema } from 'effect'
 
+import { redact } from './diagnostics'
 import type { AskedAction } from './Errands'
 import { ToolRefused } from './toolErrors'
 import { refusalWords } from './toolRefusal'
@@ -64,6 +66,38 @@ export type Tool<R = never> = ToolBase &
 /** What a tool's call needs, which the module that serves it gives it. */
 export type ToolNeeds<T> = T extends Tool<infer R> ? R : never
 
+/**
+ * Whether a failure is a service's answer to what the agent asked, a refusal in all but name: a code host's or a
+ * tracker's 401, 403, 404, 422 or 429, as an agent probing its API meets them. Anything else is Althar's own failing.
+ */
+const answered = (error: unknown) =>
+  error instanceof ConnectorFailed &&
+  (error.status === undefined || error.status < 500) &&
+  error.reason !== 'unreachable' &&
+  error.reason !== 'invalid_response'
+
+/** What kind of failure it was, by its tag or its name: what the log keeps of it beside the words. */
+const kindOf = (error: unknown) =>
+  typeof error === 'object' && error !== null && '_tag' in error && typeof error._tag === 'string'
+    ? error._tag
+    : error instanceof Error
+      ? error.name
+      : typeof error
+
+/**
+ * A tool's failure in the log, kept as the agent's copy is at the edge: the words it was told, with what looks like a
+ * credential taken out (diagnostics.ts), never the error itself, which can carry a service's body or a header. A
+ * service's answer goes at info, so an agent's probing doesn't fill a report's last errors; anything else at warning,
+ * a defect with its stack, taken out of the same way.
+ */
+const logged = (tool: string, error: unknown, said: string, defect = false) => {
+  const line = `Althar's tool ${tool} did not succeed: ${redact(said)}`
+  const stack = defect && error instanceof Error && error.stack !== undefined ? [redact(error.stack)] : []
+  return (answered(error) ? Effect.logInfo(line) : Effect.logWarning(line, ...stack)).pipe(
+    Effect.annotateLogs({ tool, error: kindOf(error) }),
+  )
+}
+
 /** One of Althar's tools, as its area says it: everything about it in one place. */
 type ToolDefinition<A, R> = Omit<ToolBase, typeof defined | 'roles'> & {
   /** Who is offered it: a role, or several (`POOL`, the coordinator and leads). */
@@ -89,10 +123,11 @@ type ToolDefinition<A, R> = Omit<ToolBase, typeof defined | 'roles'> & {
 /**
  * Defines one of Althar's tools: its name and description, its input as the agent reads it and as the call reads it, who
  * is offered it, and what it does. Its call is given its input decoded; an input that doesn't decode is refused with why,
- * and anything the call fails with but a refusal is logged and said to the agent in words. Served with `serve`.
+ * and anything the call fails with but a refusal, or dies of, is logged (`logged`) and said to the agent in words.
+ * Served with `serve`.
  */
 export const defineTool = <A = void, R = never>(definition: ToolDefinition<A, R>): Tool<R> => {
-  const { roles, decode, unreadable, failed, ...said } = definition
+  const { roles, decode, unreadable, failed, ...said }: ToolDefinition<A, R> = definition
   const read: (input: unknown) => Effect.Effect<A, ToolRefused> =
     decode === undefined
       ? () => Effect.succeed(undefined as A)
@@ -104,13 +139,20 @@ export const defineTool = <A = void, R = never>(definition: ToolDefinition<A, R>
               ),
             )
         : decode
-  const refused = (error: unknown) =>
-    error instanceof ToolRefused
-      ? Effect.fail(error)
-      : Effect.andThen(
-          Effect.logWarning(`Althar's tool ${definition.name} did not succeed`, error),
-          Effect.fail(new ToolRefused({ message: typeof failed === 'function' ? failed(error) : refusalWords(error, failed) })),
-        )
+  const refused = (error: unknown) => {
+    if (error instanceof ToolRefused) return Effect.fail(error)
+    const said = typeof failed === 'function' ? failed(error) : refusalWords(error, failed)
+    return Effect.andThen(logged(definition.name, error, said), Effect.fail(new ToolRefused({ message: said })))
+  }
+  // What died, a failure an area made a defect of too, is in the log, as the agent is told ("what it did is in its log").
+  const died = (cause: Cause.Cause<unknown>) => {
+    const death = cause.reasons.find(Cause.isDieReason)
+    if (death === undefined) return Effect.void
+    const defect = Cause.isCause(death.defect) ? Cause.squash(death.defect) : death.defect
+    const said =
+      defect instanceof Error && defect.message !== '' ? defect.message : typeof defect === 'string' ? defect : refusalWords(defect)
+    return logged(definition.name, defect, said, true)
+  }
   const offered = typeof roles === 'string' ? [roles] : roles
   if ('action' in said) {
     const { action, ...base } = said
@@ -119,13 +161,14 @@ export const defineTool = <A = void, R = never>(definition: ToolDefinition<A, R>
       roles: offered,
       kind: 'asked-for',
       action: (input: unknown, access: ToolAccess) =>
-        Effect.flatMap(read(input), (value) => action(value, access)).pipe(Effect.catch(refused)),
+        Effect.flatMap(read(input), (value) => action(value, access)).pipe(Effect.catch(refused), Effect.tapCause(died)),
     } as Tool<R>
   }
   const { call, ...base } = said
   return {
     ...base,
     roles: offered,
-    call: (input: unknown, access: ToolAccess) => Effect.flatMap(read(input), (value) => call(value, access)).pipe(Effect.catch(refused)),
+    call: (input: unknown, access: ToolAccess) =>
+      Effect.flatMap(read(input), (value) => call(value, access)).pipe(Effect.catch(refused), Effect.tapCause(died)),
   } as Tool<R>
 }

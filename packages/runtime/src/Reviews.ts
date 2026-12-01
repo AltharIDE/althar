@@ -1971,6 +1971,7 @@ export class Reviews extends Context.Service<
             const how = (input as { readonly how?: unknown } | null)?.how
             return Effect.succeed<'safe' | 'full' | undefined>(how === 'safe' || how === 'full' ? how : undefined)
           },
+          failed: () => 'Althar could not run it. Try again, or tell the person.',
           call: (how, access) =>
             Effect.gen(function* () {
               const ran = yield* runIt({
@@ -1981,12 +1982,9 @@ export class Reviews extends Context.Service<
                 ? 'The person hasn’t said how far to trust it. Ask them: Run safely (its packages installed with their install scripts off, run offline), or Trust fully (as the team’s code, with the network). Then call run_it with how.'
                 : ran.said
             }).pipe(
-              Effect.catch((error) =>
-                Effect.fail(
-                  new ToolRefused({
-                    message: error instanceof ReviewRefused ? error.message : 'Althar could not run it. Try again, or tell the person.',
-                  }),
-                ),
+              Effect.catchIf(
+                (error): error is ReviewRefused => error instanceof ReviewRefused,
+                (refused) => Effect.fail(new ToolRefused({ message: refused.message })),
               ),
             ),
         }),
