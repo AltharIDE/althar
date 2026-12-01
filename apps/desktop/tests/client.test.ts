@@ -487,8 +487,8 @@ describe('the client’s calls', () => {
     await client.getFileDiff('t1', 'src/retry.ts', true)
     await client.getPlanUsage()
     await client.getPlanUsage({ refresh: true })
-    await client.getModelRooms(null)
-    await client.getModelRooms('p1')
+    await client.getModelRooms()
+    await client.getModelRooms({ projectId: 'p1' })
     await client.getRunnableRefs('p1')
     await client.getRunnableRefs('p1', 'retry')
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([

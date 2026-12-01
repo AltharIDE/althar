@@ -138,8 +138,11 @@ describe('what the client sends', () => {
 
   it('removes an account, anyway only where the person said so', async () => {
     const { client, heard } = await standIn()
-    expect((await sent(heard, client.removeAccount('acc_1'))).payload).toEqual({ accountId: 'acc_1' })
-    expect((await sent(heard, client.removeAccount('acc_1', true))).payload).toEqual({ accountId: 'acc_1', anyway: true })
+    expect((await sent(heard, client.removeAccount({ accountId: 'acc_1' }))).payload).toEqual({ accountId: 'acc_1' })
+    expect((await sent(heard, client.removeAccount({ accountId: 'acc_1', anyway: true }))).payload).toEqual({
+      accountId: 'acc_1',
+      anyway: true,
+    })
   })
 
   it('acts on the task’s own pull request, or on the one it names', async () => {

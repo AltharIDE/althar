@@ -17,8 +17,6 @@ import {
   type PlaceId,
   type StorageSize,
   type WorksIn,
-  type AccountSignInState,
-  type SignInEnding,
   type AlwaysScope,
   type Attachment,
   type AutomationDefinition,
@@ -50,8 +48,6 @@ import {
   type FolderHeld,
   type FoldersFreed,
   type FolderWait,
-  type ModelRoom,
-  type PlanUsage,
   type OutputText,
   type PlaceOutcome,
   type ProjectWorker,
@@ -358,25 +354,8 @@ interface Written {
   readonly discardReviewDraft: (draftId: string) => Promise<void>
   /** Trusts a bot in a task's project, from the thread where it spoke: its leads hear it from then on (code-hosts § Review and triage bots). */
   readonly trustBot: (taskId: string, login: string) => Promise<void>
-  readonly renameAccount: (accountId: string, name: string) => Promise<void>
-  /** Stops using an account; `anyway`, its folder goes even where its sign-out didn't happen. */
-  readonly removeAccount: (accountId: string, anyway?: boolean) => Promise<void>
-  /** Signs an account out with its agent's own command, and keeps it, to sign in again: the usual folder's too. */
-  readonly signOutAccount: (accountId: string) => Promise<void>
-  readonly orderAccounts: (agentId: string, accountIds: ReadonlyArray<string>) => Promise<void>
   /** Folders account switchers keep the agent's accounts in, not added yet. */
   readonly findAccounts: (agentId: string) => Promise<ReadonlyArray<FoundAccount>>
-  /** Opens the agent's own sign-in for the account in Terminal: the line it runs, and whether it could. */
-  readonly signInAccount: (accountId: string, host?: string) => Promise<{ readonly line: string; readonly opened: boolean }>
-  /** Signs an account in inside Althar, this way; its id, to ask how it stands. */
-  readonly startAccountSignIn: (
-    accountId: string,
-    way: 'browser' | 'device',
-    host?: string,
-  ) => Promise<{ readonly flowId: string; readonly state: AccountSignInState }>
-  readonly getAccountSignIn: (flowId: string) => Promise<AccountSignInState>
-  readonly pasteAccountSignInCode: (flowId: string, code: string) => Promise<void>
-  readonly cancelAccountSignIn: (flowId: string) => Promise<void>
   /** Marks a task's draft pull request ready for review: in a task of several repositories, the one at `url`. */
   readonly markReady: (taskId: string, url?: string) => Promise<void>
   /** Opens the pull request of a task whose work ended on its branch: a draft, as the person said. */
@@ -412,12 +391,6 @@ interface Written {
   readonly createWorkerCode: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number; readonly id?: string }>
   /** The projects a worker works on, as the person picks them. */
   readonly setWorkerProjects: (workerId: string, projectIds: ReadonlyArray<string>) => Promise<void>
-  /** Every account's plan usage; with `refresh`, each account is read again first rather than as kept. */
-  readonly getPlanUsage: (options?: { readonly refresh?: boolean }) => Promise<PlanUsage>
-  /** Puts aside the warning that an account's sign-in ends at `endsAt`, for that sign-in. */
-  readonly dismissSignInEnding: (accountId: string, endsAt: string, stage: SignInEnding['stage']) => Promise<void>
-  /** Each model's room where work on it would start, in a project (its rule for moving work through accounts) or anywhere. */
-  readonly getModelRooms: (projectId: string | null) => Promise<ReadonlyArray<ModelRoom>>
   /** Downloads an agent for the person, checks it, and keeps it for Althar to run; done once it is ready. */
   readonly installAgent: (agentId: string) => Promise<void>
   readonly getAgentCatalog: (refresh?: boolean) => Promise<AcpCatalog>
@@ -829,19 +802,7 @@ export const connect = async (
     postReviewDraft: (draftId) => command((commandId) => api.PostReviewDraft({ commandId, draftId })),
     discardReviewDraft: (draftId) => command((commandId) => api.DiscardReviewDraft({ commandId, draftId })),
     trustBot: (taskId, login) => command((commandId) => api.TrustBot({ commandId, taskId, login })),
-    renameAccount: (accountId, name) => command((commandId) => api.RenameAccount({ commandId, accountId, name })),
-    removeAccount: (accountId, anyway) =>
-      command((commandId) => api.RemoveAccount({ commandId, accountId, ...(anyway === undefined ? {} : { anyway }) })),
-    signOutAccount: (accountId) => command((commandId) => api.SignOutAccount({ commandId, accountId })),
-    orderAccounts: (agentId, accountIds) => command((commandId) => api.OrderAccounts({ commandId, agentId, accountIds })),
     findAccounts: (agentId) => settle(api.FindAccounts({ agentId })).then((list) => list.found),
-    signInAccount: (accountId, host) =>
-      command((commandId) => api.SignInAccount({ commandId, accountId, ...(host === undefined ? {} : { host }) })),
-    startAccountSignIn: (accountId, way, host) =>
-      command((commandId) => api.StartAccountSignIn({ commandId, accountId, way, ...(host === undefined ? {} : { host }) })),
-    getAccountSignIn: (flowId) => settle(api.GetAccountSignIn({ flowId })),
-    pasteAccountSignInCode: (flowId, code) => command((commandId) => api.PasteAccountSignInCode({ commandId, flowId, code })),
-    cancelAccountSignIn: (flowId) => command((commandId) => api.CancelAccountSignIn({ commandId, flowId })),
     markReady: (taskId, url) => command((commandId) => api.MarkReady({ commandId, taskId, ...(url === undefined ? {} : { url }) })),
     openChange: (taskId) => command((commandId) => api.OpenChange({ commandId, taskId })),
     skipReview: (taskId) => command((commandId) => api.SkipReview({ commandId, taskId })),
@@ -868,10 +829,6 @@ export const connect = async (
     cancelWorkerUpdate: (workerId) => command((commandId) => api.CancelWorkerUpdate({ commandId, workerId })),
     createWorkerCode: (name) => settle(api.CreateWorkerCode({ name })),
     setWorkerProjects: (workerId, projectIds) => command((commandId) => api.SetWorkerProjects({ commandId, workerId, projectIds })),
-    getPlanUsage: (options = {}) => settle(api.GetPlanUsage(options.refresh === undefined ? {} : { refresh: options.refresh })),
-    dismissSignInEnding: (accountId, endsAt, stage) =>
-      command((commandId) => api.DismissSignInEnding({ commandId, accountId, endsAt, stage })),
-    getModelRooms: (projectId) => settle(api.GetModelRooms(projectId === null ? {} : { projectId })),
     installAgent: (agentId) => command((commandId) => api.InstallAgent({ commandId, agentId })),
     getAgentCatalog: (refresh = false) => settle(api.GetAgentCatalog({ refresh })),
     saveAcpConnection: (connection) => command((commandId) => api.SaveAcpConnection({ commandId, connection })),

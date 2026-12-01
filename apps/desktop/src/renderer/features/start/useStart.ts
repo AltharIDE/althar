@@ -140,7 +140,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
       const next = ids.filter((id) => id !== accountId)
       next.splice(Math.max(0, to === 'up' ? at - 1 : at + 1), 0, accountId)
       // The models follow the accounts' order (the first's own first), so they are read again once it is kept.
-      return changing(() => client.orderAccounts(agentId, next).then(() => readModelsAgain(client)), {
+      return changing(() => client.orderAccounts({ agentId, accountIds: next }).then(() => readModelsAgain(client)), {
         of: `order ${agentId}`,
         show: (agent) =>
           agent.id !== agentId
@@ -174,7 +174,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
     installFailed,
     checkedAt: statusRead.dataUpdatedAt,
     renameAccount: (accountId, name) =>
-      changing(() => client.renameAccount(accountId, name), {
+      changing(() => client.renameAccount({ accountId, name }), {
         of: `name ${accountId}`,
         show: (agent) => ({
           ...agent,
@@ -187,7 +187,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
       return changing(
         async () => {
           try {
-            await client.removeAccount(accountId)
+            await client.removeAccount({ accountId })
             readModelsAgain(client)
           } catch (failure) {
             if (failure instanceof ApiError && failure.reason === 'SignOutFailed') setUnremoved(accountId)
@@ -203,7 +203,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
     signOutAccount: (accountId) =>
       changing(
         async () => {
-          await client.signOutAccount(accountId)
+          await client.signOutAccount({ accountId })
           readModelsAgain(client)
         },
         {
@@ -228,7 +228,7 @@ export const useStart = ({ recheck = false }: { readonly recheck?: boolean } = {
     removeAnyway: () =>
       changing(async () => {
         if (unremoved !== null) {
-          await client.removeAccount(unremoved, true)
+          await client.removeAccount({ accountId: unremoved, anyway: true })
           readModelsAgain(client)
         }
         setUnremoved(null)
