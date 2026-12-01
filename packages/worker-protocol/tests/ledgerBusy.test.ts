@@ -4,7 +4,8 @@ import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/p
 import { status } from '@grpc/grpc-js'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { makeAgentWorkerPool, type AgentRunLedger, type AgentWorkerPool } from '../src/agentRuns.ts'
+import { makeManagedCommands } from '../src/agentManaged.ts'
+import { makeAgentWorkerPool, type AgentRunLedger, type AgentWorkerPool, type WorkerAgentProcess } from '../src/agentRuns.ts'
 import { connectAgentTools } from '../src/agentTools.ts'
 import { AgentHomeFrameSchema, AgentToolsRequestSchema, AgentWorkerFrameSchema, type AgentHomeFrame } from '../src/index.ts'
 import { LEDGER_BUSY } from '../src/ledgerFrames.ts'
@@ -12,8 +13,9 @@ import { LEDGER_BUSY } from '../src/ledgerFrames.ts'
 /*
  * A worker's streams while another connection holds the home's worker ledger, as an operator's command does from its own
  * process: a tool connection's first frame waits for the ledger, and a check of the ledger as the home's output comes
- * ends the connection as busy; a kept run lost as its stream ends is recorded once the ledger is free. None throws out of
- * a stream's listener or a timer, which would stop the home.
+ * ends the connection as busy; a kept run lost as its stream ends is recorded once the ledger is free; a helper's upload
+ * and a file's answer wait for it. None throws out of a stream's listener or a timer, which would stop the home, and none
+ * is said to be the worker's fault.
  */
 
 const busyLedger = () => Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 })
@@ -185,4 +187,93 @@ it('records a kept run lost as a frame busy past its wait ends the stream, rathe
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('sends a helper its skills once the ledger is free, rather than end its run as invalid', async () => {
+  let held = false
+  let asked = 0
+  const sent: string[] = []
+  const invalid: string[] = []
+  const commands = makeManagedCommands(
+    runId,
+    true,
+    () => {
+      if (held) throw busyLedger()
+      return true
+    },
+    async (payload) => void sent.push(payload.case ?? ''),
+    (message) => void invalid.push(message),
+    () => undefined,
+    undefined,
+    undefined,
+    undefined,
+    (error) => busy(error) && ++asked > 0,
+  )
+  void commands
+    .start({
+      id: `proc_${'7'.repeat(32)}`,
+      directory: '',
+      providerId: 'codex',
+      skills: [{ path: 'notes/SKILL.md', data: Buffer.from('# Notes'), executable: false }],
+      output: () => undefined,
+    })
+    .catch(() => undefined)
+  // Its upload goes on once the start has been asked for: another connection holds the ledger as it begins.
+  held = true
+  await vi.waitFor(() => expect(asked).toBeGreaterThan(0))
+  held = false
+  await vi.waitFor(() => expect(sent).toEqual(['helperStart', 'helperSkillsChunk']))
+  expect(invalid).toEqual([])
+})
+
+it('takes a file’s answer again where the ledger is busy as it asks whether the run still owns it', async () => {
+  let permits = 0
+  let busyAt = 0
+  const processes: WorkerAgentProcess[] = []
+  const pool = makeAgentWorkerPool(
+    {
+      bind: () => true,
+      permits: () => true,
+      permitsRun: () => {
+        if (++permits === busyAt) throw busyLedger()
+        return true
+      },
+      outstanding: () => [kept],
+      begin: () => true,
+      finish: () => true,
+      busy,
+    } satisfies AgentRunLedger,
+    undefined,
+    { takesKeptRuns: true },
+  )
+  pool.keepRuns({ wants: () => ({}), taken: (_workerId, _run, process) => void processes.push(process), lost: () => undefined })
+  const call = new Call()
+  pool.connect(call as never, `home_${'5'.repeat(32)}`, () => workerId)
+  call.emit(
+    'data',
+    agentFrame({
+      case: 'hello',
+      value: {
+        version: 1,
+        workerId,
+        journalId: `wjn_${'6'.repeat(32)}`,
+        capabilities: [{ projectId, providerId: 'codex', fileReads: true }],
+        detachedRuns: [runId],
+      },
+    }),
+  )
+  call.emit('data', agentFrame({ case: 'resumed', value: { runId, workspacePath: '/private/worker/workspace' } }))
+  await vi.waitFor(() => expect(processes).toHaveLength(1))
+  const read = processes[0]?.readFile
+  if (read === undefined) throw new Error('Expected the run to read its files.')
+  const reading = read('notes.txt')
+  const asked = call.written.at(-1)
+  const request = asked === undefined ? undefined : fromBinary(AgentHomeFrameSchema, asked).payload
+  if (request?.case !== 'fileRequest') throw new Error('Expected the file asked for.')
+  // The frame's own check passes; the next, as its answer asks whether the run still owns its files, meets the busy ledger.
+  busyAt = permits + 2
+  call.emit('data', agentFrame({ case: 'fileResult', value: { file: request.value.file, unavailable: true } }))
+  await expect(reading).rejects.toThrow('The file is unavailable in this worker checkout.')
+  expect(permits).toBeGreaterThan(busyAt)
+  expect(call.errors).toEqual([])
 })

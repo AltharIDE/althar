@@ -1001,7 +1001,7 @@ export const makeAgentWorkerPool = (
         capability?.managedCommands === true,
         () => run?.id === id && ownsRun(run),
         send,
-        (message) => fail(status.INVALID_ARGUMENT, message),
+        (message, cause) => (busy(cause) ? fail(status.UNAVAILABLE, LEDGER_BUSY) : fail(status.INVALID_ARGUMENT, message)),
         (providerId, withSkills, withCheckout) => {
           const cap = slot?.capabilities.find(
             (each) => projectOf !== undefined && covers(each, projectOf) && each.providerId === providerId,
@@ -1032,6 +1032,7 @@ export const makeAgentWorkerPool = (
         capability?.manyCommands === true
           ? { terminals: capability.terminals }
           : { terminals: capability?.terminals === true, most: OLDER_WORKER_COMMANDS },
+        busy,
       )
       const files = makeWorkerFiles(
         id,
@@ -1429,19 +1430,20 @@ export const makeAgentWorkerPool = (
         if (payload.case === 'filePutResult') {
           if (current === undefined || !current.fileWrites)
             return fail(status.FAILED_PRECONDITION, 'The worker answered a file the home didn’t put.')
-          if (current.phase !== 'stopping') current.files.written(payload)
+          // Each answer asks the ledger whether the run still owns its files before it does anything.
+          if (current.phase !== 'stopping') frames.before(() => current.files.written(payload))
           return
         }
         if (payload.case === 'fileListing') {
           if (current === undefined || !current.folderFiles)
             return fail(status.PERMISSION_DENIED, 'There is no active workspace for this folder.')
-          if (current.phase !== 'stopping') current.files.listed(payload)
+          if (current.phase !== 'stopping') frames.before(() => current.files.listed(payload))
           return
         }
         if (payload.case === 'fileResult' || payload.case === 'fileChunk') {
           if (current === undefined || !current.fileReads)
             return fail(status.PERMISSION_DENIED, 'There is no active workspace for this file.')
-          if (current.phase !== 'stopping') current.files.receive(payload)
+          if (current.phase !== 'stopping') frames.before(() => current.files.receive(payload))
           return
         }
         if (
@@ -1451,7 +1453,8 @@ export const makeAgentWorkerPool = (
           payload.case === 'terminalFront'
         ) {
           if (current === undefined) return fail(status.PERMISSION_DENIED, 'There is no active worker workspace for this command.')
-          if (current.phase !== 'stopping') current.managed.receive(payload)
+          // As a file's: whether the run still owns its commands is asked first.
+          if (current.phase !== 'stopping') frames.before(() => current.managed.receive(payload))
           return
         }
         if (

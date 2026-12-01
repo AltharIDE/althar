@@ -51,6 +51,10 @@ export const askWhenFree = <A>(
   }
 }
 
+/** Asks the ledger from work that goes on between frames, such as an upload between its chunks: `askWhenFree`, awaited. */
+export const askedWhenFree = <A>(ask: () => A, busy: (error: unknown) => boolean): Promise<A> =>
+  new Promise((resolve, reject) => void askWhenFree(ask, resolve, reject, busy))
+
 /** How long something the home must record waits to be tried again once the ledger has been busy past two seconds. */
 const LATER_MS = 1_000
 
