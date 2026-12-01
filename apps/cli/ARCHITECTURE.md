@@ -3,7 +3,7 @@
 A thin in-process or attached client over the shared runtime API. The repository's [ARCHITECTURE.md](../../ARCHITECTURE.md) sets the general engineering target.
 
 - **Owner:** Repository maintainers
-- **Dependency direction:** depends on `@althar/contracts` and its API, on `@althar/runtime` only for its Host port (`@althar/runtime/host`) and where a profile keeps things (`locations`, `workerHome`), on `@althar/provider-adapters` for the agents' sign-in checks, and on the two bundled agent adapters, which it ships. It reaches no service inside the runtime.
+- **Dependency direction:** depends on `@althar/contracts` and its API, on `@althar/runtime` only for its Host port (`@althar/runtime/host`), where a profile keeps things (`locations`, `workerHome`) and the name of its log line for a client's call that failed (`CALL_FAILED`, from its main entry), on `@althar/provider-adapters` for the agents' sign-in checks, and on the two bundled agent adapters, which it ships. It reaches no service inside the runtime.
 
 ## What it holds
 
