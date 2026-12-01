@@ -658,7 +658,7 @@ export const endTurn = (turn: Omit<TurnEnd, '_tag'>) =>
     const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${turn.threadId}`
     if (thread === undefined) return yield* Effect.die(new Error(`No thread ${turn.threadId} to end a turn on.`))
     const ended: TurnEnd = { _tag: 'TurnEnded', ...turn }
-    const owed = yield* sql.withTransaction(followUps.turnEnded(thread.projectId, ended))
+    const owed = yield* sql.withTransaction(followUps.owe(thread.projectId, ended))
     yield* Effect.uninterruptible(Effect.andThen(followUps.release(owed), live.publish(ended)))
   })
 

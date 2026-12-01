@@ -2950,8 +2950,9 @@ export class Runs extends Context.Service<
             Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
           ),
         )
-      yield* (yield* FollowUps).afterTurn(
+      yield* (yield* FollowUps).after(
         'Runs.afterTurn',
+        ['TurnEnded'],
         (turn, { afterRestart }) => checked(afterRestart ? firstWriteOn(turn.threadId) : watch(turn)),
         { among: { name: 'Runs.watch', events: yield* live.subscribe, heard: (event) => checked(watch(event)) } },
       )

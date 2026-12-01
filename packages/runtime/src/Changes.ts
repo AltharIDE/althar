@@ -1329,7 +1329,7 @@ export class Changes extends Context.Service<
       const background = yield* Background
       // A turn's end is looked at as what follows from it (FollowUps.ts), in its place among the sessions Live says went,
       // which `Changes.heard` hears.
-      yield* followUps.afterTurn('Changes.afterTurn', (turn, { afterRestart }) => provide(lookAfter(turn, afterRestart)), {
+      yield* followUps.after('Changes.afterTurn', ['TurnEnded'], (turn, { afterRestart }) => provide(lookAfter(turn, afterRestart)), {
         among: { name: 'Changes.heard', events: yield* live.subscribe, heard: (event) => provide(lookAfter(event)) },
       })
       // As a lead's turn begins, before it reads anything, what the person committed by hand since its last is held first.

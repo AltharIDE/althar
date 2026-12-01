@@ -59,7 +59,7 @@ const ended = (turnId: string, state = 'completed'): TurnEnd => ({ _tag: 'TurnEn
 const owe = (projectId: ProjectId, turn: TurnEnd) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    return yield* sql.withTransaction((yield* FollowUps).turnEnded(projectId, turn))
+    return yield* sql.withTransaction((yield* FollowUps).owe(projectId, turn))
   })
 
 /** Owed, then given as the turn's end is said. */
@@ -76,7 +76,7 @@ const kept = Effect.flatMap(
 /** A reaction that keeps what it is given, as `<name> <turn>`, and `again` after a restart. */
 const keeping = (name: string, heard: Array<string>) =>
   Effect.flatMap(FollowUps, (followUps) =>
-    followUps.afterTurn(name, (turn, { afterRestart }) =>
+    followUps.after(name, ['TurnEnded'], (turn, { afterRestart }) =>
       Effect.sync(() => void heard.push(`${name} ${turn.turnId}${afterRestart ? ' again' : ''}`)),
     ),
   )
@@ -145,7 +145,7 @@ describe('what follows a turn’s end', () => {
       const heard: Array<string> = []
       yield* keeping('Test.first', heard)
       yield* keeping('Test.second', heard)
-      yield* (yield* FollowUps).afterTurn('Test.broken', () => Effect.die(new Error('It broke.')))
+      yield* (yield* FollowUps).after('Test.broken', ['TurnEnded'], () => Effect.die(new Error('It broke.')))
       yield* (yield* FollowUps).resume
       yield* end(projectId, ended('t1'))
       yield* end(projectId, ended('t2', 'failed'))
@@ -183,7 +183,7 @@ describe('what follows a turn’s end', () => {
       const scope = yield* Effect.scope
       const gate = yield* Deferred.make<void>()
       const reacted = yield* Deferred.make<void>()
-      yield* followUps.afterTurn('Test.handsOn', () =>
+      yield* followUps.after('Test.handsOn', ['TurnEnded'], () =>
         Effect.andThen(followUps.later('Test.later', Deferred.await(gate), scope), Deferred.succeed(reacted, undefined)),
       )
       yield* followUps.resume
@@ -205,7 +205,7 @@ describe('what follows a turn’s end', () => {
       yield* Effect.gen(function* () {
         const projectId = yield* project
         yield* owe(projectId, ended('t1'))
-        yield* (yield* FollowUps).afterTurn('Test.cut', () => Effect.never)
+        yield* (yield* FollowUps).after('Test.cut', ['TurnEnded'], () => Effect.never)
         yield* (yield* FollowUps).resume
         yield* end(projectId, ended('t2'))
         yield* turns
@@ -242,8 +242,10 @@ describe('what follows a turn’s end', () => {
       const followUps = yield* FollowUps
       const module = yield* hearing
       const atOnce: Array<string> = []
-      yield* followUps.afterTurn('Test.placed', (turn) => Effect.sync(() => void module.done.push(turn.turnId)), { among: module.among })
-      yield* followUps.afterTurn('Test.atOnce', (turn) => Effect.sync(() => void atOnce.push(turn.turnId)))
+      yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => Effect.sync(() => void module.done.push(turn.turnId)), {
+        among: module.among,
+      })
+      yield* followUps.after('Test.atOnce', ['TurnEnded'], (turn) => Effect.sync(() => void atOnce.push(turn.turnId)))
       yield* followUps.resume
       yield* module.hear(said('before'))
       // As a session ends a turn: given, then said; then the module hears more.
@@ -268,7 +270,9 @@ describe('what follows a turn’s end', () => {
       const projectId = yield* project
       const followUps = yield* FollowUps
       const module = yield* hearing
-      yield* followUps.afterTurn('Test.placed', (turn) => Effect.sync(() => void module.done.push(turn.turnId)), { among: module.among })
+      yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => Effect.sync(() => void module.done.push(turn.turnId)), {
+        among: module.among,
+      })
       yield* followUps.resume
       // Two turns end at once: A is given, then B; Live says B, then A, as two sessions' fibers can interleave.
       const [a, b] = [ended('A'), ended('B')]
@@ -294,7 +298,9 @@ describe('what follows a turn’s end', () => {
       const projectId = yield* project
       const followUps = yield* FollowUps
       const module = yield* hearing
-      yield* followUps.afterTurn('Test.placed', (turn) => Effect.sync(() => void module.done.push(turn.turnId)), { among: module.among })
+      yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => Effect.sync(() => void module.done.push(turn.turnId)), {
+        among: module.among,
+      })
       yield* followUps.resume
       const [a, b, c] = [ended('A'), ended('B'), ended('C')]
       yield* module.hear(said('before'))
@@ -318,7 +324,9 @@ describe('what follows a turn’s end', () => {
       const projectId = yield* project
       const followUps = yield* FollowUps
       const module = yield* hearing
-      yield* followUps.afterTurn('Test.placed', (turn) => Effect.sync(() => void module.done.push(turn.turnId)), { among: module.among })
+      yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => Effect.sync(() => void module.done.push(turn.turnId)), {
+        among: module.among,
+      })
       yield* followUps.resume
       // Given, and not heard yet, as the module's loop ends: as Runs' does where what it hears is interrupted.
       yield* end(projectId, ended('A'))
@@ -348,13 +356,18 @@ describe('what follows a turn’s end', () => {
         const followUps = yield* FollowUps
         const events = yield* Queue.unbounded<LiveEvent>()
         const runs = running()
-        yield* followUps.afterTurn('Test.placed', (turn, { afterRestart }) => runs.run(`${turn.turnId}${afterRestart ? ' again' : ''}`), {
-          among: {
-            name: 'Test.heard',
-            events: Stream.fromQueue(events),
-            heard: (event) => (event._tag === 'PersonSaid' ? runs.run(event.threadId) : Effect.void),
+        yield* followUps.after(
+          'Test.placed',
+          ['TurnEnded'],
+          (turn, { afterRestart }) => runs.run(`${turn.turnId}${afterRestart ? ' again' : ''}`),
+          {
+            among: {
+              name: 'Test.heard',
+              events: Stream.fromQueue(events),
+              heard: (event) => (event._tag === 'PersonSaid' ? runs.run(event.threadId) : Effect.void),
+            },
           },
-        })
+        )
         // A turn of this launch ends, and its module hears more, before what the earlier one owed is given again: as a step
         // carried on as Althar starts may end its turn while the rest of the runtime is still being made.
         const live = ended('live')
@@ -395,7 +408,7 @@ describe('what follows a turn’s end', () => {
         const followUps = yield* FollowUps
         const gate = yield* Deferred.make<void>()
         const runs = running()
-        yield* followUps.afterTurn('Test.slow', (turn, { afterRestart }) =>
+        yield* followUps.after('Test.slow', ['TurnEnded'], (turn, { afterRestart }) =>
           runs.run(`${turn.turnId}${afterRestart ? ' again' : ''}`, afterRestart ? Deferred.await(gate) : Effect.void),
         )
         yield* followUps.resume
@@ -429,7 +442,7 @@ describe('what follows a turn’s end', () => {
         const started = yield* Deferred.make<void>()
         const runs = running()
         const held = Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(gate))
-        yield* followUps.afterTurn('Test.placed', (turn) => runs.run(turn.turnId, turn.turnId === 'A' ? held : Effect.void), {
+        yield* followUps.after('Test.placed', ['TurnEnded'], (turn) => runs.run(turn.turnId, turn.turnId === 'A' ? held : Effect.void), {
           // Its loop ends on an interrupt, as Runs' does where what it hears is interrupted.
           among: {
             name: 'Test.heard',
@@ -439,7 +452,7 @@ describe('what follows a turn’s end', () => {
         })
         // Another module's loop, which hears each turn's end as Live says it and ends only as the runtime closes: that says nothing.
         const calm = yield* Queue.unbounded<LiveEvent>()
-        yield* followUps.afterTurn('Test.calm', () => Effect.void, {
+        yield* followUps.after('Test.calm', ['TurnEnded'], () => Effect.void, {
           among: { name: 'Test.calmly', events: Stream.fromQueue(calm), heard: () => Effect.void },
         })
         yield* followUps.resume
@@ -464,7 +477,7 @@ describe('what follows a turn’s end', () => {
       }).pipe(Effect.scoped)
       assert.deepStrictEqual(
         warned.filter((line) => line.includes('stopped hearing Live')),
-        ["Test.heard stopped hearing Live: what follows a turn's end goes on in the order given"],
+        ['Test.heard stopped hearing Live: what follows goes on in the order given'],
       )
     }).pipe(Effect.provide(Layer.merge(launch(), Logger.layer([logger]))))
   })

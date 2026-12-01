@@ -989,7 +989,7 @@ export class MergeReviews extends Context.Service<
         })
       // As what follows from a turn's end (FollowUps.ts). After a restart, a review cut short starts again (`retry`), so of a
       // turn's end an earlier launch didn't follow nothing is done twice.
-      yield* followUps.afterTurn('MergeReviews.watched', (turn, { afterRestart }) =>
+      yield* followUps.after('MergeReviews.watched', ['TurnEnded'], (turn, { afterRestart }) =>
         afterRestart
           ? Effect.void
           : provide(watched(turn)).pipe(

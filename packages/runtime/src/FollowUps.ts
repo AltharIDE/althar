@@ -24,22 +24,37 @@ import { change, timestamp } from './records'
 /** A turn's end, as Live says it and what follows from it is given it. */
 export type TurnEnd = Extract<LiveEvent, { readonly _tag: 'TurnEnded' }>
 
-/** How a reaction is given a turn's end. */
+/** A session's end, as Live says it. */
+export type SessionEnd = Extract<LiveEvent, { readonly _tag: 'SessionEnded' }>
+
+/**
+ * A call for the person closed, as Live says it. Owed only where something follows from it: a call its agent set aside,
+ * answered, whose answer its lead is told (Situations.ts). The rest Live says, for what looks now.
+ */
+export type CallClosed = Extract<LiveEvent, { readonly _tag: 'AttentionClosed' }>
+
+/** What something follows from: a turn's end, a session's, or a call's. */
+export type End = TurnEnd | SessionEnd | CallClosed
+
+/** How a reaction is given an end. */
 export interface Given {
   /** Owed by an earlier launch, which stopped before all that follows from it was done: some of it may be done already. */
   readonly afterRestart: boolean
 }
 
-/** What follows from a turn's end, owed: for the turn to give once its end is all done, or let go. */
+/** What follows from an end, owed: for its maker to give once the end is all done, or let go. */
 export interface Owed {
   readonly id: string
-  readonly turn: TurnEnd
+  readonly end: End
   /** Done as it is given or let go: until then, `settle` waits for it. */
   readonly given: Deferred.Deferred<void>
 }
 
-/** The kind of work item a turn's end owes. */
+/** The kinds of work item an end owes, one for each. */
 const TURN_ENDED = 'turn_ended'
+const SESSION_ENDED = 'session_ended'
+const CALL_CLOSED = 'call_closed'
+const KINDS = [TURN_ENDED, SESSION_ENDED, CALL_CLOSED]
 
 /**
  * How long a launch holds what it owes, as outward's actions do: a lease nothing reads yet, as a launch's own is never
@@ -47,8 +62,8 @@ const TURN_ENDED = 'turn_ended'
  */
 const LEASE_MILLIS = 5 * 60_000
 
-/** A turn's end as its work item keeps it. */
-const Kept = Schema.Struct({
+/** What each end's work item keeps of it: all but its tag, which the work item's kind says. */
+const TurnKept = Schema.Struct({
   threadId: Schema.String,
   turnId: Schema.String,
   state: Schema.String,
@@ -57,7 +72,46 @@ const Kept = Schema.Struct({
   failure: Schema.optionalKey(Schema.String),
   stopReason: Schema.optionalKey(Schema.String),
 })
-const decodeKept = Schema.decodeUnknownEffect(Schema.fromJsonString(Kept))
+const SessionKept = Schema.Struct({ threadId: Schema.String, sessionId: Schema.String, state: Schema.String })
+const CallKept = Schema.Struct({
+  threadId: Schema.String,
+  attentionId: Schema.String,
+  outcome: Schema.Literals(['answered', 'withdrawn']),
+  setAside: Schema.optionalKey(Schema.Struct({ title: Schema.String, decision: Schema.Literals(['allow', 'reject']) })),
+})
+const decodeTurn = Schema.decodeUnknownEffect(Schema.fromJsonString(TurnKept))
+const decodeSession = Schema.decodeUnknownEffect(Schema.fromJsonString(SessionKept))
+const decodeCall = Schema.decodeUnknownEffect(Schema.fromJsonString(CallKept))
+
+/** The work item an end owes: its kind, and what it is of. */
+const itemOf = (end: End) => {
+  switch (end._tag) {
+    case 'TurnEnded':
+      return { kind: TURN_ENDED, subjectType: 'turn_delivery', subjectId: end.turnId }
+    case 'SessionEnded':
+      return { kind: SESSION_ENDED, subjectType: 'provider_session', subjectId: end.sessionId }
+    case 'AttentionClosed':
+      return { kind: CALL_CLOSED, subjectType: 'attention_request', subjectId: end.attentionId }
+  }
+}
+
+/** Which end it is, among all of every kind: where a reaction keeps its place for it. */
+const keyOf = (end: End) => {
+  const item = itemOf(end)
+  return `${item.kind}:${item.subjectId}`
+}
+
+/** An end as its work item keeps it, read by its kind. */
+const keptOf = (kind: string, payload: string): Effect.Effect<End, Schema.SchemaError> => {
+  switch (kind) {
+    case TURN_ENDED:
+      return Effect.map(decodeTurn(payload), (kept): End => ({ _tag: 'TurnEnded', ...kept }))
+    case SESSION_ENDED:
+      return Effect.map(decodeSession(payload), (kept): End => ({ _tag: 'SessionEnded', ...kept }))
+    default:
+      return Effect.map(decodeCall(payload), (kept): End => ({ _tag: 'AttentionClosed', ...kept }))
+  }
+}
 
 /** What of a follow-up is still to end: each reaction given it, and the work each handed on. Once none is, it is done. */
 interface Left {
@@ -69,21 +123,21 @@ interface Left {
 const Following = Context.Reference<Left | undefined>('@althar/runtime/FollowUps/Following', { defaultValue: () => undefined })
 
 /**
- * What a module still hears on Live besides turns' ends, with its loop's name: FollowUps runs the loop, so each turn's end
- * this launch gives the module's reaction runs as the loop hears it there, between what came before it and what after.
+ * What a module still hears on Live besides the ends it reacts to, with its loop's name: FollowUps runs the loop, so each
+ * end this launch gives the module's reaction runs as the loop hears it there, between what came before it and what after.
  */
 export interface Among {
   readonly name: string
   readonly events: Stream.Stream<LiveEvent>
-  /** What the module does with each event that isn't a turn's end, one at a time, as it did when it ran its loop itself. */
+  /** What the module does with each event its reaction doesn't take, one at a time, as it did when it ran its loop itself. */
   readonly heard: (event: LiveEvent) => Effect.Effect<void>
 }
 
-/** Where a reaction keeps its place among what its module hears on Live: for a turn's end of this launch. */
+/** Where a reaction keeps its place among what its module hears on Live: for an end of this launch. */
 interface Place {
   /**
-   * Done as the module hears the turn's end there, with nothing to wait for; or, as its loop ends without it, with what to
-   * wait for first: the one let go before it, or what ran as the loop ended.
+   * Done as the module hears the end there, with nothing to wait for; or, as its loop ends without it, with what to wait
+   * for first: the one let go before it, or what ran as the loop ended.
    */
   readonly reached: Deferred.Deferred<Deferred.Deferred<void> | undefined>
   /** Done as the reaction is over: what the module hears after it waits until then. */
@@ -104,19 +158,19 @@ export const SLOW_AGAIN = Duration.minutes(1)
 
 interface Reaction {
   readonly name: string
-  readonly react: (turn: TurnEnd, given: Given) => Effect.Effect<void>
+  /** The ends it takes, by their tag: it is given those, and its module's loop hears the rest. */
+  readonly of: ReadonlySet<string>
+  readonly react: (end: End, given: Given) => Effect.Effect<void>
   /** Its module's: what it is given stops with it. */
   readonly scope: Scope.Scope
-  /** Its module hears other things on Live (`among`), so it keeps a turn's end of this launch in its place there. */
-  readonly among: boolean
   /**
-   * Done once the last turn's end of this launch given it is over: the next waits for it, where it keeps no place. As its
+   * Done once the last end of this launch given it is over: the next waits for it, where it keeps no place. As its
    * module's loop ends, the last of those it let go.
    */
   last: Deferred.Deferred<void>
   /** Done once the last given again after a restart is over: the next of those waits for it, and all of this launch's for all. */
   lastAgain: Deferred.Deferred<void>
-  /** By turn, while its module's loop hears Live; undefined once it doesn't, when each waits for the one before it instead. */
+  /** By end, while its module's loop hears Live; undefined once it doesn't, when each waits for the one before it instead. */
   places: Map<string, Place> | undefined
   /** What runs in its place now, as its module's loop heard it: what it lets go as the loop ends waits for it. */
   inPlace: Deferred.Deferred<void> | undefined
@@ -126,37 +180,37 @@ export class FollowUps extends Context.Service<
   FollowUps,
   {
     /**
-     * In the transaction that ends a turn: what follows from its end is owed, as a work item this launch holds. Until it
-     * is given (`release`) or let go (`drop`), `settle` waits for it.
+     * In the transaction that makes the end: what follows from it is owed, as a work item this launch holds. Until it is
+     * given (`release`) or let go (`drop`), `settle` waits for it, so one owed in a transaction that didn't commit is let go.
      */
-    readonly turnEnded: (projectId: ProjectId, turn: TurnEnd) => Effect.Effect<Owed, SqlError.SqlError, SqlClient.SqlClient | Crypto.Crypto>
+    readonly owe: (projectId: ProjectId, end: End) => Effect.Effect<Owed, SqlError.SqlError, SqlClient.SqlClient | Crypto.Crypto>
     /**
-     * Once the turn's end is all done: each reaction is given it. Said in one step with Live's saying the turn ended, which
-     * nothing interrupts between them, so a reaction in its place never waits for a turn's end Live won't say. Other turns'
-     * ends may be given and said between the two: a reaction in its place goes by when its module hears each, not by when
-     * it was given.
+     * Once the end is all done: each reaction that takes it is given it. Said in one step with Live's saying it, which
+     * nothing interrupts between them, so a reaction in its place never waits for an end Live won't say. Other ends may be
+     * given and said between the two: a reaction in its place goes by when its module hears each, not by when it was given.
      */
     readonly release: (owed: Owed) => Effect.Effect<void>
-    /** What a turn's end owed, let go where the turn failed before it was said: the next launch gives it. */
+    /** What an end owed, let go where it failed before it was said, or wasn't made: the next launch gives what was. */
     readonly drop: (owed: Owed) => Effect.Effect<void>
     /**
-     * A reaction to every turn's end, given each as work of its own by name (`fork`), in its module's scope, one at a time.
-     * One that fails is logged, and the turn's end is done with it as with one that went through; one stopped, as the
-     * runtime closes, leaves it owed. Given `among`, what its module still hears on Live, FollowUps runs that loop by its
-     * name, and a turn's end of this launch runs as the loop hears it, the loop waiting for it before what it hears next:
-     * the two keep the order things happened in. Should the loop end, what waits for its place goes on in the order it was
-     * given, and so does all given after. Without `among`, in the order given. What an earlier launch owed, given again at
-     * `resume`, goes before all of this launch's, in the order it was owed, and the loop hears nothing until it is over: so
-     * a reaction given again never waits on its own module's loop, nor on what this launch gives it, which would wait on it.
+     * A reaction to every end of the kinds it takes (`of`), given each as work of its own by name (`fork`), in its module's
+     * scope, one at a time. One that fails is logged, and the end is done with it as with one that went through; one
+     * stopped, as the runtime closes, leaves it owed. Given `among`, what its module still hears on Live, FollowUps runs that
+     * loop by its name, and an end of this launch runs as the loop hears it, the loop waiting for it before what it hears
+     * next: the two keep the order things happened in. Should the loop end, what waits for its place goes on in the order it
+     * was given, and so does all given after. Without `among`, in the order given. What an earlier launch owed, given again
+     * at `resume`, goes before all of this launch's, in the order it was owed, and the loop hears nothing until it is over:
+     * so a reaction given again never waits on its own module's loop, nor on what this launch gives it, which would wait on it.
      */
-    readonly afterTurn: (
+    readonly after: <const Of extends ReadonlyArray<End['_tag']>>(
       name: string,
-      react: (turn: TurnEnd, given: Given) => Effect.Effect<void>,
+      of: Of,
+      react: (end: Extract<End, { readonly _tag: Of[number] }>, given: Given) => Effect.Effect<void>,
       options?: { readonly among?: Among },
     ) => Effect.Effect<void, never, Scope.Scope>
     /**
      * Work a reaction hands to a fiber of its own, forked by name in `scope` through the registry (`fork`): what follows
-     * from the turn's end is done once it ends too. Outside a reaction, a fork by name and no more.
+     * from the end is done once it ends too. Outside a reaction, a fork by name and no more.
      */
     readonly later: <A, E>(name: string, effect: Effect.Effect<A, E>, scope: Scope.Scope) => Effect.Effect<Fiber.Fiber<A, E>>
     /**
@@ -227,34 +281,35 @@ export class FollowUps extends Context.Service<
           ),
         )
 
-      const end = (left: Left) =>
+      const ended = (left: Left) =>
         Effect.suspend(() => {
           left.count -= 1
           return left.count === 0 ? done(left.id) : Effect.void
         })
 
       /**
-       * Gives a turn's end to one reaction. Given again after a restart, it waits for the one given again before it. Of this
+       * Gives an end to one reaction. Given again after a restart, it waits for the one given again before it. Of this
        * launch, it waits until those are all over, then, in its place, for its module to hear it, else for the one given
        * before it; let go by its module's loop as it ended, for the one let go before it.
        */
-      const giveTo = (reaction: Reaction, turn: TurnEnd, left: Left, afterRestart: boolean) =>
+      const giveTo = (reaction: Reaction, end: End, left: Left, afterRestart: boolean) =>
         Effect.suspend(() => {
           const over = Deferred.makeUnsafe<void>()
+          const key = keyOf(end)
           const place =
             afterRestart || reaction.places === undefined
               ? undefined
               : { reached: Deferred.makeUnsafe<Deferred.Deferred<void> | undefined>(), handled: Deferred.makeUnsafe<void>(), over }
-          if (place !== undefined) reaction.places?.set(turn.turnId, place)
-          let turnCame: Effect.Effect<void>
+          if (place !== undefined) reaction.places?.set(key, place)
+          let itCame: Effect.Effect<void>
           if (afterRestart) {
             const again = reaction.lastAgain
             reaction.lastAgain = over
-            turnCame = Deferred.await(again)
+            itCame = Deferred.await(again)
           } else {
             const before = reaction.last
             reaction.last = over
-            turnCame = Effect.andThen(
+            itCame = Effect.andThen(
               ready(reaction),
               place === undefined
                 ? Deferred.await(before)
@@ -264,23 +319,23 @@ export class FollowUps extends Context.Service<
             )
           }
           const work = Effect.gen(function* () {
-            yield* turnCame
-            yield* reaction.react(turn, { afterRestart }).pipe(
+            yield* itCame
+            yield* reaction.react(end, { afterRestart }).pipe(
               Effect.catchCause((cause) =>
                 Cause.hasInterruptsOnly(cause)
                   ? Effect.failCause(cause)
-                  : Effect.logWarning(`Could not do what follows a turn's end (${reaction.name})`, cause),
+                  : Effect.logWarning(`Could not do what follows ${saidOf(end)} (${reaction.name})`, cause),
               ),
               Effect.provideService(Following, left),
             )
-            yield* end(left)
+            yield* ended(left)
           }).pipe(
             Effect.ensuring(
               Effect.sync(() => {
                 Deferred.doneUnsafe(over, Exit.void)
                 if (reaction.inPlace === over) reaction.inPlace = undefined
                 if (place === undefined) return
-                reaction.places?.delete(turn.turnId)
+                reaction.places?.delete(key)
                 Deferred.doneUnsafe(place.handled, Exit.void)
               }),
             ),
@@ -288,28 +343,27 @@ export class FollowUps extends Context.Service<
           return Effect.asVoid(background.fork(reaction.name, work, reaction.scope))
         })
 
-      /** Gives a turn's end to every reaction listening now. */
-      const give = (turn: TurnEnd, id: string, afterRestart: boolean) =>
+      /** Gives an end to every reaction listening now that takes it. */
+      const give = (end: End, id: string, afterRestart: boolean) =>
         Effect.suspend(() => {
-          const left: Left = { id, count: reactions.size }
+          const takers = [...reactions].filter((reaction) => reaction.of.has(end._tag))
+          const left: Left = { id, count: takers.length }
           if (left.count === 0) return done(id)
-          return Effect.forEach(reactions, (reaction) => giveTo(reaction, turn, left, afterRestart), { discard: true })
+          return Effect.forEach(takers, (reaction) => giveTo(reaction, end, left, afterRestart), { discard: true })
         })
 
       return FollowUps.of({
-        turnEnded: (projectId, turn) =>
+        owe: (projectId, end) =>
           Effect.gen(function* () {
-            // The caller's, in the transaction that ends the turn.
+            // The caller's, in the transaction that makes the end.
             const sql = yield* SqlClient.SqlClient
             const at = yield* timestamp
             const id = yield* newId(Ids.workItem)
-            const { _tag, ...kept } = turn
+            const { _tag, ...kept } = end
             yield* sql`INSERT INTO work_items ${sql.insert({
               id,
               projectId,
-              kind: TURN_ENDED,
-              subjectType: 'turn_delivery',
-              subjectId: turn.turnId,
+              ...itemOf(end),
               payload: JSON.stringify(kept),
               state: 'claimed',
               ...held(at),
@@ -320,26 +374,27 @@ export class FollowUps extends Context.Service<
             })}`
             const given = Deferred.makeUnsafe<void>()
             yield* background.fork('FollowUps.owed', Deferred.await(given), scope)
-            return { id, turn, given }
+            return { id, end, given }
           }),
         release: (owed) =>
           Effect.suspend(() =>
             Deferred.isDoneUnsafe(owed.given)
               ? Effect.void
               : Effect.andThen(
-                  give(owed.turn, owed.id, false),
+                  give(owed.end, owed.id, false),
                   Effect.sync(() => void Deferred.doneUnsafe(owed.given, Exit.void)),
                 ),
           ),
         drop: (owed) => Effect.sync(() => void Deferred.doneUnsafe(owed.given, Exit.void)),
-        afterTurn: (name, react, options = {}) =>
+        after: (name, of, react, options = {}) =>
           Effect.gen(function* () {
             const { among } = options
             const reaction: Reaction = {
               name,
-              react,
+              of: new Set(of),
+              // What it is given is always of the kinds it takes.
+              react: react as (end: End, given: Given) => Effect.Effect<void>,
               scope: yield* Scope.Scope,
-              among: among !== undefined,
               last: nothing(),
               lastAgain: nothing(),
               places: among === undefined ? undefined : new Map(),
@@ -348,10 +403,10 @@ export class FollowUps extends Context.Service<
             reactions.add(reaction)
             yield* Effect.addFinalizer(() => Effect.sync(() => void reactions.delete(reaction)))
             if (among === undefined) return
-            /** The turn's end runs as the loop hears it, and the loop goes on once it is over. */
-            const reach = (event: LiveEvent) =>
+            /** The end runs as the loop hears it, and the loop goes on once it is over. */
+            const reach = (end: End) =>
               Effect.suspend(() => {
-                const place = event._tag === 'TurnEnded' ? reaction.places?.get(event.turnId) : undefined
+                const place = reaction.places?.get(keyOf(end))
                 if (place === undefined) return Effect.void
                 Deferred.doneUnsafe(place.reached, Exit.succeed(undefined))
                 return Deferred.await(place.handled)
@@ -376,14 +431,14 @@ export class FollowUps extends Context.Service<
                 }
                 return reaction.scope.state._tag === 'Closed'
                   ? Effect.void
-                  : Effect.logWarning(`${among.name} stopped hearing Live: what follows a turn's end goes on in the order given`, exit)
+                  : Effect.logWarning(`${among.name} stopped hearing Live: what follows goes on in the order given`, exit)
               })
             // It hears nothing until what was given again after a restart is over for its module: what came meanwhile waits.
             yield* background.run(among.name, (loop) =>
               Effect.andThen(
                 ready(reaction),
                 Stream.runForEach(among.events, (event) =>
-                  loop.round(Effect.andThen(reach(event), event._tag === 'TurnEnded' ? Effect.void : among.heard(event))),
+                  loop.round(reaction.of.has(event._tag) ? reach(event as End) : among.heard(event)),
                 ),
               ).pipe(Effect.onExit(gone)),
             )
@@ -395,31 +450,31 @@ export class FollowUps extends Context.Service<
             left.count += 1
             // Stopped as the runtime closes, it leaves what follows owed, for the next launch.
             const counted = effect.pipe(
-              Effect.onExit((exit) => (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? Effect.void : end(left))),
+              Effect.onExit((exit) => (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? Effect.void : ended(left))),
             )
             return yield* background.fork(name, counted, scope)
           }),
         resume: Effect.gen(function* () {
-          const owed = yield* sql<{ id: string; payload: string; attempts: number }>`
-            SELECT id, payload, attempts FROM work_items
-            WHERE kind = ${TURN_ENDED} AND state = 'claimed' AND claimed_by_instance_id <> ${instance.id}
+          const owed = yield* sql<{ id: string; kind: string; payload: string; attempts: number }>`
+            SELECT id, kind, payload, attempts FROM work_items
+            WHERE kind IN ${sql.in(KINDS)} AND state = 'claimed' AND claimed_by_instance_id <> ${instance.id}
             ORDER BY created_at, rowid`
           for (const row of owed) {
             const at = yield* timestamp
-            const kept = yield* Effect.option(decodeKept(row.payload))
+            const kept = yield* Effect.option(keptOf(row.kind, row.payload))
             if (Option.isNone(kept)) {
               yield* change('work_items', row.id, {
                 state: 'failed',
                 claimedByInstanceId: null,
                 leaseExpiresAt: null,
-                lastError: 'What it keeps of its turn’s end couldn’t be read.',
+                lastError: 'What it keeps of what ended couldn’t be read.',
                 updatedAt: at,
               })
               continue
             }
             // This launch's now: one that stops before it is done leaves it to the next, which counts another attempt.
             yield* change('work_items', row.id, { ...held(at), attempts: row.attempts + 1, updatedAt: at })
-            yield* give({ _tag: 'TurnEnded', ...kept.value }, row.id, true)
+            yield* give(kept.value, row.id, true)
           }
         }).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
@@ -431,3 +486,6 @@ export class FollowUps extends Context.Service<
     }),
   )
 }
+
+/** An end, in the words of a line in the log. */
+const saidOf = (end: End) => (end._tag === 'TurnEnded' ? 'a turn’s end' : end._tag === 'SessionEnded' ? 'a session’s end' : 'a call closed')

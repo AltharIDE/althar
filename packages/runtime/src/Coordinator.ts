@@ -1197,7 +1197,7 @@ export class Coordinator extends Context.Service<
       const background = yield* Background
       // As what follows from a turn's end (FollowUps.ts). After a restart nothing is told: what it drafted in its turn was the
       // launch's to know, so nothing is told twice.
-      yield* (yield* FollowUps).afterTurn('Coordinator.unplanned', (turn, { afterRestart }) =>
+      yield* (yield* FollowUps).after('Coordinator.unplanned', ['TurnEnded'], (turn, { afterRestart }) =>
         afterRestart ? Effect.void : provide(unplannedNews(turn)),
       )
 

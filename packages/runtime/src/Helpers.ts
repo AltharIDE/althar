@@ -593,7 +593,7 @@ export class Helpers extends Context.Service<
         provide(heard(event, afterRestart)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause)))
       // A helper's turn's end as what follows from it (FollowUps.ts), in its place among the sessions Live says went, which
       // `Helpers.heard` hears.
-      yield* followUps.afterTurn('Helpers.afterTurn', (turn, { afterRestart }) => listened(turn, afterRestart), {
+      yield* followUps.after('Helpers.afterTurn', ['TurnEnded'], (turn, { afterRestart }) => listened(turn, afterRestart), {
         among: { name: 'Helpers.heard', events: yield* live.subscribe, heard: (event) => listened(event) },
       })
 
