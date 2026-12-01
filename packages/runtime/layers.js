@@ -342,6 +342,7 @@ export const layers = {
         'drafts.ts',
         'itemContent.ts',
         'threads.ts',
+        'broughtTools.ts',
         'toolCalls.ts',
         'toolMoves.ts',
         'mcpActs.ts',

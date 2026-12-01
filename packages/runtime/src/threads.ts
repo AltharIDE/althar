@@ -30,6 +30,7 @@ import {
   printedIn,
   together,
 } from './handed'
+import { broughtTool } from './broughtTools'
 import { diagnosticIn, diagnosticOf, printedFields } from './diagnostics'
 import { commandIn, essentials, stoppedIn } from './toolCalls'
 import { changeLinesWords } from './issueChangeWords'
@@ -1190,12 +1191,7 @@ export const transcriptLines = (threadId: string, options: Saying = {}) =>
       const content = JSON.parse(item.content) as Record<string, unknown>
       const text = (key: string) => (typeof content[key] === 'string' ? (content[key] as string) : '')
       // A message brought in from another tool (Elsewhere.ts) was said by the agent there, in no session of Althar's.
-      const agent =
-        content['brought'] === 'claude_code'
-          ? 'claude-code'
-          : content['brought'] === 'codex'
-            ? 'codex'
-            : (options.agent ?? item.agentId ?? 'agent')
+      const agent = broughtTool(content['brought'])?.agentId ?? options.agent ?? item.agentId ?? 'agent'
       switch (item.kind) {
         case 'user_message': {
           // Images the person sent are said, though only the agent they went to saw them.

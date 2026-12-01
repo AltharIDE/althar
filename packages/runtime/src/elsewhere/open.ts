@@ -3,9 +3,10 @@ import { join } from 'node:path'
 
 import { Duration, Effect, Option } from 'effect'
 
+import { BROUGHT_TOOLS, broughtTool } from '../broughtTools'
 import { startApart } from '../spawner'
 import type { Agent } from './conversations'
-import type { Places } from './places'
+import { type Places, toolNames } from './places'
 
 /*
  * Whether another process has a conversation brought in from Claude Code or
@@ -77,9 +78,7 @@ export const toolOf = (args: string): Agent | null => {
   const runs = RUNTIMES.has(nameOf(program)) ? script : program
   const name = nameOf(runs)
   const path = runs.replaceAll('\\', '/').toLowerCase()
-  if (name === 'claude' || path.includes('/@anthropic-ai/claude-code/')) return 'claude_code'
-  if (name === 'codex' || path.includes('/@openai/codex/')) return 'codex'
-  return null
+  return BROUGHT_TOOLS.find((one) => one.programs.includes(name) || path.includes(one.script))?.tool ?? null
 }
 
 /** What runs a tool's script, whose own name says nothing of whose it is. */
@@ -194,7 +193,7 @@ export const openElsewhere = (
     const [processes, records] = yield* Effect.all(
       [
         options.processes ?? listProcesses(platform),
-        conversations.some((one) => one.agent === 'claude_code')
+        conversations.some((one) => broughtTool(one.agent)?.open === 'records')
           ? claudeRecords(places.claude)
           : Effect.succeed(new Map<string, Array<number>>()),
       ],
@@ -203,13 +202,13 @@ export const openElsewhere = (
     const byPid = new Map((processes ?? []).map((one) => [one.pid, one]))
     for (const { agent, id } of conversations) {
       if (processes?.some((one) => namesIn(one, agent, id)) === true) return agent
-      if (agent === 'claude_code' && (records.get(id) ?? []).some((pid) => toolOf(byPid.get(pid)?.args ?? '') === 'claude_code'))
-        return agent
-      if (agent === 'codex' && (yield* codexLockHeld(places.codex, id, platform))) return agent
+      const open = broughtTool(agent)?.open
+      if (open === 'records' && (records.get(id) ?? []).some((pid) => toolOf(byPid.get(pid)?.args ?? '') === agent)) return agent
+      if (open === 'lock' && (yield* codexLockHeld(places.codex, id, platform))) return agent
     }
     return null
   })
 
 /** What the composer says while a send waits for `agent` to let its conversation go. */
 export const openWords = (agent: Agent) =>
-  `${agent === 'codex' ? 'Codex' : 'Claude Code'} still has this conversation open in another window. Close it there and send again.`
+  `${toolNames[agent]} still has this conversation open in another window. Close it there and send again.`
