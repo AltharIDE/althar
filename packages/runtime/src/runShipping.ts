@@ -2,7 +2,8 @@ import { namedByFindings } from './findingPaths'
 import type { ShipRoute } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, type NodeAttemptId, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, type Crypto, Deferred, Duration, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
 import { moveAttention } from './attentionRequests'
@@ -65,7 +66,7 @@ interface RunShippingDependencies {
   ) => Effect.Effect<
     { nodeId: string; attemptId: NodeAttemptId },
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict | RunStopped,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly asking: (threadId: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
   readonly atWork: (taskId: string) => Effect.Effect<boolean, SqlError.SqlError, SqlClient.SqlClient>
@@ -77,7 +78,7 @@ interface RunShippingDependencies {
     fresh?: boolean,
   ) => Effect.Effect<boolean, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly changes: Changes['Service']
-  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger>
+  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly currentRun: (taskId: string) => Effect.Effect<RunRow | undefined, SqlError.SqlError, SqlClient.SqlClient>
   readonly ended: (
     run: RunRow,
@@ -116,7 +117,7 @@ interface RunShippingDependencies {
     run: Pick<RunRow, 'projectId' | 'threadId'>,
     content: Readonly<Record<string, unknown>>,
     id?: string,
-  ) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Crypto.Crypto | Ledger>
+  ) => Effect.Effect<string, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger>
   readonly review: (
     run: RunRow,
     round: number,
@@ -130,7 +131,7 @@ interface RunShippingDependencies {
   ) => Effect.Effect<
     void | { nodeId: string; attemptId: NodeAttemptId },
     unknown,
-    SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger | Artifacts
+    SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts
   >
   readonly scope: Scope.Scope
   readonly sessions: Sessions['Service']
@@ -152,7 +153,7 @@ interface RunShippingDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Crypto.Crypto | Ledger
+    SqlClient.SqlClient | SecureRandom.SecureRandom | Ledger
   >
   readonly unstuck: (
     run: RunRow,

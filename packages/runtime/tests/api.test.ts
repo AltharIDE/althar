@@ -431,11 +431,14 @@ describe('the API', () => {
     })
   }
 
-  for (const sender of [{ kind: 'socket' }, { kind: 'paired_device', deviceId: 'phone' }] as const) {
-    it.live(`enforces goal control permissions for a ${sender.kind === 'socket' ? 'socket' : 'paired device'}`, () => {
+  // A goal is set from any client of the person's, a socket's too; kept as its sender's, it is told to its lead as the
+  // person's only where it is, and its own turns are Althar's whoever set it, as they always were.
+  for (const sender of [{ kind: 'window' }, { kind: 'paired_device', deviceId: 'phone' }, { kind: 'socket' }] as const) {
+    const persons = sender.kind !== 'socket'
+    it.live(`sets a goal from a ${sender.kind.replace('_', ' ')}, as ${persons ? 'the person’s' : 'none of the person’s word'}`, () => {
       const gate = holds()
       return Effect.gen(function* () {
-        const { client, context } = yield* connected({ sender, agents: fakeAgents({ holds: gate }) })
+        const { client, context, store } = yield* connected({ sender, agents: fakeAgents({ holds: gate }) })
         const { threadId } = yield* Effect.gen(function* () {
           const projects = yield* Projects
           const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
@@ -455,14 +458,6 @@ describe('the API', () => {
           lead: { agentId: 'codex', model: 'small', effort: 'low' },
         })
         const send = (body: string) => client.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
-        if (sender.kind === 'socket') {
-          // Its rules keep the goal from a socket; and /goal to a lead, which a socket may talk to, is refused there.
-          assert.strictEqual((yield* Effect.flip(set)).reason, 'PersonRequired')
-          assert.strictEqual((yield* Effect.flip(send(`/goal ${objective}`))).reason, 'Forbidden')
-          assert.isNull((yield* client.GetThread({ threadId, limit: 0 })).task.goal)
-          return
-        }
-
         const accepted = yield* set
         assert.include(accepted, { status: 'active', objective })
         assert.deepStrictEqual(yield* set, accepted)
@@ -472,6 +467,25 @@ describe('the API', () => {
         const thread = yield* until(client.GetThread({ threadId }), (snapshot) => snapshot.session?.turnRunning === true)
         assert.include(thread.session, { agentId: 'codex', model: 'small', effort: 'low' })
         assert.isTrue(thread.items.some((item) => item.kind === 'notice' && item.content.title === 'Goal · active'))
+        const [round] = yield* until(
+          store(
+            Effect.flatMap(
+              SqlClient.SqlClient,
+              (sql) => sql<{ origin: string; prompt: string; setBy: string }>`
+                SELECT d.origin, d.prompt, g.set_by FROM turn_deliveries d JOIN thread_goals g ON g.thread_id = d.thread_id
+                WHERE d.thread_id = ${threadId} AND d.goal_round = 1 AND d.state = 'delivered'`,
+            ),
+          ),
+          (rows) => rows.length > 0,
+        )
+        assert.strictEqual(round?.setBy, sender.kind)
+        if (persons) assert.include(round?.prompt ?? '', `The person set an Althar goal. Objective: ${JSON.stringify(objective)}`)
+        else {
+          assert.include(round?.prompt ?? '', 'An Althar goal was set through the local socket')
+          assert.notInclude(round?.prompt ?? '', 'The person set')
+        }
+        // Its turn is Althar's, as every goal's own is: the person's word comes with their message, never with a goal.
+        assert.strictEqual(round?.origin, 'system')
         yield* send('/goal pause')
         assert.strictEqual((yield* client.GetThread({ threadId, limit: 0 })).task.goal?.status, 'paused')
       }).pipe(Effect.ensuring(Effect.sync(() => gate.open('[lead:slowly]'))), Effect.scoped)

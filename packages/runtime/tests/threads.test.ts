@@ -688,12 +688,12 @@ describe('the runtime helpers', () => {
     ).pipe(Effect.provide(Live.layer)),
   )
 
-  it.effect('digests with the platform crypto', () =>
+  it.effect('draws random bytes from the platform crypto', () =>
     Effect.gen(function* () {
-      const { Crypto } = yield* Effect.promise(() => import('effect'))
-      const crypto = yield* Crypto.Crypto
-      const digest = yield* crypto.digest('SHA-256', new Uint8Array([1]))
-      assert.strictEqual(digest.length, 32)
+      const { SecureRandom } = yield* Effect.promise(() => import('effect/crypto'))
+      const random = yield* SecureRandom.SecureRandom
+      const bytes = yield* random.randomBytes(32)
+      assert.strictEqual(bytes.length, 32)
     }).pipe(Effect.provide(WebCrypto)),
   )
 })

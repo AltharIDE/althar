@@ -37,7 +37,7 @@
     "@tanstack/react-query": "^5.107.1",
     "@tanstack/react-router": "^1.170.46",
     "@trycua/cua-driver": "0.56.8",
-    "effect": "4.0.7",
+    "effect": "4.1.7",
     "electron-updater": "6.8.11",
     "node-pty": "1.1.0",
     "posthog-node": "5.73.1",
@@ -49,7 +49,7 @@
   "devDependencies": {
     "@althar/site": "workspace:*",
     "@althar/testing": "workspace:*",
-    "@effect/vitest": "4.0.7",
+    "@effect/vitest": "4.1.7",
     "@playwright/test": "^1.65.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.10",

@@ -73,6 +73,7 @@ import { WorktreeRepair } from './WorktreeRepair'
 import { WorkerSnapshots } from './WorkerSnapshots'
 import { ApiCommands } from './ApiCommands'
 import { ClientIdentities } from './ClientIdentities'
+import { RefuseForbidden } from './records'
 
 export interface RuntimeLayerOptions extends RuntimeOptions {
   /** The profile's database file, or `:memory:` for tests. */
@@ -144,6 +145,8 @@ export const layer = (options: RuntimeLayerOptions) => {
     Layer.provideMerge(WebCrypto),
     // What runs in the background, by name: this runtime's own (Background.ts).
     Layer.provideMerge(backgroundLayer),
+    // A release never refuses a move its lifecycle forbids, whatever the environment says (records.ts).
+    Layer.provideMerge(options.release === true ? Layer.succeed(RefuseForbidden, false) : Layer.empty),
   )
   const base = Layer.mergeAll(
     ToolServer.layer.pipe(

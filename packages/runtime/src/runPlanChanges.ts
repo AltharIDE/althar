@@ -1,7 +1,8 @@
 import { codedError, type ShipRoute, shipsToOpen } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, type Crypto, Deferred, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
+import { Cause, Deferred, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
 import { moveAttention } from './attentionRequests'
@@ -40,7 +41,7 @@ import { summarize } from './words'
 interface RunPlanChangesDependencies {
   readonly agentsHere: Agents['Service']
   readonly changes: Changes['Service']
-  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger>
+  readonly conclude: (run: RunRow) => Effect.Effect<void, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly currentRun: (taskId: string) => Effect.Effect<RunRow | undefined, SqlError.SqlError, SqlClient.SqlClient>
   readonly fromItsStart: (
     taskId: string,
@@ -54,14 +55,16 @@ interface RunPlanChangesDependencies {
   readonly mergeReviews: MergeReviews['Service']
   readonly mergeWakes: Map<string, Queue.Queue<void, never>>
   readonly provide: <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.Effect<A, E>
-  readonly publish: (taskId: string) => Effect.Effect<undefined, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger>
+  readonly publish: (
+    taskId: string,
+  ) => Effect.Effect<undefined, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger>
   readonly scope: Scope.Scope
   readonly sessions: Sessions['Service']
   readonly ship: (
     taskId: string,
     actorId: ActorId,
     options?: ShipOptions,
-  ) => Effect.Effect<RunRow | undefined, unknown, SqlClient.SqlClient | Instance | Crypto.Crypto | Ledger | Artifacts>
+  ) => Effect.Effect<RunRow | undefined, unknown, SqlClient.SqlClient | Instance | SecureRandom.SecureRandom | Ledger | Artifacts>
   readonly shipHeads: (
     taskId: string,
     only?: ReadonlyArray<string>,

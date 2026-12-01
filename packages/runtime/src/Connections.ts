@@ -38,7 +38,8 @@ import {
   type Workspace,
 } from '@althar/connectors'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
-import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Semaphore } from 'effect'
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Ledger } from '@althar/persistence-sqlite'
 
@@ -288,7 +289,7 @@ const BROWSER_WAIT = Duration.minutes(10)
 /** How long a sign-in that ended is kept for its window to read. */
 const FLOW_KEPT = Duration.minutes(10)
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Secrets | Connectors
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | Secrets | Connectors
 
 /** Where a repository's remote is, as Althar reads it without asking the host. */
 export interface RemotePlace {

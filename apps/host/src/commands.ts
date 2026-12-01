@@ -65,6 +65,12 @@ export const clearServiceEnvironment = (env: NodeJS.ProcessEnv) => {
   return { notifySocket }
 }
 
+/**
+ * What the packaged host starts its runtime with (main.ts): a release, which logs a move a lifecycle forbids and makes
+ * it, never refusing it, whatever the environment says. Its tests start theirs without, and refuse one.
+ */
+export const packaged: HostDependencies = { release: true }
+
 export const runCommand = (options: HostOptions, io: HostIO, dependencies: HostDependencies = {}) =>
   Effect.gen(function* () {
     const out = (value: unknown, human: string) => Effect.sync(() => io.out(options.json ? `${JSON.stringify(value)}\n` : `${human}\n`))

@@ -1,6 +1,7 @@
 import { type ApiHandlers, codedError } from '@althar/contracts'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
-import { type Crypto, Effect, Option } from 'effect'
+import { Effect, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { pauseGoal } from '../threadGoals'
@@ -26,7 +27,7 @@ import type { ApiKit } from './kit'
  */
 export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: ApiKit) =>
   Effect.gen(function* () {
-    const context = yield* Effect.context<Instance | Crypto.Crypto>()
+    const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
     const sessions = yield* Sessions
     const permissions = yield* Permissions
     const questions = yield* Questions
@@ -35,9 +36,9 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
     const coordinator = yield* Coordinator
     const sql = yield* SqlClient.SqlClient
     // What writes a project's notes needs, as the services have it.
-    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto>()
+    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
     // What asking the coordinator to fix a step's local cause reads, as the services have it.
-    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
     const pullRequests = yield* Changes
     const busy = yield* Busy
     const automations = yield* Automations

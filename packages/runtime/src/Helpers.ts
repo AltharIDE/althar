@@ -5,7 +5,8 @@ import { basename, dirname, join } from 'node:path'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { removeFully } from '@althar/provider-adapters'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import type { Accounts } from './Accounts'
@@ -57,7 +58,7 @@ type Store =
   | Instance
   | Sessions
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | FollowUps
   | ToolServer
   | Connectivity

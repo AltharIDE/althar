@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from './Background'
@@ -34,7 +35,7 @@ import { Sessions } from './Sessions'
  * again.
  */
 
-type Store = SqlClient.SqlClient | Instance | Sessions | Ledger | Crypto.Crypto | Permissions | FollowUps | Runs
+type Store = SqlClient.SqlClient | Instance | Sessions | Ledger | SecureRandom.SecureRandom | Permissions | FollowUps | Runs
 
 /** How long a request waits after it reached the person's device before its lead is let go on without it. */
 export const AWAY_AFTER = Duration.minutes(3)

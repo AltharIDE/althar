@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs'
 import { type Account, ChangeRequest, type CodeHost, ConnectorFailed, type Product, type Repository } from '@althar/connectors'
 import { type ActorId, type ChangeTarget, Ids, type ProjectId, newId } from '@althar/domain'
 import type { CommandIdReused, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Cause, Clock, type Crypto, Effect, Option, Schema } from 'effect'
+import { Cause, Clock, Effect, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { findBasesAgain } from './baseAgain'
 import { withFolder } from './bringBack'
@@ -133,7 +134,7 @@ export interface ChangePublishingDependencies {
   ) => Effect.Effect<
     ChangeRequest,
     ConnectorFailed | SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict | OutwardUncertain,
-    SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
   >
   readonly follow: (
     taskId: string,
@@ -180,7 +181,7 @@ export interface ChangePublishingDependencies {
     | CommandIdReused
     | RowNotFound
     | RevisionConflict,
-    SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
   >
   readonly tipBeforePush: (
     taskId: string,

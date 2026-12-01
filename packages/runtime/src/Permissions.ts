@@ -13,7 +13,8 @@ import {
 import { hostOf, plainTitle } from '@althar/contracts'
 import { Commands, type Ledger } from '@althar/persistence-sqlite'
 import { answerFor, type PermissionDecision, type PermissionMeanings, type PermissionRequest } from '@althar/provider-adapters'
-import { Cause, Context, type Crypto, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
+import { Cause, Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { moveAttention } from './attentionRequests'
@@ -206,7 +207,7 @@ export const releaseSession = (sessionId: string, options: { readonly questions:
     if ((open?.count ?? 0) === 0) yield* moveSession(sessionId, 'active')
   })
 
-type Store = SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto | Instance | Live | FollowUps | Policies | PermissionJudge
+type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom | Instance | Live | FollowUps | Policies | PermissionJudge
 
 export class Permissions extends Context.Service<
   Permissions,
@@ -837,42 +838,6 @@ export class Permissions extends Context.Service<
             writes: reach.writes,
           } satisfies Reach
         })
-
-      // A request set aside by an earlier run has no one left to answer for: its agent's process is gone with that run.
-      yield* run(
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const left = yield* sql<{ id: string; projectId: ProjectId; requestId: string | null }>`
-            SELECT id, project_id, permission_request_id FROM attention_requests
-            WHERE kind = 'permission' AND state = 'open' AND json_extract(payload, '$.setAside') = 1`
-          for (const row of left) {
-            yield* sql.withTransaction(
-              Effect.gen(function* () {
-                const revision = yield* moveAttention(row.id, { to: 'withdrawn', by: 'Permissions.layer' })
-                yield* fact({
-                  projectId: row.projectId,
-                  aggregateType: 'attention_request',
-                  aggregateId: row.id,
-                  revision,
-                  type: 'attention_request.withdrawn',
-                  actorId: instance.systemId,
-                })
-                if (row.requestId !== null) {
-                  const requestRevision = yield* change('permission_requests', row.requestId, { state: 'cancelled' })
-                  yield* fact({
-                    projectId: row.projectId,
-                    aggregateType: 'permission_request',
-                    aggregateId: row.requestId,
-                    revision: requestRevision,
-                    type: 'permission_request.cancelled',
-                    actorId: instance.systemId,
-                  })
-                }
-              }),
-            )
-          }
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not close the requests an earlier run set aside', cause))),
-      )
 
       return Permissions.of({
         upFront: (projectId, taskId, rules) => run(upFront(projectId, taskId, rules)),

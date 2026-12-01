@@ -5,7 +5,8 @@ import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRo
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
-import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { moveAttention } from './attentionRequests'
 import { Background } from './Background'
@@ -37,12 +38,12 @@ import { carryOnLost } from './lostLead'
 import { type AfterMergeChoice, MergeReviews } from './MergeReviews'
 import { NO_REPORT } from './missedReports'
 import { AutoModels } from './modelMoves'
-import { admitAttempt, moveAttempt } from './nodeAttempts'
+import { admitAttempt, moveAttempt, reopenAttempt } from './nodeAttempts'
 import { roundsNow } from './plansAndReviews'
 import { Policies, usageLimitOf } from './Policies'
 import { filesLine } from './pullRequestWords'
 import { type Answered, Questions } from './Questions'
-import { change, fact, timestamp } from './records'
+import { change, fact, letRefusalThrough, timestamp } from './records'
 import { evidenceFolderOf, reviewCopyOf, snapshotForReview } from './reviewCopy'
 import { type LimitedStep, type RunCapacityDependencies, makeRunCapacity } from './runCapacity'
 import { makeRunCheckouts } from './runCheckouts'
@@ -222,13 +223,13 @@ export class Runs extends Context.Service<
       taskId: string,
       parameters: string,
       actorId: ActorId,
-    ): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+    ): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     /**
      * Takes back a run that has begun nothing (`beforeFirstStep`), as the person held its plan: its waiting step is cancelled, so
      * it leaves the line for a place, and its run ends, which a start makes anew. False, and nothing changed, where it has begun.
      * Inside the caller's transaction.
      */
-    unstart(taskId: string, actorId: ActorId): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+    unstart(taskId: string, actorId: ActorId): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     /**
      * Makes a quick task a change, as the person asked its lead to
      * (make_it_a_change), inside the caller's transaction: its plan, its
@@ -244,7 +245,7 @@ export class Runs extends Context.Service<
       review: PlanStep | null,
       end: TaskEnd | null,
       actorId: ActorId,
-    ): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+    ): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     /**
      * Where the reviewer of a task stands to change: `now`, before its review round starts or between rounds; `next_round`, in a
      * round under way, which the change waits for; `next_ship`, once its review is done: the reviewer named reads what ships next.
@@ -1006,6 +1007,7 @@ export class Runs extends Context.Service<
               : false
           const published = again ? yield* publishing : first
           if (published._tag === 'Failure') {
+            yield* letRefusalThrough(published.cause)
             const error = Cause.findErrorOption(published.cause)
             const notConnected = Option.isSome(error) && error.value instanceof NotConnected
             // The host refused the connection's sign-in for the push: said by whose and where, and put right in Settings.
@@ -1109,12 +1111,17 @@ export class Runs extends Context.Service<
               // held on another task's call, or asked about, already.
               if (info.why === 'local_cause' && attempt !== null && now?.attempt !== 'running') return false
               if (attempt !== null) {
-                // One held for a limit, whose handover didn't go through, waits on the person instead.
-                const revision = yield* moveAttempt(attempt.id, {
-                  to: 'waiting_attention',
-                  set: { holdReason: null },
-                  by: 'Runs.stuckAsked',
-                })
+                // One that couldn't start, failed at work, or was held for a limit and whose handover didn't go through, waits
+                // on the person; one the hand-over ended, as a review's or publishing's, waits again as when the person's
+                // answer fails to carry on, unless another attempt took its place: then there is nothing to ask about it.
+                // One that ended otherwise meanwhile moved on.
+                const revision =
+                  now?.attempt === 'failed'
+                    ? yield* reopenAttempt(attempt.id, 'Runs.stuckAsked')
+                    : ['admitted', 'running', 'held', 'waiting_attention'].includes(now?.attempt ?? '')
+                      ? yield* moveAttempt(attempt.id, { to: 'waiting_attention', set: { holdReason: null }, by: 'Runs.stuckAsked' })
+                      : undefined
+                if (revision === undefined) return false
                 yield* fact({
                   projectId: run.projectId,
                   aggregateType: 'node_attempt',
@@ -1738,10 +1745,13 @@ export class Runs extends Context.Service<
             ),
           )
           if (carried._tag === 'Failure')
-            yield* stuck(
-              on.run,
-              { id: on.attemptId },
-              { ...asked, why: 'failed_to_start', agentId: next.agentId, detail: summarize(carried.cause) || null },
+            yield* Effect.andThen(
+              letRefusalThrough(carried.cause),
+              stuck(
+                on.run,
+                { id: on.attemptId },
+                { ...asked, why: 'failed_to_start', agentId: next.agentId, detail: summarize(carried.cause) || null },
+              ),
             )
         })
 
@@ -2161,17 +2171,20 @@ export class Runs extends Context.Service<
           }
           const begun = yield* Effect.exit(reviewRound(run, round, settled, step, attemptId, accountId))
           if (begun._tag === 'Failure')
-            yield* stuck(
-              run,
-              { id: attemptId },
-              {
-                step: 'review',
-                why: 'failed_to_start',
-                detail: summarize(begun.cause) || null,
-                agentId: step.agentId,
-                round,
-                open: 0,
-              },
+            yield* Effect.andThen(
+              letRefusalThrough(begun.cause),
+              stuck(
+                run,
+                { id: attemptId },
+                {
+                  step: 'review',
+                  why: 'failed_to_start',
+                  detail: summarize(begun.cause) || null,
+                  agentId: step.agentId,
+                  round,
+                  open: 0,
+                },
+              ),
             )
         })
 
@@ -2443,17 +2456,20 @@ export class Runs extends Context.Service<
             }),
           )
           if (begun._tag === 'Failure')
-            yield* stuck(
-              run,
-              { id: attemptId },
-              {
-                step: 'settle',
-                why: 'failed_to_start',
-                detail: summarize(begun.cause) || null,
-                agentId: implement?.agentId ?? null,
-                round,
-                open: findings.length,
-              },
+            yield* Effect.andThen(
+              letRefusalThrough(begun.cause),
+              stuck(
+                run,
+                { id: attemptId },
+                {
+                  step: 'settle',
+                  why: 'failed_to_start',
+                  detail: summarize(begun.cause) || null,
+                  agentId: implement?.agentId ?? null,
+                  round,
+                  open: findings.length,
+                },
+              ),
             )
           yield* touchCard(run.taskId)
         })
@@ -2810,6 +2826,7 @@ export class Runs extends Context.Service<
           if (lead !== undefined && (yield* heldLow(current, 'implement', attemptId, 0, lead))) return true
           const begun = yield* Effect.exit(leadOn(current))
           if (begun._tag === 'Failure') {
+            yield* letRefusalThrough(begun.cause)
             const { implement } = yield* stepsOf(current)
             yield* stuck(
               current,
@@ -3078,10 +3095,13 @@ export class Runs extends Context.Service<
                 ),
               )
               if (carried._tag === 'Failure')
-                yield* stuck(
-                  current,
-                  { id: row.attemptId },
-                  { ...place.info, why: 'failed_to_start', detail: summarize(carried.cause) || null },
+                yield* Effect.andThen(
+                  letRefusalThrough(carried.cause),
+                  stuck(
+                    current,
+                    { id: row.attemptId },
+                    { ...place.info, why: 'failed_to_start', detail: summarize(carried.cause) || null },
+                  ),
                 )
               return
             }

@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path'
 
 import { type ArtifactKind, Ids, newId, type ProjectId, type Sensitivity } from '@althar/domain'
 import { cleanUp } from '@althar/provider-adapters'
-import { Context, type Crypto, Effect, Layer } from 'effect'
+import { Context, Effect, Layer } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { artifactPath, isDigest } from './artifactFiles'
@@ -64,7 +65,7 @@ export class Artifacts extends Context.Service<
     /** Where the bytes are, or null where nothing is kept. */
     readonly root: string | null
     /** Keeps bytes, and that the subject refers to them; null where there is no store or the file couldn't be written. */
-    keep(input: KeepInput): Effect.Effect<Kept | null, never, SqlClient.SqlClient | Crypto.Crypto>
+    keep(input: KeepInput): Effect.Effect<Kept | null, never, SqlClient.SqlClient | SecureRandom.SecureRandom>
     /**
      * Writes bytes to the store, before any transaction, with no row: `record`
      * names them later, inside one. Null where there is no store or the file
@@ -72,7 +73,7 @@ export class Artifacts extends Context.Service<
      */
     put(bytes: Uint8Array): Effect.Effect<Put | null>
     /** Records bytes `put` before, and that the subject refers to them, in the caller's transaction; the artifact's id. */
-    record(input: RecordInput): Effect.Effect<string, SqlError.SqlError, SqlClient.SqlClient | Crypto.Crypto>
+    record(input: RecordInput): Effect.Effect<string, SqlError.SqlError, SqlClient.SqlClient | SecureRandom.SecureRandom>
     /** The bytes kept under a digest, or null where they aren't. */
     read(sha256: string): Effect.Effect<Uint8Array | null>
   }

@@ -1,14 +1,16 @@
 import { Database, RowNotFound } from '@althar/persistence-sqlite'
+import { takeRefused } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Logger, References } from 'effect'
+import { Cause, Effect, Exit, Layer, Logger, References } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { RefuseForbidden } from '../src/records'
 import { moveRun } from '../src/runStates'
 
 /*
  * A run's state is written by runStates.ts alone: from wherever the run
- * stands, checked against its lifecycle, an edge the lifecycle forbids said
- * in the log and taken all the same, as every writer took it before
+ * stands, checked against its lifecycle. An edge the lifecycle forbids fails
+ * under the tests; a release takes it all the same and says so
  * (docs/plans/refactor.md, 2.3).
  */
 
@@ -65,23 +67,24 @@ describe('a run’s state', () => {
     }).pipe(Effect.provide(store(layer)))
   })
 
-  it.effect('takes an edge its lifecycle forbids as it always did, and says so with whose move it was', () => {
+  it.effect('refuses an edge its lifecycle forbids under the tests, which a release takes and says with whose move it was', () => {
     const { lines, layer } = logged()
     return Effect.gen(function* () {
-      // No writer of a run takes one the runtime's tests have seen; this test's own moves stand for one that would.
+      // No writer of a run takes one; this test's own move stands for one that would.
       const id = yield* made(1, 'suspended')
-      yield* moveRun(id, { to: 'failed', set: { endedAt: '2026-11-30T10:00:00.000Z' }, by: 'runStates.test' })
-      yield* moveRun(id, { to: 'cancelled', by: 'runStates.test' })
+      const failed = moveRun(id, { to: 'failed', set: { endedAt: '2026-11-30T10:00:00.000Z' }, by: 'runStates.test' })
+      const refused = yield* Effect.exit(failed)
+      assert.isTrue(Exit.isFailure(refused) && Cause.hasDies(refused.cause))
+      assert.lengthOf(takeRefused(), 1)
+      assert.deepStrictEqual(yield* row(id), { state: 'suspended', planId: `plan_${hex(1)}`, endedAt: null, revision: 1 })
+      yield* Effect.provideService(failed, RefuseForbidden, false)
       assert.deepStrictEqual(yield* row(id), {
-        state: 'cancelled',
+        state: 'failed',
         planId: `plan_${hex(1)}`,
         endedAt: '2026-11-30T10:00:00.000Z',
-        revision: 3,
+        revision: 2,
       })
-      assert.deepStrictEqual(lines, [
-        { id, from: 'suspended', to: 'failed', by: 'runStates.test' },
-        { id, from: 'failed', to: 'cancelled', by: 'runStates.test' },
-      ])
+      assert.deepStrictEqual(lines, [{ id, from: 'suspended', to: 'failed', by: 'runStates.test' }])
     }).pipe(Effect.provide(store(layer)))
   })
 

@@ -3,7 +3,8 @@ import { resolve } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { bumpRevision, type Ledger } from '@althar/persistence-sqlite'
-import { Cause, Clock, Context, type Crypto, Effect, Layer, Result, Semaphore } from 'effect'
+import { Cause, Clock, Context, Effect, Layer, Result, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
@@ -39,7 +40,7 @@ import { type BrokenWhy, type Link, linkOf, type Taken, takenFrom, worktreeAt } 
  * is left to what says so ("its folder isn't on this computer").
  */
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | RuntimeConfig
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | RuntimeConfig
 
 /** A worktree Althar keeps: a task's, with the main checkout of the repository it was made from. */
 interface Kept {

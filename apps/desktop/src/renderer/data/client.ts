@@ -531,6 +531,16 @@ export const canCall = (client: Pick<Client, 'connection'>, tag: string) =>
   client.connection === undefined || (homeHas(client.connection, tag) && (client.connection.calls?.includes(tag) ?? false))
 
 /**
+ * Whether this window sets goals, as `/goal` and the goal's controls offer to: any, on this computer's own runtime; on
+ * another computer's home, only where the home says it has the call (`has`) and lists it for this connection. Every
+ * release before goals came to a socket (v0.11.0 and host-v0.3.3 the last) lists `SetThreadGoal` in a socket's `calls`,
+ * as its contract marked it, yet refuses it, and none of them says `has`: offered there, each press would be refused.
+ */
+export const setsGoals = (client: Pick<Client, 'connection'>) =>
+  client.connection === undefined ||
+  (canCall(client, 'SetThreadGoal') && (client.connection.identity.role !== 'socket' || client.connection.has !== undefined))
+
+/**
  * Whether this window's home doesn't have a call it could make there, being of an older release: updating it there
  * would give it. One a window on another computer can't make anyway is held as before, whatever the home's age.
  */

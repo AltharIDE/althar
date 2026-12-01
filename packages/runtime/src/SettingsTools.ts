@@ -26,7 +26,8 @@ import {
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { setActive } from '@althar/skills'
-import { Context, type Crypto, Effect, Layer, Schema } from 'effect'
+import { Context, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Automations } from './Automations'
@@ -133,7 +134,7 @@ interface Section {
 type Needs =
   | SqlClient.SqlClient
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Instance
   | Policies
   | Permissions

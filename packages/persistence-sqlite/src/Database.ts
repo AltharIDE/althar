@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node'
-import { Cause, Clock, Context, Duration, Effect, Exit, Layer, Schema } from 'effect'
+import { Cause, Clock, Duration, Effect, Exit, Layer, Schema } from 'effect'
 import { SqlClient, SqlError } from 'effect/sql'
 import { camelToSnake, snakeToCamel } from 'effect/String'
 
@@ -163,22 +163,6 @@ const migrate = (options: DatabaseOptions) =>
   )
 
 /**
- * The writer's one connection, taken so that a fiber given up while it waits for it never keeps it. The SQLite client
- * takes the connection in a lease whose wait can be interrupted, and so can the moment after it took it, before it says
- * how to give it back: a fiber that yields to the scheduler there and is interrupted keeps it for good, and every write
- * after waits for ever (a read given up as the runtime closed hung its tests, 4 of 4 times in CI). Taken uninterruptibly,
- * a lease is given back however its taker ends; what runs on it, a transaction's body too, stays as interruptible as its
- * caller made it, and a wait for it is as long as what holds it.
- */
-const takenWhole = (client: SqlClient.SqlClient) => {
-  const { reserve, withTransaction } = client
-  Object.assign(client, {
-    reserve: Effect.uninterruptible(reserve),
-    withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.uninterruptibleMask((restore) => withTransaction(restore(effect))),
-  })
-}
-
-/**
  * The profile's database: one connection, which the runtime alone writes
  * through (docs/architecture/07). WAL and the busy timeout are set by the
  * client. Columns are snake_case in SQL and camelCase in TypeScript. The layer
@@ -197,7 +181,7 @@ export const layer = (
       transformQueryNames: camelToSnake,
       transformResultNames: snakeToCamel,
       ...(options.busyTimeout === undefined ? {} : { busyTimeout: options.busyTimeout }),
-    }).pipe(Layer.tap((context) => Effect.sync(() => takenWhole(Context.get(context, SqlClient.SqlClient)))))
+    })
   const opened = (filename: string, exclusive: boolean) =>
     Layer.fromBuildMemo((memo, scope) => timed('store-migrations', Layer.buildWithMemoMap(migrate(options), memo, scope))).pipe(
       Layer.provideMerge(beforeMigrations(filename, options.maintenanceToken, exclusive)),

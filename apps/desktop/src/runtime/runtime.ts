@@ -163,6 +163,8 @@ const liveRoot = <T extends object>(config: T): T =>
 
 const options = {
   database: databaseIn(profile),
+  // Packaged, a release: a move a lifecycle forbids is logged and made, never refused, whatever the environment says.
+  release: !__ALTHAR_TEST_HOOKS__,
   // A copy of the store before an update migrates it, the newest three.
   backups: backupsIn(profile),
   ...failingUpdate,

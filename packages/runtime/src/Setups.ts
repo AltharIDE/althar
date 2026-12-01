@@ -7,7 +7,8 @@ import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { type LaunchSpec, type Question, type QuestionAnswer, spawnOwned, withoutTrailingSlashes } from '@althar/provider-adapters'
 import { bumpRevision } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Scope } from 'effect'
+import { Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from './Config'
@@ -283,7 +284,7 @@ interface WorkerSetupPlan {
   readonly record: (result: WorkerSetupOutcome | undefined) => Effect.Effect<void>
 }
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance | RuntimeConfig
+type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Instance | RuntimeConfig
 
 /** A worktree of the task's, set up already or not, to set up again. */
 interface Again extends Unset {

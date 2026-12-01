@@ -2,8 +2,9 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Ids, newId, type ProjectId } from '@althar/domain'
+import { Ids, newId, nodeAttemptLifecycle, type ProjectId } from '@althar/domain'
 import { Database, Ledger } from '@althar/persistence-sqlite'
+import { takeRefused } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Queue, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -14,7 +15,7 @@ import { RuntimeConfig, WebCrypto } from '../src/Config'
 import { type End, FollowUps, KEPT_DONE, type SessionEnd, SLOW_AGAIN, type TurnEnd } from '../src/FollowUps'
 import { Instance } from '../src/Instance'
 import type { LiveEvent } from '../src/Live'
-import { timestamp } from '../src/records'
+import { move, timestamp } from '../src/records'
 import { settle, tick } from './support'
 
 /*
@@ -190,6 +191,42 @@ describe('what follows a turn’s end', () => {
       yield* Fiber.join(settled)
       assert.include(heard, 'Test.first t3')
       assert.strictEqual((yield* kept)[2]?.state, 'done')
+    }).pipe(Effect.scoped, Effect.provide(launch())),
+  )
+
+  it.effect('never keeps a move refused under the tests as a reaction’s failure: the test that made it fails', () =>
+    Effect.gen(function* () {
+      const projectId = yield* project
+      const sql = yield* SqlClient.SqlClient
+      const followUps = yield* FollowUps
+      // An attempt that ended, alone in the store, which a reaction moves back to waiting: no lifecycle draws that.
+      yield* sql`PRAGMA foreign_keys = OFF`
+      const id = `natt_${'0'.repeat(31)}1`
+      yield* sql`INSERT INTO node_attempts ${sql.insert({
+        id,
+        projectId,
+        nodeId: `node_${'0'.repeat(31)}1`,
+        attemptNumber: 1,
+        runAttemptId: `ratt_${'0'.repeat(31)}1`,
+        controllerGeneration: 1,
+        state: 'succeeded',
+        admittedAt: '2026-11-30T09:00:00.000Z',
+      })}`
+      const forbidden = move(nodeAttemptLifecycle, 'node_attempts', id, { to: 'waiting_attention', by: 'Test.forbidden' })
+      yield* followUps.after('Test.forbidden', ['TurnEnded'], () =>
+        Effect.asVoid(Effect.provideService(forbidden, SqlClient.SqlClient, sql)),
+      )
+      yield* followUps.resume
+      yield* end(projectId, ended('t1'))
+      yield* settle()
+      // Not kept as the reaction's failure, as one that broke is: told to the tests' setup, which fails the test that made it.
+      assert.deepStrictEqual(
+        (yield* keptAll).map((one) => one.lastError),
+        [null],
+      )
+      assert.deepStrictEqual(takeRefused(), [
+        `A node attempt may not move from succeeded to waiting_attention, which its lifecycle doesn't draw: by Test.forbidden (${id})`,
+      ])
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 

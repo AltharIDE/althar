@@ -28,7 +28,7 @@ import {
 } from '../../shared/composerCommands'
 import { useModels } from '../../data/models'
 import { reads } from '../../data/reads'
-import { canCall } from '../../data/client'
+import { setsGoals as goalsSet } from '../../data/client'
 import { useServices } from '../../data/services'
 import { catalogRead } from '../finder/catalog'
 import { CarriedOver } from '../../shared/dictation/Carried'
@@ -767,8 +767,8 @@ export function ProjectView({
     ) : null
 
   // What a slash in the coordinator's composer offers; a new aside's is only its first words. A goal is said to it, for a task,
-  // on the person's word, which a window on another computer doesn't give: its home takes no goal from it.
-  const setsGoals = canCall(catalogClient, 'SetThreadGoal')
+  // where its home takes goals from this window: one of an older release on another computer took none from it.
+  const setsGoals = goalsSet(catalogClient)
   const commands =
     talkingTo.kind === 'new'
       ? []

@@ -21,7 +21,8 @@ import {
 } from '@althar/connectors'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
+import { Cause, Context, Effect, Layer, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { touchCard } from './cards'
@@ -350,7 +351,7 @@ export const READ_ISSUE_INPUT = {
   },
 }
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Connections | ToolServer | Policies
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | Connections | ToolServer | Policies
 
 /** Why an issue couldn't be read, said to an agent: not on any connected tracker, or its tracker's failure, never one for the other. */
 export const readRefusal = (error: unknown, wanted: string): string =>

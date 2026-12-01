@@ -31,6 +31,14 @@ const modules = 'Contents/Resources/app/node_modules'
 const codex = `${modules}/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin`
 
 describe('the packaged app', () => {
+  it('starts its runtime as a release, which never refuses a move a lifecycle forbids, and with test hooks leaves it to the tests', () => {
+    // Packaged, the build has no test hooks: the runtime logs such a move and makes it, whatever the environment says.
+    const runtime = readFileSync(join(import.meta.dirname, '../src/runtime/runtime.ts'), 'utf8')
+    expect(runtime).toMatch(/const options = \{[^}]*\n\s*release: !__ALTHAR_TEST_HOOKS__,/)
+    const build = readFileSync(join(import.meta.dirname, '../vite.node.config.ts'), 'utf8')
+    expect(build).toContain("__ALTHAR_TEST_HOOKS__: JSON.stringify(mode !== 'package')")
+  })
+
   it('gives each executable only what it needs', () => {
     expect(entitlementsFor('')).toEqual([JIT, MICROPHONE])
     expect(entitlementsFor(`${frameworks}/Althar Helper.app`)).toEqual([JIT, MICROPHONE])

@@ -13,7 +13,8 @@ import type {
 } from '@althar/connectors'
 import { type ActorId, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
-import { Clock, type Crypto, Duration, Effect, Option, type Schema, type Scope } from 'effect'
+import { Clock, Duration, Effect, Option, type Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import {
   type Asked,
@@ -149,7 +150,7 @@ export interface ChangeListeningDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom
   >
   readonly saveSnapshot: (
     link: LinkRow,
@@ -170,12 +171,15 @@ export interface ChangeListeningDependencies {
       readonly here?: ReadonlyArray<{ readonly repository: string; readonly branch: string; readonly already: boolean }>
     },
   ) => Effect.Effect<void, unknown, Store>
-  readonly stampMerged: (link: LinkRow, merged: Snapshot) => Effect.Effect<void, never, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  readonly stampMerged: (
+    link: LinkRow,
+    merged: Snapshot,
+  ) => Effect.Effect<void, never, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly stuckAfter: Duration.Duration
   readonly taken: (
     taskId: string,
     how: 'stopped' | 'interrupted' | 'pushed' | 'stuck' | 'unreadable',
-  ) => Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient | SecureRandom.SecureRandom>
   readonly tellUntold: (
     link: LinkRow,
     name: string,

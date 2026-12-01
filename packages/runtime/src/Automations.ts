@@ -9,7 +9,8 @@ import {
 import { ConnectorFailed, type ListedChange } from '@althar/connectors'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Schema, Semaphore } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Queue, Schema, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { moveAttention } from './attentionRequests'
@@ -96,7 +97,7 @@ type Store =
   | Instance
   | Live
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Commands
   | RuntimeConfig
   | Projects

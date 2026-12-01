@@ -17,12 +17,12 @@
   },
   "dependencies": {
     "@althar/domain": "workspace:*",
-    "@effect/sql-sqlite-node": "4.0.7",
-    "effect": "4.0.7"
+    "@effect/sql-sqlite-node": "4.1.7",
+    "effect": "4.1.7"
   },
   "devDependencies": {
     "@althar/testing": "workspace:*",
-    "@effect/vitest": "4.0.7",
+    "@effect/vitest": "4.1.7",
     "@types/node": "^24.0.0",
     "@vitest/coverage-v8": "5.1.0",
     "typescript": "^7.0.2",

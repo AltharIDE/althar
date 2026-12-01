@@ -355,75 +355,95 @@ Its first slices start beside Phase 1.
   attention request's lifecycle, as doc 01's lifetimes say it, and doc 05 draws
   it too. The calls' other writer withdraws an undone turn's calls in one UPDATE
   that moves no revision (`turnUndo.ts`), which `move` would.
+  Its third slice decided each edge the code took that a lifecycle forbade:
+  the doc follows the code where it is a real flow, and of the two that only
+  a race took, one is fixed and the other could never happen. `move` now
+  refuses what a lifecycle forbids under the tests, as a defect that names
+  the edge and whose move it was (`ForbiddenMove`), so a move nobody drew
+  fails the test that makes it rather than drifting. However it is caught,
+  and on whatever fiber, `move` tells it to a list the tests' shared setup
+  reads, which fails the test that made one once it ends, naming the edge
+  and whose move it was; a test that refuses one on purpose takes it
+  (`takeRefused`). Where it matters for what runs next, the catches that keep
+  a failure to where it happened let it through too (`refusedOr`):
+  `contained`, FollowUps' reactions, a step's starts, hand-overs and
+  publishing that would ask the person instead, and Reviews' startup. In a
+  release it is logged as an error and made all the same,
+  so an edge nobody foresaw never breaks the person's work. The tests'
+  shared setup says to refuse (`ALTHAR_REFUSE_FORBIDDEN_MOVES`, read by
+  `RefuseForbidden` in `records.ts`); a runtime started as a release
+  (`release`) never does, whatever the environment says, and the packaged
+  desktop app, the host's entry and the command line start theirs so. A
+  lifecycle says where its rows are made, too (`starts`). What was decided:
+  - **Node attempts**: the domain and doc 05 draw, each with what Althar does
+    there, admitted to held (a step that waits before it starts, for a place,
+    its checkout or a reset); held to admitted (a held step given its place);
+    waiting_attention to held (one answered, or stopped by a restart, that
+    waits for a place or a reset); admitted or held to waiting_attention (one
+    that couldn't start, or held and not handed on, asks the person); failed
+    to waiting_attention (its hand-over failed to carry on, the one move out
+    of an end, made one way whoever asks the person, `reopenAttempt`: its end
+    and its node's taken back, unless another attempt took its place);
+    running, waiting_attention or held to cancelled (a stop, an
+    unstart, a removal, a skip or a Ship ends it at once, in the transaction
+    that decides it, without `cancelling`); admitted, waiting_attention or
+    held to failed (a review handed over, or publishing tried again);
+    admitted or waiting_attention to succeeded (its report kept before it
+    ran, or while it waits on the person); and an attempt made `admitted`,
+    besides `ready`, which nothing writes yet. Where the doc named another
+    state for the same meaning, it now says what the code does and why: a
+    hand-over the doc ended `superseded` the code ends `failed`, as the
+    attempt's node, which has no `superseded`, and a new attempt takes over;
+    a lead's step handed over goes on in the same attempt; nothing writes
+    `superseded` yet. The sweeps of a stop, an unstart, a removal and a Ship
+    still name `ready`, `verifying`, `uncertain` and `reconciling`, which
+    nothing writes, so no edge from those to `cancelled` is drawn: one taken
+    would fail the tests.
+  - **Attention requests**: answered to open, a stuck call whose answer
+    failed to carry on, open again to answer anew (`runRecovery.reopenStuck`),
+    the one way back from an end, which doc 05 says beside doc 01's
+    lifetimes.
+  - **Tasks and runs**: a task is made `open`, besides a draft, where it is
+    asked for with no plan to wait for, as a review, or brought in; a run is
+    made `running`, besides `admitted`, which nothing writes yet.
+  - **A task settled from a draft**, only by a race, is fixed: settling a
+    merged task moves it only from open or abandoned, as it read it before
+    git's work (`moveTaskFrom`), so one reopened as a draft meanwhile is left
+    a draft, and the next settle, as a run of it ends, reads it again; one
+    abandoned meanwhile is done all the same; one settled meanwhile is
+    settled once; and one whose round of work opened meanwhile, read again
+    where it moves, is left for that round to settle. `leadTools.test.ts`
+    holds settle's git while the task moves.
+  - **An answered call withdrawn at startup** could never happen: the
+    withdrawal in `Permissions.layer` of the calls an earlier launch set
+    aside never found one, since Permissions needs Instance, and building
+    Instance reconciles the earlier launch first, which withdraws every open
+    permission call and cancels every open request (`reconcile.ts`); and
+    nothing answers a call before the layers are built. The block is gone,
+    reconcile being the one place that does it, and the restart test covers
+    a call set aside too. Nothing a person sees changed.
+  - **On the way**: asking the person about a step moves its attempt only
+    from admitted, running, held or waiting, or reopens one a hand-over
+    ended, and asks nothing where it can't, as where a review's new attempt
+    took over; reopening moves the node back only from failed; and a
+    hand-over's end leaves an attempt a stop cut short as it is. Doc 05 says
+    which drawn states nothing writes yet: `ready`, `verifying`,
+    `cancelling`, `uncertain`, `reconciling` and `superseded` for an
+    attempt, `admitted` for a run, and `expired` for a call.
+
+  Run with forbidden moves refused, the 33 files of the runtime's tests that
+  move these rows most take no edge beyond these, nor do the apps' tests
+  that run a real runtime (the command line's local and workers, the
+  desktop's client and its home's pictures, the host's home and workers).
+  Once every refusal failed its test however it was caught, 41 files across
+  runs, reviews, helpers, Ship, changes, FollowUps, the coordinator and
+  situations took none either. CI's whole run is the rest's check.
   Left: Plans, Reviews, IssueDrafts and the worker ledger onto `move`; the fact
   in the same statement and rows decoded with schemas; an undone turn's calls,
   once their revision is to move; where a task, a run and a call are made,
   still in the modules that ask for them, not their own, as `admitAttempt` is
-  for an attempt; and refusing what the lifecycle forbids, once each edge below
-  is decided. These are the edges node attempts take that their lifecycle
-  forbids, seen in the runtime's tests or read from the code, each logged now
-  with its caller. Each is a decision: the lifecycle and doc 05 draw it, or the
-  code takes another way.
-  - **admitted to held**: a step that waits before it starts, for a place
-    (`Runs.waitForPlace`), for its checkout (`runCheckouts.holdForCheckout`), or
-    for a reset, its agent nearly out (`runCapacity.holdForLimit`).
-  - **held to admitted**: a held step given its place (`Runs.startPlaced`),
-    handed on from a usage limit (`runRecovery.handOverHeld`), or done waiting
-    on something outside (`runRecovery.pollExternal`).
-  - **waiting_attention to held**: a step the person answered, or a restart
-    stopped, waiting for a place (`Runs.waitForPlace`), or for a reset
-    (`runRecovery.waitForReset`).
-  - **admitted or held to waiting_attention**: a step that couldn't start, or
-    held and not handed on, asks the person (`Runs.stuckAsked`); one a restart
-    stopped before it started, whose lead asked a question, waits on the answer
-    (`runRecovery.interrupted`).
-  - **failed to waiting_attention**: a stuck call reopened as its answer failed
-    to carry on, its attempt back out of an end (`runRecovery.reopenStuck`).
-  - **running, waiting_attention or held to cancelled**, without cancelling: a
-    task stopped (`Tasks.suspend`) or unstarted (`Runs.unstart`), its project
-    removed (`Projects.remove`), its review skipped (`runPlanChanges.skipReview`),
-    its stopped run replaced by a Ship (`runShipping.ship`), or a step skipped
-    or abandoned as the person answered (`runRecovery.carryOn`). The sweeps of
-    a stop, an unstart, a removal and a Ship take `ready`, `verifying`,
-    `uncertain` and `reconciling` to cancelled too, though nothing writes those
-    states.
-  - **admitted, waiting_attention or held to failed**: a step handed to another
-    agent, or tried again, ends failed (`runRecovery.carryOn`): the lifecycle
-    ends a handover as `superseded`, and fails an attempt only from running,
-    verifying or reconciling.
-  - **admitted or waiting_attention to succeeded**: a step's report kept while
-    it waits on the person, or before it ran (`Runs.ended`, from `finish_step`,
-    a review's verdict, and a round or an aside that ends quietly).
-  - **Where an attempt starts**: it is made `admitted` (`admitAttempt`), where
-    doc 05 draws it starting at `ready`, which nothing writes.
-
-  These are the edges tasks, runs and attention requests take that their
-  lifecycles forbid, seen in the runtime's tests of the modules whose writers
-  moved (34 files) or read from the code; each is a decision as those above
-  are.
-  - **An attention request answered to open**: a stuck call whose answer
-    failed to carry on is open again, to answer anew
-    (`runRecovery.reopenStuck`), where doc 01 ends a call once answered and doc
-    05 now draws it so.
-  - **Where a task starts**: it is made `open` where it is asked for without a
-    plan to wait on (`Projects.createTask`), as a review (`Reviews.start`) and
-    as a worktree another tool made, brought in (`Elsewhere.makeTask`), where
-    doc 05 draws a task starting as a draft.
-  - **Where a run starts**: it is made `running`, as its plan starts
-    (`Runs.run`), as a round of work after it opens (`runShipping.openRound`)
-    and as a Ship (`runShipping.ship`), where doc 05 draws it starting
-    `admitted`, which nothing writes.
-  - **A task settled from a draft**, only by a race: settling a merged task
-    reads where it stands before git's work and moves it after
-    (`changeShipping.settleIfDone`), so one reopened as a draft between the two
-    would move draft to done. No test took it. Nothing takes a run along an
-    edge its lifecycle forbids, and nothing writes an attention request
-    `expired`.
-  - **An attention request answered to withdrawn**, only by a race: as
-    Althar starts, the permission calls an earlier launch set aside are read
-    open, then each withdrawn in a transaction of its own without being read
-    again (`Permissions.layer`), so one answered between the two would move
-    answered to withdrawn. No test took it.
+  for an attempt; and the desktop's end-to-end runs, whose runtime doesn't
+  refuse yet, as their app isn't started with the tests' setup.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
   Landed, its first slice: each kind of thread item keeps what its schema
@@ -909,8 +929,14 @@ work in flight follows, rather than a refactor under it.
   columns. Left from it: the change feed's task and thread, external links'
   state and the other fields still read in JSON, and the nested parts and
   readers by hand the schemas don't reach yet.
-- **Next:** 2.3's edges decided, so what the lifecycles forbid can be
-  refused; then the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
-  first slice, 2.3's tasks, runs and attention requests, and 2.2's second
-  slice: a session's end and a call set aside on FollowUps, the coordinator's
-  drafts kept, and done work swept (above).
+- **2.3** has its third slice (above): each edge a lifecycle forbade is
+  decided, the doc following the code for the real flows and the one race
+  that could happen fixed, and what a lifecycle forbids fails the test that
+  made it, however it was caught, while a release logs it and makes it.
+  Left from it: Plans, Reviews, IssueDrafts and the worker ledger onto
+  `move`, the fact in the same statement, where each row is made, and the
+  end-to-end runs, which don't refuse yet.
+- **Next:** the rest of 1.5, of 2.2, of 2.3, and 2.4. 1.8 has landed, 1.5's
+  first slice, 2.3's tasks, runs and attention requests and its edges, and
+  2.2's second slice: a session's end and a call set aside on FollowUps, the
+  coordinator's drafts kept, and done work swept (above).

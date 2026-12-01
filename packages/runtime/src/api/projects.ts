@@ -2,7 +2,8 @@ import { NEW_PROJECT_DEFAULTS, type ApiHandlers, type ProjectRulesView } from '@
 import { parseRemote } from '@althar/connectors'
 import type { ProjectId } from '@althar/domain'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
-import { Clock, type Crypto, Duration, Effect } from 'effect'
+import { Clock, Duration, Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../Changes'
@@ -87,9 +88,9 @@ export const projectsHandlers = ({ actorId, api, envelope, personHome }: ApiKit)
     const instance = yield* Instance
     const sql = yield* SqlClient.SqlClient
     // What writes a project's notes needs, as the services have it.
-    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto>()
+    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
     // What bringing a task's removed folder back needs (ADR-056).
-    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
     /** A folder the person chose, by its grant, or a path inside it, as the runtime read one there: never a path elsewhere. */
     const within = (grant: string, path?: string) => folders.inside(grant, path)
     /** A connection's code host, signed in through it; refused where it is a tracker's, or gone. */

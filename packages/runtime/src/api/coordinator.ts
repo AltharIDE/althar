@@ -1,7 +1,8 @@
 import type { ApiHandlers } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { type Crypto, Effect } from 'effect'
+import { Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Agents } from '../Config'
@@ -31,7 +32,7 @@ export const coordinatorHandlers = ({ actorId, api, envelope, identity }: ApiKit
     const runs = yield* Runs
     const sql = yield* SqlClient.SqlClient
     // What bringing a task's removed folder back needs (ADR-056).
-    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+    const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
     const agents = yield* Agents
     const taskActions = yield* TaskActions
     return {

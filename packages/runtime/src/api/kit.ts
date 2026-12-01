@@ -3,7 +3,8 @@ import { homedir } from 'node:os'
 import { type AccountStatus, type MessageSender, ApiError, type SentFile, type SentImage, type LineComment } from '@althar/contracts'
 import { ActorId, type ProjectId } from '@althar/domain'
 import { type Database, Ledger } from '@althar/persistence-sqlite'
-import { Cause, Clock, Context, type Crypto, Effect, Option, Schema } from 'effect'
+import { Cause, Clock, Context, Effect, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import type { Account, Accounts } from '../Accounts'
@@ -58,7 +59,7 @@ export const ConnectionSender = Context.Reference<MessageSender>('@althar/runtim
  * connection, before the areas. Each area reads the services it needs itself: the kit reads only what its own helpers use.
  */
 export const apiKit = Effect.gen(function* () {
-  const context = yield* Effect.context<Instance | Crypto.Crypto>()
+  const context = yield* Effect.context<Instance | SecureRandom.SecureRandom>()
   type QueryServices =
     | SqlClient.SqlClient
     | Database.ReadLane
@@ -90,7 +91,7 @@ export const apiKit = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient
   const ledger = yield* Ledger
   // What bringing a task's removed folder back needs (ADR-056).
-  const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto>()
+  const folderStore = yield* Effect.context<SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom>()
   const setups = yield* Setups
   /**
    * A task's folder about to open, or to take files sent to its lead:
