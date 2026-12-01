@@ -1008,17 +1008,23 @@ export const handlers = apiLayer(
       WatchAttention: () => nudges.events,
       GetConnectionInfo: () =>
         api(
-          Effect.map(
-            sql<{ cursor: number; checkpoint: string }>`SELECT cursor, checkpoint FROM change_log ORDER BY cursor DESC LIMIT 1`,
-            ([last]) => ({
+          Effect.gen(function* () {
+            const [last] = yield* sql<{
+              cursor: number
+              checkpoint: string
+            }>`SELECT cursor, checkpoint FROM change_log ORDER BY cursor DESC LIMIT 1`
+            // Where the home can be reached away from its network, so a device paired before its relay was on learns it.
+            const relays = yield* pairings.relays()
+            return {
               identity,
               hostDeviceId: instance.deviceId,
               apiVersion: API_VERSION,
               appVersion: config.appVersion,
               position: { homeId: instance.homeId, cursor: last?.cursor ?? 0, checkpoint: last?.checkpoint ?? null },
               ...(identity.role === 'socket' ? { calls: [...SOCKET_CALLS] } : {}),
-            }),
-          ),
+              ...(relays.length === 0 ? {} : { relays: [...relays] }),
+            }
+          }),
         ),
       IssueDevicePairing: ({ tokenHash }) => connectionAdmin(pairings.issue(tokenHash)),
       CreatePairingCode: () => connectionAdmin(pairings.create()),
