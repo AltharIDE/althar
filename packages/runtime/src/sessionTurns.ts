@@ -907,7 +907,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             actorId: instance.systemId,
           })
           // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next.
-          running.owed = yield* followUps.turnEnded(thread.projectId, turnEnd)
+          running.owed = yield* followUps.owe(thread.projectId, turnEnd)
           if (activeGoal !== null && !prevented) {
             const endedEarly =
               state === 'interrupted' && !running.stopping && running.handover === 'none' && !(yield* inputWaiting(thread.threadId))

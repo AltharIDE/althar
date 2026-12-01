@@ -583,7 +583,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
 }
 
 /** A thread's items one by one, as a window reads each it hears changed; what a command printed; a document an agent wrote. */
-export const itemReads = ({ run, itemRows, worktreesOf }: QueriesKit, { cardOf }: Cards) => {
+export const itemReads = ({ run, onReaders, itemRows, worktreesOf }: QueriesKit, { cardOf }: Cards) => {
   /**
    * One item, read by id, as a window does each one it hears changed: null for one the thread keeps for Althar and never
    * shows (what a lead could see, say), which is there, only not for the window; not found, one that isn't.
@@ -603,40 +603,47 @@ export const itemReads = ({ run, itemRows, worktreesOf }: QueriesKit, { cardOf }
     )
 
   return {
-    item: (threadId, itemId) => run(item(threadId, itemId)),
-    shown: (threadId, itemId) => run(shown(threadId, itemId)),
+    item: (threadId, itemId) => run(onReaders(item(threadId, itemId))),
+    shown: (threadId, itemId) => run(onReaders(shown(threadId, itemId))),
     // A command still running is read from what it has printed so far; one that ended, from what was kept.
     output: (threadId, itemId) =>
       run(
-        Effect.gen(function* () {
-          const soFar = yield* (yield* Sessions).outputSoFar(threadId, itemId)
-          return Option.isSome(soFar) ? { text: soFar.value.text, dropped: soFar.value.dropped } : yield* outputText(threadId, itemId)
-        }),
+        onReaders(
+          Effect.gen(function* () {
+            const soFar = yield* (yield* Sessions).outputSoFar(threadId, itemId)
+            return Option.isSome(soFar) ? { text: soFar.value.text, dropped: soFar.value.dropped } : yield* outputText(threadId, itemId)
+          }),
+        ),
       ),
     document: (threadId, path) =>
       run(
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          // A task's documents are in its worktrees here; the coordinator writes none.
-          const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
-          if (thread?.taskId == null) return yield* new NotFound({ kind: 'document', id: path })
-          const worktrees = yield* worktreesOf(thread.taskId)
-          // Whose it is: the worktree an absolute path is in, else the first.
-          const owner = isAbsolute(path)
-            ? worktrees.find((worktree) => path === worktree.path || path.startsWith(`${worktree.path}${sep}`))
-            : worktrees[0]
-          // Its folder removed once it finished, a document it committed reads from the commit kept as it went (ADR-056).
-          if (owner !== undefined && owner.state === 'cleaned' && owner.root !== null && !existsSync(owner.path)) {
-            const [kept = null, branch = null] = yield* commitsOf(owner.root, [`${KEPT}${owner.workspaceId}`, `refs/heads/${owner.branch}`])
-            const head = kept ?? branch
-            if (head === null) return yield* new NotFound({ kind: 'document', id: path })
-            return yield* documentKept(path, { root: owner.root, head, worktree: owner.path })
-          }
-          return yield* documentText(
-            path,
-            worktrees.map((worktree) => worktree.path),
-          )
-        }),
+        onReaders(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            // A task's documents are in its worktrees here; the coordinator writes none.
+            const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
+            if (thread?.taskId == null) return yield* new NotFound({ kind: 'document', id: path })
+            const worktrees = yield* worktreesOf(thread.taskId)
+            // Whose it is: the worktree an absolute path is in, else the first.
+            const owner = isAbsolute(path)
+              ? worktrees.find((worktree) => path === worktree.path || path.startsWith(`${worktree.path}${sep}`))
+              : worktrees[0]
+            // Its folder removed once it finished, a document it committed reads from the commit kept as it went (ADR-056).
+            if (owner !== undefined && owner.state === 'cleaned' && owner.root !== null && !existsSync(owner.path)) {
+              const [kept = null, branch = null] = yield* commitsOf(owner.root, [
+                `${KEPT}${owner.workspaceId}`,
+                `refs/heads/${owner.branch}`,
+              ])
+              const head = kept ?? branch
+              if (head === null) return yield* new NotFound({ kind: 'document', id: path })
+              return yield* documentKept(path, { root: owner.root, head, worktree: owner.path })
+            }
+            return yield* documentText(
+              path,
+              worktrees.map((worktree) => worktree.path),
+            )
+          }),
+        ),
       ),
   } satisfies Partial<Queries['Service']>
 }

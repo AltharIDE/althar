@@ -125,6 +125,59 @@ Guard the wire and remove the busywork that made every later step expensive.
   gate like every other file.
 - **1.5 Screen reads off the main thread (M, high risk).** To the read workers,
   with an eye on their 32-job queue. Its own item, because it changes timing.
+  Landed, its first slice: one way a read says it may go there, `onReaders`
+  (`queries/kit.ts`), on a client the store makes from the writer's
+  (`Database.ReadLane.client`): a statement outside a transaction goes to the
+  read-only worker `ReadPriority` names, and a transaction, with every
+  statement in it, to the writer. The screens' reads take it: a task's thread
+  and the coordinator's, their items, output and documents, the board and its
+  older settled cards, the home and the projects, the tasks, a card, and the
+  code a thread names, its diffs, findings and line comments; and so does the
+  card watcher, whose cards they wait for. A full lane no longer refuses a
+  statement as busy: past 32 it waits for room, in order, and never runs on
+  the writer. A store in memory has no readers, so its reads run on the
+  writer with `query_only` on, and every test that reads a screen fails one
+  that writes. The timing: a read after a command sees what it did, as a
+  command answers once committed; a read during a write sees what was
+  committed before it, where it used to wait for the write, and the feed says
+  to read again, now only once a write is committed (`Ledger.listen` wakes
+  after the commit, never for one rolled back). A read under way is shared
+  by where the readers see the store stand (`ReadLane.version`), on its own
+  lane, and an answer's feed position is checked on the readers, so neither
+  waits for a write; a thread's gallery is kept on the writer only where it
+  is behind its reports. On the writer stay, each saying why: the change feed
+  and what Nudges counts, which have nothing new until a write commits, and
+  the line comments a message keeps as it is sent; their count is a measure.
+  Improved on the way: a lane sends its worker up to eight statements at
+  once, which it reads one after another without waiting for the runtime's
+  thread between them; a reader keeps 2,000 prepared statements, the one used
+  longest ago going first, where it kept 64, the oldest made going first; it
+  waits for a lock as long as the writer, where it gave up at 100 ms; the
+  readers close after the writer again; and the log says when a read waited
+  a quarter of a second or more for room, and when a worker stopped under its
+  reads. On a store of 30 tasks, its cards worked out on every read, a board
+  read took 78 ms (128 sending one at a time, 85 keeping 64 statements, 88 on
+  the writer) and a thread 18 (12 on the writer); with the runtime's thread
+  kept 80% busy, a board took 177 ms (750 one at a time, 96 on the writer,
+  which held the thread throughout) and a thread 95 (14). Left: what a
+  screen's read reads through another service runs on the writer, as each
+  service holds its own client, and waits for a write under way: a card
+  worked out afresh reads through Changes (conflicts, fixes, what is in the
+  person's hands) and Busy, and a thread and the coordinator's through
+  Sessions (`placement`, `retryable`), Coordinator and Changes; a kept card
+  doesn't. Moving them needs each method checked for what it writes outside a
+  transaction, and several swallow a failure (`orElseSucceed`), so one missed
+  would show a wrong card rather than fail; a service's own run helpers
+  provide the writer again under any one moved. A read that is mostly one
+  statement after another (a thread) takes a turn of the runtime's thread for
+  each, so it is slower while that thread is busy, where the writer answered
+  it at once but held the thread: fewer, larger statements would help. A
+  statement whose reader gave up still runs once sent, and a slow one holds
+  its lane, though only its lane, where on the writer it held every call;
+  stopping a worker whose running statement's reader gave up, with others
+  behind it, would free it. The by-hand responsiveness run should time it all
+  on a store of the person's size. The coordinator's `list_tasks` and
+  `read_task` still read pull requests on the writer.
 - **1.6 A desktop client derived from the RPC groups (M).** Hand-written code
   stays for the half-dozen calls that combine others; one feature at a time.
   Landed: the client makes a method of every call from the contract, and every
@@ -230,18 +283,52 @@ Its first slices start beside Phase 1.
   one order and said in the other; should the loop end, what waits for its
   place goes on in the order given. What an earlier launch owed goes first,
   before anything of the new launch for that module. Tests end a turn no
-  agent ran with `endTurn` and settle. Left: what
-  follows a session's end, the person's words, a turn's start, a call closed
-  and the connection, which Runs, Changes, Helpers, Busy and Situations still
-  take from Live, after which `among` goes; Stalls, Busy's wake, Overlaps
-  and the wait on a review's turn read a turn's end on Live as what happens
-  now, and stay; the coordinator's drafts with no plan are known in memory
-  only, so a restart still loses them; Changes' hold and push at launch
-  (`holdAfterRestart`, `pushNow`) overlap what a turn's end owes after a
-  restart, and go once a turn a stop cut short owes too; done work items are
-  kept, and nothing sweeps them yet; and a `run` loop that takes from a queue
-  yields between its rounds, where `settle` can find it idle with work still
-  queued, which FollowUps forks by name to avoid and other loops may share.
+  agent ran with `endTurn` and settle.
+  Its second slice: an end of three kinds, each a work item of its own kind
+  read back by it, which a reaction names as it listens (`after`) and is
+  given alone. A session's end is owed in the transaction that records it
+  (`sessionConnections.ts`) and given as Live says it: Runs checks the step
+  whose agent went, in its place among what its loop still hears; Changes
+  settles a conflict round, asks a lead gone about its checks, and pushes and
+  holds what it committed; Helpers fails a helper whose agent went and tells
+  its lead. After a restart Runs looks for a quick task's first write,
+  Changes pushes, holds and follows branches, and Helpers does nothing, a
+  helper at work being carried on as Althar starts. Changes and Helpers heard
+  nothing else on Live, so their loops went. The person's answer to a call
+  its agent set aside is owed in the answer's transaction
+  (`Permissions.answer`), and its lead told it (`Situations.answered`),
+  keyed by the call so that told twice it goes once; after a restart it is
+  only queued, for what carries the lead on. Situations' loop went too. The
+  coordinator's drafts with no plan are read from the store when its turn's
+  end is given again (`draftedIn`: the tasks asked for in the words the turn
+  read, made while it ran), the news queued rather than starting its agent,
+  and keyed by the turn. What is done is swept a week after
+  (`FollowUps.sweep`). On the way: a reaction that failed, or the work it
+  handed on, failing to FollowUps rather than caught where it was, as all
+  but Changes' parts now do, is kept on its work item (`last_error`) and
+  logged with the follow-up and its thread; a restart says in one line
+  what it gave again, and warns of each it couldn't read; and three loops
+  that woke for every event on Live, each message's every streamed growth
+  among them, are gone: Live's listeners went from 10 to 7, a count that
+  only falls. Left: what
+  follows the person's words, a turn's start, the connection and a fresh
+  reading of an account's plan, which only Runs still takes from Live, so
+  its `among` stays (the person's words close a waiting lead's card and
+  release its wait on something outside, which the turn they start does
+  again); Busy's end of a session that waited for a place, in memory
+  (`turns`) and on its thread (`waits_for_place`), which rides on Live with
+  its wake; the card in the coordinator's thread for a draft whose plan
+  never came, posted at its turn's end from what `Coordinator.drafts`
+  follows on Live in memory, which a restart loses, though a board reads
+  such a draft as the person's on its face; a call closed other than one set
+  aside and answered, which owes nothing; what ends as the runtime closes, once its modules have stopped
+  listening, which is done with nothing given, as a restart carries it on
+  itself; a turn a stop cut short, which owes nothing, so Changes' hold and
+  push at launch (`holdAfterRestart`, `pushNow`) stay; Stalls, Busy's wake,
+  Overlaps and the wait on a review's turn, which read Live as what happens
+  now, and stay; and a `run` loop that takes from a queue yields between its
+  rounds, where `settle` can find it idle with work still queued, which
+  FollowUps forks by name to avoid and other loops may share.
 - **2.3 One writer per aggregate (L).** One helper, extracted from the guarded
   transitions already in Plans, Reviews, IssueDrafts and IssueChanges and the
   worker ledger's fenced compare-and-set. Each aggregate's module alone writes
@@ -438,8 +525,10 @@ work in flight follows, rather than a refactor under it.
 | Code-host and agent name comparisons in the runtime | 62 and 58 | `measures.json` |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
+| Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
 | Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
+| Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
@@ -488,5 +577,7 @@ work in flight follows, rather than a refactor under it.
   process's parts together. Left from it: the utility processes' messages,
   and schemas for what main is sent.
 - **Next:** 2.3's edges decided, so what the lifecycles forbid can be
-  refused; then 1.5, the rest of 2.2 and 2.4. 1.8 has landed, and 2.3's
-  tasks, runs and attention requests (above).
+  refused; then the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
+  first slice, 2.3's tasks, runs and attention requests, and 2.2's second
+  slice: a session's end and a call set aside on FollowUps, the coordinator's
+  drafts kept, and done work swept (above).

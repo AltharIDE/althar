@@ -2940,19 +2940,21 @@ export class Runs extends Context.Service<
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep where the person’s turn began', cause))),
       )
 
-      // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs. A turn's end is
-      // checked as what follows from it (FollowUps.ts), in its place among what Live says of sessions, the person and the
-      // connection, which `Runs.watch` hears; after a restart, which carries a step on itself (runRecovery.ts), only a quick
-      // task's first write is looked for again, which is safe twice: it branches only a worktree with no branch yet.
+      // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs, as what follows
+      // from it (FollowUps.ts), in its place among what Live says of the person, a turn's start and the connection, which
+      // `Runs.watch` hears; after a restart, which carries a step on itself (runRecovery.ts), only a quick task's first write
+      // is looked for again, which is safe twice: it branches only a worktree with no branch yet.
       const checked = (effect: Effect.Effect<void, unknown, Store>) =>
         provide(effect).pipe(
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
           ),
         )
-      yield* (yield* FollowUps).afterTurn(
-        'Runs.afterTurn',
-        (turn, { afterRestart }) => checked(afterRestart ? firstWriteOn(turn.threadId) : watch(turn)),
+      yield* (yield* FollowUps).after(
+        'Runs.afterEnd',
+        ['TurnEnded', 'SessionEnded'],
+        // Left to fail there, where what failed is kept with what followed.
+        (ended, { afterRestart }) => provide(afterRestart ? firstWriteOn(ended.threadId) : watch(ended)),
         { among: { name: 'Runs.watch', events: yield* live.subscribe, heard: (event) => checked(watch(event)) } },
       )
 

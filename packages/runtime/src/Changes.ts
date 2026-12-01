@@ -52,7 +52,7 @@ import { Instance } from './Instance'
 import { IssueChanges } from './IssueChanges'
 import { makeKeyedLock } from './keyedLock'
 import { LeftBehind } from './LeftBehind'
-import { Live, type LiveEvent } from './Live'
+import type { LiveEvent } from './Live'
 import { conflictsOf } from './localMerge'
 import { Models } from './Models'
 import { BETWEEN_AGENTS_MS } from './needsYou'
@@ -501,7 +501,6 @@ export class Changes extends Context.Service<
       const toolServer = yield* ToolServer
       const agents = yield* Agents
       const models = yield* Models
-      const live = yield* Live
       const followUps = yield* FollowUps
       const scope = yield* Scope.Scope
       const issueChanges = yield* IssueChanges
@@ -1327,11 +1326,10 @@ export class Changes extends Context.Service<
         )
 
       const background = yield* Background
-      // A turn's end is looked at as what follows from it (FollowUps.ts), in its place among the sessions Live says went,
-      // which `Changes.heard` hears.
-      yield* followUps.afterTurn('Changes.afterTurn', (turn, { afterRestart }) => provide(lookAfter(turn, afterRestart)), {
-        among: { name: 'Changes.heard', events: yield* live.subscribe, heard: (event) => provide(lookAfter(event)) },
-      })
+      // A turn's end, and a session's, are looked at as what follows from them (FollowUps.ts), in the order they came.
+      yield* followUps.after('Changes.afterEnd', ['TurnEnded', 'SessionEnded'], (ended, { afterRestart }) =>
+        provide(lookAfter(ended, afterRestart)),
+      )
       // As a lead's turn begins, before it reads anything, what the person committed by hand since its last is held first.
       yield* sessions.onLeadTurn((lead) => provide(holdHands(lead.taskId)).pipe(Effect.ignore))
 

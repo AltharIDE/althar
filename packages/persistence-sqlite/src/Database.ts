@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node'
-import { Cause, Clock, type Duration, Effect, Exit, Layer, Schema } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Exit, Layer, Schema } from 'effect'
 import { SqlClient, SqlError } from 'effect/sql'
 import { camelToSnake, snakeToCamel } from 'effect/String'
 
@@ -163,6 +163,22 @@ const migrate = (options: DatabaseOptions) =>
   )
 
 /**
+ * The writer's one connection, taken so that a fiber given up while it waits for it never keeps it. The SQLite client
+ * takes the connection in a lease whose wait can be interrupted, and so can the moment after it took it, before it says
+ * how to give it back: a fiber that yields to the scheduler there and is interrupted keeps it for good, and every write
+ * after waits for ever (a read given up as the runtime closed hung its tests, 4 of 4 times in CI). Taken uninterruptibly,
+ * a lease is given back however its taker ends; what runs on it, a transaction's body too, stays as interruptible as its
+ * caller made it, and a wait for it is as long as what holds it.
+ */
+const takenWhole = (client: SqlClient.SqlClient) => {
+  const { reserve, withTransaction } = client
+  Object.assign(client, {
+    reserve: Effect.uninterruptible(reserve),
+    withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.uninterruptibleMask((restore) => withTransaction(restore(effect))),
+  })
+}
+
+/**
  * The profile's database: one connection, which the runtime alone writes
  * through (docs/architecture/07). WAL and the busy timeout are set by the
  * client. Columns are snake_case in SQL and camelCase in TypeScript. The layer
@@ -181,7 +197,7 @@ export const layer = (
       transformQueryNames: camelToSnake,
       transformResultNames: snakeToCamel,
       ...(options.busyTimeout === undefined ? {} : { busyTimeout: options.busyTimeout }),
-    })
+    }).pipe(Layer.tap((context) => Effect.sync(() => takenWhole(Context.get(context, SqlClient.SqlClient)))))
   const opened = (filename: string, exclusive: boolean) =>
     Layer.fromBuildMemo((memo, scope) => timed('store-migrations', Layer.buildWithMemoMap(migrate(options), memo, scope))).pipe(
       Layer.provideMerge(beforeMigrations(filename, options.maintenanceToken, exclusive)),
@@ -193,24 +209,29 @@ export const layer = (
   const live = Layer.unwrap(
     Effect.gen(function* () {
       yield* checkMaintenance(options.filename, options.maintenanceToken)
-      if (options.filename === ':memory:') return opened(options.filename, false).pipe(Layer.provideMerge(ReadLane.layer(null)))
+      // The readers' client is made from the writer's, once the store is open and migrated.
+      if (options.filename === ':memory:') return ReadLane.over(opened(options.filename, false), null)
       const filename = yield* canonicalDatabase(options.filename)
       yield* ownDatabase(filename)
       yield* checkMaintenance(filename, options.maintenanceToken)
-      if (!readable) return opened(filename, true).pipe(Layer.provideMerge(ReadLane.layer(null)))
+      if (!readable) return ReadLane.over(opened(filename, true), null)
 
       // Acquire the original SQLite lock on upgrades so an older executable cannot
       // start against the old schema. Once migrated, older executables reject the
       // new schema and this process holds the separate ownership lock until exit.
       yield* Effect.scoped(Layer.build(opened(filename, true)))
-      return Layer.effectDiscard(
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          yield* sql`PRAGMA synchronous = NORMAL`
-          yield* sql`PRAGMA foreign_keys = ON`
-          yield* checkMaintenance(filename, options.maintenanceToken)
-        }),
-      ).pipe(Layer.provideMerge(connection(filename)), Layer.provideMerge(ReadLane.layer(filename)))
+      return ReadLane.over(
+        Layer.effectDiscard(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            yield* sql`PRAGMA synchronous = NORMAL`
+            yield* sql`PRAGMA foreign_keys = ON`
+            yield* checkMaintenance(filename, options.maintenanceToken)
+          }),
+        ).pipe(Layer.provideMerge(connection(filename))),
+        // The readers wait for a lock as long as the writer, and keep as many statements.
+        { filename, busyTimeout: Duration.toMillis(options.busyTimeout ?? Duration.seconds(5)), keep: PREPARED },
+      )
     }),
   )
   return live.pipe(

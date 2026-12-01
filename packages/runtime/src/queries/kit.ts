@@ -126,42 +126,6 @@ export const placeOf = (taskId: string) =>
     return { place: at + 1, continues: !line.tasks.includes(taskId), behind: at > 0, reordered: line.reordered }
   })
 
-/*
- * A read asked again while the same one is under way, with nothing written to the store since that one began, waits
- * for it: several windows, and the edge, read the board and the home again on the same change. The store's own count
- * of the rows written says so, which every write moves, whether a change was recorded for it or not.
- */
-const written = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient
-  const [row] = yield* sql<{ written: number }>`SELECT total_changes() AS written`
-  return row?.written ?? 0
-})
-export const sharing = <A, E>() => {
-  const going = new Map<string, { readonly written: number; readonly answer: Deferred.Deferred<A, E> }>()
-  return (key: string, read: Effect.Effect<A, E, Store>) =>
-    Effect.gen(function* () {
-      const now = yield* written
-      const under = going.get(key)
-      // Where the one under way was stopped before it answered, this read is its own.
-      if (under !== undefined && under.written === now)
-        return yield* Deferred.await(under.answer).pipe(
-          Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? read : Effect.failCause(cause))),
-        )
-      const answer = Deferred.makeUnsafe<A, E>()
-      going.set(key, { written: now, answer })
-      return yield* read.pipe(
-        Effect.onExit((exit) =>
-          Effect.andThen(
-            Effect.sync(() => {
-              if (going.get(key)?.answer === answer) going.delete(key)
-            }),
-            Deferred.done(answer, exit),
-          ),
-        ),
-      )
-    })
-}
-
 export const queriesKit = Effect.gen(function* () {
   const context = yield* Effect.context<Store>()
   const instance = yield* Instance
@@ -174,6 +138,50 @@ export const queriesKit = Effect.gen(function* () {
       Effect.suspend(() => effect.pipe(Effect.provideService(LinesRead, new Map()), Effect.provideService(ReadAt, { looked: new Map() }))),
       context,
     )
+
+  /*
+   * A read a screen waits on, on the store's readers (persistence-sqlite's readLane.ts), inside `run`: each statement it
+   * makes outside a transaction reads what was committed, on a worker, so it never waits for the writer nor holds up the
+   * thread that answers the person. What it does in a transaction, as a thread keeps its gallery as it reads, is the
+   * writer's; so is what it reads through another service, which reads with its own client, and that waits for a write
+   * under way. A read after a command reads what the command did, as the command answers once it is committed.
+   */
+  const onReaders = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, SqlClient.SqlClient, reader.client)
+
+  /*
+   * A read asked again while the same one is under way, with nothing committed to the store since that one began, waits
+   * for it: several windows, and the edge, read the board and the home again on the same change. Where the store stood
+   * as each began says so (`Database.ReadLane.version`): SQLite's count of what was committed, which every commit moves,
+   * whether a change was recorded for it or not, read on the reader the read goes to, so a write under way holds neither.
+   * Alike, nothing was committed between, so the one under way reads all this one would. A read is shared only with one
+   * on its own lane, which counts on its own connection: one the person waits on never waits behind one that isn't.
+   */
+  const sharing = <A, E>() => {
+    const going = new Map<string, { readonly version: string; readonly answer: Deferred.Deferred<A, E> }>()
+    return (key: string, read: Effect.Effect<A, E, Store>) =>
+      Effect.gen(function* () {
+        const on = `${yield* Database.ReadPriority} ${key}`
+        const now = yield* reader.version
+        const under = going.get(on)
+        // Where the one under way was stopped before it answered, this read is its own.
+        if (under !== undefined && under.version === now)
+          return yield* Deferred.await(under.answer).pipe(
+            Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? read : Effect.failCause(cause))),
+          )
+        const answer = Deferred.makeUnsafe<A, E>()
+        going.set(on, { version: now, answer })
+        return yield* read.pipe(
+          Effect.onExit((exit) =>
+            Effect.andThen(
+              Effect.sync(() => {
+                if (going.get(on)?.answer === answer) going.delete(on)
+              }),
+              Deferred.done(answer, exit),
+            ),
+          ),
+        )
+      })
+  }
   const live = LIVE.map((state) => `'${state}'`).join(', ')
 
   const cursor = Effect.gen(function* () {
@@ -558,6 +566,8 @@ export const queriesKit = Effect.gen(function* () {
     reader,
     launches,
     run,
+    onReaders,
+    sharing,
     live,
     cursor,
     movedAt,

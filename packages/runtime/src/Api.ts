@@ -19,7 +19,6 @@ import {
 import { Database } from '@althar/persistence-sqlite'
 import { Context, Effect, Layer, type Schema, Semaphore } from 'effect'
 import { RpcServer, type RpcMiddleware } from 'effect/rpc'
-import { SqlClient } from 'effect/sql'
 
 import { failuresLayer } from './Failures'
 import { Folders } from './Folders'
@@ -172,7 +171,13 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
       const instance = yield* Instance
       const identities = yield* ClientIdentities
       const commands = yield* ApiCommands
-      const sql = yield* SqlClient.SqlClient
+      /*
+       * Where an answer stands in the feed is read on the store's readers, so a write under way never holds a read up
+       * after it is done: the cursor an answer gives is committed by then (read on a reader, or by a handler outside any
+       * transaction), and a reader sees everything committed before its statement, so it finds the cursor's row where
+       * the writer would, and not where the writer wouldn't either.
+       */
+      const reads = (yield* Database.ReadLane).client
       const behind = yield* Behind
       const identity: ClientIdentity = Object.freeze({
         ...(authenticated ?? {
@@ -236,16 +241,12 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
               // Refused as the call's own failure, so a command's receipt keeps it as before.
               const allowed = Context.get(rpc.annotations, AdminOnly) && !isAdmin(identity, instance) ? notAdmin() : effect
               const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
-              const prioritized = allowed.pipe(
-                Effect.provideService(Foreground, !background),
-                Effect.provideService(Database.ReadPriority, background ? 'background' : 'interactive'),
-              )
-              const positioned = Effect.flatMap(prioritized, (value) => {
+              const positioned = Effect.flatMap(allowed, (value) => {
                 if (typeof value !== 'object' || value === null || !('cursor' in value) || typeof value.cursor !== 'number')
                   return Effect.succeed(value)
                 const cursor = value.cursor
                 return Effect.gen(function* () {
-                  const [entry] = yield* sql<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${cursor}`.pipe(
+                  const [entry] = yield* reads<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${cursor}`.pipe(
                     Effect.mapError(
                       () =>
                         new ApiError({ reason: 'SnapshotRequired', message: 'Althar could not confirm this snapshot’s history position.' }),
@@ -258,7 +259,10 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
                     })
                   return { ...value, position: { homeId: instance.homeId, cursor, checkpoint: entry?.checkpoint ?? null } }
                 })
-              })
+              }).pipe(
+                Effect.provideService(Foreground, !background),
+                Effect.provideService(Database.ReadPriority, background ? 'background' : 'interactive'),
+              )
               if (!Context.get(rpc.annotations, IsCommand))
                 // A large read nobody waits on goes behind, a few at a time. Never a watch, which would keep its place for good.
                 return yield* background ? behind.withPermits(1)(positioned) : positioned

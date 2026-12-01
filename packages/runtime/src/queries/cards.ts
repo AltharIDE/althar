@@ -35,7 +35,7 @@ export const onHome = (task: Pick<BoardSnapshot['tasks'][number], 'phase' | 'wai
 
 /** A task's card, kept until its task moves, and as its board and the home show it: what every screen with a card reads. */
 export const cardReads = (kit: QueriesKit) => {
-  const { run, instance, config, feed, movedAt, projectMovedAt, readAt, gitOf, settledCards, shownCards, projections } = kit
+  const { run, onReaders, instance, config, feed, movedAt, projectMovedAt, readAt, gitOf, settledCards, shownCards, projections } = kit
   const { standingFor } = standingReads(kit)
 
   /**
@@ -370,8 +370,10 @@ export const cardReads = (kit: QueriesKit) => {
     /** A task's card, as its board shows it: where it stands and what it makes. */
     card: (taskId: string) =>
       run(
-        Effect.flatMap(keptCard(taskId), (found) =>
-          found === undefined ? Effect.fail(new NotFound({ kind: 'task', id: taskId })) : Effect.succeed(found),
+        onReaders(
+          Effect.flatMap(keptCard(taskId), (found) =>
+            found === undefined ? Effect.fail(new NotFound({ kind: 'task', id: taskId })) : Effect.succeed(found),
+          ),
         ),
       ),
     keptCard,

@@ -28,7 +28,7 @@ import { Changes } from './Changes'
 import { endWords, modelNamer, teamOf, withEffort } from './coordinatorNews'
 import { words } from './words'
 import { teamChanges, teamLine } from './teamWords'
-import { armDraftDeadlines, planMade, stillDraft, surfaceDraftAt } from './draftDeadlines'
+import { armDraftDeadlines, draftedIn, planMade, stillDraft, surfaceDraftAt } from './draftDeadlines'
 import { Live, type LiveEvent } from './Live'
 import { suggestedCoordinator } from './coordinatorChoice'
 import type { Accounts } from './Accounts'
@@ -1173,32 +1173,38 @@ export class Coordinator extends Context.Service<
        * A coordinator's turn ended: if a draft it made in it still has no plan, it is told so, once, as news. The draft's
        * own tool reply said to propose its plan, and a failed propose_plan, or one never made, looks the same to it as
        * one that worked (list_tasks said "planned" once). The person's stopping the turn, or a failed one, tells it nothing.
+       * After a restart, what it drafted in the turn is read from the store (`draftedIn`), and the news waits for its next
+       * turn rather than start it. Told again, it is the same message, by the turn, which goes once.
        */
-      const unplannedNews = (event: TurnEnd) =>
+      const unplannedNews = (event: TurnEnd, afterRestart: boolean) =>
         Effect.gen(function* () {
-          const made = draftedThisTurn.get(event.threadId)
-          if (made === undefined) return
-          draftedThisTurn.delete(event.threadId)
+          const made = afterRestart
+            ? new Map((yield* draftedIn(event.turnId)).map((draft) => [draft.taskId, draft.slug]))
+            : draftedThisTurn.get(event.threadId)
+          if (made === undefined || made.size === 0) return
+          // What this launch's turns drafted is its own: one given again leaves it be.
+          if (!afterRestart) draftedThisTurn.delete(event.threadId)
           if (event.state !== 'completed') return
           const bare: Array<string> = []
           for (const [taskId, slug] of made) if (yield* stillDraft(taskId)) bare.push(slug)
           if (bare.length === 0) return
           const body = `Althar's news (not the person's word): ${bare.join(', ')} ${bare.length === 1 ? 'is a draft that has' : 'are drafts that have'} no plan, so ${bare.length === 1 ? 'it hasn’t' : 'they haven’t'} started and ${bare.length === 1 ? 'its card says' : 'their cards say'} so to the person, offering to plan or discard ${bare.length === 1 ? 'it' : 'them'}. Your propose_plan did not go through. Call propose_plan for ${bare.length === 1 ? 'it' : 'each'} now, or tell the person that planning failed. Don't say ${bare.length === 1 ? 'it is' : 'they are'} planned.`
-          yield* say({
-            envelope: yield* envelope('coordinator.news', {}, undefined, instance.systemId),
+          const once = `cmd_${createHash('sha256').update(`unplanned\u0000${event.turnId}`).digest('hex').slice(0, 32)}`
+          const news = {
+            envelope: yield* envelope('coordinator.news', {}, once, instance.systemId),
             threadId: event.threadId,
             body,
             disposition: 'after_current',
             sender: { kind: 'internal' },
             origin: 'news',
             quiet: true,
-          })
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell the coordinator its draft has no plan', cause)))
+          } as const
+          yield* afterRestart ? sessions.send(news) : say(news)
+        })
       const background = yield* Background
-      // As what follows from a turn's end (FollowUps.ts). After a restart nothing is told: what it drafted in its turn was the
-      // launch's to know, so nothing is told twice.
-      yield* (yield* FollowUps).afterTurn('Coordinator.unplanned', (turn, { afterRestart }) =>
-        afterRestart ? Effect.void : provide(unplannedNews(turn)),
+      // As what follows from a turn's end (FollowUps.ts), after a restart too: one that fails is said and kept there.
+      yield* (yield* FollowUps).after('Coordinator.unplanned', ['TurnEnded'], (turn, { afterRestart }) =>
+        provide(unplannedNews(turn, afterRestart)),
       )
 
       /*

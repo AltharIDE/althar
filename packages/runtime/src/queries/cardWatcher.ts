@@ -1,13 +1,13 @@
 import type { BoardSnapshot } from '@althar/contracts'
 import { Cause, Deferred, Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
-import { Ledger } from '@althar/persistence-sqlite'
+import { Database, Ledger } from '@althar/persistence-sqlite'
 
 import { Background } from '../Background'
 import { putProjection } from '../boardProjections'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
-import { AT_ONCE, type QueriesKit } from './kit'
+import { AT_ONCE, type QueriesKit, type Store } from './kit'
 
 /** How long changes are gathered before the cards they moved are worked out again: a burst works each out once. */
 const CARDS_GATHER = Duration.millis(50)
@@ -19,13 +19,17 @@ const CARDS_GATHER = Duration.millis(50)
  * alone, so no kind of change a card reads can be missed, and what is said in a thread, most of what is recorded,
  * reads one card here rather than every board there. What was kept of a settled card goes as its task changes.
  * The one write of the screens' reads: a card that came out different is written for the board's cached reads
- * (board_card_views), in the transaction that says so.
+ * (board_card_views), in the transaction that says so, on the writer. It reads on the store's readers, where the
+ * screens read: the ledger wakes it once what it heard of is committed, so a reader has it, and a screen's read that
+ * wants a card it is working out, or the feed it is reading up to, waits for it, so it never waits behind the writer.
  */
 export const watchCards = (
-  { run, cursor, readUpTo, feed, movedAt, projectMovedAt, settledCards, shownCards, projections, standing, primed }: QueriesKit,
+  { run, onReaders, cursor, readUpTo, feed, movedAt, projectMovedAt, settledCards, shownCards, projections, standing, primed }: QueriesKit,
   { cardOnBoard, homeTasks }: Cards,
 ) =>
   Effect.gen(function* () {
+    const read = <A, E>(effect: Effect.Effect<A, E, Store>) =>
+      run(onReaders(effect)).pipe(Effect.provideService(Database.ReadPriority, 'interactive'))
     let cardRevision = 0
     const keep = (taskId: string, projectId: string, read: ReadonlyArray<BoardSnapshot['tasks'][number]>) => {
       const [card] = read
@@ -125,13 +129,13 @@ export const watchCards = (
     // Listening, and where the record stands, as Queries is made, not as the fiber first runs: what is recorded in between
     // (an answer given the moment Althar is up) would be past where it starts, and never looked at.
     const grown = yield* ledger.listen
-    let at = yield* Effect.orElseSucceed(run(cursor), () => 0)
+    let at = yield* Effect.orElseSucceed(read(cursor), () => 0)
     // What moved before is no kept card's: none was kept yet.
     feed.readTo = at
     yield* (yield* Background).run('Queries.cards', (loop) =>
       Effect.gen(function* () {
         // Where each task stands, read whole once before any change is worked out: what counts what waits waits for it.
-        yield* run(Effect.map(homeTasks(true), (read) => read.tasks.forEach((task) => standing.set(task.taskId, task)))).pipe(
+        yield* read(Effect.map(homeTasks(true), (home) => home.tasks.forEach((task) => standing.set(task.taskId, task)))).pipe(
           loop.round,
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not read where the tasks stand', cause),
@@ -144,7 +148,7 @@ export const watchCards = (
           at = yield* loop.round(
             Effect.andThen(
               loop.sleep(CARDS_GATHER),
-              Effect.suspend(() => run(cardsMoved(ledger, at))),
+              Effect.suspend(() => read(cardsMoved(ledger, at))),
             ),
           )
         })

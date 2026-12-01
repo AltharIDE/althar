@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { type AfterMergeRule, isAgentDefault, knownModelName } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, Scope, Stream } from 'effect'
+import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, Scope, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from './Background'
@@ -989,14 +989,8 @@ export class MergeReviews extends Context.Service<
         })
       // As what follows from a turn's end (FollowUps.ts). After a restart, a review cut short starts again (`retry`), so of a
       // turn's end an earlier launch didn't follow nothing is done twice.
-      yield* followUps.afterTurn('MergeReviews.watched', (turn, { afterRestart }) =>
-        afterRestart
-          ? Effect.void
-          : provide(watched(turn)).pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a review after a merge', cause),
-              ),
-            ),
+      yield* followUps.after('MergeReviews.watched', ['TurnEnded'], (turn, { afterRestart }) =>
+        afterRestart ? Effect.void : provide(watched(turn)),
       )
 
       return MergeReviews.of({
