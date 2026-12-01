@@ -439,13 +439,17 @@ export const ThreadsApi = RpcGroup.make(
       fresh: Schema.optional(Schema.Boolean),
     },
     ThreadSnapshot,
+    { socket: true, lane: 'background' },
   ),
   /**
    * One item of a thread, as its page has it: null for one the thread keeps
    * for Althar and never shows, such as what a lead could see, and, to a
    * client, for one of a kind it doesn't know.
    */
-  call('GetThreadItem', { threadId: Schema.String, itemId: Schema.String }, KnownOrNull('kind', ThreadItem.members)),
+  call('GetThreadItem', { threadId: Schema.String, itemId: Schema.String }, KnownOrNull('kind', ThreadItem.members), {
+    socket: true,
+    lane: 'background',
+  }),
   /**
    * Several items of a thread at once, as `GetThreadItem` reads each: what a
    * burst of changes touched, in one call. Those of them the thread shows; an
@@ -455,25 +459,26 @@ export const ThreadsApi = RpcGroup.make(
     'GetThreadItems',
     { threadId: Schema.String, itemIds: Schema.Array(Schema.String).check(Schema.isMaxLength(THREAD_ITEMS_AT_ONCE)) },
     ThreadItems,
+    { socket: true, lane: 'background' },
   ),
   /** What a command in a thread printed, as kept once it ended. */
-  call('ReadOutput', { threadId: Schema.String, itemId: Schema.String }, OutputText),
+  call('ReadOutput', { threadId: Schema.String, itemId: Schema.String }, OutputText, { socket: true }),
   /**
    * A markdown document an agent in a thread wrote, as it is now in the
    * task's worktree: by the path the thread names it by. Only a markdown
    * file inside one of the task's worktrees, and not too large to read.
    */
-  call('ReadDocument', { threadId: Schema.String, path: Schema.String }, DocumentText),
+  call('ReadDocument', { threadId: Schema.String, path: Schema.String }, DocumentText, { socket: true }),
   /**
    * Clears the view of a project's coordinator thread: it starts here, with
    * what is still open carried in. Nothing is forgotten: the coordinator keeps
    * the conversation, and the earlier part stays a press away.
    */
-  command('ClearView', { threadId: Schema.String }, Schema.Void),
+  command('ClearView', { threadId: Schema.String }, Schema.Void, { socket: true }),
   /** Opens the conversation before a cleared view in the thread's place, or puts it away again. */
-  command('ShowEarlier', { threadId: Schema.String, open: Schema.Boolean }, Schema.Void),
+  command('ShowEarlier', { threadId: Schema.String, open: Schema.Boolean }, Schema.Void, { socket: true }),
   /** Takes back a cleared view: the whole thread shows again. */
-  command('UndoClearView', { threadId: Schema.String }, Schema.Void),
+  command('UndoClearView', { threadId: Schema.String }, Schema.Void, { socket: true }),
   /** Says something to a thread's agent, with any images, files and folders: empty words with any of them are a message too. */
   command(
     'Send',
@@ -491,6 +496,7 @@ export const ThreadsApi = RpcGroup.make(
       canvasComments: Schema.optional(Schema.Array(SentCanvasComment).check(Schema.isMaxLength(50))),
     },
     Schema.Void,
+    { socket: true },
   ),
   command(
     'SetThreadGoal',
@@ -502,9 +508,10 @@ export const ThreadsApi = RpcGroup.make(
       ),
     },
     Schema.NullOr(ThreadGoal),
+    { socket: true },
   ),
   /** Takes back a message still waiting its turn, by its item: to edit it, or to drop it. One the agent already has stays. */
-  command('TakeBack', { itemId: Schema.String }, Schema.Void),
+  command('TakeBack', { itemId: Schema.String }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)
 
 /**
@@ -513,5 +520,5 @@ export const ThreadsApi = RpcGroup.make(
  * connection. Only what a window draws is given (PNG, JPEG, GIF, WebP), whole: a smaller copy is made where it is shown.
  */
 export const PictureApi = RpcGroup.make(
-  call('ReadPicture', { digest: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)) }, PictureBytes),
+  call('ReadPicture', { digest: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)) }, PictureBytes, { socket: true }),
 ).middleware(ClientAuthority)

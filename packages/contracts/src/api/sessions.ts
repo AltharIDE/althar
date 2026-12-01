@@ -28,23 +28,24 @@ export const SessionsApi = RpcGroup.make(
     'StartSession',
     { threadId: Schema.String, agentId: Schema.String, model: Schema.optional(Schema.String), effort: Schema.optional(Schema.String) },
     Schema.String,
+    { socket: true },
   ),
   /**
    * Stops the turn the thread's agent is in. Between turns, where a turn Althar asked of a task's lead or reviewer waits for a
    * place up next, that turn is let go instead: it leaves Up next, and its agent reads what it would have said with its next.
    */
-  command('Interrupt', { threadId: Schema.String }, Schema.Void),
+  command('Interrupt', { threadId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Tries the thread's last turn again, where it failed, as on the
    * connection: what the person said in it goes to its agent again (ADR-060).
    */
-  command('TryAgain', { threadId: Schema.String }, Schema.Void),
+  command('TryAgain', { threadId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Asks the thread's agent to compact its context, as a turn of its own after
    * what was said before; it never waits for a place among the agents at work.
    */
-  command('CompactContext', { threadId: Schema.String }, Schema.Void),
-  command('StopSession', { threadId: Schema.String }, Schema.Void),
+  command('CompactContext', { threadId: Schema.String }, Schema.Void, { socket: true }),
+  command('StopSession', { threadId: Schema.String }, Schema.Void, { socket: true }),
   /** Restores the files and conversation before this delivered message, retaining the original record. */
   command('UndoTurn', { itemId: Schema.String }, UndoTurnResult),
   /**

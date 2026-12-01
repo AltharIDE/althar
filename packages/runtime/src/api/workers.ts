@@ -18,7 +18,7 @@ import type { ApiKit } from './kit'
  * The workers a home enrolled: adding, removing, their projects, and those of a project.
  * What a worker serves back: a launch's preview and its sockets, its files and snapshots.
  */
-export const workersHandlers = ({ identity, api, connectionAdmin }: ApiKit) =>
+export const workersHandlers = ({ identity, api }: ApiKit) =>
   Effect.gen(function* () {
     const launches = yield* Launches
     const workerSnapshots = yield* WorkerSnapshots
@@ -42,14 +42,12 @@ export const workersHandlers = ({ identity, api, connectionAdmin }: ApiKit) =>
           }).pipe(Effect.provideService(Instance, instance)),
         ),
       GetWorkers: () => api(Effect.flatMap(busy.workers, (loads) => homeWorkers(config.workers, loads))),
-      // Adding, changing and removing workers is the home's operator's or the person's own client's, as pairing a device
-      // is: a device paired over the network can't, nor can an agent's socket on another device.
+      // Adding, changing and removing workers is only the person's own clients', as pairing a device is (`admin` in the
+      // calls' rules): a device paired over the network can't, nor can an agent's socket on another device.
       RemoveWorker: ({ workerId }) =>
-        connectionAdmin(
-          config.workers?.revoke === undefined
-            ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes no workers.' }))
-            : config.workers.revoke(workerId).pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotRemoved', message }))),
-        ),
+        config.workers?.revoke === undefined
+          ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes no workers.' }))
+          : config.workers.revoke(workerId).pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotRemoved', message }))),
       // Updating a worker only runs its own updater between its runs, as its hourly timer would: any of the home's clients
       // may ask.
       UpdateWorker: ({ workerId }) =>
@@ -61,45 +59,35 @@ export const workersHandlers = ({ identity, api, connectionAdmin }: ApiKit) =>
           ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes no workers.' }))
           : config.workers.cancelUpdate(workerId).pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotUpdated', message }))),
       AddWorker: ({ publicKey, name, ssh }) =>
-        connectionAdmin(
-          config.workers?.admin === undefined
-            ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes workers only by its operator’s certificates.' }))
-            : config.workers.admin
-                .add({ publicKey: Buffer.from(publicKey, 'base64url'), name: name.trim(), ssh: ssh?.trim() || null })
-                .pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotAdded', message }))),
-        ),
+        config.workers?.admin === undefined
+          ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes workers only by its operator’s certificates.' }))
+          : config.workers.admin
+              .add({ publicKey: Buffer.from(publicKey, 'base64url'), name: name.trim(), ssh: ssh?.trim() || null })
+              .pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotAdded', message }))),
       CreateWorkerCode: ({ name }) =>
-        connectionAdmin(
-          config.workers?.admin === undefined
-            ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes workers only by its operator’s certificates.' }))
-            : config.workers.admin.code(name).pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotAdded', message }))),
-        ),
+        config.workers?.admin === undefined
+          ? Effect.fail(new ApiError({ reason: 'WorkersOff', message: 'This home takes workers only by its operator’s certificates.' }))
+          : config.workers.admin.code(name).pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotAdded', message }))),
       SetWorkerAgentsAtOnce: ({ workerId, count }) =>
-        connectionAdmin(
-          Effect.gen(function* () {
-            if (config.workers?.enrolled?.()?.some((one) => one.workerId === workerId) !== true)
-              return yield* new ApiError({ reason: 'NotFound', message: 'This home has no such worker.' })
-            yield* api(busy.setWorker(workerId, count))
-          }),
-        ),
+        Effect.gen(function* () {
+          if (config.workers?.enrolled?.()?.some((one) => one.workerId === workerId) !== true)
+            return yield* new ApiError({ reason: 'NotFound', message: 'This home has no such worker.' })
+          yield* api(busy.setWorker(workerId, count))
+        }),
       SetWorkerProjects: ({ workerId, projectIds }) =>
-        connectionAdmin(
-          Effect.gen(function* () {
-            const admin = config.workers?.admin
-            if (admin === undefined)
-              return yield* new ApiError({ reason: 'WorkersOff', message: 'This home’s workers get their projects from its operator.' })
-            const wanted = [...new Set(projectIds)]
-            const known =
-              wanted.length === 0
-                ? []
-                : yield* sql<{ id: string }>`SELECT id FROM projects WHERE id IN ${sql.in(wanted)}`.pipe(Effect.orDie)
-            if (known.length !== wanted.length)
-              return yield* new ApiError({ reason: 'NotFound', message: 'That project isn’t on this home.' })
-            return yield* admin
-              .assign(workerId, wanted)
-              .pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotChanged', message })))
-          }),
-        ),
+        Effect.gen(function* () {
+          const admin = config.workers?.admin
+          if (admin === undefined)
+            return yield* new ApiError({ reason: 'WorkersOff', message: 'This home’s workers get their projects from its operator.' })
+          const wanted = [...new Set(projectIds)]
+          const known =
+            wanted.length === 0 ? [] : yield* sql<{ id: string }>`SELECT id FROM projects WHERE id IN ${sql.in(wanted)}`.pipe(Effect.orDie)
+          if (known.length !== wanted.length)
+            return yield* new ApiError({ reason: 'NotFound', message: 'That project isn’t on this home.' })
+          return yield* admin
+            .assign(workerId, wanted)
+            .pipe(Effect.mapError((message) => new ApiError({ reason: 'WorkerNotChanged', message })))
+        }),
       ReadLaunchPreview: (input) => api(launches.preview(input)),
       OpenLaunchPreviewSocket: (input) => api(previews.open(launches.previewSocket(input))),
       ReadLaunchPreviewSocket: ({ socket }) => previews.read(socket),

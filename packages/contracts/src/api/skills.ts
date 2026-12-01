@@ -106,11 +106,11 @@ export type SkillUpdate = typeof SkillUpdate.Type
  */
 export const SkillsApi = RpcGroup.make(
   /** The skills a task's lead is given: what the person added from GitHub and turned on. */
-  call('ListSkills', {}, SkillList),
+  call('ListSkills', {}, SkillList, { socket: true }),
   /** The skill folders in a GitHub repository (a URL or `owner/name`), at the ref given or its default branch. */
-  call('FindSkills', { source: Schema.String, ref: Schema.optional(Schema.String) }, SkillsFound),
+  call('FindSkills', { source: Schema.String, ref: Schema.optional(Schema.String) }, SkillsFound, { socket: true }),
   /** Fetches one skill from GitHub at the commit its ref names now and returns its review card; nothing is installed. */
-  call('StageSkill', { repo: Schema.String, ref: Schema.String, subpath: Schema.String }, SkillReviewCard),
+  call('StageSkill', { repo: Schema.String, ref: Schema.String, subpath: Schema.String }, SkillReviewCard, { socket: true }),
   /** Installs the version on a card the person approved, active; `replace` puts it in place of one of the same name from elsewhere. */
   command(
     'ApproveSkill',
@@ -124,11 +124,12 @@ export const SkillsApi = RpcGroup.make(
       replace: Schema.optional(Schema.Boolean),
     },
     InstalledSkill,
+    { socket: true },
   ),
   /** Checks each skill installed from GitHub for a newer commit on its ref; a newer one comes back as a card to review. */
-  call('CheckSkillUpdates', {}, Schema.Array(SkillUpdate)),
+  call('CheckSkillUpdates', {}, Schema.Array(SkillUpdate), { socket: true }),
   /** Puts a skill back to the version before its last update. */
-  command('RollBackSkill', { id: Schema.String }, InstalledSkill),
+  command('RollBackSkill', { id: Schema.String }, InstalledSkill, { socket: true }),
   /** Removes a skill the person installed; one Althar ships can only be turned off. */
-  command('UninstallSkill', { id: Schema.String }, Schema.Void),
+  command('UninstallSkill', { id: Schema.String }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)

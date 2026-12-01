@@ -2,274 +2,75 @@ import { Context, Schema } from 'effect'
 import { Rpc, RpcMiddleware } from 'effect/rpc'
 import { ApiError, CommandId } from './shared'
 
-/* What every area's group is made with: its calls, its commands, and who may make them. */
+/*
+ * What every area's group is made with: its calls, its commands and its streams, each with its rules, declared where
+ * it is made: who besides the person's own window may make it, and how it is answered. The runtime's middleware
+ * (`ClientAuthority`) holds every call to its rules, streams too, before its handler runs; no handler checks them again.
+ */
 
-/** ADR-048: new calls are unavailable to a socket until explicitly marked. */
+/** ADR-048: a socket may make a call only where the call says so (`socket: true`). */
 export const SocketAllowed = Context.Reference<boolean>('@althar/contracts/SocketAllowed', { defaultValue: () => false })
+
+/**
+ * Only the person's own clients may make it: their window, or a socket on the home's own computer; never a socket from
+ * another computer, as a phone paired over the network or an agent's there is. Pairing devices and changing workers are.
+ */
+export const AdminOnly = Context.Reference<boolean>('@althar/contracts/AdminOnly', { defaultValue: () => false })
+
+/** The lane a call runs in when its request says it's in the background (`LANE_HEADER`): behind, or as it comes. */
+export const Lane = Context.Reference<'immediate' | 'background'>('@althar/contracts/Lane', { defaultValue: () => 'immediate' })
+
+/** A command: it carries the client's id for it, so a retry gets the first one's receipt. */
+export const IsCommand = Context.Reference<boolean>('@althar/contracts/IsCommand', { defaultValue: () => false })
 
 /** Enforced by the runtime for each connection, including streaming calls. */
 export class ClientAuthority extends RpcMiddleware.Service<ClientAuthority>()('@althar/contracts/ClientAuthority', { error: ApiError }) {}
 
-const socketCalls = new Set<string>([
-  'IssueDevicePairing',
-  'CreatePairingCode',
-  'GetPairingStatus',
-  'GetPhoneAccess',
-  'SetPhoneAccess',
-  'ListClientDevices',
-  'RevokeConnectionDevice',
-  'GetConnectionInfo',
-  'Status',
-  'ListProjects',
-  'ListProjectWorkers',
-  'GetThread',
-  'GetThreadItem',
-  'GetThreadItems',
-  'ReadOutput',
-  'ReadDocument',
-  'ListCanvases',
-  'ListArtifactsDrawing',
-  'GetCanvas',
-  'ReadCanvasText',
-  'FindCode',
-  'ReadCode',
-  'GetFileDiff',
-  'GetTaskFindings',
-  'GetLineComments',
-  'GetBoard',
-  'GetOlderSettled',
-  'GetHome',
-  'GetCoordinator',
-  'GetModels',
-  'GetPlanUsage',
-  'GetSettings',
-  'GetLoad',
-  'GetPlaces',
-  'GetWorkers',
-  'AddWorker',
-  'CreateWorkerCode',
-  'SetWorkerProjects',
-  'SetWorkerAgentsAtOnce',
-  'RemoveWorker',
-  'UpdateWorker',
-  'CancelWorkerUpdate',
-  'SearchTasks',
-  'GetSearchDocuments',
-  'GetSearchFiles',
-  'Watch',
-  'Send',
-  'SetThreadGoal',
-  'TakeBack',
-  'StartTask',
-  'StartPlan',
-  'HoldPlan',
-  'PlacePlan',
-  'CreateTask',
-  'StopTask',
-  'ResumeTask',
-  'StartSession',
-  'StopSession',
-  'Interrupt',
-  'SwitchAgent',
-  'SetModel',
-  'SetEffort',
-  'SetAgent',
-  'GetRepositoryScripts',
-  'ReadLaunchPreview',
-  'OpenLaunchPreviewSocket',
-  'ReadLaunchPreviewSocket',
-  'WriteLaunchPreviewSocket',
-  'CloseLaunchPreviewSocket',
-  // The status line along a home's window: the project's runs there, and terminals opened in its folders on the home.
-  'RunProject',
-  'ListLaunches',
-  'ReadLaunchOutput',
-  'StopLaunch',
-  'ClearLaunch',
-  'OpenTerminal',
-  'ListTerminals',
-  'AttachTerminal',
-  'WriteTerminal',
-  'ResizeTerminal',
-  'CloseTerminal',
-  'PrepareWorkerSnapshot',
-  'ReadWorkerSnapshotChunk',
-  'ReleaseWorkerSnapshot',
-  'ReadWorkerFile',
-  // A picture a thread shows, by its digest: what a window on another computer, or a phone, draws it from (PictureApi).
-  'ReadPicture',
-  // Making a project on the home the window is on: where its code comes from (a clone, a folder the home found, a new
-  // repository there), by grants the home made, never a path the window names. An agent's task can do as much there.
-  'FindHomeFolders',
-  'GetMachine',
-  'ListConnections',
-  'ListHostRepositories',
-  'ReadHostReach',
-  'GetRepositories',
-  'ReadFolder',
-  'PlaceRepository',
-  'MakeRepository',
-  'PrepareFolder',
-  'CloneRepository',
-  'OpenProject',
-  // Setting the home up from the window: the code hosts it works with, connected there (a token made on the host's page and
-  // pasted, the home's own gh or glab sign-in, or the host's device sign-in where the home has Althar's app for it), and its
-  // agents' accounts signed in there (the agent's page opened in the window's browser and its code pasted back, or a device
-  // code). Each keeps its credential on the home, sealed out of its agents' reach, as one made on the home itself would.
-  'GetConnectGuide',
-  'FindServer',
-  'StartSignIn',
-  'GetSignIn',
-  'CancelSignIn',
-  'ConnectToken',
-  'ConnectCli',
-  'CheckConnection',
-  'Disconnect',
-  'AddAccount',
-  'RenameAccount',
-  'RemoveAccount',
-  'SignOutAccount',
-  'OrderAccounts',
-  'FindAccounts',
-  'SignInAccount',
-  'StartAccountSignIn',
-  'GetAccountSignIn',
-  'PasteAccountSignInCode',
-  'CancelAccountSignIn',
-  // The home's own settings, changed from its window as Settings shows them under the home's name: how its tasks go, its
-  // pull requests, its presets, how many agents work there at once, its automations and its finished tasks' folders.
-  // What a project's rules give stays with the project's own settings, and what only the person decides with the person:
-  // trusting outside code fully (SetRunOutside), removing finished tasks' folders and what they hold (CleanUpFolders,
-  // RemoveTaskFolder), and removing a preset of their own (RemovePreset).
-  'SetPlansAndReviews',
-  'SetSendMidTurn',
-  'SetNewProjectDefaults',
-  'SetAutomationsPaused',
-  'ListPresets',
-  'EditPreset',
-  'TunePreset',
-  'ResetPreset',
-  'SetPostTeamReviews',
-  'SetCoAuthor',
-  'SetReviewSeal',
-  'SetReviewSealStyle',
-  'SetShipRoute',
-  'SetAgentsAtOnce',
-  'GetTaskFolders',
-  'SetFolderWait',
-  // The home's MCP servers and skills, its agents' own (ADR-097): read, given to roles and projects, synced, added and
-  // removed from its window. A server's sign-in runs the agent's own command where it is, opening a browser on the home,
-  // so it stays with a window on that computer.
-  'GetAgentTools',
-  'GetServerDetail',
-  'CheckServers',
-  'SetToolRoles',
-  'SetToolInProject',
-  'SetToolSync',
-  'SetToolKeptOut',
-  'PickToolWay',
-  'UndoToolSync',
-  'AddServer',
-  'RemoveServer',
-  'ListSkills',
-  'FindSkills',
-  'StageSkill',
-  'ApproveSkill',
-  'CheckSkillUpdates',
-  'RollBackSkill',
-  'UninstallSkill',
-  // Everything else the person does in a window that isn't their word, as in this computer's own (1 Dec 2026): what a
-  // project's rules, notes, tracker, automations and runnables are; what changed since they looked and what they've seen;
-  // naming and drawing projects and tasks; settling, keeping, reopening, shelving and reshaping tasks, their line and where
-  // they run; stopping what runs; a plan's team, preset and end before it starts, as StartTask's already were (acting on a
-  // finished task's change, OpenChange, Push, Ship, Merge, stays the person's), and drafts kept unsent; trying a failed turn
-  // again and compacting; models' default effort and which are off; and installing an agent Althar downloads and checks,
-  // as the home's welcome offers. An agent there can do as much. What stays with the person's word is answering, pushing,
-  // merging, posting, publishing, running outside code, turning an automation on or running it, loosening what agents may
-  // do, what can't be undone, and naming another program to run as an agent (an external ACP connection).
-  'GetProjectRules',
-  'GetProjectNotes',
-  'GetProjectTracker',
-  'GetVocabulary',
-  'GetSettingChanges',
-  'GetAutomations',
-  'GetAutomation',
-  'PauseAutomation',
-  'GetRunnableRefs',
-  'KeepRunnable',
-  'DropRunnable',
-  'OrderRunnables',
-  'ReadBackgroundOutput',
-  'StopBackground',
-  'ClearBackground',
-  'GetArtifactsPlace',
-  'ListRepositoryFolders',
-  'ListTasks',
-  'GetModelRooms',
-  'GetMissedReports',
-  'SeeTask',
-  'SeeCanvas',
-  'LeftHome',
-  'SettledWithOnePress',
-  'RefreshTask',
-  'ShowEarlier',
-  'ClearView',
-  'UndoClearView',
-  'DismissSignInEnding',
-  'RenameTask',
-  'RenameProject',
-  'SetProjectInk',
-  'EditProjectNote',
-  'DropProjectNote',
-  'MarkTaskDone',
-  'KeepTaskForLater',
-  'AbandonTask',
-  'ReopenTask',
-  'ShelveTask',
-  'ShapeTask',
-  'MakeItAFullTask',
-  'MoveInLine',
-  'LineOldestFirst',
-  'StartAnyway',
-  'MoveTaskTo',
-  'DropMove',
-  'StopWaiting',
-  'StopHelper',
-  'StopListening',
-  'StopRunning',
-  'LookForConflicts',
-  'ChangePlan',
-  'HoldDraft',
-  'ChangeTeam',
-  'DeclineReview',
-  'SkipReview',
-  'ApplyPreset',
-  'SavePreset',
-  'DeclinePresetOffer',
-  'ChangeIssueDraft',
-  'DiscardIssueDraft',
-  'DiscardIssueChanges',
-  'ChangeReviewDraft',
-  'DiscardReviewDraft',
-  'TryAgain',
-  'CompactContext',
-  'KeepTheModel',
-  'UndoTheModelMove',
-  'SetDefaultEffort',
-  'SetModelBlocked',
-  'SetProjectAccounts',
-  'SetUsageLimit',
-  'InstallAgent',
-])
+/** A call's rules. Unsaid, a socket may not make it, any of the person's clients may, and it is answered as it comes. */
+export interface Rules {
+  /** A socket may make it: a window on another computer, a phone's link through one, an agent's. */
+  readonly socket?: true
+  /** Only the person's own clients may make it (`AdminOnly`). */
+  readonly admin?: true
+  /**
+   * One of the store's large reads, which the window's feed reads again on almost every change and which hold the
+   * runtime's thread while they run: put behind when its request says nobody waits on it. A read that waits on a process
+   * or the network holds nothing meanwhile, so it stays answered as it comes.
+   */
+  readonly lane?: 'background'
+}
 
-/** The same deny-by-default policy used at authenticated ingress, for clients that show their connection's capabilities. */
-export const socketCanCall = (tag: string): boolean => tag === 'WatchFrom' || tag === 'WatchAttention' || socketCalls.has(tag)
+/** An RPC with its rules: for what `call`, `command` and `stream` don't make, as a read with no payload. */
+export const ruled = <Tag extends string, P extends Schema.Top, S extends Schema.Top, E extends Schema.Top>(
+  rpc: Rpc.Rpc<Tag, P, S, E>,
+  rules: Rules,
+): Rpc.Rpc<Tag, P, S, E> =>
+  rpc
+    .annotate(SocketAllowed, rules.socket === true)
+    .annotate(AdminOnly, rules.admin === true)
+    .annotate(Lane, rules.lane ?? 'immediate')
 
-export const call = <const Tag extends string, P extends Schema.Struct.Fields, S extends Schema.Top>(tag: Tag, payload: P, success: S) =>
-  Rpc.make(tag, { payload, success, error: ApiError }).annotate(SocketAllowed, socketCanCall(tag))
+export const call = <const Tag extends string, P extends Schema.Struct.Fields, S extends Schema.Top>(
+  tag: Tag,
+  payload: P,
+  success: S,
+  rules: Rules = {},
+) => ruled(Rpc.make(tag, { payload, success, error: ApiError }), rules)
 
 /** A command: what it says, and the client's id for it. */
-export const command = <const Tag extends string, P extends Schema.Struct.Fields, S extends Schema.Top>(tag: Tag, payload: P, success: S) =>
-  call(tag, { commandId: CommandId, ...payload }, success)
+export const command = <const Tag extends string, P extends Schema.Struct.Fields, S extends Schema.Top>(
+  tag: Tag,
+  payload: P,
+  success: S,
+  rules: Rules = {},
+) => call(tag, { commandId: CommandId, ...payload }, success, rules).annotate(IsCommand, true)
+
+/** A stream: what the client hears, piece by piece, until it ends or the client stops listening. */
+export const stream = <const Tag extends string, P extends Schema.Struct.Fields, S extends Schema.Top>(
+  tag: Tag,
+  payload: P,
+  success: S,
+  rules: Rules = {},
+) => ruled(Rpc.make(tag, { payload, success, error: ApiError, stream: true }), rules)
 
 export const limit = Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 500 })))

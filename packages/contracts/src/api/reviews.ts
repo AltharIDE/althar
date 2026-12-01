@@ -24,11 +24,12 @@ export const ReviewsApi = RpcGroup.make(
       ),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** Posts a review the lead drafted, with its verdict and the comments kept; or one that wasn't posted, again. Its card says how it went. */
   command('PostReviewDraft', { draftId: Schema.String }, Schema.Void),
   /** Discards a review the lead drafted: nothing is posted. */
-  command('DiscardReviewDraft', { draftId: Schema.String }, Schema.Void),
+  command('DiscardReviewDraft', { draftId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * "Run it" on the pull request a review task reviews, as the person said (a task is a conversation plus parts): the team's
    * code is trusted fully; an outside author's runs as `how` says, else as their setting answers, else they are asked
@@ -46,16 +47,16 @@ export const ReviewsApi = RpcGroup.make(
    * Stop running it (a task is a conversation plus parts, "Access moving back"): what its lead started of the pull request
    * stops, its copy is read only again, and its lead starts afresh as a reader. What it did, in words.
    */
-  command('StopRunning', { taskId: Schema.String }, Schema.String),
+  command('StopRunning', { taskId: Schema.String }, Schema.String, { socket: true }),
   /**
    * Trusts a bot in a task's project (code-hosts § Review and triage bots), from the thread where it spoke: its leads hear its comments and reviews from
    * then on, as findings framed as data. A new revision of the project's rules, the person's, its other trusted bots kept.
    */
   command('TrustBot', { taskId: Schema.String, login: Schema.String }, Schema.Void),
   /** Skips the review of the task's run under way: a review under way stops, and work whose lead is done is ready (ADR-034). */
-  command('SkipReview', { taskId: Schema.String }, Schema.Void),
+  command('SkipReview', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /** Turns down the review a change was offered as its work turned real: it isn't offered again. */
-  command('DeclineReview', { taskId: Schema.String }, Schema.Void),
+  command('DeclineReview', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * One small change's own word on its review after the merge, over its project's rule (`afterMergeReview`), until it merges:
    * `review`, reviewed after it merges though the rule says none; `none`, not reviewed after it; null, as the rule says. Its

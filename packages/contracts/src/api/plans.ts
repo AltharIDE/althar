@@ -46,6 +46,7 @@ export const PlansApi = RpcGroup.make(
       artifact: Schema.optional(Schema.Struct({ canvasId: Schema.NullOr(Schema.String) })),
     },
     TaskSummary,
+    { socket: true },
   ),
   /** Starts a planned task now, rather than when its time runs out. */
   command(
@@ -56,9 +57,10 @@ export const PlansApi = RpcGroup.make(
       workerId: Schema.optional(Schema.NullOr(WorkerSelection)),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** Holds a planned task: it waits until you start it. Whether it was held: false where it had begun already, and its team changes as a running task's does. */
-  command('HoldPlan', { planId: Schema.String }, Schema.Boolean),
+  command('HoldPlan', { planId: Schema.String }, Schema.Boolean, { socket: true }),
   /**
    * Where a planned task runs once it starts (ADR-103), chosen as it counts down or is held: a worker, any free worker, or null
    * for the home. Its countdown starts it there. Whether it was held: one counting down that the place can't take now is.
@@ -72,9 +74,10 @@ export const PlansApi = RpcGroup.make(
       chosenAt: Schema.optional(Schema.Number),
     },
     Schema.Boolean,
+    { socket: true },
   ),
   /** Holds a task the coordinator is drafting, by its draft's key: its plan comes held, even one that would start at once. */
-  command('HoldDraft', { threadId: Schema.String, key: Schema.String }, Schema.Void),
+  command('HoldDraft', { threadId: Schema.String, key: Schema.String }, Schema.Void, { socket: true }),
   /** Changes who does a planned task's steps, or skips one, before it starts. */
   command(
     'ChangePlan',
@@ -88,6 +91,7 @@ export const PlansApi = RpcGroup.make(
       toward: Schema.optional(Schema.NullOr(Schema.String)),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** Changes what an issue the coordinator drafted says, before it is filed. */
   command(
@@ -101,11 +105,12 @@ export const PlansApi = RpcGroup.make(
       priority: Schema.optional(Schema.NullOr(IssuePriority)),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** Files an issue the coordinator drafted, on its tracker; or one that wasn't filed, again. Its card says how it went. */
   command('FileIssueDraft', { draftId: Schema.String }, Schema.Void),
   /** Discards an issue the coordinator drafted: nothing is filed. */
-  command('DiscardIssueDraft', { draftId: Schema.String }, Schema.Void),
+  command('DiscardIssueDraft', { draftId: Schema.String }, Schema.Void, { socket: true }),
   /** Applies changes to issues on their trackers; or what didn't apply, again. Its card says how it went. */
   command('ApplyIssueChanges', { changesId: Schema.String }, Schema.Void),
   /**
@@ -119,7 +124,7 @@ export const PlansApi = RpcGroup.make(
   /** Whether a task does only part of an issue it came from: the one named by its ref or key, or its first where none is. */
   command('SetTaskIssuePart', { taskId: Schema.String, partOf: Schema.Boolean, issue: Schema.optional(Schema.String) }, Schema.Void),
   /** Discards changes to issues: nothing changes on the tracker. */
-  command('DiscardIssueChanges', { changesId: Schema.String }, Schema.Void),
+  command('DiscardIssueChanges', { changesId: Schema.String }, Schema.Void, { socket: true }),
   /** The person's open issues on the connected trackers, and in the project's repository. */
   call('ListIssues', { projectId: Schema.String }, IssueList),
 ).middleware(ClientAuthority)

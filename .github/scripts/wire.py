@@ -631,6 +631,9 @@ def check(before, after, walk_all=False):
             continue
         if was.get('socket') and not now.get('socket'):
             problems.append(Problem(rpc, f'{rpc}: a socket can\'t make it now, and an older phone, which calls through one, can\'t make this call.'))
+        # A snapshot from before calls said so has no `admin`: those calls kept their check in their handlers, not yet in their rules.
+        if was.get('admin') is False and now.get('admin'):
+            problems.append(Problem(rpc, f'{rpc}: only the person\'s own clients may make it now, and an older phone, paired over the network, can\'t make this call.'))
         streams = now.get('kind') == 'stream'
         if streams != (was.get('kind') == 'stream'):
             said = 'streams now, where it answered once' if streams else 'answers once now, where it streamed'

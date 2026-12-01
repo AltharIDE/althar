@@ -1,7 +1,7 @@
 import { MessageChannel } from 'node:worker_threads'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Schema, Stream } from 'effect'
+import { Context, Effect, Layer, Schema, SchemaAST, Stream } from 'effect'
 import { RpcClient, RpcSchema, RpcServer } from 'effect/rpc'
 
 import {
@@ -14,10 +14,12 @@ import {
   apiVersionRefusal,
   PAGE,
   SOCKET_CALLS,
+  socketCallsOf,
+  socketCanCall,
 } from '../src/Api'
 import { Load, WatchEvent } from '../src/api/home'
 import { NewProjectId } from '../src/api/projects'
-import { ClientAuthority, socketCanCall } from '../src/api/rpc'
+import { AdminOnly, ClientAuthority, IsCommand, Lane, SocketAllowed } from '../src/api/rpc'
 import { FOUND_MOST } from '../src/api/search'
 import { AgentsAtOnce, AtOnceCount } from '../src/api/settings'
 import { ApiError, CommandId, Product, type SentImage, SentFiles, SentImages, TaskCard, ThreadItem } from '../src/api/shared'
@@ -834,5 +836,41 @@ describe('the calls a socket may make', () => {
       'SaveAcpConnection',
     ])
       assert.notInclude(SOCKET_CALLS, tag)
+  })
+
+  it("leave out what only the person's own clients may make, for a socket that isn't one of them", () => {
+    const admin = ['IssueDevicePairing', 'CreatePairingCode', 'ListClientDevices', 'AddWorker', 'RemoveWorker', 'SetWorkerProjects']
+    for (const tag of admin) assert.include(socketCallsOf(true), tag)
+    for (const tag of admin) assert.notInclude(socketCallsOf(false), tag)
+    assert.deepStrictEqual(socketCallsOf(true), SOCKET_CALLS)
+    // Updating a worker only runs its own updater: any of the home's clients may ask.
+    assert.include(socketCallsOf(false), 'UpdateWorker')
+  })
+})
+
+describe("each call's rules", () => {
+  const rpcs = [...Api.requests.values()]
+
+  it('make a command of each call whose payload carries a command id, and of no other', () => {
+    for (const rpc of rpcs) {
+      const ast = rpc.payloadSchema.ast
+      const carries = SchemaAST.isObjects(ast) && ast.propertySignatures.some((field) => field.name === 'commandId')
+      assert.strictEqual(Context.get(rpc.annotations, IsCommand), carries, rpc._tag)
+    }
+  })
+
+  it("put behind only reads that answer once, and say only the person's own of what a socket may make", () => {
+    for (const rpc of rpcs) {
+      if (Context.get(rpc.annotations, Lane) === 'background') {
+        assert.isFalse(Context.get(rpc.annotations, IsCommand), rpc._tag)
+        assert.isFalse(RpcSchema.isStreamSchema(rpc.successSchema), rpc._tag)
+      }
+      // A call no socket may make is the person's own already: saying so of it would only mislead.
+      if (Context.get(rpc.annotations, AdminOnly)) assert.isTrue(Context.get(rpc.annotations, SocketAllowed), rpc._tag)
+    }
+    assert.deepStrictEqual(
+      rpcs.filter((rpc) => Context.get(rpc.annotations, Lane) === 'background').map((rpc) => rpc._tag),
+      ['GetHome', 'ListProjects', 'GetBoard', 'GetThread', 'GetThreadItem', 'GetThreadItems', 'GetCoordinator'],
+    )
   })
 })

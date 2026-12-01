@@ -258,28 +258,33 @@ export const SearchApi = RpcGroup.make(
       limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: FOUND_MOST }))),
     },
     FoundTasks,
+    { socket: true },
   ),
-  call('GetSearchDocuments', { after: Schema.optional(Schema.String), search: Schema.optional(FinderQuery) }, SearchDocuments),
-  call('GetSearchFiles', { threadId: Schema.String }, Schema.Struct({ files: Schema.Array(Schema.String) })),
+  call('GetSearchDocuments', { after: Schema.optional(Schema.String), search: Schema.optional(FinderQuery) }, SearchDocuments, {
+    socket: true,
+  }),
+  call('GetSearchFiles', { threadId: Schema.String }, Schema.Struct({ files: Schema.Array(Schema.String) }), { socket: true }),
   /** One file a task changed, as a diff from its base to its worktree. */
   /**
    * One file a task changed, as a diff from its base to its worktree; with
    * `untouched`, a file it left as it was, every line of it unchanged, as a
    * review's finding may name one.
    */
-  call('GetFileDiff', { taskId: Schema.String, path: Schema.String, untouched: Schema.optional(Schema.Boolean) }, FileDiff),
+  call('GetFileDiff', { taskId: Schema.String, path: Schema.String, untouched: Schema.optional(Schema.Boolean) }, FileDiff, {
+    socket: true,
+  }),
   /**
    * What the reviews of a task's run found, each where it is in the change
    * now and what became of it: the run of the review whose report is
    * `review`, a thread item; without it, the latest run that found anything.
    */
-  call('GetTaskFindings', { taskId: Schema.String, review: Schema.optional(Schema.String) }, TaskFindings),
+  call('GetTaskFindings', { taskId: Schema.String, review: Schema.optional(Schema.String) }, TaskFindings, { socket: true }),
   /**
    * The comments the person sent on lines of a task's diff (decisions: desktop-app § Comments on the diff), each
    * where its lines are in the change now, and addressed once a commit since
    * it was made changed them.
    */
-  call('GetLineComments', { taskId: Schema.String }, TaskLineComments),
+  call('GetLineComments', { taskId: Schema.String }, TaskLineComments, { socket: true }),
   /**
    * What the names in a thread's messages name, where its agent works
    * (CodePlace): for each message, by the item it is where it has one, so
@@ -297,6 +302,7 @@ export const SearchApi = RpcGroup.make(
       ).check(Schema.isMaxLength(CODE_NAMES.messages)),
     },
     Schema.Struct({ place: CodePlace, messages: Schema.Array(Schema.Struct({ found: Schema.Array(CodeFound) })) }),
+    { socket: true },
   ),
   /**
    * A file where a thread's agent works, by its path as FindCode named it:
@@ -315,5 +321,6 @@ export const SearchApi = RpcGroup.make(
       image: Schema.optional(Schema.Boolean),
     },
     CodeText,
+    { socket: true },
   ),
 ).middleware(ClientAuthority)

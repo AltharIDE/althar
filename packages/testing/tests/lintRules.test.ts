@@ -27,6 +27,7 @@ const specTime = await rule('budget.js', 'specTime')
 const systemKeys = await rule('keys.js', 'systemKeys')
 const noFutureDates = await rule('dates.js', 'noFutureDates')
 const callsInAreas = await rule('areas.js', 'callsInAreas')
+const callRules = await rule('areas.js', 'callRules')
 const statusWords = await rule('words.js', 'statusWords')
 const layers = await rule('layers.js', 'layers')
 
@@ -271,6 +272,46 @@ check(ts, 'calls-in-areas', callsInAreas, {
     {
       code: `const more = { Planted: () => Effect.void, Again() { return Effect.void } } satisfies Partial<ApiHandlers>`,
       errors: [{ messageId: 'handled' }, { messageId: 'handled' }],
+    },
+  ],
+})
+
+check(ts, 'call-rules', callRules, {
+  valid: [
+    // A call says its rules as it is made, and says none where a socket may not make it.
+    `export const ThingsApi = RpcGroup.make(call('GetThing', {}, Thing, { socket: true }), command('SetThing', { on: Schema.Boolean }, Thing))`,
+    `const streamed = stream('WatchThings', {}, Thing, { socket: true })`,
+    // What call, command and stream can't make is given to ruled as it is made.
+    `const listed = ruled(Rpc.make('ListThings', { success: Things, error: ApiError }), { socket: true, lane: 'background' })`,
+    // An annotation that is no rule is the RPC's own.
+    `const traced = call('GetThing', {}, Thing).annotate(Traced, true)`,
+  ],
+  invalid: [
+    { code: `const bare = Rpc.make('ListThings', { success: Things, error: ApiError })`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const late = ruled(Schema.Void, Rpc.make('ListThings', { success: Things, error: ApiError }))`,
+      errors: [{ messageId: 'unruled' }, { messageId: 'unruled' }],
+    },
+    { code: `const opened = call('GetThing', {}, Thing).annotate(SocketAllowed, true)`, errors: [{ messageId: 'annotated' }] },
+    // Nor merged on, nor on every call of a group at once.
+    {
+      code: `const merged = call('GetThing', {}, Thing).annotateMerge(Context.make(Open, true))`,
+      errors: [{ messageId: 'annotated' }],
+    },
+    { code: `const all = RpcGroup.make(call('GetThing', {}, Thing)).annotateRpcs(Traced, true)`, errors: [{ messageId: 'annotated' }] },
+    // A rule's annotation by another name, or read from where it is kept.
+    { code: `import { SocketAllowed as Open } from './rpc'`, errors: [{ messageId: 'annotated' }] },
+    { code: `const opened = call('GetThing', {}, Thing).annotate(rpc.SocketAllowed, true)`, errors: [{ messageId: 'annotated' }] },
+    // Effect's RPC by another name, an RPC made another way, and one already ruled given to ruled again.
+    { code: `import { Rpc as R } from 'effect/rpc'`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const custom = ruled(Rpc.custom('GetThing'), { socket: true })`,
+      errors: [{ messageId: 'unruled' }, { messageId: 'unruled' }],
+    },
+    { code: `const again = ruled(call('GetThing', {}, Thing, { admin: true }), { socket: true })`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const both = Rpc.make('WatchThings', { success: Thing, error: ApiError, stream: true }).annotate(Lane, 'background')`,
+      errors: [{ messageId: 'annotated' }, { messageId: 'unruled' }],
     },
   ],
 })

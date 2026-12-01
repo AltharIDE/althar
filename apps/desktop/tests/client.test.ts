@@ -298,7 +298,13 @@ describe('the client', () => {
 
   it('makes a call nothing here writes as the contract has it: a query settles, a command goes under an id of its own', async () => {
     const stopped: Array<string> = []
+    const left: Array<ReadonlyArray<string>> = []
     const client = await standIn({
+      ListProjects: () => Effect.succeed({ projects: [], cursor: 0 }),
+      LeftHome: (payload) => {
+        left.push(Object.keys(payload))
+        return Effect.void
+      },
       ListEditors: () => Effect.succeed([{ id: 'code', name: 'Visual Studio Code' }]),
       GetLoad: () => Effect.fail(new ApiError({ reason: 'NoLoad', message: 'This computer didn’t say how hard it works.' })),
       // No answer the client can read the first time: tried once more, under the same id.
@@ -316,6 +322,12 @@ describe('the client', () => {
     expect(stopped).toHaveLength(2)
     expect(stopped[0]).toMatch(/^th1 cmd_[0-9a-f]{32}$/)
     expect(stopped[1]).toBe(stopped[0])
+    // A call that takes nothing is given nothing, whatever it is called with: a click's event, say, which can't be sent.
+    const click = { type: 'click', preventDefault: () => undefined }
+    const given = client as unknown as Record<'listProjects' | 'leftHome', (event: unknown) => Promise<unknown>>
+    expect(await given.listProjects(click)).toEqual({ projects: [], cursor: 0 })
+    await given.leftHome(click)
+    expect(left).toEqual([['commandId']])
     // What the window never calls isn't its client's: what a worker serves, a picture main reads, a pairing, a stream.
     expect(
       ['readWorkerFile', 'readLaunchPreview', 'readPicture', 'issueDevicePairing', 'watchAttention', 'watchFrom'].filter(
