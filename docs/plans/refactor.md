@@ -515,10 +515,14 @@ process (3.7).
   under the home's name, not on the page for its own runtime. A nudge's kind
   and a notice's step are open: a nudge of a kind the desktop doesn't know is
   told as a call, and a step it doesn't know is drawn as Althar's own line.
-  Left: a newer client's payload to an older home, where it takes more (a new
-  literal or optional field), is refused or dropped there and the check
-  doesn't judge it, which wants a call's payload to say what it added, or a
-  new call; the phone reads `has` and says which to update once its pin
+  Left: the check compares neighbouring snapshots only, so a change can pass
+  each step and break across two releases of one major (a field dropped and
+  added again of another type, a union opened, cut and closed again); comparing
+  the snapshot at each release tag of the same major would close it, once the
+  check fetches tags. A newer client's payload to an older home, where it
+  takes more (a new literal or optional field), is refused or dropped there
+  and the check doesn't judge it, which wants a call's payload to say what it
+  added, or a new call; the phone reads `has` and says which to update once its pin
   moves, as it says another version today; a socket's handshake itself, where
   a home of another version closes without saying which (the local endpoint
   and the SSH host say it before); and a product elsewhere than in
