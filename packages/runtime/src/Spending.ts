@@ -225,11 +225,12 @@ const CHATGPT = 'openai'
 
 /**
  * How a provider an agent reaches is paid (OpenCode's `provider/model`): its
- * own always as they are (`signIn.providers.always`: OpenCode's Zen and Go), the rest as the account's listing says, and per
- * use where it doesn't list it: a provider OpenCode has no sign-in for runs
- * on a key. A sign-in Althar can't classify is a plan where one is declared
- * for its provider (Google, GitHub Copilot), else unknown; before the listing
- * is read, unread. Neither is ever taken for a key.
+ * own always as they are (`signIn.providers.always`: OpenCode's Zen and Go),
+ * the rest as the account's listing says, and per use where it doesn't list
+ * it: a provider OpenCode has no sign-in for runs on a key. A sign-in Althar
+ * can't classify is a plan where one is declared for its provider (Google,
+ * GitHub Copilot), else unknown; before the listing is read, unread. Neither
+ * is ever taken for a key.
  */
 export const providerPays = (
   definition: AgentDefinition,

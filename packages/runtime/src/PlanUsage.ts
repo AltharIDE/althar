@@ -531,8 +531,8 @@ export class PlanUsage extends Context.Service<
               yield* logFailure(asked.message)
               const failure = usageFailureOf(asked.message)
               const failed = fault(failure.signedOut ? 'sign_in_again' : 'unreachable', failure.said)
-              // Its own channel couldn't answer, for another reason than its sign-in: its plan's endpoint instead (Codex's app-server,
-              // then ChatGPT's own usage endpoint).
+              // Its own channel couldn't answer, for another reason than its sign-in: its plan's endpoint instead (for Codex,
+              // ChatGPT's own usage endpoint).
               return yield* failure.signedOut || pair === undefined || endpoint === undefined
                 ? keep(account.id, failed)
                 : fromEndpoint(endpoint.id, pair.provider, failed)
