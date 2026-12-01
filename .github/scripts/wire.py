@@ -25,7 +25,8 @@ forbids, and a struct sends only its own fields. What a side takes is all its sc
 --base is main as it is (in the queue, the group's base), whose snapshot the tree's is compared with; where it has
 none there is nothing to compare, and the check passes. --before compares a file instead, as a snapshot made at
 another commit, and --after names the newer one (the tree's by default). A break passes when API_VERSION, which a
-snapshot records, is higher in the newer.
+snapshot records, is higher in the newer, and a rule taken from a call passes where ACKNOWLEDGED says why no client
+could meet it.
 """
 
 import argparse
@@ -56,6 +57,16 @@ NAMES = {'string': 'a string', 'number': 'a number', 'integer': 'a whole number'
 class Problem:
     rpc: str
     message: str
+    # The rule a change took from the call, where that is the problem: `socket` or `admin`.
+    rule: str | None = None
+
+
+# A rule taken from a call that no client of another release could meet, by the call and the rule, each with why: it
+# passes with a notice, and nothing else does, on that call or another. Reviewed as it's added; taken out once main has it.
+ACKNOWLEDGED = {
+    ('SetThreadGoal', 'socket'): 'no socket could ever make it: its handler has refused every socket since goals came '
+                                 '(4c74a8d8), as only the person\'s word sets a goal.',
+}
 
 
 @dataclass(frozen=True)
@@ -667,10 +678,10 @@ def check(before, after, walk_all=False):
             problems.append(Problem(rpc, f'{rpc} is gone: an older desktop or phone can\'t make this call.'))
             continue
         if was.get('socket') and not now.get('socket'):
-            problems.append(Problem(rpc, f'{rpc}: a socket can\'t make it now, and an older phone, which calls through one, can\'t make this call.'))
+            problems.append(Problem(rpc, f'{rpc}: a socket can\'t make it now, and an older phone, which calls through one, can\'t make this call.', 'socket'))
         # A snapshot from before calls said so has no `admin`: those calls kept their check in their handlers, not yet in their rules.
         if was.get('admin') is False and now.get('admin'):
-            problems.append(Problem(rpc, f'{rpc}: only the person\'s own clients may make it now, and an older phone, paired over the network, can\'t make this call.'))
+            problems.append(Problem(rpc, f'{rpc}: only the person\'s own clients may make it now, and an older phone, paired over the network, can\'t make this call.', 'admin'))
         streams = now.get('kind') == 'stream'
         if streams != (was.get('kind') == 'stream'):
             said = 'streams now, where it answered once' if streams else 'answers once now, where it streamed'
@@ -694,6 +705,12 @@ def check(before, after, walk_all=False):
                     seen.add(message)
                     problems.append(Problem(rpc, message))
     return problems
+
+
+def acknowledged(problems):
+    """The problems ACKNOWLEDGED lets through, each a rule taken from a call it names, and the rest."""
+    passed = [problem for problem in problems if (problem.rpc, problem.rule) in ACKNOWLEDGED]
+    return passed, [problem for problem in problems if problem not in passed]
 
 
 def calls(rpcs):
@@ -755,7 +772,10 @@ def main():
         print(f'::error file={FILE},title=The wire::{args.after} is gone: write it with `bun run snapshot` in packages/contracts.')
         return 1
     after = read(args.after)
-    problems = grouped(check(before, after))
+    passed, found = acknowledged(check(before, after))
+    for problem in passed:
+        print(f'::notice file={FILE},title={problem.rpc}::{problem.message} It passes: {ACKNOWLEDGED[(problem.rpc, problem.rule)]}')
+    problems = grouped(found)
     was, now = before.get('apiVersion'), after.get('apiVersion')
     raised = isinstance(was, int) and isinstance(now, int) and now > was
     if isinstance(was, int) and isinstance(now, int) and now < was:

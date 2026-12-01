@@ -456,7 +456,8 @@ describe('the API', () => {
         })
         const send = (body: string) => client.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
         if (sender.kind === 'socket') {
-          assert.strictEqual((yield* Effect.flip(set)).reason, 'Forbidden')
+          // Its rules keep the goal from a socket; and /goal to a lead, which a socket may talk to, is refused there.
+          assert.strictEqual((yield* Effect.flip(set)).reason, 'PersonRequired')
           assert.strictEqual((yield* Effect.flip(send(`/goal ${objective}`))).reason, 'Forbidden')
           assert.isNull((yield* client.GetThread({ threadId, limit: 0 })).task.goal)
           return

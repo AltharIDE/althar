@@ -41,7 +41,7 @@ export const threadsHandlers = ({
     const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto>()
     const issues = yield* Issues
     // Goals are the person's: set on their word alone, from their window on the home or a device enrolled to give it; never
-    // by a socket, which nothing on this computer tells from an agent's (foundations), so a home lists it for none.
+    // by a socket, which nothing on this computer tells from an agent's (foundations), with /goal to a lead either.
     const personSetsGoal = sender.kind === 'window' || sender.kind === 'paired_device'
     const setThreadGoal = (
       threadId: string,

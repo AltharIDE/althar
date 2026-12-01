@@ -170,6 +170,19 @@ class Calls(unittest.TestCase):
     def test_lets_a_call_change_its_lane(self):
         self.assertEqual(breaks(snapshot(GetThing=call()), snapshot(GetThing=call(lane='background'))), [])
 
+    def test_lets_through_only_the_rule_acknowledged_taken_from_the_call_it_names(self):
+        def judged(before, after):
+            passed, kept = wire.acknowledged(wire.check(before, after))
+            return [problem.message for problem in passed], [problem.message for problem in kept]
+        taken = "SetThreadGoal: a socket can't make it now, and an older phone, which calls through one, can't make this call."
+        self.assertEqual(judged(snapshot(SetThreadGoal=call(socket=True)), snapshot(SetThreadGoal=call(socket=False))), ([taken], []))
+        # Another rule taken from it, or the same rule taken from another call, is refused as ever.
+        self.assertEqual(judged(snapshot(SetThreadGoal=call(admin=False)), snapshot(SetThreadGoal=call(admin=True)))[0], [])
+        self.assertEqual(judged(snapshot(SetThread=call(socket=True)), snapshot(SetThread=call(socket=False)))[0], [])
+        # And so is any other break of its own.
+        self.assertEqual(judged(snapshot(SetThreadGoal=call(socket=True)), snapshot(SetThreadGoal=call(socket=False, kind='stream'))),
+                         ([taken], ['SetThreadGoal streams now, where it answered once: an older desktop or phone fails to read its answer.']))
+
 
 class Payloads(unittest.TestCase):
     """What an older client sends, which a newer home must take."""
@@ -414,6 +427,16 @@ class Contract(unittest.TestCase):
             document = json.load(handle)
         self.assertEqual(wire.check(document, copy.deepcopy(document), walk_all=True), [])
 
+    def test_acknowledges_only_a_rule_the_contract_has_taken_from_a_call_it_has(self):
+        with open(wire.FILE, encoding='utf-8') as handle:
+            rpcs = json.load(handle)['rpcs']
+        for (rpc, rule), why in wire.ACKNOWLEDGED.items():
+            self.assertIn(rpc, rpcs)
+            self.assertIn(rule, ('socket', 'admin'))
+            # Taken: a socket may no longer make it, or only the person's own clients may now.
+            self.assertEqual(rpcs[rpc][rule], rule == 'admin', rpc)
+            self.assertTrue(why.strip(), rpc)
+
 
 class Run(unittest.TestCase):
     """The script as CI runs it, against main as a git revision."""
@@ -477,6 +500,17 @@ class Run(unittest.TestCase):
         raised['apiVersion'] = 2
         self.write(raised)
         self.assertEqual(self.run_script('--base', 'HEAD').returncode, 0)
+
+    def test_passes_an_acknowledged_change_with_a_notice_and_why(self):
+        self.write(snapshot(SetThreadGoal=call(socket=True)))
+        self.git('add', '.')
+        self.git('commit', '--quiet', '-m', 'main')
+        self.write(snapshot(SetThreadGoal=call(socket=False)))
+        passed = self.run_script('--base', 'HEAD')
+        self.assertEqual(passed.returncode, 0)
+        self.assertIn("::notice file=packages/contracts/api.schema.json,title=SetThreadGoal::SetThreadGoal: a socket can't make it now", passed.stdout)
+        self.assertIn('It passes: no socket could ever make it', passed.stdout)
+        self.assertNotIn('::error', passed.stdout)
 
     def test_warns_of_api_version_raised_with_no_break(self):
         self.write(thread(literals(*ROLES)))

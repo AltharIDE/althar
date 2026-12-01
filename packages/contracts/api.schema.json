@@ -35069,7 +35069,7 @@
         "required": ["commandId", "threadId", "control"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "anyOf": [
           {

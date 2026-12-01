@@ -1706,7 +1706,7 @@ describe('a task', () => {
   })
 
   it('offers no goal where its home won’t take one from this window, shows the one there is, and says where they’re set', async () => {
-    // A window on another computer, over SSH as its operator: its home lists every call a socket may make but the goal.
+    // A window on another computer, over SSH as its operator: its home lists every call a socket may make, which a goal isn't.
     const goal = nextGoal(null, { action: 'set', objective: 'Verify staging' })
     const { client } = fakeClient({
       getThread: vi.fn(async () => thread({ task: { ...thread().task, goal } })),

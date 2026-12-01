@@ -498,10 +498,7 @@ export const ThreadsApi = RpcGroup.make(
     Schema.Void,
     { socket: true },
   ),
-  /**
-   * Sets, changes, pauses, resumes or clears a task's goal: on the person's word alone, which a socket never gives, so a
-   * home refuses a socket's and doesn't list it among a socket's calls (`socketCallsOf`).
-   */
+  /** Sets, changes, pauses, resumes or clears a task's goal: on the person's word alone, which a socket never gives. */
   command(
     'SetThreadGoal',
     {
@@ -512,7 +509,6 @@ export const ThreadsApi = RpcGroup.make(
       ),
     },
     Schema.NullOr(ThreadGoal),
-    { socket: true },
   ),
   /** Takes back a message still waiting its turn, by its item: to edit it, or to drop it. One the agent already has stays. */
   command('TakeBack', { itemId: Schema.String }, Schema.Void, { socket: true }),

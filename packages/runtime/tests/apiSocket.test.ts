@@ -312,17 +312,17 @@ describe('the authenticated private API', () => {
         const api = yield* client(port)
         const info = yield* api.GetConnectionInfo({})
         assert.strictEqual(info.identity.role, 'socket')
-        // Not told it may, so its window doesn't offer it; and said no to, with /goal too, where its window is.
+        // Not told it may, so its window doesn't offer it, and refused it by its rules; and said no to, with where goals
+        // are set, where it says /goal to a lead, as it may talk to one.
         assert.notInclude(info.calls ?? [], 'SetThreadGoal')
         assert.include(info.calls ?? [], 'Send')
         const objective = 'Verify production'
-        for (const refused of [
-          api.SetThreadGoal({ commandId: commandId(), threadId, control: { action: 'set', objective } }),
+        const set = yield* Effect.flip(api.SetThreadGoal({ commandId: commandId(), threadId, control: { action: 'set', objective } }))
+        assert.strictEqual(set.reason, 'PersonRequired')
+        const said = yield* Effect.flip(
           api.Send({ commandId: commandId(), threadId, body: `/goal ${objective}`, disposition: 'after_current' }),
-        ]) {
-          const error = yield* Effect.flip(refused)
-          assert.deepStrictEqual([error.reason, error.message], ['Forbidden', 'Set goals from Althar’s window on the home itself.'])
-        }
+        )
+        assert.deepStrictEqual([said.reason, said.message], ['Forbidden', 'Set goals from Althar’s window on the home itself.'])
         assert.isNull((yield* api.GetThread({ threadId, limit: 0 })).task.goal)
       }
     }).pipe(Effect.scoped, Effect.provide(environment)),

@@ -151,7 +151,7 @@ describe('the coordinator’s composer', () => {
 })
 
 describe('a composer in a window on another computer', () => {
-  // Over SSH, as its home's operator: every call a socket may make but a goal, which is the person's word.
+  // Over SSH, as its home's operator: every call a socket may make, which a goal, the person's word, isn't.
   const connection = remoteConnection(socketCallsOf(true))
 
   it('offers no /goal to a task’s lead', async () => {
