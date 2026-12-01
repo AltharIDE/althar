@@ -139,6 +139,24 @@ describe('the separate read connections', () => {
     ),
   )
 
+  it.live('refuse a read once the store is closed, rather than wait for a reader that is gone', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'althar-store-closed-'))
+    return Effect.gen(function* () {
+      const [reader, select] = yield* Effect.scoped(
+        Effect.flatMap(Layer.build(Database.layer({ filename: join(folder, 'profile.sqlite') })), (context) =>
+          Effect.provideContext(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient
+              return [yield* Database.ReadLane, sql`SELECT 1 AS one`] as const
+            }),
+            context,
+          ),
+        ),
+      )
+      assert.strictEqual((yield* Effect.flip(reader.read(select, 'interactive')))._tag, 'SqlError')
+    }).pipe(Effect.ensuring(Effect.sync(() => rmSync(folder, { recursive: true, force: true }))))
+  })
+
   it.effect('read on the writer, read-only, for a store in memory', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
