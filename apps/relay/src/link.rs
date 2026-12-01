@@ -559,8 +559,12 @@ async fn run(
     let mut supervisor = Supervisor {
         node: node.clone(),
         handle: handle.clone(),
+        // The hello's pass was just checked against the bundle held; its key stands until a bundle changes it.
+        verified_with: node
+            .trust
+            .held()
+            .and_then(|bundle| bundle.key(&accepted.pass.kid).cloned()),
         pass: accepted.pass,
-        verified_with: None,
         control: control_writer,
         expiring_sent: false,
         last_renewal: None,
