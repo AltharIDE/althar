@@ -90,6 +90,34 @@ describe('following the thread', () => {
     ),
   )
 
+  it.live('says a read that keeps failing once, until one goes through', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const out = printer('t')
+        let said = ''
+        let reads = 0
+        const read = Effect.suspend(() =>
+          (reads += 1) <= 3
+            ? Effect.fail(new ApiError({ reason: 'RequestFailed', message: 'Althar could not complete this action.' }))
+            : Effect.succeed(thread({ items: [{ id: 'm', kind: 'agent_message', content: { text: 'Back' } }] })),
+        )
+        const tell = yield* inOrder(out, read, (text) => (said += text), messageOf)
+        for (const text of ['a', 'b', 'c']) {
+          tell({ _tag: 'Changed' })
+          tell({ _tag: 'Heard', event: streaming('x', text) })
+        }
+        tell({ _tag: 'Changed' })
+        yield* until(
+          Effect.sync(() => said),
+          (text) => text.endsWith('Back'),
+          'the read that goes through',
+        )
+        assert.strictEqual(said.split('! RequestFailed').length - 1, 1, said)
+        assert.isTrue(said.startsWith('! RequestFailed: Althar could not complete this action.\n'), said)
+      }),
+    ),
+  )
+
   it.effect('reads a turn’s end that waits again once its time is up, and says it as the thread tells it then', () =>
     Effect.scoped(
       Effect.gen(function* () {

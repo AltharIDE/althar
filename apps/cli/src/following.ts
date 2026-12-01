@@ -41,14 +41,23 @@ export const inOrder = (
 ) =>
   Effect.gen(function* () {
     const steps = yield* Queue.unbounded<Step>()
+    // What the last read that failed said: said once, until a read goes through or another failure says otherwise.
+    let lastFailed: string | undefined
     /** The thread read and printed, or what went wrong; whether it was read. */
     const printed = (settle: boolean | ReadonlyArray<string>) =>
       read.pipe(
         Effect.map((thread) => {
+          lastFailed = undefined
           write(out.read(thread, settle))
           return true
         }),
-        Effect.catch((error) => Effect.sync(() => write(out.said(`! ${failed(Cause.fail(error))}`))).pipe(Effect.as(false))),
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            const said = `! ${failed(Cause.fail(error))}`
+            if (said !== lastFailed) write(out.said(said))
+            lastFailed = said
+          }).pipe(Effect.as(false)),
+        ),
       )
     // The turns whose end a read to settle is on its way for.
     const settling = new Set<string>()
