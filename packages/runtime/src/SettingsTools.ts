@@ -73,10 +73,9 @@ import { applyRules, type RulesSent } from './rulesChange'
 import { workedOutReach } from './sandboxReach'
 import { listSkills } from './Skills'
 import { addItem, updateItem } from './threads'
-import { POOL, type Tool } from './toolDefinition'
+import { defineTool, POOL } from './toolDefinition'
 import { ToolServer, type ToolAccess } from './ToolServer'
 import { ToolRefused } from './toolErrors'
-import { toolRefusalOf } from './toolRefusal'
 import { agentTools } from './agentTools'
 import { changesOf, defaultEfforts, inWords, modelsTurnedOff, plainNames, said, type Names } from './settingWords'
 
@@ -1093,9 +1092,8 @@ export class SettingsTools extends Context.Service<
         return lines.join('\n')
       }
 
-      const readSettings = (access: ToolAccess, input: unknown) =>
+      const readSettings = (access: ToolAccess, asked: typeof Reading.Type) =>
         Effect.gen(function* () {
-          const asked = yield* read(Reading, input, 'that')
           if (asked.section !== undefined) {
             const section = sectionOf(asked.section)
             if (section === undefined) return yield* unknownSection(asked.section)
@@ -1267,10 +1265,9 @@ export class SettingsTools extends Context.Service<
           })
         })
 
-      const change = (access: ToolAccess, input: unknown) =>
+      const change = (access: ToolAccess, asked: typeof Changing.Type) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const asked = yield* read(Changing, input, 'that change')
           if (access.role === 'reviewer') return yield* new ToolRefused({ message: 'A reviewer only reads.' })
           let section: Section | undefined
           let given: Values
@@ -1495,56 +1492,46 @@ export class SettingsTools extends Context.Service<
           return found
         })
 
-      const tool = (
-        name: string,
-        description: string,
-        input: Readonly<Record<string, unknown>>,
-        call: (access: ToolAccess, input: unknown) => Effect.Effect<string, unknown, Needs>,
-      ): Tool => ({
-        name,
-        description,
-        input,
-        call: (value, access) =>
-          provide(call(access, value)).pipe(
-            Effect.catch((error) =>
-              error instanceof ToolRefused
-                ? Effect.fail(error)
-                : Effect.andThen(Effect.logWarning('A settings tool did not succeed', error), Effect.fail(toolRefusalOf(error))),
-            ),
-          ),
-      })
-
-      yield* (yield* ToolServer).serve(POOL, [
-        tool(
-          'read_settings',
-          `The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/notes) and Althar's own (althar/agents, althar/skills, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.`,
-          {
-            type: 'object',
-            properties: {
-              section: { type: 'string', description: 'A section, as project/rules or althar/tasks; every one without it.' },
-            },
-          },
-          readSettings,
-        ),
-        tool(
-          'change_settings',
-          "Changes settings in one section, as the person can on its screen, through the same call, so the screen shows it at once: give the section and, in change, each setting by its key in the shape read_settings says it takes (a list whole). Each change is a line in your thread, before and after, with Undo, and Settings says who changed it. Tightening (asking more, pausing, turning something off) and plain changes go at once. A change that loosens what asks (fewer asks, a rule taken out of Never or Ask me, Allow everything on, a host or command let through, the team's reviews posted unasked, automations un-paused) goes only where the person's own message in this turn asked for it, and the line quotes them (name it with message_id, as read_turn gives it, where they sent several); otherwise it waits for them on a card. Undo a change with undo and its id: undoing a tightening is a loosening. Secrets, sign-ins, connections and removing a repository or the project stay the person's.",
-          {
-            type: 'object',
-            properties: {
-              section: { type: 'string', description: 'The section, as read_settings names it: project/rules, althar/tasks.' },
-              change: { type: 'object', description: 'Each setting that changes, by its key, in the shape read_settings says it takes.' },
-              undo: { type: 'string', description: 'A change to put back, by the id its answer gave, instead of section and change.' },
-              why: { type: 'string', description: 'Why, in a line, shown on the card where it waits for the person.' },
-              message_id: {
-                type: 'string',
-                description: "The person's message in this turn the change acts on, where it loosens what asks.",
+      const toolServer = yield* ToolServer
+      yield* provide(
+        toolServer.serve([
+          defineTool({
+            name: 'read_settings',
+            roles: POOL,
+            description: `The settings the Settings screens show, as the person sees them: this project's (project/general, project/code, project/tasks, project/rules, project/running, project/notes) and Althar's own (althar/agents, althar/skills, althar/tasks, althar/pull-requests, althar/this-mac and the rest). One section by its name, or every one: each setting with its key, its words on the screen, its value, what it takes, and whether a change to it loosens what asks. Read a section before you change it.`,
+            input: {
+              type: 'object',
+              properties: {
+                section: { type: 'string', description: 'A section, as project/rules or althar/tasks; every one without it.' },
               },
             },
-          },
-          change,
-        ),
-      ])
+            decode: Reading,
+            call: (asked, access) => readSettings(access, asked),
+          }),
+          defineTool({
+            name: 'change_settings',
+            roles: POOL,
+            description:
+              "Changes settings in one section, as the person can on its screen, through the same call, so the screen shows it at once: give the section and, in change, each setting by its key in the shape read_settings says it takes (a list whole). Each change is a line in your thread, before and after, with Undo, and Settings says who changed it. Tightening (asking more, pausing, turning something off) and plain changes go at once. A change that loosens what asks (fewer asks, a rule taken out of Never or Ask me, Allow everything on, a host or command let through, the team's reviews posted unasked, automations un-paused) goes only where the person's own message in this turn asked for it, and the line quotes them (name it with message_id, as read_turn gives it, where they sent several); otherwise it waits for them on a card. Undo a change with undo and its id: undoing a tightening is a loosening. Secrets, sign-ins, connections and removing a repository or the project stay the person's.",
+            input: {
+              type: 'object',
+              properties: {
+                section: { type: 'string', description: 'The section, as read_settings names it: project/rules, althar/tasks.' },
+                change: { type: 'object', description: 'Each setting that changes, by its key, in the shape read_settings says it takes.' },
+                undo: { type: 'string', description: 'A change to put back, by the id its answer gave, instead of section and change.' },
+                why: { type: 'string', description: 'Why, in a line, shown on the card where it waits for the person.' },
+                message_id: {
+                  type: 'string',
+                  description: "The person's message in this turn the change acts on, where it loosens what asks.",
+                },
+              },
+            },
+            decode: Changing,
+            unreadable: (why) => `Althar couldn't read that change: ${why}`,
+            call: (asked, access) => change(access, asked),
+          }),
+        ]),
+      )
 
       return SettingsTools.of({
         answer: (itemId, yes) => provide(answer(itemId, yes)),
