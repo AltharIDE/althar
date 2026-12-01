@@ -1,7 +1,7 @@
 import { type Fetch, type Product, products } from '@althar/connectors'
 import { assert, describe, it } from '@effect/vitest'
 import { makeFakeService } from '@althar/connectors/testing'
-import { Effect, Layer } from 'effect'
+import { Effect, Layer, Logger } from 'effect'
 
 import { Connectors } from '../src/Config'
 import { Connections } from '../src/Connections'
@@ -14,6 +14,16 @@ import { callTool, hosted, repository, runtime, turnsFor } from './support'
 // What each host's calls build is tested with its adapter (packages/connectors/tests/hosting.test.ts); here, the tools that send them.
 
 const path = ['meridian', 'api']
+
+/** The tools' failures the runtime logged: a refusal of Althar's own is said to the agent, and logs nothing. */
+const failures = () => {
+  const lines: Array<string> = []
+  const logger = Logger.make((options) => {
+    const said = String(Array.isArray(options.message) ? options.message[0] : options.message)
+    if (said.startsWith("Althar's tool ")) lines.push(said)
+  })
+  return { lines, layer: Logger.layer([logger]) }
+}
 
 const hostTools = (
   product: Extract<Product, 'github' | 'gitlab' | 'bitbucket_cloud' | 'bitbucket_dc'>,
@@ -115,6 +125,65 @@ describe('pull request tools across code hosts', () => {
       )
       assert.isTrue(pathSent.some((one) => one.endsWith(`/pulls/${pull.number}/requested_reviewers`)))
     }).pipe(Effect.provide(h.layer))
+  })
+
+  it.live('refuses as Althar what a host can’t take, in Althar’s own words, without asking the host for it', () => {
+    const sent: Array<string> = []
+    const github = hostTools('github', {
+      webUrl: 'https://github.com',
+      fetch: async (url, init) => {
+        sent.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+        // The thread is another pull request's.
+        return Response.json({ data: { node: { pullRequest: { url: 'https://github.com/meridian/api/pull/999' } } } })
+      },
+    })
+    const pull = github.service.addPullRequest({ path, title: 'Retry', author: 'ada' })
+    const logged = failures()
+    return Effect.gen(function* () {
+      const { access, turn, connect } = yield* github.open
+      yield* connect
+      assert.strictEqual(
+        yield* callTool(access, 'search_pull_requests', { query: 'retry', page: 11, limit: 100 }),
+        'GitHub Search returns at most 1000 matches per query. Split by created or updated dates and search each range.',
+      )
+      assert.lengthOf(sent, 0)
+      const message = yield* turn('Resolve that thread')
+      assert.strictEqual(
+        yield* callTool(access, 'resolve_review_thread', { pull_request: pull.url, thread: 'PRRT_1', message }),
+        'That review thread belongs to another pull request.',
+      )
+      // Only the read of whose thread it is went: nothing was resolved.
+      assert.deepStrictEqual(sent, ['POST /graphql'])
+      assert.deepStrictEqual(logged.lines, [])
+    }).pipe(Effect.provide(github.layer), Effect.provide(logged.layer))
+  })
+
+  it.live('refuses a GitLab reviewer by name in Althar’s own words, without asking GitLab', () => {
+    const sent: Array<string> = []
+    const h = hostTools('gitlab', {
+      webUrl: 'https://gitlab.com',
+      fetch: async (url, init) => {
+        sent.push(`${init?.method ?? 'GET'} ${new URL(url).pathname}`)
+        return Response.json({ reviewers: [] })
+      },
+    })
+    const pull = h.service.addPullRequest({ path, title: 'Retry', author: 'ada' })
+    const logged = failures()
+    return Effect.gen(function* () {
+      const { access, turn, connect } = yield* h.open
+      yield* connect
+      const message = yield* turn('Ask Bea to review')
+      assert.strictEqual(
+        yield* callTool(access, 'request_pull_request_reviewers', {
+          pull_request: `https://gitlab.com/meridian/api/-/merge_requests/${pull.number}`,
+          reviewers: ['bea'],
+          message,
+        }),
+        'GitLab reviewers are numeric user IDs; read /users with code_host_api to resolve names.',
+      )
+      assert.lengthOf(sent, 0)
+      assert.deepStrictEqual(logged.lines, [])
+    }).pipe(Effect.provide(h.layer), Effect.provide(logged.layer))
   })
 
   it.live('pages GitLab search, keeps reviewer requests individual, and reopens its discussion', () => {

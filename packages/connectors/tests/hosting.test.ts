@@ -221,7 +221,7 @@ describe('the calls a host takes past the model', () => {
       assert.lengthOf(sent, 0)
       const lab = apiOf('gitlab')
       const refused = yield* Effect.flip(hostingOf('gitlab').calls.reviewers(lab.api, '/pulls/1', ['ada'], []))
-      assert.strictEqual(refused.reason, 'rejected')
+      assert.strictEqual(refused._tag, 'CallRefused')
       assert.strictEqual(refused.message, 'GitLab reviewers are numeric user IDs; read /users with code_host_api to resolve names.')
       assert.lengthOf(lab.sent, 0)
     }),
@@ -275,6 +275,7 @@ describe('the calls a host takes past the model', () => {
       const elsewhere = yield* Effect.flip(
         hostingOf('github').calls.resolve(answering('https://github.test/meridian/api/pull/8').api, '/pulls/7', url, 'PRRT_1', true),
       )
+      assert.strictEqual(elsewhere._tag, 'CallRefused')
       assert.strictEqual(elsewhere.message, 'That review thread belongs to another pull request.')
       const none = apiOf('gitlab')
       assert.deepStrictEqual(yield* hostingOf('gitlab').calls.resolve(none.api, '/mr/7', url, 'a b', true), {
@@ -359,7 +360,7 @@ describe('the calls a host takes past the model', () => {
         partition_required: true,
       })
       const past = yield* Effect.flip(search(api, 'retry', 11, 100))
-      assert.strictEqual(past.reason, 'rejected')
+      assert.strictEqual(past._tag, 'CallRefused')
       assert.include(past.message, 'at most 1000 matches')
       assert.lengthOf(sent, 2)
     }),
@@ -388,7 +389,7 @@ describe('the calls a host takes past the model', () => {
     Effect.gen(function* () {
       const { api } = apiOf('bitbucket_dc', [['GET', 'https://api.host.test/pulls/7', { json: { reviewers: 'none' } }]])
       const failed = yield* Effect.flip(hostingOf('bitbucket_dc').calls.reviewers(api, '/pulls/7', ['ada'], []))
-      assert.strictEqual(failed.reason, 'invalid_response')
+      assert.strictEqual(failed._tag === 'ConnectorFailed' ? failed.reason : failed._tag, 'invalid_response')
       assert.strictEqual(failed.product, 'bitbucket_dc')
     }),
   )

@@ -514,11 +514,13 @@ process (3.7).
   requests and says the same words but in two places, each now one fact said
   once: a lead hears why a Bitbucket Cloud check doesn't run again as the
   coordinator does (only a pipeline runs again, and it isn't one), where it
-  heard that Bitbucket's checks don't, which its pipelines do; and a pull request on Bitbucket Data Center is fetched by its
-  own ref, as a review fetches it, so a fork's is fetched where it was
-  refused. A refusal one of the calls makes is logged at info, as a host's
-  answer is, and an answer it can't read is said as that, not as the agent's
-  arguments. Left: the trackers the same way, whose names the runtime still
+  heard that Bitbucket's checks don't, which its pipelines do; and a pull
+  request on Bitbucket Data Center is fetched by its own ref, as a review
+  fetches it, so a fork's is fetched where it was refused. What a call
+  refuses before or whatever the host answers (a GitLab reviewer by name,
+  GitHub's thousand matches, a thread on another pull request) is Althar's
+  refusal (`CallRefused`), said and logged as before; an answer a call can't
+  read is said as that, not as the agent's arguments. Left: the trackers the same way, whose names the runtime still
   compares 26 times in six modules (Linear's, Jira's, Trello's and ClickUp's
   labels, assignees, attachments, account probe and comment requests); words
   that name the one host with a gap (Bitbucket Cloud's merge at a head, its

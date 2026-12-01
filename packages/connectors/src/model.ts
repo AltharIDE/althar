@@ -1,7 +1,7 @@
 import { Effect, Schema } from 'effect'
 
 import type { ApiRequest, ServiceApi } from './api'
-import { ConnectorFailed } from './errors'
+import { CallRefused, ConnectorFailed } from './errors'
 import type { Allowance } from './http'
 import type { HostReleases } from './releases'
 
@@ -557,7 +557,8 @@ export const plainPage = (base: string, path: ReadonlyArray<string>): Repository
  * host takes it, reading first where the host replaces what it is given, and
  * sent through the connection's `ServiceApi`, so the fallback's rules hold
  * for them too. `at` is where the change is in the API (`change`). What the
- * host can't take is refused, as `rejected`, in words an agent can pass on.
+ * host can't take is refused by Althar, as `CallRefused`, in words an agent
+ * can pass on; what the host answers fails as `ConnectorFailed`.
  */
 export interface HostCalls {
   /** Where a change is in the API: the path its own calls are under. */
@@ -568,7 +569,7 @@ export interface HostCalls {
     at: string,
     reviewers: ReadonlyArray<string>,
     teams: ReadonlyArray<string>,
-  ) => Effect.Effect<ApiRequest, ConnectorFailed>
+  ) => Effect.Effect<ApiRequest, ConnectorFailed | CallRefused>
   /** Resolves a review's thread, or opens it again, by its id; refused where the thread is on another change than `url`'s. */
   readonly resolve: (
     api: ServiceApi,
@@ -576,7 +577,7 @@ export interface HostCalls {
     url: string,
     thread: string,
     resolved: boolean,
-  ) => Effect.Effect<ApiRequest, ConnectorFailed>
+  ) => Effect.Effect<ApiRequest, ConnectorFailed | CallRefused>
   /** Puts an open change back in draft. */
   readonly draft: (api: ServiceApi, at: string, change: ChangeRequest) => Effect.Effect<ApiRequest, ConnectorFailed>
   /**
@@ -589,7 +590,7 @@ export interface HostCalls {
     query: string,
     page: number,
     limit: number,
-  ) => Effect.Effect<Readonly<Record<string, unknown>>, ConnectorFailed>
+  ) => Effect.Effect<Readonly<Record<string, unknown>>, ConnectorFailed | CallRefused>
 }
 
 /** A host's answer to one of its calls, read by `schema`: one that doesn't read is an answer Althar can't read. */
@@ -600,9 +601,8 @@ export const answerOf = <S extends Schema.Top>(product: Product, schema: S, body
     ),
   )
 
-/** A call the host can't take as it was asked, said in words an agent can pass on. */
-export const cantTake = (product: Product, message: string): ConnectorFailed =>
-  new ConnectorFailed({ product, reason: 'rejected', message })
+/** A call the host can't take as it was asked, refused by Althar in words an agent can pass on: the host said nothing. */
+export const cantTake = (product: Product, message: string): CallRefused => new CallRefused({ product, message })
 
 /** What a host calls its own things, and why it can't do what it can't, in words an agent or the person is told. */
 export interface HostWords {

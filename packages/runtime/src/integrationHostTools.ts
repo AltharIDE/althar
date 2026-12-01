@@ -1,4 +1,4 @@
-import { products, reviewCommitMatches } from '@althar/connectors'
+import { type CallRefused, products, reviewCommitMatches } from '@althar/connectors'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -55,6 +55,9 @@ const pullAt = (projectId: string, wanted: string | number) =>
     return { host: found.host, api: found.api, repository, change, base: found.host.hosting.calls.change(repository, change.number) }
   })
 
+/** A call the host can't take as asked, refused by Althar in its own words, as any refusal of a tool's: the host said nothing. */
+const asAlthar = (refusal: CallRefused) => Effect.fail(refused(refusal.message))
+
 /** The code hosts' tools beside the trackers' (IntegrationTools.ts), each one definition. */
 export const hostIntegrationTools = [
   defineTool({
@@ -85,7 +88,7 @@ export const hostIntegrationTools = [
           return yield* refused(
             'Use code_host_api to page this host’s repositories and pull requests; global search is available on GitHub and GitLab.',
           )
-        return JSON.stringify(yield* search(found.api, asked.query, page, limit))
+        return JSON.stringify(yield* search(found.api, asked.query, page, limit).pipe(Effect.catchTag('CallRefused', asAlthar)))
       }),
   }),
   defineTool({
@@ -111,7 +114,9 @@ export const hostIntegrationTools = [
         if (!found.host.hosting.teams && (asked.teams?.length ?? 0) > 0)
           return yield* refused('Team review requests are supported on GitHub; name individual reviewers on this host.')
         // Asked beside those asked for already, where the host replaces its list.
-        const request = yield* found.host.hosting.calls.reviewers(found.api, found.base, asked.reviewers ?? [], asked.teams ?? [])
+        const request = yield* found.host.hosting.calls
+          .reviewers(found.api, found.base, asked.reviewers ?? [], asked.teams ?? [])
+          .pipe(Effect.catchTag('CallRefused', asAlthar))
         return yield* write(
           'request_pull_request_reviewers',
           access,
@@ -140,7 +145,9 @@ export const hostIntegrationTools = [
         const found = yield* pullAt(access.projectId, asked.pull_request)
         const resolved = asked.resolved ?? true
         // A thread named by an id the host reads anywhere is read first, to be this pull request's.
-        const request = yield* found.host.hosting.calls.resolve(found.api, found.base, found.change.url, asked.thread, resolved)
+        const request = yield* found.host.hosting.calls
+          .resolve(found.api, found.base, found.change.url, asked.thread, resolved)
+          .pipe(Effect.catchTag('CallRefused', asAlthar))
         return yield* write(
           'resolve_review_thread',
           access,
