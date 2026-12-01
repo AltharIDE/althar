@@ -72,6 +72,11 @@ export const AsksInWords: Story = {
   args: { question: 'What should the headline on the first frame say?' },
 }
 
+/** A permission its chat asks: what it asks in a line, never the command; decided in its chat, which the tile opens. */
+export const AsksPermission: Story = {
+  args: { picture: null, title: 'Althar’s Christmas icon: first directions', question: 'Wants to run a command' },
+}
+
 /** In Running, its chat at work on the answer: still, what it is at under it. */
 export const Working: Story = {
   args: { asks: false, word: 'Drawing v2', question: undefined, doing: 'Writing the headlines for B' },

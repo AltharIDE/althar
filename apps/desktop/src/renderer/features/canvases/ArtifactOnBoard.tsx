@@ -26,6 +26,10 @@ export const artifactOnBoardText = {
   drawing: 'Drawing',
   drawingNext: (version: number) => `Drawing v${version}`,
   asks: 'Asks you',
+  /** What a permission that can't be undone says after its action. */
+  cantUndo: 'Can’t be undone',
+  /** A permission to run a command, whose command is long or is all it said: the board never prints it. */
+  wantsToRun: 'Wants to run a command',
   failed: (why: string) => `Your answer didn’t go: ${why}`,
 }
 
@@ -51,6 +55,18 @@ export const choicesOf = (call: BoardCall | null) => {
   const field = call?.question?.fields[0]
   if (call === null || field === undefined || field.type !== 'choice' || field.multiple === true) return null
   return { field: field.id, text: field.question, options: field.options.map((one) => ({ value: one.value, label: one.label })) }
+}
+
+/**
+ * What a permission its chat asks says in one line, never the command: what can't be undone, by its action and so; else
+ * what the agent said, unless that is the command itself or a script; else that it wants to run one. It is decided in the
+ * artifact's chat, which the tile opens.
+ */
+export const askedIn = (call: BoardCall): string => {
+  if (call.irreversible !== undefined) return `${call.irreversible.verb}. ${artifactOnBoardText.cantUndo}.`
+  if (call.kind !== 'permission') return call.title
+  const said = call.title.trim()
+  return said === '' || said === call.command || said.includes('\n') || said.length > 120 ? artifactOnBoardText.wantsToRun : said
 }
 
 export function ArtifactOnBoard({
@@ -123,7 +139,9 @@ export function ArtifactOnBoard({
             // A question in words is answered in its chat, in the artifact's room; one that couldn't go says so over its choices.
             question:
               choices === null
-                ? (call.question?.fields[0]?.question ?? call.title)
+                ? call.question === undefined && call.stuck === null
+                  ? askedIn(call)
+                  : (call.question?.fields[0]?.question ?? call.title)
                 : { text: problem === undefined ? choices.text : `${problem} ${choices.text}`, options: choices.options, onAnswer: answer },
           })}
       onOpen={open}

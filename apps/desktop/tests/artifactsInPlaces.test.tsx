@@ -264,6 +264,45 @@ describe('an artifact’s own chat on the board', () => {
     await waitFor(() => expect(screen.getByText(/Your answer didn’t go/)).toBeTruthy())
   })
 
+  it('says what a permission asks in a line, never the script, and opens its chat when pressed', async () => {
+    const script = 'for b in overview dock star; do cat > $b.html <<EOF\n<!doctype html>\nEOF\ndone'
+    const permission: BoardCall = { ...question, id: 'p_script', kind: 'permission', title: script, command: script, question: undefined }
+    const { client } = fakeClient({ listCanvases: vi.fn(async () => [canvas(1)]) })
+    const onOpen = vi.fn()
+    const snapshot = board([chatOn('waiting')], [permission])
+    const services = servicesFor(client)
+    services.cache.setQueryData(keys.board(PROJECT), snapshot)
+    const { container } = render(
+      <ServicesProvider value={services}>
+        <BoardView projectId={PROJECT} lanes={lanesOf(snapshot)} agents={[]} now={NOW} onOpen={onOpen} />
+      </ServicesProvider>,
+    )
+    expect(await screen.findByText('Wants to run a command')).toBeTruthy()
+    expect(container.textContent).not.toContain('cat >')
+    expect(screen.getByText(TITLE)).toBeTruthy()
+  })
+
+  it('says what can’t be undone on a permission that can’t', async () => {
+    const merge: BoardCall = {
+      ...question,
+      id: 'p_merge',
+      kind: 'permission',
+      title: 'gh pr merge 635',
+      command: 'gh pr merge 635',
+      question: undefined,
+      irreversible: {
+        kind: 'publish',
+        verb: 'Merge #635',
+        done: 'Merged #635',
+        stays: 'The merge stays.',
+        through: { command: 'gh pr merge 635' },
+      },
+    }
+    const { client } = fakeClient({ listCanvases: vi.fn(async () => [canvas(1)]) })
+    view(board([chatOn('waiting')], [merge]), client)
+    expect(await screen.findByText('Merge #635. Can’t be undone.')).toBeTruthy()
+  })
+
   it('works on in Running as its tile, with what is coming', async () => {
     const { client } = fakeClient({ listCanvases: vi.fn(async () => [canvas(1)]) })
     view(board([chatOn('running')]), client)
