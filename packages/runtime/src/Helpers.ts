@@ -383,6 +383,10 @@ export class Helpers extends Context.Service<
           if (yield* ended(helper.id, 'done', result)) yield* tell(helper.id)
         }).pipe((delivery) => delivering.withLock(helper.id, delivery))
 
+      /** The models a helper's lead may use now to start another, by name, as many as its news names. */
+      const usableNow = (projectId: string | undefined) =>
+        Effect.map(usableModels(projectId).pipe(Effect.orElseSucceed(() => [])), (usable) => usable.map((model) => model.name).slice(0, 12))
+
       /**
        * A helper's end told to its lead as quiet news, from what was kept of it (`ended`): its result, or why it couldn't go
        * on with the models the lead may use now to start another, either of which starts a lead that stopped; or that its
@@ -390,8 +394,10 @@ export class Helpers extends Context.Service<
        * it ended, as Situations tells a lead what the person answered. So what follows from its end, given again after a
        * restart that came between its being kept and its being told (`heard`), tells it then; one told already says nothing,
        * and starts a lead only where its news waits still. Stopped, it is its stopper's to say; not started, start_helper's.
+       * The models it names are worked out before it is kept failed where they can be (`failedForGood`), as reading them may
+       * take seconds.
        */
-      const tell = (id: string) =>
+      const tell = (id: string, models?: ReadonlyArray<string>) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [helper] = yield* sql<HelperRow & { result: string | null; taskId: string; projectId: ProjectId }>`
@@ -413,8 +419,7 @@ export class Helpers extends Context.Service<
             } else if (went)
               body = `${who} stopped before it was done: its agent went. Start it again, on this or another model, as you judge.`
             else {
-              const usable = yield* usableModels(helper.projectId).pipe(Effect.orElseSucceed(() => []))
-              const others = usable.map((model) => model.name).slice(0, 12)
+              const others = models ?? (yield* usableNow(helper.projectId))
               body = `${who} couldn't go on: ${helper.result ?? ''} ${others.length === 0 ? 'No model can be used now.' : `The models you can use now: ${others.join(', ')}. Start it again on one of them with start_helper, as you judge, or do it yourself.`}`
             }
             yield* sessions.send({
@@ -441,11 +446,22 @@ export class Helpers extends Context.Service<
       /** Tries a helper's failing service again, by turn: how many times it has, kept for this run of Althar. */
       const tries = new Map<string, number>()
 
-      /** A helper that can't go on, told to its lead at once (`tell`), with the models it may use now to start another. */
+      /**
+       * A helper that can't go on, told to its lead at once (`tell`), with the models it may use now to start another: worked
+       * out first, as reading them may take seconds, so what comes between its being kept failed and its being told is short.
+       */
       const failedForGood = (helper: { readonly id: string }, why: string) =>
         Effect.gen(function* () {
-          if (yield* ended(helper.id, 'failed', why)) yield* tell(helper.id)
-        }).pipe((failing) => delivering.withLock(helper.id, failing))
+          const sql = yield* SqlClient.SqlClient
+          const [row] = yield* sql<{ projectId: string }>`SELECT project_id FROM helpers WHERE id = ${helper.id}`
+          const models = yield* usableNow(row?.projectId)
+          yield* delivering.withLock(
+            helper.id,
+            Effect.gen(function* () {
+              if (yield* ended(helper.id, 'failed', why)) yield* tell(helper.id, models)
+            }),
+          )
+        })
 
       /** A helper's turn failed: its service tried again after each pause, then its lead hears with the models it may use. */
       const turnFailed = (
