@@ -257,7 +257,7 @@ export const PROJECTS: DocPage = {
         {
           drawing: 'how-it-fits',
           caption:
-            'You, a project’s coordinator, and the tasks it hands out, each led by one agent and reviewed by another maker’s: one being implemented, one in review, one ready to accept.',
+            'You, a project’s coordinator, and the tasks it hands out, each to a lead: one being implemented, one in review, one ready for you to accept.',
         },
         {
           p: 'The [coordinator](/docs/coordinator) and [tasks and their lead](/docs/tasks) have pages of their own. This one is about the project around them.',
