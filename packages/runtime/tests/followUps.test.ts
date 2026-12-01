@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { Database, Ledger } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber, Layer, Logger, Queue, Stream } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Queue, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -250,6 +250,46 @@ describe('what follows a turn’s end', () => {
           ['t2', 'done', 'Test.later: It failed late.'],
         ],
       )
+    }).pipe(Effect.scoped, Effect.provide(launch())),
+  )
+
+  it.effect('refuses work handed on from a fiber a reaction forked, once what follows the end is done', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* project
+      const followUps = yield* FollowUps
+      const scope = yield* Effect.scope
+      const gate = yield* Deferred.make<void>()
+      const handed = yield* Deferred.make<Exit.Exit<unknown>>()
+      // The reaction forks a fiber of its own, which hands work on only once the end is done.
+      const late = Effect.andThen(
+        Deferred.await(gate),
+        Effect.flatMap(Effect.exit(followUps.later('Test.late', Effect.fail(new Error('It failed late.')), scope)), (exit) =>
+          Deferred.succeed(handed, exit),
+        ),
+      )
+      yield* followUps.after('Test.forks', ['TurnEnded'], () => Effect.asVoid(Effect.forkIn(late, scope)))
+      yield* followUps.resume
+      yield* end(projectId, ended('t1'))
+      yield* settle()
+      const done = yield* sql<{ updatedAt: string }>`SELECT updated_at FROM work_items`
+      assert.deepStrictEqual(
+        (yield* keptAll).map((one) => [one.state, one.lastError]),
+        [['done', null]],
+      )
+      // A while later, so what marks it done again would say so.
+      yield* TestClock.adjust(Duration.seconds(1))
+      yield* Deferred.succeed(gate, undefined)
+      const exit = yield* Deferred.await(handed)
+      assert.isTrue(Exit.hasDies(exit))
+      assert.include(String(Cause.squash(Exit.isFailure(exit) ? exit.cause : Cause.empty)), 'Test.late was handed on once')
+      // What followed the end is as it was: not done again, nor what failed of it kept there.
+      yield* settle()
+      assert.deepStrictEqual(
+        (yield* keptAll).map((one) => [one.state, one.lastError]),
+        [['done', null]],
+      )
+      assert.deepStrictEqual(yield* sql<{ updatedAt: string }>`SELECT updated_at FROM work_items`, done)
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 

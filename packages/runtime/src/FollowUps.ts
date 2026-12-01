@@ -234,7 +234,9 @@ export class FollowUps extends Context.Service<
     ) => Effect.Effect<void, never, Scope.Scope>
     /**
      * Work a reaction hands to a fiber of its own, forked by name in `scope` through the registry (`fork`): what follows
-     * from the end is done once it ends too. Outside a reaction, a fork by name and no more.
+     * from the end is done once it ends too. Outside a reaction, a fork by name and no more. Handed on from a fiber the
+     * reaction forked otherwise, once all that follows from the end is done, a defect: it would mark it done again, with what
+     * failed of it.
      */
     readonly later: <A, E>(name: string, effect: Effect.Effect<A, E>, scope: Scope.Scope) => Effect.Effect<Fiber.Fiber<A, E>>
     /**
@@ -507,6 +509,11 @@ export class FollowUps extends Context.Service<
             const at = yield* Following
             if (at === undefined) return yield* background.fork(name, effect, scope)
             const { left } = at
+            // A fiber the reaction forked of its own keeps where it was, after it too: once nothing of it is left, it is done.
+            if (left.count === 0)
+              return yield* Effect.die(
+                new Error(`${name} was handed on once what follows ${saidOf(at.end)} was done: fork it by name, not with FollowUps.later`),
+              )
             left.count += 1
             // Stopped as the runtime closes, it leaves what follows owed, for the next launch; failed, it is said as a reaction is.
             const counted = effect.pipe(
