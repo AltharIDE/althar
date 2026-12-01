@@ -79,10 +79,12 @@ export const printer = (threadId: string): Printer => {
   let held = new Map<string, number>()
   const speaking = new Set<string>()
   let stopAsked: { readonly item: string | undefined } | undefined
-  // The calls open as the thread was last read, the person's answers here not yet read back, and the newest permission.
+  // The calls open as the thread was last read, the person's answers here not yet read back, the newest permission, and the
+  // newest not answered here already: one answered isn't asked of the person again before the thread is read.
   const waiting = new Map<string, AttentionRequest>()
   const answers = new Set<string>()
   const currentPermission = () => Array.from(waiting.values()).findLast((request) => request.kind === 'permission')
+  const unanswered = () => Array.from(waiting.values()).findLast((request) => request.kind === 'permission' && !answers.has(request.id))
   // What it left running that has been said: where it answers, and how it ended.
   const said = new Set<string>()
 
@@ -267,7 +269,7 @@ export const printer = (threadId: string): Printer => {
       const wasCurrent = currentPermission()?.id === request.id
       waiting.delete(request.id)
       if (!answers.delete(request.id) && withdrawn(thread, request)) out += line('? The question was withdrawn.')
-      const next = wasCurrent ? currentPermission() : undefined
+      const next = wasCurrent ? unanswered() : undefined
       if (next !== undefined) out += question(next)
     }
     for (const request of thread.attention) {
@@ -348,9 +350,8 @@ export const printer = (threadId: string): Printer => {
       const last = [...speaking].at(-1)
       stopAsked = !asked ? undefined : last !== undefined ? { item: last } : session?.running === true ? { item: undefined } : undefined
     },
-    // The newest permission not answered here already: one answered isn't asked of the person again before the thread is read.
     get waiting() {
-      return Array.from(waiting.values()).findLast((request) => request.kind === 'permission' && !answers.has(request.id))?.id
+      return unanswered()?.id
     },
   }
 }

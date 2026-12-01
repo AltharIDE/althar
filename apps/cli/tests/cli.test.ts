@@ -470,6 +470,18 @@ describe('the printer', () => {
     assert.isUndefined(out.waiting)
   })
 
+  it('doesn’t ask again for a permission answered here, when the one after it goes first', () => {
+    const out = printer('t')
+    const ask = (id: string) => ({ id, kind: 'permission', title: `Check ${id}`, reason: 'This action asks.' })
+    out.read(thread({ attention: [ask('p0'), ask('p1')] }))
+    out.answering('p1', true)
+    out.answering('p0', true)
+    // Read once p1's answer is in and before p0's: p0 isn't asked again, and nothing waits for /allow.
+    assert.strictEqual(out.read(thread({ attention: [ask('p0')] })), '')
+    assert.isUndefined(out.waiting)
+    assert.strictEqual(out.read(thread()), '')
+  })
+
   it('starts a line after a streamed message, and says the session started without a model', () => {
     const out = printer('t')
     out.heard(streaming('m', 'Done'))
