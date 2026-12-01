@@ -75,8 +75,11 @@ Before HTTP/2 starts, and on the control stream, both sides speak in frames:
 a four-byte big-endian length, then that many bytes of UTF-8 JSON. A frame
 MUST be at most 65,536 bytes. A frame that's too long, malformed or of an
 unknown `type` closes the link (on the control stream, unknown types are
-ignored, so either side can add messages). Unknown fields are ignored
-everywhere, in frames, passes and bundles alike.
+ignored, so either side can add messages). Unknown fields are ignored in
+frames and in trust bundles, so either can grow. A pass is the exception: one
+with a field the relay doesn't know is refused (`pass`), because a new field
+could narrow what the pass allows. A field is added to passes with a new `v`,
+or once every relay reads it.
 
 Fields have one form wherever they appear, and anything else makes its frame
 malformed:
@@ -120,7 +123,8 @@ with one frame:
 
 or `{ "type": "refused", "reason": "<reason>" }` and closes. Reasons:
 `protocol`, `pass`, `expired`, `revoked`, `region`, `proof`, `trust`
-(this node's trust bundle has lapsed), `busy`. A home SHOULD NOT relink
+(this node's trust bundle has lapsed), `busy` (the node is full or leaving).
+A pass not valid yet is refused as `pass`. A home SHOULD NOT relink
 sooner than its backoff after a refusal. After `pass`, `expired` or `revoked`
 it asks Althar Cloud for a new pass at once, and it MUST NOT link with the
 refused pass again.
@@ -146,16 +150,18 @@ frames on it:
 | home | `pass` | `pass` | A renewed pass for the same home and key; the relay replaces the one it holds |
 | relay | `expiring` | `notAfter` | The pass ends within 6 hours and no renewal has arrived |
 | relay | `draining` | | This node is going away: link again elsewhere now |
-| relay | `displaced` | `at` | A newer link for this home has authenticated; this one closes |
+| relay | `displaced` | `at`: the newer link's epoch, as an instant | A newer link for this home has authenticated; this one closes |
 | relay | `refused` | `reason` | The link closes, for a reason of section 3.2 (`expired`, `revoked`, `pass`) |
 
-`draining`, `displaced` and `refused` end a link. HTTP/2 sends its own frames
-ahead of queued data, so `GOAWAY` can overtake the message that explains it:
-the relay MUST have written the message out before it sends `GOAWAY`, and a
-home reads no reason into `GOAWAY` alone. It waits up to 2 seconds for the
-message, then treats the link as lost. A link's first ending stands: a node
-doesn't send `displaced` on a link it has told `draining`, and a home ignores
-one that comes.
+`draining`, `displaced` and `refused` end a link. The relay sends the message
+on the control stream and keeps the connection open until the home has had it:
+until the home ends the control stream, or a second has passed. It never ends
+a link with an HTTP/2 `GOAWAY` or a closed connection alone. HTTP/2 can put
+its own frames ahead of queued data, so a home reads no reason into `GOAWAY`
+or a close: it waits up to 2 seconds for the message, then treats the link as
+lost. A link's first ending stands: a node doesn't send `displaced` on a link
+it has told `draining`, and a home ignores one that comes. A home that ends
+its control stream ends its link.
 
 ### 3.5 Client streams
 
@@ -197,10 +203,12 @@ serial listed as revoked, `pass` for a signing key no longer listed.
 The newest authenticated link wins. When a link authenticates, its node
 records `(home, link, epoch)` with the epoch in milliseconds, and announces it
 to its peers (section 7); any node holding an older link for that home sends
-`displaced` and closes it. A displaced home MUST NOT relink for 60 seconds
-and SHOULD tell its person: two homes holding one relay key means the key was
-copied. The relay logs the displacement as a security event with both links'
-addresses.
+`displaced` and closes it. Equal epochs are ordered by link id, the greater
+winning, and nodes keep their clocks with NTP, since a node whose clock runs
+behind could let an older link win. A displaced home MUST NOT relink for 60
+seconds and SHOULD tell its person: two homes holding one relay key means the
+key was copied. The node that closes the older link logs it as a security
+event: that link, its address, and the newer link's id and node.
 
 ### 3.9 Backoff and draining
 
@@ -208,8 +216,11 @@ A home relinks after a lost link with full-jitter backoff: a random delay up
 to 1 s, doubling to at most 60 s. The backoff resets after a link has been up
 for 60 seconds, and on `draining`. A draining node first fails its readiness
 check and, after `drain_grace` (20 s, so DNS and any balancer have stopped
-sending to it), sends `draining` and HTTP/2 `GOAWAY` on every link and stops
-taking new connections. After `drain_timeout` (60 s) it closes what's left.
+sending to it), stops taking connections and sends `draining` on every link.
+It opens no new streams on a drained link, refuses new links (`busy`), and
+closes each link once its streams have ended or its home has left. At
+`drain_timeout` (60 s from when it stopped taking connections, so 80 s at
+most in all) it closes what's left.
 A home that was told `draining` avoids that node's address for 5 minutes, and
 keeps the drained link open for the clients still on it until the node closes
 it (a home keeps at most 4 such links). A link told `draining` within 10
@@ -309,7 +320,7 @@ bundles**:
   home. Each stays listed for as long as a pass it refuses could still be
   taken (its `notAfter`, plus a few minutes for clocks), then drops out.
 - A bundle is in force from `issuedAt` up to, not including, `expiresAt`, and
-  lasts 7 days.
+  for 7 days from `issuedAt` at most, whatever `expiresAt` says.
 - A node fetches the bundle from its configured URL every 30 seconds, accepts
   only a higher `seq` with a valid signature, and writes it atomically to disk
   before using it. It loads the stored bundle on start, so a restart never
@@ -337,22 +348,36 @@ A node looks a home up in its own links first, then in what peers announced,
 then asks every peer at once and caches the answer for 10 seconds. Peers come
 from configuration. A region of a few nodes needs no database.
 
+- A forwarded `CONNECT` carries no `althar-relay-node`: the node that takes it
+  names the forwarding peer, by its certificate, to the home.
+- A link's end isn't announced. A peer's claim to a home lasts until a
+  connection forwarded on it is answered `404` (the asking node then forgets
+  the claim and answers the client `unrecognized_name`), or until the
+  connection to that peer drops.
+
 ## 8. Limits
 
 All are configuration, with these defaults. Limits that apply before the home
 has authenticated anyone are keyed by the client's address, so one stranger
-can't lock a home's own devices out.
+can't lock a home's own devices out. A client's address is its IPv4 address,
+or its IPv6 address's /64.
 
 | Limit | Default |
 | --- | --- |
 | New client connections per (home, client address) | 20 a minute, bursts of 10 |
-| New client connections per client address, all homes | 120 a minute |
-| `unrecognized_name` answers per client address | 30 a minute, then silence |
+| New client connections per client address, all homes | 120 a minute, bursts of 120 |
+| `unrecognized_name` answers per client address | 30 a minute, bursts of 30, then silence |
+| Link attempts per address | 30 a minute, bursts of 10 |
+| Control messages from a home | 120 a minute |
 | Open client streams per home | 256 |
 | Throughput per client stream | 8 MB/s each way |
 | A client stream with no bytes either way | closed after 15 minutes |
 | ClientHello | 5 s |
 | Link hello and welcome | 10 s |
+
+A node also caps its connections, its links, the addresses its limiters
+remember and the mesh's connections and streams, so no amount of traffic grows
+its memory without bound. Its README lists them.
 
 ## 9. What the home does with a relayed connection
 
