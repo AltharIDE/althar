@@ -3,7 +3,9 @@
  * what Althar wrote to know. A test gives each role the turns its sessions
  * take (`FakeAgentOptions.script`), and each prompt a session of that role is
  * given plays the next, whatever it says: the acts in order, then the turn's
- * end. Where a role has none left, the fake plays as its markers say.
+ * end. Where a role has none left, the fake plays as its markers say. What
+ * each call was answered is kept for the test (`answered`), which asserts
+ * Althar's words itself where they are what it tests.
  */
 
 /** What one of Althar's tools is called with. */
@@ -14,16 +16,26 @@ export interface Seen {
   readonly cwd: string
 }
 
+/** What one of Althar's tools answered a scripted call, in its words, and whether it refused it. */
+export interface Answered {
+  readonly role: Role
+  readonly call: string
+  readonly answer: string
+  readonly refused: boolean
+}
+
 /** One thing the fake agent does in a turn. */
 export type Act =
   /** Says this. */
   | { readonly say: string }
-  /** Works with a tool of its own, titled so, as it reads a file: a step in the thread, which parts what it says around it. */
-  | { readonly works: string }
+  /** Uses a tool of its own, titled so, as it reads a file: a step in the thread, which parts what it says around it. */
+  | { readonly uses: string }
   /** Calls one of Althar's tools with this input, or with what a function makes of where it works (a commit's hash). */
   | { readonly call: string; readonly input?: ToolInput | ((seen: Seen) => ToolInput | Promise<ToolInput>) }
   /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */
   | { readonly commit: string; readonly message?: string }
+  /** Does this in its folder, as it writes or deletes a file it doesn't commit. */
+  | { readonly does: (seen: Seen) => void | Promise<void> }
   /** Ends the turn so; a turn with no end ends as done. */
   | { readonly end: 'cancelled' | 'refusal' | 'max_tokens' }
   /**
@@ -41,8 +53,8 @@ export type Turn = ReadonlyArray<Act>
  */
 export type Role = 'coordinator' | 'lead' | 'reviewer' | 'helper'
 
-/** Each role's turns to come, in order; a test adds more as it goes. */
-export type Script = { readonly [R in Role]: Array<Turn> }
+/** Each role's turns to come, in order, which a test adds to as it goes; and what each call was answered, in order. */
+export type Script = { readonly [R in Role]: Array<Turn> } & { readonly answered: Array<Answered> }
 
 /** A script with these turns, and none for the roles it doesn't name. */
 export const script = (turns: { readonly [R in Role]?: ReadonlyArray<Turn> } = {}): Script => ({
@@ -50,6 +62,7 @@ export const script = (turns: { readonly [R in Role]?: ReadonlyArray<Turn> } = {
   lead: [...(turns.lead ?? [])],
   reviewer: [...(turns.reviewer ?? [])],
   helper: [...(turns.helper ?? [])],
+  answered: [],
 })
 
 /** The role of a session offered these tools. */

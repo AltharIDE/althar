@@ -144,11 +144,11 @@ const compacting = () =>
     lead: [
       [
         { say: 'Reading the ADRs first.' },
-        { works: 'Read docs/decisions' },
+        { uses: 'Read docs/decisions' },
         { say: 'Grouping them by what each decides now.' },
-        { works: 'Read docs/architecture' },
+        { uses: 'Read docs/architecture' },
         { say: `${POINTED_PROPOSAL}\n\n${POINTED_QUESTIONS}` },
-        { works: 'Write the proposal' },
+        { uses: 'Write the proposal' },
         // It built something, so its step has a review: nothing built runs none.
         { commit: 'compact.md', message: 'Compact the ADRs' },
         { call: 'finish_step', input: { summary: 'Proposed a dozen current-state decisions; waiting on the answers.', built: BUILT } },

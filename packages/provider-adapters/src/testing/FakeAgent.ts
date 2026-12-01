@@ -14,7 +14,7 @@ import type { InProcessAgent } from '../AgentConnection'
 import { stopBackgroundMethod, type StopBackgroundResponse } from '../background'
 import { REFUSAL_META } from '../registry'
 import { recorded } from './recorded'
-import { type Role, roleOf, type Script, type Turn } from './script'
+import { type Answered, type Role, roleOf, type Script, type Turn } from './script'
 
 /**
  * What Codex keeps in its own log of a thread, as it does (`$CODEX_HOME/logs_2.sqlite`, the columns Althar reads): only
@@ -1037,22 +1037,34 @@ const judges = (session: SessionState) => {
   return typeof fake === 'object' && fake !== null && 'tools' in fake && Array.isArray(fake.tools) && fake.tools.length === 0
 }
 
-/** Plays a turn a test scripted (`script.ts`): each act in order, then the turn's end. It reads nothing it was sent. */
+/**
+ * Plays a turn a test scripted (`script.ts`) for a session of this role: each act in order, then the turn's end, keeping
+ * what each call was answered. It reads nothing it was sent.
+ */
 const playTurn = async (
   session: SessionState,
+  role: Role,
   turn: Turn,
+  answered: Array<Answered>,
   aloud: { readonly say: (said: string) => Promise<void>; readonly step: (title: string) => Promise<void> },
 ): Promise<acp.PromptResponse> => {
   const client = session.tools === undefined || !turn.some((act) => 'call' in act) ? undefined : await toolsClient(session.tools)
+  const seen = { cwd: session.cwd }
   try {
     for (const act of turn) {
       if ('say' in act) await aloud.say(act.say)
-      else if ('works' in act) await aloud.step(act.works)
+      else if ('uses' in act) await aloud.step(act.uses)
       else if ('call' in act) {
         if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
-        const input = typeof act.input === 'function' ? await act.input({ cwd: session.cwd }) : (act.input ?? {})
-        await client.callTool({ name: act.call, arguments: { ...input } })
+        const input = typeof act.input === 'function' ? await act.input(seen) : (act.input ?? {})
+        const result = await client.callTool({ name: act.call, arguments: { ...input } })
+        const content = Array.isArray(result.content) ? result.content : []
+        const answer = content
+          .map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : ''))
+          .join('')
+        answered.push({ role, call: act.call, answer, refused: result.isError === true })
       } else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
+      else if ('does' in act) await act.does(seen)
       else if ('end' in act) return { stopReason: act.end }
       else if (act.fail === 'signed-out') throw acp.RequestError.authRequired()
       else if (act.fail === 'usage-limit') throw new acp.RequestError(-32603, 'Claude AI usage limit reached')
@@ -2195,7 +2207,8 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       // Who it is, by the tools it is offered; then the turn the test scripted for that role, if any, whatever it was sent.
       await learnRole(session)
       const scripted = session.role === undefined ? undefined : options.script?.[session.role].shift()
-      if (scripted !== undefined) return await playTurn(session, scripted, aloud)
+      if (scripted !== undefined && session.role !== undefined && options.script !== undefined)
+        return await playTurn(session, session.role, scripted, options.script.answered, aloud)
       // A process-transport test can check cleanup of a child the agent never reported as a background job.
       const childFile = /\[test-child:([^\]]+)\]/.exec(text)?.[1]
       if (childFile !== undefined) {
