@@ -90,6 +90,19 @@ describe('a press', () => {
     expect(back).toHaveBeenCalledExactlyOnceWith(new Error('no connection'), 1)
   })
 
+  it('numbers the presses of one screen made through two in one order, where they share it', () => {
+    let made = 0
+    const order = () => ++made
+    const { result } = renderHook(() => ({ own: usePress({ order }), its: usePress({ order }) }))
+    const at: Array<number> = []
+    const show = (one: number) => at.push(one)
+    void result.current.own({ show, send: held().send, back: () => undefined })
+    void result.current.its({ show, send: held().send, back: () => undefined })
+    void result.current.own({ show, send: held().send, back: () => undefined })
+    // No two share a place: what each shows, held by it, is held apart.
+    expect(at).toEqual([1, 2, 3])
+  })
+
   it('stays the same press across renders, so what holds it needn’t change', () => {
     const { result, rerender } = renderHook(() => usePress({ latest: true }))
     const first = result.current

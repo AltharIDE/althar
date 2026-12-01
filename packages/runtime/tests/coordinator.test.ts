@@ -16,7 +16,6 @@ import { coordinatorNews, modelNamer } from '../src/coordinatorNews'
 import { NotFound } from '../src/errors'
 import { builtAsk } from '../src/evidence'
 import { Instance } from '../src/Instance'
-import { Live } from '../src/Live'
 import { setPlansAndReviews } from '../src/plansAndReviews'
 import { Models } from '../src/Models'
 import { Plans } from '../src/Plans'
@@ -28,7 +27,20 @@ import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
 import { addItem } from '../src/threads'
 import { KEEP_ALIVE_MS, ToolServer, type ToolAccess } from '../src/ToolServer'
-import { callTool, fakeSandbox, notices, repository, runtime, sessionMetas, task as newTask, turns, until, withWork } from './support'
+import {
+  callTool,
+  endTurn,
+  fakeSandbox,
+  notices,
+  repository,
+  runtime,
+  sessionMetas,
+  settle,
+  task as newTask,
+  turns,
+  until,
+  withWork,
+} from './support'
 import { knownModels } from './knownModels'
 
 /*
@@ -956,10 +968,11 @@ describe('the coordinator’s edges', () => {
   it.live('tells the coordinator, as its turn ends, of a draft it made that has no plan, once, and of none that has one', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
-      const live = yield* Live
       const { projectId, threadId } = yield* opened
       const access: ToolAccess = { role: 'coordinator', projectId, threadId, sessionId: 'none', taskId: null }
-      const ended = (state: string) => live.publish({ _tag: 'TurnEnded', threadId, turnId: 'turn', state })
+      // Each turn's end, and all that follows from it.
+      let ends = 0
+      const ended = (state: string) => Effect.andThen(endTurn({ threadId, turnId: `turn-${(ends += 1)}`, state }), settle())
       const told = () =>
         sql<{
           body: string
@@ -969,20 +982,18 @@ describe('the coordinator’s edges', () => {
       yield* callTool(access, 'propose_plan', { task: 'plan-me-too', lead: { agent: 'codex', model: 'large' } })
       // A turn the person stopped tells it nothing, and forgets the drafts.
       yield* ended('interrupted')
-      yield* Effect.sleep('300 millis')
       assert.lengthOf(yield* told(), 0)
       yield* callTool(access, 'draft_task', { title: 'Plan me again' })
       yield* callTool(access, 'propose_plan', { task: 'plan-me-again', lead: { agent: 'codex', model: 'large' } })
       yield* callTool(access, 'draft_task', { title: 'Never planned' })
       yield* ended('completed')
-      yield* until(told(), (rows) => rows.length === 1)
-      const [news] = yield* told()
+      const [news, ...more] = yield* told()
+      assert.lengthOf(more, 0)
       assert.include(news?.body ?? '', 'never-planned is a draft that has no plan')
       assert.notInclude(news?.body ?? '', 'plan-me-again')
       assert.include(news?.body ?? '', 'Call propose_plan')
       // Told once: a later turn that drafted nothing says nothing.
       yield* ended('completed')
-      yield* Effect.sleep('300 millis')
       assert.lengthOf(yield* told(), 1)
     }).pipe(Effect.provide(withQueries(undefined, undefined, { signedOut: ['claude-code'] }))),
   )

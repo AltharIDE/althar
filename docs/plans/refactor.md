@@ -153,7 +153,24 @@ Guard the wire and remove the busywork that made every later step expensive.
   interface per area of the layer table, each with the options its modules
   read; modules still read it whole.
 - **1.8 One conversation model in the window (M).** The task, the coordinator
-  and the artifact room share one view model, so a fix lands once.
+  and the artifact room share one view model, so a fix lands once. Landed:
+  `apps/desktop/src/renderer/shared/conversation/`, which a task's thread (and
+  so an aside's and an artifact's chat) and the coordinator's stand on:
+  `useConversation` reads the thread and makes what the person does in it,
+  sending, the queue, trying again, compacting, moving the lead and handing it
+  over, and the cards an agent leaves in its thread;
+  `useLead` keeps who leads, as the picker says it, the switch's race
+  (`cb1d6b08`) among it; `useComposer` sends what a composer holds and gives
+  back what Althar doesn't take, an artifact's first words too. Each screen
+  gives it what differs (where its thread is kept, what a rewrite does, what
+  it hears of its own) and keeps its own presses, an interrupt among them so
+  the lint reads what each shows, on `usePress` with the conversation's parts
+  and in its order. Where the copies had drifted, the fixed one was
+  taken: the coordinator now spends a stale pick, holds a pick until the
+  newest read of its thread lands, shows Try again on its way, and its
+  presses stay under way until a read after them shows; an artifact's first
+  words carry the pictures of the parts pointed at. Eleven presses that
+  waited, written twice, are written once.
 - **1.9 One way to show a press at once (S).** `useTask.act` as one primitive;
   one hook for the 14 setting hooks; `althar/press-at-once` over `.ts` hooks.
 - **1.10 Boundaries in the window and the kit (S).** A boundary lint for
@@ -187,6 +204,44 @@ Its first slices start beside Phase 1.
 - **2.2 Durable reactions (L).** Follow-ups written in the same transaction as
   the change, as an outbox on `work_items` or cursors over `record_events`;
   `Live` goes back to streaming the window. First: the reaction to a turn's end.
+  Landed, its first slice: what follows a turn's end, on an outbox on
+  `work_items` (`packages/runtime/src/FollowUps.ts`). An outbox rather than
+  cursors, for three reasons: `work_items` is the outbox 07 describes already,
+  with the states, the holder and the attempts a follow-up needs, so nothing
+  had to be migrated; a turn's end is given to its reactions only once all of
+  its end is done (an account's limit kept, the thread's notices written),
+  which a cursor woken by the record growing would read before; and a launch
+  tells its own follow-ups from an earlier one's by who holds them, as
+  `outward.ts` tells its actions. A turn's end is owed in the transaction that
+  records it (`sessionTurns.ts`), one work item each, and given as Live says
+  the turn ended to each reaction as work of its own by name, one after
+  another: Runs checking a step for its report, Changes looking at a lead's
+  conflict round, its checks, what it committed and its branches, a helper's
+  result going to its lead, the review after a merge, and the coordinator told
+  of a draft with no plan. It is done once all of them, and the work each
+  hands on (`later`), are over; a launch that stopped first leaves it owed,
+  and the next gives it again (`afterRestart`), where each does only what a
+  restart doesn't carry on already and what is safe twice: a quick task's
+  first write branched, a lead's commits held and pushed and its branches
+  followed, a helper's result brought to its lead. Runs, Changes and Helpers
+  still hear sessions, the person and the connection on Live, so FollowUps
+  runs that loop of theirs (`among`), and a turn's end runs as the loop hears
+  it, the order their one stream kept, though two turns' ends may be given in
+  one order and said in the other; should the loop end, what waits for its
+  place goes on in the order given. What an earlier launch owed goes first,
+  before anything of the new launch for that module. Tests end a turn no
+  agent ran with `endTurn` and settle. Left: what
+  follows a session's end, the person's words, a turn's start, a call closed
+  and the connection, which Runs, Changes, Helpers, Busy and Situations still
+  take from Live, after which `among` goes; Stalls, Busy's wake, Overlaps
+  and the wait on a review's turn read a turn's end on Live as what happens
+  now, and stay; the coordinator's drafts with no plan are known in memory
+  only, so a restart still loses them; Changes' hold and push at launch
+  (`holdAfterRestart`, `pushNow`) overlap what a turn's end owes after a
+  restart, and go once a turn a stop cut short owes too; done work items are
+  kept, and nothing sweeps them yet; and a `run` loop that takes from a queue
+  yields between its rounds, where `settle` can find it idle with work still
+  queued, which FollowUps forks by name to avoid and other loops may share.
 - **2.3 One writer per aggregate (L).** One helper, extracted from the guarded
   transitions already in Plans, Reviews, IssueDrafts and IssueChanges and the
   worker ledger's fenced compare-and-set. Each aggregate's module alone writes
@@ -274,10 +329,10 @@ work in flight follows, rather than a refactor under it.
 | `json_extract` calls in the runtime | 372 | `measures.json` |
 | Code-host and agent name comparisons in the runtime | 62 and 58 | `measures.json` |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
-| Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice | `measures.json` |
+| Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
 | Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
-| Presses in the window that wait on their answer | 151 (1 Dec), some on purpose | `measures.json` |
+| Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
 | Lines with no coverage gate | about 43k | by hand |
@@ -317,4 +372,5 @@ work in flight follows, rather than a refactor under it.
   permission request went, an agent resuming after a refusal, and whether a
   turn the person stopped from the CLI was cut short (apps/cli/ARCHITECTURE.md).
 - **Next:** 2.3's next aggregates (tasks, runs, attention requests) once its
-  edges are decided; 2.2, the turn's end first; then 1.5, 1.8 and 2.4.
+  edges are decided; then 1.5, the rest of 2.2 and 2.4. 1.8 has landed
+  (above).

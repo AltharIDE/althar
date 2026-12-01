@@ -20,18 +20,25 @@ export interface Press<A> {
   readonly back: (failure: unknown, at: number) => void
 }
 
+/** The order a screen's presses are made in, where several of these make them: the next press's place in it. */
+export type PressOrder = () => number
+
 /**
  * Presses, each shown at once and sent behind it; `press` answers whether it
  * was kept. Of presses that change one thing (`latest`), a failure is taken
  * back only where no press was made after it; otherwise each is. A `send`
  * that throws as it is called, which only a test's fake does, is taken back
- * as one that fails.
+ * as one that fails. Where one screen makes its presses through several of
+ * these, as a task's own and its conversation's, they share one `order`:
+ * what each shows is held by its place, so no two share one, and one made
+ * later is later whichever made it.
  */
-export const usePress = ({ latest = false }: { readonly latest?: boolean } = {}) => {
+export const usePress = ({ latest = false, order }: { readonly latest?: boolean; readonly order?: PressOrder } = {}) => {
   const made = useRef(0)
   return useCallback(
     async <A>({ show, send, kept, back }: Press<A>): Promise<boolean> => {
-      const at = ++made.current
+      const at = order === undefined ? made.current + 1 : order()
+      made.current = at
       show(at)
       let answer: A
       try {
@@ -43,6 +50,6 @@ export const usePress = ({ latest = false }: { readonly latest?: boolean } = {})
       kept?.(answer, at)
       return true
     },
-    [latest],
+    [latest, order],
   )
 }

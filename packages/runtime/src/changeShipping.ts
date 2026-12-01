@@ -24,6 +24,7 @@ import {
 import type { Connections } from './Connections'
 import { ChangedSinceSeen, type GitFailed, NotFound, PushRefused, ShipRefused } from './errors'
 import { evidencePaths } from './evidence'
+import type { FollowUps } from './FollowUps'
 import { forkOf, workRemotes } from './forks'
 import { commitOf, commitsAhead, commitsOf, countBetween, git, gitOutcome, isUnder, namedRemotes, remoteTip, uncommittedFiles } from './git'
 import type { InstanceInfo } from './Instance'
@@ -81,6 +82,8 @@ export interface ChangeShippingDependencies {
     SqlClient.SqlClient
   >
   readonly decodeSnapshot: (input: unknown) => Effect.Effect<Snapshot, Schema.SchemaError>
+  /** What waits out a lead's turn before its commits go up or its branches are followed counts toward what follows from it. */
+  readonly followUps: FollowUps['Service']
   readonly goingFor: number
   readonly heard: (
     link: LinkRow,
@@ -144,6 +147,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
     connections,
     current,
     decodeSnapshot,
+    followUps,
     goingFor,
     heard,
     hostOfRemotes,
@@ -1182,7 +1186,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       const talked = (yield* turnHeadsOf(thread.taskId, event.threadId)) !== undefined
       if (!pushes && !talked) return
       holdingCommits.add(event.threadId)
-      yield* Effect.forkIn(
+      yield* followUps.later(
+        'Changes.commitsAfterTurn',
         Effect.sleep(dependencies.reportsWithin).pipe(
           Effect.andThen(sessions.untilIdle(event.threadId, dependencies.busyUpTo)),
           Effect.ensuring(Effect.sync(() => holdingCommits.delete(event.threadId))),
@@ -1266,12 +1271,38 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
    * its lead ends, once it is done, each of the task's folders is read for its branch. A folder now on another branch makes
    * that branch a change of the task's, working toward what the change it left did; the change it left keeps its branch and
    * pull request, with no folder (`away`) until it is worked on again. One left detached, or on the branch its change works
-   * toward, gets a line, once, and the lead puts it right. Then a change with no open pull request recorded takes one its
-   * host has from its own branch into what it works toward, opened by `gh pr create`, an MCP server or on the website.
+   * toward, gets a line, once in its thread, and the lead puts it right. Then a change with no open pull request recorded
+   * takes one its host has from its own branch into what it works toward, opened by `gh pr create`, an MCP server or on the
+   * website.
    */
   const followed = new Set<string>()
 
   const saidOf = new Set<string>()
+
+  /**
+   * A line about a change's folder or a pull request from its branch, said once: once a launch (`saidOf`), and not where the
+   * last line its thread has of the same kind (`kind`, how its title begins), of what isn't undone, says it already, as
+   * what follows a turn's end an earlier launch said may be given again after a restart. A line of the kind said between
+   * the two lets it be said again: a folder off its branch again, after it was somewhere else, is told again.
+   */
+  const sayOnce = (
+    key: string,
+    kind: string,
+    place: { readonly projectId: ProjectId; readonly threadId: string },
+    notice: { readonly source: 'runtime'; readonly severity: 'warning' | 'info'; readonly title: string; readonly description: null },
+  ) =>
+    Effect.gen(function* () {
+      if (saidOf.has(key)) return
+      saidOf.add(key)
+      const sql = yield* SqlClient.SqlClient
+      // The kind as its title begins in a notice as it is written, read whole rather than into.
+      const begins = `"title":${JSON.stringify(kind).slice(0, -1)}`
+      const [last] = yield* sql<{ content: string }>`
+            SELECT content FROM thread_items WHERE thread_id = ${place.threadId} AND kind = 'notice' AND undone_at IS NULL
+              AND instr(content, ${begins}) > 0
+            ORDER BY sequence DESC LIMIT 1`
+      if (last?.content !== JSON.stringify(notice)) yield* addItem(place, 'notice', notice)
+    })
 
   const followTurns = (event: LiveEvent): Effect.Effect<void, unknown, Store> =>
     Effect.gen(function* () {
@@ -1282,7 +1313,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
             WHERE t.id = ${event.threadId} AND t.kind = 'task' AND k.state IN ('open', 'done')`
       if (thread === undefined) return
       followed.add(event.threadId)
-      yield* Effect.forkIn(
+      yield* followUps.later(
+        'Changes.branchesAfterTurn',
         Effect.sleep(dependencies.reportsWithin).pipe(
           Effect.andThen(sessions.untilIdle(event.threadId, dependencies.busyUpTo)),
           Effect.ensuring(Effect.sync(() => followed.delete(event.threadId))),
@@ -1325,18 +1357,20 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (now === row.branch) continue
         const changeName = row.name ?? row.branch
         if (now === '' || now === row.target) {
-          const key = `${row.id}:${now}`
-          if (saidOf.has(key)) continue
-          saidOf.add(key)
-          yield* addItem({ projectId: row.projectId, threadId: row.threadId }, 'notice', {
-            source: 'runtime',
-            severity: 'warning',
-            title:
-              now === ''
-                ? `The folder of ${changeName} is on no branch: its lead puts it back on ${row.branch}.`
-                : `The folder of ${changeName} is on ${now}, the branch its change works toward: its lead puts it back on ${row.branch}.`,
-            description: null,
-          })
+          yield* sayOnce(
+            `${row.id}:${now}`,
+            `The folder of ${changeName} is on `,
+            { projectId: row.projectId, threadId: row.threadId },
+            {
+              source: 'runtime',
+              severity: 'warning',
+              title:
+                now === ''
+                  ? `The folder of ${changeName} is on no branch: its lead puts it back on ${row.branch}.`
+                  : `The folder of ${changeName} is on ${now}, the branch its change works toward: its lead puts it back on ${row.branch}.`,
+              description: null,
+            },
+          )
           continue
         }
         // Another change of the task's on that branch takes the folder back; else the branch is a new change.
@@ -1451,15 +1485,17 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         const pull = open.value
         // One from the change's branch into another base, such as a backport, isn't the change's: named in a line, not taken.
         if ((pull.target ?? row.target) !== row.target) {
-          const key = `${pull.url}:other`
-          if (saidOf.has(key)) continue
-          saidOf.add(key)
-          yield* addItem({ projectId: row.projectId, threadId: row.threadId }, 'notice', {
-            source: 'runtime',
-            severity: 'info',
-            title: `${found.host.words.short} ${found.host.words.prefix}${pull.number}, from ${row.branch} into ${pull.target ?? ''}, isn't taken as its change's: attach it if it is.`,
-            description: null,
-          })
+          yield* sayOnce(
+            `${pull.url}:other`,
+            `${found.host.words.short} ${found.host.words.prefix}${pull.number}, from `,
+            { projectId: row.projectId, threadId: row.threadId },
+            {
+              source: 'runtime',
+              severity: 'info',
+              title: `${found.host.words.short} ${found.host.words.prefix}${pull.number}, from ${row.branch} into ${pull.target ?? ''}, isn't taken as its change's: attach it if it is.`,
+              description: null,
+            },
+          )
           continue
         }
         // By its number where the task has one repository, as it is that repository's; else by its link.

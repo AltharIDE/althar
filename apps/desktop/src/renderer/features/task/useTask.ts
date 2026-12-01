@@ -14,7 +14,6 @@ import {
   type ShipRoute,
   type ShipUnderWay,
   type TaskPlace,
-  type ThreadItem,
   type ThreadSnapshot,
   type GoalControl,
   nextGoal,
@@ -37,36 +36,27 @@ import {
 import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
 import { canPick } from '../../shared/agents'
-import { isSending, mergeItems, newestReads, queueShown, releasedReadings, sending, takenBack, unsent, waiting } from '../../shared/items'
-import { useUnstartedSend } from '../../shared/useUnstartedSend'
+import { type Showing as ShowingOver, useConversation } from '../../shared/conversation/useConversation'
 import { unmovedWhy } from '../../shared/calls'
 import { headsOf } from '../../shared/mergeHere'
 import { commitsToShip } from '../../shared/shipping'
-import { type Choice, moveTo, runningOn, startOf, upcomingOn } from '../../shared/models'
+import { type Choice, startOf } from '../../shared/models'
 import type { OutputSoFar } from '../../shared/handed'
 import type { Heard } from '../../shared/heard'
 import { type Outgoing, sentWith } from '../../shared/useAttachments'
-import { useOutputs } from '../../shared/useOutputs'
-import { useStreamed } from '../../shared/useStreamed'
 import type { Streamed } from '../../shared/thread'
-import { useServices, useWatch } from '../../data/services'
+import { useServices } from '../../data/services'
 
 /*
- * A task's view model: its thread as the store has it, the text an agent is
- * streaming, and what the person can do: talk to the lead, interrupt it,
- * answer its calls, change its model and effort or hand the task to another
- * agent with one, and steer its course: start its plan now, stop it, resume
- * it, abandon it, reopen it. It reads the thread's newest page once, then only what changes: an item
- * that changed is read alone, and anything else about the thread (the agent
- * working, the calls waiting) reads the thread's head again, without its
- * items. Earlier items are read a page at a time, when asked for.
+ * A task's view model: its conversation, as every thread with a composer
+ * has it (shared/conversation: its thread as the store has it, the text its
+ * lead is streaming, talking to the lead, interrupting it, changing its model
+ * and effort or handing the task to another agent with one), and what is the
+ * task's own: answering its calls, and steering its course: start its plan
+ * now, stop it, resume it, abandon it, reopen it, ship it. Besides its items,
+ * it hears its own on the change feed: what it runs, what its lead left
+ * running, its project's rules and its card.
  */
-
-/** A thread not yet read has no items. */
-const NO_ITEMS: ReadonlyArray<ThreadItem> = []
-
-/** How long changes are gathered before they are read. */
-const GATHER = 25
 
 /** The task's own presses that show as busy, each by its key, beside its outputs' (`doing`); any other is `act`'s. */
 export const presses = {
@@ -98,6 +88,12 @@ interface Showing {
   readonly setting?: string
   readonly show: Shown
 }
+
+/** A press's change of the task, as its conversation holds it over the thread. */
+const overTask = ({ setting, show }: Showing): ShowingOver<ThreadSnapshot> => ({
+  ...(setting === undefined ? {} : { setting }),
+  show: (snapshot) => ({ ...snapshot, task: show(snapshot.task) }),
+})
 
 /** The presses that are the task's own, not its outputs'. */
 const OWN: ReadonlySet<string> = new Set(Object.values(presses))
@@ -389,6 +385,10 @@ export const useTask = (threadId: string): TaskModel => {
   // Kept by the window: back on the board meanwhile, its card says Merging, and why it didn't, if it doesn't.
   const merge = useMerge()
   const read = reads(client)
+  // What a code host or tracker said as it stopped taking Althar's sign-in, so the error offers signing in to it again.
+  const [hostSaid, setHostSaid] = useState<string | null>(null)
+  // A push that failed, or git: why and all git said, kept with its sentence so it goes when the error does.
+  const [gitSaid, setGitSaid] = useState<(ErrorMore & { readonly message: string }) | null>(null)
   const thread = useQuery(read.thread(threadId))
   const { refetch } = thread
   const lastShown = useRef<string | null>(null)
@@ -397,31 +397,56 @@ export const useTask = (threadId: string): TaskModel => {
     if (lastShown.current === threadId) void refetch({ cancelRefetch: false })
     lastShown.current = threadId
   }, [refetch, threadId])
-  // What the presses under way show of it, each held over the thread as read until a read after its answer is shown.
-  const [shows, setShows] = useState<ReadonlyMap<number, Showing>>(new Map())
-  // The messages taken back from the queue, out of it at once, until a read of each says so.
-  const [withdrawn, setWithdrawn] = useState<ReadonlySet<string>>(new Set())
-  const readNow = thread.data ?? null
-  if (readNow !== null && withdrawn.size > 0) {
-    const still = [...withdrawn].filter((id) =>
-      readNow.items.some((item) => item.id === id && item.kind === 'user_message' && item.input?.state === 'queued'),
-    )
-    if (still.length !== withdrawn.size) setWithdrawn(new Set(still))
-  }
-  const snapshot = useMemo(
-    () =>
-      readNow === null || (shows.size === 0 && withdrawn.size === 0)
-        ? readNow
-        : {
-            ...readNow,
-            task: [...shows.values()].reduce((task, change) => change.show(task), readNow.task),
-            items:
-              withdrawn.size === 0
-                ? readNow.items
-                : readNow.items.flatMap((item) => (withdrawn.has(item.id) ? takenBack([item], item.id) : [item])),
-          },
-    [readNow, shows, withdrawn],
-  )
+  // Its conversation: the thread as the window keeps it, what the person says to its lead, and who leads (shared/conversation).
+  const conversation = useConversation<ThreadSnapshot>({
+    key: keys.thread(threadId),
+    thread,
+    threadId,
+    head: () => client.getThread({ threadId, limit: 0 }),
+    page: (before) => client.getThread({ threadId, before, limit: PAGE }),
+    version: (snapshot) => snapshot.conversationVersion,
+    // A head of the conversation before an undo rewrote it goes; one after the window last read it reads it whole again.
+    over: (head, held) => {
+      if ((head.conversationVersion ?? 1) < (held?.conversationVersion ?? 1)) return null
+      if (held !== undefined && head.conversationVersion !== held.conversationVersion) return 'whole'
+      return held === undefined ? head : { ...head, items: held.items, earlier: held.earlier }
+    },
+    whole: () => client.getThread({ threadId }),
+    headOf: (snapshot) => snapshot.task,
+    hear: (event, held, setSnapshot) => {
+      // What Althar runs of the project, whole each time: this task's, which the pill over the composer shows.
+      if (event._tag === 'Launches') {
+        setSnapshot((current) =>
+          current.project.id !== event.projectId
+            ? current
+            : { ...current, task: { ...current.task, launches: event.launches.filter((launch) => launch.taskId === current.task.id) } },
+        )
+        return true
+      }
+      // What its lead left running, whole each time: kept on its session, which the pill over the composer shows.
+      if (event._tag === 'Background') {
+        if (event.threadId === threadId)
+          setSnapshot((current) =>
+            current.session === null ? current : { ...current, session: { ...current.session, background: event.background } },
+          )
+        return true
+      }
+      // Its project's rules, which belong to no thread: by their switch it may allow everything now, or no longer. Its head again.
+      if (event._tag === 'Changed' && event.aggregateType === 'policy' && event.projectId === held?.project.id) return 'head'
+      // Its card, which belongs to no thread: what it waits for moved on, as a task it waits for did (tasks wait for their blockers).
+      if (event._tag === 'Changed' && event.aggregateType === 'card' && event.aggregateId === held?.task.id) return 'head'
+      return undefined
+    },
+    pickStarts: true,
+    noted: (failure) => {
+      if (failure instanceof ApiError && failure.reason === 'ConnectorFailed' && failure.why === 'unauthorized')
+        setHostSaid(failure.message)
+      if (failure instanceof ApiError && (failure.reason === 'PushRefused' || failure.reason === 'GitFailed'))
+        setGitSaid({ message: failure.message, why: failure.why ?? null, detail: failure.detail ?? null })
+    },
+  })
+  const { snapshot, error } = conversation
+  const { setSnapshot, newest, mark, setError, fail, order, setShows, confirm, shown } = conversation.tools
   const status = useQuery(read.status()).data
   // Its merges as the window keeps them: pressed and not answered, or answered and not yet read back merged, wherever pressed.
   const shownChange = snapshot === null ? null : shownChangeOf(snapshot.task.changes)
@@ -445,17 +470,9 @@ export const useTask = (threadId: string): TaskModel => {
     heldNow.current = heldMerges
   })
   const agents = useMemo(() => status?.agents.filter(canPick) ?? [], [status])
-  // What its lead is still saying, while the window hears it.
-  const streaming = useStreamed(threadId, snapshot?.items ?? NO_ITEMS, undefined, snapshot?.conversationVersion)
-  // What its commands have printed so far, while they run.
-  const outputs = useOutputs(threadId, snapshot?.items ?? NO_ITEMS, snapshot?.session?.turnRunning ?? false)
-  const [failed, setError] = useState<string | null>(null)
-  const error = failed ?? (thread.error === null ? null : messageOf(thread.error))
-  // What is on its way to the runtime, by each press's key, so a press marks only its own control busy: how many of each.
-  const [under, setUnder] = useState<ReadonlyMap<string, number>>(new Map())
-  const busyNow = useMemo<ReadonlySet<string>>(() => new Set(under.keys()), [under])
-  // The task's presses, each its own: what fails is taken back whichever it was, an older one too.
-  const pressed = usePress()
+  // The task's own presses, each its own, in the order its conversation's are made in: what fails is taken back whichever
+  // it was, an older one too.
+  const pressed = usePress({ order })
   // Ship's route as the person chose it for the next Ship, and as pressed or changed under way, held until a read has it.
   // The choice is kept with the task it was made on, so another task's never shows on this one.
   const [choice, setChoice] = useState<{ readonly taskId: string; readonly route: ShipRoute | null } | null>(null)
@@ -469,19 +486,8 @@ export const useTask = (threadId: string): TaskModel => {
   const [refused, setRefused] = useState<string | null>(null)
   const [merging, setMerging] = useState<string | null>(null)
   const [mergeFailed, setMergeFailed] = useState<string | null>(null)
-  const [loadingEarlier, setLoadingEarlier] = useState(false)
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  const [newest] = useState(() => newestReads('head'))
-  const changed = useRef({ head: false, items: new Set<string>() })
   const taskId = snapshot?.task.id ?? null
   const hasChange = (snapshot?.task.changes.length ?? 0) > 0
-
-  /** Changes the thread as the window keeps it; nothing before it is first read. */
-  const setSnapshot = useCallback(
-    (change: (current: ThreadSnapshot) => ThreadSnapshot) =>
-      cache.setQueryData<ThreadSnapshot>(keys.thread(threadId), (current) => (current === undefined ? current : change(current))),
-    [cache, threadId],
-  )
 
   // A task with a pull request asks its host for news as it opens, rather than at the next turn of listening.
   useEffect(() => {
@@ -499,106 +505,6 @@ export const useTask = (threadId: string): TaskModel => {
     if (phase === 'ready' && taskId !== null && document.visibilityState === 'visible') client.seeTask({ taskId }).catch(() => undefined)
   }, [client, taskId, phase])
 
-  // Hidden while its screen is kept (`KeptScreens`) as well as gone: the read it gathered for goes, and so does the timer,
-  // or shown again it would gather what it hears for a read that never comes.
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current)
-      timer.current = undefined
-    },
-    [],
-  )
-
-  // What a code host or tracker said as it stopped taking Althar's sign-in, so the error offers signing in to it again.
-  const [hostSaid, setHostSaid] = useState<string | null>(null)
-  // A push that failed, or git: why and all git said, kept with its sentence so it goes when the error does.
-  const [gitSaid, setGitSaid] = useState<(ErrorMore & { readonly message: string }) | null>(null)
-  const fail = useCallback((failure: unknown) => {
-    setError(messageOf(failure))
-    if (failure instanceof ApiError && failure.reason === 'ConnectorFailed' && failure.why === 'unauthorized') setHostSaid(failure.message)
-    if (failure instanceof ApiError && (failure.reason === 'PushRefused' || failure.reason === 'GitFailed'))
-      setGitSaid({ message: failure.message, why: failure.why ?? null, detail: failure.detail ?? null })
-  }, [])
-
-  const arrived = useCallback(
-    (items: ReadonlyArray<ThreadItem>) => {
-      setSnapshot((current) => ({ ...current, items: mergeItems(current.items, items) }))
-    },
-    [setSnapshot],
-  )
-
-  /** What the window holds of the thread now, for a read that lands later. */
-  const held = useCallback(() => cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))?.items ?? [], [cache, threadId])
-
-  // What a burst of changes touched is read in one call, and shows in one write.
-  const readItems = useCallback(
-    (ids: Iterable<string>) => {
-      const asked = [...ids]
-      if (asked.length === 0) return Promise.resolve()
-      const version = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))?.conversationVersion
-      return newest.many(
-        asked,
-        client.getThreadItems(threadId, asked),
-        // One the thread keeps for Althar alone, such as what its lead could see, is nothing to draw, and nothing wrong.
-        (read) => {
-          if (cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))?.conversationVersion !== version) return
-          const found = [...read.values()].filter((item) => item !== null)
-          setSnapshot((current) => ({
-            ...current,
-            items: mergeItems(
-              current.items.filter((one) => read.get(one.id) !== null),
-              found,
-            ),
-          }))
-        },
-        fail,
-      )
-    },
-    [client, cache, threadId, newest, fail, setSnapshot],
-  )
-
-  // What the lead was last picked to, until the thread says it: a pick made before the last one was taken goes from there.
-  const lastPick = useRef<Choice | null>(null)
-  /**
-   * The thread's head again: its task, the agent working, the calls waiting.
-   * Its items stay as they are, but for those it may have moved on, read after
-   * it and published with it: what still waits its turn, and what else is
-   * asked. The thread never shows new work under an idle head, nor the turn
-   * running while what it took still waits in the queue.
-   */
-  const readHead = useCallback(
-    (also: Iterable<string> = []) =>
-      newest(
-        'head',
-        client.getThread({ threadId, limit: 0 }).finally(() => readItems(new Set([...also, ...waiting(held())]))),
-        (head) => {
-          const current = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))
-          if ((head.conversationVersion ?? 1) < (current?.conversationVersion ?? 1)) return
-          if (current !== undefined && head.conversationVersion !== current.conversationVersion) {
-            void newest('head', client.getThread({ threadId }), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
-            return
-          }
-          cache.setQueryData<ThreadSnapshot>(
-            keys.thread(threadId),
-            current === undefined ? head : { ...head, items: current.items, earlier: current.earlier },
-          )
-        },
-        fail,
-      ),
-    [client, cache, threadId, newest, readItems, held, fail],
-  )
-
-  const releaseUnstarted = useCallback(
-    (moves: ReadonlyArray<string>) =>
-      setSnapshot((current) => {
-        if (current.session !== null) return current
-        return { ...current, items: releasedReadings(current.items, moves) }
-      }),
-    [setSnapshot],
-  )
-  useUnstartedSend(snapshot?.session == null, snapshot?.items ?? [], readHead, releaseUnstarted)
-
-  /** Whether its pull request at `url` has merged, as the runtime has it now. */
   /** Whether its pull request at `url` has merged, as its host reads it now; merged, the task's head shown says so at once. */
   const landed = async (url: string) => {
     const head = await client.getThread({ threadId, limit: 0 })
@@ -624,136 +530,12 @@ export const useTask = (threadId: string): TaskModel => {
     [client, cache, threadId, newest, fail],
   )
 
-  /** Reads what the gathered changes touched. */
-  const readChanged = useCallback(() => {
-    timer.current = undefined
-    const { head, items } = changed.current
-    changed.current = { head: false, items: new Set() }
-    void (head ? readHead(items) : readItems(items))
-  }, [readHead, readItems])
-
-  useWatch((event) => {
-    // A command's output as far as it has come is useOutputs'; plan usage is the plan gauge's and the pickers'.
-    if (event._tag === 'Output' || event._tag === 'PlanUsage' || event._tag === 'Drafting') return
-    // What its lead is still saying is useStreamed's; the project's terminals are the status line's.
-    if (event._tag === 'Streaming' || event._tag === 'Terminals') return
-    // What Althar runs of the project, whole each time: this task's, which the pill over the composer shows.
-    if (event._tag === 'Launches')
-      return void setSnapshot((current) =>
-        current.project.id !== event.projectId
-          ? current
-          : { ...current, task: { ...current.task, launches: event.launches.filter((launch) => launch.taskId === current.task.id) } },
-      )
-    // Its project's rules, which belong to no thread: by their switch it may allow everything now, or no longer. Its head again.
-    const ofItsRules = event._tag === 'Changed' && event.aggregateType === 'policy' && event.projectId === snapshot?.project.id
-    // Its card, which belongs to no thread: what it waits for moved on, as a task it waits for did (tasks wait for their blockers).
-    const ofItsCard = event._tag === 'Changed' && event.aggregateType === 'card' && event.aggregateId === snapshot?.task.id
-    if (event.threadId !== threadId && !ofItsRules && !ofItsCard) return
-    // How full the lead's context is, as it says: kept on its session, which the composer shows.
-    if (event._tag === 'Context')
-      return void setSnapshot((current) =>
-        current.session === null
-          ? current
-          : { ...current, session: { ...current.session, context: { used: event.used, size: event.size } } },
-      )
-    // What it left running, whole each time: kept on its session too, which the pill over the composer shows.
-    if (event._tag === 'Background')
-      return void setSnapshot((current) =>
-        current.session === null ? current : { ...current, session: { ...current.session, background: event.background } },
-      )
-    if (event.aggregateType === 'thread_item') changed.current.items.add(event.aggregateId)
-    else changed.current.head = true
-    // A message delivered changes its input, not its item: read again what still shows as queued.
-    if (event.aggregateType === 'user_input') for (const id of waiting(held())) changed.current.items.add(id)
-    timer.current ??= setTimeout(readChanged, GATHER)
-  })
-
-  const earlierRequest = useRef<{ id: string | undefined; promise: Promise<void> } | null>(null)
-  const loadEarlier = useCallback(
-    (quiet = false) => {
-      if (earlierRequest.current?.id === threadId && earlierRequest.current) {
-        const pending = earlierRequest.current.promise
-        return quiet
-          ? pending
-          : pending.catch((error) => {
-              fail(error)
-              throw error
-            })
-      }
-      const first = snapshot?.items[0]
-      if (first === undefined || !snapshot?.earlier) return Promise.resolve()
-      setLoadingEarlier(true)
-      const request = client
-        .getThread({ threadId, before: first.sequence, limit: PAGE })
-        .then((page) => {
-          setSnapshot((current) =>
-            current.threadId === page.threadId && current.conversationVersion === page.conversationVersion
-              ? { ...current, items: mergeItems(current.items, page.items), earlier: page.earlier }
-              : current,
-          )
-        })
-        .catch((error) => {
-          if (!quiet) fail(error)
-          throw error
-        })
-        .finally(() => {
-          if (earlierRequest.current?.promise !== request) return
-          earlierRequest.current = null
-          setLoadingEarlier(false)
-        })
-      earlierRequest.current = { id: threadId, promise: request }
-      return request
-    },
-    [client, threadId, snapshot, setSnapshot, fail],
-  )
-
-  /** Marks a press under way, or no longer, by its key. */
-  const mark = useCallback(
-    (which: string, by: 1 | -1) =>
-      setUnder((now) => {
-        const next = new Map(now)
-        const count = (next.get(which) ?? 0) + by
-        if (count > 0) next.set(which, count)
-        else next.delete(which)
-        return next
-      }),
-    [],
-  )
-
   /**
-   * Once the thread's head, as the window holds it, is no longer `was`: a
-   * head read begun since is shown, the one asked for or one the runtime's
-   * word of the change began after it. Or once no read of the head is under
-   * way, where none could be shown, as one that failed.
-   */
-  const shownSince = useCallback(
-    (was: Task | undefined) =>
-      new Promise<void>((resolve) => {
-        const now = () => cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))?.task
-        if (now() !== was) return resolve()
-        const stop = cache.getQueryCache().subscribe(() => {
-          if (now() === was) return
-          stop()
-          resolve()
-        })
-        void newest.landed('head').then(() => {
-          stop()
-          resolve()
-        })
-      }),
-    [cache, threadId, newest],
-  )
-
-  /**
-   * Runs an action as a press (data/press.ts), says what went wrong if it
-   * did, and reads the thread's head again. It is under way by its own key
-   * (`which`), so nothing else shows as busy for it, until a head read begun
-   * after its answer is shown, so what it changed shows as it ends: a Push
-   * never shows its count from before it went. A read begun since, as the
-   * runtime's word of it arrives, is newer, and shows in its place; one
-   * landing out of turn never ends it. What it `shows` of the task is there
-   * from the press, over whatever is read, until that read is shown; what
-   * fails takes it back, whichever press it was, and the line says why.
+   * Runs an action as a press (data/press.ts), as its conversation runs its own: says what went wrong if it did, and
+   * reads the thread's head again. It is under way by its own key (`which`), so nothing else shows as busy for it, until a
+   * head read begun after its answer is shown, so what it changed shows as it ends: a Push never shows its count from
+   * before it went. What it `shows` of the task is there from the press, over whatever is read, until that read is shown;
+   * what fails takes it back, whichever press it was, and the line says why.
    */
   const act = useCallback(
     async (action: () => Promise<unknown>, which: string = presses.act, shows?: Shown | Showing) => {
@@ -764,7 +546,7 @@ export const useTask = (threadId: string): TaskModel => {
           setError(null)
           mark(which, 1)
           press = at
-          if (showing !== undefined) setShows((now) => new Map([...now, [at, showing]]))
+          if (showing !== undefined) setShows((now) => new Map([...now, [at, overTask(showing)]]))
         },
         send: action,
         back: (failure, at) => {
@@ -772,19 +554,9 @@ export const useTask = (threadId: string): TaskModel => {
           fail(failure)
         },
       })
-      // What it shows holds until the task is read again from here: the runtime's word from then on.
-      const was = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))?.task
-      void readHead()
-      await shownSince(was)
-      // Confirmed, it supersedes every earlier press of its setting still waiting: those show no more, whenever they answer.
-      const setting = kept ? showing?.setting : undefined
-      setShows((now) => {
-        const left = [...now].filter(([one, it]) => one !== press && (setting === undefined || one > press || it.setting !== setting))
-        return left.length === now.size ? now : new Map(left)
-      })
-      mark(which, -1)
+      await confirm(which, press, kept ? showing?.setting : undefined)
     },
-    [pressed, readHead, shownSince, fail, mark, cache, threadId, setShows],
+    [pressed, setError, mark, setShows, fail, confirm],
   )
 
   /** A press here is over: the window's record of each merge, by its address, says where it stands from here. */
@@ -797,68 +569,6 @@ export const useTask = (threadId: string): TaskModel => {
   /** Runs an action on the task, once it has been read, as `act` does: by its key, showing what it changes. */
   const onTask = (action: (taskId: string) => Promise<unknown>, which: string = presses.act, shows?: Shown | Showing) =>
     act(async () => (snapshot === null ? undefined : action(snapshot.task.id)), which, shows)
-
-  /**
-   * What the person sends shows at once, as the window's copy until the
-   * store's arrives; gone again if the send fails. Whether Althar has it, so
-   * what was sent can go back in the composer when it doesn't. Althar has it
-   * once the action says so (`accepted`), or once it succeeds: what fails
-   * after, such as starting the lead that reads it, is said, but the message
-   * stays where it is, so it is never sent twice.
-   */
-  const shown = (
-    text: string,
-    disposition: 'after_current' | 'interrupt_and_continue',
-    action: (accepted: (reading?: boolean) => void) => Promise<unknown>,
-    images: Outgoing | undefined,
-    // Behind a turn running it waits its turn; handed to another agent, it is that one's first.
-    queued = disposition === 'interrupt_and_continue' || queueShown(snapshot?.session ?? null, true, snapshot?.accepting),
-  ) => {
-    let id = ''
-    setSnapshot((current) => {
-      const next = sending(current.items, {
-        text,
-        queued,
-        interrupting: disposition === 'interrupt_and_continue',
-        ...(images?.dictated === true ? { dictated: true } : {}),
-        ...(images === undefined ? {} : { pictures: images.pictures, files: images.attached }),
-        ...(images?.comments === undefined ? {} : { comments: images.comments }),
-      })
-      id = next.id
-      return { ...current, items: next.items }
-    })
-    let accepted = false
-    const accept = (reading = true) => {
-      if (!accepted) {
-        accepted = true
-        images?.onAccepted?.()
-      }
-      if (!reading) {
-        setSnapshot((current) => ({ ...current, items: releasedReadings(current.items, [`message:${id}`]) }))
-      }
-    }
-    return act(async () => {
-      try {
-        await action(accept)
-        accept()
-      } catch (failure) {
-        if (!accepted) setSnapshot((current) => ({ ...current, items: unsent(current.items, id, text) }))
-        else {
-          setSnapshot((current) => ({ ...current, items: releasedReadings(current.items, [`message:${id}`]) }))
-        }
-        throw failure
-      }
-    }, presses.send).then(() => accepted)
-  }
-
-  /** Out of the queue at once, held so until a read of it says so; back as it was where the lead already had it. */
-  const withdraw = (itemId: string) => setWithdrawn((now) => new Set([...now, itemId]))
-  const restore = (itemId: string) =>
-    setWithdrawn((now) => {
-      const next = new Set(now)
-      next.delete(itemId)
-      return next
-    })
 
   /** Settles it, or keeps it for later, shown at once as its card will be; one the runtime answered without moving says so. */
   const settle = (how: 'done' | 'kept', which: Doing) =>
@@ -880,8 +590,8 @@ export const useTask = (threadId: string): TaskModel => {
 
   return {
     snapshot,
-    streaming,
-    outputs,
+    streaming: conversation.streaming,
+    outputs: conversation.outputs,
     agents,
     agentsKnown: status !== undefined,
     error,
@@ -906,12 +616,13 @@ export const useTask = (threadId: string): TaskModel => {
     },
     mergeAwaits: (url) =>
       (awaitingMerges.has(url) || heldMerges.has(url)) && merging !== url && !pressedMerges.has(url) && !pressedByUrl.has(url),
-    pending: under.has(presses.send),
+    pending: conversation.pending,
     // A merge its queue took out again is the person's, Merge no longer busy, though its press hasn't answered.
-    doing: [...under.keys()].find((key) => !OWN.has(key) && !(key === doing.accept && merging !== null && takenOut.has(merging))) ?? null,
-    busy: busyNow,
-    loadingEarlier,
-    loadEarlier,
+    doing:
+      [...conversation.busy].find((key) => !OWN.has(key) && !(key === doing.accept && merging !== null && takenOut.has(merging))) ?? null,
+    busy: conversation.busy,
+    loadingEarlier: conversation.loadingEarlier,
+    loadEarlier: conversation.loadEarlier,
     readFiles,
     send: (body, start, images) =>
       shown(
@@ -961,13 +672,7 @@ export const useTask = (threadId: string): TaskModel => {
         presses.act,
         { setting: 'goal', show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, control) }) },
       ),
-    sendNow: (body, images) =>
-      shown(
-        body,
-        'interrupt_and_continue',
-        () => client.send({ threadId, body, disposition: 'interrupt_and_continue', ...sentWith(images) }),
-        images,
-      ),
+    sendNow: conversation.sendNow,
     // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks (what an undo takes back): it stays, busy, so a refusal lands in it.
     undoTurn: async (itemId) => {
       mark(presses.undo, 1)
@@ -982,88 +687,18 @@ export const useTask = (threadId: string): TaskModel => {
         mark(presses.undo, -1)
       }
     },
-    takeBack: (itemId, refused) => {
-      // What is still on its way has nothing to take back yet.
-      if (isSending(itemId)) return false
-      setError(null)
-      // Out of the queue from the press until a read of it says so, whatever lands before: the runtime's word of it reads it.
-      withdraw(itemId)
-      client.takeBack({ itemId }).catch((failure: unknown) => {
-        restore(itemId)
-        fail(failure)
-        refused?.()
-      })
-      return true
-    },
-    sendQueuedNow: (itemId, body, images, unsent) => {
-      if (isSending(itemId)) return
-      setError(null)
-      withdraw(itemId)
-      // Taken back first, so one the lead already read is never said twice: the copy shown goes, and it stays where it was.
-      let taken = false
-      void shown(
-        body,
-        'interrupt_and_continue',
-        async () => {
-          try {
-            await client.takeBack({ itemId })
-          } catch (failure) {
-            restore(itemId)
-            throw failure
-          }
-          taken = true
-          await client.send({ threadId, body, disposition: 'interrupt_and_continue', ...sentWith(images) })
-        },
-        images,
-      ).then((sent) => {
-        if (!sent && taken) unsent?.()
-      })
-    },
+    takeBack: conversation.takeBack,
+    sendQueuedNow: conversation.sendQueuedNow,
+    // Interrupted, its goal pauses, as the runtime pauses it: written here, where what it shows is read with it.
     interrupt: () =>
       act(() => client.interrupt({ threadId }), presses.act, {
         setting: 'goal',
         show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, { action: 'pause' }) }),
       }),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    compact: () => act(() => client.compactContext({ threadId })),
-    // On its way as a send is: what it sends again shows as going at once, not as not sent.
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    tryAgain: () => act(() => client.tryAgain({ threadId }), presses.send),
-    // oxlint-disable-next-line althar/press-at-once -- The picker shows the pick from the press, held until this answers whether it was taken.
-    choose: async (choice) => {
-      setError(null)
-      let taken = true
-      try {
-        // As the cache has it now, not as this render had it: a head read may have landed since.
-        const session = (cache.getQueryData<ThreadSnapshot>(keys.thread(threadId)) ?? snapshot)?.session
-        // A thread the runtime no longer holds can't be moved: the choice starts the lead on it instead. While it is held, or another session takes it
-        // over after the one going out let it go, the choice changes the lead it has: from what it was last picked to, else what the runtime holds for its
-        // next turn, else what it is on, so a pick back to what it is on cancels the one before.
-        if (session == null || (!session.held && session.handover !== true)) await client.startSession(startOf(threadId, choice))
-        else {
-          const from = lastPick.current ?? upcomingOn(session) ?? runningOn(session)
-          // With it, or going to it with a switch asked for a moment ago: the same agent again keeps its session.
-          const holding = lastPick.current ?? runningOn(session)
-          lastPick.current = choice
-          await moveTo(client, threadId, from, choice, holding)
-        }
-      } catch (failure) {
-        // Said where the thread says what went wrong; the picker goes back to what it was.
-        fail(failure)
-        taken = false
-      }
-      // The runtime has it as who leads next, or the lead as it was: read now, so the picker is told by the thread, not by the window.
-      // The pick stands as the last until that read has landed: one made before it goes from here, not from the thread as it was.
-      try {
-        await readHead()
-        await newest.landed('head')
-      } finally {
-        if (lastPick.current === choice) lastPick.current = null
-      }
-      return taken
-    },
-    handOver: (choice, body, images) =>
-      shown(body, 'after_current', () => client.switchAgent({ ...startOf(threadId, choice), body, ...sentWith(images) }), images, false),
+    compact: conversation.compact,
+    tryAgain: conversation.tryAgain,
+    choose: conversation.choose,
+    handOver: conversation.handOver,
     stop: () =>
       onTask((taskId) => client.stopTask({ taskId }), presses.act, {
         setting: 'goal',
@@ -1219,11 +854,7 @@ export const useTask = (threadId: string): TaskModel => {
     dropChange: (change) => onTask((taskId) => client.dropChange({ taskId, change })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     handOverHeld: (to) => onTask((taskId) => client.handOverHeld({ taskId, ...to })),
-    answerQuestion: (attentionId, answers) =>
-      client.answerQuestion({ attentionId, answers }).then(
-        () => null,
-        (failure: unknown) => messageOf(failure),
-      ),
+    answerQuestion: conversation.answerQuestion,
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     markReady: (url) =>
       act(
@@ -1433,23 +1064,17 @@ export const useTask = (threadId: string): TaskModel => {
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     discardReview: (draftId) => act(() => client.discardReviewDraft({ draftId })),
-    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    fileIssueDraft: (draftId) => act(() => client.fileIssueDraft({ draftId })),
+    fileIssueDraft: conversation.fileIssueDraft,
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     fileIssueDrafts: (draftIds) =>
       act(async () => {
         for (const draftId of draftIds) await client.fileIssueDraft({ draftId })
       }, presses.fileIssues),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft({ draftId, ...edit })),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardIssueDraft: (draftId) => act(() => client.discardIssueDraft({ draftId })),
-    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    applyIssueChanges: (changesId) => act(() => client.applyIssueChanges({ changesId })),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardIssueChanges: (changesId) => act(() => client.discardIssueChanges({ changesId })),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    preferIssueCards: (atOnce) => act(() => client.preferIssueCards({ threadId, atOnce })),
+    changeIssueDraft: conversation.changeIssueDraft,
+    discardIssueDraft: conversation.discardIssueDraft,
+    applyIssueChanges: conversation.applyIssueChanges,
+    discardIssueChanges: conversation.discardIssueChanges,
+    preferIssueCards: conversation.preferIssueCards,
     // Shown at once on the issue it names, by the task's tie to it or its key; with none named, on the task's first.
     setIssuePart: (partOf, issue) =>
       onTask((taskId) => client.setTaskIssuePart({ taskId, partOf, ...(issue === undefined ? {} : { issue }) }), presses.act, {
@@ -1500,10 +1125,8 @@ export const useTask = (threadId: string): TaskModel => {
       })
       return went
     },
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopLaunch: (id) => act(() => client.stopLaunch({ id })),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    clearLaunch: (id) => act(() => client.clearLaunch({ id })),
-    dismissError: () => setError(null),
+    stopLaunch: conversation.stopLaunch,
+    clearLaunch: conversation.clearLaunch,
+    dismissError: conversation.dismissError,
   }
 }

@@ -5,7 +5,7 @@ import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRo
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId, taskLifecycle, transition } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
-import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema, Stream } from 'effect'
+import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { Background } from './Background'
 import { Busy, type Order } from './Busy'
@@ -22,6 +22,7 @@ import { evidenceForReview } from './evidence'
 import { externalWaitOf } from './externalWaits'
 import { keptGoing } from './Failures'
 import { branchOnFirstWrite, unbranched } from './firstWrite'
+import { FollowUps } from './FollowUps'
 import { commitOf, git } from './git'
 import { Instance } from './Instance'
 import { Issues } from './Issues'
@@ -2939,18 +2940,20 @@ export class Runs extends Context.Service<
         ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not keep where the person’s turn began', cause))),
       )
 
-      // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs.
-      const events = yield* live.subscribe
-      yield* background.run('Runs.watch', (loop) =>
-        Stream.runForEach(events, (event) =>
-          loop.round(
-            provide(watch(event)).pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
-              ),
-            ),
+      // Each turn a step's agent ends, and each session that goes, is checked for the report its step needs. A turn's end is
+      // checked as what follows from it (FollowUps.ts), in its place among what Live says of sessions, the person and the
+      // connection, which `Runs.watch` hears; after a restart, which carries a step on itself (runRecovery.ts), only a quick
+      // task's first write is looked for again, which is safe twice: it branches only a worktree with no branch yet.
+      const checked = (effect: Effect.Effect<void, unknown, Store>) =>
+        provide(effect).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a step after its turn', cause),
           ),
-        ),
+        )
+      yield* (yield* FollowUps).afterTurn(
+        'Runs.afterTurn',
+        (turn, { afterRestart }) => checked(afterRestart ? firstWriteOn(turn.threadId) : watch(turn)),
+        { among: { name: 'Runs.watch', events: yield* live.subscribe, heard: (event) => checked(watch(event)) } },
       )
 
       /** A step's agent stalled, went round in circles or ran past its budget, beyond what Althar could do: the step needs the person. */

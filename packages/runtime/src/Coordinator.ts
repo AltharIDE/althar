@@ -38,6 +38,7 @@ import { Agents, RuntimeConfig } from './Config'
 import { AttachRefused, ChangeRefused, NotFound, TaskRefused } from './errors'
 import { taskShown } from './evidence'
 import { branchOnFirstWrite } from './firstWrite'
+import { FollowUps, type TurnEnd } from './FollowUps'
 import { commitsOf } from './git'
 import { Instance } from './Instance'
 import { IssueDrafts, refusedDraft } from './IssueDrafts'
@@ -166,6 +167,7 @@ type Store =
   | Instance
   | Errands
   | Live
+  | FollowUps
   | Agents
   | SignIns
   | Sessions
@@ -1162,9 +1164,8 @@ export class Coordinator extends Context.Service<
        * own tool reply said to propose its plan, and a failed propose_plan, or one never made, looks the same to it as
        * one that worked (list_tasks said "planned" once). The person's stopping the turn, or a failed one, tells it nothing.
        */
-      const unplannedNews = (event: LiveEvent) =>
+      const unplannedNews = (event: TurnEnd) =>
         Effect.gen(function* () {
-          if (event._tag !== 'TurnEnded') return
           const made = draftedThisTurn.get(event.threadId)
           if (made === undefined) return
           draftedThisTurn.delete(event.threadId)
@@ -1184,9 +1185,10 @@ export class Coordinator extends Context.Service<
           })
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell the coordinator its draft has no plan', cause)))
       const background = yield* Background
-      const unplanned = yield* live.subscribe
-      yield* background.run('Coordinator.unplanned', (loop) =>
-        Stream.runForEach(unplanned, (event) => loop.round(provide(unplannedNews(event)))),
+      // As what follows from a turn's end (FollowUps.ts). After a restart nothing is told: what it drafted in its turn was the
+      // launch's to know, so nothing is told twice.
+      yield* (yield* FollowUps).afterTurn('Coordinator.unplanned', (turn, { afterRestart }) =>
+        afterRestart ? Effect.void : provide(unplannedNews(turn)),
       )
 
       /*
