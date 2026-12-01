@@ -290,9 +290,25 @@ check(ts, 'call-rules', callRules, {
     { code: `const bare = Rpc.make('ListThings', { success: Things, error: ApiError })`, errors: [{ messageId: 'unruled' }] },
     {
       code: `const late = ruled(Schema.Void, Rpc.make('ListThings', { success: Things, error: ApiError }))`,
-      errors: [{ messageId: 'unruled' }],
+      errors: [{ messageId: 'unruled' }, { messageId: 'unruled' }],
     },
     { code: `const opened = call('GetThing', {}, Thing).annotate(SocketAllowed, true)`, errors: [{ messageId: 'annotated' }] },
+    // Nor merged on, nor on every call of a group at once.
+    {
+      code: `const merged = call('GetThing', {}, Thing).annotateMerge(Context.make(Open, true))`,
+      errors: [{ messageId: 'annotated' }],
+    },
+    { code: `const all = RpcGroup.make(call('GetThing', {}, Thing)).annotateRpcs(Traced, true)`, errors: [{ messageId: 'annotated' }] },
+    // A rule's annotation by another name, or read from where it is kept.
+    { code: `import { SocketAllowed as Open } from './rpc'`, errors: [{ messageId: 'annotated' }] },
+    { code: `const opened = call('GetThing', {}, Thing).annotate(rpc.SocketAllowed, true)`, errors: [{ messageId: 'annotated' }] },
+    // Effect's RPC by another name, an RPC made another way, and one already ruled given to ruled again.
+    { code: `import { Rpc as R } from 'effect/rpc'`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const custom = ruled(Rpc.custom('GetThing'), { socket: true })`,
+      errors: [{ messageId: 'unruled' }, { messageId: 'unruled' }],
+    },
+    { code: `const again = ruled(call('GetThing', {}, Thing, { admin: true }), { socket: true })`, errors: [{ messageId: 'unruled' }] },
     {
       code: `const both = Rpc.make('WatchThings', { success: Thing, error: ApiError, stream: true }).annotate(Lane, 'background')`,
       errors: [{ messageId: 'annotated' }, { messageId: 'unruled' }],

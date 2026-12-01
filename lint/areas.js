@@ -69,16 +69,37 @@ export const callRules = defineRule({
     },
   },
   create(context) {
+    const isRpcMake = (node) =>
+      node?.type === 'CallExpression' &&
+      node.callee.type === 'MemberExpression' &&
+      node.callee.object.type === 'Identifier' &&
+      node.callee.object.name === 'Rpc' &&
+      node.callee.property.type === 'Identifier' &&
+      node.callee.property.name === 'make'
     return {
+      // An area has no use for a rule's annotation, nor for Effect's RPC by another name: either would get past the rest.
+      ImportSpecifier(node) {
+        const imported = node.imported.type === 'Identifier' ? node.imported.name : node.imported.value
+        if (RULES.has(imported)) context.report({ node, messageId: 'annotated' })
+        if (imported === 'Rpc' && node.local.name !== 'Rpc') context.report({ node, messageId: 'unruled' })
+      },
+      MemberExpression(node) {
+        if (node.property.type === 'Identifier' && RULES.has(node.property.name)) context.report({ node, messageId: 'annotated' })
+      },
       CallExpression(node) {
         const callee = node.callee
+        // `ruled` takes an RPC as Effect makes it, so it can't say again what another's rules said.
+        if (callee.type === 'Identifier' && callee.name === 'ruled' && !isRpcMake(node.arguments[0]))
+          context.report({ node, messageId: 'unruled' })
         if (callee.type !== 'MemberExpression' || callee.property.type !== 'Identifier') return
-        if (callee.object.type === 'Identifier' && callee.object.name === 'Rpc' && callee.property.name === 'make') {
+        if (callee.object.type === 'Identifier' && callee.object.name === 'Rpc') {
           const parent = node.parent
           const given = parent?.type === 'CallExpression' && parent.callee.type === 'Identifier' && parent.callee.name === 'ruled'
-          if (!given || parent.arguments[0] !== node) context.report({ node, messageId: 'unruled' })
+          if (callee.property.name !== 'make' || !given || parent.arguments[0] !== node) context.report({ node, messageId: 'unruled' })
         }
-        if (callee.property.name === 'annotate' && node.arguments[0]?.type === 'Identifier' && RULES.has(node.arguments[0].name))
+        const name = callee.property.name
+        if (name === 'annotateMerge' || name === 'annotateRpcs') context.report({ node, messageId: 'annotated' })
+        if (name === 'annotate' && node.arguments[0]?.type === 'Identifier' && RULES.has(node.arguments[0].name))
           context.report({ node, messageId: 'annotated' })
       },
     }

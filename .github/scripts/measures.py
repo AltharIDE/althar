@@ -141,6 +141,8 @@ def across_features(sources):
         feature = path.split('/')[0]
         for match in ANY_IMPORT.finditer(source):
             target = os.path.normpath(os.path.join(os.path.dirname(path), next(group for group in match.groups() if group))).replace(os.sep, '/')
+            # Out of the features' folder and back in is an import of a feature too.
+            target = target.removeprefix('../features/')
             if not target.startswith('../') and target.split('/')[0] != feature:
                 found += 1
     return found

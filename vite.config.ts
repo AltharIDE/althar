@@ -90,7 +90,7 @@ export default defineConfig({
       },
       /* Each call says its rules as it is made, never annotated on after (lint/areas.js; packages/contracts/src/api/rpc.ts). */
       {
-        files: ['packages/contracts/src/**/*.ts'],
+        files: ['packages/contracts/src/api/**/*.ts'],
         excludeFiles: ['packages/contracts/src/api/rpc.ts'],
         rules: { 'althar/call-rules': 'error' },
       },

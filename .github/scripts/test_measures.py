@@ -125,6 +125,11 @@ class Counts(unittest.TestCase):
             'desktop-cross-feature-imports': 4,
         })
 
+    def test_counts_an_import_of_another_feature_that_goes_out_of_the_features_and_back(self):
+        tree = {'apps/desktop/src/renderer/features/board/BoardView.tsx': "import { useTask } from '../../features/task/useTask'",
+                'apps/desktop/src/renderer/features/board/own.ts': "import { lane } from '../../features/board/lanes'\nimport { keys } from '../../data/reads'"}
+        self.assertEqual(Tree({**RUNTIME, **tree}).count()['desktop-cross-feature-imports'], 1)
+
     def test_counts_the_methods_the_desktop_client_writes_by_hand(self):
         self.assertEqual(Tree({**RUNTIME, **CLIENT}).count()['desktop-client-methods'], 4)
 
