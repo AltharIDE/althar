@@ -183,6 +183,52 @@ Its first slices start beside Phase 1.
   its status, from the domain lifecycles, with the fact in the same statement
   and rows decoded with schemas. Illegal edges are logged for a release before
   they are refused. In order: node attempts, tasks, runs, attention requests.
+  Landed, its first slice: the helper, `move` (`packages/runtime/src/records.ts`),
+  which moves a row's state from where its caller needs it to stand, or from
+  wherever it stands, with what else changes and its next revision, in one
+  statement, each edge checked against its lifecycle in `@althar/domain`; one
+  the lifecycle forbids is logged, with where the row stood and whose move it
+  was, and made all the same. Issue changes move through it, along a lifecycle
+  the domain now draws as doc 06 says it. A node attempt's state is written only
+  by `nodeAttempts.ts`, which admits an attempt and moves it from where it really
+  stands: its 27 writers call it, each naming itself, and their measure is 1.
+  Left: Plans, Reviews, IssueDrafts and the worker ledger onto `move`; the fact
+  in the same statement and rows decoded with schemas; tasks, runs and attention
+  requests; and refusing what the lifecycle forbids, once each edge below is
+  decided. These are the edges node attempts take that their lifecycle forbids,
+  seen in the runtime's tests or read from the code, each logged now with its
+  caller. Each is a decision: the lifecycle and doc 05 draw it, or the code takes
+  another way.
+  - **admitted to held**: a step that waits before it starts, for a place
+    (`Runs.waitForPlace`), for its checkout (`runCheckouts.holdForCheckout`), or
+    for a reset, its agent nearly out (`runCapacity.holdForLimit`).
+  - **held to admitted**: a held step given its place (`Runs.startPlaced`),
+    handed on from a usage limit (`runRecovery.handOverHeld`), or done waiting
+    on something outside (`runRecovery.pollExternal`).
+  - **waiting_attention to held**: a step the person answered, or a restart
+    stopped, waiting for a place (`Runs.waitForPlace`), or for a reset
+    (`runRecovery.waitForReset`).
+  - **admitted or held to waiting_attention**: a step that couldn't start, or
+    held and not handed on, asks the person (`Runs.stuckAsked`); one a restart
+    stopped before it started, whose lead asked a question, waits on the answer
+    (`runRecovery.interrupted`).
+  - **failed to waiting_attention**: a stuck call reopened as its answer failed
+    to carry on, its attempt back out of an end (`runRecovery.reopenStuck`).
+  - **running, waiting_attention or held to cancelled**, without cancelling: a
+    task stopped (`Tasks.suspend`) or unstarted (`Runs.unstart`), its project
+    removed (`Projects.remove`), its review skipped (`runPlanChanges.skipReview`),
+    its stopped run replaced by a Ship (`runShipping.ship`), or a step skipped
+    or abandoned as the person answered (`runRecovery.carryOn`). The sweeps of
+    a stop, an unstart, a removal and a Ship take `ready`, `verifying`,
+    `uncertain` and `reconciling` to cancelled too, though nothing writes those
+    states.
+  - **admitted, waiting_attention or held to failed**: a step handed to another
+    agent, or tried again, ends failed (`runRecovery.carryOn`): the lifecycle
+    ends a handover as `superseded`, and fails an attempt only from running,
+    verifying or reconciling.
+  - **admitted or waiting_attention to succeeded**: a step's report kept while
+    it waits on the person, or before it ran (`Runs.ended`, from `finish_step`,
+    a review's verdict, and a round or an aside that ends quietly).
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
 
@@ -217,7 +263,7 @@ work in flight follows, rather than a refactor under it.
 | Code-host and agent name comparisons in the runtime | 62 and 58 | `measures.json` |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice | `measures.json` |
-| Places that write a status | 26 node attempts, 21 attention requests, 12 tasks | `measures.json` |
+| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose | `measures.json` |
 | Quarantined tests | 12 | each run's summary |
