@@ -18,8 +18,7 @@ import { redacted } from './gitSaid'
 import { bounded } from './readChecks'
 import { ActionNotPerformed, ToolRefused } from './toolErrors'
 import { toolRefusalOf } from './toolRefusal'
-import type { Tool } from './toolDefinition'
-import type { ToolAccess } from './ToolServer'
+import { defineTool, POOL } from './toolDefinition'
 
 /*
  * The coordinator's part in a release (ADR-081, "A release"): it tags the
@@ -75,9 +74,6 @@ const wordInput = {
   step: { type: 'string', description: 'That errand’s step, by its key.' },
 }
 
-const decode = <S extends Schema.Top>(schema: S, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)))
-
 /** A name git takes for a tag, and never one read as an option or a path out. */
 const tagName = (asked: string) => {
   const name = asked.trim().replace(/^refs\/tags\//, '')
@@ -105,7 +101,7 @@ const sha = (commit: string) => commit.slice(0, 8)
 
 // ---- Tags -------------------------------------------------------------------
 
-const TagAsked = Schema.Struct({
+export const TagAsked = Schema.Struct({
   tag: Schema.String,
   repository: Schema.optional(Schema.NullOr(Schema.String)),
   commit: Schema.optional(Schema.NullOr(Schema.String)),
@@ -120,9 +116,8 @@ const TagAsked = Schema.Struct({
  * none. Read first: a tag on that commit already is done; one on another
  * commit is refused unless they asked to move it.
  */
-const pushTag = (projectId: string, input: unknown) =>
+const pushTag = (projectId: string, asked: typeof TagAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* decode(TagAsked, input)
     const name = yield* tagName(asked.tag)
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
     const named = asked.commit?.trim() || null
@@ -221,9 +216,8 @@ const releaseLine = (host: CodeHost, tag: string, release: Release | null) => {
 }
 
 /** A tag's release as its host has it, and the runs on the tag, with what each waits on. */
-const readRelease = (projectId: string, input: unknown) =>
+const readRelease = (projectId: string, asked: typeof ReleaseAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* decode(ReleaseAsked, input)
     const name = yield* tagName(asked.tag)
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
     const tag = yield* viaHost(host.tag(repository, name))
@@ -268,9 +262,8 @@ const waitingOn = (runs: ReadonlyArray<Run>, gate: string | null, workflow: stri
  * or only the person can (Bitbucket's manual steps), it says so with the
  * host's button, and nothing is done.
  */
-const approveRun = (projectId: string, input: unknown) =>
+const approveRun = (projectId: string, asked: typeof ApproveAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* decode(ApproveAsked, input)
     const name = yield* tagName(asked.tag)
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
     const gate = asked.gate?.trim() || null
@@ -408,9 +401,8 @@ const filesOf = (projectId: string, paths: ReadonlyArray<string>) =>
  * GitHub's draft made public; GitLab's release made; on Bitbucket Cloud, its
  * files put in Downloads. Read first: one out already is done.
  */
-const publishRelease = (projectId: string, input: unknown) =>
+const publishRelease = (projectId: string, asked: typeof PublishAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* decode(PublishAsked, input)
     const name = yield* tagName(asked.tag)
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
     const paths = asked.files ?? []
@@ -487,9 +479,8 @@ const RerunAsked = Schema.Struct({
 })
 
 /** Runs the newest failed run's failed jobs on a tag again, as for ones that may have failed by chance. */
-const rerunFailed = (projectId: string, input: unknown) =>
+const rerunFailed = (projectId: string, asked: typeof RerunAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* decode(RerunAsked, input)
     const name = asked.tag.trim()
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
     const workflow = asked.workflow?.trim().toLowerCase() || null
@@ -527,9 +518,8 @@ const RELEASE_WORDS = /\btags?\b|release|publish|deploy|environment:/i
  * coordinator's copy of it. The coordinator says them as a line a step,
  * with each one's kind, and keeps them as a project note.
  */
-const readReleaseSteps = (projectId: string, input: unknown) =>
+const readReleaseSteps = (projectId: string, asked: typeof StepsAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* decode(StepsAsked, input)
     const sql = yield* SqlClient.SqlClient
     const config = yield* RuntimeConfig
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
@@ -620,9 +610,8 @@ const branchNameOf = (asked: string) =>
  * from the person's clone, never forced, so a branch there already is never
  * moved: one at that commit is done, one elsewhere refused.
  */
-const createBranch = (projectId: string, input: unknown) =>
+const createBranch = (projectId: string, asked: typeof BranchAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* decode(BranchAsked, input)
     const branch = yield* branchNameOf(asked.branch)
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
     const clone = yield* cloneOf(projectId, asked.repository, repository.path)
@@ -703,9 +692,8 @@ const PullAsked = Schema.Struct({
  * on the person's word: a release branch back into main, as its fixes go
  * there too. One open from that branch already is done.
  */
-const openPullRequest = (projectId: string, input: unknown) =>
+const openPullRequest = (projectId: string, asked: typeof PullAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* decode(PullAsked, input)
     const from = yield* branchNameOf(asked.from)
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
     const into = asked.into?.trim() || repository.defaultBranch
@@ -777,141 +765,146 @@ const actionIn = (
 export const tagOnHost = (
   provide: <A, E>(effect: Effect.Effect<A, E, Needs>) => Effect.Effect<A, E>,
   projectId: string,
-  input: unknown,
-): Effect.Effect<AskedAction, ToolRefused> => actionIn(provide, pushTag(projectId, input))
+  asked: typeof TagAsked.Type,
+): Effect.Effect<AskedAction, ToolRefused> => actionIn(provide, pushTag(projectId, asked))
 
-/** The coordinator's release tools, each run in its context by `provide`. */
-export const releaseTools = (
-  provide: <A, E>(effect: Effect.Effect<A, E, Needs>) => Effect.Effect<A, E>,
-  ordinary: (
-    name: string,
-    description: string,
-    input: Readonly<Record<string, unknown>>,
-    call: (access: ToolAccess, input: unknown) => Effect.Effect<string, unknown, Needs>,
-  ) => Tool,
-): ReadonlyArray<Tool> => {
-  // What can't be undone: the read and the act run in the coordinator's context, and Errands decides whether they run at all.
-  const asked = (
-    name: string,
-    description: string,
-    input: Readonly<Record<string, unknown>>,
-    action: (projectId: string, input: unknown) => Effect.Effect<Made, unknown, Needs>,
-  ): Tool => ({
-    name,
-    kind: 'asked-for',
-    description,
-    input,
-    action: (value, access) => actionIn(provide, action(access.projectId, value)),
-  })
-  return [
-    asked(
-      'push_tag',
+/**
+ * The coordinator's release tools, for leads too but push_tag, which a lead has its own of (changeLeadTools.ts). What can't
+ * be undone is asked-for: its read and act run in the coordinator's context, by `provide`, and Errands decides whether
+ * they run at all.
+ */
+export const releaseTools = (provide: <A, E>(effect: Effect.Effect<A, E, Needs>) => Effect.Effect<A, E>) => [
+  defineTool({
+    name: 'push_tag',
+    roles: 'coordinator',
+    description:
       "Tags a commit on the code host, on the person's word: the commit their words name (commit: a commit or a branch), or else the default branch's latest. Made by Althar, never forced. A tag already on that commit is done; one on another commit is refused unless they asked to move it (move); delete deletes one. A tag often starts a release's CI. It can't be taken back, so it needs their message in this turn (message) or an open errand's step (errand, step). An errand's step binds target `<owner/repo> tag <tag>` and request {tag, commit?, move?, delete?}, as given, and no head or branch: the commit goes in the request. For a task that will merge later, commit: task:<slug> tags its PR’s exact landed commit, including after the default branch moves; keep it after the merge step with wait {kind: task_merged, target: <slug>}.",
-      {
-        type: 'object',
-        properties: {
-          tag: { type: 'string', description: 'The tag: v0.7.0.' },
-          commit: {
-            type: 'string',
-            description:
-              'The commit, or a branch, it goes on. Use task:<slug> for the task’s landed PR commit. Leave it out for the default branch’s latest.',
-          },
-          repository: { type: 'string', description: 'The repository, by name. Needed only in a project of several.' },
-          move: { type: 'boolean', description: 'Move a tag that is on another commit: only when the person asked to.' },
-          delete: { type: 'boolean', description: 'Delete the tag: only when the person asked to.' },
-          ...wordInput,
+    input: {
+      type: 'object',
+      properties: {
+        tag: { type: 'string', description: 'The tag: v0.7.0.' },
+        commit: {
+          type: 'string',
+          description:
+            'The commit, or a branch, it goes on. Use task:<slug> for the task’s landed PR commit. Leave it out for the default branch’s latest.',
         },
-        required: ['tag'],
+        repository: { type: 'string', description: 'The repository, by name. Needed only in a project of several.' },
+        move: { type: 'boolean', description: 'Move a tag that is on another commit: only when the person asked to.' },
+        delete: { type: 'boolean', description: 'Delete the tag: only when the person asked to.' },
+        ...wordInput,
       },
-      pushTag,
-    ),
-    asked(
-      'create_branch',
+      required: ['tag'],
+    },
+    decode: TagAsked,
+    action: (asked, access) => actionIn(provide, pushTag(access.projectId, asked)),
+  }),
+  defineTool({
+    name: 'create_branch',
+    roles: POOL,
+    description:
       "Makes a branch on the code host, on the person's word only, never on your own initiative: from a branch, a tag or a commit (from), the default branch's latest without, such as release/0.8.0 from main or from v0.7.0. Pushed by Althar, never forced: a branch there already on that commit is done, one elsewhere is refused. A task then works toward it with toward. Their message in this turn (message) or an open errand's step (errand, step); a step binds target `<owner/repo> branch <branch>` and request {branch, from}, and no head or branch.",
-      {
-        type: 'object',
-        properties: {
-          branch: { type: 'string', description: 'The new branch: release/0.8.0.' },
-          from: { type: 'string', description: 'Where it starts: a branch, a tag or a commit. The default branch’s latest without.' },
-          repository: { type: 'string', description: 'The repository, by name. Needed only in a project of several.' },
-          ...wordInput,
-        },
-        required: ['branch'],
+    input: {
+      type: 'object',
+      properties: {
+        branch: { type: 'string', description: 'The new branch: release/0.8.0.' },
+        from: { type: 'string', description: 'Where it starts: a branch, a tag or a commit. The default branch’s latest without.' },
+        repository: { type: 'string', description: 'The repository, by name. Needed only in a project of several.' },
+        ...wordInput,
       },
-      createBranch,
-    ),
-    asked(
-      'open_pull_request',
+      required: ['branch'],
+    },
+    decode: BranchAsked,
+    action: (asked, access) => actionIn(provide, createBranch(access.projectId, asked)),
+  }),
+  defineTool({
+    name: 'open_pull_request',
+    roles: POOL,
+    description:
       "Opens a pull request from one of the repository's branches into another, on the person's word only, never on your own initiative: a release branch back into the default branch (into, the default without), so its fixes land there too. One already open from that branch is done. Merging it is their word again, as any merge. Their message in this turn (message) or an open errand's step (errand, step); a step binds target `<owner/repo> pull <from> into <into>`, branch <into>, and request {from, into, title, draft?}.",
-      {
-        type: 'object',
-        properties: {
-          from: { type: 'string', description: 'The branch it brings in: release/0.8.0.' },
-          into: { type: 'string', description: 'The branch it goes into. The default branch without.' },
-          title: { type: 'string' },
-          body: { type: 'string', description: 'Its description, in Markdown: what the branch brings, in a few lines.' },
-          draft: { type: 'boolean' },
-          repository: { type: 'string', description: 'The repository, by name. Needed only in a project of several.' },
-          ...wordInput,
-        },
-        required: ['from', 'title'],
+    input: {
+      type: 'object',
+      properties: {
+        from: { type: 'string', description: 'The branch it brings in: release/0.8.0.' },
+        into: { type: 'string', description: 'The branch it goes into. The default branch without.' },
+        title: { type: 'string' },
+        body: { type: 'string', description: 'Its description, in Markdown: what the branch brings, in a few lines.' },
+        draft: { type: 'boolean' },
+        repository: { type: 'string', description: 'The repository, by name. Needed only in a project of several.' },
+        ...wordInput,
       },
-      openPullRequest,
-    ),
-    ordinary(
-      'read_release',
+      required: ['from', 'title'],
+    },
+    decode: PullAsked,
+    action: (asked, access) => actionIn(provide, openPullRequest(access.projectId, asked)),
+  }),
+  defineTool({
+    name: 'read_release',
+    roles: POOL,
+    description:
       "A tag's release on the code host, and the CI runs on the tag: the commit it is on, the release as the host has it (GitHub's draft or published one, GitLab's release, Bitbucket's tag and Downloads), each run's state and link, and what each waits on: an approval the person's account may give (approve_release_run), or one only someone else, or the person on the host, can give, with its button. It only reads.",
-      { type: 'object', properties: { tag: { type: 'string' }, repository: { type: 'string' } }, required: ['tag'] },
-      (access, input) => readRelease(access.projectId, input),
-    ),
-    asked(
-      'approve_release_run',
+    input: { type: 'object', properties: { tag: { type: 'string' }, repository: { type: 'string' } }, required: ['tag'] },
+    decode: ReleaseAsked,
+    call: (asked, access) => readRelease(access.projectId, asked),
+  }),
+  defineTool({
+    name: 'approve_release_run',
+    roles: POOL,
+    description:
       "Approves what a run on a tag waits on, on the person's word: GitHub's environment (here `release`, which lets the run use the signing secrets), GitLab's deployment approval or manual job. Name the gate (gate: the environment or job) and, where several workflows run on the tag, the workflow (`release`, `homebrew-tap`). Where the account can't approve it (not one of its reviewers, or \"Prevent self-review\" on a run the person's tag started), or only the person can (Bitbucket's manual steps), nothing is done and it says so with the host's button: pass that on. Bitbucket Data Center's builds are another service's. It can't be taken back: their message (message) or an errand's step (errand, step). A step binds target `<owner/repo> tag <tag> approval` and request {tag, gate?, workflow?}, and no head or branch. After a rerun the same call approves the gate anew, where it waits again.",
-      {
-        type: 'object',
-        properties: {
-          tag: { type: 'string' },
-          gate: { type: 'string', description: 'What it waits on, by name: the environment, the job.' },
-          workflow: { type: 'string', description: 'The run’s workflow, by name, where several run on the tag.' },
-          repository: { type: 'string' },
-          ...wordInput,
-        },
-        required: ['tag'],
+    input: {
+      type: 'object',
+      properties: {
+        tag: { type: 'string' },
+        gate: { type: 'string', description: 'What it waits on, by name: the environment, the job.' },
+        workflow: { type: 'string', description: 'The run’s workflow, by name, where several run on the tag.' },
+        repository: { type: 'string' },
+        ...wordInput,
       },
-      approveRun,
-    ),
-    asked(
-      'publish_release',
+      required: ['tag'],
+    },
+    decode: ApproveAsked,
+    action: (asked, access) => actionIn(provide, approveRun(access.projectId, asked)),
+  }),
+  defineTool({
+    name: 'publish_release',
+    roles: POOL,
+    description:
       "Publishes a tag's release as its host does, on the person's word: GitHub's draft made public (once its run has drafted it); GitLab's release made, with name and notes, which is publishing it; on Bitbucket Cloud, which has no releases, files put in Downloads (files: paths in the project's repository on this computer). Bitbucket Data Center has no releases: the tag is the release. One out already is done. It reaches everyone at once and can't be taken back: their message (message), given when they say \"publish\", or an errand's step (errand, step). A step binds target `<owner/repo> release <tag>` and request {tag, name?, notes?, files?}, and no head or branch.",
-      {
-        type: 'object',
-        properties: {
-          tag: { type: 'string' },
-          name: { type: 'string', description: 'GitLab’s release’s name: the tag’s unless said.' },
-          notes: { type: 'string', description: 'GitLab’s release’s notes, in Markdown.' },
-          files: { type: 'array', items: { type: 'string' }, description: 'Bitbucket Cloud only: the files to put in Downloads.' },
-          repository: { type: 'string' },
-          ...wordInput,
-        },
-        required: ['tag'],
+    input: {
+      type: 'object',
+      properties: {
+        tag: { type: 'string' },
+        name: { type: 'string', description: 'GitLab’s release’s name: the tag’s unless said.' },
+        notes: { type: 'string', description: 'GitLab’s release’s notes, in Markdown.' },
+        files: { type: 'array', items: { type: 'string' }, description: 'Bitbucket Cloud only: the files to put in Downloads.' },
+        repository: { type: 'string' },
+        ...wordInput,
       },
-      publishRelease,
-    ),
-    ordinary(
-      'rerun_failed_jobs',
+      required: ['tag'],
+    },
+    decode: PublishAsked,
+    action: (asked, access) => actionIn(provide, publishRelease(access.projectId, asked)),
+  }),
+  defineTool({
+    name: 'rerun_failed_jobs',
+    roles: POOL,
+    description:
       "Runs the failed jobs of the newest failed run on a tag again (workflow narrows it to one workflow's runs): GitHub's and GitLab's failed jobs, Bitbucket Cloud's pipeline whole, on the same commit. For a release's job that may have failed by chance, once; one that fails again is a fix, a task. Bitbucket Data Center's builds are another service's: it says whose. It can be undone, so it goes in any turn.",
-      {
-        type: 'object',
-        properties: { tag: { type: 'string' }, workflow: { type: 'string' }, repository: { type: 'string' } },
-        required: ['tag'],
-      },
-      (access, input) => rerunFailed(access.projectId, input),
-    ),
-    ordinary(
-      'read_release_steps',
+    input: {
+      type: 'object',
+      properties: { tag: { type: 'string' }, workflow: { type: 'string' }, repository: { type: 'string' } },
+      required: ['tag'],
+    },
+    decode: RerunAsked,
+    call: (asked, access) => rerunFailed(access.projectId, asked),
+  }),
+  defineTool({
+    name: 'read_release_steps',
+    roles: POOL,
+    description:
       "How one of the project's repositories says it is released: its CI files that tag, release or deploy, and its release docs, from your copy of its default branch, with how its host releases. Read it when the person first asks to release a repository other than Althar's own, say its steps as a line a step with each one's kind, and keep them as a project note for the next time.",
-      { type: 'object', properties: { repository: { type: 'string' } } },
-      (access, input) => readReleaseSteps(access.projectId, input),
-    ),
-  ]
-}
+    input: { type: 'object', properties: { repository: { type: 'string' } } },
+    decode: StepsAsked,
+    call: (asked, access) => readReleaseSteps(access.projectId, asked),
+  }),
+]
