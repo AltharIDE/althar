@@ -6,7 +6,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { RpcServer } from 'effect/rpc'
 
-import { addThrough, askText, shownOf, variablesOf } from '../src/main/homes/servers'
+import { ADD, addThrough, askDialog, askText, shownOf, variablesOf } from '../src/main/homes/servers'
 
 /*
  * This computer's MCP servers, added to a home by main itself: a window is
@@ -84,6 +84,10 @@ describe('this computer’s servers, added to a home by main', () => {
       cancel: 'Cancel',
     })
     assert.strictEqual(askText(['github', 'docs'], 'studio').message, 'Add 2 MCP servers to studio?')
+    // Cancel is the dialog's default, and what closing it says: only a press on Add sends them.
+    const asked = askDialog(['github'], 'studio')
+    assert.deepStrictEqual([asked.buttons[ADD], asked.buttons[asked.defaultId], asked.buttons[asked.cancelId]], ['Add', 'Cancel', 'Cancel'])
+    assert.notStrictEqual(asked.defaultId, ADD)
   })
 
   it.live('adds each through its own connection to the home, and says in the home’s words what it didn’t take', () =>

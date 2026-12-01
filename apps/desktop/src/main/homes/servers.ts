@@ -45,6 +45,25 @@ export const askText = (names: ReadonlyArray<string>, home: string) => ({
   cancel: 'Cancel',
 })
 
+/** The button that adds them, in the dialog's answer. */
+export const ADD = 0
+
+/**
+ * The dialog of the system's main asks the person in, before their servers' settings go to the home: Cancel is its
+ * default, so a window on the home that raises it, a page main doesn't trust, can't have Enter or Space say yes.
+ */
+export const askDialog = (names: ReadonlyArray<string>, home: string) => {
+  const words = askText(names, home)
+  return {
+    type: 'question' as const,
+    message: words.message,
+    detail: words.detail,
+    buttons: [words.add, words.cancel],
+    defaultId: 1,
+    cancelId: 1,
+  }
+}
+
 /** What went wrong, in the home's words. */
 const said = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)

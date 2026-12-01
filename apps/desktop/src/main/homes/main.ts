@@ -14,7 +14,7 @@ import { answer, handPort, hear, tell } from '../ipc'
 import { homeController, type HomeUsageEvent } from './controller'
 import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
-import { addThrough, askText, shownOf } from './servers'
+import { ADD, addThrough, askDialog, shownOf } from './servers'
 import { homePictures } from './pictures'
 import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
 import { homePartition, homeWindowAllows } from './policy'
@@ -517,19 +517,14 @@ export const startHomeConnections = ({
     const chosen = (await serversHere()).filter((server) => names.includes(server.name))
     const to = agents.filter(Schema.is(SyncedAgent))
     if (chosen.length === 0 || to.length === 0) return { failed: [] }
-    const words = askText(
-      chosen.map((server) => server.name),
-      home.name,
+    const { response } = await dialog.showMessageBox(
+      window,
+      askDialog(
+        chosen.map((server) => server.name),
+        home.name,
+      ),
     )
-    const { response } = await dialog.showMessageBox(window, {
-      type: 'question',
-      message: words.message,
-      detail: words.detail,
-      buttons: [words.add, words.cancel],
-      defaultId: 0,
-      cancelId: 1,
-    })
-    if (response !== 0) return { cancelled: true, failed: [] }
+    if (response !== ADD) return { cancelled: true, failed: [] }
     return { failed: await addThrough(await previewPort(event.sender.id, new AbortController().signal), chosen, to) }
   })
   answer('althar:homes-reconnect', (event) => {
