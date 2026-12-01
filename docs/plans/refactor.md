@@ -489,6 +489,42 @@ process (3.7).
     call still takes the task's issue where it names none; whether a lead
     should read its own is a decision.
 
+- **3.5 Compatibility beyond the snapshot (M).** Landed: `API_VERSION` is the
+  wire's major version. A client and a home of one work together, whichever is
+  the newer; of another, each says which to update. The wire check
+  (`wire.py`) says what is a break: besides an older client on a newer home,
+  it now judges a newer client reading an older home's answer to a call both
+  have, and refuses a field added to an answer as required or made required, a
+  member taken from a union that isn't open, and an answer narrowed, unless
+  `API_VERSION` goes up; a raise it finds no break for it warns of. Run on the
+  three changes to the wire since 0.3, it finds none. The handshake:
+  `GetConnectionInfo` says `has`, every call the home has, for every role,
+  beside a socket's `calls`; it is the read clients of another computer make
+  first already, so nothing waits on another round trip, and a window on its
+  own runtime makes none. A client refuses a call its home doesn't list before
+  it goes (`refusingCalls`, `HomeLacks`): the window's client and the command
+  line's do, and a part of the window that needs one says the Althar on the
+  home is older than this one, and to update it. A home from before `has` is
+  taken to have every call, as before. Wherever a client meets its home's
+  version (a local endpoint, an HTTPS challenge, an SSH host, which now says
+  the version it serves, a pairing code, the desktop's check of an SSH home,
+  `GetConnectionInfo`), another one says This home runs a newer (or older)
+  Althar than this one, and which to update, where it said the home couldn't be
+  trusted, the code was invalid, or to update both; a home's window says it
+  under the home's name, not on the page for its own runtime. A nudge's kind
+  and a notice's step are open: a nudge of a kind the desktop doesn't know is
+  told as a call, and a step it doesn't know is drawn as Althar's own line.
+  Left: a newer client's payload to an older home, where it takes more (a new
+  literal or optional field), is refused or dropped there and the check
+  doesn't judge it, which wants a call's payload to say what it added, or a
+  new call; the phone reads `has` and says which to update once its pin
+  moves, as it says another version today; a socket's handshake itself, where
+  a home of another version closes without saying which (the local endpoint
+  and the SSH host say it before); and a product elsewhere than in
+  `ListConnections`, a task's phase and the literals inside a tool call, each
+  closed until someone decides what the window draws for one it doesn't know
+  (a column for an unknown phase, a mark for an unknown product).
+
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
   tells main, 25 main tells it), is one entry in `apps/desktop/src/channels.ts`
@@ -556,10 +592,10 @@ work in flight follows, rather than a refactor under it.
   workers handlers' own checks; lint refuses a rule annotated on after, and
   the wire check refuses a call newly kept to the person's own clients.
 - **Left from Phase 0:**
-  - Still closed to unknown members: products outside `ListConnections`, nudge
-    kinds, a notice's step kind, a task's phase and tool-call kinds. Clients
-    already released stay intolerant; only clients from this release on read
-    what they don't know.
+  - Still closed to unknown members: products outside `ListConnections`, a
+    task's phase and the literals inside a tool call (3.5 opened nudge kinds
+    and a notice's step kind). Clients already released stay intolerant; only
+    clients from this release on read what they don't know.
   - Windows' smoke test doesn't skip a lapsed quarantine.
   - `shared.ts` in the contract is 2,721 lines: what two or more areas use,
     which 2.4 should thin.
@@ -576,6 +612,11 @@ work in flight follows, rather than a refactor under it.
   channels to main are typed in one module, and `main.ts` only puts the main
   process's parts together. Left from it: the utility processes' messages,
   and schemas for what main is sent.
+- **3.5** has landed (above): `API_VERSION` is a major version, the wire check
+  judges a newer client on an older home too, every client is told what its
+  home has, and one of another major says which to update. Left from it: a
+  newer client's payload to an older home, the phone's side once its pin
+  moves, and the three unions still closed.
 - **Next:** 2.3's edges decided, so what the lifecycles forbid can be
   refused; then the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
   first slice, 2.3's tasks, runs and attention requests, and 2.2's second
