@@ -24,6 +24,8 @@ export type Block =
   | { note: string; yours?: true }
   /** A screen from the brand pack, framed as the home page frames them (src/docs/pictures/). */
   | { shot: Shot; alt: string; caption: string }
+  /** A drawing of how Althar's parts fit (src/docs/Drawing.tsx). */
+  | { drawing: 'how-it-fits'; caption: string }
   /** Words on screen, each with what it means: a board's lanes, a project's views. */
   | { terms: readonly { term: string; says: string }[] }
   /** A card for each agent Althar runs (AGENT_DOCS). */
@@ -245,6 +247,23 @@ export const PROJECTS: DocPage = {
   title: 'Projects',
   lede: 'A project is a body of work with its own rules, notes and history: the repositories its tasks change, a coordinator that plans the work, and a board of every task in it.',
   sections: [
+    {
+      id: 'how-it-fits',
+      title: 'How it fits together',
+      blocks: [
+        {
+          p: 'A project holds its repositories, its rules and its notes. You tell its coordinator what you want; the coordinator plans tasks and hands each to a lead, an agent that does the work on a branch of its own while a model from another maker reviews it. What needs you comes back to you, under **Needs you**.',
+        },
+        {
+          drawing: 'how-it-fits',
+          caption:
+            'You, a project’s coordinator, and the tasks it hands out, each led by one agent and reviewed by another maker’s: one being implemented, one in review, one ready to accept.',
+        },
+        {
+          p: 'The [coordinator](/docs/coordinator) and [tasks and their lead](/docs/tasks) have pages of their own. This one is about the project around them.',
+        },
+      ],
+    },
     {
       id: 'making',
       title: 'Making a project',
