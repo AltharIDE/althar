@@ -108,6 +108,9 @@ const rulesNow = (projectId: ProjectId) =>
     return (yield* (yield* Policies).current(projectId)).rules
   })
 
+/** Calls named as checks that change something: checking an agent's connection starts it on the person's own account. */
+const CHANGES_NAMED_AS_READS: ReadonlySet<string> = new Set(['checkAcpConnection'])
+
 /**
  * Every change the Settings screens make, by the API call or the window's preference that makes it: read from the
  * screens' own files and the hooks and models they import, as the screens call them.
@@ -130,9 +133,10 @@ const screensChanges = () => {
   for (const file of files) {
     const source = readFileSync(file, 'utf8')
     const where = relative(renderer, file)
-    // What the screens call: anything that isn't only a read.
+    // What the screens call: anything that isn't only a read, by its name, and what is named as one and isn't.
     for (const [, call] of source.matchAll(/client\s*\.([a-zA-Z]+)\(/g))
-      if (call !== undefined && !/^(get|list|read|find|search|watch|status|check|look)/.test(call)) made.set(call, where)
+      if (call !== undefined && (CHANGES_NAMED_AS_READS.has(call) || !/^(get|list|read|find|search|watch|status|check|look)/.test(call)))
+        made.set(call, where)
     // The window's own preferences, set by name, and those a map names.
     for (const [, key] of source.matchAll(/\bset\('([a-zA-Z]+)'/g)) if (key !== undefined) made.set(key, where)
     for (const [, keys] of source.matchAll(/const [A-Z_]+_KEYS = \{([^}]*)\}/g))

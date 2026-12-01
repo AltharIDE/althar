@@ -1595,7 +1595,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   setModelBlocked: 'althar/agents.turnedOff',
   installAgent: 'person: installing an agent on this computer',
   saveAcpConnection: 'person: choosing an executable and the agent account it runs on',
-  startAcpCheck: 'person: starting an agent and sending prompts on its own account',
+  checkAcpConnection: 'person: starting an agent and sending prompts on its own account',
   removeAcpConnection: 'person: removing an agent connection from this computer',
   addAccount: 'person: an agent’s accounts and their sign-ins',
   startAccountSignIn: 'person: an agent’s accounts and their sign-ins',
@@ -1622,12 +1622,9 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   updateWorker: "person: updating a worker restarts its service between its runs, the person's to time (althar/computers' updates)",
   cancelWorkerUpdate: 'person: takes back an update the person asked of a worker',
   // althar/computers: phones
-  pairedDevices: 'person: only reads the phones paired with this computer; pairing and removing one are the person’s',
-  removePairedDevice: 'person: removing a phone takes its key off this computer, the person’s',
-  phoneAccess: 'person: only reads whether phones can reach this computer',
+  revokeConnectionDevice: 'person: removing a phone takes its key off this computer, the person’s',
   setPhoneAccess: 'person: letting phones reach this computer opens it on the network, the person’s',
   createPairingCode: 'person: pairing a phone takes the phone in the person’s hand',
-  pairingStatus: 'person: only reads how a pairing the person started goes',
   // althar/this-mac
   setAgentsAtOnce: 'althar/this-mac.agentsAtOnce',
   setFolderWait: 'althar/this-mac.folderWait',
