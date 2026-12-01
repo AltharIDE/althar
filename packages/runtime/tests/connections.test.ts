@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { type Fetch, type Product, type ProductInfo, products } from '@althar/connectors'
+import { type AccessLine, type Fetch, type Product, type ProductInfo, products } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Fiber, Layer, Option } from 'effect'
@@ -104,6 +104,47 @@ const flowEnded = (flowId: string) =>
     const connections = yield* Connections
     return [yield* connections.signIn(flowId)]
   })
+
+/* Trello's sign-in through Althar's app: Atlassian's token endpoint, and the reads its check makes. */
+const SCOPES = 'read:board:trello write:board:trello read:member:trello offline_access'
+const READS = 'read:board:trello read:member:trello offline_access'
+
+/** Atlassian's token endpoint: the code for a token that runs out within the minute unless said, each refresh token by its answer, and any other refused as spent. */
+const trelloTokens = (renewals: Readonly<Record<string, unknown>>, firstFor = 60): Route => [
+  'POST',
+  'https://auth.atlassian.com/oauth/token',
+  (body) =>
+    body.grant_type === 'authorization_code'
+      ? { json: { access_token: 'trello_1', refresh_token: 'refresh_1', expires_in: firstFor, scope: SCOPES } }
+      : renewals[body.refresh_token ?? ''] !== undefined
+        ? { json: renewals[body.refresh_token ?? ''] }
+        : { status: 403, json: { error: 'unauthorized_client', error_description: 'refresh_token is invalid' } },
+]
+
+const TRELLO_READS: ReadonlyArray<Route> = [
+  [
+    'GET',
+    'https://api.trello.com/1/members/me?fields=id,username,fullName',
+    { json: { id: 'm1', username: 'you', fullName: 'You Person' } },
+  ],
+  ['GET', 'https://api.trello.com/1/members/me/boards?fields=name&filter=open', { json: [{ id: 'b1', name: 'Roadmap' }] }],
+]
+
+/** Signs in to Trello in the browser, as the browser would come back with a code: the connection, and the page it opened. */
+const signInToTrello = Effect.gen(function* () {
+  const connections = yield* Connections
+  const instance = yield* Instance
+  const started = yield* connections.startSignIn({ product: 'trello', actorId: instance.personId })
+  const url = new URL(started.kind === 'browser' ? started.url : '')
+  const back = new URL(url.searchParams.get('redirect_uri') ?? '')
+  const signedIn = yield* Effect.promise(() =>
+    globalThis.fetch(`http://127.0.0.1:${back.port}/callback?code=the-code&state=${url.searchParams.get('state') ?? ''}`),
+  )
+  assert.include(yield* Effect.promise(() => signedIn.text()), 'Signed in to Trello')
+  const [done] = yield* until(flowEnded(started.flowId), (states) => states[0]?.state !== 'waiting')
+  assert.strictEqual(done?.state, 'done')
+  return { id: done?.state === 'done' ? done.connectionId : '', url }
+})
 
 describe('a connection', () => {
   it.live('signs in by GitHub’s device flow, keeps the token in the keychain, and renews it before it expires', () => {
@@ -309,32 +350,18 @@ describe('a connection', () => {
   })
 
   it.live('signs in to Trello in the browser, renews its single-use refresh token, and reads what its scopes let it do', () => {
-    const SCOPES = 'read:board:trello write:board:trello read:member:trello offline_access'
-    const TOKENS = 'https://auth.atlassian.com/oauth/token'
     const { fetch, sent } = stub([
-      [
-        'POST',
-        TOKENS,
-        (body) =>
-          body.grant_type === 'authorization_code'
-            ? { json: { access_token: 'trello_1', refresh_token: 'refresh_1', expires_in: 60, scope: SCOPES } }
-            : body.refresh_token === 'refresh_1'
-              ? { json: { access_token: 'trello_2', refresh_token: 'refresh_2', expires_in: 3_600 } }
-              : { status: 403, json: { error: 'unauthorized_client', error_description: 'refresh_token is invalid' } },
-      ],
-      [
-        'GET',
-        'https://api.trello.com/1/members/me?fields=id,username,fullName',
-        { json: { id: 'm1', username: 'you', fullName: 'You Person' } },
-      ],
-      ['GET', 'https://api.trello.com/1/members/me/boards?fields=name&filter=open', { json: [{ id: 'b1', name: 'Roadmap' }] }],
+      trelloTokens({
+        refresh_1: { access_token: 'trello_2', refresh_token: 'refresh_2', expires_in: 3_600 },
+        // The next renewal says its scopes, without writing to boards.
+        refresh_2: { access_token: 'trello_3', refresh_token: 'refresh_3', expires_in: 3_600, scope: READS },
+      }),
+      ...TRELLO_READS,
     ])
     return Effect.gen(function* () {
       const connections = yield* Connections
-      const instance = yield* Instance
       const secrets = yield* Secrets
-      const started = yield* connections.startSignIn({ product: 'trello', actorId: instance.personId })
-      const url = new URL(started.kind === 'browser' ? started.url : '')
+      const { id, url } = yield* signInToTrello
       // Atlassian's sign-in, for every scope Althar uses and a refresh token, its consent asked each time.
       assert.strictEqual(url.origin + url.pathname, 'https://auth.atlassian.com/authorize')
       assert.deepInclude(Object.fromEntries(url.searchParams), {
@@ -344,46 +371,99 @@ describe('a connection', () => {
         prompt: 'consent',
         code_challenge_method: 'S256',
       })
-      const back = new URL(url.searchParams.get('redirect_uri') ?? '')
-      const signedIn = yield* Effect.promise(() =>
-        globalThis.fetch(`http://127.0.0.1:${back.port}/callback?code=the-code&state=${url.searchParams.get('state') ?? ''}`),
-      )
-      assert.include(yield* Effect.promise(() => signedIn.text()), 'Signed in to Trello')
-      const [done] = yield* until(flowEnded(started.flowId), (states) => states[0]?.state !== 'waiting')
-      assert.strictEqual(done?.state, 'done')
       // A public client: the code and its verifier, and no secret.
       const exchanged = sent.find((request) => request.body.grant_type === 'authorization_code')?.body ?? {}
       assert.deepInclude(exchanged, { client_id: 'trello-althar', code: 'the-code' })
       assert.notProperty(exchanged, 'client_secret')
       assert.isAtLeast(exchanged.code_verifier?.length ?? 0, 43)
-      const [connection] = yield* connections.list
-      assert.deepInclude(connection, { product: 'trello', auth: 'pkce', state: 'ready' })
-      const id = connection?.id ?? ''
+      assert.deepInclude((yield* connections.list)[0], { product: 'trello', auth: 'pkce', state: 'ready' })
+      const lines = (check: { readonly lines: ReadonlyArray<AccessLine> }) =>
+        check.lines.map((line) => [line.need, line.state, line.fact ?? line.count])
+      const runOut = Effect.gen(function* () {
+        const kept = JSON.parse((yield* secrets.get(id)) ?? '{}') as Record<string, unknown>
+        yield* secrets.set(id, JSON.stringify({ ...kept, expiresAt: new Date(0).toISOString() }))
+      })
 
       // The token runs out within the minute: the check renews it first, with the refresh token, which Trello spends and replaces.
       const check = yield* connections.check(id)
-      assert.deepStrictEqual(
-        check.lines.map((line) => [line.need, line.state, line.fact ?? line.count]),
-        [
-          ['account', 'ok', 'you'],
-          ['read', 'ok', 1],
-          ['comment', 'ok', null],
-          ['move', 'ok', null],
-        ],
-      )
+      assert.deepStrictEqual(lines(check), [
+        ['account', 'ok', 'you'],
+        ['read', 'ok', 1],
+        ['comment', 'ok', null],
+        ['move', 'ok', null],
+      ])
       assert.isTrue(check.renews)
       assert.strictEqual(sent.at(-1)?.authorization, 'Bearer trello_2')
-      const kept = JSON.parse((yield* secrets.get(id)) ?? '{}') as Record<string, unknown>
       // Renewed without its scopes said, it keeps those it was given.
-      assert.deepInclude(kept, { accessToken: 'trello_2', refreshToken: 'refresh_2', scope: SCOPES })
+      assert.deepInclude(JSON.parse((yield* secrets.get(id)) ?? '{}') as object, {
+        accessToken: 'trello_2',
+        refreshToken: 'refresh_2',
+        scope: SCOPES,
+      })
+
+      // Renewed with fewer scopes, the check says so of the token it called with, and that token's expiry.
+      yield* runOut
+      const narrowed = yield* connections.check(id)
+      assert.strictEqual(sent.at(-1)?.authorization, 'Bearer trello_3')
+      const write = { kind: 'scope', scope: 'write:board:trello', url: null } as const
+      assert.deepStrictEqual(narrowed.lines.slice(2), [
+        { need: 'comment', state: 'no', fact: null, count: null, reason: write },
+        { need: 'move', state: 'no', fact: null, count: null, reason: write },
+      ])
+      assert.isAbove(Date.parse(narrowed.expiresAt ?? ''), Date.now() + 50 * 60_000)
 
       // A refresh token spent, or past its 90 days: Atlassian refuses it, and the connection needs signing in again.
-      yield* secrets.set(id, JSON.stringify({ ...kept, expiresAt: new Date(0).toISOString() }))
+      yield* runOut
       const { tracker } = yield* connections.adapters(id)
       const refused = yield* Effect.flip(tracker?.account ?? Effect.void)
       assert.strictEqual(refused instanceof Error && 'reason' in refused ? refused.reason : '', 'unauthorized')
       yield* Effect.flip(tracker?.account ?? Effect.void)
       assert.strictEqual((yield* connections.list)[0]?.state, 'reauth_required')
+    }).pipe(Effect.provide(withGitHub(fetch, { more: [products.trello] })))
+  })
+
+  it.live('keeps the refresh token Trello hands over though the call that asked for it was called off on the way', () => {
+    const { fetch: answering, sent } = stub([
+      // Signed in for an hour, so nothing renews it before the call this test calls off.
+      trelloTokens({ refresh_1: { access_token: 'trello_2', refresh_token: 'refresh_2', expires_in: 3_600 } }, 3_600),
+      ...TRELLO_READS,
+    ])
+    // Trello's answer to a renewal held until the call that asked for it is being called off.
+    let asked = () => {}
+    const askedFor = new Promise<void>((resolve) => (asked = resolve))
+    let answer = () => {}
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    const fetch: Fetch = async (url, init) => {
+      if (typeof init?.body === 'string' && init.body.includes('grant_type=refresh_token')) {
+        asked()
+        await answered
+      }
+      return answering(url, init)
+    }
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const secrets = yield* Secrets
+      const { id } = yield* signInToTrello
+      // It runs out: the next call renews it.
+      const kept = JSON.parse((yield* secrets.get(id)) ?? '{}') as Record<string, unknown>
+      yield* secrets.set(id, JSON.stringify({ ...kept, expiresAt: new Date(0).toISOString() }))
+      const { tracker } = yield* connections.adapters(id)
+      const call = yield* Effect.forkChild(tracker?.account ?? Effect.void)
+      yield* Effect.promise(() => askedFor)
+      const calledOff = yield* Effect.forkChild(Fiber.interrupt(call))
+      // Called off before Trello answers, having spent refresh_1 already.
+      yield* Effect.sleep(Duration.millis(50))
+      answer()
+      yield* Fiber.join(calledOff)
+      // Spent, refresh_1 is gone: its successor is kept, and the next call uses the token it came with, renewing nothing.
+      assert.deepInclude(JSON.parse((yield* secrets.get(id)) ?? '{}') as object, { accessToken: 'trello_2', refreshToken: 'refresh_2' })
+      yield* tracker?.account ?? Effect.void
+      assert.strictEqual(sent.at(-1)?.authorization, 'Bearer trello_2')
+      assert.lengthOf(
+        sent.filter((request) => request.body.grant_type === 'refresh_token'),
+        1,
+      )
+      assert.strictEqual((yield* connections.list)[0]?.state, 'ready')
     }).pipe(Effect.provide(withGitHub(fetch, { more: [products.trello] })))
   })
 

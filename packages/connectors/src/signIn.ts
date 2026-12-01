@@ -56,6 +56,12 @@ const DeviceAnswer = Schema.Struct({
   interval: Schema.optional(Schema.Number),
 })
 
+/**
+ * How long a sign-in endpoint is waited for. A renewal can't be called off once asked, since its refresh token may be
+ * spent by then, so the request bounds itself.
+ */
+const ANSWERED_WITHIN = 30_000
+
 /** A form POST to a sign-in endpoint, its JSON answer read by `schema`, whatever its status (errors come in the body). */
 const post = <A>(product: Product, fetch: Fetch, url: string, form: Readonly<Record<string, string>>, schema: Schema.Codec<A, unknown>) =>
   Effect.gen(function* () {
@@ -65,7 +71,7 @@ const post = <A>(product: Product, fetch: Fetch, url: string, form: Readonly<Rec
           method: 'POST',
           headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded', 'user-agent': 'Althar' },
           body: new URLSearchParams(form).toString(),
-          signal,
+          signal: AbortSignal.any([signal, AbortSignal.timeout(ANSWERED_WITHIN)]),
         }),
       catch: (error) => new ConnectorFailed({ product, reason: 'unreachable', message: String(error) }),
     })

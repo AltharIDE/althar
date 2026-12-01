@@ -559,22 +559,30 @@ export class Connections extends Context.Service<
         return browser == null ? undefined : browser.kind === 'device' ? browser.tokenUrl(webUrl) : browser.tokenUrl
       }
 
-      /** The credential to call with now: renewed first when it is about to expire. */
-      const credential = (
+      /**
+       * The credential to call with now, renewed first when it is about to expire, and the kept token set it was made
+       * from, so what is said of it (its scopes, its expiry) is the same token's.
+       */
+      const current = (
         connectionId: string,
-      ): Effect.Effect<Credential, ConnectorFailed | NoToken | SecretsUnavailable | NotFound | SqlError.SqlError, Store> =>
+      ): Effect.Effect<
+        { readonly credential: Credential; readonly kept: Stored },
+        ConnectorFailed | NoToken | SecretsUnavailable | NotFound | SqlError.SqlError,
+        Store
+      > =>
         Effect.gen(function* () {
           const row = yield* rowOf(connectionId)
+          const made = (kept: Stored) => ({ credential: credentialFrom(row.product, kept), kept })
           const kept = yield* stored(row)
-          if (kept.kind === 'token' || kept.expiresAt === null || kept.refreshToken === null) return credentialFrom(row.product, kept)
+          if (kept.kind === 'token' || kept.expiresAt === null || kept.refreshToken === null) return made(kept)
           const now = yield* Clock.currentTimeMillis
-          if (Date.parse(kept.expiresAt) - now > Duration.toMillis(RENEW_BEFORE)) return credentialFrom(row.product, kept)
+          if (Date.parse(kept.expiresAt) - now > Duration.toMillis(RENEW_BEFORE)) return made(kept)
           return yield* writeLock(connectionId).withPermits(1)(
             Effect.gen(function* () {
               // Another call may have renewed it while this one waited.
               const again = yield* stored(row)
               if (again.kind === 'oauth' && again.expiresAt !== null && Date.parse(again.expiresAt) - now > Duration.toMillis(RENEW_BEFORE))
-                return credentialFrom(row.product, again)
+                return made(again)
               const clientId = connectors.clientIds[row.product]
               const tokenUrl = tokenUrlOf(row.product, row.webUrl)
               if (clientId === undefined || tokenUrl === undefined || again.kind !== 'oauth' || again.refreshToken === null)
@@ -583,21 +591,32 @@ export class Connections extends Context.Service<
                   reason: 'unauthorized',
                   message: 'The token expired and can’t be renewed here',
                 })
-              const renewed = yield* refreshToken({
-                product: row.product,
-                fetch: connectors.fetch,
-                tokenUrl,
-                clientId,
-                refreshToken: again.refreshToken,
-              })
-              // A renewal that doesn't say its scopes keeps those the sign-in was given.
-              yield* keep(row.credentialRef, { ...renewed, scope: renewed.scope ?? again.scope ?? null })
-              const sql = yield* SqlClient.SqlClient
-              yield* sql`UPDATE connections SET expires_at = ${renewed.expiresAt}, updated_at = ${yield* timestamp} WHERE id = ${row.id}`
-              return credentialFrom(row.product, { kind: 'oauth', ...renewed })
+              const refresh = again.refreshToken
+              // Once asked, a refresh token may be spent (Trello's are single-use): the renewal and its keeping finish
+              // whatever becomes of the call that asked, which waits for them, and the request has a time of its own.
+              return yield* Effect.uninterruptible(
+                Effect.gen(function* () {
+                  const renewed = yield* refreshToken({
+                    product: row.product,
+                    fetch: connectors.fetch,
+                    tokenUrl,
+                    clientId,
+                    refreshToken: refresh,
+                  })
+                  // A renewal that doesn't say its scopes keeps those the sign-in was given.
+                  const next = { ...renewed, scope: renewed.scope ?? again.scope ?? null }
+                  yield* keep(row.credentialRef, next)
+                  const sql = yield* SqlClient.SqlClient
+                  yield* sql`UPDATE connections SET expires_at = ${renewed.expiresAt}, updated_at = ${yield* timestamp} WHERE id = ${row.id}`
+                  return made({ kind: 'oauth', ...next })
+                }),
+              )
             }),
           )
         })
+
+      /** The credential to call with now: renewed first when it is about to expire. */
+      const credential = (connectionId: string) => Effect.map(current(connectionId), (now) => now.credential)
 
       const keep = (
         name: string,
@@ -1714,8 +1733,8 @@ export class Connections extends Context.Service<
         Effect.gen(function* () {
           const row = yield* rowOf(connectionId)
           const info = infoOf(row.product)
-          const kept = yield* stored(row).pipe(Effect.mapError(refusedFor(row)))
-          const now = yield* credential(connectionId).pipe(Effect.mapError(refusedFor(row)))
+          // The credential and what is said of it, from the one token set, renewed first where it is about to run out.
+          const { credential: now, kept } = yield* current(connectionId).pipe(Effect.mapError(refusedFor(row)))
           // Its remotes by name, as git has them: which of them a project's work is pushed to, and which it only reads.
           const here = (yield* placesOf(true)).filter(
             (entry) =>
