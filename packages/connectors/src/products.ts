@@ -89,6 +89,12 @@ export interface ProductInfo {
     readonly helpForKey?: string
     readonly keyChecks?: ReadonlyArray<{ readonly pattern: string; readonly says: string }>
   }
+  /**
+   * How long a batch of issue changes waits between one issue and the next,
+   * in milliseconds, where the service limits writes so; absent where a batch
+   * goes at once.
+   */
+  readonly paced?: number
   /** What it does its own way as a code host, the same on every connection to it (`Hosting`); null for a tracker alone. */
   readonly hosting: Hosting | null
   /** Its adapter, once built. */
@@ -167,6 +173,8 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
           : `${trimmed(webUrl)}/settings/tokens`,
       prefixes: ['github_pat_', 'ghp_'],
     },
+    // GitHub asks a second between writes (its secondary limits).
+    paced: 1_000,
     hosting: GITHUB_HOSTING,
     make: (options) => {
       const github = makeGitHub(options)
@@ -283,6 +291,8 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
     address: siteOf,
     browser: null,
     token: { kind: 'basic', needs: 'email', page: () => ATLASSIAN_TOKENS, settings: () => ATLASSIAN_TOKENS, prefixes: ['ATATT'] },
+    // Jira Cloud counts calls’ cost a while.
+    paced: 100,
     hosting: null,
     make: (options) => ({ tracker: makeJiraCloud(options) }),
     access: accessJira,
@@ -334,6 +344,8 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
         { pattern: '^(?![0-9a-fA-F]{32}$)', says: 'An API key is 32 characters' },
       ],
     },
+    // Trello allows a hundred calls in ten seconds a token.
+    paced: 150,
     hosting: null,
     make: (options) => ({ tracker: makeTrello(options) }),
     access: accessTrello,
@@ -356,6 +368,8 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
       settings: () => 'https://app.clickup.com/settings/apps',
       prefixes: ['pk_'],
     },
+    // ClickUp allows a hundred calls a minute on most of its plans.
+    paced: 600,
     hosting: null,
     make: (options) => ({ tracker: makeClickUp(options) }),
     access: accessClickUp,

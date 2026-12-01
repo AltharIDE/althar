@@ -9,6 +9,7 @@ import {
   type Product,
   products,
   type Tracker,
+  trackerCapabilities,
   unstarted,
 } from '@althar/connectors'
 import type { IssueChangesCard } from '@althar/contracts'
@@ -131,12 +132,13 @@ export interface Proposed {
 /**
  * An entry as this version reads it. One kept before DEV-182 has no
  * `assignees`: its assignee was the one person put on in place of the
- * others, and on GitHub and GitLab its project was the issue's milestone.
+ * others, and where issues are a repository's (GitHub's, GitLab's) its
+ * project was the issue's milestone.
  */
 const current = (entry: Entry): Entry => {
   if (entry.assignees !== undefined) return entry
   const old = entry.change as Omit<IssueChange, 'assignee'> & { readonly assignee?: Choice | null }
-  const host = entry.product === 'github' || entry.product === 'gitlab'
+  const host = trackerCapabilities(entry.product)?.repositories === true
   const { project, assignee, ...rest } = old
   return {
     ...entry,
@@ -236,15 +238,6 @@ const BATCH = 50
 
 /** From how many issues on a card applying it is paced to its trackers' limits. */
 const PACED_FROM = 10
-
-/**
- * How long applying waits between one issue and the next on a tracker, in a
- * batch that big: GitHub asks a second between writes (its secondary limits),
- * Trello allows a hundred calls in ten seconds a token, ClickUp a hundred a
- * minute on most of its plans, and Jira Cloud counts
- * calls' cost a while; the others' limits hold a batch at once.
- */
-const PACE: Readonly<Partial<Record<Product, number>>> = { github: 1_000, trello: 150, clickup: 600, jira_cloud: 100 }
 
 /** How long a tracker that asks Althar to wait is waited for, in a batch, before its issue is said not to have changed. */
 const WAITED = 60_000
@@ -644,7 +637,8 @@ export class IssueChanges extends Context.Service<
        */
       const pacedEntry = (row: Row, entry: Entry, index: number, paced: boolean) =>
         Effect.gen(function* () {
-          const pause = PACE[entry.product] ?? 0
+          // In a batch that big, as long as its tracker asks between writes (its product's `paced`); others' limits hold one at once.
+          const pause = products[entry.product].paced ?? 0
           if (paced && index > 0 && pause > 0) yield* Effect.sleep(Duration.millis(pause))
           return yield* applyEntry(row, entry, index).pipe(
             Effect.catchIf(

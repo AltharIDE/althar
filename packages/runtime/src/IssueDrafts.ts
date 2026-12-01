@@ -10,6 +10,7 @@ import {
   products,
   splitForCreate,
   type Tracker,
+  trackerCapabilities,
 } from '@althar/connectors'
 import type { IssueChangeLine } from '@althar/contracts'
 import { type ActorId, Ids, type IssueDraftState, newId, type ProjectId } from '@althar/domain'
@@ -597,7 +598,8 @@ export class IssueDrafts extends Context.Service<
             tracker: where.tracker,
             product: where.product,
             name: products[where.product].name,
-            ...(where.product === 'github' || where.product === 'gitlab' ? { repository: where.container.id } : {}),
+            // A repository's issues are its own: the repository is where they are filed.
+            ...(trackerCapabilities(where.product)?.repositories === true ? { repository: where.container.id } : {}),
             choices: (field: ChosenField, typed?: string) => where.tracker.choicesIn(where.container.id, field, typed),
           }
           const read = input.fields === undefined ? { change: {}, left: [], already: [] } : yield* readFields(at, input.fields)

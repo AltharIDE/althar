@@ -39,8 +39,6 @@ export const connectionInput = {
   type: 'string',
   description: 'Connection ID from list_integrations; a unique product or workspace name also works.',
 }
-export const decode = <S extends Schema.Top>(schema: S, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(Effect.mapError(() => refused('The arguments do not match this tool’s input.')))
 export const serialize = (answer: ApiResponse) => JSON.stringify(answer)
 
 /** Resolve ambiguity explicitly: two workspaces never silently share an operation. */
@@ -132,12 +130,8 @@ export const readyAccount = (api: ServiceApi, product: Product, account?: Effect
     api.request(
       product === 'linear'
         ? { query: 'query { viewer { id } }' }
-        : product === 'github'
-          ? { path: '/user' }
-          : product === 'gitlab'
-            ? { path: '/user' }
-            : product === 'trello'
-              ? { path: '/members/me' }
-              : { path: product.startsWith('jira') ? '/myself' : '/user' },
+        : product === 'trello'
+          ? { path: '/members/me' }
+          : { path: product.startsWith('jira') ? '/myself' : '/user' },
     )
   ).pipe(Effect.as({ state: 'ready' as const }))

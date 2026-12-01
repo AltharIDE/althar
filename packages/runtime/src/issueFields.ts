@@ -12,6 +12,7 @@ import {
   type Product,
   products,
   type Tracker,
+  trackerCapabilities,
 } from '@althar/connectors'
 import { Effect, Schema } from 'effect'
 
@@ -72,56 +73,33 @@ export const FIELD_WORDS: Readonly<Record<IssueField, string>> = {
   description: 'description',
 }
 
-const jira = (product: Product) => product === 'jira_cloud' || product === 'jira_dc'
-
-/** Why a tracker can't set a field, said to an agent in its own terms: what each product's issues lack. */
+/**
+ * Why a tracker can't set a field, said to an agent in its own terms: in its adapter's words where it says more
+ * (`gaps`: a Trello card's project is its board), else that its issues have none.
+ */
 export const gapOf = (product: Product, field: IssueField): string => {
+  const own = trackerCapabilities(product)?.gaps?.[field]
+  if (own !== undefined) return own
   const name = products[product].name
   switch (field) {
     case 'priority':
       return `${name}'s issues have no priority`
     case 'project':
-      return product === 'trello'
-        ? 'a Trello card’s project is its board'
-        : product === 'clickup'
-          ? 'a ClickUp task’s project is its list'
-          : jira(product)
-            ? 'Jira moves an issue to another project only by its own Move'
-            : product === 'gitlab'
-              ? 'a GitLab issue’s project is where it lives: moving it is GitLab’s own Move'
-              : `${name} has no project for an issue`
+      return `${name} has no project for an issue`
     case 'milestone':
-      return product === 'trello' ? 'a Trello card has no milestone' : `${name} has no milestone for an issue`
+      return `${name} has no milestone for an issue`
     case 'cycle':
-      return jira(product)
-        ? 'Jira’s sprints belong to its boards: Althar can’t set one yet'
-        : product === 'gitlab'
-          ? 'GitLab’s iterations are a group’s, on its paid tiers: Althar can’t set one yet'
-          : product === 'clickup'
-            ? 'ClickUp’s sprints are lists of their own: Althar can’t set one yet'
-            : `only Linear has cycles`
+      return `only Linear has cycles`
     case 'parent':
-      return product === 'gitlab'
-        ? 'GitLab’s epics are a group’s, on its paid tiers: Althar can’t set one yet'
-        : product === 'trello'
-          ? 'a Trello card has no parent'
-          : `${name}'s issues have no parent`
+      return `${name}'s issues have no parent`
     case 'estimate':
-      return jira(product)
-        ? 'Jira’s story points are a field each site names: Althar can’t set them yet'
-        : product === 'trello'
-          ? 'a Trello card has no estimate'
-          : `${name}'s issues have no estimate`
+      return `${name}'s issues have no estimate`
     case 'type':
-      return product === 'linear'
-        ? 'Linear has no issue types: a label says what kind it is'
-        : product === 'trello'
-          ? 'a Trello card has no type'
-          : `${name}'s issues have no type`
+      return `${name}'s issues have no type`
     case 'components':
       return 'only Jira has components'
     case 'due':
-      return product === 'github' ? 'GitHub’s issues have no due date' : `${name}'s issues have no due date`
+      return `${name}'s issues have no due date`
     default:
       return `Althar can’t change that on ${name} yet`
   }

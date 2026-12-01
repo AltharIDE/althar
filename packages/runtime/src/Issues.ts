@@ -16,6 +16,7 @@ import {
   type Started,
   type StatusCategory,
   type Tracker,
+  trackerCapabilities,
   unfindable,
 } from '@althar/connectors'
 import { Ids, newId, type ProjectId } from '@althar/domain'
@@ -212,10 +213,13 @@ export const keysOf = (typed: string | ReadonlyArray<string>): ReadonlyArray<str
   return once.length === 0 || once.length > RANGE ? null : once
 }
 
+/** A tracker whose issues are a repository's, on the code host it is (`repositories`): each `owner/repo#12`. */
+const inRepositories = (product: Product) => trackerCapabilities(product)?.repositories === true
+
 /** The keys of a run or list that a tracker could have: a code host's `#12`, Linear's and Jira's DEV-12, Trello's short links. */
 const keysFor = (product: Product, keys: ReadonlyArray<string>) =>
   keys.filter((key) =>
-    product === 'github' || product === 'gitlab'
+    inRepositories(product)
       ? key.includes('#')
       : product === 'trello'
         ? /^[A-Za-z0-9]{8}$/.test(key)
@@ -512,7 +516,7 @@ export class Issues extends Context.Service<
           // Not found on any, it is nowhere; a tracker that couldn't be read is said, never taken for not having it.
           let failed: ConnectorFailed | undefined
           for (const { connectionId, product, tracker } of trackers) {
-            if (product === 'github' || product === 'gitlab') continue
+            if (inRepositories(product)) continue
             const read = yield* Effect.result(tracker.issue(wanted))
             if (read._tag === 'Success')
               return { ...summaryOf(product, read.success), body: read.success.body, connectionId, issue: read.success }
@@ -558,7 +562,7 @@ export class Issues extends Context.Service<
               ({ connectionId, product }) =>
                 (bound === null || connectionId === bound.connectionId || connectionId === host?.connectionId) &&
                 // A code host's issues are searched in the project's own repository, unless it is named.
-                (!(product === 'github' || product === 'gitlab') || connectionId === host?.connectionId),
+                (!inRepositories(product) || connectionId === host?.connectionId),
             ),
             host,
             named: false,
@@ -710,10 +714,10 @@ export class Issues extends Context.Service<
           const typed = named?.trim()
           if (typed === undefined || typed === '') {
             const path = host?.path.join('/')
-            return (product === 'github' || product === 'gitlab') && path !== undefined ? { id: path, key: path, name: path } : undefined
+            return inRepositories(product) && path !== undefined ? { id: path, key: path, name: path } : undefined
           }
           // A repository is its own path, listed or not.
-          if ((product === 'github' || product === 'gitlab') && typed.includes('/')) return { id: typed, key: typed, name: typed }
+          if (inRepositories(product) && typed.includes('/')) return { id: typed, key: typed, name: typed }
           const same = (a: string | null, b: string) => a !== null && a.trim().toLowerCase() === b.toLowerCase()
           const all = yield* tracker.containers()
           return (
@@ -767,12 +771,11 @@ export class Issues extends Context.Service<
             trackers,
             ({ connectionId, product, tracker }) => {
               // A code host's issues are listed for the project's own repository only.
-              const listed =
-                product === 'github' || product === 'gitlab'
-                  ? host?.connectionId === connectionId
-                    ? tracker.mine({ container: host.path.join('/'), limit: LISTED })
-                    : Effect.succeed([])
-                  : tracker.mine({ limit: LISTED })
+              const listed = inRepositories(product)
+                ? host?.connectionId === connectionId
+                  ? tracker.mine({ container: host.path.join('/'), limit: LISTED })
+                  : Effect.succeed([])
+                : tracker.mine({ limit: LISTED })
               // One tracker that can't answer leaves the others' issues listed.
               return listed.pipe(
                 Effect.map((issues) => issues.map((issue) => summaryOf(product, issue))),
