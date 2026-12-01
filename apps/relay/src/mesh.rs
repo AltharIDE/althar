@@ -32,6 +32,7 @@ use crate::{
     drain::Phase,
     h2io::{H2Reader, H2Writer},
     keys,
+    limits::{Admitted, client_key},
     link::{CONNECTION_WINDOW, MAX_HEADERS, OpenError, STREAM_WINDOW, Tunnel, liveness},
     metrics::Held,
     names::{HomeId, Name},
@@ -448,10 +449,15 @@ pub async fn listen(node: Arc<Node>, listener: TcpListener) {
                         debug!(%address, "too many mesh connections; closed");
                         continue;
                     };
+                    // A peer makes one handshake at a time; one address can't hold the port's every place.
+                    let Some(admitted) = node.limits.peer_handshakes.enter(client_key(address.ip())) else {
+                        debug!(%address, "too many mesh handshakes from one address; closed");
+                        continue;
+                    };
                     let node = node.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        serve_peer(node, socket).await;
+                        serve_peer(node, socket, admitted).await;
                     });
                 }
                 Err(error) => {
@@ -465,7 +471,7 @@ pub async fn listen(node: Arc<Node>, listener: TcpListener) {
     }
 }
 
-async fn serve_peer(node: Arc<Node>, socket: TcpStream) {
+async fn serve_peer(node: Arc<Node>, socket: TcpStream, admitted: Admitted<IpAddr>) {
     let Some(mesh) = &node.mesh else {
         return;
     };
@@ -512,6 +518,7 @@ async fn serve_peer(node: Arc<Node>, socket: TcpStream) {
     let Some(ping_pong) = connection.ping_pong() else {
         return;
     };
+    drop(admitted);
     let alive = liveness(ping_pong, node.config.timings.ping);
     tokio::pin!(alive);
     debug!(peer, "peer connection accepted");

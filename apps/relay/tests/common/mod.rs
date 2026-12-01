@@ -274,6 +274,10 @@ impl World {
             if options.proxy { "required" } else { "off" },
             options.top,
         );
+        // Every test connects from loopback, which stands in for the balancer unless a test names its own.
+        if options.proxy && !options.top.contains("proxy_protocol_from") {
+            text += "proxy_protocol_from = [\"127.0.0.0/8\"]\n";
+        }
         text += "[listen]\npublic = \"127.0.0.1:0\"\nadmin = \"127.0.0.1:0\"\n";
         if options.mesh {
             text += "mesh = \"127.0.0.1:0\"\n";

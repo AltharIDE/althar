@@ -34,6 +34,7 @@ use crate::{
     frames::{self, FrameError, Hello, HomeMessage, Refusal, RelayMessage},
     h2io::{H2Reader, H2Writer},
     keys,
+    limits::Admitted,
     metrics::Held,
     names::HomeId,
     node::Node,
@@ -251,10 +252,17 @@ struct Accepted {
 }
 
 /// Takes a connection whose ClientHello named the link (`first` is what was read of it), from `address`, and holds
-/// the link for as long as it lives.
-pub async fn serve(node: Arc<Node>, socket: TcpStream, first: Vec<u8>, address: IpAddr) {
+/// the link for as long as it lives. `admitted` counts it against its address until its hello is decided.
+pub async fn serve(
+    node: Arc<Node>,
+    socket: TcpStream,
+    first: Vec<u8>,
+    address: IpAddr,
+    admitted: Admitted<IpAddr>,
+) {
     let within = node.config.limits.link_hello;
     let handshake = tokio::time::timeout(within, handshake(&node, socket, first, address)).await;
+    drop(admitted);
     let (tls, accepted) = match handshake {
         Ok(Ok(accepted)) => accepted,
         Ok(Err(Failure::Refused(_))) => return,

@@ -138,7 +138,7 @@ impl Histogram {
 #[derive(Debug)]
 pub struct Metrics {
     /// What became of each connection to the public port.
-    pub connections: Family<11>,
+    pub connections: Family<13>,
     /// How each link's hello ended.
     pub link_handshakes: Family<10>,
     /// Why each link closed.
@@ -189,6 +189,8 @@ impl Default for Metrics {
                     "malformed",
                     "timeout",
                     "full",
+                    "crowded",
+                    "local",
                     "other",
                 ],
             ),

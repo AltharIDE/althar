@@ -12,7 +12,7 @@ use rustls::{
     ClientConfig,
     pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject},
 };
-use tokio::net::TcpStream;
+use tokio::{io::AsyncReadExt, net::TcpStream};
 use tokio_rustls::TlsConnector;
 
 fn bundle() -> Option<Vec<u8>> {
@@ -218,6 +218,32 @@ async fn a_newer_link_on_one_node_displaces_the_older_on_the_other() {
             .await,
         Some(1.0)
     );
+}
+
+#[tokio::test]
+async fn one_address_holds_only_a_few_mesh_handshakes_at_once() {
+    let world = World::new();
+    let (a, _b) = two_nodes(&world).await;
+    let Some(mesh) = a.mesh else {
+        panic!("a mesh port");
+    };
+    let mut held = Vec::new();
+    for _ in 0..4 {
+        match TcpStream::connect(mesh).await {
+            Ok(socket) => held.push(socket),
+            Err(error) => panic!("{error}"),
+        }
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // A fifth from the same address, saying nothing either, is closed at once; the four wait out their handshake.
+    let Ok(mut fifth) = TcpStream::connect(mesh).await else {
+        panic!("a fifth connection");
+    };
+    let mut byte = [0u8; 1];
+    let read = tokio::time::timeout(Duration::from_secs(1), fifth.read(&mut byte)).await;
+    assert!(matches!(read, Ok(Ok(0)) | Ok(Err(_))), "{read:?}");
+    let first = tokio::time::timeout(Duration::from_millis(300), held[0].read(&mut byte)).await;
+    assert!(first.is_err(), "{first:?}");
 }
 
 /// An HTTP/2 connection to a node's mesh port presenting `certificate` (none at all for `None`).
