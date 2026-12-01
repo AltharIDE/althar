@@ -6,7 +6,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { RpcServer } from 'effect/rpc'
 
-import { ADD, addThrough, askDialog, askText, shownOf, variablesOf } from '../src/main/homes/servers'
+import { ADD, addThrough, addTo, askDialog, askText, HOME_SILENT, shownOf, variablesOf } from '../src/main/homes/servers'
 
 /*
  * This computer's MCP servers, added to a home by main itself: a window is
@@ -24,8 +24,8 @@ const github: NewServer = {
 }
 const docs: NewServer = { name: 'docs', url: 'https://docs.example.com/mcp', headers: { Authorization: 'Bearer {env:DOCS_TOKEN}' } }
 
-/** A home taking servers over a port of a connection opened to it, refusing one whose name it has. */
-const home = (has: ReadonlyArray<string>) =>
+/** A home taking servers over a port of a connection opened to it, refusing one whose name it has; or, `silent`, never answering. */
+const home = (has: ReadonlyArray<string>, silent = false) =>
   Effect.gen(function* () {
     const added: Array<{ readonly server: NewServer; readonly agents: ReadonlyArray<string> }> = []
     const channel = new MessageChannel()
@@ -40,11 +40,16 @@ const home = (has: ReadonlyArray<string>) =>
             ToolsApi.toLayer({
               ...(handlers as object),
               AddServer: ({ server, agents }: { readonly server: NewServer; readonly agents: ReadonlyArray<string> }) =>
-                has.includes(server.name)
-                  ? Effect.fail(
-                      new ApiError({ reason: 'ServerRefused', message: `Claude Code already has a server named ${server.name}.` }),
+                silent
+                  ? Effect.andThen(
+                      Effect.sync(() => void added.push({ server, agents })),
+                      Effect.never,
                     )
-                  : Effect.sync(() => void added.push({ server, agents })),
+                  : has.includes(server.name)
+                    ? Effect.fail(
+                        new ApiError({ reason: 'ServerRefused', message: `Claude Code already has a server named ${server.name}.` }),
+                      )
+                    : Effect.sync(() => void added.push({ server, agents })),
             } as never),
           ),
           Layer.provide(Layer.succeed(ClientAuthority, (effect) => effect)),
@@ -100,4 +105,32 @@ describe('this computer’s servers, added to a home by main', () => {
       }),
     ),
   )
+
+  it.live('gives up on a home that never answers, says so, and sends it nothing more', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const there = yield* home([], true)
+        const failed = yield* Effect.promise(() => addThrough(there.port, [github, docs], ['claude'], new AbortController().signal, 50))
+        assert.deepStrictEqual(failed, [HOME_SILENT])
+        assert.deepStrictEqual(
+          there.added.map((one) => one.server.name),
+          ['github'],
+        )
+      }),
+    ),
+  )
+
+  it('gives up on a connection to the home that never opens, within its limit or as its window goes', async () => {
+    const never = () => new Promise<Electron.MessagePortMain>(() => {})
+    assert.deepStrictEqual(await addTo(never, [github], ['claude'], new AbortController().signal, { open: 50, each: 50 }), [HOME_SILENT])
+    const window = new AbortController()
+    const asked = addTo(never, [github], ['claude'], window.signal, { open: 60_000, each: 60_000 })
+    window.abort()
+    assert.deepStrictEqual(await asked, [HOME_SILENT])
+    // One that can't open says why, in its own words.
+    const refused = () => Promise.reject(new Error('Reconnect to the home to open its preview.'))
+    assert.deepStrictEqual(await addTo(refused, [github], ['claude'], new AbortController().signal), [
+      'Reconnect to the home to open its preview.',
+    ])
+  })
 })

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { clientProtocol, emitterPort, type NewServer, type SyncedAgent, ToolsApi, untraced } from '@althar/contracts'
-import { Cause, Effect, Exit, Layer } from 'effect'
+import { Cause, Duration, Effect, Exit, Layer, Option } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
 import type { ServerHere } from '../../homes'
@@ -15,7 +15,8 @@ import type { ServerHere } from '../../homes'
  * the system's own, which no page can press, and adds those they chose
  * through a connection of its own to the home. A window is told only each
  * server's name and the variables it reads, so it can say which the home
- * needs set too.
+ * needs set too. A home that doesn't answer in time, or whose window or
+ * connection goes meanwhile, is given up on, and the window says so.
  */
 
 /** A variable read where the server runs: `${NAME}`, or OpenCode's `{env:NAME}`. */
@@ -64,6 +65,15 @@ export const askDialog = (names: ReadonlyArray<string>, home: string) => {
   }
 }
 
+/** What the window is told where the home didn't answer in time, or its window or connection went meanwhile. */
+export const HOME_SILENT = 'The home didn’t answer, so nothing more was added. Try again once it’s connected.'
+
+/**
+ * How long a home has to open a connection for the servers, and to take each of them: each of its agents' own
+ * commands has a minute (the runtime's `runIn`), and a server goes to as many as three.
+ */
+export const ADD_WITHIN = { open: 30_000, each: 200_000 }
+
 /** What went wrong, in the home's words. */
 const said = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
@@ -72,8 +82,27 @@ const said = (cause: Cause.Cause<unknown>) => {
     : 'The home didn’t take it.'
 }
 
-/** Adds each server to the home in turn, through the port given, to the agents given: what went wrong with any, in words. */
-export const addThrough = (port: Electron.MessagePortMain, servers: ReadonlyArray<NewServer>, agents: ReadonlyArray<SyncedAgent>) =>
+/** Waits until `signal` is aborted. */
+const abortedBy = (signal: AbortSignal) =>
+  Effect.callback<void>((resume) => {
+    if (signal.aborted) return resume(Effect.void)
+    const heard = () => resume(Effect.void)
+    signal.addEventListener('abort', heard, { once: true })
+    return Effect.sync(() => signal.removeEventListener('abort', heard))
+  })
+
+/**
+ * Adds each server to the home in turn, through the port given, to the agents given: what went wrong with any, in words.
+ * One the home doesn't answer within `each` milliseconds, or answers after `signal` is aborted, ends it: the rest aren't
+ * sent, and it says the home didn't answer.
+ */
+export const addThrough = (
+  port: Electron.MessagePortMain,
+  servers: ReadonlyArray<NewServer>,
+  agents: ReadonlyArray<SyncedAgent>,
+  signal: AbortSignal = new AbortController().signal,
+  each: number = ADD_WITHIN.each,
+) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -83,11 +112,57 @@ export const addThrough = (port: Electron.MessagePortMain, servers: ReadonlyArra
         const failed: Array<string> = []
         for (const server of servers) {
           const added = yield* Effect.exit(
-            client.AddServer({ commandId: `cmd_${randomUUID().replaceAll('-', '')}`, server, agents: [...agents] }),
+            Effect.raceFirst(
+              client
+                .AddServer({ commandId: `cmd_${randomUUID().replaceAll('-', '')}`, server, agents: [...agents] })
+                .pipe(Effect.timeoutOption(Duration.millis(each))),
+              Effect.as(abortedBy(signal), Option.none()),
+            ),
           )
           if (Exit.isFailure(added)) failed.push(said(added.cause))
+          else if (Option.isNone(added.value)) return [...failed, HOME_SILENT]
         }
         return failed
       }),
     ),
   )
+
+/**
+ * Opens a connection to the home, within `within.open` milliseconds, and adds the servers through it (`addThrough`):
+ * what went wrong, in words, and that the home didn't answer where it didn't, or `signal` was aborted meanwhile, as its
+ * window or its connection going aborts it. Only the opening is given up by its own signal: the connection, once open,
+ * goes as the adding ends.
+ */
+export const addTo = async (
+  open: (signal: AbortSignal) => Promise<Electron.MessagePortMain>,
+  servers: ReadonlyArray<NewServer>,
+  agents: ReadonlyArray<SyncedAgent>,
+  signal: AbortSignal,
+  within: typeof ADD_WITHIN = ADD_WITHIN,
+): Promise<ReadonlyArray<string>> => {
+  const opening = new AbortController()
+  const giveUp = () => opening.abort(new Error(HOME_SILENT))
+  const timer = setTimeout(giveUp, within.open)
+  signal.addEventListener('abort', giveUp, { once: true })
+  if (signal.aborted) giveUp()
+  // Given up, it is given up at once, whether or not opening heeds its signal; one that opens after is closed.
+  const opened = open(opening.signal)
+  const givenUp = new Promise<never>((_, reject) =>
+    opening.signal.addEventListener('abort', () => reject(opening.signal.reason), { once: true }),
+  )
+  let port: Electron.MessagePortMain
+  try {
+    port = await Promise.race([opened, givenUp])
+  } catch (error) {
+    if (!opening.signal.aborted) return [error instanceof Error ? error.message : 'The home didn’t take it.']
+    void opened.then(
+      (late) => late.close(),
+      () => undefined,
+    )
+    return [HOME_SILENT]
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', giveUp)
+  }
+  return addThrough(port, servers, agents, signal, within.each)
+}

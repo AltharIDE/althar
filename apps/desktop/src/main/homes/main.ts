@@ -14,7 +14,7 @@ import { answer, handPort, hear, tell } from '../ipc'
 import { homeController, type HomeUsageEvent } from './controller'
 import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
-import { ADD, addThrough, askDialog, shownOf } from './servers'
+import { ADD, addTo, askDialog, shownOf } from './servers'
 import { homePictures } from './pictures'
 import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
 import { homePartition, homeWindowAllows } from './policy'
@@ -77,6 +77,8 @@ export const startHomeConnections = ({
 }) => {
   const connections = new Map<number, ReturnType<typeof connectHomeProcess>>()
   const approvals = new Map<number, AbortController>()
+  /* This computer's servers being added to a window's home, by the window: given up as the window or its connection goes. */
+  const adding = new Map<number, AbortController>()
   const children = new Map<Electron.UtilityProcess, Promise<void>>()
   let processes = 0
   const fork = () => {
@@ -107,6 +109,7 @@ export const startHomeConnections = ({
     return child
   }
   const tellState = (owner: number, state: HomeState) => {
+    if (state.connection !== 'connected') adding.get(owner)?.abort()
     const contents = BrowserWindow.getAllWindows().find((window) => window.webContents.id === owner)?.webContents
     if (contents !== undefined && !contents.isDestroyed()) tell(contents, 'althar:home-state', state)
   }
@@ -362,6 +365,7 @@ export const startHomeConnections = ({
   const stop = (id: number) => {
     approvals.get(id)?.abort()
     approvals.delete(id)
+    adding.get(id)?.abort()
     const connection = connections.get(id)
     connections.delete(id)
     return connection === undefined
@@ -525,7 +529,16 @@ export const startHomeConnections = ({
       ),
     )
     if (response !== ADD) return { cancelled: true, failed: [] }
-    return { failed: await addThrough(await previewPort(event.sender.id, new AbortController().signal), chosen, to) }
+    // Within a limit, and given up as the window or its connection goes: the window then says the home didn't answer.
+    const caller = event.sender.id
+    adding.get(caller)?.abort()
+    const abort = new AbortController()
+    adding.set(caller, abort)
+    try {
+      return { failed: await addTo((signal) => previewPort(caller, signal), chosen, to, abort.signal) }
+    } finally {
+      if (adding.get(caller) === abort) adding.delete(caller)
+    }
   })
   answer('althar:homes-reconnect', (event) => {
     const id = owner(event)
