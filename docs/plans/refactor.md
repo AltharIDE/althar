@@ -197,6 +197,14 @@ work in flight follows, rather than a refactor under it.
   scripts that can be run again on a newer main. After it, no runtime module
   is on a value import cycle, one new call adds no line to a test stub, and
   adding a migration is one file.
+- **The second pull request** does 1.4, the first slice of 1.6, and 1.10. The
+  screens' reads are a module each under `packages/runtime/src/queries/`, with
+  one watcher that writes the board's cards. The window's client makes a method
+  of every call from the contract, so a new call needs no edit there; the 233
+  methods still written by hand are a count that only falls. The kit is imported
+  by area, with no root entry; lint holds its layers, with 19 imports across
+  parts listed as exceptions; and its unused parts are gone. The window's
+  features import each other 214 times, a count that only falls.
 - **Left from Phase 0:**
   - Still closed to unknown members: products outside `ListConnections`, nudge
     kinds, a notice's step kind, a task's phase and tool-call kinds. Clients
@@ -207,4 +215,5 @@ work in flight follows, rather than a refactor under it.
   - Windows' smoke test doesn't skip a lapsed quarantine.
   - `shared.ts` in the contract is 2,721 lines: what two or more areas use,
     which 1.2 and 2.4 should thin.
-- **Next:** 1.2 on its own, then 1.4, and 2.1's thin registry beside them.
+- **Next:** 1.2 on its own; the rest of 1.6, one feature at a time; 1.9; and
+  2.1's thin registry beside them.
