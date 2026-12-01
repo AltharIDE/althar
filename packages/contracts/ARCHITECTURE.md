@@ -21,6 +21,7 @@ The versioned client and runtime schemas of [docs/architecture/02](../../docs/ar
 | `api.schema.json` | The wire, as JSON Schema: every call, command and stream, written by `bun run snapshot` and checked against the contract by a test |
 | `transport.ts` | Effect RPC over a message port: the port shapes each side has, a protocol for each, and a client that refuses a call before it goes (`refusingCalls`) |
 | `pictures.ts` | What a picture's bytes say it is (PNG, JPEG, GIF or WebP) and how big it is, and what a message's images may be (`MESSAGE_IMAGES`): pure, so the runtime and the window check images alike |
+| `testing/` | What the tests of the contract and of its clients share (`@althar/contracts/testing`), never imported by what ships: every code's sentences as a client released before codes read them, each why and shape of its facts (`PINNED_SENTENCES`), and the codes the schema lists (`listedCodes`) |
 
 ## Principles
 
@@ -52,7 +53,7 @@ The versioned client and runtime schemas of [docs/architecture/02](../../docs/ar
 ## Checks
 
 - `bun run check`: format, type-aware lint and type checks.
-- `bun run test:coverage`: the schemas, and a server and a client over a real `MessageChannel`, closing and all; an older client reading a newer home (`tests/open.test.ts`); an error's code, which a released client passes over and one of this release says in its own words, and what it has no words for (`tests/errorCodes.test.ts`); a newer client on an older home, which lacks a call, and an older one on a newer home, which has one and an event it doesn't know (`tests/versions.test.ts`); and the wire as `api.schema.json` has it (`tests/apiSchema.test.ts`).
+- `bun run test:coverage`: the schemas, and a server and a client over a real `MessageChannel`, closing and all; an older client reading a newer home (`tests/open.test.ts`); an error's code, which a released client passes over and one of this release says in its own words, and what it has no words for (`tests/errorCodes.test.ts`); every code's every sentence, as a client says it (`tests/errorSentences.test.ts`), which the runtime's tests hold its messages to as well; a newer client on an older home, which lacks a call, and an older one on a newer home, which has one and an event it doesn't know (`tests/versions.test.ts`); and the wire as `api.schema.json` has it (`tests/apiSchema.test.ts`).
 
 ## Gaps
 
