@@ -1,34 +1,49 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { MessageChannel } from 'node:worker_threads'
 
+import { Api, clientProtocol, emitterPort } from '@althar/contracts'
+import type { ProjectId } from '@althar/domain'
 import { Database } from '@althar/persistence-sqlite'
 import { removeTreeSync } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Fiber, Layer } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer } from 'effect'
+import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
+import { connection, services } from '../src/Api'
+import { galleryRead } from '../src/evidenceGallery'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import * as Runtime from '../src/Runtime'
+import { Secrets } from '../src/Secrets'
 import { Setups } from '../src/Setups'
-import { repository, runtime } from './support'
+import { addItem } from '../src/threads'
+import { fakeAgents, fakeConnectors, repository, ROOMY, runtime, settle, until } from './support'
 
 /*
  * What a screen reads runs on the store's readers (queries/kit.ts `onReaders`), off the thread that answers the person.
  * Its statements read what was committed, so none waits for a write under way, and a read after a command has what the
- * command did.
- * However many reads come at once, each is answered: past what a reader holds, a statement waits for room.
+ * command did. However many reads come at once, each is answered: past what a reader holds, a statement waits for room.
+ * The tests that hold the writer, with a transaction that renamed a task and hasn't committed, would never end were
+ * the reads on the writer, as they were. Cards are kept between reads, as Althar keeps them: a card worked out afresh
+ * still reads through other services, which read on the writer (docs/plans/refactor.md, 1.5).
  */
 
-/** The runtime over a store on disk, which has readers, in a folder removed after. */
-const onDisk = <A, E>(use: Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerIn>>>) => {
+/** A folder of the test's own, removed after. */
+const inFolder = <A, E, R>(within: (folder: string) => Effect.Effect<A, E, R>) => {
   const folder = mkdtempSync(join(tmpdir(), 'althar-screen-reads-'))
-  return use.pipe(Effect.provide(layerIn(folder)), Effect.ensuring(Effect.sync(() => removeTreeSync(folder))))
+  return within(folder).pipe(Effect.ensuring(Effect.sync(() => removeTreeSync(folder))))
 }
-const layerIn = (folder: string) => Queries.layer.pipe(Layer.provideMerge(runtime(join(folder, 'profile.sqlite'))))
 
-/** A project with tasks of these titles, each its id and its thread's, their worktrees set up. */
+/** The runtime over a store on disk, which has readers, keeping cards as Althar does, for as long as a test lasts. */
+const onDisk = <A, E>(use: Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerIn>>>) =>
+  inFolder((folder) => use.pipe(Effect.provide(layerIn(folder))))
+const layerIn = (folder: string) =>
+  Queries.layer.pipe(Layer.provideMerge(runtime(join(folder, 'profile.sqlite'), {}, { keptFor: Duration.hours(1) })))
+
+/** A project with tasks of these titles, each its id, its thread's and its worktree, their worktrees set up. */
 const tasks = (...titles: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const projects = yield* Projects
@@ -43,12 +58,44 @@ const tasks = (...titles: ReadonlyArray<string>) =>
     return { projectId, made }
   })
 
+/** Once each of these tasks' cards is kept for the board's cached read, with nothing left to work out. */
+const kept = (taskIds: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* until(
+      sql<{ kept: number }>`SELECT count(*) AS kept FROM board_card_views WHERE ${sql.in('task_id', taskIds)}`,
+      ([row]) => row?.kept === taskIds.length,
+      'the cards to be kept for the board',
+    )
+    yield* settle()
+  })
+
+/** `read`, while a transaction on the writer has renamed the task `Held` and not committed; it commits once `read` is done. */
+const whileHeld = <A, E, R>(taskId: string, read: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const wrote = yield* Deferred.make<void>()
+    const commit = yield* Deferred.make<void>()
+    const holding = yield* Effect.forkChild(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql`UPDATE tasks SET title = 'Held' WHERE id = ${taskId}`
+          yield* Deferred.succeed(wrote, undefined)
+          yield* Deferred.await(commit)
+        }),
+      ),
+    )
+    yield* Deferred.await(wrote)
+    const answer = yield* read.pipe(Effect.ensuring(Deferred.succeed(commit, undefined)))
+    yield* Fiber.join(holding)
+    return answer
+  })
+
 describe('a screen’s reads', () => {
   it.live('answer while the writer is held, with what was committed, and have what a command did once it is', () =>
     onDisk(
       Effect.gen(function* () {
         const queries = yield* Queries
-        const sql = yield* SqlClient.SqlClient
         // Made by a command, a task is on the list read straight after.
         const { projectId, made } = yield* tasks('Before')
         const [task] = made
@@ -56,47 +103,204 @@ describe('a screen’s reads', () => {
           (yield* queries.tasks(projectId)).tasks.map((one) => one.title),
           ['Before'],
         )
-        // The writer held by a transaction that renamed it and hasn't committed: a read doesn't wait for it, nor see it.
-        const wrote = yield* Deferred.make<void>()
-        const commit = yield* Deferred.make<void>()
-        const holding = yield* Effect.forkChild(
-          sql.withTransaction(
-            Effect.gen(function* () {
-              yield* sql`UPDATE tasks SET title = 'After' WHERE id = ${task!.taskId}`
-              yield* Deferred.succeed(wrote, undefined)
-              yield* Deferred.await(commit)
-            }),
+        // Read while the rename is under way, it is as it was; committed, the next read has it.
+        assert.strictEqual(
+          yield* whileHeld(
+            task!.taskId,
+            Effect.map(queries.task(task!.taskId), (one) => one.title),
           ),
+          'Before',
         )
-        yield* Deferred.await(wrote)
-        assert.strictEqual((yield* queries.task(task!.taskId)).title, 'Before')
-        yield* Deferred.succeed(commit, undefined)
-        yield* Fiber.join(holding)
-        // Committed, the next read has it.
-        assert.strictEqual((yield* queries.task(task!.taskId)).title, 'After')
+        assert.strictEqual((yield* queries.task(task!.taskId)).title, 'Held')
       }),
     ),
   )
 
-  it.live('are each answered, however many the window asks for at once', () =>
+  it.live('each run on the readers, and answer while the writer is held where they need nothing of its', () =>
+    onDisk(
+      Effect.gen(function* () {
+        const queries = yield* Queries
+        const { projectId, made } = yield* tasks('Before', 'Quiet')
+        const { taskId, threadId, worktree } = made[0]!
+        // What the window reads of it: a line in its thread, a document its lead wrote, a file it changed.
+        const itemId = yield* addItem({ projectId: projectId as ProjectId, threadId }, 'notice', {
+          source: 'runtime',
+          severity: 'info',
+          title: 'A line',
+          description: null,
+        })
+        writeFileSync(join(worktree, 'NOTES.md'), '# Notes\n')
+        // A task's thread and the coordinator's still read where their lead stands through Sessions, which reads on the
+        // writer: they run on the readers, and are read here with the writer free.
+        assert.strictEqual((yield* queries.thread(threadId)).task.title, 'Before')
+        assert.strictEqual((yield* queries.coordinator(projectId)).project.id, projectId)
+        yield* queries.board(projectId)
+        yield* queries.home()
+        yield* kept(made.map((one) => one.taskId))
+        const read = yield* whileHeld(
+          taskId,
+          Effect.gen(function* () {
+            const item = yield* queries.item(threadId, itemId)
+            const shown = yield* queries.shown(threadId, itemId)
+            // A line printed nothing: not found, read where the rest are.
+            const output = yield* Effect.flip(queries.output(threadId, itemId))
+            const document = yield* queries.document(threadId, 'NOTES.md')
+            const board = yield* queries.board(projectId)
+            const cachedBoard = yield* queries.board(projectId, true)
+            const older = yield* queries.olderSettled(projectId, '2026-01-01T00:00:00.000Z', 'task_')
+            const home = yield* queries.home()
+            const cachedHome = yield* queries.home(undefined, undefined, true)
+            const projects = yield* queries.projects
+            const card = yield* queries.card(taskId)
+            const roots = yield* queries.codeRoots(threadId)
+            const found = yield* queries.findCode(threadId, [{ names: ['README.md'] }])
+            const code = yield* queries.readCode(threadId, 'README.md')
+            const diff = yield* queries.fileDiff(taskId, 'NOTES.md')
+            const findings = yield* queries.findings(taskId)
+            const comments = yield* queries.lineComments(taskId)
+            // A thread never read, with nothing in its gallery to keep, keeps nothing: its gallery needs nothing of the writer.
+            const gallery = yield* Effect.provideService(
+              galleryRead(made[1]!.threadId),
+              SqlClient.SqlClient,
+              (yield* Database.ReadLane).client,
+            )
+            return {
+              item: item.id,
+              shown: shown?.id,
+              output: output._tag,
+              document: document.body,
+              board: board.tasks.map((one) => one.title),
+              cachedBoard: cachedBoard.tasks.map((one) => one.title),
+              older: older.length,
+              home: home.projects.length,
+              cachedHome: cachedHome.projects.length,
+              projects: projects.projects.length,
+              card: card.title,
+              roots: roots.kind,
+              found: found.place.kind,
+              code: code.path,
+              diff: diff.file.path,
+              findings: findings.findings.length,
+              comments: comments.comments.length,
+              gallery: gallery.shots.length,
+            }
+          }),
+        )
+        assert.deepEqual(read, {
+          item: itemId,
+          shown: itemId,
+          output: 'NotFound',
+          document: '# Notes\n',
+          board: ['Before', 'Quiet'],
+          cachedBoard: ['Before', 'Quiet'],
+          older: 0,
+          home: 1,
+          cachedHome: 1,
+          projects: 1,
+          card: 'Before',
+          roots: 'task',
+          found: 'task',
+          code: 'README.md',
+          diff: 'NOTES.md',
+          findings: 0,
+          comments: 0,
+          gallery: 0,
+        })
+      }),
+    ),
+  )
+
+  it.live('are each answered while the writer is held, however many the window asks for at once', () =>
     onDisk(
       Effect.gen(function* () {
         const queries = yield* Queries
         const { projectId, made } = yield* tasks('One', 'Two', 'Three', 'Four')
-        // Each thread read eight times over, with the board, the home and the projects: far more statements at once than a
-        // reader holds, every one of them the window's, which it waits on.
+        yield* queries.board(projectId)
+        yield* queries.home()
+        yield* kept(made.map((one) => one.taskId))
+        // Each read eight times over: far more statements at once than a reader holds, every one of them the window's.
         const reads = Array.from({ length: 8 }, () => [
-          ...made.map((one) => Effect.map(queries.thread(one.threadId), (thread) => thread.task.title)),
+          ...made.map((one) => Effect.map(queries.card(one.taskId), (card) => card.title)),
           Effect.map(queries.board(projectId), (board) => board.tasks.length),
+          Effect.map(queries.board(projectId, true), (board) => board.tasks.length),
           Effect.map(queries.home(), (home) => home.projects.length),
-          Effect.map(queries.projects, (list) => list.projects.length),
+          Effect.map(queries.home(undefined, undefined, true), (home) => home.projects.length),
+          Effect.map(queries.tasks(projectId), (list) => list.tasks.length),
         ]).flat()
-        const answers = yield* Effect.all(reads, { concurrency: 'unbounded' }).pipe(
-          Effect.provideService(Database.ReadPriority, 'interactive'),
+        const answers = yield* whileHeld(
+          made[0]!.taskId,
+          Effect.all(reads, { concurrency: 'unbounded' }).pipe(Effect.provideService(Database.ReadPriority, 'interactive')),
         )
-        assert.deepEqual(answers.slice(0, 7), ['One', 'Two', 'Three', 'Four', 4, 1, 1])
-        assert.lengthOf(answers, 56)
+        assert.deepEqual(answers.slice(0, 9), ['One', 'Two', 'Three', 'Four', 4, 4, 1, 1, 4])
+        assert.lengthOf(answers, 72)
       }),
+    ),
+  )
+})
+
+describe('a screen’s reads, through the API', () => {
+  it.live('answer while the writer is held, where they stand in the feed checked on the readers too', () =>
+    inFolder((folder) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const channel = new MessageChannel()
+          yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+          const context = yield* Layer.build(
+            services({
+              database: join(folder, 'profile.sqlite'),
+              worktreeRoot: mkdtempSync(join(folder, 'worktrees-')),
+              appVersion: '0.0.0-test',
+              deviceName: 'Test Mac',
+              agents: fakeAgents(),
+              secrets: Secrets.memory(),
+              connectors: fakeConnectors({}),
+              accountsRoot: mkdtempSync(join(folder, 'accounts-')),
+              agentsRoot: mkdtempSync(join(folder, 'agents-')),
+              busy: { machine: ROOMY },
+              checksAppear: Duration.zero,
+              keptFor: Duration.hours(1),
+            }),
+          )
+          yield* Effect.forkScoped(
+            Layer.launch(
+              connection(
+                emitterPort(channel.port1, (data) => data),
+                { kind: 'window' },
+              ),
+            ).pipe(Effect.provideContext(context)),
+          )
+          const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))
+          const client = yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
+          const store = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideContext(context as never))
+          const { projectId, made } = yield* store(tasks('Before'))
+          const { taskId } = made[0]!
+          yield* client.GetBoard({ projectId })
+          yield* client.GetHome({})
+          yield* store(kept([taskId]))
+          const read = yield* store(
+            whileHeld(
+              taskId,
+              Effect.all([
+                client.GetBoard({ projectId }),
+                client.GetBoard({ projectId, cached: true }),
+                client.GetHome({}),
+                client.GetHome({ cached: true }),
+              ]),
+            ),
+          )
+          const [board, cachedBoard, home, cachedHome] = read
+          assert.deepEqual(
+            [board, cachedBoard].map((one) => one.tasks.map((task) => task.title)),
+            [['Before'], ['Before']],
+          )
+          assert.deepEqual(
+            [home, cachedHome].map((one) => one.projects.length),
+            [1, 1],
+          )
+          // Each says where it stands in the feed, as checked on the readers.
+          for (const answer of read) assert.match(answer.position?.checkpoint ?? '', /^[0-9a-f]{32}$/)
+        }),
+      ),
     ),
   )
 })
