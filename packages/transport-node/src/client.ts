@@ -1,4 +1,13 @@
-import { API_VERSION, Api, clientProtocol, homeHas, homeLacks, refusingCalls, type ClientIdentity } from '@althar/contracts'
+import {
+  API_VERSION,
+  Api,
+  clientProtocol,
+  homeHas,
+  homeLacks,
+  homeVersionWords,
+  refusingCalls,
+  type ClientIdentity,
+} from '@althar/contracts'
 import { Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
@@ -42,7 +51,7 @@ export const apiClient = (connection: ApiConnection) =>
       info.identity.role !== expected.role
     )
       return yield* transportError('AuthenticationFailed', 'The API endpoint changed its authenticated identity.')
-    if (info.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', 'The API endpoint changed its version.')
+    if (info.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(info.apiVersion))
     if (info.position.homeId !== expected.homeId)
       return yield* transportError('HomeMismatch', 'The API endpoint returned history from another home.')
     const api = refusingCalls(made, (tag) => (homeHas(info, tag) ? undefined : homeLacks(tag)))

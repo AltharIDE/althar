@@ -2,6 +2,7 @@ import { webcrypto } from 'node:crypto'
 
 import {
   API_VERSION,
+  homeVersionWords,
   PAIRING_CODE_MAX_LENGTH,
   PairingCode,
   PairingResult,
@@ -11,7 +12,7 @@ import {
 import { Clock, Effect, Schema } from 'effect'
 
 import { homeHttpsAgent, httpsJson, httpsOrigin, pairedCertificate } from './https'
-import { transportError } from './errors'
+import { TransportError, transportError } from './errors'
 
 const invalid = () => transportError('InvalidConnection', 'Use a new pairing code from the host. This code is invalid or expired.')
 export interface DeviceKey {
@@ -58,11 +59,12 @@ export const decodePairingCode = (pasted: string): PairingCode => {
     const bytes = Buffer.from(encoded, 'base64url')
     if (bytes.toString('base64url') !== encoded) throw invalid()
     const code = Schema.decodeUnknownSync(PairingCode)(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)))
-    if (code.apiVersion !== API_VERSION) throw invalid()
+    // A code from a home of another major version is a good code: it says which to update, not that it is wrong.
+    if (code.apiVersion !== API_VERSION) throw transportError('ApiVersionMismatch', homeVersionWords(code.apiVersion))
     pairedCertificate(code)
     return { ...code, origin: httpsOrigin(code.origin) }
-  } catch {
-    throw invalid()
+  } catch (error) {
+    throw error instanceof TransportError && error.reason === 'ApiVersionMismatch' ? error : invalid()
   }
 }
 

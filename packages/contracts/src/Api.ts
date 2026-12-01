@@ -46,10 +46,16 @@ export type MessageSender =
   | { readonly kind: 'socket' }
   | { readonly kind: 'internal' }
 
-/** Bumped when a change would break a client built against an older API. */
+/**
+ * The API's major version. A client and a home of the same one work together, whichever is the newer: an older client
+ * reads what a newer home adds through the contract's open unions, and a newer client makes no call its home doesn't
+ * say it has (`homeHas`). It goes up only for a change no client of another release survives, which the wire check
+ * finds (`.github/scripts/wire.py`); a client and a home of another one refuse each other as they connect, saying which
+ * to update (`homeVersionWords`).
+ */
 export const API_VERSION = 1
 
-/** The header every client request carries, naming the API version the client speaks. Compatibility is an exact match. */
+/** The header every client request carries, naming the API version the client speaks. Compatibility is the same major version. */
 export const API_VERSION_HEADER = 'x-althar-api-version'
 
 /**
@@ -84,6 +90,24 @@ export const apiVersionRefusal = (headers: Readonly<Record<string, string | unde
     ...(spoken === undefined ? {} : { clientVersion: spoken }),
   })
 }
+
+/**
+ * What a client says where its home speaks another major version than it does: which of the two runs the older
+ * Althar, and so which to update. The phone says it in the same words.
+ */
+export const homeVersionWords = (homeVersion: number, clientVersion: number = API_VERSION): string =>
+  homeVersion > clientVersion
+    ? 'This home runs a newer Althar than this one. Update this one, then connect again.'
+    : 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'
+
+/** A home of another major version, as a client refuses it: in words, with both versions. */
+export const homeVersionRefusal = (homeVersion: number, clientVersion: number = API_VERSION): ApiError =>
+  new ApiError({
+    reason: API_VERSION_MISMATCH,
+    message: homeVersionWords(homeVersion, clientVersion),
+    clientVersion,
+    runtimeVersion: homeVersion,
+  })
 
 /** The reason a client refuses a call with, before it goes, where its home doesn't have it: a home of an older release. */
 export const HOME_LACKS = 'HomeLacks'

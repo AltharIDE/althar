@@ -8,11 +8,14 @@ import {
   Api,
   API_CALLS,
   API_VERSION,
+  API_VERSION_MISMATCH,
   ApiError,
   ConnectionInfo,
   HOME_LACKS,
   homeHas,
   homeLacks,
+  homeVersionRefusal,
+  homeVersionWords,
   isKnownEvent,
   WatchEvent,
 } from '../src/index'
@@ -22,7 +25,8 @@ import { clientProtocol, emitterPort, refusingCalls, serverProtocol } from '../s
  * A client and a home of different releases (docs/decisions/foundations.md,
  * "Clients of another version"). Of the same major version they work
  * together, whichever is the newer: a newer client makes no call its home
- * doesn't say it has, and an older one reads what a newer home adds.
+ * doesn't say it has, and an older one reads what a newer home adds. Of
+ * another, each says which to update.
  */
 
 const homeId = `home_${'1'.repeat(32)}`
@@ -130,4 +134,23 @@ describe('an older client on a newer home', () => {
       }),
     ),
   )
+})
+
+describe('a client and a home of another major version', () => {
+  it('say which runs the older Althar, and so which to update', () => {
+    assert.strictEqual(
+      homeVersionWords(API_VERSION + 1),
+      'This home runs a newer Althar than this one. Update this one, then connect again.',
+    )
+    assert.strictEqual(
+      homeVersionWords(API_VERSION - 1),
+      'This home runs an older Althar than this one. Update Althar on the home, then connect again.',
+    )
+    // A client of another version than this release's says it from where it stands.
+    assert.include(homeVersionWords(API_VERSION, API_VERSION + 1), 'an older Althar')
+    const refused = homeVersionRefusal(API_VERSION + 1)
+    assert.strictEqual(refused.reason, API_VERSION_MISMATCH)
+    assert.strictEqual(refused.clientVersion, API_VERSION)
+    assert.strictEqual(refused.runtimeVersion, API_VERSION + 1)
+  })
 })
