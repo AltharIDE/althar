@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cleanUp, removeFully } from '@althar/provider-adapters'
 import { sendSizeWords, sizeOfBytes, type WorkerBytes } from '@althar/worker-protocol/agent-runs'
-export { sendSizeWords }
 import { Effect } from 'effect'
 
 import { GitFailed } from './errors'
@@ -48,15 +47,6 @@ const basisOf = (worktree: string, tree: string) =>
 const BUNDLE_TIMEOUT_MS = 30 * 60_000
 /** Long enough to take in a large checkpoint from a worker: its commits, or a patch of large files. */
 const APPLY_TIMEOUT_MS = 10 * 60_000
-
-/** What the home sent a worker as a task started there, for the thread: its size, and what it carried. */
-export const sentWords = (sent: { readonly bytes: number; readonly thin: boolean; readonly keeps: boolean }, worker: string): string => {
-  const size = sendSizeWords(sent.bytes)
-  if (sent.thin) return `Sent ${size} to ${worker}: only what’s new to the history it keeps.`
-  if (sent.keeps)
-    return `Sent ${size} to ${worker}: the project’s history with the task’s changes. It keeps the history, so later sends carry only what’s new.`
-  return `Sent ${size} to ${worker}: the task’s whole history with its changes. Update the worker so later sends carry only what’s new.`
-}
 
 /** What a send to a worker may leave out and how large it may be (`WorkerHistory` in the worker protocol). */
 export interface WorkerSendLimits {

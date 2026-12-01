@@ -22,6 +22,7 @@ const width = (px: number) => (Story: () => ReactNode) => <div style={{ maxWidth
 const onAdd = fn()
 const onRemove = fn()
 const onTask = fn()
+const onAtOnce = fn()
 const onCloud = fn()
 
 /** The home's own Agents at once, as Settings passes it to the home opened out. */
@@ -57,6 +58,7 @@ const meta = {
     onAdd,
     onRemove,
     onTask,
+    onAtOnce,
     homeSettings: <AtOnce />,
   },
 } satisfies Meta<typeof Held>
@@ -167,7 +169,7 @@ export const OpensAndRemoves: Story = {
     const c = within(canvasElement)
     await userEvent.click(c.getByRole('button', { name: /Linux worker 98b21d/ }))
     await expect(c.getByRole('heading', { name: 'Linux worker 98b21d' })).toBeInTheDocument()
-    await expect(c.getByText('Ready for a task')).toBeInTheDocument()
+    await expect(c.getByText('Takes 3 tasks at once')).toBeInTheDocument()
     await userEvent.click(c.getByRole('button', { name: 'Remove Linux worker 98b21d' }))
     const page = within(canvasElement.ownerDocument.body)
     await expect(page.getByRole('dialog', { name: 'Remove Linux worker 98b21d?' })).toBeInTheDocument()
@@ -196,15 +198,45 @@ export const RemovesAnOfflineWorker: Story = {
   },
 }
 
-/** A worker at work keeps its task: Remove waits for it, and its task opens from its sheet. */
-export const AtWorkKeepsItsTask: Story = {
+/**
+ * A worker at work on two tasks at once, of the six it takes: Remove waits for them, each opens from its sheet, and its
+ * own Agents at once, worked out from its cores and memory, sits under them.
+ */
+export const AtWorkOnSeveral: Story = {
   args: { opened: WORKER_AT_WORK.id },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement)
+    await expect(c.getByText('2 of 6 at work')).toBeInTheDocument()
     await expect(c.getByRole('button', { name: 'Remove Linux worker 3c3f9a' })).toBeDisabled()
-    await expect(c.getByText('You can remove it once its task finishes.')).toBeInTheDocument()
-    await userEvent.click(c.getByRole('button', { name: 'Open its task' }))
+    await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
+    await userEvent.click(c.getByRole('button', { name: 'Repair token refresh on privilege change · Meridian' }))
     await expect(onTask).toHaveBeenCalledWith('task_418')
+    await expect(c.getByRole('button', { name: 'Sidebar row shows a worker’s load · Halyard' })).toBeInTheDocument()
+    await expect(c.getByText('Default for its 64 GB and 16 cores')).toBeInTheDocument()
+  },
+}
+
+/** Free, nothing at work there, but it keeps a task's folder open: Remove waits for that, as `revoke` would refuse it. */
+export const FreeKeepingAFolder: Story = {
+  args: { opened: WORKER_FREE.id, workers: { enabled: true, list: [{ ...WORKER_FREE, inUse: true }] } },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Takes 3 tasks at once')).toBeInTheDocument()
+    await expect(c.getByRole('button', { name: 'Remove Linux worker 98b21d' })).toBeDisabled()
+    await expect(c.getByText('You can remove it once no task has anything open there.')).toBeInTheDocument()
+  },
+}
+
+/** A worker of an older release runs one task at a time: no number of its own, and a line on updating it. */
+export const OlderReleaseOneAtATime: Story = {
+  args: {
+    opened: WORKER_FREE.id,
+    workers: { enabled: true, list: [{ ...WORKER_FREE, atOnce: undefined }] },
+  },
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement)
+    await expect(c.getByText('Takes 1 task at a time')).toBeInTheDocument()
+    await expect(c.getByText('Its release runs one task at a time. Update it to run several side by side.')).toBeInTheDocument()
   },
 }
 
@@ -471,7 +503,7 @@ export const SandboxCleared: Story = {
     await userEvent.click(c.getByRole('button', { name: 'Check again' }))
     await expect(args.onCheckWorker).toHaveBeenCalledWith(BLOCKED.id)
     await expect(c.getByRole('button', { name: 'Checking…' })).toBeDisabled()
-    await expect(await c.findByText('Ready for a task')).toBeInTheDocument()
+    await expect(await c.findByText('Takes 3 tasks at once')).toBeInTheDocument()
     await expect(c.queryByText('Its agents’ sandbox can’t start.')).not.toBeInTheDocument()
   },
 }

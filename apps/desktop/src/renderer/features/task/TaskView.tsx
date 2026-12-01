@@ -58,6 +58,7 @@ import {
   type TaskConflicts,
   TaskMenu,
   TaskStatus,
+  taskStatusText,
   Thread,
   ThreadShellProvider,
   ThreadMeasure,
@@ -233,7 +234,7 @@ export const text = {
     return `The default branches have moved on, and merging this task's branches into them conflicts: ${where}. Bring each branch up to date: merge its default branch into it, settle each conflict so both sides' changes hold, run the checks, and commit the merge. Merge, don't rebase: a branch that was pushed can't be rewritten. Then say it's ready to merge again.`
   },
   working: 'Working',
-  needsYou: 'Needs you',
+  needsYou: taskStatusText[TaskStatus.Yours],
   waiting: 'Waiting',
   /** A review of someone else's pull request, drafted: the person's to post. */
   drafted: 'Review drafted',
@@ -252,7 +253,7 @@ export const text = {
   /** Changes its lead proposed to its issue wait for the person to apply. */
   issueChanges: kindWords.issueChanges,
   fileAll: (count: number) => `File all ${count}`,
-  done: 'Done',
+  done: taskStatusText[TaskStatus.Done],
   abandoned: 'Abandoned',
   idle: 'Idle',
   faces: { talk: 'Conversation', out: 'Outputs', graph: 'Graph' } satisfies Record<Face, string>,
@@ -553,6 +554,7 @@ function LiveRounds({
 export function TaskView({
   model,
   onBack,
+  backTo,
   onRules,
   onSignIn,
   onInstall,
@@ -561,8 +563,10 @@ export function TaskView({
   aside,
 }: {
   model: TaskModel
-  /** Back to the project, on Escape. */
+  /** Back where it was opened from, on Escape. */
   onBack: () => void
+  /** Where back goes, by name: its project's, unless it was opened from elsewhere. */
+  backTo?: string
   /** Opens its project's rules, from a card the project always asks about. */
   onRules?: () => void
   /** Opens Settings at an agent's sign-in, started, for a lead that is signed out. */
@@ -1441,7 +1445,7 @@ export function TaskView({
                 ? runsOnText.unconfirmed
                 : runsOnText.checking
               : unfit === undefined
-                ? [runsOnText.free(worker.capacity?.freeMemoryMib), runsOnText.needs(worker)].filter(Boolean).join(' · ')
+                ? [runsOnText.free(worker), runsOnText.needs(worker)].filter(Boolean).join(' · ')
                 : runsOnText.unfit(unfit, agentName)
             return {
               value: worker.workerId,
@@ -1976,7 +1980,7 @@ export function TaskView({
               }
             >
               <BackCrumb
-                to={snapshot.project.name}
+                to={backTo ?? snapshot.project.name}
                 kbd="esc"
                 title={snapshot.task.title}
                 shown={typedTitle}

@@ -63,6 +63,7 @@ import {
   ApiError,
   BACKGROUND,
   type BoardSnapshot,
+  isKnownEvent,
   type HomeSnapshot,
   clientProtocol,
   LANE_HEADER,
@@ -829,6 +830,8 @@ export interface Client {
   readonly createWorkerCode: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number; readonly id?: string }>
   /** The projects a worker works on, as the person picks them. */
   readonly setWorkerProjects: (workerId: string, projectIds: ReadonlyArray<string>) => Promise<void>
+  /** How many tasks a worker runs at once; null goes back to its default. */
+  readonly setWorkerAgentsAtOnce: (workerId: string, count: number | null) => Promise<void>
   /** Every account's plan usage; with `refresh`, each account is read again first rather than as kept. */
   readonly getPlanUsage: (options?: { readonly refresh?: boolean }) => Promise<PlanUsage>
   /** Puts aside the warning that an account's sign-in ends at `endsAt`, for that sign-in. */
@@ -1499,6 +1502,7 @@ export const connect = async (
     addWorker: (input) => command((commandId) => api.AddWorker({ commandId, ...input })),
     createWorkerCode: (name) => settle(api.CreateWorkerCode({ name })),
     setWorkerProjects: (workerId, projectIds) => command((commandId) => api.SetWorkerProjects({ commandId, workerId, projectIds })),
+    setWorkerAgentsAtOnce: (workerId, count) => command((commandId) => api.SetWorkerAgentsAtOnce({ commandId, workerId, count })),
     getPlanUsage: (options = {}) => settle(api.GetPlanUsage(options.refresh === undefined ? {} : { refresh: options.refresh })),
     dismissSignInEnding: (accountId, endsAt, stage) =>
       command((commandId) => api.DismissSignInEnding({ commandId, accountId, endsAt, stage })),
@@ -1575,7 +1579,7 @@ export const connect = async (
       if (expected !== undefined) {
         const position = checkedPosition(since, expected.homeId)
         const watching = checkedWatch(
-          { watch: (position) => api.WatchFrom({ position }), snapshot: () => api.ListProjects() },
+          { watch: (position) => Stream.filter(api.WatchFrom({ position }), isKnownEvent), snapshot: () => api.ListProjects() },
           expected.homeId,
           position,
           listener,
@@ -1593,7 +1597,11 @@ export const connect = async (
       const heard = Effect.suspend(() => {
         const whole = wholeAgain()
         return Stream.runForEach(
-          Stream.onStart(api.Watch(cursor === undefined ? { deltas: true } : { since: cursor, deltas: true }), started),
+          // An event of a type a newer home sends, and this window doesn't know, is passed over.
+          Stream.onStart(
+            Stream.filter(api.Watch(cursor === undefined ? { deltas: true } : { since: cursor, deltas: true }), isKnownEvent),
+            started,
+          ),
           (event) =>
             Effect.sync(() => {
               if (event._tag === 'Changed') cursor = event.cursor

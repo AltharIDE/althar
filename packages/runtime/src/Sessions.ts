@@ -2,13 +2,7 @@ import { type GoalLead, endGoalRound, goalLaunchChoice, pauseGoal, runnableGoal 
 import { type MessageSender, type SentCanvasComment, type UndoTurnResult, workerName, workerNameOf } from '@althar/contracts'
 import { type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { Commands, bumpRevision } from '@althar/persistence-sqlite'
-import {
-  type AgentExited,
-  AgentRequestFailed,
-  type PermissionDecision,
-  type PermissionRequest,
-  type SessionEvent,
-} from '@althar/provider-adapters'
+import type { AgentExited, AgentRequestFailed, PermissionDecision, PermissionRequest, SessionEvent } from '@althar/provider-adapters'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Fiber, Layer, Option, Queue, Schema, Scope } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { type Account, Accounts } from './Accounts'
@@ -16,7 +10,7 @@ import type { Accepting } from './admission'
 import { syncIo } from './agentTools'
 import { Artifacts } from './Artifacts'
 import { bringBackFor } from './bringBack'
-import { keepComments } from './Canvases'
+import { keepComments } from './canvasComments'
 import { touchTask } from './cards'
 import { coordinatorRow, forgetItems } from './chatView'
 import { COMPACT } from './compact'
@@ -109,7 +103,7 @@ import { ToolServer } from './ToolServer'
 import { canUndoTask, recoverTurnUndo, undoConversation, undoTarget } from './turnUndo'
 import { agentSaid, lostWords, startedAfreshWords, summarize, words } from './words'
 import { taskWorker } from './workerExecution'
-import { awayWords, holdOn, holdWords, WORKER_WAIT, type WorkerHold, WorkerTaken } from './workerWait'
+import { awayWords, holdOn, holdWords, WORKER_WAIT, type WorkerHold, type WorkerTaken } from './workerWait'
 
 /**
  * What a start from what the thread kept (`startLast`) returns, started nothing, where the agent the person asked for
@@ -117,31 +111,15 @@ import { awayWords, holdOn, holdWords, WORKER_WAIT, type WorkerHold, WorkerTaken
  */
 const PICK_CHANGED = 'pick-changed'
 
-/** What a task's lead's start waits for, as Busy says (`gateStarts`): its worker runs another task, by its id where known. */
+/**
+ * What a task's lead's start waits for, as Busy says (`gateStarts`): its worker has no room for it. An older release runs
+ * another task, by its id where known; one that runs tasks side by side is at its own number (`full`), or updates.
+ */
 export interface WorkerHeld {
   readonly workerId: string
   readonly heldBy: string | null
+  readonly full?: { readonly running: number; readonly atOnce: number } | 'updating'
 }
-
-export { COMPACT } from './compact'
-export {
-  AcceptedInput,
-  DICTATED,
-  type Disposition,
-  INTERRUPTED,
-  OTHER_TASKS,
-  StartTimedOut,
-  agentLost,
-  asTold,
-  compactedWords,
-  errorClassOf,
-  heldFor,
-  onlyReads,
-  passedOn,
-  promptFor,
-  sentWithWords,
-  upFrontSaid,
-} from './sessionState'
 
 /** A switch or a fresh session under way on a thread, and what the person picked for it meanwhile (`handovers`). */
 interface Handing {
@@ -1820,11 +1798,13 @@ export class Sessions extends Context.Service<
        * Says in the thread that its lead waits for its worker, which another task runs (`gateStarts`), as a wait for it says
        * (`waitForWorker`): once for as long as it waits, so its message isn't unsent (Queries.ts).
        */
-      const sayHeldBy = (threadId: string, projectId: ProjectId, { workerId, heldBy }: WorkerHeld) =>
+      const sayHeldBy = (threadId: string, projectId: ProjectId, { workerId, heldBy, full }: WorkerHeld) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const [held] = yield* sql<{ title: string }>`SELECT title FROM tasks WHERE id = ${heldBy}`
-          const words = waitWords(projectId, workerId, { kind: 'busy' }, held, false)
+          const hold: WorkerHold =
+            full === undefined ? { kind: 'busy' } : full === 'updating' ? { kind: 'updating' } : { kind: 'full', ...full }
+          const words = waitWords(projectId, workerId, hold, held, false)
           const [last] = yield* sql<{ title: string | null; waits: string | null }>`
             SELECT json_extract(content, '$.title') AS title, json_extract(content, '$.waitsForWorker') AS waits FROM thread_items
             WHERE thread_id = ${threadId} AND kind = 'notice' ORDER BY sequence DESC LIMIT 1`

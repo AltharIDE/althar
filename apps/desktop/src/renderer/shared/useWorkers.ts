@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
 import type { BoardRunsOn, ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
@@ -13,7 +13,8 @@ import { brandOf } from './agents'
 /*
  * The home's workers (ADR-103), as Settings › Computers and the load
  * popover show them (`GetWorkers`): each worker it enrolled, whether it is
- * connected, the task it runs (one at a time), what it has free, the agents
+ * connected, how busy it is against its own number (Agents at once: an older
+ * release takes one) and the tasks at work there, what it has free, the agents
  * it can run and the projects it may work on. Read every three seconds while
  * one of them shows and the window is in view, and never otherwise; each
  * shares the one reading. Removing one takes it off the list at once, before
@@ -26,9 +27,12 @@ const EVERY = 3_000
 export const text = {
   notConnected: 'Not connected',
   readyForATask: 'Ready for a task',
-  runningATask: 'Running a task',
   outOfRoom: 'Out of memory or disk space',
   free: (memory: string) => `${memory} memory free`,
+  /** How busy it is against its number: 2 of 3 at work. */
+  atWork: (running: number, atOnce: number) => `${running} of ${atOnce} at work`,
+  /** What it has free, beside that. */
+  andFree: (memory: string) => `${memory} free`,
   offlineDuring: (title: string) => `Went offline during ${title}`,
   cores: (n: number) => (n === 1 ? '1 core' : `${n} cores`),
   platform: { linux: 'Linux', macos: 'macOS', windows: 'Windows' } as const,
@@ -97,11 +101,17 @@ export const runsOnOf = (workers: HomeWorkers | null, workerId: string | undefin
   return worker.connected ? { name: workerName(worker) } : { name: workerName(worker), offline: true }
 }
 
-/** Where a worker stands: offline; at work on a task; out of memory or disk; or free. */
+/** The home's tasks at work on a worker: all of them, or from an older home, the one it says. */
+export const tasksOf = (worker: HomeWorker) => worker.tasks ?? (worker.task === null ? [] : [worker.task])
+
+/** How many tasks a worker runs at once: its number, or one for an older release. */
+export const atOnceOf = (worker: HomeWorker) => worker.atOnce?.count ?? 1
+
+/** Where a worker stands: offline; at work, on as many tasks as its number lets; out of memory or disk; or free. */
 export const workerStateOf = (worker: HomeWorker): WorkerState =>
   !worker.connected
     ? 'offline'
-    : worker.busy
+    : worker.busy || tasksOf(worker).length > 0
       ? 'working'
       : worker.capacity?.freeMemoryMib === 0 || worker.capacity?.freeDiskMib === 0
         ? 'full'
@@ -118,13 +128,15 @@ export const workerKindOf = (capacity: WorkerCapacity): string =>
 
 /** A worker as Settings › Computers has it; `agentName` names an agent by its id, as this home has it. */
 export const computerWorkerOf = (worker: HomeWorker, agentName: (id: string) => string, reachable = false): ComputerWorker => {
-  const { capacity, task, signedIn } = worker
+  const { capacity, signedIn, atOnce } = worker
   return {
     id: worker.workerId,
     name: workerName(worker),
     kind: capacity === undefined ? null : workerKindOf(capacity),
     state: workerStateOf(worker),
-    task: task === null ? null : { id: task.threadId, title: task.title, project: task.project },
+    tasks: tasksOf(worker).map((task) => ({ id: task.threadId, title: task.title, project: task.project })),
+    ...(atOnce === undefined ? {} : { atOnce: { count: atOnce.count, own: atOnce.own !== null, machine: atOnce.machine } }),
+    ...(worker.connected && worker.inUse === true ? { inUse: true } : {}),
     memoryFree: capacity === undefined ? null : mibOf(capacity.freeMemoryMib),
     diskFree: capacity === undefined ? null : mibOf(capacity.freeDiskMib),
     agents: worker.providers.map((id) => {
@@ -173,23 +185,28 @@ export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker
   return { title: 'Its agents’ sandbox can’t start.', body: 'Its check found bubblewrap couldn’t make a sandbox there.' }
 }
 
-/** A worker as the load popover lists it, under the home's readings: where it stands, and the task it runs or what it has free. */
+/**
+ * A worker as the load popover lists it, under the home's readings: where it stands, and how busy it is against its own
+ * number, with what it has free. Never as one task: it runs as many as its number.
+ */
 export const loadWorkerOf = (worker: HomeWorker): LoadWorker => {
   const state = workerStateOf(worker)
+  const [held] = tasksOf(worker)
+  const free = worker.capacity === undefined ? undefined : mibOf(worker.capacity.freeMemoryMib)
   const detail =
     state === 'offline'
-      ? worker.busy && worker.task !== null
-        ? text.offlineDuring(worker.task.title)
+      ? worker.busy && held !== undefined
+        ? text.offlineDuring(held.title)
         : text.notConnected
       : state === 'full'
         ? text.outOfRoom
         : state === 'working'
-          ? worker.task === null
-            ? text.runningATask
-            : `${worker.task.title} · ${worker.task.project}`
-          : worker.capacity === undefined
+          ? [text.atWork(Math.max(1, tasksOf(worker).length), atOnceOf(worker)), ...(free === undefined ? [] : [text.andFree(free)])].join(
+              ' · ',
+            )
+          : free === undefined
             ? text.readyForATask
-            : text.free(mibOf(worker.capacity.freeMemoryMib))
+            : text.free(free)
   return { id: worker.workerId, name: workerName(worker), state, detail }
 }
 
@@ -224,6 +241,118 @@ export const useWorkerProjects = (): WorkerProjectsModel => {
     [cache, client],
   )
   return { set, failed }
+}
+
+export interface WorkerAtOnceModel {
+  /** Sets how many tasks a worker runs at once, shown at once; null goes back to its default. */
+  readonly set: (workerId: string, count: number | null) => void
+  /** The workers as read, each choice still on its way shown over what the read says. */
+  readonly shown: HomeWorkers | null
+  /** Each worker's latest change that couldn't be kept, by its id, with why. */
+  readonly failed: ReadonlyMap<string, string>
+}
+
+/** A worker with this number of its own (null: its default) shown. */
+const withAtOnce = (worker: HomeWorker, count: number | null): HomeWorker =>
+  worker.atOnce === undefined
+    ? worker
+    : { ...worker, atOnce: { ...worker.atOnce, own: count, count: count ?? worker.atOnce.machine.count } }
+
+/**
+ * A worker's Agents at once, as Settings › Computers changes it: shown at once, over every read until the runtime has
+ * kept it, and then until a read made after that lands, which says what the home has from then on, whether that is the
+ * choice or a later one made elsewhere. A read from before, one of an earlier change, or one that fails moves nothing
+ * back; the next read that lands settles it. Each worker's apart: where its latest change can't be kept, it goes back to
+ * what the runtime has, read again, with a line for that worker; a change to another worker meanwhile hides nothing.
+ */
+export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel => {
+  const { client, cache } = useServices()
+  // How many reads of the workers have come back from the home, by this window: never a change written into what was read
+  // (`setQueryData`), as picking a worker's projects writes, which says nothing of what the home has.
+  const [reads, setReads] = useState(0)
+  const readsNow = useRef(0)
+  useEffect(() => {
+    const workersKey = JSON.stringify(keys.workers)
+    return cache.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual === true) return
+      if (JSON.stringify(event.query.queryKey) !== workersKey) return
+      readsNow.current += 1
+      setReads(readsNow.current)
+    })
+  }, [cache])
+  // The choices on their way, by worker: the number, which change it was, so only the latest counts, and once the runtime
+  // kept it, how many reads had come back by then (`keptAfter`): one coming back after those was made after it was kept.
+  const [pending, setPending] = useState<
+    ReadonlyMap<string, { readonly count: number | null; readonly at: number; readonly keptAfter?: number }>
+  >(new Map())
+  const [failed, setFailed] = useState<ReadonlyMap<string, string>>(new Map())
+  const made = useRef(0)
+  const latest = useRef(new Map<string, number>())
+  const set = useCallback(
+    (workerId: string, count: number | null) => {
+      const at = ++made.current
+      latest.current.set(workerId, at)
+      setPending((was) => new Map(was).set(workerId, { count, at }))
+      setFailed((was) => {
+        if (!was.has(workerId)) return was
+        const next = new Map(was)
+        next.delete(workerId)
+        return next
+      })
+      client.setWorkerAgentsAtOnce(workerId, count).then(
+        // Kept: read afresh. Reads on their way are called off as it starts, so any that lands from now on was made after
+        // it was kept, and settles it.
+        () => {
+          if (latest.current.get(workerId) !== at) return
+          const keptAfter = readsNow.current
+          setPending((was) => {
+            const one = was.get(workerId)
+            return one?.at === at ? new Map(was).set(workerId, { ...one, keptAfter }) : was
+          })
+          void cache.refetchQueries({ queryKey: keys.workers })
+        },
+        (error: unknown) => {
+          // Only this worker's latest change goes back.
+          if (latest.current.get(workerId) !== at) return
+          setPending((was) => {
+            if (was.get(workerId)?.at !== at) return was
+            const next = new Map(was)
+            next.delete(workerId)
+            return next
+          })
+          setFailed((was) =>
+            new Map(was).set(workerId, error instanceof Error ? error.message : 'Couldn’t change how many it runs at once.'),
+          )
+          void cache.refetchQueries({ queryKey: keys.workers })
+        },
+      )
+    },
+    [cache, client],
+  )
+  // A read coming back after a choice was kept says what the home has: the choice, or a later one made elsewhere.
+  useEffect(() => {
+    const settled = [...pending].filter(([, one]) => one.keptAfter !== undefined && reads > one.keptAfter)
+    if (settled.length === 0) return
+    setPending((was) => {
+      const next = new Map(was)
+      for (const [workerId, { at }] of settled) if (next.get(workerId)?.at === at) next.delete(workerId)
+      return next
+    })
+  }, [pending, reads, workers])
+  const shown = useMemo(
+    () =>
+      workers === null || pending.size === 0
+        ? workers
+        : {
+            ...workers,
+            workers: workers.workers.map((one) => {
+              const chosen = pending.get(one.workerId)
+              return chosen === undefined ? one : withAtOnce(one, chosen.count)
+            }),
+          },
+    [pending, workers],
+  )
+  return { set, shown, failed }
 }
 
 /** A worker's check run from here, by Check again: under way, what it found, or that it couldn't run. */

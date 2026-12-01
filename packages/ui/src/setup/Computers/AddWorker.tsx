@@ -121,7 +121,7 @@ export interface AddWorkerText {
 
 export const addWorkerText: AddWorkerText = {
   title: (home) => `Add a worker to ${home}`,
-  note: 'A Linux computer this home runs tasks on, one at a time. Althar installs the worker there, with its agents, as a service that keeps itself up to date.',
+  note: 'A Linux computer this home runs tasks on, several side by side. Althar installs the worker there, with its agents, as a service that keeps itself up to date.',
   overSsh: 'Over SSH',
   withCode: 'With a code',
   address: 'SSH address',

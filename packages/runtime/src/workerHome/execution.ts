@@ -6,7 +6,6 @@ import { AgentRequestFailed, AgentStartFailed } from '@althar/provider-adapters'
 import {
   acceptWorkerPatch,
   prepareWorkerWorkspace,
-  sendSizeWords,
   verifyWorkerIndex,
   type WorkerGitState,
   type WorkerSendLimits,
@@ -31,6 +30,7 @@ import {
   type WorkerAgentProcess,
   type WorkerManagedCommand,
   type WorkerManagedProcess,
+  sendSizeWords,
   type WorkerSetup,
   type WorkerSkillFile,
   WORKER_UPDATE_UNSUPPORTED,
@@ -1220,6 +1220,8 @@ export const workerExecution = (
           connected: true,
           busy: worker.busy || workspaceId !== undefined || (worker.running ?? 0) > 0,
           ...(worker.sideBySide === true ? { sideBySide: true } : {}),
+          // Side by side, it is busy only while it updates.
+          ...(worker.sideBySide === true && worker.busy ? { updating: true } : {}),
           ...(worker.capacity === undefined ? {} : { capacity: worker.capacity }),
           providers: [...new Set(worker.capabilities.map(({ providerId }) => providerId))],
           projectIds,

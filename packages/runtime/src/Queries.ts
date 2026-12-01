@@ -72,7 +72,6 @@ import {
   toolPhrase,
   type Queued,
   type WorkPlaces,
-  workerName,
 } from '@althar/contracts'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Layer, Option, Schema, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
@@ -82,18 +81,21 @@ import { type BoardRow, boardProjections, boardRows, committedAt, putProjection 
 import { homeRows, readHomeCards } from './readHomeCards'
 import { holds, noteAll, noteLook, noteUnsure, nowFor, type StandsOn, there, unnoted, workedOut } from './standsOn'
 import { Busy, type Line } from './Busy'
+import { enrolledName } from './homeWorkers'
 import { taskOfChange } from './taskOf'
 import { unstartedIn } from './waits'
 import { markOf, openItem, viewOf } from './chatView'
-import { ModelFacts } from './ModelFacts'
-import { PlanUsage } from './PlanUsage'
+import type { ModelFacts } from './ModelFacts'
+import type { PlanUsage } from './PlanUsage'
 import { placedOn } from './placedOn'
-import { beforeFirstStep, checkoutWaitOf, PlanParameters, planWaits, reviewerChange } from './Runs'
+import { beforeFirstStep, checkoutWaitOf, planWaits, reviewerChange } from './runRecords'
+import { PlanParameters } from './planParameters'
 import { localTakenFor } from './local'
 import { planTowardChoices } from './towards'
 import { Agents, RuntimeConfig } from './Config'
 import { backgroundOf, questionTitle } from './Questions'
-import { Changes, STUCK_AFTER } from './Changes'
+import { Changes } from './Changes'
+import { STUCK_AFTER } from './changeRecords'
 import { checksAppearing } from './checksAppear'
 import { Coordinator } from './Coordinator'
 import { PullRequestScreenshots } from './PullRequestScreenshots'
@@ -124,7 +126,8 @@ import { Launches } from './Launches'
 import type { ChangeTarget } from '@althar/domain'
 import { commitOf, commitsAhead, commitsOf, git, gitOutcome, indexStamp, namedRemotes, PUSHED, branchRemoteIn } from './git'
 import { reachedRemote } from './sshHosts'
-import { commandIn, shortCommand } from './rules'
+import { commandIn } from './toolCalls'
+import { shortCommand } from './shellCommands'
 import { reviewBriefOf } from './Reviews'
 import { partsOfPlan, presetOfferOn, presetOfPlan, presetsIn } from './presets'
 import { Sessions } from './Sessions'
@@ -1059,8 +1062,6 @@ const ReadAt = Context.Reference<{
  * How long a kept card is given out at most before it is worked out again whatever else holds: what moves it with nothing
  * that says so (Althar's own state no change followed, a write that told no one) shows within this, unless a test says.
  */
-export { changeOf, field, parse, text } from './changeSnapshot'
-
 export const KEPT_FOR = Duration.seconds(10)
 
 /** How many tasks' cards are kept: more than any screen shows. */
@@ -2314,21 +2315,12 @@ export class Queries extends Context.Service<
         return yield* readWorkPlaces.pipe(Effect.onExit((exit) => Deferred.done(places, exit)))
       })
 
-      /** A worker as the window names it: as the person added it, else by its system and the end of its id. */
-      const workerNamed = (workerId: string) => {
-        const worker = config.workers?.enrolled?.()?.find((one) => one.workerId === workerId)
-        return workerName({
-          workerId,
-          ...(worker?.name === undefined ? {} : { name: worker.name }),
-          ...(worker?.capacity === undefined ? {} : { capacity: worker.capacity }),
-        })
-      }
-
       /**
        * What a task with work waiting says it waits for. None while one of its own agents is starting or in a turn: the task is at
        * work, and what else of it waits (a helper, say) goes on beside that. Else the count and holders are every agent at
        * work here, those on workers left out, as the load peek counts them. Held back for now, it says why. Waiting for the
-       * home's worker its plan placed it on, what holds it is that worker's task, by the worker's name.
+       * home's worker its plan placed it on, what holds it is the tasks at work there, against that worker's own number, by
+       * the worker's name.
        */
       const queuedNow = (taskId: string) =>
         Effect.gen(function* () {
@@ -2338,8 +2330,17 @@ export class Queries extends Context.Service<
           const held = (yield* busy.held).get(taskId)
           const worker = (yield* busy.waitsForWorker).get(taskId)
           const holders = now.holders.filter((_, i) => away[i] === worker)
-          if (worker !== undefined)
-            return { ...now, busy: holders.length, atOnce: 1, holders, worker: workerNamed(worker) } satisfies Queued
+          // Waiting for its worker, it waits for as many tasks at work there as the worker's own number.
+          if (worker !== undefined) {
+            const load = (yield* busy.workers).get(worker)
+            return {
+              ...now,
+              busy: load?.running.length ?? new Set(holders.map((holder) => holder.taskId)).size,
+              atOnce: load?.atOnce.count ?? 1,
+              holders,
+              worker: enrolledName(config.workers, worker),
+            } satisfies Queued
+          }
           return { ...now, busy: holders.length, holders, ...(held === undefined ? {} : { held }) } satisfies Queued
         })
 

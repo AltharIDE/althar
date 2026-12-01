@@ -16,15 +16,17 @@ import { SqlClient } from 'effect/sql'
 import { postCard, touchCard } from './cards'
 import { ChangeRefused, NotFound } from './errors'
 import { backoff, keptGoing } from './Failures'
-import { Accounts } from './Accounts'
-import { Agents, RuntimeConfig } from './Config'
-import { Installs } from './Installs'
-import { Limits } from './Limits'
-import { ModelFacts } from './ModelFacts'
-import { Models } from './Models'
-import { PlanUsage } from './PlanUsage'
+import type { Accounts } from './Accounts'
+import { Busy } from './Busy'
+import { type Agents, RuntimeConfig } from './Config'
+import { withLoads } from './homeWorkers'
+import type { Installs } from './Installs'
+import type { Limits } from './Limits'
+import type { ModelFacts } from './ModelFacts'
+import type { Models } from './Models'
+import type { PlanUsage } from './PlanUsage'
 import { presetModels } from './presetModels'
-import { SignIns } from './SignIns'
+import type { SignIns } from './SignIns'
 import { usableModels } from './usableModels'
 import { countdownNow } from './plansAndReviews'
 import { Reviews } from './Reviews'
@@ -33,7 +35,8 @@ import { offerPreset, planFromPreset, presetsIn, reviewerOfPreset } from './pres
 import { shelve } from './scratch'
 import { change, fact, timestamp } from './records'
 import { setToward } from './towards'
-import { type PlanStep, Runs, type TaskEnd, type TaskEnding } from './Runs'
+import { Runs } from './Runs'
+import type { PlanStep, TaskEnd, TaskEnding } from './planParameters'
 import { blockedIn } from './waits'
 import { homeOnlyOf, workerRequirementsOf } from './workerRequirements'
 
@@ -160,7 +163,7 @@ export class Plans extends Context.Service<
     applyPreset(planId: string, preset: string, actorId: ActorId, projectEnd?: TaskEnding | null): Effect.Effect<string, unknown>
   }
 >()('@althar/runtime/Plans') {
-  static readonly layer: Layer.Layer<Plans, never, Store> = Layer.effect(
+  static readonly layer: Layer.Layer<Plans, never, Store | Busy> = Layer.effect(
     Plans,
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
@@ -169,6 +172,7 @@ export class Plans extends Context.Service<
       const reviews = yield* Reviews
       // The person's setting (plansAndReviews.ts), read as each plan is proposed; a test's own takes its place.
       const config = yield* RuntimeConfig
+      const busy = yield* Busy
       const testCountdown = config.countdown
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       /** Wakes the countdown when a plan changes. */
@@ -387,7 +391,8 @@ export class Plans extends Context.Service<
             homeOnly: homeOnlyOf(parameters),
             readOnly: parameters.reads === true,
           })
-          const available = config.workers?.list(plan.projectId) ?? []
+          // Judged as Runs on judges them: a side-by-side worker at its number takes no pick of any free worker.
+          const available = withLoads(config.workers?.list(plan.projectId) ?? [], yield* busy.workers.pipe(Effect.orDie))
           const worker =
             workerId === 'auto'
               ? automaticWorker(available, parameters.steps, requirements.repositoryCount)
@@ -396,7 +401,7 @@ export class Plans extends Context.Service<
             workerPlanProblem(requirements, parameters.worksIn, parameters.steps) ??
             (workerId === 'auto' && worker === undefined
               ? automaticWorkerUnavailable
-              : // Picked by name, a worker at work on another task takes it anyway: it waits in Up next for the worker.
+              : // Picked by name, a worker with no room now takes it anyway: it waits in Up next for the worker.
                 workerProblem(worker, parameters.steps, requirements.repositoryCount, workerId !== 'auto'))
           if (worker === undefined || message !== undefined)
             return yield* new ApiError({ reason: 'Invalid', message: message ?? automaticWorkerUnavailable })

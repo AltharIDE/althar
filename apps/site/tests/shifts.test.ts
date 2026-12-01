@@ -143,7 +143,7 @@ describe('the upcoming changes we list', () => {
   })
 
   it('names the month for a month-only announcement', () => {
-    expect(monthYear('2026-12-31')).toBe('Dec 2026')
+    expect(monthYear('2025-12-31')).toBe('Dec 2025')
   })
 })
 

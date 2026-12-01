@@ -10,8 +10,10 @@ import { type CopyFile, writeCopy } from './canvasFiles'
 import type { Connections } from './Connections'
 import { GitFailed } from './errors'
 import { committerIdentity } from './commitIdentity'
-import { addDetachedWorktree, defaultBranch, git, gitOutcome, gitWith, gitWithInput } from './git'
-import { ToolRefused } from './ToolServer'
+import { addDetachedWorktree, defaultBranch, git, gitOutcome, gitWith, gitWithInput, remoteHasRefs, signsCommits } from './git'
+import { redactCredentials } from './diagnostics'
+import { gitLine } from './gitSaid'
+import { ToolRefused } from './toolErrors'
 
 export const refuse = (message: string) => new ToolRefused({ message })
 
@@ -27,6 +29,7 @@ export const folderPath = (asked: string) => asked.replace(/\/$/, '')
 export const problemIn = (name: string, branch: string, step: string, failed: unknown) => {
   if (failed instanceof ToolRefused) return failed.message
   if (failed instanceof ConnectorFailed && failed.reason === 'unauthorized') return `Sign in to ${name}’s code host again, then try saving.`
+  const where = step === 'fetch' ? 'from' : step === 'push' || step === 'connect' ? 'to' : 'in'
   if (failed instanceof GitFailed) {
     if (
       step === 'push' &&
@@ -34,15 +37,61 @@ export const problemIn = (name: string, branch: string, step: string, failed: un
     )
       return `${name}’s ${branch} is protected. Save it in a pull request instead.`
     if (/authentication failed|access denied|could not read (?:username|password)|permission denied \(publickey\)/i.test(failed.stderr))
-      return `Couldn’t ${step} to ${name}. Check your git sign-in and try again.`
+      return `Couldn’t ${step} ${where} ${name}. Check your git sign-in and try again.`
     if (step === 'push' && /non-fast-forward|fetch first|stale info/i.test(failed.stderr))
       return `${name}’s ${branch} changed while Althar was saving. Try again.`
     if (step === 'push' && /remote rejected|pre-receive hook declined|not permitted|permission denied/i.test(failed.stderr))
       return `${name} refused the push to ${branch}. Check the branch’s rules and your write access, then try again.`
+    if (failed.timedOut === true) return `Couldn’t ${step} ${where} ${name}: git took too long. Check your connection, then try again.`
+    const said = gitSaid(failed.stderr) || gitSaid(failed.reason ?? '')
+    if (said !== '') return `Couldn’t ${step} ${where} ${name}. Git said: “${said}”.`
   }
-  const where = step === 'fetch' ? 'from' : step === 'push' || step === 'connect' ? 'to' : 'in'
   return `Couldn’t ${step} ${where} ${name}. Check that the repository is reachable and you can write to it, then try again.`
 }
+
+/**
+ * What git said, in a line (`gitLine`): its hints left out, credentials and tokens redacted, the home folder as `~`, cut
+ * short where long, and without a full stop of its own. Empty where it said nothing.
+ */
+export const gitSaid = (stderr: string) =>
+  gitLine(redactCredentials(stderr).replace(/^\s*hint:.*$/gim, ''))
+    .replace(/^remote:\s*/i, '')
+    .replace(/[\s.]+$/, '')
+
+/** Why a save can't make a pull request in a repository with no commits yet, and what will work: saving its first version straight to the default branch. */
+export const emptyForPullRequest = (name: string) =>
+  `${name} has no commits yet, so there’s nothing for a pull request to go into. Choose “Straight to its default branch” in Settings to save this first version, then try again.`
+
+/** Why a save can't make the first commit where git can't tell which branch the repository starts on, and what will work. */
+export const unknownStart = (name: string) =>
+  `${name} has no commits yet, and git can’t tell which branch it starts on. Push a first commit to it from your checkout, or connect its code host in Settings, then try again.`
+
+/**
+ * Whether a save's remote has nothing in it at all, where it fetches from and where it pushes to alike: no branch, no
+ * tag, no ref of any kind. Where either can't be read, it isn't taken for empty.
+ */
+export const remoteIsEmpty = (
+  checkout: string,
+  remote: {
+    readonly fetch: { readonly url: string; readonly header: string | null }
+    readonly target: { readonly url: string; readonly header: string | null }
+  },
+) =>
+  Effect.gen(function* () {
+    for (const end of remote.fetch.url === remote.target.url ? [remote.fetch] : [remote.fetch, remote.target])
+      if (yield* Effect.orElseSucceed(remoteHasRefs(checkout, end), () => true)) return false
+    return true
+  })
+
+/**
+ * A commit with nothing in it and no parent, for a save into a repository with no commits yet to start from: its worktree
+ * starts there, and the save's own commit leaves it out (`commitCanvas`'s `root`), so it never reaches the repository.
+ */
+export const emptyStart = (checkout: string) =>
+  Effect.gen(function* () {
+    const tree = (yield* gitWithInput(checkout, '', 'hash-object', '-w', '-t', 'tree', '--stdin')).trim()
+    return yield* gitWith((yield* committerIdentity(checkout)).as, checkout, 'commit-tree', tree, '-m', 'Empty')
+  })
 
 const speaksFor = (step: string, name: string, branch: string) =>
   Effect.mapError((failed: GitFailed | ConnectorFailed) => refuse(problemIn(name, branch, step, failed)))
@@ -230,8 +279,17 @@ export const stageCanvas = (
     yield* gitWithInput(worktree, index, 'update-index', '-z', '--index-info')
   })
 
-export const commitCanvas = (worktree: string, message: string) =>
+/**
+ * Commits what is staged; as the repository's first commit, with no parent, where it starts from `emptyStart` (`root`),
+ * signed there as `git commit` would sign it, where the person has git sign every commit.
+ */
+export const commitCanvas = (worktree: string, message: string, root = false) =>
   Effect.gen(function* () {
-    yield* gitWith((yield* committerIdentity(worktree)).as, worktree, 'commit', '--allow-empty', '-q', '-m', message)
+    const { as } = yield* committerIdentity(worktree)
+    if (root) {
+      const sign = (yield* signsCommits(worktree)) ? ['-S'] : []
+      return yield* gitWith(as, worktree, 'commit-tree', ...sign, yield* git(worktree, 'write-tree'), '-m', message)
+    }
+    yield* gitWith(as, worktree, 'commit', '--allow-empty', '-q', '-m', message)
     return yield* git(worktree, 'rev-parse', 'HEAD')
   })

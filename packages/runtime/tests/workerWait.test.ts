@@ -44,7 +44,7 @@ describe('a worker’s hold', () => {
       ],
     })
     expect(holdOn(sideBySide(false), 'project', 'worker')).toBeUndefined()
-    expect(holdOn(sideBySide(true), 'project', 'worker')).toEqual({ kind: 'busy' })
+    expect(holdOn(sideBySide(true), 'project', 'worker')).toEqual({ kind: 'updating' })
   })
 
   it('is the project’s list otherwise, where a worker it doesn’t list is away', () => {
@@ -59,6 +59,15 @@ describe('what the thread says while its lead waits', () => {
     expect(holdWords('hermes', { kind: 'away' }, undefined)).toEqual({ title: 'Waiting for hermes to connect again.', description: null })
     expect(holdWords('hermes', { kind: 'busy' }, { own: true }).title).toBe('Waiting for hermes to stop this task’s last run there.')
     expect(holdWords('hermes', { kind: 'busy' }, undefined).title).toBe('Waiting for hermes: another run holds it.')
+    // One that runs tasks side by side waits only while it updates, or is at its own number: never for one task.
+    expect(holdWords('hermes', { kind: 'updating' }, undefined)).toEqual({
+      title: 'Waiting for hermes to finish updating.',
+      description: null,
+    })
+    expect(holdWords('hermes', { kind: 'full', running: 3, atOnce: 3 }, { own: false, title: 'Other' })).toEqual({
+      title: 'Waiting for hermes: 3 of 3 at work there.',
+      description: 'The lead starts there once one of them is done. Settings › Computers sets how many hermes runs at once.',
+    })
     const other = holdWords('hermes', { kind: 'busy' }, { own: false, title: 'Retry uploads' })
     expect(other.title).toBe('Waiting for hermes: “Retry uploads” runs there.')
     expect(other.description).toContain('one task at a time')

@@ -48,13 +48,14 @@ import {
 import { change, fact, timestamp } from './records'
 import { automationOf, linkTask } from './automated'
 import { copyReviewed, type ReviewOf, reviewOf, type Reviewed, SAID_SHOWN } from './reviewing'
-import { indexTask } from './Search'
+import { indexTask } from './searchRows'
 import { Sessions } from './Sessions'
 import { Launches } from './Launches'
 import { LeftBehind } from './LeftBehind'
 import { notInstalled } from './lockOutside'
 import { addItem, moveToEnd, updateItem } from './threads'
-import { ToolRefused, ToolServer, type ToolAccess } from './ToolServer'
+import { ToolServer, type ToolAccess } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 import { toolRefusalOf } from './toolRefusal'
 import { ChecksAsked, inspectChecks } from './readChecks'
 
@@ -1552,7 +1553,13 @@ export class Reviews extends Context.Service<
           if (queued.queueError != null) lines.push(queued.queueError)
           if (queued.queued === true) lines.push(queuedNote(name, now.target))
           else if (queued.leftQueue === 'checks') {
-            lines.push(leftQueueForLead(name, 'checks', yield* queueDetailOf(host, repository, queued.queueSha, queued.queueError)))
+            lines.push(
+              leftQueueForLead(
+                name,
+                'checks',
+                yield* queueDetailOf(host, repository, queued.queueSha, queued.queueError, queued.queueUnconfirmed === true),
+              ),
+            )
           }
           const activity = yield* host.activity(repository, now.number, null).pipe(Effect.mapError(hostWords))
           const said = [
