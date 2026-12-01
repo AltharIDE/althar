@@ -1,7 +1,4 @@
-import type { Asks } from '../channels'
-import { isStartupStage, type StartupStage } from '../startup'
-import { compiledIn, windowFolderOf } from './windowFolder'
-import { randomUUID } from 'node:crypto'
+import { windowFolderOf } from './windowFolder'
 import { readFileSync } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -15,7 +12,7 @@ import { checkPick, earlierWith, makeFolder, stateOf } from './taskFolders'
 import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowHome } from '../homes'
 import { startHomeConnections } from './homes/main'
 import { canSetUp } from './homes/setup'
-import { homePartition, localServicesUnavailable, remoteExternalUrl } from './homes/policy'
+import { homePartition, remoteExternalUrl } from './homes/policy'
 
 import { type AppIcon, DEFAULT_APP_ICON, isAppIcon, readAppIcon, writeAppIcon } from './appIcon'
 import type { TaskFolders } from './appPreferences'
@@ -39,8 +36,7 @@ import { writeAppPreference } from './preferences'
 import { holdPreferences } from './heldPreferences'
 import { followAppearance } from './appearance'
 import { PICTURE_SCHEME } from './pictureAddress'
-import { CANVAS_SCHEME, emitterPort, THREAD_LINK_FEATURE, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
-import { watchRuntimeAttention } from './runtimeAttention'
+import { CANVAS_SCHEME, THREAD_LINK_FEATURE, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
 import { downloadBoard, downloadCanvas } from './canvases/download'
 import { handleCanvases } from './canvases/ipc'
 import { canvasTokens } from './canvases/tokens'
@@ -54,16 +50,14 @@ import { type Resize, servePicture } from './pictures'
 import type { Shot } from '@althar/runtime'
 import { pageWindow } from './screenshotWindow'
 import { takeScreenshot } from './screenshots'
-import { factsAsker, startReports } from './report/reports'
+import { startReports } from './report/reports'
 import { clonePlaceFor, findRepositories, foundIds, forWindow, placesFor, shownAt, stillFound } from '@althar/runtime/repositories'
-import { watchOnline } from './online'
-import { afterExit } from './restarts'
 import { alertSounds, playSound } from './sounds'
-import { failureForWindow, type StoreFailure, storeFailureOf } from './storeFailure'
 import { checkNow, startUpdates } from './updater'
 import type { UpdateGlance, Updates } from './updates'
 import { startUsage } from './usage'
 import { startCrashReports } from './crashes'
+import { ownersIn, type RuntimeMessage, runtimeProcess } from './runtimeProcess'
 import { outsideOf } from './browser/addresses'
 import { browserAgent } from './browser/devices'
 import { type Bridge, bridgeOf } from './browser/bridge'
@@ -81,11 +75,9 @@ import {
   crashReporter,
   dialog,
   Menu,
-  MessageChannelMain,
   nativeImage,
   globalShortcut,
   nativeTheme,
-  net,
   Notification,
   powerMonitor,
   powerSaveBlocker,
@@ -95,12 +87,11 @@ import {
   shell,
   systemPreferences,
   type UtilityProcess,
-  utilityProcess,
   type WebContents,
 } from 'electron'
 
 import { appMenu, PAGE, windowOptions } from './windowOptions'
-import { answer, type Answering, handPort, hear, hearOnce, stopHearing, tell } from './ipc'
+import { answer, answerLocal, hear, hearOnce, stopHearing, tell } from './ipc'
 import {
   keyringIsSafe,
   protectConnectionCredential,
@@ -148,7 +139,6 @@ const SHUTDOWN_GRACE = 20_000
 /** How long focus settles, moving between Althar's windows, before the edge hears whether Althar is in front. */
 const FOCUS_SETTLE = 120
 
-let runtime: UtilityProcess | undefined
 let quitting = false
 /* The person has said Quit, or nothing is at work: the runtime may be asked to stop. */
 let quitConfirmed = false
@@ -189,11 +179,6 @@ if (quiet) Notification.isSupported = () => false
 /* The end-to-end tests' PostHog, on this computer (ALTHAR_FAKE_POSTHOG): usage data goes there, under a key of its own. Packaged builds leave this out. */
 const fakePostHog = __ALTHAR_TEST_HOOKS__ ? (process.env.ALTHAR_FAKE_POSTHOG ?? '') : ''
 const usageTarget = fakePostHog === '' ? __ALTHAR_USAGE__ : { key: 'phc_fake', host: fakePostHog }
-let restarts: ReadonlyArray<number> = []
-/* The store an update couldn't move, or a profile another Althar has open, once the runtime says so: every window shows it, and no runtime starts again. */
-let storeFailure: StoreFailure | undefined
-/* The person asked to try a profile again: the runtime that found it open is stopped, and a new one starts in its place. */
-let retrying = false
 
 /** The profile and worktrees, as the command-line client has them: a Flatpak's home is a fresh empty one each run, so it keeps worktrees beside its profile (locations.ts). */
 const locations = () => locationsOf(process.env, process.platform, homedir())
@@ -264,11 +249,7 @@ const logs = startLogs({
   dir: ownProfile !== undefined && ownProfile !== '' ? join(ownProfile, 'logs') : app.getPath('logs'),
   passOn: !app.isPackaged,
 })
-const launch = startLaunch(logs, () => runtime?.postMessage({ type: 'first-screen' }))
-let startupStage: StartupStage = 'data'
-
-/* What reports ask the runtime (report/reports.ts). */
-const facts = factsAsker()
+const launch = startLaunch(logs, () => runtime.post({ type: 'first-screen' }))
 
 /*
  * Pictures agents hand back reach the window at an address of Althar's own,
@@ -288,30 +269,6 @@ const resize: Resize = (bytes, type, width) => {
   if (picture.isEmpty() || picture.getSize().width <= width) return null
   const smaller = picture.resize({ width, quality: 'good' })
   return type === 'image/jpeg' ? { bytes: smaller.toJPEG(85), type } : { bytes: smaller.toPNG(), type: 'image/png' }
-}
-
-/** Grants the runtime has yet to confirm, by request. */
-const granting = new Map<string, (grant: string | null) => void>()
-
-interface RuntimeMessage {
-  readonly type?: string
-  readonly stage?: unknown
-  readonly requestId?: string
-  readonly grant?: string
-  readonly value?: unknown
-  /** A usage event, as the runtime says it; usageData.ts keeps only what it names. */
-  readonly usage?: unknown
-  readonly usageAt?: unknown
-  /** What the runtime couldn't handle (runtime/crashes.ts); crashReports.ts reads it. */
-  readonly crash?: unknown
-  /** A screenshot an agent asked for (screenshots.ts). */
-  readonly shot?: Shot
-  /** A page call from a tool of the runtime's (browser/bridge.ts): whose page, and what is asked of it. */
-  readonly call?: unknown
-  /** Tasks over and projects removed (settled.ts), whose pages' cookies may go. */
-  readonly owners?: unknown
-  /** The ports the runtime listens on, which no canvas may reach (ADR-104). */
-  readonly ports?: unknown
 }
 
 /* Notifications the person may still click: kept, so they aren't collected before then. */
@@ -351,7 +308,7 @@ const preferences = holdPreferences({
     if (key === 'keepWorkingOnClose') keepingOn = now.keepWorkingOnClose
     awake.wants(now)
     if (key === 'appearance') appearance.apply()
-    if (key === 'showLoad') meterLoad(runtime)
+    if (key === 'showLoad') runtime.meter()
     app.setBadgeCount(dockCount(waiting, now))
   },
 })
@@ -365,11 +322,6 @@ const usage = startUsage({
   mineLocal: (contents) => mineLocal(contents),
 })
 
-/* The projects' and repositories' names to hide, asked of the runtime while it runs and holds the store. */
-const names = factsAsker('names')
-/* What Quit would stop, asked of the runtime as the person quits. */
-const works = factsAsker('work')
-
 /* Crash reports from this launch, while their own switch is on (crashes.ts). */
 const crashes = startCrashReports({
   target: usageTarget,
@@ -377,7 +329,7 @@ const crashes = startCrashReports({
   install: usage.install,
   ready,
   preferences,
-  askNames: () => (runtime === undefined ? undefined : names.ask(runtime, null)),
+  askNames: () => (runtime.current() === undefined ? undefined : runtime.ask('names', null)),
   isPage: (contents) => pages?.has(contents) === true,
   quitting: () => quitting,
 })
@@ -393,8 +345,6 @@ let edge: Edge | undefined
 /* The pages beside the conversations (browser/pages.ts), once the app is ready. */
 let pages: Pages | undefined
 let canvases: Canvases | undefined
-/** The ports Althar's runtime listens on, as it says once it is ready: no canvas reaches them (ADR-104). */
-const listening = new Set<number>()
 /* How the runtime's tools reach them (browser/bridge.ts): the runtime's own process alone. */
 let bridge: Bridge | undefined
 /** Whether web contents are one of Althar's own windows: only they reach its bridge's calls. */
@@ -431,28 +381,33 @@ const homes = startHomeConnections({
 const mineLocal = (contents: WebContents) => mine(contents) && homes.state(contents.id).current.kind === 'local'
 const localWindows = () =>
   new Set([...windows].filter((window) => !window.isDestroyed() && homes.state(window.webContents.id).current.kind === 'local'))
-const handleLocal = <C extends keyof Asks>(channel: C, listener: Answering<C>) =>
-  answer(channel, (event, ...args) => {
-    if (homes.state(event.sender.id).current.kind !== 'local') throw new Error(localServicesUnavailable)
-    return listener(event, ...args)
-  })
+/** Whether a window's home, by its web contents' id, is this computer's. */
+const onThisComputer = (id: number) => homes.state(id).current.kind === 'local'
 const showHomes = () => {
   const focused = BrowserWindow.getFocusedWindow()
   const window = focused !== null && mine(focused.webContents) ? focused : bringForward().window
   tell(window.webContents, 'althar:homes-open')
 }
 
-/* What the runtime is asked of which tasks and projects are over, by request. */
-const settling = new Map<string, (owners: ReadonlyArray<string>) => void>()
-const askSettled = (owners: ReadonlyArray<string>) =>
-  new Promise<ReadonlyArray<string>>((resolve) => {
-    if (runtime === undefined || owners.length === 0) return resolve([])
-    const requestId = randomUUID()
-    settling.set(requestId, resolve)
-    runtime.postMessage({ type: 'settled-among', requestId, owners })
-  })
-const ownersIn = (said: unknown): ReadonlyArray<string> =>
-  Array.isArray(said) ? said.filter((one): one is string => typeof one === 'string') : []
+/* The runtime's utility process, and each window's port to it (runtimeProcess.ts). */
+const runtime = runtimeProcess({
+  entry: join(here, '../runtime/runtime.js'),
+  profile: () => locations().profile,
+  taskRoot,
+  logs,
+  mark: launch.mark,
+  firstScreenDrawn: launch.drawn,
+  preferences,
+  nudged: (event) => nudged(event),
+  usage: usage.record,
+  crashed: crashes.report,
+  sendersStopped: () => sendersStopped(),
+  quitting: () => quitting,
+  windows: () => windows,
+  mineLocal,
+  onThisComputer,
+  connectHome: homes.connect,
+})
 
 /** Brings Althar's window forward, a window there is or a new one, from wherever the person is. */
 const bringForward = () => {
@@ -507,6 +462,19 @@ const computers = computerSessions({
   },
 })
 const computerConnection = computerChannel(computers)
+for (const type of ['computer', 'computer-cancel', 'computer-turn-ended'])
+  runtime.hear(type, (message, child) => {
+    if (runtime.current() === child)
+      computerConnection.handle(message, (requestId, done) => {
+        if (runtime.current() === child) child.postMessage({ type: 'computer-done', requestId, ...done })
+      })
+  })
+runtime.gone(() => computerConnection.stop('The task runtime stopped.'))
+// Nothing runs without the runtime; a new one says again.
+runtime.gone(() => {
+  awake.working(false)
+  updates?.working(false)
+})
 
 /**
  * What the runtime says needs the person: a notification of each kind they
@@ -546,7 +514,7 @@ const nudged = (event: AttentionEvent) => {
 }
 
 /** Seals a secret for the runtime, or opens one it kept, and answers with the result or why not. */
-const seal = (child: UtilityProcess, message: RuntimeMessage) => {
+const seal = (message: RuntimeMessage, child: UtilityProcess) => {
   if (message.requestId === undefined || typeof message.value !== 'string') return
   const { requestId, value } = message
   if (portal)
@@ -574,21 +542,38 @@ const seal = (child: UtilityProcess, message: RuntimeMessage) => {
 }
 
 /** Takes a screenshot an agent asked for, offscreen, and answers with it or why not (screenshots.ts). */
-const screenshot = (child: UtilityProcess, message: RuntimeMessage) => {
+const screenshot = (message: RuntimeMessage, child: UtilityProcess) => {
   const { requestId, shot } = message
   if (requestId === undefined || shot === undefined) return
-  void takeScreenshot(shot, pageWindow, undefined, (url) => reachesAlthar(url, listening)).then(
+  void takeScreenshot(shot, pageWindow, undefined, (url) => reachesAlthar(url, runtime.listening)).then(
     (value) => child.postMessage({ type: 'screenshot-taken', requestId, value }),
     (error: unknown) =>
       child.postMessage({ type: 'screenshot-taken', requestId, error: error instanceof Error ? error.message : String(error) }),
   )
 }
 /** A call from a tool of the runtime's on the page beside a conversation, answered in words (browser/bridge.ts). */
-const pageCall = (child: UtilityProcess, message: RuntimeMessage) => {
+const pageCall = (message: RuntimeMessage, child: UtilityProcess) => {
   if (bridge?.handle(child, message) === true) return
   if (typeof message.requestId === 'string' && bridge === undefined && message.type === 'page')
     child.postMessage({ type: 'page-done', requestId: message.requestId, error: 'Althar’s pages aren’t ready yet.' })
 }
+runtime.hear('seal', seal)
+runtime.hear('open', seal)
+runtime.hear('screenshot', screenshot)
+runtime.hear('page', pageCall)
+runtime.hear('page-cancel', pageCall)
+runtime.hear('settled', (message) => {
+  const owners = ownersIn(message.owners)
+  for (const owner of owners) computers.stop(owner, 'The task ended.')
+  void pages?.moment('settled', owners).catch(() => undefined)
+})
+// What pages kept for tasks that were settled while Althar wasn't running goes now, where the person keeps it only that long.
+runtime.hear('runtime-ready', () => {
+  void ownersOnDisk(partitionsIn(app.getPath('userData')))
+    .then((owners) => runtime.settledAmong(owners.map((owner) => owner.id)))
+    .then((settled) => pages?.moment('settled', settled))
+    .catch(() => undefined)
+})
 /* The end-to-end tests drive a page as a tool of the runtime's does, through the same bridge. Packaged builds leave this out. */
 if (__ALTHAR_TEST_HOOKS__)
   (globalThis as unknown as { drivePage: (owner: string, call: unknown) => Promise<unknown> }).drivePage = (owner, call) =>
@@ -596,191 +581,15 @@ if (__ALTHAR_TEST_HOOKS__)
 /* The end-to-end tests take one as an agent would, straight from the main process (e2e/screenshots.spec.ts). Packaged builds leave this out. */
 if (__ALTHAR_TEST_HOOKS__)
   Object.assign(globalThis, {
-    takeScreenshot: (shot: Shot) => takeScreenshot(shot, pageWindow, undefined, (url) => reachesAlthar(url, listening)),
+    takeScreenshot: (shot: Shot) => takeScreenshot(shot, pageWindow, undefined, (url) => reachesAlthar(url, runtime.listening)),
     // A port Althar's runtime listens on, as it says once ready, for a spec without the runtime (e2e/screenshots.spec.ts).
-    listenAs: (port: number) => void listening.add(port),
+    listenAs: (port: number) => void runtime.listening.add(port),
   })
-
-/** Tells the runtime whether the meter is on (`showLoad`), so it reads the computer in the background for its trace only then. */
-const meterLoad = (child: UtilityProcess | undefined) => child?.postMessage({ type: 'load', on: preferences.now().showLoad })
-
-const startRuntime = () => {
-  const { profile } = locations()
-  launch.mark('runtime-start')
-  const child = utilityProcess.fork(join(here, '../runtime/runtime.js'), [], {
-    serviceName: 'Althar runtime',
-    // What it writes goes to runtime.log, and in development on to the terminal too.
-    stdio: 'pipe',
-    env: {
-      ...process.env,
-      ALTHAR_PROFILE: profile,
-      // Where new tasks' folders go: the default, and the folder the person chose, which the runtime checks as each is made.
-      ALTHAR_WORKTREES: taskRoot.fallback,
-      ALTHAR_CHOSEN_WORKTREES: taskRoot.chosen ?? '',
-      ALTHAR_APP_VERSION: app.getVersion(),
-      ALTHAR_LOGS: logs.dir,
-      // Where it keeps V8's compiled code between launches, as this process does (compileCache.ts).
-      ALTHAR_COMPILE_CACHE: compiledIn(app.getPath('userData')),
-      // The runtime says in its log when its thread ran late, and which calls took long (lag.ts): packaged or not, so a
-      // slowness a person reports has its evidence in the logs on their computer.
-      ALTHAR_LAG_LOG: '1',
-      // The Node the agent adapters run on (ADR-033): the packaged app's own, as its binary doesn't run as Node; in dev, Electron's.
-      ...(app.isPackaged
-        ? { ALTHAR_NODE: join(process.resourcesPath, 'node', 'bin', process.platform === 'win32' ? 'node.exe' : 'node') }
-        : {}),
-    },
-  })
-  logs.keepOutput(child)
-  const attention = new MessageChannelMain()
-  const stopAttention = watchRuntimeAttention(emitterPort(attention.port1), nudged, (reason) => {
-    if (runtime === child && !quitting) logs.error('Runtime attention connection failed', { reason })
-  })
-  child.postMessage({ type: 'connect', role: 'internal' }, [attention.port2])
-  child.once('spawn', () => logs.info('Runtime started', { pid: child.pid }))
-  // Whether the computer is online, so work waits out a lost connection rather than fail on it (ADR-060).
-  const stopWatchingOnline = watchOnline(
-    () => net.isOnline(),
-    (online) => {
-      logs.info(online ? 'Online' : 'Offline')
-      child.postMessage({ type: 'online', online })
-    },
-  )
-  child.on('message', (message: RuntimeMessage) => {
-    if (message.type === 'startup-stage' && isStartupStage(message.stage)) {
-      startupStage = message.stage
-      for (const window of windows) if (!window.isDestroyed()) tell(window.webContents, 'althar:startup-stage', startupStage)
-      return
-    }
-    if (message.type === 'runtime-ready') {
-      startupStage = 'screen'
-      for (const window of windows) if (!window.isDestroyed()) tell(window.webContents, 'althar:startup-stage', startupStage)
-      launch.mark('runtime-ready')
-      // What pages kept for tasks that were settled while Althar wasn't running goes now, where the person keeps it only that long.
-      void ownersOnDisk(partitionsIn(app.getPath('userData')))
-        .then((owners) => askSettled(owners.map((owner) => owner.id)))
-        .then((settled) => pages?.moment('settled', settled))
-        .catch(() => undefined)
-      return
-    }
-    if (message.type === 'listening') {
-      for (const port of Array.isArray(message.ports) ? message.ports : []) if (Number.isInteger(port)) listening.add(port as number)
-      return
-    }
-    if (message.type === 'settled') {
-      const owners = ownersIn(message.owners)
-      for (const owner of owners) computers.stop(owner, 'The task ended.')
-      return void pages?.moment('settled', owners).catch(() => undefined)
-    }
-    if (message.type === 'settled-among') {
-      if (message.requestId !== undefined) settling.get(message.requestId)?.(ownersIn(message.value))
-      if (message.requestId !== undefined) settling.delete(message.requestId)
-      return
-    }
-    if (message.type === 'seal' || message.type === 'open') return seal(child, message)
-    if (message.type === 'screenshot') return screenshot(child, message)
-    if (message.type === 'page' || message.type === 'page-cancel') return pageCall(child, message)
-    if ((message.type === 'computer' || message.type === 'computer-cancel' || message.type === 'computer-turn-ended') && runtime === child)
-      return computerConnection.handle(message, (requestId, done) => {
-        if (runtime === child) child.postMessage({ type: 'computer-done', requestId, ...done })
-      })
-    if (message.type === 'facts') return facts.answer(message)
-    if (message.type === 'names') return names.answer(message)
-    if (message.type === 'work') return works.answer(message)
-    if (message.type === 'usage') {
-      const at = message.usageAt
-      if (typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= Date.now()) usage.record(message.usage, at)
-      return
-    }
-    if (message.type === 'crash') return crashes.report((sender) => sender.fromRuntime(message.crash))
-    if (message.type === 'store-failed' || message.type === 'profile-in-use') {
-      storeFailure = storeFailureOf(message)
-      // What stopped it goes in main's log too, so a report of it carries it. A profile in use is the person's to put right, not an error.
-      if (storeFailure?.stopped === 'held')
-        logs.info('Profile is open in another Althar or the command line', { reason: storeFailure.reason })
-      else if (storeFailure !== undefined)
-        logs.error('Update couldn’t move the store', { stopped: storeFailure.stopped, reason: storeFailure.reason })
-      // Althar's own windows: a preview's isn't one.
-      for (const window of BrowserWindow.getAllWindows())
-        if (mine(window.webContents) && homes.state(window.webContents.id).current.kind === 'local') connect(window)
-      return
-    }
-    if (message.type !== 'folder-allowed' || message.requestId === undefined) return
-    granting.get(message.requestId)?.(message.grant ?? null)
-    granting.delete(message.requestId)
-  })
-  child.once('exit', (code) => {
-    stopAttention()
-    stopWatchingOnline()
-    runtime = undefined
-    computerConnection.stop('The task runtime stopped.')
-    if (quitting) logs.info('Runtime exited', { code })
-    else logs.error('Runtime exited', { code })
-    // Nothing runs without the runtime; a new one says again.
-    awake.working(false)
-    facts.gone()
-    names.gone()
-    works.gone()
-    updates?.working(false)
-    for (const [requestId, settle] of granting) {
-      settle(null)
-      granting.delete(requestId)
-    }
-    for (const [requestId, settle] of settling) {
-      settle([])
-      settling.delete(requestId)
-    }
-    // A crash is survivable: reconciliation makes a restart safe, and each window reconnects when it reloads.
-    const after = afterExit({ quitting, stopped: storeFailure !== undefined, retrying, restarts, now: Date.now() })
-    restarts = after.restarts
-    if (after.next === 'stay') return
-    if (after.next === 'start') {
-      retrying = false
-      storeFailure = undefined
-      startRuntime()
-      for (const window of BrowserWindow.getAllWindows())
-        if (mine(window.webContents) && homes.state(window.webContents.id).current.kind === 'local') window.webContents.reload()
-      return
-    }
-    logs.error('Runtime keeps stopping; quitting', { restarts: restarts.length })
-    crashes.report((sender) => sender.keepsStopping(restarts.length, code))
-    dialog.showErrorBox('Althar stopped', `Althar's runtime keeps stopping (code ${code}). Open Althar again to carry on.`)
-    // Its report gets a moment to go.
-    void sendersStopped().finally(() => app.quit())
-  })
-  runtime = child
-  // Whether to read the computer for the meter's trace while no window asks, once the preferences are known.
-  void preferences.read.then(() => (runtime === child ? meterLoad(child) : undefined))
-  if (launch.drawn()) child.postMessage({ type: 'first-screen' })
-}
-
-/** Tells the runtime a folder the person chose, and returns the grant the window opens it by. */
-const allowFolder = (path: string): Promise<string | null> =>
-  new Promise((resolve) => {
-    if (runtime === undefined) return resolve(null)
-    const requestId = randomUUID()
-    granting.set(requestId, resolve)
-    runtime.postMessage({ type: 'allow-folder', requestId, path })
-  })
-
-/** Gives a window a port to the runtime: once per page load, so a reload gets a fresh connection. */
-const connect = (window: BrowserWindow) => {
-  if (homes.connect(window)) return
-  tell(window.webContents, 'althar:startup-stage', startupStage)
-  if (storeFailure !== undefined) return tell(window.webContents, 'althar:store-failed', failureForWindow(storeFailure, homedir()))
-  if (runtime === undefined) return
-  const { port1, port2 } = new MessageChannelMain()
-  runtime.postMessage({ type: 'connect' }, [port1])
-  handPort(window.webContents, port2)
-  launch.mark('port-handed-over', undefined, window.webContents.id)
-}
 
 const workerHomePort = async (window: BrowserWindow, signal: AbortSignal) => {
   const id = window.webContents.id
   if (homes.state(id).current.kind !== 'local') return homes.previewPort(id, signal)
-  if (runtime === undefined) throw new Error('Start the local home before connecting to the worker.')
-  const { port1, port2 } = new MessageChannelMain()
-  runtime.postMessage({ type: 'connect' }, [port1])
-  return port2
+  return runtime.port()
 }
 const showWorkerPreview = workerPreviews(workerHomePort)
 const copyWorkerSnapshot = saveWorkerSnapshot(workerHomePort)
@@ -945,7 +754,7 @@ const openWindow = (home: WindowHome = { kind: 'local' }) => {
     if (windows.size === 0 && process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
   })
   // As its document is parsed, its scripts run and listening for the port (main.tsx), not once its fonts and pictures are in too.
-  window.webContents.on('dom-ready', () => connect(window))
+  window.webContents.on('dom-ready', () => runtime.connect(window))
   // A document of the window's gone, as it reloads when the runtime restarts, takes with it what said where its pages show: they hide until the new one says.
   window.webContents.on('did-navigate', () => pages?.hideIn(window))
   window.once('ready-to-show', () => (quiet ? window.showInactive() : window.show()))
@@ -971,7 +780,7 @@ const openWindow = (home: WindowHome = { kind: 'local' }) => {
   return window
 }
 
-handleLocal('althar:pick-folder', async (event, purpose: unknown) => {
+answerLocal(onThisComputer, 'althar:pick-folder', async (event, purpose: unknown) => {
   const window = BrowserWindow.fromWebContents(event.sender)
   // An account's folder is often hidden, as ~/.codex-work is: those show too.
   const options =
@@ -984,7 +793,7 @@ handleLocal('althar:pick-folder', async (event, purpose: unknown) => {
       : { properties: ['openDirectory' as const], message: 'Choose a folder in a git repository' }
   const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
   const path = result.canceled ? undefined : result.filePaths[0]
-  return path === undefined ? null : allowFolder(path)
+  return path === undefined ? null : runtime.allowFolder(path)
 })
 
 // Whether the window is maximized, as its own buttons ask.
@@ -1007,17 +816,17 @@ hear('althar:window', (event, action: unknown) => {
 })
 
 // Folders for a new project, several at once: a grant for each, in the order chosen.
-handleLocal('althar:pick-folders', async (event) => {
+answerLocal(onThisComputer, 'althar:pick-folders', async (event) => {
   const window = BrowserWindow.fromWebContents(event.sender)
   const options = { properties: ['openDirectory' as const, 'multiSelections' as const], message: 'Choose the project’s folders' }
   const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
   if (result.canceled) return []
-  const grants = await Promise.all(result.filePaths.map(allowFolder))
+  const grants = await Promise.all(result.filePaths.map(runtime.allowFolder))
   return grants.filter((grant) => grant !== null)
 })
 
 // Where a new project's new repository goes: the folder it is made in, named after the project, and a grant for that folder.
-handleLocal('althar:pick-place', async (event, name: unknown) => {
+answerLocal(onThisComputer, 'althar:pick-place', async (event, name: unknown) => {
   const window = BrowserWindow.fromWebContents(event.sender)
   const options = {
     properties: ['openDirectory' as const, 'createDirectory' as const],
@@ -1028,24 +837,24 @@ handleLocal('althar:pick-place', async (event, name: unknown) => {
   }
   const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
   const path = result.canceled ? undefined : result.filePaths[0]
-  return path === undefined ? null : allowFolder(path)
+  return path === undefined ? null : runtime.allowFolder(path)
 })
 
 // A folder dropped on the window, by the path the preload read from the drop: only a folder on disk gets a grant.
-handleLocal('althar:grant-dropped', async (_event, path: unknown) => {
+answerLocal(onThisComputer, 'althar:grant-dropped', async (_event, path: unknown) => {
   if (typeof path !== 'string' || path === '') return null
   const found = await stat(path).catch(() => undefined)
-  return found?.isDirectory() === true ? allowFolder(path) : null
+  return found?.isDirectory() === true ? runtime.allowFolder(path) : null
 })
 
 // A file or folder added to a message, by the path the preload read from the drop or the picker: measured, and granted where a message may carry it.
-handleLocal('althar:attach', async (_event, path: unknown) => {
+answerLocal(onThisComputer, 'althar:attach', async (_event, path: unknown) => {
   if (typeof path !== 'string' || path === '') return null
-  return attachedOf(path, allowFolder)
+  return attachedOf(path, runtime.allowFolder)
 })
 
 // The files copied in the file manager and pasted into a message, as the clipboard names them: each as one dropped.
-handleLocal('althar:attach-pasted', async () => {
+answerLocal(onThisComputer, 'althar:attach-pasted', async () => {
   const paths = await clipboardPaths(async (format, raw) => {
     const type = raw ? rawFormat(format) : format
     for (const item of await clipboard.read()) {
@@ -1055,14 +864,14 @@ handleLocal('althar:attach-pasted', async () => {
     }
     return null
   }, process.platform)
-  return Promise.all(paths.map((path) => pastedOf(path, allowFolder)))
+  return Promise.all(paths.map((path) => pastedOf(path, runtime.allowFolder)))
 })
 
 /* The repositories the first screen and a new project offer, by the id the window has for each: only these are granted by id. */
 const foundHere = foundIds()
 
 // The repositories where people keep code on this computer, for the first screen and a new project: each by an id, never by its path.
-handleLocal('althar:find-repositories', async () => {
+answerLocal(onThisComputer, 'althar:find-repositories', async () => {
   // The end-to-end tests give a home of their own, so what the tester keeps isn't offered.
   const home = process.env.ALTHAR_CODE_HOME || homedir()
   const found = await findRepositories(placesFor(home, process.platform))
@@ -1081,7 +890,7 @@ answer('althar:clone-place', async () => {
   const home = process.env.ALTHAR_CODE_HOME || homedir()
   const places = placesFor(home, process.platform)
   const path = await clonePlaceFor(await findRepositories(places), places)
-  const grant = path === null ? null : await allowFolder(path)
+  const grant = path === null ? null : await runtime.allowFolder(path)
   // The place is read with its links followed, as the home may not be (a Mac's /var is /private/var): each is shown from ~.
   const real = await realpath(home).catch(() => home)
   return path === null || grant === null ? null : { grant, where: shownAt(path, path.startsWith(real) ? real : home) }
@@ -1100,28 +909,15 @@ answer('althar:pick-clone-place', async (event) => {
   }
   const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
   const path = result.canceled ? undefined : result.filePaths[0]
-  const grant = path === undefined ? null : await allowFolder(path)
+  const grant = path === undefined ? null : await runtime.allowFolder(path)
   return path === undefined || grant === null ? null : { grant, where: shownAt(path, home) }
 })
 
 // A grant for one of them, once the person ticks or adds it: one main found, still where it was found, and nothing else.
-handleLocal('althar:grant-found', async (_event, id: unknown) => {
+answerLocal(onThisComputer, 'althar:grant-found', async (_event, id: unknown) => {
   const repository = typeof id === 'string' ? foundHere.found(id) : undefined
   const path = repository === undefined ? null : await stillFound(repository)
-  return path === null ? null : allowFolder(path)
-})
-
-// The person closed whatever had the profile open and asks Althar to try it again: the runtime that found it held stops, and a new one starts.
-handleLocal('althar:try-again', () => {
-  if (storeFailure?.stopped !== 'held' || retrying) return
-  retrying = true
-  runtime?.postMessage({ type: 'shutdown' })
-})
-
-// Shows the copy of the store from before an update that couldn't move it, in the system's file manager.
-handleLocal('althar:show-backup', () => {
-  const backup = storeFailure?.backup
-  if (typeof backup === 'string') shell.showItemInFolder(backup)
+  return path === null ? null : runtime.allowFolder(path)
 })
 
 // About › Storage (DEV-147): where Althar keeps its data, and the system's file manager opened on one. How big each is, the runtime measures. The window names a place by id, never by path.
@@ -1164,7 +960,7 @@ const keepTaskFolders = (chosen: string | null) => {
     const keptChosen = await writeAppPreference(locations().profile, 'taskFolders', chosen)
     preferences.hold({ taskFolders: keptChosen, taskFoldersEarlier: keptEarlier })
     taskRoot.choose(keptChosen)
-    runtime?.postMessage({ type: 'task-root', chosen: keptChosen })
+    runtime.post({ type: 'task-root', chosen: keptChosen })
     logs.info('Task folders chosen', { chosen: keptChosen })
     return stateNow()
   })
@@ -1175,7 +971,7 @@ const keepTaskFolders = (chosen: string | null) => {
 answer('althar:task-folders', () => taskFolders())
 
 // Another folder, from the system's picker: checked, made with Althar's mark, kept. A refusal says why in a line; a cancel is null.
-handleLocal('althar:choose-task-folders', async (event) => {
+answerLocal(onThisComputer, 'althar:choose-task-folders', async (event) => {
   if (envTaskFolders !== undefined || sandboxed) return { refused: 'Where task folders go is set outside Althar here.' }
   const window = BrowserWindow.fromWebContents(event.sender)
   const options = {
@@ -1224,7 +1020,7 @@ const startAtLogin = (on: boolean) => {
 }
 
 // An editor's icon, as Finder draws it, by its id; null for one not found. Only editors Althar knows are drawn.
-handleLocal('althar:editor-picture', async (_event, id: unknown) => {
+answerLocal(onThisComputer, 'althar:editor-picture', async (_event, id: unknown) => {
   const path = typeof id === 'string' ? bundleOf(id) : null
   if (path === null) return null
   const picture = await nativeImage
@@ -1238,7 +1034,7 @@ answer('althar:sounds', () => alertSounds())
 answer('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
 
 // A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone.
-handleLocal('althar:clipboard-token', async () => tokenIn(await clipboard.readText()))
+answerLocal(onThisComputer, 'althar:clipboard-token', async () => tokenIn(await clipboard.readText()))
 
 // An update ready to install, as a window shows it (null where the app doesn't update, as in development); and restarting into it, at the person's word, only while no work runs.
 answer('althar:update', () => updates?.glance() ?? null)
@@ -1341,7 +1137,7 @@ void ready.then(() => {
     tell: (window, key, news) => {
       if (!window.isDestroyed()) tell(window.webContents, 'althar:canvas-ground', key, news)
     },
-    listening: () => listening,
+    listening: () => runtime.listening,
     outside: (address) => {
       const out = outsideOf(address)
       if (out !== null) void shell.openExternal(out)
@@ -1355,7 +1151,7 @@ void ready.then(() => {
   handleCanvases(canvases, mineLocal, downloadCanvas(artifacts, canvases))
   bridge = bridgeOf({
     pages,
-    isRuntime: (from) => from !== undefined && from === runtime,
+    isRuntime: (from) => from !== undefined && from === runtime.current(),
     reply: (to, requestId, done) => {
       try {
         ;(to as UtilityProcess).postMessage({ type: 'page-done', requestId, ...done })
@@ -1371,7 +1167,7 @@ void ready.then(() => {
   powerMonitor.on('on-ac', awake.powerChanged)
   // Linux may not say when the power source changes, so there it is looked at again each minute too.
   if (process.platform === 'linux') setInterval(awake.powerChanged, 60_000).unref()
-  if (!noRuntime) startRuntime()
+  if (!noRuntime) runtime.start()
   // A packaged app looks for updates, and tells every window as one is ready.
   // electron-updater supports the Mac's zip, Windows' NSIS installer and the Linux AppImage; deb/rpm use their package managers.
   if (
@@ -1418,7 +1214,7 @@ void ready.then(() => {
     // The install's one id, the one usage data keeps (usageData.ts), whether or not its switch is on.
     installId: () => usage.install.then((kept) => kept.id),
     logs: logs.dir,
-    askRuntime: (threadId) => facts.ask(runtime, threadId),
+    askRuntime: (threadId) => runtime.ask('facts', threadId),
     mine: mineLocal,
     address: process.env.ALTHAR_REPORT_URL ?? __ALTHAR_REPORT_URL__,
     email: process.env.ALTHAR_REPORT_EMAIL ?? __ALTHAR_REPORT_EMAIL__,
@@ -1426,7 +1222,7 @@ void ready.then(() => {
   })
   edge = startEdge({
     profile: () => locations().profile,
-    connect,
+    connect: runtime.connect,
     open: () => void bringForward(),
     quit: () => app.quit(),
     preload: join(here, '../preload/preload.cjs'),
@@ -1481,7 +1277,7 @@ const quitUnanswered = __ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_QUIT_UNANSWER
 const askRuntimeWork = () =>
   quitUnanswered
     ? Promise.resolve(null)
-    : Promise.race([works.ask(runtime, null), new Promise<null>((resolve) => setTimeout(() => resolve(null), QUIT_ASK_WAIT))])
+    : Promise.race([runtime.ask('work', null), new Promise<null>((resolve) => setTimeout(() => resolve(null), QUIT_ASK_WAIT))])
 
 /**
  * The last window closing quits off a Mac, and so does the last of the app's
@@ -1526,7 +1322,7 @@ const askToQuit = async () => {
   try {
     const work = workIn(await askRuntimeWork())
     // A runtime that is gone has nothing at work; one that doesn't answer may have, so the question is asked without counts.
-    const unknown = work === null && runtime !== undefined
+    const unknown = work === null && runtime.current() !== undefined
     let answer: QuitAnswer
     if (early !== undefined) answer = early
     else if (!unknown && (work === null || idle(work))) answer = 'quit'
@@ -1561,7 +1357,8 @@ const askToQuit = async () => {
 // Quitting asks the runtime to stop every session and record it, then waits for it, within a limit.
 app.on('before-quit', (event) => {
   if (quitting) return
-  if (runtime === undefined) {
+  const child = runtime.current()
+  if (child === undefined) {
     event.preventDefault()
     quitting = true
     void Promise.all([homes.stopAll(), sendersStopped()]).finally(() => app.exit(0))
@@ -1579,7 +1376,6 @@ app.on('before-quit', (event) => {
   // Pages whose cookies are kept only until Althar quits clear them as it goes, a few seconds at most.
   const cleared = Promise.race([pages?.moment('quit'), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
   const remoteStopped = homes.stopAll()
-  const child = runtime
   const timer = setTimeout(() => {
     child.kill()
     app.exit(0)

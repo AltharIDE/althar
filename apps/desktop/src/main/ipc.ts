@@ -1,6 +1,7 @@
 import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, type MessagePortMain, type WebContents } from 'electron'
 
 import type { AnswerOf, Asks, CarriedBy, Says, Tells, Unchecked } from '../channels'
+import { localServicesUnavailable } from './homes/policy'
 
 /*
  * The main process's end of the channels to the window (../channels.ts): the
@@ -18,6 +19,16 @@ export type Answering<C extends keyof Asks> = (
 /** Answers what a window asks on `channel`. */
 export const answer = <C extends keyof Asks>(channel: C, handler: Answering<C>) =>
   ipcMain.handle(channel, handler as (event: IpcMainInvokeEvent, ...args: Array<unknown>) => unknown)
+
+/**
+ * Answers what a window asks on `channel` only where its home is this computer's, as `onThisComputer` says of its web
+ * contents' id; a window on another home is told this computer's files, previews and credentials aren't its (homes/policy.ts).
+ */
+export const answerLocal = <C extends keyof Asks>(onThisComputer: (id: number) => boolean, channel: C, handler: Answering<C>) =>
+  answer(channel, (event, ...args) => {
+    if (!onThisComputer(event.sender.id)) throw new Error(localServicesUnavailable)
+    return handler(event, ...args)
+  })
 
 /** Hears what a window says on `channel`. */
 export const hear = <C extends keyof Says>(channel: C, listener: (event: IpcMainEvent, ...args: Unchecked<Says[C]>) => void) => {
