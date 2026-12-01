@@ -59,9 +59,10 @@ const pairedOnly = (page: ClientPage) => page.clients.filter((device) => device.
  * What the window's home has paired with a code, kept fresh, with Remove at
  * once. Each removal is held by its device until a fresh read from the home
  * no longer has it, so a read begun before the press can't bring it back, and
- * a refusal puts back only the device it was for.
+ * a refusal puts back only the device it was for. Not read where the window
+ * may not pair one (`reads`), whose home wouldn't list them for it.
  */
-export function usePairedPhones() {
+export function usePairedPhones(reads = true) {
   const { client } = useServices()
   const queries = useQueryClient()
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set())
@@ -69,6 +70,7 @@ export function usePairedPhones() {
   const [problem, setProblem] = useState<string | null>(null)
   const devices = useQuery({
     queryKey: DEVICES,
+    enabled: reads,
     queryFn: async () => {
       const all: RegisteredClient[] = []
       let after: string | undefined
