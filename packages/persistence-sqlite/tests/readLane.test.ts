@@ -2,21 +2,45 @@ import { linkSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import type { Worker } from 'node:worker_threads'
+
+import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Fiber, Layer } from 'effect'
-import { SqlClient } from 'effect/sql'
+import { Deferred, Duration, Effect, Fiber, Layer } from 'effect'
+import { SqlClient, type SqlError } from 'effect/sql'
 
 import * as Database from '../src/Database'
+import { lane, reader, type Readers } from '../src/readLane'
 import { InMemory } from './support'
 
-/** A store on disk in a folder of its own, its context built for `use`, and the folder removed after. */
-const onDisk = <A, E>(use: Effect.Effect<A, E, SqlClient.SqlClient | Database.ReadLane>) => {
+/** A store on disk in a folder of its own, its context built for `within`, given its file, and the folder removed after. */
+const onDisk = <A, E>(
+  within: (filename: string) => Effect.Effect<A, E, SqlClient.SqlClient | Database.ReadLane>,
+  options: Omit<Database.DatabaseOptions, 'filename'> = {},
+) => {
   const folder = mkdtempSync(join(tmpdir(), 'althar-store-readers-'))
+  const filename = join(folder, 'profile.sqlite')
   return Effect.scoped(
-    Effect.flatMap(Layer.build(Database.layer({ filename: join(folder, 'profile.sqlite') })), (context) =>
-      Effect.provideContext(use, context),
-    ),
+    Effect.flatMap(Layer.build(Database.layer({ ...options, filename })), (context) => Effect.provideContext(within(filename), context)),
   ).pipe(Effect.ensuring(Effect.sync(() => rmSync(folder, { recursive: true, force: true }))))
+}
+
+/** A statement that keeps a reader busy a while: it counts to three million. */
+const SLOW = 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3000000) SELECT count(*) AS n FROM c'
+
+/** A lane of the test's own on the store's file, with every worker it starts, closed after `within`. */
+const ownLane = <A, E, R>(
+  filename: string,
+  within: (one: ReturnType<typeof lane>, workers: ReadonlyArray<Worker>) => Effect.Effect<A, E, R>,
+) => {
+  const workers: Array<Worker> = []
+  const readers: Readers = { filename, busyTimeout: 5000, keep: 2000 }
+  const one = lane(readers, (given) => {
+    const started = reader(given)
+    workers.push(started)
+    return started
+  })
+  return within(one, workers).pipe(Effect.ensuring(Effect.promise(async () => one.close())))
 }
 
 describe('the separate read connections', () => {
@@ -68,7 +92,7 @@ describe('the separate read connections', () => {
   })
 
   it.live('take reads past the 32 a lane holds, each when there is room, in the order they came', () =>
-    onDisk(
+    onDisk(() =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const reader = yield* Database.ReadLane
@@ -95,7 +119,7 @@ describe('the separate read connections', () => {
   )
 
   it.live('give a screen’s client what was committed, without waiting for the writer, and a transaction’s statements to the writer', () =>
-    onDisk(
+    onDisk(() =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const { client } = yield* Database.ReadLane
@@ -139,7 +163,7 @@ describe('the separate read connections', () => {
     ),
   )
 
-  it.live('refuse a read once the store is closed, rather than wait for a reader that is gone', () => {
+  it.live('refuse a read once the store is closed, saying so, rather than wait for a reader that is gone', () => {
     const folder = mkdtempSync(join(tmpdir(), 'althar-store-closed-'))
     return Effect.gen(function* () {
       const [reader, select] = yield* Effect.scoped(
@@ -153,9 +177,85 @@ describe('the separate read connections', () => {
           ),
         ),
       )
-      assert.strictEqual((yield* Effect.flip(reader.read(select, 'interactive')))._tag, 'SqlError')
+      // Its lane closed: not busy, as a full lane once said, and nothing waits for room that won't come.
+      const refused = yield* Effect.flip(reader.read(select, 'interactive'))
+      assert.match(String(refused.reason.cause), /The database reader closed/)
     }).pipe(Effect.ensuring(Effect.sync(() => rmSync(folder, { recursive: true, force: true }))))
   })
+
+  it.live('let a read be given up while it waits and while it runs, and go on with the next', () =>
+    onDisk((filename) =>
+      ownLane(filename, (one) =>
+        Effect.gen(function* () {
+          // A slow statement runs; one behind it is given up while it waits, then the slow one while it runs.
+          const slow = yield* Effect.forkChild(one.run(SLOW, []))
+          yield* Effect.yieldNow
+          const behind = yield* Effect.forkChild(one.run('SELECT 2 AS n', []))
+          yield* Effect.yieldNow
+          yield* Fiber.interrupt(behind)
+          yield* Fiber.interrupt(slow)
+          // The next is answered with its own rows, once the slow one's late answer has gone nowhere.
+          assert.deepEqual(yield* one.run('SELECT 3 AS n', []), [{ n: 3 }])
+          assert.deepEqual(yield* one.run('SELECT 4 AS n', []), [{ n: 4 }])
+        }),
+      ),
+    ),
+  )
+
+  it.live('fail a read whose worker stops under it, and start a new one for the next', () =>
+    onDisk((filename) =>
+      ownLane(filename, (one, workers) =>
+        Effect.gen(function* () {
+          const slow = yield* Effect.forkChild(one.run(SLOW, []))
+          yield* until(
+            Effect.sync(() => workers.length),
+            (started) => started === 1,
+            'the lane to start its worker',
+          )
+          yield* Effect.promise(() => workers[0]!.terminate())
+          const stopped: SqlError.SqlError = yield* Effect.flip(Fiber.join(slow))
+          assert.match(String(stopped.reason.cause), /stopped/)
+          assert.deepEqual(yield* one.run('SELECT 1 AS n', []), [{ n: 1 }])
+          assert.lengthOf(workers, 2)
+        }),
+      ),
+    ),
+  )
+
+  it.live('say where the store stands, alike until something is committed, and wait as long for a lock as the writer', () =>
+    onDisk(
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const { version, read } = yield* Database.ReadLane
+          yield* sql`CREATE TABLE sample (n INTEGER NOT NULL) STRICT`
+          const first = yield* version
+          assert.strictEqual(yield* version, first)
+          // A write under way doesn't move it, nor does it wait for it; once committed, it moves.
+          const wrote = yield* Deferred.make<void>()
+          const commit = yield* Deferred.make<void>()
+          const holding = yield* Effect.forkChild(
+            sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`INSERT INTO sample VALUES (1)`
+                yield* Deferred.succeed(wrote, undefined)
+                yield* Deferred.await(commit)
+              }),
+            ),
+          )
+          yield* Deferred.await(wrote)
+          assert.strictEqual(yield* version, first)
+          yield* Deferred.succeed(commit, undefined)
+          yield* Fiber.join(holding)
+          const after = yield* version
+          assert.notStrictEqual(after, first)
+          // Each lane counts on its own connection: the two are never alike.
+          assert.notStrictEqual(yield* Effect.provideService(version, Database.ReadPriority, 'interactive'), after)
+          assert.deepEqual(yield* read(sql`PRAGMA busy_timeout`), [{ timeout: 1234 }])
+        }),
+      { busyTimeout: Duration.millis(1234) },
+    ),
+  )
 
   it.effect('read on the writer, read-only, for a store in memory', () =>
     Effect.gen(function* () {
@@ -169,6 +269,41 @@ describe('the separate read connections', () => {
       yield* sql`INSERT INTO sample VALUES ('written')`
       yield* client.withTransaction(client`INSERT INTO sample VALUES ('kept')`)
       assert.lengthOf(yield* sql`SELECT the_value FROM sample`, 3)
+    }).pipe(Effect.provide(InMemory)),
+  )
+
+  it.effect('read on the writer, read-only, among writes and reads given up, for a store in memory', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { client, read } = yield* Database.ReadLane
+      yield* sql`CREATE TABLE sample (n INTEGER NOT NULL) STRICT`
+      // Three hundred reads beside three hundred writes, a third of them in transactions: each write is kept, and no read
+      // is refused, nor leaves the writer read-only for the writes beside it.
+      const counts = Array.from({ length: 300 }, (_, index) =>
+        Effect.map(
+          index % 2 === 0
+            ? client<{ n: number }>`SELECT count(*) AS n FROM sample`
+            : read(sql<{ n: number }>`SELECT count(*) AS n FROM sample`),
+          ([row]) => row?.n ?? -1,
+        ),
+      )
+      const writes = Array.from({ length: 300 }, (_, index) =>
+        Effect.as(
+          index % 3 === 0 ? sql.withTransaction(sql`INSERT INTO sample VALUES (${index})`) : sql`INSERT INTO sample VALUES (${index})`,
+          0,
+        ),
+      )
+      const counted = yield* Effect.all([...counts, ...writes], { concurrency: 'unbounded' })
+      assert.isTrue(counted.every((n) => n >= 0 && n <= 300))
+      // Fifty reads given up as they go, each at another point, leave it as it was: it still writes, and reads stay read-only.
+      for (let index = 0; index < 50; index += 1) {
+        const given = yield* Effect.forkChild(client`SELECT count(*) AS n FROM sample`)
+        for (let step = 0; step < index % 5; step += 1) yield* Effect.yieldNow
+        yield* Fiber.interrupt(given)
+      }
+      yield* sql`INSERT INTO sample VALUES (300)`
+      assert.deepEqual(yield* sql`SELECT count(*) AS n FROM sample`, [{ n: 301 }])
+      assert.strictEqual((yield* Effect.flip(read(sql`INSERT INTO sample VALUES (301)`)))._tag, 'SqlError')
     }).pipe(Effect.provide(InMemory)),
   )
 })
