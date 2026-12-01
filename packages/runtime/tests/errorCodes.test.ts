@@ -5,7 +5,7 @@ import { MessageChannel } from 'node:worker_threads'
 
 import { Api, ApiError, clientProtocol, codeWords, emitterPort, type MessageSender } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
-import { Duration, Effect, Layer } from 'effect'
+import { Duration, Effect, Layer, SchemaAST } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
 import { connection, services } from '../src/Api'
@@ -42,6 +42,10 @@ import { fakeAgents, fakeConnectors, ROOMY } from './support'
  */
 
 const said = (error: unknown) => words(error, (agentId) => agentId).message
+
+/** The words a schema takes, through its unions and optionality: a field's literals, as a schema says them. */
+const literalsIn = (ast: SchemaAST.AST): ReadonlyArray<string> =>
+  SchemaAST.isUnion(ast) ? ast.types.flatMap(literalsIn) : SchemaAST.isLiteral(ast) && typeof ast.literal === 'string' ? [ast.literal] : []
 
 /** Each coded error, the words a client released before codes read for it, and its code. */
 const BEFORE: ReadonlyArray<readonly [error: unknown, message: string, code: unknown]> = [
@@ -159,12 +163,20 @@ describe('an error with a code', () => {
     for (const why of ShipRefused.fields.why.literals) assert.isDefined(codeOf(new ShipRefused({ taskId: 't', why })), why)
     for (const why of CantMerge.fields.why.literals) assert.isDefined(codeOf(new CantMerge({ taskId: 't', why, detail: '' })), why)
     for (const why of NoChangeToOpen.fields.why.literals) assert.isDefined(codeOf(new NoChangeToOpen({ taskId: 't', why })), why)
-    for (const what of ['branch', 'folder'] as const) assert.isDefined(codeOf(new ChangedSinceSeen({ taskId: 't', what })), what)
+    for (const what of literalsIn(ChangedSinceSeen.fields.what.ast) as ReadonlyArray<'branch'>)
+      assert.isDefined(codeOf(new ChangedSinceSeen({ taskId: 't', what })), what)
+    assert.isNotEmpty(literalsIn(ChangedSinceSeen.fields.what.ast))
   })
 
   it('has none where its facts aren’t the contract’s, and is said as before', () => {
     assert.isUndefined(codeOf({ _tag: 'TaskRefused', why: 'something new' }))
     assert.strictEqual(said({ _tag: 'TaskRefused', why: 'something new' }), "Althar can't change the task that way.")
+    // What changed, of a kind the contract doesn't list: as the pull request, as before codes.
+    assert.isUndefined(codeOf({ _tag: 'ChangedSinceSeen', taskId: 't', what: 'something new' }))
+    assert.strictEqual(
+      said({ _tag: 'ChangedSinceSeen', taskId: 't', what: 'something new' }),
+      'The pull request changed since you looked. Look again, then accept it.',
+    )
     assert.isUndefined(codeOf({ _tag: 'GitFailed', args: ['fetch'], cwd: '/r', stderr: '' }))
     assert.isUndefined(codeOf(new Error('boom')))
   })

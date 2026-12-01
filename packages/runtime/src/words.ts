@@ -508,11 +508,13 @@ export const words = (
         return text(error, 'why') === 'missing'
           ? `${thisDevice().replace(/^t/, 'T')} has no ${text(error, 'detail')} branch to merge into.`
           : `Althar couldn't merge it. ${text(error, 'detail')}`
-      // Said by their codes, but for a why the contract doesn't list: as the task at work, or that it can't.
+      // Said by their codes, but for a why the contract doesn't list: as the task at work, or the pull request.
       case 'NoChangeToOpen':
         return codeWords({ _tag: 'NoChangeToOpen', why: 'working' }) ?? ''
       case 'ShipRefused':
         return codeWords({ _tag: 'ShipRefused', why: 'working' }) ?? ''
+      case 'ChangedSinceSeen':
+        return codeWords({ _tag: 'ChangedSinceSeen' }) ?? ''
       case 'LaunchRefused':
       case 'AttachRefused':
       case 'ReviewRefused':
