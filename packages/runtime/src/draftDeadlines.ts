@@ -28,7 +28,9 @@ export const stillDraft = (taskId: string) =>
  * The drafts a coordinator made in a turn, as the store keeps them, for what follows its end after a restart: the tasks
  * asked for in the words that turn read (`task_request_inputs`), made while it ran. Only a coordinator's turn: a lead's
  * drafts record its own turn's words too, and are no news to it. A turn that read no words drafts none here, though every
- * turn of a coordinator's reads some: the person's, Althar's news, or its brief.
+ * turn of a coordinator's reads some: the person's, Althar's news, or its brief. Read only for a turn given again after a
+ * restart: from the turn and its words by their keys, and `task_request_inputs`, a row for each word a task was asked in,
+ * whole, too few for an index of its own to pay for a migration.
  */
 export const draftedIn = (turnId: string) =>
   Effect.gen(function* () {

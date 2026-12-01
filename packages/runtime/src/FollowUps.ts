@@ -391,7 +391,8 @@ export class FollowUps extends Context.Service<
 
       /**
        * What followed from an end, done longer ago than it is kept, goes. Nothing owed goes, an earlier launch's neither, nor
-       * one that failed as its end couldn't be read, which says what went wrong.
+       * one that failed as its end couldn't be read, which says what went wrong. It reads the whole of `work_items`, once an
+       * hour, without an index of its own: the table holds about a week of these, too few for one to pay for a migration.
        */
       const sweep = Effect.gen(function* () {
         const before = new Date(Date.parse(yield* timestamp) - Duration.toMillis(KEPT_DONE)).toISOString()
