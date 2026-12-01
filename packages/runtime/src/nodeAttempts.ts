@@ -50,16 +50,18 @@ export const moveAttempt = (attemptId: string, attempt: Omit<Move<NodeAttemptSta
 
 /**
  * An attempt a hand-over ended `failed` waits on the person again, as the
- * hand-over failed to carry on: its end is taken back, and its node runs
- * again, unless another attempt of its node took its place. Its new
- * revision, or none where it stands elsewhere or was taken over. Inside the
- * caller's transaction, which read it failed.
+ * hand-over failed to carry on: its end is taken back, and its node, failed
+ * with it, runs again, unless another attempt of its node took its place or
+ * its node moved on meanwhile, as a review skipped. Its new revision, or none
+ * where it stands elsewhere or was taken over. Inside the caller's
+ * transaction, which read it failed.
  */
 export const reopenAttempt = (attemptId: string, by: string) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
-    const [attempt] = yield* sql<{ nodeId: string; state: string }>`SELECT node_id, state FROM node_attempts WHERE id = ${attemptId}`
-    if (attempt?.state !== 'failed') return undefined
+    const [attempt] = yield* sql<{ nodeId: string; state: string; node: string | null }>`
+      SELECT a.node_id, a.state, (SELECT state FROM nodes WHERE id = a.node_id) AS node FROM node_attempts a WHERE a.id = ${attemptId}`
+    if (attempt?.state !== 'failed' || attempt.node !== 'failed') return undefined
     const [other] = yield* sql<{ id: string }>`
       SELECT id FROM node_attempts WHERE node_id = ${attempt.nodeId} AND id != ${attemptId}
         AND state NOT IN ('failed', 'cancelled', 'succeeded') LIMIT 1`

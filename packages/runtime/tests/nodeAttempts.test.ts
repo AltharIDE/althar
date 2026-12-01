@@ -85,7 +85,7 @@ describe('a node attempt’s state', () => {
   })
 
   it.effect(
-    'waits on the person again where a hand-over ended it failed, its end and its node’s taken back, unless it was taken over',
+    'waits on the person again where a hand-over ended it failed, its end and its node’s taken back, unless it was taken over or its node moved on',
     () => {
       const { lines, layer } = logged()
       return Effect.gen(function* () {
@@ -130,6 +130,13 @@ describe('a node attempt’s state', () => {
         assert.deepStrictEqual(yield* row(taken), { state: 'failed', holdReason: null, revision: 3 })
         assert.strictEqual(yield* endOf(taken), '2026-11-30T10:00:00.000Z')
         assert.strictEqual(yield* nodeOf(its), 'failed')
+        // Its node moved on meanwhile, as a review skipped: it stays ended, and the node where it is.
+        const skipped = yield* admitted(4)
+        const skippedNode = yield* ended(skipped)
+        yield* sql`UPDATE nodes SET state = 'cancelled' WHERE id = ${skippedNode}`
+        assert.isUndefined(yield* reopenAttempt(skipped, 'Runs.stuckAsked'))
+        assert.strictEqual((yield* row(skipped))?.state, 'failed')
+        assert.strictEqual(yield* nodeOf(skippedNode), 'cancelled')
         assert.lengthOf(lines, 0)
       }).pipe(Effect.provide(store(layer)))
     },

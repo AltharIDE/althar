@@ -1111,22 +1111,26 @@ export class Runs extends Context.Service<
               // held on another task's call, or asked about, already.
               if (info.why === 'local_cause' && attempt !== null && now?.attempt !== 'running') return false
               if (attempt !== null) {
-                // One held for a limit, whose handover didn't go through, waits on the person instead; one the hand-over
-                // ended, as a review's or publishing's, waits again as when the person's answer fails to carry on.
+                // One that couldn't start, failed at work, or was held for a limit and whose handover didn't go through, waits
+                // on the person; one the hand-over ended, as a review's or publishing's, waits again as when the person's
+                // answer fails to carry on, unless another attempt took its place: then there is nothing to ask about it.
+                // One that ended otherwise meanwhile moved on.
                 const revision =
                   now?.attempt === 'failed'
                     ? yield* reopenAttempt(attempt.id, 'Runs.stuckAsked')
-                    : yield* moveAttempt(attempt.id, { to: 'waiting_attention', set: { holdReason: null }, by: 'Runs.stuckAsked' })
-                if (revision !== undefined)
-                  yield* fact({
-                    projectId: run.projectId,
-                    aggregateType: 'node_attempt',
-                    aggregateId: attempt.id,
-                    revision,
-                    type: 'node_attempt.waiting_attention',
-                    payload: info,
-                    actorId: instance.systemId,
-                  })
+                    : ['admitted', 'running', 'held', 'waiting_attention'].includes(now?.attempt ?? '')
+                      ? yield* moveAttempt(attempt.id, { to: 'waiting_attention', set: { holdReason: null }, by: 'Runs.stuckAsked' })
+                      : undefined
+                if (revision === undefined) return false
+                yield* fact({
+                  projectId: run.projectId,
+                  aggregateType: 'node_attempt',
+                  aggregateId: attempt.id,
+                  revision,
+                  type: 'node_attempt.waiting_attention',
+                  payload: info,
+                  actorId: instance.systemId,
+                })
               }
               const id = yield* newId(Ids.attentionRequest)
               yield* sql`INSERT INTO attention_requests ${sql.insert({

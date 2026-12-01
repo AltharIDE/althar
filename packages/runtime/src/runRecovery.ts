@@ -685,6 +685,8 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             ? Effect.void
             : sql.withTransaction(
                 Effect.gen(function* () {
+                  // Stopped just before, its attempt was cut short with its run, and stays so.
+                  if (!(yield* going(current))) return
                   const at = yield* timestamp
                   // One held for a limit and handed on ends with its hold.
                   const revision = yield* moveAttempt(attempt.id, {
