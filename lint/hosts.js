@@ -9,8 +9,8 @@ import { defineRule } from 'vite-plus/lint/plugins'
  * is written again wherever it matters and missed where it isn't, and a new host means finding every place: the runtime
  * did so 63 times. This fails, in the runtime's `src`, on a code host's product or service name (github, gitlab,
  * bitbucket, bitbucket_cloud, bitbucket_dc, in any case) compared with `===`, `!==`, `==` or `!=`, as a `case`, matched
- * with `startsWith`, `endsWith`, `includes` or `indexOf`, looked for in a list written there, or as a key of a table by
- * host. Naming a host where nothing is decided by it, as a value it is given, passes. Where a name is no host's
+ * with `startsWith`, `endsWith`, `includes`, `indexOf` or a set's `has`, looked for in a list written there, or as a key of
+ * a table by host. Naming a host where nothing is decided by it, as a value it is given, passes. Where a name is no host's
  * difference, the line says why with `oxlint-disable-next-line althar/no-host-names`:
  *
  * - a skill's source in the skill store, `github` for one added from a GitHub repository (packages/skills), which names
@@ -20,7 +20,7 @@ import { defineRule } from 'vite-plus/lint/plugins'
 /** The code hosts' products, and their services, as the connectors name them. */
 const HOSTS = new Set(['github', 'gitlab', 'bitbucket', 'bitbucket_cloud', 'bitbucket_dc'])
 const COMPARED = new Set(['===', '!==', '==', '!='])
-const MATCHED = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf'])
+const MATCHED = new Set(['startsWith', 'endsWith', 'includes', 'indexOf', 'lastIndexOf', 'has'])
 const LOOKED_FOR = new Set(['includes', 'indexOf', 'lastIndexOf', 'some', 'find', 'has'])
 
 /** The host a node names: a string, or a template with nothing in it, that is a host's name; undefined for anything else. */

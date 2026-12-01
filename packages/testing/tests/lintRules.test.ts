@@ -604,6 +604,7 @@ check(ts, 'no-host-names', noHostNames, {
     { code: `const bitbucket = product.startsWith('bitbucket')`, errors: [{ messageId: 'named', data: { name: 'bitbucket' } }] },
     { code: `const host = ['github', 'gitlab'].includes(product)`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
     { code: `const host = new Set(['gitlab']).has(product)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    { code: `const host = HOSTED.has('github')`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
     // A table by host decides by its name as a comparison does.
     {
       code: `const ALLOWED = { github: 5_000, 'gitlab': 3_600 }`,
