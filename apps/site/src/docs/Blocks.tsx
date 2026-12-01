@@ -22,7 +22,7 @@ const RUNS = /(\*\*[^*]+\*\*|\[\[[^\]]+\]\]|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/g
 const LINK = /^\[([^\]]+)\]\(([^)\s]+)\)$/
 
 /** The brand pack's framed screens, made for the docs as WebP (src/docs/pictures/). */
-const SHOTS = { 'first-run': { src: firstRun, width: 1440, height: 1128 } } as const
+const SHOTS = { 'first-run': { src: firstRun, width: 1440, height: 1116 } } as const
 
 /** A word on screen: a settings path, as its parts with the gear before them; anything else, bold. */
 function OnScreen({ text }: { text: string }) {
