@@ -18,6 +18,7 @@ import { SqlClient, type SqlError } from 'effect/sql'
 
 import { moveAttention } from './attentionRequests'
 import { AlwaysNotOffered, AttentionClosed, NotFound } from './errors'
+import { FollowUps, type CallClosed, type Owed } from './FollowUps'
 import { currentBranch } from './git'
 import { Instance } from './Instance'
 import { Live } from './Live'
@@ -205,7 +206,7 @@ export const releaseSession = (sessionId: string, options: { readonly questions:
     if ((open?.count ?? 0) === 0) yield* moveSession(sessionId, 'active')
   })
 
-type Store = SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto | Instance | Live | Policies | PermissionJudge
+type Store = SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto | Instance | Live | FollowUps | Policies | PermissionJudge
 
 export class Permissions extends Context.Service<
   Permissions,
@@ -262,6 +263,7 @@ export class Permissions extends Context.Service<
       const instance = yield* Instance
       const policies = yield* Policies
       const live = yield* Live
+      const followUps = yield* FollowUps
       const judge = yield* PermissionJudge
       const waiting = new Map<string, Waiting>()
       /** Requests whose agent went on without an answer: still open for the person. */
@@ -890,8 +892,11 @@ export class Permissions extends Context.Service<
             return yield* Fiber.join(fiber).pipe(Effect.ensuring(Effect.sync(() => deciding.delete(fiber))))
           }),
 
-        answer: ({ envelope, attentionId, decision, reason, always }) =>
-          run(
+        answer: ({ envelope, attentionId, decision, reason, always }) => {
+          // What follows from the answer where its agent went on without the call, owed with it: given as Live says it,
+          // else let go, not answered after all or stopped before it was said, which the next launch gives where it was owed.
+          let owed: Owed | undefined
+          return run(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
               const commands = yield* Commands
@@ -924,6 +929,14 @@ export class Permissions extends Context.Service<
                 }
               }
               const answered: PermissionDecision = { decision, ...(reason === undefined ? {} : { reason }) }
+              // The call closed, as Live says it: where its agent went on without it, with what its lead is to be told.
+              const closed: CallClosed = {
+                _tag: 'AttentionClosed',
+                threadId: waiter.context.threadId,
+                attentionId,
+                outcome: 'answered',
+                ...(aside.has(attentionId) ? { setAside: { title: plainTitle(waiter.request.title), decision } } : {}),
+              }
               yield* commands.execute({
                 envelope,
                 projectId: waiter.context.projectId,
@@ -964,22 +977,21 @@ export class Permissions extends Context.Service<
                   yield* release(waiter.context.sessionId)
                   // The rule goes in with the answer, as a revision of the project's rules recorded as the person's.
                   if (keep !== undefined) yield* policies.remember(waiter.context.projectId, keep.rule, envelope.actorId)
+                  if (closed.setAside !== undefined) owed = yield* followUps.owe(waiter.context.projectId, closed)
                 }),
               })
               waiting.delete(attentionId)
-              const wasAside = aside.delete(attentionId)
-              if (wasAside && decision === 'allow') granted.add(`${waiter.context.taskId ?? ''}\u0000${waiter.digest}`)
+              aside.delete(attentionId)
+              if (closed.setAside !== undefined && decision === 'allow') granted.add(`${waiter.context.taskId ?? ''}\u0000${waiter.digest}`)
               yield* Deferred.succeed(waiter.deferred, answered)
-              yield* live.publish({
-                _tag: 'AttentionClosed',
-                threadId: waiter.context.threadId,
-                attentionId,
-                outcome: 'answered',
-                ...(wasAside ? { setAside: { title: plainTitle(waiter.request.title), decision } } : {}),
-              })
+              // Given as Live says it, in one step.
+              yield* Effect.uninterruptible(
+                Effect.andThen(owed === undefined ? Effect.void : followUps.release(owed), live.publish(closed)),
+              )
               // A rule kept answers every other request it now covers, or refuses.
               if (keep !== undefined) yield* reconsider(waiter.context.projectId)
             }).pipe(
+              Effect.ensuring(Effect.suspend(() => (owed === undefined ? Effect.void : followUps.drop(owed)))),
               Effect.catchTags({
                 SqlError: Effect.die,
                 SchemaError: Effect.die,
@@ -988,7 +1000,8 @@ export class Permissions extends Context.Service<
                 RevisionConflict: Effect.die,
               }),
             ),
-          ),
+          )
+        },
 
         reached: (attentionId, device, at) =>
           run(
