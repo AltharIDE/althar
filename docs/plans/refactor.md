@@ -494,8 +494,8 @@ process (3.7).
   a script (`packages/provider-adapters/src/testing/script.ts`): each role's
   turns in order, each what the agent does whatever its prompt says (says
   this, uses a tool of its own, calls one of Althar's tools with this input,
-  commits a file, ends the turn so, fails so),
-  with what Althar answered each call kept for the test. The app's specs,
+  commits a file, ends the turn so, fails so), with what Althar answered each
+  call kept for the test. The app's specs,
   which can't reach the fake in its process, still say it in the person's
   words: a scenario's name, or a role's markers. A session's role is the tools
   Althar offers it, and a judge is a session its definition starts with no
