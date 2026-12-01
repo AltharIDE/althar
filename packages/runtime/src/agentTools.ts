@@ -24,6 +24,7 @@ import { SqlClient } from 'effect/sql'
 import { RuntimeConfig, type RuntimeOptions } from './Config'
 import { Installs } from './Installs'
 import { type HealthRecord, readHealth } from './mcpHealth'
+import { mask } from './mcpLines'
 import * as mcp from './mcpSync'
 import * as skills from './skillSync'
 import { describe as describeInstall } from './Skills'
@@ -622,7 +623,7 @@ export const agentTools = (projectId: string | null) =>
       const specIn = (agent: SyncedAgent) => found.find((one) => one.agent === agent)?.spec
       return {
         name,
-        about: found[0] === undefined ? '' : runsOf(found[0].spec),
+        about: found[0] === undefined ? '' : runsOf(mask(found[0].spec)),
         sources: found.map(({ agent }): ToolSource => ({ from: agent, where: keeperOf(agent).file })),
         roles: [...rolesOf(roles, 'server', name, projectId)],
         here: Object.fromEntries(SYNCED_AGENTS.map((agent) => [agent, hereOf(plan.here[name]![agent])])) as ToolRow['here'],
@@ -650,7 +651,7 @@ export const agentTools = (projectId: string | null) =>
       for (const spec of yield* repositoryServersOf(project))
         servers.push({
           name: spec.name,
-          about: runsOf(spec),
+          about: runsOf(mask(spec)),
           sources: [{ from: 'repository', where: '.mcp.json' }],
           roles: [...rolesOf(roles, 'server', toolKey(spec.name, project), projectId, [])],
           // Sync never carries a repository's own: it is in none of the person's agents' files.

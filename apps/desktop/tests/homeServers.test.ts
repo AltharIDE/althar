@@ -62,6 +62,12 @@ describe('this computer’s servers, added to a home by main', () => {
     assert.deepStrictEqual(variablesOf(github), ['GITHUB_TOKEN'])
     assert.deepStrictEqual(variablesOf(docs), ['DOCS_TOKEN'])
     assert.deepStrictEqual(variablesOf({ name: 'plain', command: 'x' }), [])
+    // A variable in what it runs, or in its address, is one the home needs set too.
+    assert.deepStrictEqual(variablesOf({ name: 'paid', command: 'npx', args: ['paid-mcp', '--api-key', '${PAID_KEY}'] }), ['PAID_KEY'])
+    assert.deepStrictEqual(variablesOf({ name: 'maps', url: 'https://maps.example/mcp?key={env:MAPS_KEY}&team=${TEAM}' }), [
+      'MAPS_KEY',
+      'TEAM',
+    ])
     const shown = shownOf([github, docs])
     assert.deepStrictEqual(shown, [
       { name: 'github', reads: ['GITHUB_TOKEN'] },

@@ -18,6 +18,8 @@ import {
 } from '@althar/provider-adapters'
 import { applyEdits, modify } from 'jsonc-parser'
 
+import { mask } from './mcpLines'
+
 /*
  * One switch that keeps the person's agents' MCP servers the same
  * (docs/decisions/097, "MCP servers and skills"): what one of Claude Code,
@@ -222,7 +224,11 @@ export const planSync = (record: SyncRecord, agents: ReadonlyArray<AgentServers>
   return { agents, adds, replaces, settle, here }
 }
 
-const runsLine = (spec: ServerSpec) => spec.url ?? [spec.command ?? '', ...(spec.args ?? [])].join(' ').trim()
+/** What a server runs or calls, in a line, as the person is shown it: its secrets masked (`mask`). */
+const runsLine = (spec: ServerSpec) => {
+  const shown = mask(spec)
+  return shown.url ?? [shown.command ?? '', ...(shown.args ?? [])].join(' ').trim()
+}
 
 /**
  * Writes into an agent's file in place, for one with no command for it (its keeper's `file`, OpenCode's), keeping its

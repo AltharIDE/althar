@@ -7,7 +7,7 @@ import { Effect } from 'effect'
 
 import { addServer, removeServer, serverDetail } from '../src/mcpAdd'
 import { ownServers } from '../src/hostReads'
-import { setToolRoles } from '../src/agentTools'
+import { agentTools, setToolRoles } from '../src/agentTools'
 import { mask } from '../src/mcpLines'
 import { keepOut, readRecord, reconcile, syncState, turnOn, writeRecord } from '../src/mcpSync'
 import { Projects } from '../src/Projects'
@@ -125,9 +125,72 @@ describe('the lines each agent keeps', () => {
     assert.deepStrictEqual(codexLines({ name: 's', transport: 'stdio' }), ['[mcp_servers.s]', 'command = ""', 'args = []'])
     assert.deepStrictEqual(codexLines({ name: 'w', transport: 'http' }), ['[mcp_servers.w]', 'url = ""'])
   })
+
+  it('masks a token written out in what a server runs or the address it calls, and keeps its references', () => {
+    const command = mask({
+      name: 'paid',
+      transport: 'stdio',
+      command: 'npx',
+      args: [
+        '-y',
+        'paid-mcp',
+        '--api-key',
+        'pk_live_written',
+        '--token=written-token',
+        '--region',
+        'eu',
+        '--key=${PAID_KEY}',
+        'sk-abcdefghijkl',
+      ],
+    })
+    assert.deepStrictEqual(command.args, [
+      '-y',
+      'paid-mcp',
+      '--api-key',
+      '••••',
+      '--token=••••',
+      '--region',
+      'eu',
+      '--key=${PAID_KEY}',
+      '••••',
+    ])
+    const address = mask({
+      name: 'docs',
+      transport: 'http',
+      url: 'https://me:hunter2@docs.example/mcp?apiKey=written&team=web&access_token=${DOCS_TOKEN}',
+    })
+    assert.strictEqual(address.url, 'https://••••@docs.example/mcp?apiKey=••••&team=web&access_token=${DOCS_TOKEN}')
+    for (const lines of [claudeLines(command), codexLines(command), openCodeLines(command), claudeLines(address)])
+      for (const written of ['pk_live_written', 'written-token', 'sk-abcdefghijkl', 'hunter2', 'apiKey=written'])
+        assert.notInclude(lines.join('\n'), written)
+  })
 })
 
 describe('a server opened out', () => {
+  it.live('shows a token written out in what it runs, or in its address, masked: in its row and opened out', () => {
+    const home = homeWith({
+      claude: {
+        mcpServers: {
+          paid: { type: 'stdio', command: 'althar-test-no-such-paid', args: ['--api-key', 'pk_live_written'] },
+          docs: { type: 'http', url: 'https://docs.example/mcp?apiKey=written-in-url' },
+        },
+      },
+    })
+    const { io } = fakeAgents(home)
+    return Effect.gen(function* () {
+      const tools = yield* agentTools(null)
+      const shown = JSON.stringify(tools)
+      assert.notInclude(shown, 'pk_live_written')
+      assert.notInclude(shown, 'written-in-url')
+      assert.strictEqual(tools.servers.find((one) => one.name === 'paid')?.about, 'althar-test-no-such-paid --api-key ••••')
+      for (const name of ['paid', 'docs']) {
+        const detail = JSON.stringify(yield* serverDetail(name, null))
+        assert.notInclude(detail, 'pk_live_written')
+        assert.notInclude(detail, 'written-in-url')
+      }
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
+  })
+
   it.live('says how it stands in each agent’s own file, with the lines it has or would have there', () => {
     const home = homeWith({
       claude: {

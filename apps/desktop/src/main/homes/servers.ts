@@ -21,9 +21,14 @@ import type { ServerHere } from '../../homes'
 /** A variable read where the server runs: `${NAME}`, or OpenCode's `{env:NAME}`. */
 const VARIABLE = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g
 
-/** The variables a server reads from where it runs, in its variables or its headers, each once. */
+/** The variables a server reads from where it runs, in its variables, its headers, its arguments or its address, each once. */
 export const variablesOf = (server: NewServer): ReadonlyArray<string> => {
-  const values = [...Object.values(server.env ?? {}), ...Object.values(server.headers ?? {})]
+  const values = [
+    ...Object.values(server.env ?? {}),
+    ...Object.values(server.headers ?? {}),
+    ...(server.args ?? []),
+    ...(server.url === undefined ? [] : [server.url]),
+  ]
   return [...new Set(values.flatMap((value) => [...value.matchAll(VARIABLE)].map((found) => found[1] ?? found[2] ?? '')))].filter(
     (name) => name !== '',
   )

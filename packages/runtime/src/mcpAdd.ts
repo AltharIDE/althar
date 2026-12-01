@@ -93,7 +93,7 @@ export const serverDetail = (name: string, repository: string | null) =>
         where: '.mcp.json',
         state: 'yours',
         lines: claudeLines(mask(spec)),
-        runs: runsOf(spec),
+        runs: runsOf(mask(spec)),
         why: null,
         signIn: 'unknown',
       }
@@ -102,7 +102,7 @@ export const serverDetail = (name: string, repository: string | null) =>
         : { tools: null, why: 'It isn’t turned on here, so Althar hasn’t run it.' }
       return {
         name,
-        runs: runsOf(spec),
+        runs: runsOf(mask(spec)),
         files: [file],
         tools: probed.tools,
         toolsWhy: probed.tools === null ? probed.why : null,
@@ -131,13 +131,13 @@ export const serverDetail = (name: string, repository: string | null) =>
               ? 'copied'
               : 'yours',
           lines: linesIn(agent, own),
-          runs: runsOf(own),
+          runs: runsOf(mask(own)),
           why: null,
           signIn: signInOf(health, own, agent),
         }
       // Not there: the lines Althar would write there, for the person to see what would go.
       const lines = linesIn(agent, keeperOf(agent).writes?.(wouldWrite) ?? wouldWrite)
-      const base = { agent, where, lines, runs: runsOf(shown), signIn: 'unknown' as const }
+      const base = { agent, where, lines, runs: runsOf(mask(shown)), signIn: 'unknown' as const }
       if (found?.problem !== undefined)
         return { ...base, state: 'cant', why: `Its settings can’t be read: ${found.problem}. Nothing is written there until they can.` }
       if (record.keptOut[agent].includes(name)) return { ...base, state: 'out', why: null }
@@ -148,7 +148,7 @@ export const serverDetail = (name: string, repository: string | null) =>
     const probed = yield* probe(shown)
     return {
       name,
-      runs: runsOf(shown),
+      runs: runsOf(mask(shown)),
       files,
       tools: probed.tools,
       toolsWhy: probed.tools === null ? probed.why : null,
