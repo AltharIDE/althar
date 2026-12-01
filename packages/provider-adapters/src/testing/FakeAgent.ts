@@ -14,7 +14,7 @@ import type { InProcessAgent } from '../AgentConnection'
 import { stopBackgroundMethod, type StopBackgroundResponse } from '../background'
 import { REFUSAL_META } from '../registry'
 import { recorded } from './recorded'
-import { type Answered, type Role, roleOf, type Script, type Turn } from './script'
+import { type Role, roleOf, type Script, type Turn } from './script'
 
 /**
  * What Codex keeps in its own log of a thread, as it does (`$CODEX_HOME/logs_2.sqlite`, the columns Althar reads): only
@@ -1012,8 +1012,8 @@ const toolsClient = async (tools: NonNullable<SessionState['tools']>) => {
 }
 
 /**
- * Learns who a session is at its first prompt, by the tools Althar offers it (`roleOf`), never by what it was told. One
- * whose tools can't be listed stays unknown, and is asked again at its next.
+ * Learns who a session is at its first prompt, by the tools Althar offers it (`roleOf`), never by what it was told. Where
+ * they can't be listed, the prompt fails, saying so, rather than play a role it guessed.
  */
 const learnRole = async (session: SessionState) => {
   if (session.tools === undefined || session.role !== undefined) return
@@ -1024,8 +1024,8 @@ const learnRole = async (session: SessionState) => {
     } finally {
       await client.close()
     }
-  } catch {
-    // Unknown for now.
+  } catch (error) {
+    throw acp.RequestError.internalError({ details: `The fake agent couldn't list Althar's tools to know its role: ${String(error)}` })
   }
 }
 
@@ -1037,13 +1037,15 @@ const judges = (session: SessionState) => {
 
 /**
  * Plays a turn a test scripted (`script.ts`) for a session of this role: each act in order, then the turn's end, keeping
- * what each call was answered. It reads nothing it was sent.
+ * what it was given and what each call was answered, and where a call went otherwise than its act says. It reads nothing
+ * it was sent; a call's input the test makes of it is the test's reading.
  */
 const playTurn = async (
   session: SessionState,
   role: Role,
   turn: Turn,
-  answered: Array<Answered>,
+  given: string,
+  script: Script,
   aloud: {
     readonly say: (said: string) => Promise<void>
     readonly step: (title: string) => Promise<void>
@@ -1051,6 +1053,7 @@ const playTurn = async (
     readonly gone: () => void
   },
 ): Promise<acp.PromptResponse> => {
+  script.given.push({ role, prompt: given })
   const client = session.tools === undefined || !turn.some((act) => 'call' in act) ? undefined : await toolsClient(session.tools)
   try {
     for (const act of turn) {
@@ -1058,12 +1061,16 @@ const playTurn = async (
       else if ('uses' in act) await aloud.step(act.uses)
       else if ('call' in act) {
         if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
-        const result = await client.callTool({ name: act.call, arguments: { ...act.input } })
+        const input = typeof act.input === 'function' ? act.input(given) : act.input
+        const result = await client.callTool({ name: act.call, arguments: { ...input } })
         const content = Array.isArray(result.content) ? result.content : []
         const answer = content
           .map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : ''))
           .join('')
-        answered.push({ role, call: act.call, answer, refused: result.isError === true })
+        const refused = result.isError === true
+        script.answered.push({ role, call: act.call, answer, refused })
+        if (refused !== (act.refused === true))
+          script.wrong.push(`The ${role}'s ${act.call} was ${refused ? `refused: ${answer}` : 'answered, not refused'}`)
       } else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
       else if ('end' in act) return { stopReason: act.end }
       else if (act.fail === 'gone') {
@@ -1095,6 +1102,8 @@ const playRole = async (
   }) => Promise<void> = () => Promise.resolve(),
   /** A session update of its own, in the thread as the turn goes, such as a tool call it streams. */
   update?: (update: Record<string, unknown>) => Promise<void>,
+  /** Told what each of its calls was answered, and whether it was refused. */
+  heard: (call: string, answer: string, refused: boolean) => void = () => undefined,
 ): Promise<string | undefined> => {
   for (const marker of text.match(/\[(coordinator|lead|review):[a-z-]+\]/g) ?? []) session.markers.add(marker)
   // A later round of review: told to check the fixes, or to read a Ship. Told in its brief too, as a reviewer started afresh
@@ -1116,7 +1125,9 @@ const playRole = async (
       const result = await client.callTool({ name, arguments: args })
       refused = result.isError === true
       const content = Array.isArray(result.content) ? result.content : []
-      return content.map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : '')).join('')
+      const answer = content.map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : '')).join('')
+      heard(name, answer, refused)
+      return answer
     }
     /*
      * One of Althar's tools called as Claude Code calls it, its input streamed: the call first with nothing in it, then its
@@ -1935,7 +1946,9 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         cwd: params.cwd,
         holds: options.holds,
         tools: (() => {
-          const server = params.mcpServers.find((candidate) => 'type' in candidate && candidate.type === 'http')
+          const server = params.mcpServers.find(
+            (candidate) => 'type' in candidate && candidate.type === 'http' && candidate.name === 'althar',
+          )
           return server === undefined || !('url' in server)
             ? undefined
             : { url: server.url, headers: Object.fromEntries(server.headers.map((header) => [header.name, header.value])) }
@@ -2143,12 +2156,20 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       }
       // Who it is, by the tools it is offered; then the turn the test scripted for that role, if any, whatever it was sent.
       await learnRole(session)
-      const scripted = session.role === undefined ? undefined : options.script?.[session.role].shift()
-      if (scripted !== undefined && session.role !== undefined && options.script !== undefined)
-        return await playTurn(session, session.role, scripted, options.script.answered, {
+      const { role } = session
+      const script = options.script
+      const scripted = role === undefined ? undefined : script?.[role].shift()
+      if (scripted !== undefined && role !== undefined && script !== undefined)
+        return await playTurn(session, role, scripted, prompted, script, {
           ...aloud,
           gone: () => connections.get(shared(client))?.close(),
         })
+      // A role the test scripted, prompted after its last turn, plays from its markers; the test hears of it (`played`).
+      if (role !== undefined && script?.given.some((one) => one.role === role) === true)
+        script.wrong.push(`The ${role} was prompted after its last scripted turn: ${prompted.slice(0, 200)}`)
+      // What Althar answered each call it plays from its markers, kept where the test has a script.
+      const heard = (call: string, answer: string, refused: boolean) =>
+        role === undefined ? undefined : void script?.answered.push({ role, call, answer, refused })
       // A process-transport test can check cleanup of a child the agent never reported as a background job.
       const childFile = /\[test-child:([^\]]+)\]/.exec(text)?.[1]
       if (childFile !== undefined) {
@@ -2389,6 +2410,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           (how) => leaveRunning(params.sessionId, session, client, 'claude', how),
           (plan) => leaveTests(params.sessionId, session, client, plan),
           aloud.update,
+          heard,
         )
         if (after !== undefined) await say(after)
         return ended()
@@ -2440,6 +2462,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             (how) => leaveRunning(params.sessionId, session, client, 'claude', how),
             (plan) => leaveTests(params.sessionId, session, client, plan),
             aloud.update,
+            heard,
           )
       // Stopped while it played its part, the turn was cancelled, as an agent says.
       if (played !== undefined && session.cancelled) return { stopReason: 'cancelled' }

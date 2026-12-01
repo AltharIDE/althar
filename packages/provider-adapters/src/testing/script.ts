@@ -3,15 +3,16 @@
  * what Althar wrote to know. A test gives each role the turns its sessions
  * take (`FakeAgentOptions.script`), and each prompt a session of that role is
  * given plays the next, whatever it says: the acts in order, then the turn's
- * end. Where a role has none left, the fake plays as its markers say. What
- * each call was answered is kept for the test (`answered`), which asserts
- * Althar's words itself where they are what it tests.
+ * end. Where a role has none yet, the fake plays as its markers say. What
+ * each scripted turn was given, and what Althar answered each call, are kept
+ * for the test, which asserts Althar's words itself where they are what it
+ * tests; and `played` says where the script went otherwise than written.
  */
 
 /** What one of Althar's tools is called with. */
 export type ToolInput = Readonly<Record<string, unknown>>
 
-/** What one of Althar's tools answered a scripted call, in its words, and whether it refused it. */
+/** What one of Althar's tools answered a call of the agent's, scripted or played from its markers, and whether it refused it. */
 export interface Answered {
   readonly role: Role
   readonly call: string
@@ -25,8 +26,15 @@ export type Act =
   | { readonly say: string }
   /** Uses a tool of its own, titled so, as it reads a file: a step in the thread, which parts what it says around it. */
   | { readonly uses: string }
-  /** Calls one of Althar's tools with this input. */
-  | { readonly call: string; readonly input?: ToolInput }
+  /**
+   * Calls one of Althar's tools with this input; or, where the call Althar tells the agent to make is what the test is
+   * about, with what the test reads in the prompt the turn was given. `refused` where Althar is to refuse it.
+   */
+  | {
+      readonly call: string
+      readonly input?: ToolInput | ((given: string) => ToolInput)
+      readonly refused?: true
+    }
   /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */
   | { readonly commit: string; readonly message?: string }
   /** Ends the turn so; a turn with no end ends as done. */
@@ -47,8 +55,18 @@ export type Turn = ReadonlyArray<Act>
  */
 export type Role = 'coordinator' | 'lead' | 'reviewer' | 'helper'
 
-/** Each role's turns to come, in order, which a test adds to as it goes; and what each call was answered, in order. */
-export type Script = { readonly [R in Role]: Array<Turn> } & { readonly answered: Array<Answered> }
+const ROLES: ReadonlyArray<Role> = ['coordinator', 'lead', 'reviewer', 'helper']
+
+/**
+ * Each role's turns to come, in order, which a test adds to as it goes; what each scripted turn was given and what
+ * Althar answered each call, in order; and what went otherwise than written.
+ */
+export type Script = { readonly [R in Role]: Array<Turn> } & {
+  readonly given: Array<{ readonly role: Role; readonly prompt: string }>
+  readonly answered: Array<Answered>
+  /** A call refused, or not, unlike its act says; a prompt to a role after its last scripted turn, played from its markers. */
+  readonly wrong: Array<string>
+}
 
 /** A script with these turns, and none for the roles it doesn't name. */
 export const script = (turns: { readonly [R in Role]?: ReadonlyArray<Turn> } = {}): Script => ({
@@ -56,8 +74,17 @@ export const script = (turns: { readonly [R in Role]?: ReadonlyArray<Turn> } = {
   lead: [...(turns.lead ?? [])],
   reviewer: [...(turns.reviewer ?? [])],
   helper: [...(turns.helper ?? [])],
+  given: [],
   answered: [],
+  wrong: [],
 })
+
+/** Throws, saying what, unless every turn was played, each as written, and no role was prompted past its last. */
+export const played = (script: Script): void => {
+  const left = ROLES.flatMap((role) => (script[role].length === 0 ? [] : [`${script[role].length} of the ${role}'s turns weren't played`]))
+  const wrong = [...script.wrong, ...left]
+  if (wrong.length > 0) throw new Error(`The script didn't play as written:\n- ${wrong.join('\n- ')}`)
+}
 
 /** The role of a session offered these tools. */
 export const roleOf = (offered: ReadonlySet<string>): Role =>
