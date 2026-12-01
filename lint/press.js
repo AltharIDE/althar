@@ -297,6 +297,18 @@ export const pressAtOnce = defineRule({
       const through = called === undefined ? undefined : waitsOf(handler, called)
       return through === undefined ? undefined : { how: through, through: called }
     }
+    /** Each intent a view model returns, read as a handler is. */
+    const hook = (name, fn) => {
+      const returned = fn.body.type === 'BlockStatement' ? returnsOf(fn.body.body) : [fn.body]
+      for (const intent of returned.flatMap((value) => intentsOf(value))) {
+        const waits = waitsBy(intent.value)
+        if (waits === undefined) continue
+        const data = { hook: name, name: intent.name, how: waits.how }
+        if (waits.through === undefined || waits.through === intent.name)
+          context.report({ node: intent.property, messageId: 'intent', data })
+        else context.report({ node: intent.property, messageId: 'intentNamed', data: { ...data, handler: waits.through } })
+      }
+    }
     return {
       JSXAttribute(node) {
         if (node.name.type !== 'JSXIdentifier' || !/^on[A-Z]/.test(node.name.name)) return
@@ -314,18 +326,6 @@ export const pressAtOnce = defineRule({
         if (node.id.type === 'Identifier' && HOOK.test(node.id.name) && node.init !== null && FUNCTIONS.has(node.init.type))
           hook(node.id.name, node.init)
       },
-    }
-    /** Each intent a view model returns, read as a handler is. */
-    function hook(name, fn) {
-      const returned = fn.body.type === 'BlockStatement' ? returnsOf(fn.body.body) : [fn.body]
-      for (const intent of returned.flatMap((value) => intentsOf(value))) {
-        const waits = waitsBy(intent.value)
-        if (waits === undefined) continue
-        const data = { hook: name, name: intent.name, how: waits.how }
-        if (waits.through === undefined || waits.through === intent.name)
-          context.report({ node: intent.property, messageId: 'intent', data })
-        else context.report({ node: intent.property, messageId: 'intentNamed', data: { ...data, handler: waits.through } })
-      }
     }
   },
 })
