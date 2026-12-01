@@ -880,7 +880,9 @@ describe('a task', () => {
     expect(outputs.getByRole('button', { name: 'Connect GitHub' })).toBeTruthy()
     expect(outputs.queryByText(/Not on origin/)).toBeNull()
     await userEvent.click(outputs.getByRole('button', { name: 'Push to origin' }))
-    await waitFor(() => expect(client.pushBranch).toHaveBeenCalledWith('t1', [{ repository: 'meridian', head: 'abc111' }]))
+    await waitFor(() =>
+      expect(client.pushBranch).toHaveBeenCalledWith({ taskId: 't1', heads: [{ repository: 'meridian', head: 'abc111' }] }),
+    )
     view.unmount()
 
     // Pushed: nothing said of it, and its pull request is a press away on GitHub too.
@@ -1160,11 +1162,14 @@ describe('a task', () => {
     expect(screen.queryByRole('button', { name: /^Connect/ })).toBeNull()
     await userEvent.click(outputs.getByRole('button', { name: 'Push to origin' }))
     await waitFor(() =>
-      expect(client.pushBranch).toHaveBeenCalledWith('t1', [
-        { repository: 'api', head: 'api-head' },
-        { repository: 'web', head: 'web-head' },
-        { repository: 'docs', head: 'docs-head' },
-      ]),
+      expect(client.pushBranch).toHaveBeenCalledWith({
+        taskId: 't1',
+        heads: [
+          { repository: 'api', head: 'api-head' },
+          { repository: 'web', head: 'web-head' },
+          { repository: 'docs', head: 'docs-head' },
+        ],
+      }),
     )
   })
 
@@ -1215,7 +1220,9 @@ describe('a task', () => {
     expect(outputs.getByText('checkout.ts')).toBeTruthy()
     expect(screen.getByText('Ready to accept')).toBeTruthy()
     await userEvent.click(outputs.getByRole('button', { name: 'Merge into main on this Mac' }))
-    await waitFor(() => expect(client.mergeHere).toHaveBeenCalledWith('t1', [{ repository: 'meridian', head: 'abc111' }]))
+    await waitFor(() =>
+      expect(client.mergeHere).toHaveBeenCalledWith({ taskId: 't1', heads: [{ repository: 'meridian', head: 'abc111' }] }),
+    )
     // c for the conversation, o for the outputs; not while typing.
     await userEvent.keyboard('c')
     expect(await screen.findByRole('region', { name: 'Thread' })).toBeTruthy()
@@ -1240,7 +1247,7 @@ describe('a task', () => {
     expect(outputs.getByText('Into main on this Mac. origin doesn’t have it yet.')).toBeTruthy()
     expect(outputs.getByText('Merged')).toBeTruthy()
     await userEvent.click(outputs.getByRole('button', { name: 'Push main to origin' }))
-    await waitFor(() => expect(client.pushHere).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.pushHere).toHaveBeenCalledWith({ taskId: 't1' }))
     expect(outputs.queryByRole('button', { name: /^Merge into/ })).toBeNull()
   })
 
@@ -1252,7 +1259,7 @@ describe('a task', () => {
     })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Push main to origin' }))
-    await waitFor(() => expect(client.pushHere).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.pushHere).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
   it('says a merge here was pushed, or that there is nowhere to push it', async () => {
@@ -1321,7 +1328,7 @@ describe('a task', () => {
     const view = withServices(<Task />, client)
     expect(await screen.findByText('Into main and develop on this Mac. origin and upstream don’t have it yet.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Push main to origin' }))
-    await waitFor(() => expect(client.pushHere).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.pushHere).toHaveBeenCalledWith({ taskId: 't1' }))
     view.unmount()
     // Ahead on both: one press pushes each.
     const both = fakeClient({
@@ -1393,7 +1400,9 @@ describe('a task', () => {
     })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Accept and merge' }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith('t1', 'abc123', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' }),
+    )
     expect(screen.queryByRole('button', { name: 'Ask for changes' })).toBeNull()
   })
 
@@ -1429,7 +1438,7 @@ describe('a task', () => {
     })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Push 10 commits' }))
-    await waitFor(() => expect(client.push).toHaveBeenCalledWith('t1', 'def456', url))
+    await waitFor(() => expect(client.push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url }))
     const busy = () => screen.getByRole('button', { name: 'Push 10 commits' }).getAttribute('aria-busy')
     // The push's own read of the card, then another as the runtime's word of the push arrives, before the first answers.
     await waitFor(() => expect(rereads).toHaveLength(1))
@@ -2560,7 +2569,7 @@ describe('a task', () => {
     expect(offered).toEqual(['Mark ready for review', 'Open in Zed', 'Attach a pull request…', 'Save as preset', 'Abandon'])
     await userEvent.click(screen.getByRole('menuitem', { name: /Mark ready for review/ }))
     await waitFor(() => expect(client.markReady).toHaveBeenCalledTimes(2))
-    expect(vi.mocked(client.markReady).mock.calls).toEqual(drafts.map((one) => ['t1', one.url]))
+    expect(vi.mocked(client.markReady).mock.calls).toEqual(drafts.map((one) => [{ taskId: 't1', url: one.url }]))
   })
 
   it('says an abandoned task was abandoned, and offers reopening it, and only its folder once merged', async () => {
@@ -2646,7 +2655,13 @@ describe('a task', () => {
       within(asked).getByRole('textbox', { name: 'Its link or number' }),
       'https://github.com/AltharIDE/althar/pull/185{Enter}',
     )
-    await waitFor(() => expect(client.attachPullRequest).toHaveBeenCalledWith('t1', 'https://github.com/AltharIDE/althar/pull/185', false))
+    await waitFor(() =>
+      expect(client.attachPullRequest).toHaveBeenCalledWith({
+        taskId: 't1',
+        pullRequest: 'https://github.com/AltharIDE/althar/pull/185',
+        start: false,
+      }),
+    )
     // Its branch isn't based on that one's head: it says what starting there keeps, and starts only when pressed.
     const start = await screen.findByRole('dialog', { name: 'Start from PR #185’s head?' })
     expect(start.textContent).toContain('Its 2 own commits go on top.')
@@ -2655,7 +2670,11 @@ describe('a task', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Start from its head' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(client.attachPullRequest).toHaveBeenCalledTimes(3)
-    expect(client.attachPullRequest).toHaveBeenLastCalledWith('t1', 'https://github.com/AltharIDE/althar/pull/185', true)
+    expect(client.attachPullRequest).toHaveBeenLastCalledWith({
+      taskId: 't1',
+      pullRequest: 'https://github.com/AltharIDE/althar/pull/185',
+      start: true,
+    })
   })
 
   it('asks before abandoning, saying what stays, and abandons on the person’s say-so', async () => {
@@ -2857,7 +2876,7 @@ describe('a task', () => {
     })
     const view = withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Open a draft pull request' }))
-    await waitFor(() => expect(client.openChange).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.openChange).toHaveBeenCalledWith({ taskId: 't1' }))
     view.unmount()
     // Stopped, its run waiting to be carried on: what it has goes up as a draft all the same.
     const stopped = fakeClient({
@@ -2868,7 +2887,7 @@ describe('a task', () => {
     const halted = withServices(<Task />, stopped.client)
     await userEvent.click(await screen.findByRole('radio', { name: /Outputs/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Open a draft pull request' }))
-    await waitFor(() => expect(stopped.client.openChange).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(stopped.client.openChange).toHaveBeenCalledWith({ taskId: 't1' }))
     halted.unmount()
     // Its lead's turn cut short with its run still going, its branch on GitHub already: Althar opens it, not GitHub's own page.
     const pushed = {
@@ -2890,7 +2909,7 @@ describe('a task', () => {
     const card = within(await screen.findByRole('article', { name: 'Add a retry' }))
     expect(card.queryByRole('link', { name: /Open a pull request/ })).toBeNull()
     await userEvent.click(card.getByRole('button', { name: 'Open a draft pull request' }))
-    await waitFor(() => expect(interrupted.client.openChange).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(interrupted.client.openChange).toHaveBeenCalledWith({ taskId: 't1' }))
     cut.unmount()
     // Its lead at work: its run opens it as it ends.
     const working = fakeClient({
@@ -2924,10 +2943,13 @@ describe('a task', () => {
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Merge into each default branch on this Mac' }))
     await waitFor(() =>
-      expect(client.mergeHere).toHaveBeenCalledWith('t1', [
-        { repository: 'api', head: 'abc111' },
-        { repository: 'web', head: 'def222' },
-      ]),
+      expect(client.mergeHere).toHaveBeenCalledWith({
+        taskId: 't1',
+        heads: [
+          { repository: 'api', head: 'abc111' },
+          { repository: 'web', head: 'def222' },
+        ],
+      }),
     )
   })
 
@@ -2944,10 +2966,13 @@ describe('a task', () => {
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Merge tools and docs into main on this Mac' }))
     await waitFor(() =>
-      expect(client.mergeHere).toHaveBeenCalledWith('t1', [
-        { repository: 'tools', head: 'abc111' },
-        { repository: 'docs', head: 'def222' },
-      ]),
+      expect(client.mergeHere).toHaveBeenCalledWith({
+        taskId: 't1',
+        heads: [
+          { repository: 'tools', head: 'abc111' },
+          { repository: 'docs', head: 'def222' },
+        ],
+      }),
     )
     // Its pull request is open already.
     expect(screen.queryByRole('button', { name: 'Open a draft pull request' })).toBeNull()
@@ -3599,7 +3624,7 @@ describe('a task', () => {
     const review = withServices(<Task />, client)
     expect(await screen.findByText(`Claude Code is out of usage until ${clock(back)}.`)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Skip the review' }))
-    await waitFor(() => expect(client.skipReview).toHaveBeenCalledWith(thread().task.id))
+    await waitFor(() => expect(client.skipReview).toHaveBeenCalledWith({ taskId: thread().task.id }))
     review.unmount()
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: `Wait until ${clock(back)}` }))

@@ -134,7 +134,7 @@ describe('opening the task’s first or next pull request', () => {
     const { result, client, unmount } = reading({ task: { ...snapshot().task, end, phase: 'ready', commits: 9 } })
     await waitFor(() => expect(result.current.snapshot).not.toBeNull())
     await act(() => result.current.openChange())
-    expect(client.ship).toHaveBeenCalledWith('t1')
+    expect(client.ship).toHaveBeenCalledWith({ taskId: 't1' })
     expect(client.openChange).not.toHaveBeenCalled()
     unmount()
   })
@@ -143,7 +143,7 @@ describe('opening the task’s first or next pull request', () => {
     const { result, client, unmount } = reading({ task: { ...snapshot().task, end: 'none', phase: 'ready', commits: 9 } })
     await waitFor(() => expect(result.current.snapshot).not.toBeNull())
     await act(() => result.current.openChange())
-    expect(client.openChange).toHaveBeenCalledWith('t1')
+    expect(client.openChange).toHaveBeenCalledWith({ taskId: 't1' })
     expect(client.ship).not.toHaveBeenCalled()
     unmount()
   })
@@ -399,7 +399,7 @@ describe('what the person does on a task', () => {
     vi.mocked(client.push).mockRejectedValue(behind)
     await waitFor(() => expect(result.current.snapshot).not.toBeNull())
     await act(() => result.current.push('abc'))
-    expect(client.push).toHaveBeenCalledWith('t1', 'abc', undefined)
+    expect(client.push).toHaveBeenCalledWith({ taskId: 't1', head: 'abc' })
     expect(result.current.refused).toBe(change().url)
     // Not an error: the card says so, and offers to ask the lead.
     expect(result.current.error).toBeNull()
@@ -429,7 +429,7 @@ describe('what the person does on a task', () => {
     let marked: Promise<void> = Promise.resolve()
     act(() => void (marked = result.current.markReady()))
     expect(result.current.doing).toBe('ready:')
-    expect(client.markReady).toHaveBeenCalledWith('t1', undefined)
+    expect(client.markReady).toHaveBeenCalledWith({ taskId: 't1' })
     await act(async () => {
       ready()
       await marked

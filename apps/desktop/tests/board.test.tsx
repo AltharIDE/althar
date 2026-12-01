@@ -1196,12 +1196,19 @@ describe('the board', () => {
     await userEvent.click(await within(dock).findByRole('button', { name: 'Other ways to merge' }))
     expect(merge).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('menuitem', { name: 'Merge without queue' }))
-    await waitFor(() => expect(merge).toHaveBeenCalledWith('t4', 'abc123', 'https://github.com/meridian/api/pull/12', undefined, true))
+    await waitFor(() =>
+      expect(merge).toHaveBeenCalledWith({
+        taskId: 't4',
+        head: 'abc123',
+        url: 'https://github.com/meridian/api/pull/12',
+        bypassQueue: true,
+      }),
+    )
   })
 
   it('accepts a pull request by merging it, or sends it back with a note, and says when the host won’t', async () => {
     const merge = vi
-      .fn<(taskId: string) => Promise<void>>()
+      .fn<(merge: { taskId: string }) => Promise<void>>()
       .mockRejectedValueOnce(new ApiError({ reason: 'ConnectorFailed', message: 'GitHub says: Pull Request is not mergeable' }))
       .mockResolvedValue(undefined)
     const send = vi.fn(async () => {})
@@ -1232,7 +1239,7 @@ describe('the board', () => {
     await userEvent.click(within(dock).getByRole('button', { name: /Accept and merge/ }))
     await waitFor(() => expect(merge).toHaveBeenCalledTimes(2))
     // At the head the dock showed.
-    expect(merge).toHaveBeenLastCalledWith('t4', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(merge).toHaveBeenLastCalledWith({ taskId: 't4', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     // Sent back, its lead, which stopped, starts again with the note as its first turn.
     await userEvent.click(within(dock).getByRole('button', { name: 'Ask for changes' }))
     await userEvent.type(within(dock).getByRole('textbox'), 'Name it better.')
@@ -1284,7 +1291,7 @@ describe('the board', () => {
       expect(lane('Running').getByText('Rate-limit refunds')).toBeTruthy()
       expect(lane('Needs you').queryByText('Rate-limit refunds')).toBeNull()
       expect(screen.getByRole('button', { name: '2 need you' })).toBeTruthy()
-      expect(merge).toHaveBeenCalledWith('t4', 'abc123', url)
+      expect(merge).toHaveBeenCalledWith({ taskId: 't4', head: 'abc123', url })
       // Merged on its host: merging still, until the board reads it settled, not back in Needs you meanwhile.
       const reads = getBoard.mock.calls.length
       getBoard.mockImplementation(async () => settledBoard())
@@ -1377,7 +1384,7 @@ describe('the board', () => {
 
     it('comes back to Needs you with why it didn’t merge, and merges again from its card', async () => {
       const merge = vi
-        .fn<(taskId: string) => Promise<void>>()
+        .fn<(merge: { taskId: string }) => Promise<void>>()
         .mockRejectedValueOnce(new ApiError({ reason: 'ConnectorFailed', message: 'GitHub says: Pull Request is not mergeable' }))
         .mockResolvedValue(undefined)
       const { client } = fakeClient({ merge, getBoard: vi.fn(async () => board()) })
@@ -1396,7 +1403,7 @@ describe('the board', () => {
       expect(lane('Running').queryByText('Rate-limit refunds')).toBeNull()
       await userEvent.click(card.getByRole('button', { name: /again/i }))
       await waitFor(() => expect(merge).toHaveBeenCalledTimes(2))
-      expect(merge).toHaveBeenLastCalledWith('t4', 'abc123', url)
+      expect(merge).toHaveBeenLastCalledWith({ taskId: 't4', head: 'abc123', url })
     })
   })
 
@@ -1529,7 +1536,7 @@ describe('the board', () => {
 
   it('pushes what the lead committed since before the pull request can be accepted, up to what the dock showed', async () => {
     const push = vi
-      .fn<(taskId: string, head: string, url?: string) => Promise<void>>()
+      .fn<(push: { taskId: string; head: string; url?: string }) => Promise<void>>()
       .mockRejectedValueOnce(new ApiError({ reason: 'ChangedSinceSeen', message: 'It changed since you looked. Look again.' }))
       .mockResolvedValue(undefined)
     const later = board().tasks.map((work) =>
@@ -1545,7 +1552,7 @@ describe('the board', () => {
     expect(await within(dock).findByText('It changed since you looked. Look again.')).toBeTruthy()
     await userEvent.click(within(dock).getByRole('button', { name: 'Push' }))
     await waitFor(() => expect(push).toHaveBeenCalledTimes(2))
-    expect(push).toHaveBeenLastCalledWith('t4', 'def456', 'https://github.com/meridian/api/pull/12')
+    expect(push).toHaveBeenLastCalledWith({ taskId: 't4', head: 'def456', url: 'https://github.com/meridian/api/pull/12' })
   })
 
   it('offers neither Push nor Accept while what the lead committed goes up on its own (ADR-072)', async () => {
@@ -1591,12 +1598,12 @@ describe('the board', () => {
     )
     await userEvent.click(within(dock).getByRole('button', { name: 'Open a pull request' }))
     await waitFor(() => expect(within(dock).queryByRole('alert')).toBeNull())
-    expect(openChange).toHaveBeenLastCalledWith('t5')
+    expect(openChange).toHaveBeenLastCalledWith({ taskId: 't5' })
   })
 
   it('merges work that ended on its branch here, and says when it can’t', async () => {
     const mergeHere = vi
-      .fn<(taskId: string, heads: ReadonlyArray<{ repository: string; head: string }>) => Promise<void>>()
+      .fn<(merge: { taskId: string; heads: ReadonlyArray<{ repository: string; head: string }> }) => Promise<void>>()
       .mockRejectedValueOnce(
         new ApiError({
           reason: 'CantMerge',
@@ -1616,7 +1623,7 @@ describe('the board', () => {
     )
     await userEvent.click(within(dock).getByRole('button', { name: 'Merge into main' }))
     await waitFor(() => expect(mergeHere).toHaveBeenCalledTimes(2))
-    expect(mergeHere).toHaveBeenLastCalledWith('t5', [{ repository: 'meridian', head: 'abc111' }])
+    expect(mergeHere).toHaveBeenLastCalledWith({ taskId: 't5', heads: [{ repository: 'meridian', head: 'abc111' }] })
   })
 
   it('merges a repository that ended on its branch here, beside the pull request of the rest', async () => {
@@ -1628,7 +1635,7 @@ describe('the board', () => {
     const dock = await screen.findByRole('complementary', { name: 'Beside the board' })
     expect(within(dock).getByRole('button', { name: /Accept and merge/ })).toBeTruthy()
     await userEvent.click(within(dock).getByRole('button', { name: 'Merge tools into main' }))
-    await waitFor(() => expect(mergeHere).toHaveBeenCalledWith('t4', [{ repository: 'tools', head: 'abc111' }]))
+    await waitFor(() => expect(mergeHere).toHaveBeenCalledWith({ taskId: 't4', heads: [{ repository: 'tools', head: 'abc111' }] }))
   })
 
   it('is read again when a card of its comes out different, not for every change of its tasks', async () => {
@@ -2401,7 +2408,7 @@ describe('a ready card’s next step, done from the card', () => {
     const card = await cardOf('Commits to push')
     // A button of its own, named for what it does and to which pull request.
     await userEvent.click(card.getByRole('button', { name: 'Push 3 commits to #12' }))
-    expect(push).toHaveBeenCalledWith('s5', 'def456', 'https://github.com/meridian/api/pull/12')
+    expect(push).toHaveBeenCalledWith({ taskId: 's5', head: 'def456', url: 'https://github.com/meridian/api/pull/12' })
     expect(onOpen).not.toHaveBeenCalled()
     // While it runs, it says so, and presses are ignored.
     const busy = await card.findByRole('button', { name: 'Push 3 commits to #12' })
@@ -2448,7 +2455,7 @@ describe('a ready card’s next step, done from the card', () => {
 
   it('keeps each card’s own state when two push at once: one finishing does not free the other', async () => {
     const finish: Record<string, () => void> = {}
-    const push = vi.fn((taskId: string) => new Promise<void>((resolve) => (finish[taskId] = resolve)))
+    const push = vi.fn(({ taskId }: { taskId: string }) => new Promise<void>((resolve) => (finish[taskId] = resolve)))
     withServices(<Board onOpen={vi.fn()} />, fakeClient({ push, getBoard: getBoard() }).client)
     const a = await cardOf('Commits to push')
     const b = await cardOf('More commits to push')
@@ -2468,7 +2475,7 @@ describe('a ready card’s next step, done from the card', () => {
 
   it('says why a push failed, in a line, and offers to try again; another card’s push does not clear it', async () => {
     const onOpen = vi.fn()
-    const push = vi.fn(async (taskId: string) => {
+    const push = vi.fn(async ({ taskId }: { taskId: string }) => {
       if (taskId === 's5') throw new ApiError({ reason: 'ConnectorFailed', message: 'GitHub says: the branch is protected' })
     })
     withServices(<Board onOpen={onOpen} />, fakeClient({ push, getBoard: getBoard() }).client)
@@ -2493,7 +2500,7 @@ describe('a ready card’s next step, done from the card', () => {
     const merge = vi.fn(async () => {})
     withServices(<Board onOpen={onOpen} />, fakeClient({ merge, getBoard: getBoard() }).client)
     await userEvent.click((await cardOf('Good to merge')).getByRole('button', { name: 'Accept and merge #12' }))
-    expect(merge).toHaveBeenCalledWith('s1', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(merge).toHaveBeenCalledWith({ taskId: 's1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     expect(onOpen).not.toHaveBeenCalled()
   })
 
@@ -2524,7 +2531,7 @@ describe('a ready card’s next step, done from the card', () => {
     const green = await cardOf('Stopped with a green pull request')
     expect(green.getByRole('button', { name: 'Resume' })).toBeTruthy()
     await userEvent.click(green.getByRole('button', { name: 'Accept and merge #12' }))
-    expect(merge).toHaveBeenCalledWith('sm', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(merge).toHaveBeenCalledWith({ taskId: 'sm', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     const failing = await cardOf('Stopped with failing checks')
     expect(failing.getByRole('button', { name: 'Resume' })).toBeTruthy()
     expect(failing.queryByRole('button', { name: /Accept and merge/ })).toBeNull()

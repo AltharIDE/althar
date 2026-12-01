@@ -229,7 +229,7 @@ export function FinderView({
         await client.answer({ attentionId: go.attentionId, decision: 'allow' })
         return
       case 'merge':
-        await client.merge(go.taskId, go.head, go.url)
+        await client.merge({ taskId: go.taskId, head: go.head, url: go.url })
         return
       case 'copy':
         await navigator.clipboard.writeText(go.text)

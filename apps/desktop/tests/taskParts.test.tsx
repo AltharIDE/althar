@@ -38,7 +38,7 @@ describe('a task’s parts', () => {
     withServices(<Task />, client)
     const popover = await parts()
     await userEvent.click(popover.getByRole('button', { name: 'Merge' }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith(base.task.id, 'abc123', ready.url))
+    await waitFor(() => expect(client.merge).toHaveBeenCalledWith({ taskId: base.task.id, head: 'abc123', url: ready.url }))
   })
 
   it('offers to merge a stacked change through the one below it, which merges first', async () => {
@@ -53,7 +53,7 @@ describe('a task’s parts', () => {
     withServices(<Task />, client)
     const popover = await parts()
     await userEvent.click(popover.getByRole('button', { name: 'Merge PR #714, then PR #715' }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith(base.task.id, 'def456', above.url))
+    await waitFor(() => expect(client.merge).toHaveBeenCalledWith({ taskId: base.task.id, head: 'def456', url: above.url }))
   })
 
   it('saves a separate copy from a worker worktree and shows while it is being saved', async () => {
@@ -262,7 +262,7 @@ describe('a task’s parts', () => {
     await userEvent.click(popover.getByText('Lane heights'))
     expect(popover.getByText('Split the migration')).toBeTruthy()
     await userEvent.click(await popover.findByRole('button', { name: 'Ship' }))
-    await waitFor(() => expect(client.ship).toHaveBeenCalledWith(base.task.id, 'Lane heights'))
+    await waitFor(() => expect(client.ship).toHaveBeenCalledWith({ taskId: base.task.id, change: 'Lane heights' }))
   })
 
   it('opens a helper’s row in place to what it said and ran, read from its own thread', async () => {
@@ -384,7 +384,7 @@ describe('a task’s parts', () => {
       const { rerender } = render(view(true))
       let popover = await parts()
       await userEvent.click(popover.getAllByRole('button', { name: 'Merge' })[1]!)
-      await waitFor(() => expect(merge).toHaveBeenCalledWith(base.task.id, 'bbb222', second.url))
+      await waitFor(() => expect(merge).toHaveBeenCalledWith({ taskId: base.task.id, head: 'bbb222', url: second.url }))
       // Away and back while the host takes it: the window, not the screen, keeps it.
       rerender(view(false))
       rerender(view(true))
@@ -682,7 +682,7 @@ describe('a task’s parts', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Ship review, then push, then ready, then merge' }))
       expect(screen.getByRole('button', { name: /^Reviewing/ }).getAttribute('aria-disabled')).toBe('true')
       expect(screen.queryByRole('button', { name: 'Ship review, then push, then ready, then merge' })).toBeNull()
-      expect(ship).toHaveBeenCalledWith(base.task.id, undefined, undefined)
+      expect(ship).toHaveBeenCalledWith({ taskId: base.task.id })
     })
   })
 })

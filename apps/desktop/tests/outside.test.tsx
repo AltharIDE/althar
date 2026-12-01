@@ -1103,7 +1103,7 @@ describe('a task’s pull request', () => {
     expect(list.getByText('meridian/api')).toBeTruthy()
     expect(list.getByText(/^review comments and checks · ./)).toBeTruthy()
     await userEvent.click(list.getByRole('button', { name: 'Stop listening to PR #12' }))
-    expect(client.stopListening).toHaveBeenCalledWith('t1', 'https://github.com/meridian/api/pull/12')
+    expect(client.stopListening).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
     // Once it no longer listens, the pill goes.
     thread = { ...thread, task: { ...thread.task, changes: [change({ listening: false })] } }
     act(() => emit(changed('external_link', 'l1')))
@@ -1141,7 +1141,7 @@ describe('a task’s pull request', () => {
     // Ready, it opens on what it made.
     const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
     // Opening a task with a pull request asks its host for news.
-    await waitFor(() => expect(client.refreshTask).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.refreshTask).toHaveBeenCalledWith({ taskId: 't1' }))
     expect(outputs.getByText('limit.ts')).toBeTruthy()
     // Its checks in a line, what failed by name, opening to the list.
     await userEvent.click(outputs.getByRole('button', { name: 'Its checks: test failed' }))
@@ -1156,7 +1156,7 @@ describe('a task’s pull request', () => {
     )
     expect(outputs.getAllByRole('link')).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Mark ready for review' }))
-    expect(ready).toHaveBeenCalledWith('t1', 'https://github.com/meridian/api/pull/12')
+    expect(ready).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
     // The conversation is a switch away, and the issue heads it.
     await userEvent.click(screen.getByRole('radio', { name: /Conversation/ }))
     expect(await screen.findByText('Rate-limit refunds like charges')).toBeTruthy()
@@ -1175,7 +1175,7 @@ describe('a task’s pull request', () => {
     })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Push 2 commits' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith('t1', 'def456', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/meridian/api/pull/12' }))
   })
 
   it('says plainly a branch rewritten since it was pushed, replaces its commits only once confirmed, or asks the lead to merge', async () => {
@@ -1203,7 +1203,7 @@ describe('a task’s pull request', () => {
     expect(client.replacePullRequest).not.toHaveBeenCalled()
     expect(screen.getByText(/^Replace the 4 commits on PR #12 with the 5 commits here\?/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Replace them' }))
-    await waitFor(() => expect(client.replacePullRequest).toHaveBeenCalledWith('t1', 'def456', 'abc123', url))
+    await waitFor(() => expect(client.replacePullRequest).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', replaces: 'abc123', url }))
     // Or the lead merges instead: Althar fetches what was pushed, and the note goes to it.
     await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge instead' }))
     await waitFor(() => expect(client.mergeNote).toHaveBeenCalledWith('t1', url))
@@ -1285,7 +1285,9 @@ describe('a task’s pull request', () => {
     await userEvent.click(card.getByRole('button', { name: 'Open PR #12' }))
     expect(opened).toHaveBeenCalledWith('https://github.com/meridian/api/pull/12', '_blank')
     await userEvent.click(card.getByRole('button', { name: 'Push 2 commits to PR #12' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith('t1', 'def4567890', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def4567890', url: 'https://github.com/meridian/api/pull/12' }),
+    )
     // The branch changed since: the runtime shows what is on it now, and Push pushes that.
     const moved = {
       ...asked,
@@ -1295,7 +1297,9 @@ describe('a task’s pull request', () => {
     act(() => emit(changed('thread_item', asked.id)))
     expect(await screen.findByText('The branch changed since this was asked. This is what is on it now.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Push 1 commit to PR #12' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith('t1', 'fed7654321', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'fed7654321', url: 'https://github.com/meridian/api/pull/12' }),
+    )
     // Changed so that it can't go up: why, and what would let it, with nothing to press.
     current = {
       ...current,
@@ -1571,7 +1575,7 @@ describe('a project, reaching outside', () => {
     expect(screen.getByRole('button', { name: 'Mark both ready for review' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Each on its own' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark web ready for review' }))
-    expect(ready).toHaveBeenCalledWith('t1', 'https://github.com/meridian/web/pull/4')
+    expect(ready).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/meridian/web/pull/4' })
   })
 
   it('accepts its pull requests in turn, each at the head it showed, and stops at the first refused', async () => {
@@ -1589,7 +1593,7 @@ describe('a project, reaching outside', () => {
     let finish: () => void = () => undefined
     let landed = false
     const merge = vi.fn(
-      (_taskId: string, head: string) =>
+      ({ head }: { head: string }) =>
         new Promise<void>((resolve) => {
           if (head === 'abc123')
             finish = () => {
@@ -1606,7 +1610,7 @@ describe('a project, reaching outside', () => {
     const view = withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Accept and merge both' }))
     await waitFor(() => expect(merge).toHaveBeenCalledTimes(1))
-    expect(merge).toHaveBeenLastCalledWith('t1', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(merge).toHaveBeenLastCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     // Merging in Accept's place at once, never Accept again meanwhile.
     expect(screen.queryByRole('button', { name: 'Accept and merge both' })).toBeNull()
     expect(screen.getAllByRole('status').some((status) => status.textContent?.includes('Merging'))).toBe(true)
@@ -1615,7 +1619,9 @@ describe('a project, reaching outside', () => {
     expect(order[0]?.textContent).toMatch(/Merging into main/)
     expect(order[1]?.textContent).toMatch(/Merges after api/)
     act(() => finish())
-    await waitFor(() => expect(merge).toHaveBeenLastCalledWith('t1', 'def456', 'https://github.com/meridian/web/pull/4'))
+    await waitFor(() =>
+      expect(merge).toHaveBeenLastCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/meridian/web/pull/4' }),
+    )
     view.unmount()
 
     // Taken by its host into its merge queue but not landed, the first holds the second back: nothing to press until it lands.
@@ -1695,7 +1701,7 @@ describe('a project, reaching outside', () => {
     await userEvent.click(await screen.findByRole('radio', { name: /Outputs/ }))
     expect(await screen.findByRole('button', { name: 'Push 2 commits to api' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Push 1 commit to web' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith('t1', 'def456', 'https://github.com/meridian/web/pull/4'))
+    await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/meridian/web/pull/4' }))
   })
 
   it('shows only the button pressed as working, the others waiting beside it', async () => {

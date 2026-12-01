@@ -174,7 +174,7 @@ describe('a card’s other presses', () => {
     let went: Promise<boolean> = Promise.resolve(false)
     act(() => void (went = view.result.current.push('t1', 'abc')))
     expect(view.result.current.pushing.has('t1')).toBe(true)
-    await waitFor(() => expect(view.client.push).toHaveBeenCalledWith('t1', 'abc', undefined))
+    await waitFor(() => expect(view.client.push).toHaveBeenCalledWith({ taskId: 't1', head: 'abc' }))
     await act(async () => {})
     expect(view.result.current.pushing.has('t1')).toBe(true)
     await act(async () => readAfter.resolve([ready]))

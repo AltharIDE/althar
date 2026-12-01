@@ -306,9 +306,9 @@ describe('the home', () => {
 
     // The person's own to do, done at once, at the heads they saw.
     await userEvent.click(line('Good to merge').getByRole('button', { name: 'Accept and merge #21' }))
-    expect(client.merge).toHaveBeenCalledWith('r21', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(client.merge).toHaveBeenCalledWith({ taskId: 'r21', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     await userEvent.click(line('Commits to push').getByRole('button', { name: 'Push 3 commits to #22' }))
-    expect(client.push).toHaveBeenCalledWith('r22', 'def456', 'https://github.com/meridian/api/pull/12')
+    expect(client.push).toHaveBeenCalledWith({ taskId: 'r22', head: 'def456', url: 'https://github.com/meridian/api/pull/12' })
     // The lead's, a link into the task, where it is told: nothing is sent from here.
     await userEvent.click(line('In conflict').getByRole('button', { name: 'Ask the lead to resolve it' }))
     expect(onTask).toHaveBeenLastCalledWith('thr23')

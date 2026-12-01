@@ -485,7 +485,7 @@ export const useTask = (threadId: string): TaskModel => {
 
   // A task with a pull request asks its host for news as it opens, rather than at the next turn of listening.
   useEffect(() => {
-    if (taskId !== null && hasChange) client.refreshTask(taskId).catch(() => undefined)
+    if (taskId !== null && hasChange) client.refreshTask({ taskId }).catch(() => undefined)
   }, [client, taskId, hasChange])
 
   // Its screen open, the task is seen: when, kept. It moves nothing: a task that finished waits for the person to settle it.
@@ -1070,9 +1070,9 @@ export const useTask = (threadId: string): TaskModel => {
         show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, { action: 'pause' }) }),
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    skipReview: () => onTask((taskId) => client.skipReview(taskId)),
+    skipReview: () => onTask((taskId) => client.skipReview({ taskId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    makeChange: () => onTask((taskId) => client.shapeTask(taskId, 'Change')),
+    makeChange: () => onTask((taskId) => client.shapeTask({ taskId, preset: 'Change' })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     resume: () => onTask((taskId) => client.resumeTask({ taskId })),
     setResolveConflicts: (on) =>
@@ -1119,7 +1119,7 @@ export const useTask = (threadId: string): TaskModel => {
     attach: async (pullRequest, start) => {
       let done = null as Attachment | null
       await onTask(async (taskId) => {
-        done = await client.attachPullRequest(taskId, pullRequest, start)
+        done = await client.attachPullRequest({ taskId, pullRequest, start })
       }, presses.attach)
       return done
     },
@@ -1226,7 +1226,10 @@ export const useTask = (threadId: string): TaskModel => {
       ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     markReady: (url) =>
-      act(async () => (snapshot === null ? undefined : client.markReady(snapshot.task.id, url)), doing.markReady(url ?? '')),
+      act(
+        async () => (snapshot === null ? undefined : client.markReady({ taskId: snapshot.task.id, ...(url === undefined ? {} : { url }) })),
+        doing.markReady(url ?? ''),
+      ),
     postScreenshots: (url, leftOut) =>
       snapshot === null
         ? Promise.resolve(null)
@@ -1238,7 +1241,7 @@ export const useTask = (threadId: string): TaskModel => {
     markAllReady: (urls) =>
       act(async () => {
         if (snapshot === null) return
-        for (const url of urls) await client.markReady(snapshot.task.id, url)
+        for (const url of urls) await client.markReady({ taskId: snapshot.task.id, url })
       }, doing.markAllReady),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     openChange: () =>
@@ -1247,8 +1250,8 @@ export const useTask = (threadId: string): TaskModel => {
           snapshot === null
             ? undefined
             : commitsToShip(snapshot.task) > 0
-              ? client.ship(snapshot.task.id)
-              : client.openChange(snapshot.task.id),
+              ? client.ship({ taskId: snapshot.task.id })
+              : client.openChange({ taskId: snapshot.task.id }),
         snapshot !== null && commitsToShip(snapshot.task) > 0 ? doing.ship : doing.openChange,
       ),
     ship: () => {
@@ -1258,7 +1261,7 @@ export const useTask = (threadId: string): TaskModel => {
       if (route !== undefined) setShipPressed({ route, at: route.review ? 'review' : 'push' })
       const taskId = snapshot.task.id
       return act(async () => {
-        await client.ship(taskId, undefined, shipChoice ?? undefined)
+        await client.ship({ taskId, ...(shipChoice === null ? {} : { route: shipChoice }) })
         // Shipped: the choice was this Ship's. Refused, it stays, for the next press.
         setShipChoice(null)
       }, doing.ship).finally(() => setShipPressed(null))
@@ -1270,21 +1273,34 @@ export const useTask = (threadId: string): TaskModel => {
       if (snapshot === null) return Promise.resolve()
       setShipRerouted(route)
       const taskId = snapshot.task.id
-      return act(async () => client.routeShip(taskId, route)).finally(() => setShipRerouted(null))
+      return act(async () => client.routeShip({ taskId, route })).finally(() => setShipRerouted(null))
     },
     shipRerouted,
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    shipChange: (change) => act(async () => (snapshot === null ? undefined : client.ship(snapshot.task.id, change)), doing.ship),
+    shipChange: (change) =>
+      act(async () => (snapshot === null ? undefined : client.ship({ taskId: snapshot.task.id, change })), doing.ship),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     fixAfterMerge: () =>
       act(
-        async () => (snapshot === null ? undefined : client.fixAfterMerge(snapshot.task.id, snapshot.task.afterMerge?.url)),
+        async () =>
+          snapshot === null
+            ? undefined
+            : client.fixAfterMerge({
+                taskId: snapshot.task.id,
+                ...(snapshot.task.afterMerge?.url === undefined ? {} : { url: snapshot.task.afterMerge.url }),
+              }),
         doing.fixAfterMerge,
       ),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     leaveAfterMerge: () =>
       act(
-        async () => (snapshot === null ? undefined : client.leaveAfterMerge(snapshot.task.id, snapshot.task.afterMerge?.url)),
+        async () =>
+          snapshot === null
+            ? undefined
+            : client.leaveAfterMerge({
+                taskId: snapshot.task.id,
+                ...(snapshot.task.afterMerge?.url === undefined ? {} : { url: snapshot.task.afterMerge.url }),
+              }),
         doing.leaveAfterMerge,
       ),
     markDone: () => settle('done', doing.markDone),
@@ -1295,7 +1311,7 @@ export const useTask = (threadId: string): TaskModel => {
         setConflict(null)
         if (snapshot === null) return
         try {
-          await client.mergeHere(snapshot.task.id, headsOf(snapshot.task.here))
+          await client.mergeHere({ taskId: snapshot.task.id, heads: headsOf(snapshot.task.here) })
         } catch (failure) {
           // Conflicting with the default branch is the lead's to settle: the window offers to ask it.
           if (failure instanceof ApiError && failure.reason === 'CantMerge' && failure.why === 'conflicts')
@@ -1304,7 +1320,7 @@ export const useTask = (threadId: string): TaskModel => {
         }
       }, doing.mergeHere),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    pushHere: () => act(async () => (snapshot === null ? undefined : client.pushHere(snapshot.task.id)), doing.pushHere),
+    pushHere: () => act(async () => (snapshot === null ? undefined : client.pushHere({ taskId: snapshot.task.id })), doing.pushHere),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     pushBranch: () =>
       act(async () => {
@@ -1313,7 +1329,7 @@ export const useTask = (threadId: string): TaskModel => {
         const heads = snapshot.task.here.flatMap((repo) =>
           repo.remote == null || repo.head === null ? [] : [{ repository: repo.repository, head: repo.head }],
         )
-        await client.pushBranch(snapshot.task.id, heads)
+        await client.pushBranch({ taskId: snapshot.task.id, heads })
       }, doing.pushBranch),
     accept: (pressed) => {
       // One already under way, wherever it was pressed, isn't merged again.
@@ -1375,7 +1391,7 @@ export const useTask = (threadId: string): TaskModel => {
           setRefused(null)
           if (snapshot === null) return
           try {
-            await client.push(snapshot.task.id, head, url)
+            await client.push({ taskId: snapshot.task.id, head, ...(url === undefined ? {} : { url }) })
           } catch (failure) {
             // Commits on it the branch doesn't have are the lead's to bring in: the card says so, and offers to ask it, in place of an error.
             if (failure instanceof ApiError && failure.reason === 'PushRefused' && failure.why === 'behind') {
@@ -1390,7 +1406,7 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     replace: (head, replaces, url) =>
       act(
-        async () => (snapshot === null ? undefined : client.replacePullRequest(snapshot.task.id, head, replaces, url)),
+        async () => (snapshot === null ? undefined : client.replacePullRequest({ taskId: snapshot.task.id, head, replaces, url })),
         doing.replace(url),
       ),
     // oxlint-disable-next-line althar/press-at-once -- A read: what the note says is what the fetch finds; the card is busy from the press.
@@ -1404,7 +1420,7 @@ export const useTask = (threadId: string): TaskModel => {
       return note
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopListening: (url) => onTask((taskId) => client.stopListening(taskId, url)),
+    stopListening: (url) => onTask((taskId) => client.stopListening({ taskId, url })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changeReview: (draftId, edit) => act(() => client.changeReviewDraft(draftId, edit)),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.

@@ -173,9 +173,9 @@ describe('the client', () => {
     // Each action on a pull request can name which; a task without one hears there's none.
     const task = await client.createTask({ projectId: project.id, title: 'Nothing' })
     const elsewhere = 'https://github.com/meridian/web/pull/4'
-    await expect(client.markReady(task.id, elsewhere)).rejects.toThrow()
-    await expect(client.push(task.id, 'abc', elsewhere)).rejects.toThrow()
-    await expect(client.merge(task.id, 'abc', elsewhere)).rejects.toThrow()
+    await expect(client.markReady({ taskId: task.id, url: elsewhere })).rejects.toThrow()
+    await expect(client.push({ taskId: task.id, head: 'abc', url: elsewhere })).rejects.toThrow()
+    await expect(client.merge({ taskId: task.id, head: 'abc', url: elsewhere })).rejects.toThrow()
     await client.close()
   })
 
@@ -217,7 +217,9 @@ describe('the client', () => {
     expect(failure).toBeInstanceOf(ApiError)
     expect(messageOf(failure)).toBe("That folder isn't there any more.")
     await expect(client.answer({ attentionId: 'nothing', decision: 'allow' })).rejects.toBeInstanceOf(ApiError)
-    expect(messageOf(await client.openChange('task_none').catch((error: unknown) => error))).toBe("That task isn't there any more.")
+    expect(messageOf(await client.openChange({ taskId: 'task_none' }).catch((error: unknown) => error))).toBe(
+      "That task isn't there any more.",
+    )
     await client.close()
   })
 
@@ -516,19 +518,19 @@ describe('the client’s calls', () => {
 
   it('targets Ship, findings, tool roles and joined changes, with a distinct receipt id for each action', async () => {
     const { client, sent } = await recording({ RunIt: { kind: 'asks' } })
-    await client.ship('t1')
-    await client.ship('t1', 'API')
-    await client.fixAfterMerge('t1')
-    await client.fixAfterMerge('t1', 'https://github.com/meridian/api/pull/12')
-    await client.leaveAfterMerge('t1')
-    await client.leaveAfterMerge('t1', 'https://github.com/meridian/api/pull/12')
+    await client.ship({ taskId: 't1' })
+    await client.ship({ taskId: 't1', change: 'API' })
+    await client.fixAfterMerge({ taskId: 't1' })
+    await client.fixAfterMerge({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
+    await client.leaveAfterMerge({ taskId: 't1' })
+    await client.leaveAfterMerge({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
     await client.joinChanges('t1', 'API')
     await client.joinChanges('t1', 'API', 'Web')
     await client.setToolRoles({ kind: 'skill', name: 'release-notes', roles: ['lead'], projectId: null })
     await client.setToolRoles({ kind: 'skill', name: 'release-notes', roles: ['reviewer'], projectId: 'p1', repository: 'api' })
     expect(await client.runIt('t1')).toEqual({ kind: 'asks' })
     await client.runIt('t1', 'safe')
-    await client.merge('t1', 'abc123', undefined, 'review')
+    await client.merge({ taskId: 't1', head: 'abc123', how: 'review' })
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([
       ['Ship', { taskId: 't1' }],
       ['Ship', { taskId: 't1', change: 'API' }],

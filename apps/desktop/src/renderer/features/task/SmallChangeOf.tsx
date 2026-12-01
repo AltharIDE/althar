@@ -217,7 +217,10 @@ export function SmallChangeOf({
     const done =
       next === 'before'
         ? client.makeItAFullTask(card.taskId)
-        : client.setReviewAfterMerge(card.taskId, next === 'none' ? 'none' : card.afterMerge?.project === 'none' ? 'review' : null)
+        : client.setReviewAfterMerge({
+            taskId: card.taskId,
+            review: next === 'none' ? 'none' : card.afterMerge?.project === 'none' ? 'review' : null,
+          })
     done.catch((failure: unknown) => {
       setChosen(null)
       setError(messageOf(failure))

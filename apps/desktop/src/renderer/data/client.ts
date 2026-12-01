@@ -9,7 +9,6 @@ import {
   type SearchDocuments,
 } from '@althar/contracts'
 import { checkedPosition, checkedWatch } from './checkedWatch'
-import type { ShipRoute } from '@althar/contracts'
 
 import {
   type TerminalChunk,
@@ -17,7 +16,6 @@ import {
   type StorageSize,
   type WorksIn,
   type AlwaysScope,
-  type Attachment,
   type AutomationDefinition,
   type BoardTask,
   type OnePressAction,
@@ -345,53 +343,8 @@ interface Written {
   readonly trustBot: (taskId: string, login: string) => Promise<void>
   /** Folders account switchers keep the agent's accounts in, not added yet. */
   readonly findAccounts: (agentId: string) => Promise<ReadonlyArray<FoundAccount>>
-  /** Marks a task's draft pull request ready for review: in a task of several repositories, the one at `url`. */
-  readonly markReady: (taskId: string, url?: string) => Promise<void>
-  /** Opens the pull request of a task whose work ended on its branch: a draft, as the person said. */
-  readonly openChange: (taskId: string) => Promise<void>
-  /** Skips the review of the task's work under way. */
-  readonly skipReview: (taskId: string) => Promise<void>
-  /** Gives a task another preset's parts at once, as Make it a change does with Change: its review, ending and worktree. */
-  readonly shapeTask: (taskId: string, preset: string) => Promise<void>
-  /**
-   * The person's explicit choice of review after merge, over its project's rule, until it merges: `review`, `none`,
-   * or null for the rule. Its card reads what holds (`afterMerge` on the explicitly configured after-merge card).
-   */
-  readonly setReviewAfterMerge: (taskId: string, review: 'review' | 'none' | null) => Promise<void>
-  /** Merges the task's pull request at the head the person saw, as they said to; a draft is marked ready first. */
-  readonly merge: (taskId: string, head: string, url?: string, how?: 'review' | 'now', bypassQueue?: boolean) => Promise<void>
-  /** Merge when checks pass: the pull request at `url`, at the head the person saw, merges once its checks pass. */
-  readonly mergeWhenGreen: (taskId: string, url: string, head: string, press: string) => Promise<void>
-  /** Don't merge: takes one waiting to merge when its checks pass out again. */
-  readonly leaveMergeLine: (taskId: string, url: string, press: string) => Promise<void>
-  /** Merges a task without a pull request into its repositories' default branches on this Mac, up to the commit the person saw in each. */
-  readonly mergeHere: (taskId: string, heads: ReadonlyArray<{ readonly repository: string; readonly head: string }>) => Promise<void>
-  /** Pushes the default branches the task merged into here to their remotes, with the person's own git sign-in. */
-  readonly pushHere: (taskId: string) => Promise<void>
-  /** Pushes the task's branch to its repositories' remotes, up to the commit the person saw in each, with their own git sign-in. */
-  readonly pushBranch: (taskId: string, heads: ReadonlyArray<{ readonly repository: string; readonly head: string }>) => Promise<void>
-  /** Pushes the task's branch to its pull request, up to the commit the person saw; in a task of several repositories, the one at `url`. */
-  readonly push: (taskId: string, head: string, url?: string) => Promise<void>
-  /** Ships what waits on the task's branch for Ship: its review first, where its plan has one before the work ships, then the commits go up. */
-  /** Ships what waits; with a change named, only it, and what waits beneath it in its stack. */
-  /** Ships what waits, on `route` where the person chose one for this Ship, else the task's own. */
-  readonly ship: (taskId: string, change?: string, route?: ShipRoute) => Promise<void>
-  /** Changes the route of the task's Ship under way. */
-  readonly routeShip: (taskId: string, route: ShipRoute) => Promise<void>
-  /** Fix it, on what the task's review after a merge found: the lead takes the findings, and its fix ships after the merged pull request. */
-  readonly fixAfterMerge: (taskId: string, url?: string) => Promise<void>
-  /** Leave it, on what the task's review after a merge found: the findings close, and stay in the thread. */
-  readonly leaveAfterMerge: (taskId: string, url?: string) => Promise<void>
-  /** Replaces the commits on the task's pull request with its branch, up to the commit the person saw, only while it is still at `replaces`: a force push they confirmed. */
-  readonly replacePullRequest: (taskId: string, head: string, replaces: string, url?: string) => Promise<void>
   /** What to tell the lead so its branch takes the pull request's commits in by merging; they are fetched to its worktree first. */
   readonly mergeNote: (taskId: string, url?: string) => Promise<string>
-  /** Asks a task's pull request for news now. */
-  readonly refreshTask: (taskId: string) => Promise<void>
-  /** Stops listening to the task's pull request at this address. */
-  readonly stopListening: (taskId: string, url: string) => Promise<void>
-  /** Attaches the task to an open pull request it didn't open, by its link or number; `start` starts its branch from that one's head. */
-  readonly attachPullRequest: (taskId: string, pullRequest: string, start: boolean) => Promise<Attachment>
   /** Stops a command the session on a thread left running. */
   readonly stopBackground: (threadId: string, id: string) => Promise<void>
   /** Clears one that ended by itself from the list. */
@@ -749,44 +702,8 @@ export const connect = async (
     discardReviewDraft: (draftId) => command((commandId) => api.DiscardReviewDraft({ commandId, draftId })),
     trustBot: (taskId, login) => command((commandId) => api.TrustBot({ commandId, taskId, login })),
     findAccounts: (agentId) => settle(api.FindAccounts({ agentId })).then((list) => list.found),
-    markReady: (taskId, url) => command((commandId) => api.MarkReady({ commandId, taskId, ...(url === undefined ? {} : { url }) })),
-    openChange: (taskId) => command((commandId) => api.OpenChange({ commandId, taskId })),
-    skipReview: (taskId) => command((commandId) => api.SkipReview({ commandId, taskId })),
-    shapeTask: (taskId, preset) => command((commandId) => api.ShapeTask({ commandId, taskId, preset })),
-    setReviewAfterMerge: (taskId, review) => command((commandId) => api.SetReviewAfterMerge({ commandId, taskId, review })),
-    merge: (taskId, head, url, how, bypassQueue) =>
-      command((commandId) =>
-        api.Merge({
-          commandId,
-          taskId,
-          head,
-          ...(url === undefined ? {} : { url }),
-          ...(how === undefined ? {} : { how }),
-          ...(bypassQueue === true ? { bypassQueue: true } : {}),
-        }),
-      ),
-    mergeWhenGreen: (taskId, url, head, press) => command((commandId) => api.MergeWhenGreen({ commandId, taskId, url, head, press })),
-    leaveMergeLine: (taskId, url, press) => command((commandId) => api.LeaveMergeLine({ commandId, taskId, url, press })),
-    mergeHere: (taskId, heads) => command((commandId) => api.MergeHere({ commandId, taskId, heads })),
-    pushHere: (taskId) => command((commandId) => api.PushHere({ commandId, taskId })),
-    pushBranch: (taskId, heads) => command((commandId) => api.PushBranch({ commandId, taskId, heads })),
-    push: (taskId, head, url) => command((commandId) => api.Push({ commandId, taskId, head, ...(url === undefined ? {} : { url }) })),
-    ship: (taskId, change, route) =>
-      command((commandId) =>
-        api.Ship({ commandId, taskId, ...(change === undefined ? {} : { change }), ...(route === undefined ? {} : { route }) }),
-      ),
-    routeShip: (taskId, route) => command((commandId) => api.RouteShip({ commandId, taskId, route })),
-    fixAfterMerge: (taskId, url) => command((commandId) => api.FixAfterMerge({ commandId, taskId, ...(url === undefined ? {} : { url }) })),
-    leaveAfterMerge: (taskId, url) =>
-      command((commandId) => api.LeaveAfterMerge({ commandId, taskId, ...(url === undefined ? {} : { url }) })),
-    replacePullRequest: (taskId, head, replaces, url) =>
-      command((commandId) => api.ReplacePullRequest({ commandId, taskId, head, replaces, ...(url === undefined ? {} : { url }) })),
     mergeNote: (taskId, url) =>
       command((commandId) => api.MergeNote({ commandId, taskId, ...(url === undefined ? {} : { url }) })).then(({ note }) => note),
-    refreshTask: (taskId) => command((commandId) => api.RefreshTask({ commandId, taskId })),
-    stopListening: (taskId, url) => command((commandId) => api.StopListening({ commandId, taskId, url })),
-    attachPullRequest: (taskId, pullRequest, start) =>
-      command((commandId) => api.AttachPullRequest({ commandId, taskId, pullRequest, start })),
     stopBackground: (threadId, id) => command((commandId) => api.StopBackground({ commandId, threadId, id })),
     clearBackground: (threadId, id) => command((commandId) => api.ClearBackground({ commandId, threadId, id })),
     attachTerminal: (id, onChunk, onEnd) => {

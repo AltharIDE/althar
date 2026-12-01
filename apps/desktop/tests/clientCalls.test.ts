@@ -132,8 +132,14 @@ describe('what the client sends', () => {
 
   it('says whether one small change is reviewed after it merges, or goes back to the project’s rule', async () => {
     const { client, heard } = await standIn()
-    expect((await sent(heard, client.setReviewAfterMerge('task_1', 'none'))).payload).toEqual({ taskId: 'task_1', review: 'none' })
-    expect((await sent(heard, client.setReviewAfterMerge('task_1', null))).payload).toEqual({ taskId: 'task_1', review: null })
+    expect((await sent(heard, client.setReviewAfterMerge({ taskId: 'task_1', review: 'none' }))).payload).toEqual({
+      taskId: 'task_1',
+      review: 'none',
+    })
+    expect((await sent(heard, client.setReviewAfterMerge({ taskId: 'task_1', review: null }))).payload).toEqual({
+      taskId: 'task_1',
+      review: null,
+    })
   })
 
   it('removes an account, anyway only where the person said so', async () => {
@@ -148,21 +154,24 @@ describe('what the client sends', () => {
   it('acts on the task’s own pull request, or on the one it names', async () => {
     const { client, heard } = await standIn()
     const url = 'https://github.com/meridian/web/pull/4'
-    expect((await sent(heard, client.markReady('t1'))).payload).toEqual({ taskId: 't1' })
-    expect((await sent(heard, client.merge('t1', 'abc'))).payload).toEqual({ taskId: 't1', head: 'abc' })
-    expect((await sent(heard, client.merge('t1', 'abc', 'https://github.com/meridian/api/pull/12', undefined, true))).payload).toEqual({
+    expect((await sent(heard, client.markReady({ taskId: 't1' }))).payload).toEqual({ taskId: 't1' })
+    expect((await sent(heard, client.merge({ taskId: 't1', head: 'abc' }))).payload).toEqual({ taskId: 't1', head: 'abc' })
+    expect(
+      (await sent(heard, client.merge({ taskId: 't1', head: 'abc', url: 'https://github.com/meridian/api/pull/12', bypassQueue: true })))
+        .payload,
+    ).toEqual({
       taskId: 't1',
       head: 'abc',
       url: 'https://github.com/meridian/api/pull/12',
       bypassQueue: true,
     })
-    expect((await sent(heard, client.push('t1', 'abc'))).payload).toEqual({ taskId: 't1', head: 'abc' })
-    expect((await sent(heard, client.push('t1', 'abc', url))).payload).toEqual({ taskId: 't1', head: 'abc', url })
-    expect(await sent(heard, client.replacePullRequest('t1', 'abc', 'def'))).toEqual({
+    expect((await sent(heard, client.push({ taskId: 't1', head: 'abc' }))).payload).toEqual({ taskId: 't1', head: 'abc' })
+    expect((await sent(heard, client.push({ taskId: 't1', head: 'abc', url }))).payload).toEqual({ taskId: 't1', head: 'abc', url })
+    expect(await sent(heard, client.replacePullRequest({ taskId: 't1', head: 'abc', replaces: 'def' }))).toEqual({
       tag: 'ReplacePullRequest',
       payload: { taskId: 't1', head: 'abc', replaces: 'def' },
     })
-    expect((await sent(heard, client.replacePullRequest('t1', 'abc', 'def', url))).payload).toEqual({
+    expect((await sent(heard, client.replacePullRequest({ taskId: 't1', head: 'abc', replaces: 'def', url }))).payload).toEqual({
       taskId: 't1',
       head: 'abc',
       replaces: 'def',

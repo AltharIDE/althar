@@ -626,7 +626,9 @@ describe('the dock, for each', () => {
     const { client, docked } = dock(board([ready]), { kind: 'task', id: 'r' })
     const shown = await docked()
     await userEvent.click(await shown.findByRole('button', { name: /^Accept/ }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith('r', '', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(client.merge).toHaveBeenCalledWith({ taskId: 'r', head: '', url: 'https://github.com/meridian/api/pull/12' }),
+    )
   })
 
   it('offers Ship, never Accept or Push, for a pull request whose commits wait for Ship', async () => {
@@ -644,7 +646,7 @@ describe('the dock, for each', () => {
     expect(shown.queryByRole('button', { name: /^Accept/ })).toBeNull()
     expect(shown.queryByRole('button', { name: 'Push' })).toBeNull()
     await userEvent.click(shown.getByRole('button', { name: 'Ship' }))
-    await waitFor(() => expect(client.ship).toHaveBeenCalledWith('h'))
+    await waitFor(() => expect(client.ship).toHaveBeenCalledWith({ taskId: 'h' }))
     expect(client.merge).not.toHaveBeenCalled()
   })
 
@@ -687,7 +689,7 @@ describe('the dock, for each', () => {
     })
     const { client, docked } = dock(board([ready]), { kind: 'task', id: 'u' })
     await userEvent.click((await docked()).getByRole('button', { name: 'Open a new pull request' }))
-    expect(client.openChange).toHaveBeenCalledWith('u')
+    expect(client.openChange).toHaveBeenCalledWith({ taskId: 'u' })
   })
 })
 

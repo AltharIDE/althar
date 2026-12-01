@@ -322,7 +322,7 @@ describe('a small change before the runtime knows its final route', () => {
     const { client } = show({ afterMerge: { project: 'none', task: 'none', holds: 'none' } })
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /After it merges/ }))
-    expect(client.setReviewAfterMerge).toHaveBeenCalledWith('t1', 'review')
+    expect(client.setReviewAfterMerge).toHaveBeenCalledWith({ taskId: 't1', review: 'review' })
   })
 
   it('holds a full task while its review is being read, even when no navigation to it was supplied', () => {
@@ -342,7 +342,9 @@ describe('the fast lane on a task’s screen', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Review' }))
     expect(client.setReviewAfterMerge).not.toHaveBeenCalled()
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /After it merges/ }))
-    await waitFor(() => expect(client.setReviewAfterMerge).toHaveBeenCalledWith('t1', project === 'none' ? 'review' : null))
+    await waitFor(() =>
+      expect(client.setReviewAfterMerge).toHaveBeenCalledWith({ taskId: 't1', review: project === 'none' ? 'review' : null }),
+    )
     expect(screen.getByText('After merge')).toBeTruthy()
     expect(client.makeItAFullTask).not.toHaveBeenCalled()
   })
@@ -373,7 +375,9 @@ describe('the fast lane on a task’s screen', () => {
       expect(client.setReviewAfterMerge).not.toHaveBeenCalled()
       if (state === 'reported none') {
         await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
-        await waitFor(() => expect(client.merge).toHaveBeenCalledWith('t1', 'abc123', 'https://github.com/meridian/api/pull/12'))
+        await waitFor(() =>
+          expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' }),
+        )
       } else expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull()
     },
   )
@@ -385,11 +389,13 @@ describe('the fast lane on a task’s screen', () => {
     expect(screen.getByText('1 line in RunMenu.tsx', { exact: false })).toBeTruthy()
     expect(screen.getByText('After merge')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Merge' }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith('t1', 'abc123', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(client.merge).toHaveBeenCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' }),
+    )
     // No review: at once, the route ends at Merge.
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /No review/ }))
-    await waitFor(() => expect(client.setReviewAfterMerge).toHaveBeenCalledWith('t1', 'none'))
+    await waitFor(() => expect(client.setReviewAfterMerge).toHaveBeenCalledWith({ taskId: 't1', review: 'none' }))
     expect(screen.queryByText('After merge')).toBeNull()
     // Before it merges makes it a full task.
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
