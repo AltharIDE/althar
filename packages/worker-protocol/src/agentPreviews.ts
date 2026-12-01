@@ -162,6 +162,7 @@ export const makePreviewTunnels = (busy: (error: unknown) => boolean = () => fal
           call.end()
         },
         busy,
+        call,
       )
       call.on('data', frames.push)
       call.once('end', frames.end)

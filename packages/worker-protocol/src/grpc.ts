@@ -318,6 +318,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
           receive,
           () => reject(status.INVALID_ARGUMENT, 'The worker exchange ended before completion'),
           home.busy,
+          call,
         )
         call.on('data', frames.push)
         call.once('end', frames.end)
@@ -334,7 +335,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
           if (!peer) return fail(call, status.UNAUTHENTICATED, 'A verified worker certificate is required')
           const enrolledNow = enrolledBy(home, peer.raw)
           const busy = (error: unknown) => home.busy?.(error) === true
-          askWhenFree(
+          const stop = askWhenFree(
             () => (enrolledNow() !== undefined ? 'enrolled' : removedBy(home, peer.raw) ? 'removed' : 'unknown'),
             (standing) => {
               if (call.cancelled) return
@@ -343,14 +344,18 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
               if (standing === 'unknown') return fail(call, status.UNAUTHENTICATED, 'The worker certificate is not enrolled')
               agentWorkers.connect(call, home.homeId, enrolledNow)
             },
-            (error) =>
+            (error) => {
+              if (call.cancelled) return
               fail(
                 call,
                 busy(error) ? status.UNAVAILABLE : status.INTERNAL,
                 busy(error) ? LEDGER_BUSY : 'Could not check the worker certificate',
-              ),
+              )
+            },
             busy,
           )
+          // A worker that gave up meanwhile isn't asked for any more.
+          call.once('cancelled', stop)
         },
         agentTools(call: ServerDuplexStream<Buffer, Buffer>) {
           const peer = call.getAuthContext().sslPeerCertificate

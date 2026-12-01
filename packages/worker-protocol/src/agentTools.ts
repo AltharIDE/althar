@@ -135,6 +135,7 @@ export const connectAgentTools = (
       socket.end()
     },
     busy,
+    call,
   )
   call.on('data', frames.push)
   call.once('end', frames.end)

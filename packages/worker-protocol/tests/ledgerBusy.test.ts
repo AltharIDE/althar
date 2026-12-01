@@ -8,14 +8,14 @@ import { makeManagedCommands } from '../src/agentManaged.ts'
 import { makeAgentWorkerPool, type AgentRunLedger, type AgentWorkerPool, type WorkerAgentProcess } from '../src/agentRuns.ts'
 import { connectAgentTools } from '../src/agentTools.ts'
 import { AgentHomeFrameSchema, AgentToolsRequestSchema, AgentWorkerFrameSchema, type AgentHomeFrame } from '../src/index.ts'
-import { LEDGER_BUSY } from '../src/ledgerFrames.ts'
+import { askWhenFree, framesInOrder, LEDGER_BUSY } from '../src/ledgerFrames.ts'
 
 /*
  * A worker's streams while another connection holds the home's worker ledger, as an operator's command does from its own
  * process: a tool connection's first frame waits for the ledger, and a check of the ledger as the home's output comes
  * ends the connection as busy; a kept run lost as its stream ends is recorded once the ledger is free; a helper's upload
- * and a file's answer wait for it. None throws out of a stream's listener or a timer, which would stop the home, and none
- * is said to be the worker's fault.
+ * and a file's answer wait for it, the stream unread meanwhile. None throws out of a stream's listener or a timer, which
+ * would stop the home, and none is said to be the worker's fault.
  */
 
 const busyLedger = () => Object.assign(new Error('database is locked'), { code: 'ERR_SQLITE_ERROR', errcode: 5 })
@@ -276,4 +276,64 @@ it('takes a file’s answer again where the ledger is busy as it asks whether th
   await expect(reading).rejects.toThrow('The file is unavailable in this worker checkout.')
   expect(permits).toBeGreaterThan(busyAt)
   expect(call.errors).toEqual([])
+})
+
+it('leaves a stream unread while a frame waits for the ledger, and reads it again once the frame is taken', async () => {
+  let held = true
+  const taken: string[] = []
+  const flow = {
+    paused: false,
+    pause() {
+      this.paused = true
+    },
+    resume() {
+      this.paused = false
+    },
+    isPaused() {
+      return this.paused
+    },
+  }
+  const frames = framesInOrder(
+    (bytes) => {
+      frames.before(() => {
+        if (held) throw busyLedger()
+      })
+      taken.push(bytes.toString())
+    },
+    () => undefined,
+    busy,
+    flow,
+  )
+  frames.push(Buffer.from('renew'))
+  expect(flow.paused).toBe(true)
+  // One the stream had read already waits behind it.
+  frames.push(Buffer.from('log'))
+  held = false
+  await vi.waitFor(() => expect(taken).toEqual(['renew', 'log']))
+  expect(flow.paused).toBe(false)
+})
+
+it('stops asking the ledger whose certificate it is once the stream asking is cancelled', () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    let asked = 0
+    const failed: unknown[] = []
+    const stop = askWhenFree(
+      () => {
+        asked += 1
+        throw busyLedger()
+      },
+      () => undefined,
+      (error) => void failed.push(error),
+      busy,
+    )
+    vi.advanceTimersByTime(100)
+    stop()
+    const before = asked
+    vi.advanceTimersByTime(3_000)
+    expect(asked).toBe(before)
+    expect(failed).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
 })

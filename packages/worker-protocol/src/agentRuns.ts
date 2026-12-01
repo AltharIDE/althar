@@ -1635,7 +1635,7 @@ export const makeAgentWorkerPool = (
       }
     }
     // Each frame asks the ledger before it changes anything (`frames.before`), but a hello's look at the runs owed.
-    const frames = framesInOrder(receive, () => fail(status.CANCELLED, 'The worker closed its agent stream.'), busy)
+    const frames = framesInOrder(receive, () => fail(status.CANCELLED, 'The worker closed its agent stream.'), busy, call)
     call.on('data', frames.push)
     call.once('end', frames.end)
   }

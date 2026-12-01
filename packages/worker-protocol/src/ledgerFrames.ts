@@ -84,14 +84,22 @@ export const recordWhenFree = (
  * wherever it has changed nothing yet: a busy ledger there leaves the frame to be taken again 25 ms on, off the event
  * loop, with the frames behind it waiting, for up to two seconds from its first busy answer. Taken again, the frame's own
  * checks still refuse what ran out meanwhile, such as a grant; a ledger busy past those two seconds, or where the frame
- * had done something already, throws its error to the frame's handler, which says `LEDGER_BUSY`.
+ * had done something already, throws its error to the frame's handler, which says `LEDGER_BUSY`. While a frame waits,
+ * the stream (`flow`) isn't read: what the worker sends meanwhile waits on the connection, not in the home's memory.
  */
-export const framesInOrder = (take: (bytes: Buffer) => void, ended: () => void, busy: (error: unknown) => boolean = () => false) => {
+export const framesInOrder = (
+  take: (bytes: Buffer) => void,
+  ended: () => void,
+  busy: (error: unknown) => boolean = () => false,
+  flow?: { readonly pause: () => unknown; readonly resume: () => unknown; readonly isPaused: () => boolean },
+) => {
   // `undefined` once the worker ended its side.
   const waiting: Array<Buffer | undefined> = []
   let retry: ReturnType<typeof setTimeout> | undefined
   let since: number | undefined
   let closed = false
+  // Paused here, while a frame waits: read again once it is taken. One paused already, for its own reasons, is left so.
+  let paused = false
   const next = (): void => {
     retry = undefined
     while (!closed && waiting.length > 0) {
@@ -105,6 +113,10 @@ export const framesInOrder = (take: (bytes: Buffer) => void, ended: () => void, 
       if (retry !== undefined) return
       waiting.shift()
       since = undefined
+    }
+    if (paused && !closed) {
+      paused = false
+      flow?.resume()
     }
   }
   return {
@@ -123,6 +135,10 @@ export const framesInOrder = (take: (bytes: Buffer) => void, ended: () => void, 
       } catch (error) {
         if (closed || !busy(error) || performance.now() - (since ??= performance.now()) >= WAIT_MS) throw error
         retry = setTimeout(next, AGAIN_MS)
+        if (flow !== undefined && !paused && !flow.isPaused()) {
+          paused = true
+          flow.pause()
+        }
         throw TAKEN_AGAIN
       }
     },
