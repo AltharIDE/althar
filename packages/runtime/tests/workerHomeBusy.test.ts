@@ -1,0 +1,190 @@
+import { mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+import { assert, it } from '@effect/vitest'
+import { DiagnosticOutcome } from '@althar/worker-protocol'
+import { bindWorkerHandshake } from '@althar/worker-protocol/grpc'
+import { Effect } from 'effect'
+
+import { testControlWorker } from '../../worker-protocol/integration/worker-control-client'
+import { workerCertificates } from '../../worker-protocol/integration/worker-certificates'
+import { workerCertificate } from '../src/workerHome/network'
+import { ledgerBusy, openWorkerStore } from '../src/workerHome/store'
+import { workerTestDirectory } from './workerTestFiles'
+
+/*
+ * The home's worker listener on its own ledger, with a worker speaking the protocol, while another connection holds the
+ * ledger as an operator's command does from its own process (`worker-result` reading it, `worker-cancel` writing it,
+ * either committing): what the worker sends meanwhile waits for the ledger, in order, and is answered once the ledger is
+ * free, as the ledger keeps it. A ledger held for longer than a grant lasts ends the exchange, as busy.
+ */
+
+const homeId = `home_${'1'.repeat(32)}`
+const projectId = `proj_${'2'.repeat(32)}`
+const command = { projectId, commandName: 'check' }
+
+/** The home's listener on its ledger, telling the test each time it finds the ledger busy; and another connection to hold it. */
+const home = Effect.gen(function* () {
+  const root = workerTestDirectory()
+  const profile = join(root, 'profile')
+  mkdirSync(profile, { mode: 0o700 })
+  const certificate = workerCertificates(root)
+  const ledger = yield* Effect.acquireRelease(
+    Effect.promise(() => openWorkerStore(profile, homeId, Date.now)),
+    (ledger) => Effect.sync(() => ledger.close()),
+  )
+  const workerId = ledger.enroll(yield* Effect.promise(() => workerCertificate(certificate('enrolled.pem'))), projectId)
+  const told: Array<() => void> = []
+  const busy = (error: unknown) => {
+    const was = ledgerBusy(error)
+    if (was) for (const tell of told.splice(0)) tell()
+    return was
+  }
+  const listener = yield* Effect.acquireRelease(
+    Effect.promise(() =>
+      bindWorkerHandshake('127.0.0.1:0', {
+        homeId,
+        certificateAuthorityPem: readFileSync(certificate('home-ca.pem')),
+        certificatePem: readFileSync(certificate('home.pem')),
+        privateKeyPem: readFileSync(certificate('home.key')),
+        workerForCertificate: ledger.workerForCertificate,
+        busy,
+        diagnostics: ledger,
+      }),
+    ),
+    (listener) => Effect.sync(() => listener.close()),
+  )
+  const other = new DatabaseSync(join(profile, 'workers', 'ledger.sqlite'))
+  yield* Effect.addFinalizer(() => Effect.sync(() => other.close()))
+  /** Settles once the listener next finds the ledger busy. */
+  const nextBusy = () => new Promise<void>((resolve) => told.push(resolve))
+  /** Another connection holds the ledger, as an operator's command does, until the hold it returns is let go. */
+  const hold = (how: 'reading' | 'writing' | 'committing') => {
+    if (how === 'reading') {
+      other.exec('BEGIN')
+      other.prepare('SELECT count(*) FROM worker_enrollment').get()
+    } else other.exec(how === 'writing' ? 'BEGIN IMMEDIATE' : 'BEGIN EXCLUSIVE')
+    return () => other.exec('COMMIT')
+  }
+  return {
+    certificate,
+    ledger,
+    workerId,
+    port: listener.port,
+    other,
+    nextBusy,
+    hold,
+    /**
+     * Holds the ledger while the worker sends, and lets it go once the listener has found it busy, or the worker has its
+     * answer first: `heard` says the listener found it busy, so what the worker sent came while it was held, and waited.
+     */
+    heldWhile: <A>(how: 'reading' | 'writing' | 'committing', send: () => Promise<A>) =>
+      Effect.promise(async () => {
+        const busy = nextBusy()
+        const free = hold(how)
+        let heard = false
+        const answer = send()
+        try {
+          await Promise.race([busy.then(() => (heard = true)), answer.then(undefined, () => undefined)])
+        } finally {
+          free()
+        }
+        return { heard, answer }
+      }),
+  }
+})
+
+it.live('answers a project run’s frames once the ledger is free, as the ledger keeps them, and confirms its cancellation', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { certificate, ledger, workerId, port, other, nextBusy, hold, heldWhile } = yield* home
+      const leaseOf = (attemptId: string) =>
+        (other.prepare('SELECT lease_until AS lease FROM project_attempt WHERE id = ?').get(attemptId) as { lease: number }).lease
+      /** The worker connected and holding the run's grant, as it is once its command has started. */
+      const started = (attemptId: string) =>
+        Effect.gen(function* () {
+          const worker = yield* Effect.acquireRelease(
+            Effect.sync(() => testControlWorker(port, certificate)),
+            (worker) => Effect.sync(() => worker.close()),
+          )
+          worker.send({
+            payload: {
+              case: 'hello',
+              value: {
+                workerId,
+                minVersion: 1,
+                maxVersion: 1,
+                acceptsDiagnostics: true,
+                renewsDiagnosticLease: true,
+                streamsDiagnosticLogs: true,
+                acceptsProjectCommands: true,
+              },
+            },
+          })
+          assert.strictEqual((yield* Effect.promise(() => worker.read()))?.case, 'hello')
+          const offer = yield* Effect.promise(() => worker.read())
+          if (offer?.case !== 'diagnosticOffer') return yield* Effect.die('Expected the project run on offer')
+          assert.strictEqual(offer.value.attemptId, attemptId)
+          const { fence } = offer.value
+          worker.send({ payload: { case: 'diagnosticClaim', value: { attemptId, fence } } })
+          assert.strictEqual((yield* Effect.promise(() => worker.read()))?.case, 'diagnosticStart')
+          return { worker, fence }
+        })
+
+      // Read, written or committing: a renewal and the output behind it wait for the ledger, and the grant the worker
+      // hears of is the one the ledger keeps.
+      for (const how of ['reading', 'writing', 'committing'] as const) {
+        const attemptId = ledger.enqueue(workerId, command)
+        const { worker, fence } = yield* started(attemptId)
+        const granted = leaseOf(attemptId)
+        const { heard, answer } = yield* heldWhile(how, () => {
+          worker.send({ payload: { case: 'diagnosticRenew', value: { attemptId, fence, sequence: 1 } } })
+          worker.send({ payload: { case: 'diagnosticLog', value: { attemptId, fence, offset: 0, output: Buffer.from(`${how}\n`) } } })
+          return worker.read()
+        })
+        assert.isTrue(heard)
+        const renewed = yield* Effect.promise(() => answer)
+        if (renewed?.case !== 'diagnosticLease') return yield* Effect.die('Expected the renewal answered')
+        assert.strictEqual(renewed.value.sequence, 1)
+        assert.isAbove(renewed.value.runForMs, 0)
+        assert.isAbove(leaseOf(attemptId), granted)
+        // Its result is a frame of the stream as well: once the output before it is in, the run settles.
+        worker.send({ payload: { case: 'diagnosticResult', value: { attemptId, fence, outcome: DiagnosticOutcome.SUCCEEDED } } })
+        assert.isUndefined(yield* Effect.promise(() => worker.read()))
+        assert.strictEqual(Buffer.from(ledger.log(attemptId, 0).bytesBase64, 'base64').toString(), `${how}\n`)
+        assert.strictEqual(ledger.result(attemptId).state, 'succeeded')
+      }
+
+      // Cancelled by an operator, its next renewal waits for the ledger it holds, then hears of the cancellation, and the
+      // result it sends once its command has stopped settles the run cancelled, not unknown.
+      const attemptId = ledger.enqueue(workerId, command)
+      const { worker, fence } = yield* started(attemptId)
+      assert.deepStrictEqual(ledger.cancel(attemptId), { attemptId, state: 'claimed', cancellationRequested: true })
+      const { heard, answer } = yield* heldWhile('committing', () => {
+        worker.send({ payload: { case: 'diagnosticRenew', value: { attemptId, fence, sequence: 1 } } })
+        return worker.read()
+      })
+      assert.isTrue(heard)
+      const cancellation = yield* Effect.promise(() => answer)
+      if (cancellation?.case !== 'diagnosticLease') return yield* Effect.die('Expected the renewal answered')
+      assert.deepStrictEqual([cancellation.value.sequence, cancellation.value.runForMs], [1, 0])
+      worker.send({ payload: { case: 'diagnosticResult', value: { attemptId, fence, outcome: DiagnosticOutcome.CANCELLED } } })
+      assert.isUndefined(yield* Effect.promise(() => worker.read()))
+      assert.strictEqual(ledger.result(attemptId).state, 'cancelled')
+
+      // Held past any grant, the exchange ends, as busy: the worker stops its command and settles the run when it comes back.
+      const next = ledger.enqueue(workerId, command)
+      const held = yield* started(next)
+      const busy = nextBusy()
+      const release = hold('committing')
+      held.worker.send({ payload: { case: 'diagnosticRenew', value: { attemptId: next, fence: held.fence, sequence: 1 } } })
+      const ended = yield* Effect.flip(Effect.tryPromise({ try: () => held.worker.read(), catch: (error) => error })).pipe(
+        Effect.ensuring(Effect.sync(release)),
+      )
+      assert.include(String((ended as { details?: unknown }).details), 'worker ledger was busy')
+      yield* Effect.promise(() => busy)
+      assert.strictEqual(ledger.result(next).state, 'claimed')
+    }),
+  ),
+)

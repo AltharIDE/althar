@@ -1,0 +1,96 @@
+/*
+ * The home's worker ledger is one SQLite file, and an operator's command opens it from its own process (`worker-cancel`,
+ * `worker-result`, `althar workers enroll`): while that command reads or writes, the ledger is busy for a moment, and the
+ * home never waits for it on its event loop. A worker's stream takes its frames through `framesInOrder`, so that one the
+ * ledger was busy for is taken again shortly rather than end the stream, and a run with it.
+ */
+
+/** As often as an operator's command asks a busy ledger again. */
+const AGAIN_MS = 25
+/** As long as a run's grant lasts: a ledger busy for longer than that isn't busy for a moment. */
+const WAIT_MS = 2_000
+
+/** What a stream says as it ends because the ledger was busy: never that the worker sent something invalid. */
+export const LEDGER_BUSY = 'The home’s worker ledger was busy. Try again.'
+
+const TAKEN_AGAIN = new Error('The frame is taken again once the ledger answers.')
+
+/**
+ * Asks the ledger before a stream takes any frame, such as whose certificate it is: a busy ledger is asked again 25 ms
+ * on, off the event loop, for up to two seconds, and the stream's frames wait unread meanwhile.
+ */
+export const askWhenFree = <A>(
+  ask: () => A,
+  answered: (answer: A) => void,
+  failed: (error: unknown) => void,
+  busy: (error: unknown) => boolean = () => false,
+): void => {
+  const since = performance.now()
+  const attempt = (): void => {
+    let answer: A
+    try {
+      answer = ask()
+    } catch (error) {
+      if (busy(error) && performance.now() - since < WAIT_MS) return void setTimeout(attempt, AGAIN_MS)
+      return failed(error)
+    }
+    answered(answer)
+  }
+  attempt()
+}
+
+/**
+ * A stream's frames, taken one at a time in the order they came, then its end. A frame asks the ledger through `before`
+ * wherever it has changed nothing yet: a busy ledger there leaves the frame to be taken again 25 ms on, off the event
+ * loop, with the frames behind it waiting, for up to two seconds from its first busy answer. Taken again, the frame's own
+ * checks still refuse what ran out meanwhile, such as a grant; a ledger busy past those two seconds, or where the frame
+ * had done something already, throws its error to the frame's handler, which says `LEDGER_BUSY`.
+ */
+export const framesInOrder = (take: (bytes: Buffer) => void, ended: () => void, busy: (error: unknown) => boolean = () => false) => {
+  // `undefined` once the worker ended its side.
+  const waiting: Array<Buffer | undefined> = []
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let since: number | undefined
+  let closed = false
+  const next = (): void => {
+    retry = undefined
+    while (!closed && waiting.length > 0) {
+      const bytes = waiting[0]
+      if (bytes === undefined) return ended()
+      try {
+        take(bytes)
+      } catch (error) {
+        if (error !== TAKEN_AGAIN) throw error
+      }
+      if (retry !== undefined) return
+      waiting.shift()
+      since = undefined
+    }
+  }
+  return {
+    push: (bytes: Buffer): void => {
+      waiting.push(bytes)
+      if (retry === undefined) next()
+    },
+    end: (): void => {
+      waiting.push(undefined)
+      if (retry === undefined) next()
+    },
+    /** Asks the ledger for the frame being taken, which has changed nothing yet. */
+    before: <A>(ask: () => A): A => {
+      try {
+        return ask()
+      } catch (error) {
+        if (closed || !busy(error) || performance.now() - (since ??= performance.now()) >= WAIT_MS) throw error
+        retry = setTimeout(next, AGAIN_MS)
+        throw TAKEN_AGAIN
+      }
+    },
+    /** Whether what the frame's handler caught is `before` leaving the frame to be taken again: it does nothing more with it. */
+    again: (error: unknown): boolean => error === TAKEN_AGAIN,
+    close: (): void => {
+      closed = true
+      clearTimeout(retry)
+    },
+  }
+}

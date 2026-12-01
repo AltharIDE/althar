@@ -4,6 +4,7 @@ import { Server, ServerCredentials, status, type MethodDefinition, type ServerDu
 import { removedFrame, runAgentMethod, type AgentWorkerPool } from './agentRuns.ts'
 import { agentToolsMethod, connectAgentTools } from './agentTools.ts'
 import { agentPreviewMethod } from './agentPreviews.ts'
+import { framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
 import {
   DiagnosticOutcome,
   DiagnosticLeaseSchema,
@@ -68,8 +69,6 @@ const DIAGNOSTIC_RUNTIME_MS = 3_000
 const MAX_DIAGNOSTIC_RENEWALS = 8
 const MAX_DIAGNOSTIC_LOG_CHUNKS = 16
 const MAX_PROJECT_LOG_CHUNKS = 1024
-/** As often as an operator's command asks a busy ledger again. */
-const LEDGER_RETRY_MS = 25
 const frame = (payload: HomeFrame['payload']) => Buffer.from(toBinary(HomeFrameSchema, create(HomeFrameSchema, { payload })))
 
 export const workerCertificateFingerprint = (der: Uint8Array): string => createHash('sha256').update(der).digest('hex')
@@ -140,10 +139,6 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         let cancellationSent = false
         let execution: { until: number; budget: number; sequence: number } | undefined
         let finished = false
-        // The worker's frames in the order they came, and `undefined` once it ended its side; the first waits while the ledger is busy.
-        const waiting: Array<Buffer | undefined> = []
-        let retry: ReturnType<typeof setTimeout> | undefined
-        let busySince: number | undefined
         const reject = (code: status, message: string): void => {
           if (finished) return
           finished = true
@@ -159,7 +154,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         const clear = (): void => clearTimeout(timer)
         const release = (): void => {
           clear()
-          clearTimeout(retry)
+          frames.close()
           if (ownsStream && workerId !== undefined) connected.delete(workerId)
           ownsStream = false
         }
@@ -171,9 +166,8 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         call.once('error', release)
         const receive = (bytes: Buffer): void => {
           if (finished) return
-          const hello = workerId === undefined
           try {
-            const enrolled = enrolledNow()
+            const enrolled = frames.before(enrolledNow)
             if (!enrolled || (workerId !== undefined && workerId !== enrolled)) {
               reject(status.UNAUTHENTICATED, 'The worker certificate is not enrolled')
               return
@@ -206,6 +200,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
               call.write(frame({ case: 'diagnosticOffer', value: create(DiagnosticOfferSchema, offer) }))
               return
             }
+            const worker = workerId
             const payload = fromBinary(WorkerFrameSchema, bytes, { readUnknownFields: false }).payload
             if (
               offer === undefined ||
@@ -223,7 +218,9 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
               if (askedToStart || offer.claimableForMs === 0) return reject(status.FAILED_PRECONDITION, 'This attempt cannot start again')
               const { attemptId, fence } = offer
               const at = performance.now()
-              const runForMs = diagnostics.claim(workerId, attemptId, fence, supportsRenewal ? DIAGNOSTIC_RENEWAL_MS : undefined)
+              const runForMs = frames.before(() =>
+                diagnostics.claim(worker, attemptId, fence, supportsRenewal ? DIAGNOSTIC_RENEWAL_MS : undefined),
+              )
               askedToStart = true
               if (runForMs === 0) return reject(status.FAILED_PRECONDITION, 'The start lease is no longer available')
               if (supportsRenewal)
@@ -248,9 +245,8 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
                 return reject(status.FAILED_PRECONDITION, 'There is no current execution lease to renew on this stream')
               }
               const project = offer.projectCommand !== undefined
-              const worker = workerId
               const sendCancellation = () => {
-                if (!project || !diagnostics.cancellationRequested?.(worker, attemptId, fence)) return false
+                if (!project || !frames.before(() => diagnostics.cancellationRequested?.(worker, attemptId, fence))) return false
                 cancellationSent = true
                 call.write(
                   frame({ case: 'diagnosticLease', value: create(DiagnosticLeaseSchema, { attemptId, fence, sequence, runForMs: 0 }) }),
@@ -260,7 +256,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
               if (sendCancellation()) return
               const maximumMs = Math.min(DIAGNOSTIC_RENEWAL_MS, Math.floor(execution.budget - at))
               if (maximumMs <= 0) return reject(status.FAILED_PRECONDITION, 'The diagnostic has reached its execution limit')
-              const runForMs = diagnostics.renew?.(workerId, attemptId, fence, maximumMs) ?? 0
+              const runForMs = frames.before(() => diagnostics.renew?.(worker, attemptId, fence, maximumMs)) ?? 0
               if (runForMs === 0) {
                 if (sendCancellation()) return
                 return reject(status.FAILED_PRECONDITION, 'The execution lease has expired')
@@ -282,7 +278,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
               ) {
                 return reject(status.INVALID_ARGUMENT, 'The diagnostic log chunk exceeds its size limit')
               }
-              if (!diagnostics.appendLog?.(workerId, chunk)) {
+              if (!frames.before(() => diagnostics.appendLog?.(worker, chunk))) {
                 return reject(status.FAILED_PRECONDITION, 'The diagnostic log cursor or lease is no longer current')
               }
               logChunks += 1
@@ -303,44 +299,28 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
             ) {
               return reject(status.INVALID_ARGUMENT, 'The worker returned an invalid diagnostic result')
             }
-            if (!diagnostics.complete(workerId, result)) return reject(status.FAILED_PRECONDITION, 'The attempt is no longer active')
+            if (!frames.before(() => diagnostics.complete(worker, result)))
+              return reject(status.FAILED_PRECONDITION, 'The attempt is no longer active')
             return finish()
           } catch (error) {
+            if (frames.again(error)) return
             if (error instanceof WorkerHandshakeError) {
               const code = error.reason === 'WrongWorker' ? status.PERMISSION_DENIED : status.INVALID_ARGUMENT
               reject(code, error.message)
               return
             }
-            // After the hello, a frame changes nothing before the ledger has answered it: one the ledger was busy for is
-            // taken again shortly, off the event loop, for as long as a grant lasts. Its own checks still end a grant that
-            // ran out meanwhile.
-            if (!hello && home.busy?.(error) && performance.now() - (busySince ??= performance.now()) < DIAGNOSTIC_RENEWAL_MS) {
-              retry = setTimeout(take, LEDGER_RETRY_MS)
-              return
-            }
+            if (home.busy?.(error) === true) return reject(status.UNAVAILABLE, LEDGER_BUSY)
             reject(status.INTERNAL, 'Could not complete the worker exchange')
           }
         }
-        const take = (): void => {
-          retry = undefined
-          while (!finished && waiting.length > 0) {
-            const bytes = waiting[0]
-            if (bytes === undefined) return reject(status.INVALID_ARGUMENT, 'The worker exchange ended before completion')
-            receive(bytes)
-            if (retry !== undefined) return
-            waiting.shift()
-            busySince = undefined
-          }
-        }
-        // In order: frames that come while one waits for the ledger wait behind it.
-        call.on('data', (bytes: Buffer) => {
-          waiting.push(bytes)
-          if (retry === undefined) take()
-        })
-        call.once('end', () => {
-          waiting.push(undefined)
-          if (retry === undefined) take()
-        })
+        // Each frame asks the ledger before it changes anything (`frames.before`), but a hello's offer.
+        const frames = framesInOrder(
+          receive,
+          () => reject(status.INVALID_ARGUMENT, 'The worker exchange ended before completion'),
+          home.busy,
+        )
+        call.on('data', frames.push)
+        call.once('end', frames.end)
       },
     },
   )
