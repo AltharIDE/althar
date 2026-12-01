@@ -56,6 +56,7 @@ jobs:
       brand: ${{ steps.paths.outputs.brand }}
       report: ${{ steps.paths.outputs.report }}
       worker: ${{ steps.paths.outputs.worker }}
+      relay: ${{ steps.paths.outputs.relay }}
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
@@ -71,7 +72,7 @@ jobs:
         run: |
           bun -e '
             const changed = (await Bun.file(`${process.env.RUNNER_TEMP}/changed`).text()).split("\n").filter(Boolean)
-            for (const name of ["desktop", "harness", "host", "ui", "site", "brand", "report", "worker"]) {
+            for (const name of ["desktop", "harness", "host", "ui", "site", "brand", "report", "worker", "relay"]) {
               const workflow = Bun.YAML.parse(await Bun.file(`.github/workflows/${name}.yml`).text())
               const globs = workflow.on.pull_request.paths.map((path) => new Bun.Glob(path))
               console.log(`${name}=${changed.some((file) => globs.some((glob) => glob.match(file)))}`)
@@ -134,6 +135,11 @@ jobs:
     if: needs.changes.outputs.worker == 'true'
     uses: ./.github/workflows/worker.yml
 
+  relay:
+    needs: changes
+    if: needs.changes.outputs.relay == 'true'
+    uses: ./.github/workflows/relay.yml
+
   # Migration and ADR numbers, on every pull request and every group whatever they change: two pull requests that each
   # pass alone can take the same number. On a pull request its tree is main with it merged in; in the queue, main with
   # the group in, so the second of two that took a number is refused here before it lands
@@ -168,7 +174,7 @@ jobs:
   # runs.
   merge-queue:
     name: merge queue
-    needs: [changes, numbers, desktop, harness, host, ui, site, brand, report, worker]
+    needs: [changes, numbers, desktop, harness, host, ui, site, brand, report, worker, relay]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     # Long enough to wait out a pull request's own checks still going, whose longest jobs take 75 minutes at most.

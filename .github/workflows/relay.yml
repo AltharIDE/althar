@@ -1,0 +1,32 @@
+name: relay
+
+# The relay (apps/relay): formatting, Clippy, its unit and integration tests, and a build of the binary and the local
+# example. The integration tests run real nodes on loopback, a few seconds in all. The fuzz targets in apps/relay/fuzz
+# need nightly and run by hand.
+on:
+  # From queue.yml, for a pull request in the merge queue.
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/relay/**'
+      - '.github/workflows/relay.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Rust relay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked -p althar-relay --all-targets -- -D warnings
+      - run: cargo test --locked -p althar-relay
+      - run: cargo build --locked -p althar-relay --bins --examples
