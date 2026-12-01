@@ -107,7 +107,14 @@ describe('a window on another computer’s home', () => {
     held.unmount()
     // A home that has them, and keeps them from this window, says so as before.
     const far = onHomeWindow({}, without(SOCKET_CALLS, ['GetMachine']), every)
-    part(far, ['GetMachine'], [])
+    const kept = part(far, ['GetMachine'], [])
+    expect(await screen.findByText('Its computer stays on runner-1')).toBeTruthy()
+    expect(screen.getByText('Far.')).toBeTruthy()
+    expect(screen.queryByText(/is older than this one/)).toBeNull()
+    kept.unmount()
+    // So does an older one without a call no window on another computer may make, as updating it wouldn't give it.
+    const neither = onHomeWindow({}, SOCKET_CALLS, without(every, ['GetProjectTracker']))
+    part(neither, ['GetProjectTracker'], [])
     expect(await screen.findByText('Its computer stays on runner-1')).toBeTruthy()
     expect(screen.getByText('Far.')).toBeTruthy()
     expect(screen.queryByText(/is older than this one/)).toBeNull()

@@ -44,7 +44,7 @@ import type {
   ConnectionInfo,
   HomeFolders,
 } from '@althar/contracts'
-import { Api, homeLacks, SOCKET_CALLS } from '@althar/contracts'
+import { Api, homeLacks, SOCKET_CALLS, socketCanCall } from '@althar/contracts'
 import { vi } from 'vitest'
 
 import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/appPreferences'
@@ -1635,7 +1635,7 @@ export const onHomeWindow = (overrides: Partial<Client> = {}, calls: ReadonlyArr
   const fake = fakeClient({ ...overrides, connection: remoteConnection(calls, has) })
   const client = fake.client as unknown as Record<string, unknown>
   for (const tag of API_TAGS) {
-    const lacks = has !== undefined && !has.includes(tag)
+    const lacks = has !== undefined && !has.includes(tag) && socketCanCall(tag)
     if (calls.includes(tag) && !lacks) continue
     client[`${tag.slice(0, 1).toLowerCase()}${tag.slice(1)}`] = vi.fn(async () => Promise.reject(lacks ? homeLacks(tag) : refusedHere(tag)))
   }

@@ -2,6 +2,7 @@ import {
   API_VERSION,
   homeHas,
   homeLacks,
+  homeTooOldFor,
   homeVersionRefusal,
   IsCommand,
   refusingCalls,
@@ -371,14 +372,14 @@ export const connect = async (
   const command: Command =
     expected === undefined ? retryingCommand : <A>(run: (id: string) => Effect.Effect<A, unknown>) => settle(run(newCommandId()))
   // On another computer's home, a call is refused before it goes where the home doesn't have it, being of an older
-  // release, or doesn't take it from this window: by what it says this connection may call, where it says, else by what
-  // this app's own contracts allow a socket.
+  // release, though a window on another computer could make it there; or where the home doesn't take it from this
+  // window: by what it says this connection may call, where it says, else by what this app's own contracts allow a socket.
   const home = connection
   const api =
     home === undefined
       ? rawApi
       : refusingCalls(rawApi, (tag) => {
-          if (!homeHas(home, tag)) return homeLacks(tag)
+          if (homeTooOldFor(home, tag)) return homeLacks(tag)
           return (home.calls?.includes(tag) ?? socketCanCall(tag)) ? undefined : refusedHere(tag)
         })
   const written: Written = {
@@ -521,6 +522,9 @@ export const refusedHere = (tag: string) =>
 export const canCall = (client: Pick<Client, 'connection'>, tag: string) =>
   client.connection === undefined || (homeHas(client.connection, tag) && (client.connection.calls?.includes(tag) ?? false))
 
-/** Whether this window's home doesn't have a call at all, being of an older release: updating it there would give it. */
+/**
+ * Whether this window's home doesn't have a call it could make there, being of an older release: updating it there
+ * would give it. One a window on another computer can't make anyway is held as before, whatever the home's age.
+ */
 export const homeLacksCall = (client: Pick<Client, 'connection'>, tag: string) =>
-  client.connection !== undefined && !homeHas(client.connection, tag)
+  client.connection !== undefined && homeTooOldFor(client.connection, tag)

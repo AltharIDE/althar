@@ -54,13 +54,16 @@ describe('a client on a home of an older release', () => {
     Effect.scoped(
       Effect.gen(function* () {
         const { api } = yield* apiClient({ port: yield* older({ ...info, has: ['GetConnectionInfo'] }), identity })
-        const refused = yield* Effect.flip(api.GetMissedReports({}))
+        const refused = yield* Effect.flip(api.GetMachine({}))
         assert.instanceOf(refused, ApiError)
         assert.strictEqual(refused.reason, 'HomeLacks')
-        assert.strictEqual(refused.detail, 'GetMissedReports')
+        assert.strictEqual(refused.detail, 'GetMachine')
         assert.include(refused.message, 'This home runs an older Althar')
         assert.strictEqual((yield* Effect.flip(Stream.runDrain(api.Watch({})))).reason, 'HomeLacks')
         assert.deepStrictEqual((yield* api.GetConnectionInfo({})).has, ['GetConnectionInfo'])
+        // One a socket can't make on any home isn't put down to its age: it goes, and the home refuses it as before.
+        const went = yield* Effect.exit(api.GetMissedReports({}))
+        assert.include(Exit.isFailure(went) ? Cause.pretty(went.cause) : 'answered', 'Unknown request tag')
       }),
     ),
   )
@@ -70,7 +73,7 @@ describe('a client on a home of an older release', () => {
       Effect.gen(function* () {
         const { api } = yield* apiClient({ port: yield* older(info), identity })
         // The call goes, and the home doesn't know it.
-        const went = yield* Effect.exit(api.GetMissedReports({}))
+        const went = yield* Effect.exit(api.GetMachine({}))
         assert.include(Exit.isFailure(went) ? Cause.pretty(went.cause) : 'answered', 'Unknown request tag')
       }),
     ),

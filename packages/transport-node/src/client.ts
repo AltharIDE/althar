@@ -2,7 +2,7 @@ import {
   API_VERSION,
   Api,
   clientProtocol,
-  homeHas,
+  homeTooOldFor,
   homeLacks,
   homeVersionWords,
   refusingCalls,
@@ -36,7 +36,8 @@ export const openLocalConnection = (profile: string, expectedHome?: string) =>
 
 /**
  * Verify the RPC endpoint too, before handing any commands to its caller. Closing the scope disconnects only this client.
- * A call the home doesn't say it has, one of a newer release, is refused before it goes (`homeLacks`).
+ * A call the home doesn't say it has, one of a newer release this connection could make there, is refused before it
+ * goes (`homeLacks`).
  */
 export const apiClient = (connection: ApiConnection) =>
   Effect.gen(function* () {
@@ -54,7 +55,7 @@ export const apiClient = (connection: ApiConnection) =>
     if (info.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(info.apiVersion))
     if (info.position.homeId !== expected.homeId)
       return yield* transportError('HomeMismatch', 'The API endpoint returned history from another home.')
-    const api = refusingCalls(made, (tag) => (homeHas(info, tag) ? undefined : homeLacks(tag)))
+    const api = refusingCalls(made, (tag) => (homeTooOldFor(info, tag) ? homeLacks(tag) : undefined))
     return { api, info }
   }).pipe(
     Effect.timeoutOrElse({

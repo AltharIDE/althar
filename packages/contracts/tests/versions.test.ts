@@ -14,6 +14,7 @@ import {
   HOME_LACKS,
   homeHas,
   homeLacks,
+  homeTooOldFor,
   homeVersionRefusal,
   homeVersionWords,
   isKnownEvent,
@@ -63,6 +64,16 @@ describe('what a home has', () => {
     assert.isFalse(homeHas({ has: ['GetConnectionInfo'] }, 'GetMissedReports'))
     assert.isTrue(homeHas({ has: ['GetConnectionInfo'] }, 'GetConnectionInfo'))
     assert.isTrue(homeHas({}, 'GetMissedReports'))
+  })
+
+  it('is too old for a call it lacks only where this connection could make it there', () => {
+    const older = { identity, has: ['GetConnectionInfo'] }
+    // A socket may make GetMachine on a newer home: updating this one would give it.
+    assert.isTrue(homeTooOldFor(older, 'GetMachine'))
+    // It may make GetMissedReports on none, so the home's age isn't why it can't here.
+    assert.isFalse(homeTooOldFor(older, 'GetMissedReports'))
+    assert.isTrue(homeTooOldFor({ ...older, identity: { ...identity, role: 'paired_device' } }, 'GetMissedReports'))
+    assert.isFalse(homeTooOldFor({ identity }, 'GetMachine'))
   })
 })
 

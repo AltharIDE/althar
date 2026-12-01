@@ -216,6 +216,13 @@ export const socketCanCall = (tag: string): boolean => socketCalls.has(tag)
 const adminCalls: ReadonlySet<string> = new Set(
   [...Api.requests.values()].filter((rpc) => Context.get(rpc.annotations, AdminOnly)).map((rpc) => rpc._tag),
 )
+/**
+ * Whether a client's home lacks a call this connection could make there, being of an older release: what updating it
+ * would give. One a socket can't make by this client's contract, a socket's connection couldn't make on a newer home
+ * either, so the home's age isn't why.
+ */
+export const homeTooOldFor = (info: Pick<ConnectionInfo, 'has' | 'identity'>, tag: string): boolean =>
+  !homeHas(info, tag) && (info.identity.role !== 'socket' || socketCanCall(tag))
 /** The calls one socket may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of them. */
 export const socketCallsOf = (admin: boolean): ReadonlyArray<string> =>
   admin ? SOCKET_CALLS : SOCKET_CALLS.filter((tag) => !adminCalls.has(tag))
