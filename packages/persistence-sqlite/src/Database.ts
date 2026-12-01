@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node'
-import { Cause, Clock, type Duration, Effect, Exit, Layer, Schema } from 'effect'
+import { Cause, Clock, Duration, Effect, Exit, Layer, Schema } from 'effect'
 import { SqlClient, SqlError } from 'effect/sql'
 import { camelToSnake, snakeToCamel } from 'effect/String'
 
@@ -194,27 +194,27 @@ export const layer = (
     Effect.gen(function* () {
       yield* checkMaintenance(options.filename, options.maintenanceToken)
       // The readers' client is made from the writer's, once the store is open and migrated.
-      if (options.filename === ':memory:') return ReadLane.layer(null).pipe(Layer.provideMerge(opened(options.filename, false)))
+      if (options.filename === ':memory:') return ReadLane.over(opened(options.filename, false), null)
       const filename = yield* canonicalDatabase(options.filename)
       yield* ownDatabase(filename)
       yield* checkMaintenance(filename, options.maintenanceToken)
-      if (!readable) return ReadLane.layer(null).pipe(Layer.provideMerge(opened(filename, true)))
+      if (!readable) return ReadLane.over(opened(filename, true), null)
 
       // Acquire the original SQLite lock on upgrades so an older executable cannot
       // start against the old schema. Once migrated, older executables reject the
       // new schema and this process holds the separate ownership lock until exit.
       yield* Effect.scoped(Layer.build(opened(filename, true)))
-      return ReadLane.layer(filename).pipe(
-        Layer.provideMerge(
-          Layer.effectDiscard(
-            Effect.gen(function* () {
-              const sql = yield* SqlClient.SqlClient
-              yield* sql`PRAGMA synchronous = NORMAL`
-              yield* sql`PRAGMA foreign_keys = ON`
-              yield* checkMaintenance(filename, options.maintenanceToken)
-            }),
-          ).pipe(Layer.provideMerge(connection(filename))),
-        ),
+      return ReadLane.over(
+        Layer.effectDiscard(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            yield* sql`PRAGMA synchronous = NORMAL`
+            yield* sql`PRAGMA foreign_keys = ON`
+            yield* checkMaintenance(filename, options.maintenanceToken)
+          }),
+        ).pipe(Layer.provideMerge(connection(filename))),
+        // The readers wait for a lock as long as the writer, and keep as many statements.
+        { filename, busyTimeout: Duration.toMillis(options.busyTimeout ?? Duration.seconds(5)), keep: PREPARED },
       )
     }),
   )

@@ -9,28 +9,47 @@ import { camelToSnake, snakeToCamel } from 'effect/String'
 const MAX_WAITING = 32
 
 // Shared by the desktop, host and CLI bundles. The worker opens a read-only
-// connection and never borrows the writer connection or its transaction.
+// connection and never borrows the writer connection or its transaction. It
+// waits for a lock as long as the writer does, and keeps as many prepared
+// statements, the one used longest ago going first.
 const READER = `
 const { parentPort, workerData } = require('node:worker_threads')
 const { DatabaseSync } = require('node:sqlite')
-const db = new DatabaseSync(workerData, { readOnly: true })
-db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = 100')
+const db = new DatabaseSync(workerData.filename, { readOnly: true })
+db.exec('PRAGMA query_only = ON; PRAGMA busy_timeout = ' + workerData.busyTimeout)
 const prepared = new Map()
 parentPort.on('message', ({ id, query, params }) => {
   try {
     let statement = prepared.get(query)
     if (statement === undefined) {
       statement = db.prepare(query)
-      if (prepared.size >= 64) prepared.delete(prepared.keys().next().value)
-      prepared.set(query, statement)
-    }
+      if (prepared.size >= workerData.keep) prepared.delete(prepared.keys().next().value)
+    } else prepared.delete(query)
+    prepared.set(query, statement)
     parentPort.postMessage({ id, rows: statement.all(...params) })
   } catch (error) {
     parentPort.postMessage({ id, failed: { message: error.message, errcode: error.errcode } })
   }
 })`
 
+/** Where the readers read, how long they wait for a lock, and how many prepared statements each keeps: as the writer does. */
+export interface Readers {
+  readonly filename: string
+  readonly busyTimeout: number
+  readonly keep: number
+}
+
+/** A reader's worker, started for a lane. */
+export const reader = ({ filename, busyTimeout, keep }: Readers) =>
+  new Worker(READER, { eval: true, workerData: { filename, busyTimeout: Math.round(busyTimeout), keep }, execArgv: [] })
+
 type Rows = ReadonlyArray<Record<string, unknown>>
+
+/** A statement's rows, and which of the lane's workers, counted from its first, read them. */
+interface Answer {
+  readonly rows: Rows
+  readonly worker: number
+}
 
 type Reply =
   | { readonly id: number; readonly rows: Rows }
@@ -40,7 +59,7 @@ interface Job {
   readonly id: number
   readonly query: string
   readonly params: ReadonlyArray<unknown>
-  readonly finish: (result: Effect.Effect<Rows, SqlError.SqlError>) => void
+  readonly finish: (result: Effect.Effect<Answer, SqlError.SqlError>) => void
 }
 
 /** A statement, as SQL and its parameters, read to its rows as SQLite names their columns. */
@@ -51,8 +70,10 @@ const errorOf = (cause: unknown) =>
 // Names as the writer's client takes and gives them (Database.ts): snake_case in SQL, camelCase in TypeScript.
 const camel = Statement.defaultTransforms(snakeToCamel).array
 
-const lane = (filename: string) => {
+/** One lane: a worker that reads one statement at a time, started again as the next statement comes if it stopped. */
+export const lane = (readers: Readers, start: (readers: Readers) => Worker = reader) => {
   let worker: Worker | undefined
+  let started = 0
   let running: Job | undefined
   let next = 0
   const waiting: Job[] = []
@@ -78,16 +99,17 @@ const lane = (filename: string) => {
     running = job
     try {
       if (worker === undefined) {
-        const started = new Worker(READER, { eval: true, workerData: filename, execArgv: [] })
-        worker = started
-        started.on('error', (error) => void failed(started, error))
-        started.on('exit', () => void failed(started, new Error('The database reader stopped.')))
-        started.on('message', (reply: Reply) => {
+        const one = start(readers)
+        const number = (started += 1)
+        worker = one
+        one.on('error', (error) => void failed(one, error))
+        one.on('exit', () => void failed(one, new Error('The database reader stopped.')))
+        one.on('message', (reply: Reply) => {
           const current = running
-          if (worker !== started || current?.id !== reply.id) return
+          if (worker !== one || current?.id !== reply.id) return
           running = undefined
-          current.finish('failed' in reply ? Effect.fail(errorOf(reply.failed)) : Effect.succeed(reply.rows))
-          if (waiting.length === 0) started.unref()
+          current.finish('failed' in reply ? Effect.fail(errorOf(reply.failed)) : Effect.succeed({ rows: reply.rows, worker: number }))
+          if (waiting.length === 0) one.unref()
           send()
         })
       }
@@ -103,9 +125,9 @@ const lane = (filename: string) => {
    * writer: it waits for room, so however many reads come at once, each is answered, and the thread that answers the
    * person runs none of them. One whose caller stops waiting meanwhile leaves the lane.
    */
-  const run: Run = (query, params) =>
+  const ask = (query: string, params: ReadonlyArray<unknown>) =>
     room.withPermit(
-      Effect.callback<Rows, SqlError.SqlError>((resume) => {
+      Effect.callback<Answer, SqlError.SqlError>((resume) => {
         if (closed) {
           resume(Effect.fail(errorOf(new Error('The database reader closed.'))))
           return
@@ -121,7 +143,12 @@ const lane = (filename: string) => {
     )
 
   return {
-    run,
+    run: ((query, params) => Effect.map(ask(query, params), (answer) => answer.rows)) satisfies Run,
+    /*
+     * Where the store stands as this lane's connection sees it: SQLite's count of what other connections committed, as
+     * this one saw it, with which of the lane's workers it is, since a new one counts afresh.
+     */
+    version: Effect.map(ask('PRAGMA data_version', []), ({ rows, worker }) => `${worker} ${String(rows[0]?.['data_version'])}`),
     close: () => {
       closed = true
       return failed(worker, new Error('The database reader closed.'))
@@ -188,35 +215,64 @@ interface Reader {
    * reads still can. Where the store has no readers, as one in memory, its statements run on the writer, read-only.
    */
   readonly client: SqlClient.SqlClient
+  /**
+   * Where the store stands, as the reader `ReadPriority` names sees it: the same twice only where nothing was committed
+   * between, so whatever was read after the first saw all the second would. Where the store has no readers, the writer's
+   * count of the rows it changed, which waits for a write under way.
+   */
+  readonly version: Effect.Effect<string, SqlError.SqlError>
 }
 
 export const ReadPriority = Context.Reference<'background' | 'interactive'>('@althar/persistence-sqlite/ReadPriority', {
   defaultValue: () => 'background',
 })
 
+type Lanes = { readonly [Mode in 'background' | 'interactive']: ReturnType<typeof lane> } | null
+const Lanes = Context.Service<Lanes>('@althar/persistence-sqlite/ReadLane/Lanes')
+
 export class ReadLane extends Context.Service<ReadLane, Reader>()('@althar/persistence-sqlite/ReadLane') {
-  static layer(filename: string | null): Layer.Layer<ReadLane, never, SqlClient.SqlClient> {
-    return Layer.effect(
+  /**
+   * The store's readers beside its writer: two lanes, one for what the person waits on and one for the rest, with the
+   * client made from the writer once it is open. Started before the writer, they close after it, as before they took the
+   * screens' reads: what Althar closes above the store is closed before either. Without a file, there are none, and
+   * reads run on the writer, read-only.
+   */
+  static over<A, E, R>(writer: Layer.Layer<A, E, R>, readers: Readers | null) {
+    const lanes = Layer.effect(
+      Lanes,
+      readers === null
+        ? Effect.succeed(null)
+        : Effect.acquireRelease(
+            Effect.sync(() => ({ interactive: lane(readers), background: lane(readers) })),
+            (both) => Effect.promise(() => Promise.all([both.interactive.close(), both.background.close()])),
+          ),
+    )
+    const made = Layer.effect(
       ReadLane,
       Effect.gen(function* () {
         const writer = yield* SqlClient.SqlClient
-        if (filename === null) return { read: (statement) => statement, client: yield* readsOn(writer, readOnly(writer)) } satisfies Reader
-        const { foreground, background } = yield* Effect.acquireRelease(
-          Effect.sync(() => ({ foreground: lane(filename), background: lane(filename) })),
-          (lanes) => Effect.promise(() => Promise.all([lanes.foreground.close(), lanes.background.close()])),
-        )
-        const on = (mode: 'background' | 'interactive' | undefined) =>
-          Effect.map(ReadPriority, (current) => ((mode ?? current) === 'interactive' ? foreground : background))
-        const run: Run = (query, params) => Effect.flatMap(on(undefined), (one) => one.run(query, params))
+        const both = yield* Lanes
+        const on = (mode?: 'background' | 'interactive') =>
+          Effect.map(ReadPriority, (current) => (both === null ? null : both[mode ?? current]))
+        const run =
+          (mode?: 'background' | 'interactive'): Run =>
+          (query, params) =>
+            Effect.flatMap(on(mode), (one) => (one === null ? readOnly(writer)(query, params) : one.run(query, params)))
         return {
           read: <A>(statement: Statement.Statement<A>, mode?: 'background' | 'interactive') =>
-            Effect.flatMap(on(mode), (one) => {
+            Effect.suspend(() => {
               const [query, params] = statement.compile()
-              return Effect.map(one.run(query, params), (rows) => camel(rows) as ReadonlyArray<A>)
+              return Effect.map(run(mode)(query, params), (rows) => camel(rows) as ReadonlyArray<A>)
             }),
-          client: yield* readsOn(writer, run),
+          client: yield* readsOn(writer, run()),
+          version: Effect.flatMap(ReadPriority, (mode) =>
+            both === null
+              ? Effect.map(writer<{ written: number }>`SELECT total_changes() AS written`, ([row]) => String(row?.written ?? 0))
+              : Effect.map(both[mode].version, (version) => `${mode} ${version}`),
+          ),
         } satisfies Reader
       }),
     )
+    return made.pipe(Layer.provideMerge(writer), Layer.provide(lanes))
   }
 }
