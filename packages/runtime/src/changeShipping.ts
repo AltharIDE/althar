@@ -566,8 +566,11 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // An abandoned task whose change merged on its host after all is done too: what it made is in, so it isn't reopened.
       if (task?.state !== 'open' && task?.state !== 'abandoned') return
       // A round of work under way settles it when it ends, by what it left (ADR-034).
-      const [working] = yield* sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${taskId} AND state = 'running' LIMIT 1`
-      if (working !== undefined) return yield* touchCard(taskId)
+      const working = Effect.map(
+        sql<{ id: string }>`SELECT id FROM runs WHERE task_id = ${taskId} AND state = 'running' LIMIT 1`,
+        ([run]) => run !== undefined,
+      )
+      if (yield* working) return yield* touchCard(taskId)
       const { open, unmerged, someMerged } = yield* mergeOf(taskId)
       // Commits after a merged pull request are in none yet: a new one takes them.
       const after =
@@ -597,6 +600,8 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         Effect.flatMap(
           sql.withTransaction(
             Effect.gen(function* () {
+              // A round that opened while git looked settles it when it ends, as one under way before.
+              if (yield* working) return false
               const at = yield* timestamp
               // Done only from where this read it may be, before git's work: one reopened as a draft meanwhile is left a draft,
               // and the next settle, as its run ends, reads it again; one abandoned meanwhile is done all the same, as what it

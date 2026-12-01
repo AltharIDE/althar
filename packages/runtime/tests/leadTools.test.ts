@@ -107,7 +107,7 @@ const mergedAfterAll = (working: string, github: FakeService) =>
 
 /**
  * Settles the task, with `meanwhile` done after settling read where it stands and before it moves it: the first git it
- * runs in the worktree, asking what is in no pull request, waits for it.
+ * runs in the worktree to ask what is in no pull request, whether a commit is there (`rev-parse -q`), waits for it.
  */
 const settlingWhile = <E, R>(worktree: string, taskId: string, meanwhile: Effect.Effect<unknown, E, R>) =>
   Effect.gen(function* () {
@@ -119,17 +119,27 @@ const settlingWhile = <E, R>(worktree: string, taskId: string, meanwhile: Effect
     let held = false
     const holding = vi.spyOn(spawner, 'startApart').mockImplementation((...args) => {
       const [command] = args
-      if (held || command.command !== 'git' || command.cwd !== worktree) return spawn(...args)
+      if (
+        held ||
+        command.command !== 'git' ||
+        command.cwd !== worktree ||
+        !command.args.includes('rev-parse') ||
+        !command.args.includes('-q')
+      )
+        return spawn(...args)
       held = true
       reach()
       const started = going.then(() => spawn(...args))
       return { result: started.then((one) => one.result), stop: () => void started.then((one) => one.stop()) }
     })
-    const settling = yield* Effect.forkChild((yield* Changes).settleIfMerged(taskId))
-    yield* Effect.promise(() => reached)
-    yield* meanwhile
-    go()
-    yield* Fiber.join(settling).pipe(Effect.ensuring(Effect.sync(() => holding.mockRestore())))
+    const changes = yield* Changes
+    yield* Effect.gen(function* () {
+      const settling = yield* Effect.forkChild(changes.settleIfMerged(taskId))
+      yield* Effect.promise(() => reached)
+      yield* meanwhile
+      go()
+      yield* Fiber.join(settling)
+    }).pipe(Effect.ensuring(Effect.sync(() => holding.mockRestore())))
   })
 
 describe('a lead’s pull request tools, at their edges', () => {
@@ -338,6 +348,21 @@ describe('an abandoned task’s pull request that merges after all', () => {
       yield* settlingWhile(worktree, taskId, sql`UPDATE tasks SET state = 'abandoned' WHERE id = ${taskId}`)
       assert.strictEqual(yield* stateOf(taskId), 'done')
       assert.lengthOf(yield* sql`SELECT type FROM record_events WHERE aggregate_id = ${taskId} AND type = 'task.done'`, 1)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('leaves one whose round of work opened while settling it read git open, for that round to settle', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
+    github.addRepository(['meridian', 'api'])
+    return Effect.gen(function* () {
+      const { worktree, taskId } = yield* mergedAfterAll(working, github)
+      const sql = yield* SqlClient.SqlClient
+      // Read open with no run under way, and a round of work opened as git looks: the round settles it when it ends.
+      yield* sql`UPDATE tasks SET state = 'open', settled_at = NULL WHERE id = ${taskId}`
+      yield* settlingWhile(worktree, taskId, sql`UPDATE runs SET state = 'running' WHERE task_id = ${taskId}`)
+      assert.strictEqual(yield* stateOf(taskId), 'open')
+      assert.deepStrictEqual(yield* sql`SELECT type FROM record_events WHERE aggregate_id = ${taskId} AND type = 'task.done'`, [])
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 })
