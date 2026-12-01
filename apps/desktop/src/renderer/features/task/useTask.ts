@@ -1412,7 +1412,7 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     postReviewsFromNow: (draftId, automationId) =>
       act(async () => {
-        await client.setAutomationPostsReviews(automationId, true)
+        await client.setAutomationPostsReviews({ automationId, on: true })
         await client.postReviewDraft(draftId)
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.

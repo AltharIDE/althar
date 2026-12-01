@@ -354,7 +354,7 @@ describe('the window’s watch', () => {
 
   it('reads a project’s automations again as one changes or runs, and the page of the one it is, only while they show', async () => {
     const { client, cache, emit, read } = opened()
-    vi.mocked(client.getAutomation).mockImplementation(async (automationId: string) => ({
+    vi.mocked(client.getAutomation).mockImplementation(async ({ automationId }) => ({
       cursor: 6,
       automation: automationView({ id: automationId, projectId: automationId === 'auto9' ? 'p2' : 'p1' }),
     }))
@@ -369,7 +369,7 @@ describe('the window’s watch', () => {
       new QueryObserver(cache, read.automation('auto2')),
       new QueryObserver(cache, read.automation('auto9')),
     ].map((observer) => observer.subscribe(() => undefined))
-    const pages = () => vi.mocked(client.getAutomation).mock.calls.map(([id]) => id)
+    const pages = () => vi.mocked(client.getAutomation).mock.calls.map(([{ automationId }]) => automationId)
     // One changed: the tab, and its own page.
     emit(changed('automation', 'auto1', null, 'p1'))
     await settle()

@@ -63,7 +63,7 @@ export const useAutomations = (projectId: string): AutomationsModel => {
     (automationId: string) => {
       setError(null)
       hide([automationId])
-      client.deleteAutomation(automationId).then(
+      client.deleteAutomation({ automationId }).then(
         () => void cache.invalidateQueries({ queryKey: keys.automations(projectId) }),
         (failure: unknown) => {
           back(automationId)
@@ -192,7 +192,7 @@ export const useAutomation = (automationId: string): AutomationModel => {
         schedule: definition.schedule,
         work: definition.work.kind,
       }))
-      void send(() => client.changeAutomation(automationId, definition)).then(async () => {
+      void send(() => client.changeAutomation({ automationId, definition })).then(async () => {
         if (choice === null || write !== scopeWrite.current) return
         await cache.refetchQueries({ queryKey: keys.automation(automationId), exact: true })
         if (write === scopeWrite.current) setScope(null)
@@ -200,17 +200,17 @@ export const useAutomation = (automationId: string): AutomationModel => {
     },
     turnOn: () => {
       shown((was) => ({ ...was, ...shownAs.on, pausedBy: null, pauseReason: null }))
-      void send(() => client.turnOnAutomation(automationId))
+      void send(() => client.turnOnAutomation({ automationId }))
     },
     pause: () => {
       shown((was) => ({ ...was, ...shownAs.paused, pausedBy: 'person', pauseReason: null }))
-      void send(() => client.pauseAutomation(automationId))
+      void send(() => client.pauseAutomation({ automationId }))
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: busy from the press, the run shows once the runtime has started it.
-    runNow: () => void send(() => client.runAutomationNow(automationId)),
+    runNow: () => void send(() => client.runAutomationNow({ automationId })),
     setPostsReviews: (on) => {
       shown((was) => ({ ...was, postsReviews: on }))
-      void send(() => client.setAutomationPostsReviews(automationId, on))
+      void send(() => client.setAutomationPostsReviews({ automationId, on }))
     },
   }
 }
@@ -297,11 +297,13 @@ export const useAutomationActions = (projectId: string): AutomationActions => {
   }
   return {
     /* oxlint-disable althar/press-at-once -- The thread's card shows each press at once and holds it until it is read (AutomationInThread): these only read again once answered. */
-    turnOn: (automationId, itemId) => client.turnOnAutomation(automationId, itemId).finally(() => then(automationId)),
-    pause: (automationId) => client.pauseAutomation(automationId).finally(() => then(automationId)),
-    runNow: (automationId, itemId) => client.runAutomationNow(automationId, itemId).finally(() => then(automationId)),
-    undo: (itemId) => client.undoAutomationChange(itemId).finally(() => then()),
-    change: (automationId, definition) => client.changeAutomation(automationId, definition).finally(() => then(automationId)),
+    turnOn: (automationId, itemId) =>
+      client.turnOnAutomation({ automationId, ...(itemId === undefined ? {} : { itemId }) }).finally(() => then(automationId)),
+    pause: (automationId) => client.pauseAutomation({ automationId }).finally(() => then(automationId)),
+    runNow: (automationId, itemId) =>
+      client.runAutomationNow({ automationId, ...(itemId === undefined ? {} : { itemId }) }).finally(() => then(automationId)),
+    undo: (itemId) => client.undoAutomationChange({ itemId }).finally(() => then()),
+    change: (automationId, definition) => client.changeAutomation({ automationId, definition }).finally(() => then(automationId)),
     /* oxlint-enable althar/press-at-once */
   }
 }

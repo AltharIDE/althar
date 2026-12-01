@@ -197,9 +197,9 @@ export const reads = (client: Client) => ({
   // The runtime sends it whole on the feed whenever it changes, so it is read once a window, and again only by asking.
   planUsage: () => queryOptions({ queryKey: keys.planUsage, queryFn: () => client.getPlanUsage() }),
   automations: (projectId: string) =>
-    queryOptions({ queryKey: keys.automations(projectId), queryFn: () => client.getAutomations(projectId) }),
+    queryOptions({ queryKey: keys.automations(projectId), queryFn: () => client.getAutomations({ projectId }) }),
   automation: (automationId: string) =>
-    queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation(automationId), gcTime: 5 * 60_000 }),
+    queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation({ automationId }), gcTime: 5 * 60_000 }),
   skills: () => queryOptions({ queryKey: keys.skills, queryFn: () => client.listSkills() }),
   agentTools: (projectId: string | null) =>
     queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools(projectId) }),

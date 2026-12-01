@@ -36,8 +36,6 @@ import {
   type NewServer,
   type Attachment,
   type AutomationDefinition,
-  type AutomationSnapshot,
-  type AutomationsSnapshot,
   type BoardTask,
   type OnePressAction,
   type FoundAccount,
@@ -380,24 +378,12 @@ interface Written {
   ) => Promise<{ readonly kind: 'ran'; readonly trust: 'safe' | 'full'; readonly said: string } | { readonly kind: 'asks' }>
   /** Stop running it: its copy read only again, and its lead a reader. What it did, in words. */
   readonly stopRunning: (taskId: string) => Promise<string>
-  /** A project's automations, for its Automations tab. */
-  readonly getAutomations: (projectId: string) => Promise<AutomationsSnapshot>
-  /** One automation, for its own page: its definition, its limits and its runs. */
-  readonly getAutomation: (automationId: string) => Promise<AutomationSnapshot>
   /** Makes an automation in a project, on this Mac: proposed, waiting for the person to turn it on, unless `on`. Its id. */
   readonly makeAutomation: (input: {
     readonly projectId: string
     readonly definition: AutomationDefinition
     readonly on?: boolean
   }) => Promise<string>
-  /** The person changes an automation, the whole of it: it holds from its next run, and stays on where it is. */
-  readonly changeAutomation: (automationId: string, definition: AutomationDefinition) => Promise<void>
-  /** Turns an automation on, or back on; `itemId`, where the person did it from the coordinator's card asking it. */
-  readonly turnOnAutomation: (automationId: string, itemId?: string) => Promise<void>
-  /** Pauses an automation: nothing of it starts until it is turned on again. A run under way finishes. */
-  readonly pauseAutomation: (automationId: string) => Promise<void>
-  /** Runs an automation once now, with every limit a run has, whether it is on or not yet; `itemId`, from the coordinator's card asking it. */
-  readonly runAutomationNow: (automationId: string, itemId?: string) => Promise<void>
   /** Answers the coordinator's card asking to stop, hold, restart or settle a task: yes does it. */
   readonly answerTaskAsk: (itemId: string, yes: boolean) => Promise<void>
   /** Makes a small change a full task: its change is reviewed before it merges, by the reviewer its plan named. */
@@ -406,12 +392,6 @@ interface Written {
   readonly keepTheModel: (itemId: string) => Promise<void>
   /** Puts the move Auto made again, after Keep. */
   readonly undoTheModelMove: (itemId: string) => Promise<void>
-  /** Deletes an automation: nothing of it starts again. The tasks its runs made stay. */
-  readonly deleteAutomation: (automationId: string) => Promise<void>
-  /** Puts back what the coordinator changed an automation from, as its card in the thread shows it. */
-  readonly undoAutomationChange: (itemId: string) => Promise<void>
-  /** Whether an automation's reviews post themselves once drafted; an outside pull request's still waits. */
-  readonly setAutomationPostsReviews: (automationId: string, on: boolean) => Promise<void>
   /** Installs the version on a card the person read. */
   readonly approveSkill: (card: SkillReviewCard, replace: boolean) => Promise<InstalledSkill>
   readonly rollBackSkill: (id: string) => Promise<InstalledSkill>
@@ -1016,25 +996,14 @@ export const connect = async (
     dropChange: (taskId, change) => command((commandId) => api.DropChange({ commandId, taskId, change })),
     runIt: (taskId, how) => command((commandId) => api.RunIt({ commandId, taskId, ...(how === undefined ? {} : { how }) })),
     stopRunning: (taskId) => command((commandId) => api.StopRunning({ commandId, taskId })),
-    getAutomations: (projectId) => settle(api.GetAutomations({ projectId })),
-    getAutomation: (automationId) => settle(api.GetAutomation({ automationId })),
     makeAutomation: ({ projectId, definition, on }) =>
       command((commandId) => api.MakeAutomation({ commandId, projectId, definition, ...(on === undefined ? {} : { on }) })).then(
         (made) => made.automationId,
       ),
-    changeAutomation: (automationId, definition) => command((commandId) => api.ChangeAutomation({ commandId, automationId, definition })),
-    turnOnAutomation: (automationId, itemId) =>
-      command((commandId) => api.TurnOnAutomation({ commandId, automationId, ...(itemId === undefined ? {} : { itemId }) })),
-    pauseAutomation: (automationId) => command((commandId) => api.PauseAutomation({ commandId, automationId })),
-    runAutomationNow: (automationId, itemId) =>
-      command((commandId) => api.RunAutomationNow({ commandId, automationId, ...(itemId === undefined ? {} : { itemId }) })),
-    deleteAutomation: (automationId) => command((commandId) => api.DeleteAutomation({ commandId, automationId })),
     answerTaskAsk: (itemId, yes) => command((commandId) => api.AnswerTaskAsk({ commandId, itemId, yes })),
     makeItAFullTask: (taskId) => command((commandId) => api.MakeItAFullTask({ commandId, taskId })),
     keepTheModel: (itemId) => command((commandId) => api.KeepTheModel({ commandId, itemId })),
     undoTheModelMove: (itemId) => command((commandId) => api.UndoTheModelMove({ commandId, itemId })),
-    undoAutomationChange: (itemId) => command((commandId) => api.UndoAutomationChange({ commandId, itemId })),
-    setAutomationPostsReviews: (automationId, on) => command((commandId) => api.SetAutomationPostsReviews({ commandId, automationId, on })),
     approveSkill: (card, replace) =>
       command((commandId) => {
         const { repo, ref, sha, subpath } = card.source

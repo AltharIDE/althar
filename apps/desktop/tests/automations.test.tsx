@@ -245,13 +245,13 @@ describe('an automation’s page', () => {
     expect(screen.getByRole('button', { name: /Every weekday at 9:00/ })).toBeTruthy()
     expect(screen.queryByText('Automation · meridian')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Run now' }))
-    expect(client.runAutomationNow).toHaveBeenCalledWith('auto1')
+    expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1' })
     const on = screen.getByRole('switch', { name: 'On' })
     await userEvent.click(on)
-    expect(client.pauseAutomation).toHaveBeenCalledWith('auto1')
+    expect(client.pauseAutomation).toHaveBeenCalledWith({ automationId: 'auto1' })
     await waitFor(() => expect(screen.getByText('Paused')).toBeTruthy())
     await userEvent.click(screen.getByRole('switch', { name: 'On' }))
-    expect(client.turnOnAutomation).toHaveBeenCalledWith('auto1')
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1' })
     // A run with a task opens it; one that found nothing is its line alone.
     await userEvent.click(screen.getByRole('button', { name: /Review #264/ }))
     expect(onTask).toHaveBeenCalledWith('th9')
@@ -267,7 +267,10 @@ describe('an automation’s page', () => {
     await screen.findByRole('heading', { name: 'Morning review' })
     await userEvent.click(screen.getByRole('button', { name: /Every weekday at 9:00/ }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Every Friday at 16:00' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith('auto1', definition({ schedule: { every: 'week', days: [5], at: '16:00' } }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: definition({ schedule: { every: 'week', days: [5], at: '16:00' } }),
+    })
     // Shown at once, before it is read back.
     expect(await screen.findByRole('button', { name: /Every Friday at 16:00/ })).toBeTruthy()
 
@@ -276,19 +279,28 @@ describe('an automation’s page', () => {
     await userEvent.clear(prompt)
     await userEvent.type(prompt, 'Review the new ones.')
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith('auto1', expect.objectContaining({ prompt: 'Review the new ones.' }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ prompt: 'Review the new ones.' }),
+    })
 
     await userEvent.click(screen.getByRole('button', { name: 'More' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }))
     const name = await screen.findByRole('textbox', { name: 'Name' })
     await userEvent.clear(name)
     await userEvent.type(name, 'Review of the morning{Enter}')
-    expect(client.changeAutomation).toHaveBeenLastCalledWith('auto1', expect.objectContaining({ name: 'Review of the morning' }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ name: 'Review of the morning' }),
+    })
 
     await userEvent.click(screen.getByRole('switch', { name: 'Allow everything' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith('auto1', expect.objectContaining({ allowEverything: false }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ allowEverything: false }),
+    })
     await userEvent.click(screen.getByRole('switch', { name: 'Post its reviews without asking' }))
-    expect(client.setAutomationPostsReviews).toHaveBeenCalledWith('auto1', true)
+    expect(client.setAutomationPostsReviews).toHaveBeenCalledWith({ automationId: 'auto1', on: true })
     expect(screen.getByText(/One, after your own work/)).toBeTruthy()
     expect(screen.getByText(/Pauses after three in a row/)).toBeTruthy()
     // A review ends in no pull request of its own: no limit on them.
@@ -302,7 +314,7 @@ describe('an automation’s page', () => {
     const getAutomation = vi.fn(async () => ({ cursor: 6, automation: automationView({ definition: saved }) }))
     const { client } = fakeClient({
       getAutomation,
-      changeAutomation: vi.fn(async (_id, next) => {
+      changeAutomation: vi.fn(async ({ definition: next }) => {
         await writing.promise
         saved = next
       }),
@@ -323,10 +335,10 @@ describe('an automation’s page', () => {
     await userEvent.click(field)
     await userEvent.click(screen.getByRole('option', { name: 'Only those that ask for my review' }))
     expect(field.textContent).toContain('Only those that ask for my review')
-    expect(client.changeAutomation).toHaveBeenLastCalledWith(
-      'auto1',
-      expect.objectContaining({ work: { kind: 'review', reviewRequested: true } }),
-    )
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ work: { kind: 'review', reviewRequested: true } }),
+    })
     await act(async () => {
       stale.resolve()
       await reading
@@ -353,28 +365,42 @@ describe('an automation’s page', () => {
     expect(screen.getByText('Open pull requests')).toBeTruthy()
     expect(screen.queryByRole('combobox', { name: 'Pull requests to review' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Add a reviewer' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith(
-      'auto1',
-      expect.objectContaining({ work: { kind: 'task', review: { agentId: 'codex', model: null, effort: null }, end: 'draft' } }),
-    )
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({
+        work: { kind: 'task', review: { agentId: 'codex', model: null, effort: null }, end: 'draft' },
+      }),
+    })
     await userEvent.click(await screen.findByRole('button', { name: 'Skip' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith(
-      'auto1',
-      expect.objectContaining({ work: { kind: 'task', review: null, end: 'draft' } }),
-    )
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ work: { kind: 'task', review: null, end: 'draft' } }),
+    })
     await userEvent.click(screen.getByRole('button', { name: /Open a draft pull request/ }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Review each new pull request' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith('auto1', expect.objectContaining({ work: { kind: 'review' } }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ work: { kind: 'review' } }),
+    })
     expect(screen.getByRole('combobox', { name: 'Pull requests to review' }).textContent).toContain('Every pull request')
     await userEvent.click(screen.getByRole('combobox', { name: 'Stops after' }))
     await userEvent.click(await screen.findByRole('option', { name: '1½ hours' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith('auto1', expect.objectContaining({ minutes: 90 }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ minutes: 90 }),
+    })
     await userEvent.click(screen.getByRole('combobox', { name: 'If the Mac is asleep' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Skip it, and wait for the next time' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith('auto1', expect.objectContaining({ late: 'skip' }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ late: 'skip' }),
+    })
     await userEvent.click(screen.getByRole('combobox', { name: 'If the Mac is asleep' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Run once when it’s back, if it’s not too late' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith('auto1', expect.objectContaining({ late: 'once' }))
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ late: 'once' }),
+    })
   })
 
   it('changes who leads each run and who reviews it in the window’s model picker', async () => {
@@ -391,21 +417,21 @@ describe('an automation’s page', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Lead for each run/ }))
     await userEvent.click(await screen.findByRole('radio', { name: 'High' }))
     await waitFor(() =>
-      expect(client.changeAutomation).toHaveBeenLastCalledWith(
-        'auto1',
-        expect.objectContaining({ lead: expect.objectContaining({ effort: 'high' }) }),
-      ),
+      expect(client.changeAutomation).toHaveBeenLastCalledWith({
+        automationId: 'auto1',
+        definition: expect.objectContaining({ lead: expect.objectContaining({ effort: 'high' }) }),
+      }),
     )
     await userEvent.keyboard('{Escape}')
     await userEvent.click(await screen.findByRole('button', { name: /^Reviewer for each run/ }))
     await userEvent.click(await screen.findByRole('radio', { name: 'Low' }))
     await waitFor(() =>
-      expect(client.changeAutomation).toHaveBeenLastCalledWith(
-        'auto1',
-        expect.objectContaining({
+      expect(client.changeAutomation).toHaveBeenLastCalledWith({
+        automationId: 'auto1',
+        definition: expect.objectContaining({
           work: { kind: 'task', review: expect.objectContaining({ agentId: 'codex', effort: 'low' }), end: null },
         }),
-      ),
+      }),
     )
   })
 
@@ -437,10 +463,10 @@ describe('an automation’s page', () => {
     await userEvent.clear(screen.getByLabelText('Time'))
     await userEvent.type(screen.getByLabelText('Time'), '07:30')
     await userEvent.click(screen.getByRole('button', { name: 'Done' }))
-    expect(client.changeAutomation).toHaveBeenLastCalledWith(
-      'auto1',
-      expect.objectContaining({ schedule: { every: 'week', days: [5], at: '07:30' } }),
-    )
+    expect(client.changeAutomation).toHaveBeenLastCalledWith({
+      automationId: 'auto1',
+      definition: expect.objectContaining({ schedule: { every: 'week', days: [5], at: '07:30' } }),
+    })
     expect(await screen.findByRole('button', { name: /Every Friday at 7:30/ })).toBeTruthy()
   })
 
@@ -471,9 +497,9 @@ describe('an automation’s page', () => {
     expect(screen.getByText('Failed three times in a row.')).toBeTruthy()
     expect(screen.getAllByText('Paused itself').length).toBeGreaterThan(0)
     await userEvent.click(screen.getByRole('button', { name: 'Run it now' }))
-    expect(client.runAutomationNow).toHaveBeenCalledWith('auto1')
+    expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1' })
     await userEvent.click(screen.getByRole('button', { name: 'Turn it back on' }))
-    expect(client.turnOnAutomation).toHaveBeenCalledWith('auto1')
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1' })
   })
 
   it('not turned on yet: tries it once now, or turns it on', async () => {
@@ -486,9 +512,9 @@ describe('an automation’s page', () => {
     // It runs next as its schedule says, though the runtime hasn't said.
     expect(screen.getByText('next tomorrow')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Try it once now' }))
-    expect(client.runAutomationNow).toHaveBeenCalledWith('auto1')
+    expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1' })
     await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
-    expect(client.turnOnAutomation).toHaveBeenCalledWith('auto1')
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1' })
   })
 
   it('is deleted, asked first, and goes back to the tab at once, gone from it though a read from before lands', async () => {
@@ -500,7 +526,7 @@ describe('an automation’s page', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
     const dialog = await screen.findByRole('dialog', { name: 'Delete Morning review?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
-    expect(client.deleteAutomation).toHaveBeenCalledWith('auto1')
+    expect(client.deleteAutomation).toHaveBeenCalledWith({ automationId: 'auto1' })
     // Back on the tab, with the runtime still to answer: it isn't there, though the tab reads it as it was.
     expect(opened()).toBe('the tab')
     await waitFor(() => expect(getAutomations).toHaveBeenCalled())
@@ -626,7 +652,7 @@ describe('a new automation', () => {
     expect(client.runAutomationNow).not.toHaveBeenCalled()
     expect(await screen.findByText('Off until you turn it on')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Try it once now' }))
-    expect(client.runAutomationNow).toHaveBeenCalledWith('auto2')
+    expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto2' })
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Turn on' })).toBeTruthy()
   })

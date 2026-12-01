@@ -762,7 +762,7 @@ describe('a task', () => {
     expect(fromNow).toHaveLength(1)
     await userEvent.click(fromNow[0] as HTMLElement)
     await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith('rdr_1'))
-    expect(client.setAutomationPostsReviews).toHaveBeenCalledWith('auto1', true)
+    expect(client.setAutomationPostsReviews).toHaveBeenCalledWith({ automationId: 'auto1', on: true })
     expect(vi.mocked(client.setAutomationPostsReviews).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(client.postReviewDraft).mock.invocationCallOrder[0] ?? 0,
     )
