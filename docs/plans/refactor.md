@@ -624,9 +624,13 @@ process (3.7).
   Claude Code and Codex as other tools, whose stores Althar reads
   (`OtherTool`, in `elsewhere/`), and the names agents credit themselves by
   in commits say why on their own. A regex and a string's start or end are left alone, as a model's
-  name and a program's path share an agent's. Along the way, a sign-in to
-  another host forgets that account's agent's models, where it named
-  Copilot. Left: OpenCode's providers' plans in the runtime, which compares
+  name and a program's path share an agent's. Along the way, a terminal
+  sign-in to another host (only Copilot CLI's line takes one; native
+  Copilot's own sign-in takes one too, as before) forgets that account's
+  agent's models, where it named Copilot, read before it signs in; and a
+  session's notice of one of the person's servers is kept under the agent
+  its format says keeps it (Claude Code's `_meta`), where it was kept under
+  `claude` whatever the agent. Left: OpenCode's providers' plans in the runtime, which compares
   their ids, not an agent's (Go's reading and its week in `PlanUsage` and
   `Spending`, `opencode-go` 9 times), where OpenCode's entry could say its
   plans' ways; the words that name the agent with a way of its own
@@ -635,7 +639,13 @@ process (3.7).
   settings key), its one loop's; the desktop's comparisons of an agent's id
   (19) and the host's (3), which the lint doesn't reach; and an agent's id
   named as a value, as a default lead is `claude-code`, which the lint lets
-  pass.
+  pass. Among those values, what the person's agents' keepers could say:
+  where each keeps its settings, which their commands are run with
+  (`commandEnv` sets Codex's `CODEX_HOME`, its variables are listed by name),
+  where their commands are (the PATH adds OpenCode's `~/.opencode/bin`), a
+  plugin's skills read from Claude Code's `~/.claude` (`pluginSkills`), and
+  skill sync's owner of a folder falling back to `claude` for its type, a
+  folder there being always one of theirs.
 
 - **3.4 The fake agent split, with no fake reading the briefs (M).** Landed, its
   first slice: a runtime test says what the fake agent does, turn by turn, in
