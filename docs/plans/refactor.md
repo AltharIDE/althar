@@ -145,10 +145,12 @@ Guard the wire and remove the busywork that made every later step expensive.
   On the writer stay, each saying why: the change feed, the card watcher and
   what Nudges counts, which the ledger wakes inside the transaction that
   wrote, and the line comments a message keeps as it is sent; their count is
-  a measure. Left: what a screen's read reads through another service
-  (Changes, Busy, Sessions, Limits) runs on the writer still, as each holds
-  its own client, and so does the part of a read in a transaction (a thread's
-  gallery, kept as it is read); the feed and the watcher can move once the
+  a measure. Left: a screen's read still makes a few statements on the
+  writer, which wait for a write under way: what it reads through another
+  service (Changes, Busy, Sessions, Limits), as each holds its own client,
+  the part of it in a transaction (a thread's gallery, kept as it is read),
+  the count the board and the home share a read under way by, and the feed
+  position the API checks after it; the feed and the watcher can move once the
   ledger wakes them after the commit (`afterCommit`); each statement is a
   round trip through the runtime's thread, so a read of many small statements
   takes longer while that thread is busy, which the by-hand responsiveness run

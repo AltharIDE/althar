@@ -144,8 +144,8 @@ export const queriesKit = Effect.gen(function* () {
    * A read a screen waits on, on the store's readers (persistence-sqlite's readLane.ts), inside `run`: each statement it
    * makes outside a transaction reads what was committed, on a worker, so it never waits for the writer nor holds up the
    * thread that answers the person. What it does in a transaction, as a thread keeps its gallery as it reads, is the
-   * writer's; so is what it reads through another service, which reads with its own client. A read after a command reads
-   * what the command did, as the command answers once it is committed.
+   * writer's; so is what it reads through another service, which reads with its own client, and what `sharing` counts.
+   * A read after a command reads what the command did, as the command answers once it is committed.
    */
   const onReaders = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, SqlClient.SqlClient, reader.client)
 

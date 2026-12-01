@@ -16,7 +16,8 @@ import { repository, runtime } from './support'
 
 /*
  * What a screen reads runs on the store's readers (queries/kit.ts `onReaders`), off the thread that answers the person.
- * It reads what was committed, so it never waits for the writer, and a read after a command has what the command did.
+ * Its statements read what was committed, so none waits for a write under way, and a read after a command has what the
+ * command did.
  * However many reads come at once, each is answered: past what a reader holds, a statement waits for room.
  */
 
