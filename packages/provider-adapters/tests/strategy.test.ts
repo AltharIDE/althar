@@ -103,6 +103,13 @@ describe('each agent’s strategy', () => {
     assert.deepStrictEqual(connected.strategy, PLAIN_STRATEGY)
   })
 
+  it('is what the runtime asks for every agent the lint knows by its id, and the lint knows them all', async () => {
+    // The lint that refuses an agent's id decided by in the runtime (lint/agents.js) reads the registry's ids, and the
+    // person's Claude Code's: an agent added here is one it refuses too.
+    const lint = (await import(new URL('../../../lint/agents.js', import.meta.url).href)) as { AGENT_IDS: ReadonlySet<string> }
+    assert.deepStrictEqual([...lint.AGENT_IDS].sort(), [...Object.keys(agents), 'claude'].sort())
+  })
+
   it('reads OpenCode Go through Go’s key or an OpenCode Console sign-in, and through nothing else', () => {
     assert.isTrue(goReadable([{ provider: 'opencode-go' }]))
     assert.isTrue(goReadable([{ provider: 'anthropic' }, { provider: 'opencode' }]))
