@@ -1570,6 +1570,12 @@ it.live('opens Copilot CLI on the selected enterprise host and reports that host
       )
       assert.strictEqual(rejected.reason, 'AccountRefused')
       assert.lengthOf(opened, count)
+      // An account that isn't there is refused as it was without a host, opening nothing.
+      const gone = yield* Effect.flip(client.SignInAccount({ commandId: commandId(), accountId: 'acc_gone', host: 'company.ghe.com' }))
+      const plain = yield* Effect.flip(client.SignInAccount({ commandId: commandId(), accountId: 'acc_gone' }))
+      assert.strictEqual(gone.reason, plain.reason)
+      assert.strictEqual(gone.message, plain.message)
+      assert.lengthOf(opened, count)
     }),
   ),
 )

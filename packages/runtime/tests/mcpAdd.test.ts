@@ -1,13 +1,13 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { agentServers } from '@althar/provider-adapters'
+import { agentServers, asCodexWrites, claudeLines, codexLines, openCodeLines } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { addServer, removeServer, serverDetail } from '../src/mcpAdd'
 import { setToolRoles } from '../src/agentTools'
-import { asCodexWrites, claudeLines, codexLines, mask, openCodeLines } from '../src/mcpLines'
+import { mask } from '../src/mcpLines'
 import { keepOut, readRecord, reconcile, syncState, turnOn, writeRecord } from '../src/mcpSync'
 import { Projects } from '../src/Projects'
 import * as Runtime from '../src/Runtime'

@@ -35,6 +35,7 @@ import { projectTracker } from './projectTracker'
 import { DESCRIPTION_LENGTH, descriptionWords } from './pullRequestWords'
 import { indexTask } from './searchRows'
 import { addItem, updateItem } from './threads'
+import { contentOf } from './itemContent'
 import { defineTool } from './toolDefinition'
 import { ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
@@ -456,14 +457,20 @@ export class Issues extends Context.Service<
       const unfurlInput = (commandId: string) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const [said] = yield* sql<{ itemId: string; projectId: ProjectId; body: string }>`
-            SELECT i.id AS item_id, i.project_id, u.body FROM user_inputs u JOIN thread_items i ON i.user_input_id = u.id
+          const [said] = yield* sql<{ itemId: string; projectId: ProjectId; body: string; content: string }>`
+            SELECT i.id AS item_id, i.project_id, u.body, i.content FROM user_inputs u JOIN thread_items i ON i.user_input_id = u.id
             WHERE u.command_id = ${commandId} LIMIT 1`
           if (said === undefined) return
           const links = linksIn(said.body).slice(0, UNFURLED)
           if (links.length === 0) return
           const unfurled = (yield* Effect.forEach(links, unfurl, { concurrency: 3 })).filter((found) => found !== null)
-          if (unfurled.length > 0) yield* updateItem(said.projectId, said.itemId, { text: said.body, links: unfurled })
+          // Beside what else the message keeps: who sent it, and the pictures, files and line comments it went with.
+          if (unfurled.length > 0)
+            yield* updateItem(said.projectId, said.itemId, 'user_message', {
+              ...contentOf('user_message', said.content),
+              text: said.body,
+              links: unfurled,
+            })
         })
 
       const readOf = (text: string, projectId?: string): Effect.Effect<IssueRead, unknown, Store> =>

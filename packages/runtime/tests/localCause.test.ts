@@ -1,4 +1,5 @@
 import type { ProjectId } from '@althar/domain'
+import { type AgentDefinition, agents as registry } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -14,7 +15,7 @@ import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import { stuckOf } from '../src/queries/calls'
 import * as Runtime from '../src/Runtime'
-import { askToFix, codexHomeOf, diagnose } from '../src/startCause'
+import { askToFix, diagnose, sessionLogs } from '../src/startCause'
 import { items, repository, runtime, until } from './support'
 
 /*
@@ -220,11 +221,11 @@ describe('a step whose agent fails for a reason on this computer', () => {
       const closed = yield* Effect.flip(askToFix(call?.id ?? '', yield* Runtime.envelope('attention.fix_with_coordinator', {})))
       assert.strictEqual(closed._tag, 'AttentionClosed')
       // Another agent's own words are read without Codex's log, and a task with no checkout here keeps the path it said.
-      const homeOf = () => Effect.succeed(path)
+      const logOf = () => Effect.succeed('')
       const said = "Error: ENOTDIR: not a directory, open '/elsewhere/.claude/settings.json'"
-      const claude = yield* diagnose({ taskId: task.taskId, agentId: 'claude-code', deviceId: 'dev_elsewhere', said, homeOf })
+      const claude = yield* diagnose({ taskId: task.taskId, agentId: 'claude-code', deviceId: 'dev_elsewhere', said, logOf })
       assert.isDefined(claude)
-      assert.isUndefined(yield* diagnose({ taskId: 'task_none', agentId: 'codex', deviceId: 'dev_elsewhere', said: 'boom', homeOf }))
+      assert.isUndefined(yield* diagnose({ taskId: 'task_none', agentId: 'codex', deviceId: 'dev_elsewhere', said: 'boom', logOf }))
     }).pipe(Effect.provide(layer))
   })
 
@@ -277,18 +278,33 @@ describe('a step whose agent fails for a reason on this computer', () => {
   )
 })
 
-describe('the Codex home a cause is read from', () => {
-  it.effect('is the account’s own, as its sessions run with it, else the usual one', () =>
+describe('the log a cause is read from', () => {
+  it.effect('is its agent’s own, read with the account’s environment as its sessions run, else none, and only where it keeps one', () =>
     Effect.gen(function* () {
       const account = { id: 'acc_work', agentId: 'codex', name: 'Work', home: null, position: 1 } as never
-      const homeOf = codexHomeOf({
-        get: (id) => (id === 'acc_work' ? Effect.succeed(account) : Effect.fail('missing')),
-        env: () => ({ CODEX_HOME: '/accounts/codex-work' }),
-      })
-      assert.strictEqual(yield* homeOf('acc_work'), '/accounts/codex-work')
-      process.env['CODEX_HOME'] = '/usual/codex'
-      assert.strictEqual(yield* homeOf(null), '/usual/codex')
-      assert.strictEqual(yield* homeOf('acc_gone'), '/usual/codex')
+      const read: Array<Readonly<Record<string, string>>> = []
+      // Codex's strategy, its log read where the test can see what it was given.
+      const codex: AgentDefinition = {
+        ...registry.codex,
+        strategy: { ...registry.codex.strategy, sessionLog: async (env) => (read.push(env), 'logged') },
+      }
+      const logOf = sessionLogs(
+        {
+          get: (id) => (id === 'acc_work' ? Effect.succeed(account) : Effect.fail('missing')),
+          env: () => ({ CODEX_HOME: '/accounts/codex-work' }),
+        },
+        { list: [{ definition: codex }, { definition: registry['claude-code'] }] },
+      )
+      const turn = { id: 'thread_1', since: 0 }
+      assert.strictEqual(yield* logOf('codex', 'acc_work', turn), 'logged')
+      assert.strictEqual(yield* logOf('codex', null, turn), 'logged')
+      assert.strictEqual(yield* logOf('codex', 'acc_gone', turn), 'logged')
+      // Its usual account, and one gone, run with nothing of their own: the agent's own usual home.
+      assert.deepStrictEqual(read, [{ CODEX_HOME: '/accounts/codex-work' }, {}, {}])
+      // Claude Code keeps no such log, and an agent the runtime doesn't know has none.
+      assert.strictEqual(yield* logOf('claude-code', 'acc_work', turn), '')
+      assert.strictEqual(yield* logOf('acp-mine', null, turn), '')
+      assert.strictEqual(read.length, 3)
     }),
   )
 })

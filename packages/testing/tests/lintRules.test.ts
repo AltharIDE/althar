@@ -30,6 +30,7 @@ const callsInAreas = await rule('areas.js', 'callsInAreas')
 const callRules = await rule('areas.js', 'callRules')
 const statusWords = await rule('words.js', 'statusWords')
 const noHostNames = await rule('hosts.js', 'noHostNames')
+const noAgentIds = await rule('agents.js', 'noAgentIds')
 const layers = await rule('layers.js', 'layers')
 
 const tsx = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'tsx' } } })
@@ -653,6 +654,109 @@ check(ts, 'no-host-names', noHostNames, {
     { code: `const ALLOWED = { GitHub: 5_000 }`, errors: [{ messageId: 'keyed', data: { name: 'GitHub' } }] },
     // A key that only happens to be one is named otherwise.
     { code: `const said = { github }`, errors: [{ messageId: 'keyed', data: { name: 'github' } }] },
+  ],
+})
+
+check(ts, 'no-agent-ids', noAgentIds, {
+  valid: [
+    // What differs is the agent's strategy, or the person's agent's keeper, to say.
+    `if (definition.strategy.compacts) compact()`,
+    `const lists = definition.strategy.usage === 'listing'`,
+    `const { program, keeps } = keeperOf(agent)`,
+    `if (definition.native !== undefined) return copilot.status(account.id)`,
+    // An agent named where nothing is decided by it: a value it is given, a default lead, a list of every agent.
+    `const wanted = agentId ?? implement?.agentId ?? 'claude-code'`,
+    `noteServerStatus(io, 'claude', server.name, status)`,
+    `const BROUGHT = [{ tool: 'codex', agentId: 'codex', programs: ['codex'] }]`,
+    `export const SYNCED_AGENTS = ['claude', 'codex', 'opencode'] as const`,
+    // Another id, a provider's, and an agent's id read off a value rather than compared.
+    `if (provider === 'openai') week()`,
+    `if (credential.provider === 'opencode-go') go()`,
+    `const { codex } = places`,
+    `const home = places.claude`,
+    // A model's name, a program's path and a call's name: a start, a regex, another case.
+    `if (model.startsWith('claude-')) anthropic()`,
+    `const openAi = /\\b(gpt[- ]|codex\\b|o[1-9]\\b)/.test(name)`,
+    `if (path.endsWith('/codex')) found()`,
+    `const handlers = { OpenCode: open, OpenInEditor: open }`,
+    `if (name === 'Codex') say()`,
+    // A list nothing looks in, an id held and given as a value, and lookups that name no agent.
+    `const LISTED = ['claude', 'codex']\nconst all = [...LISTED, 'aider']`,
+    `const LEAD = 'claude-code'\nconst lead = { agentId: LEAD, model: null }`,
+    `const lead = 'claude-code'\nconst same = agentId === other`,
+    // Rows found by a field, each naming its agent among its facts, as the registry's entries are found by their id.
+    `const TOOLS = [{ tool: 'codex', name: 'Codex' }]\nconst tool = TOOLS.find((one) => one.tool === given)`,
+    // A table made for every agent, a set of other names, and a key from a constant that holds no agent's id.
+    `const none = Object.fromEntries(SYNCED_AGENTS.map((agent) => [agent, []]))`,
+    `const HOSTS = ['github']\nconst hosted = new Set(HOSTS)`,
+    `const KEY = 'tool'\nconst row = { [KEY]: 1 }`,
+    `const known = Object.keys(table).includes(key)`,
+  ],
+  invalid: [
+    { code: `if (account.agentId === 'copilot') host()`, errors: [{ messageId: 'named', data: { name: 'copilot' } }] },
+    { code: `const words = 'codex' !== agentId ? a : b`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    {
+      code: `const compacts = id === 'claude-code' || id === 'codex' || id === 'opencode'`,
+      errors: [
+        { messageId: 'named', data: { name: 'claude-code' } },
+        { messageId: 'named', data: { name: 'codex' } },
+        { messageId: 'named', data: { name: 'opencode' } },
+      ],
+    },
+    { code: `if (agent == 'claude') run()`, errors: [{ messageId: 'named', data: { name: 'claude' } }] },
+    { code: `const native = definition.native === \`copilot\``, errors: [{ messageId: 'named', data: { name: 'copilot' } }] },
+    { code: `const shared = 'codex' in week`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    {
+      code: `const switchers = (agentId) => {\n  switch (agentId) {\n    case 'codex':\n      return codexProfiles\n    default:\n      return []\n  }\n}`,
+      errors: [{ messageId: 'named', data: { name: 'codex' } }],
+    },
+    // Under a cast, through Object.is, matched, in a list written there or held, in a set or a map.
+    { code: `if (agentId === ('codex' as AgentId)) app()`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    { code: `const kimi = Object.is(agentId, 'kimi')`, errors: [{ messageId: 'named', data: { name: 'kimi' } }] },
+    { code: `const listed = ids.includes('opencode')`, errors: [{ messageId: 'named', data: { name: 'opencode' } }] },
+    { code: `const any = HOMES.has('grok')`, errors: [{ messageId: 'named', data: { name: 'grok' } }] },
+    { code: `const two = ['codex', 'opencode'].includes(agentId)`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    {
+      code: `const WEEK = ['codex', 'opencode'] as const\nconst draws = WEEK.includes(agentId)`,
+      errors: [{ messageId: 'named', data: { name: 'codex' } }],
+    },
+    { code: `const ONE = new Set(['mistral-vibe'])`, errors: [{ messageId: 'named', data: { name: 'mistral-vibe' } }] },
+    { code: `const MAKERS = new Map([['codex', 'OpenAI']])`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    // A table by agent decides by its id as a comparison does, however its key is written.
+    {
+      code: `const AGENT_MAKERS = { 'claude-code': 'Anthropic', codex: 'OpenAI' }`,
+      errors: [
+        { messageId: 'keyed', data: { name: 'claude-code' } },
+        { messageId: 'keyed', data: { name: 'codex' } },
+      ],
+    },
+    { code: `const plans = { ['opencode']: 'OpenCode' }`, errors: [{ messageId: 'keyed', data: { name: 'opencode' } }] },
+    {
+      code: `const none = { claude: [], codex: [], opencode: [] }`,
+      errors: [
+        { messageId: 'keyed', data: { name: 'claude' } },
+        { messageId: 'keyed', data: { name: 'codex' } },
+        { messageId: 'keyed', data: { name: 'opencode' } },
+      ],
+    },
+    // A key that only happens to be one is named otherwise.
+    { code: `const week = { codex: onPlan[0], openCode }`, errors: [{ messageId: 'keyed', data: { name: 'codex' } }] },
+    // A set made of a list held in a constant, an object made of pairs, and a key computed from a constant holding one.
+    {
+      code: `const LISTING = ['opencode']\nconst lists = new Set(LISTING).has(agentId)`,
+      errors: [{ messageId: 'named', data: { name: 'opencode' } }],
+    },
+    { code: `const MAKERS = Object.fromEntries([['codex', 'OpenAI']])`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    {
+      code: `const CODEX = 'codex'\nconst makers = { [CODEX]: 'OpenAI' }`,
+      errors: [{ messageId: 'keyed', data: { name: 'codex' } }],
+    },
+    // An id held in a constant, then compared or switched on.
+    { code: `const LEAD = 'claude-code'\nconst leads = agentId === LEAD`, errors: [{ messageId: 'named', data: { name: 'claude-code' } }] },
+    {
+      code: `const shares = (agentId) => {\n  switch (agentId) {\n    case CODEX:\n      return true\n  }\n}\nconst CODEX = 'codex' as const`,
+      errors: [{ messageId: 'named', data: { name: 'codex' } }],
+    },
   ],
 })
 

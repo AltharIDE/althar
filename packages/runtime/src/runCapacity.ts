@@ -19,7 +19,7 @@ import { type Policies, type UsageLimit, usageLimitOf } from './Policies'
 import { fact, timestamp } from './records'
 import { type Hold, type HoldWhy, type RunRow, type Store, type StuckAnswer, type StuckInfo, pauseWords } from './runRecords'
 import type { Sessions } from './Sessions'
-import { diagnose } from './startCause'
+import { diagnose, type SessionLogs } from './startCause'
 import { addItem } from './threads'
 
 export interface LimitedStep {
@@ -35,8 +35,8 @@ export interface LimitedStep {
 }
 
 export interface RunCapacityDependencies {
-  /** The Codex home an account's sessions run with, where its log says why a turn failed (DEV-285). */
-  readonly homeOf: (accountId: string | null) => Effect.Effect<string>
+  /** An agent's own log of an account's session, where it says why a turn failed (DEV-285). */
+  readonly logOf: SessionLogs
   readonly agentsHere: Agents['Service']
   readonly autoModels: AutoModels['Service']
   readonly carryOn: (
@@ -95,7 +95,7 @@ export interface RunCapacityDependencies {
 export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
   const {
     agentsHere,
-    homeOf,
+    logOf,
     autoModels,
     connectivity,
     going,
@@ -686,7 +686,7 @@ export const makeRunCapacity = (dependencies: RunCapacityDependencies) => {
       const sql = yield* SqlClient.SqlClient
       const revisionOf = sql<{ revision: number }>`SELECT revision FROM node_attempts WHERE id = ${on.attemptId}`
       const [before] = yield* revisionOf
-      const local = yield* diagnose({ taskId: on.run.taskId, agentId, deviceId: instance.deviceId, said, homeOf })
+      const local = yield* diagnose({ taskId: on.run.taskId, agentId, deviceId: instance.deviceId, said, logOf })
       if (local === undefined) return 'no' as const
       // Looking takes a while, Codex's log read in a thread of its own: a step that moved on meanwhile, held and carried
       // on with the cause gone, isn't stopped for the turn that failed before.

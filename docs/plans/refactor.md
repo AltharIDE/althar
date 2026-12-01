@@ -426,6 +426,57 @@ Its first slices start beside Phase 1.
     answered to withdrawn. No test took it.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
+  Landed, its first slice: each kind of thread item keeps what its schema
+  says (`packages/runtime/src/itemContent.ts`), one a kind, the cards Althar
+  writes whole being the contract's. `addItem` and `updateItem` take the kind
+  and its content, typed by that schema; the screens' read of items
+  (`queries/items.ts`), the recorder of tool calls, a lead's line of skills
+  and the automation and question cards decode with `contentOf`, not field
+  by field. A field an older release kept of another shape, or didn't keep,
+  reads as absent, as it did; an entry of a list that doesn't read is left out,
+  not the list, as the old readers filtered it. A field the schema doesn't name,
+  at any depth, is kept; one it names that read otherwise is written back as it
+  was kept, unless its writer changes it (`storedOf`), so a row read and
+  written back loses only what its writer changed. A card an older release
+  kept part of, read and written back, is kept as it was, never refused. A
+  write is otherwise kept as its writer gave it: the schemas change
+  nothing as they encode but the order of fields, which code compares as text
+  (a line not said twice, a merge line not written again), so encoding runs
+  for none yet, a decision until those compare decoded content. Decoding costs
+  about 15 µs an item where parsing it costs 2, so a page of 200 items about
+  3 ms more. The keys out of JSON, in one migration (0110): the record a card
+  stands for (a task's card's or an artifact's task, a draft, issue changes,
+  an automation, a question's call) is its row's `subject_id`, written from
+  its schema's key, indexed in place of the index on a task card's JSON, and
+  read by the 20 queries that read the JSON; a question's thread and session
+  are its call's `thread_id` and `provider_session_id`, read by 14. The
+  migration fills them from the JSON, reading only the rows that have one
+  (2.8 s on a store of 400,000 items), and the JSON keeps them for a release.
+  `json_extract` in the runtime went from 399 to 363. Tests start from a
+  store the release before made: by the store's migrations (`schema.test.ts`)
+  and through the runtime (`storeBefore.test.ts`). Fixed on the way, as the
+  writes were typed: a message whose links Althar unfurled kept only its words
+  and the links, losing who sent it and the pictures, files and line comments
+  it went with (`Issues.unfurlInput`); and the search read a tool call's kind
+  by the window's name for it (`toolKind`) and a refusal its item never keeps
+  (`declined`), so no task was found by the files its lead edited, its test
+  writing the window's shape: it reads the kind the recorder keeps, and a
+  refusal from the call's last answer (`searchRows.ts`).
+  Left: the change feed carrying the task and thread of each change, which
+  its read and the card watcher work out by SQL for every change
+  (`taskOf.ts`, `queries/feed.ts`): the feed is never trimmed, so filling
+  columns for its history is the watcher's whole read at a launch, which a
+  migration would make the window wait for; it wants columns `Ledger` writes
+  from here on, and the history filled in batches in the background, the reads
+  falling back where a row isn't yet. External links' `snapshot.state`, read
+  27 times, the busiest field still in JSON, written in nine places that want
+  one writer first; a step result's `step` (14); the record's and the work
+  items' payloads (`sha`, `why`, `id`); the nested parts the item schemas
+  leave `Unknown` (evidence, findings, a pull request's summary, line
+  comments), each read by its own reader; what still parses an item by hand
+  (the transcript in `threads.ts`, `queries/standing.ts`, `fastLane.ts`'s read
+  of a model move that may not be whole); and dropping the JSON's copies of
+  the keys a release on.
 
 For every item: a reconcile pass for rows already in states the lifecycle
 forbids, tests that start from a store the last release made, and migrations
@@ -529,6 +580,72 @@ process (3.7).
   runtime where a host's `says` could say them for another host with the
   same gap; and the fake service, which picks its words and capabilities by
   its product's name, where it could take its adapter's.
+
+- **3.3 Agents as strategies (M).** Landed: what differs between agents is
+  said by each agent's entry in the registry, as its `strategy`
+  (`AgentStrategy`, `packages/provider-adapters/src/registry.ts`), which
+  every entry says whole: whether its adapter runs `/compact`; how its
+  plan's usage is read (`usage`: its own channel first, Codex's app-server,
+  then its plan's endpoint; what its sessions say, then the endpoint, Claude
+  Code's; its listing of sign-ins by provider, OpenCode's, read only when
+  asked or while the account works; or its plan's endpoint); the provider
+  whose week it shares (Codex's ChatGPT, which OpenCode's ChatGPT sign-in
+  draws on); who makes its models and its plan's name; the switchers that
+  keep its accounts; whether what it shares of its usual folder is other
+  programs' (OpenCode's data folder); where its usual account lives in a
+  Flatpak; the host its sign-in takes (Copilot CLI's GHE.com tenant, by its
+  variables and flag); and its own log of a session (Codex's). One the
+  person connects, and the fake under an id the registry hasn't, has
+  `PLAIN_STRATEGY`, none of these ways, as an id the runtime didn't name
+  took none before; the runtime's fake agents take the strategy of the
+  registry's agent of the same id. OpenCode's own providers say how they
+  are always paid, and whether Go's usage can be read is OpenCode's
+  (`goReadable`). The person's own agents, whose MCP servers and skills
+  Althar keeps in step, each have a keeper (`serverKeepers.ts`, beside how
+  their files are read): its name and command, how a server is added,
+  taken out and signed in, through its own command or, OpenCode's, its file
+  edited in place, what Codex refuses and leaves of a server, a server's
+  lines in its file, how its list is asked and read (an older Codex by its
+  table), and its skills' folder, the others' it reads, and whether it
+  takes plugins' and a repository's. The tools whose conversations come in
+  (Claude Code's and Codex's, as other tools) say once how they run
+  (`broughtTools.ts`). Native Copilot is asked whether it is native, never
+  which, as three places did already. The runtime asks these: its 64
+  comparisons of an agent's id, and the tables by agent the measure didn't
+  see (a model's maker, a plan's name, OpenCode's providers' pay, Settings'
+  and sync's records by the person's agent), are gone but one, Codex as
+  another tool naming its worktrees' folders by their parent. Every agent
+  runs the same commands with the same arguments and environment and says
+  the same words, which provider-adapters' `tests/strategy.test.ts` and
+  `tests/serverKeepers.test.ts` hold per agent, as the runtime took each
+  branch by its id. `althar/no-agent-ids` refuses an agent's id, as the
+  registry writes it or `claude`, compared, asked with `in`, looked for in
+  a list or a set, or keyed on in the runtime's `src`; the lines that name
+  Claude Code and Codex as other tools, whose stores Althar reads
+  (`OtherTool`, in `elsewhere/`), and the names agents credit themselves by
+  in commits say why on their own. A regex and a string's start or end are left alone, as a model's
+  name and a program's path share an agent's. Along the way, a terminal
+  sign-in to another host (only Copilot CLI's line takes one; native
+  Copilot's own sign-in takes one too, as before) forgets that account's
+  agent's models, where it named Copilot, read before it signs in; and a
+  session's notice of one of the person's servers is kept under the agent
+  its format says keeps it (Claude Code's `_meta`), where it was kept under
+  `claude` whatever the agent. Left: OpenCode's providers' plans in the runtime, which compares
+  their ids, not an agent's (Go's reading and its week in `PlanUsage` and
+  `Spending`, `opencode-go` 9 times), where OpenCode's entry could say its
+  plans' ways; the words that name the agent with a way of its own
+  (Spending's why a ChatGPT week can't be read names Codex), said where a
+  strategy could say them; native Copilot's own names (`ALTHAR_COPILOT_ACCOUNT`, its sign-in host's
+  settings key), its one loop's; the desktop's comparisons of an agent's id
+  (19) and the host's (3), which the lint doesn't reach; and an agent's id
+  named as a value, as a default lead is `claude-code`, which the lint lets
+  pass. Among those values, what the person's agents' keepers could say:
+  where each keeps its settings, which their commands are run with
+  (`commandEnv` sets Codex's `CODEX_HOME`, its variables are listed by name),
+  where their commands are (the PATH adds OpenCode's `~/.opencode/bin`), a
+  plugin's skills read from Claude Code's `~/.claude` (`pluginSkills`), and
+  skill sync's owner of a folder falling back to `claude` for its type, a
+  folder there being always one of theirs.
 
 - **3.4 The fake agent split, with no fake reading the briefs (M).** Landed, its
   first slice: a runtime test says what the fake agent does, turn by turn, in
@@ -705,8 +822,8 @@ work in flight follows, rather than a refactor under it.
 | Share of commits touching the contract | 27% | by hand |
 | Edits to add one RPC | 7, five of them mechanical | by hand |
 | Runtime modules on a value import cycle | 45 (cycles of 28, 8, 6 and 3) | `measures.json`, and lint |
-| `json_extract` calls in the runtime | 372 | `measures.json` |
-| Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2 | `measures.json`, and lint for code hosts |
+| `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice | `measures.json` |
+| Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2; agents' 64 on 1 Dec, 1 after 3.3 | `measures.json`, and lint for both |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
@@ -771,6 +888,12 @@ work in flight follows, rather than a refactor under it.
   each host's adapter, and lint refuses a host's name decided by in the
   runtime. Left from it: the trackers' names, the words that name the one
   host with a gap, and the fake's choice by name.
+- **3.3** has landed (above): what differs between agents is said by each
+  agent's `strategy` in the registry, and by each of the person's agents'
+  keeper of its servers and skills, and lint refuses an agent's id decided
+  by in the runtime. Left from it: OpenCode's providers' plans, the words
+  that name the agent with a way of its own, native Copilot's own names, and
+  the desktop's and the host's comparisons.
 - **3.5** has landed (above): `API_VERSION` is a major version, the wire check
   judges a newer client on an older home too, every client is told what its
   home has, and one of another major says which to update. Left from it: a
@@ -780,6 +903,12 @@ work in flight follows, rather than a refactor under it.
   and the command line say in their own words, and a released client reads the
   same sentence as before. Left from it: the other errors' codes, the window's
   switches on `reason`, and the phone.
+- **2.4** has its first slice (above): a schema per kind of thread item,
+  which every write goes through and every read of an item for a screen
+  decodes with, and a card's record and a question's thread and session in
+  columns. Left from it: the change feed's task and thread, external links'
+  state and the other fields still read in JSON, and the nested parts and
+  readers by hand the schemas don't reach yet.
 - **Next:** 2.3's edges decided, so what the lifecycles forbid can be
   refused; then the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
   first slice, 2.3's tasks, runs and attention requests, and 2.2's second

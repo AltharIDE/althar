@@ -492,7 +492,10 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
   const settleAsked = (
     asked: { readonly id: string; readonly projectId: ProjectId; readonly content: Asked },
     state: 'pushed' | 'replaced' | 'closed',
-  ) => Effect.flatMap(timestamp, (at) => updateItem(asked.projectId, asked.id, { ...asked.content, state, settledAt: at } satisfies Asked))
+  ) =>
+    Effect.flatMap(timestamp, (at) =>
+      updateItem(asked.projectId, asked.id, 'push_request', { ...asked.content, state, settledAt: at } satisfies Asked),
+    )
 
   /** A commit, and what crediting made of it where it made it again (credit.ts): either may be what the branch has now. */
   const asCredited = (commit: string) =>
@@ -520,7 +523,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       for (const asked of yield* askedOf(taskId, url)) {
         if (yield* behindAny(path, yield* asCredited(asked.content.head), ['HEAD'])) continue
         const ahead = yield* aheadOf(path, tip, known)
-        yield* updateItem(asked.projectId, asked.id, {
+        yield* updateItem(asked.projectId, asked.id, 'push_request', {
           ...asked.content,
           moved: true,
           head: ahead.head,

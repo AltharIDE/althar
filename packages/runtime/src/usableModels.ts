@@ -128,7 +128,7 @@ export const usableModels = (projectId?: string) =>
           ...(misses === 0 ? {} : { missed: misses }),
         }
         const found = byKey.get(key)
-        if (found === undefined) byKey.set(key, { name, maker: makerOf(fact, agent.id, model), fact, routes: [route] })
+        if (found === undefined) byKey.set(key, { name, maker: makerOf(fact, entry.definition, model), fact, routes: [route] })
         else found.routes.push(route)
       }
     }

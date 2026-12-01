@@ -675,7 +675,7 @@ export class Limits extends Context.Service<
             const agent = agents.list.find((entry) => entry.definition.id === choice.agentId)
             const offered = catalog.find((one) => one.agentId === choice.agentId)
             const model = offered?.models.find((one) => one.id === (choice.model ?? offered.model))
-            return makerOf(agent === undefined || model === undefined ? null : facts.of(agent.definition, model), choice.agentId, model)
+            return makerOf(agent === undefined || model === undefined ? null : facts.of(agent.definition, model), agent?.definition, model)
           }
           const otherMaker = makerFor(input.other)
           const fromMaker = makerFor(input.from ?? input.planned)
@@ -717,7 +717,7 @@ export class Limits extends Context.Service<
                     : [{ id: preferred, name: preferred ?? entry.definition.name }]
             for (const model of candidates) {
               const fact = model.id === null ? null : facts.of(entry.definition, { id: model.id, name: model.name })
-              const maker = makerOf(fact, agentId, model.id === null ? undefined : { id: model.id, name: model.name })
+              const maker = makerOf(fact, entry.definition, model.id === null ? undefined : { id: model.id, name: model.name })
               const ownWork =
                 input.other !== undefined &&
                 (otherMaker !== null && maker !== null ? maker === otherMaker : agentId === input.other.agentId)

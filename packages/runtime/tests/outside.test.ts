@@ -425,6 +425,7 @@ describe('a task that ends on its branch', () => {
         taskId: task.taskId,
         kind: 'question',
         payload: JSON.stringify({ threadId: task.threadId, message: 'Which lockfile?', waitsForPlace: '2026-10-29T09:00:00.000Z' }),
+        threadId: task.threadId,
         state: 'answered',
         createdAt: '2026-10-29T08:59:00.000Z',
         answeredAt: '2026-10-29T09:00:00.000Z',

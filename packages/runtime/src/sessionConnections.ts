@@ -484,7 +484,7 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
       const web = !offline ? ((yield* policies.current(thread.projectId)).rules.leadsReachWeb ?? true) : false
       const transportOptions: SessionOptions = {
         web,
-        ...(definition.native === 'copilot'
+        ...(definition.native !== undefined
           ? {
               nativeProcesses: {
                 starting: (command: string) =>

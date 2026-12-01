@@ -641,7 +641,7 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
           if (reviews.length > 0 || called !== undefined) yield* unstuck(current)
           // And what its reviewer asked the person: there is no review left to answer it for.
           const asked = yield* sql<{ id: string; payload: string }>`
-                SELECT a.id, a.payload FROM attention_requests a JOIN threads t ON t.id = json_extract(a.payload, '$.threadId')
+                SELECT a.id, a.payload FROM attention_requests a JOIN threads t ON t.id = a.thread_id
                 WHERE a.task_id = ${input.taskId} AND a.kind = 'question' AND a.state = 'open' AND t.kind = 'step' AND t.node_key = 'review'`
           for (const question of asked) {
             // Said as the agent going on without an answer: the task goes on.

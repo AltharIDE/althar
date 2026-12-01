@@ -509,7 +509,7 @@ export class Canvases extends Context.Service<
           const [started] = yield* sql<{ projectId: ProjectId; threadId: string; content: string }>`
             SELECT i.project_id, i.thread_id, i.content FROM thread_items i JOIN tasks k ON k.id = ${access.taskId}
             WHERE k.artifact_chat = 1 AND k.artifact_canvas_id = ${canvas.id} AND i.kind = 'artifact'
-              AND json_extract(i.content, '$.taskId') = k.id AND json_extract(i.content, '$.version') IS NULL
+              AND i.subject_id = k.id AND json_extract(i.content, '$.version') IS NULL
             ORDER BY i.sequence LIMIT 1`
           if (started === undefined) return
           const content = JSON.parse(started.content) as Record<string, unknown>

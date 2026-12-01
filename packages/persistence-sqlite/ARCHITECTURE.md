@@ -20,6 +20,7 @@ The profile's SQLite store, as described in [docs/architecture/07](../../docs/ar
 - **Ids are checked:** a primary key must be its kind's prefix, an underscore and 32 lowercase hex digits.
 - **Timestamps** are text in UTC with milliseconds, checked by pattern, so they sort in time order.
 - **JSON columns** are checked with `json_valid`. Every artifact a JSON column refers to also gets an `artifact_links` row.
+- **A key rows are found by is a column,** never a field of JSON: an index holds a column, and no read parses every row to find one. A key that moves out of JSON gets its column in a migration that fills it from the JSON, reading only the rows that have one, and the runtime writes both for a release, so what still reads the JSON reads it as before; a later migration drops the field once nothing does. So a thread item's card has its record in `subject_id`, and a question's call its thread and session in `thread_id` and `provider_session_id` (0110).
 - **Every row that changes state has a revision.** `revisionedTables` lists them, a test checks the list against the schema, and `bumpRevision` moves one on or fails with `RevisionConflict`.
 - **"One active" rules are partial unique indexes:** one active attempt per run, one unfinished attempt per node, one active turn per thread, one thread per task and per step.
 - **Distinct identities stay distinct,** as docs/architecture/01 requires. A task's workspace is shared by its runs and attempts on a device; `workspace_snapshots` records which code each attempt saw. A step's thread spans its review rounds.

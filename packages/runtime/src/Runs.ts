@@ -88,7 +88,7 @@ import { moveRun } from './runStates'
 import { makeRunTools } from './runTools'
 import { Sessions } from './Sessions'
 import { type GiveUp, watchStalls } from './Stalls'
-import { codexHomeOf, diagnose } from './startCause'
+import { diagnose, sessionLogs } from './startCause'
 import { type StandIn, standInOf } from './standIn'
 import { moveTask } from './taskStates'
 import { addItem } from './threads'
@@ -350,8 +350,8 @@ export class Runs extends Context.Service<
     Effect.gen(function* () {
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
-      // The Codex home each account's sessions run with, where Codex's own log of them is (DEV-285).
-      const homeOf = codexHomeOf(yield* Accounts)
+      // Each agent's own log of an account's sessions, where it keeps one, as the sessions run with it (DEV-285).
+      const logOf = sessionLogs(yield* Accounts, yield* Agents)
       const sessions = yield* Sessions
       const leftBehind = yield* LeftBehind
       const mergeReviews = yield* MergeReviews
@@ -1063,7 +1063,7 @@ export class Runs extends Context.Service<
                   agentId: classed.agentId,
                   deviceId: instance.deviceId,
                   said: classed.detail ?? '',
-                  homeOf,
+                  logOf,
                 })
               : undefined
           const told: StuckInfo =
@@ -1269,7 +1269,7 @@ export class Runs extends Context.Service<
             SELECT task_id AS taskId FROM threads WHERE id = ${threadId} AND kind = 'task'`
           const [open] = yield* sql<{ id: string }>`
             SELECT id FROM attention_requests
-            WHERE ((kind = 'question' AND json_extract(payload, '$.threadId') = ${threadId}
+            WHERE ((kind = 'question' AND thread_id = ${threadId}
                 AND (state = 'open' OR (state = 'answered' AND json_extract(payload, '$.waitsForPlace') IS NOT NULL)))
               OR (${thread?.taskId ?? ''} <> '' AND kind = 'stuck' AND state = 'open' AND task_id = ${thread?.taskId ?? ''}
                 AND json_extract(payload, '$.why') = 'waiting_on_person')) LIMIT 1`
@@ -2646,7 +2646,7 @@ export class Runs extends Context.Service<
         unavailable,
       } = makeRunCapacity({
         agentsHere,
-        homeOf,
+        logOf,
         autoModels,
         get carryOn(): RunCapacityDependencies['carryOn'] {
           return carryOn
@@ -3142,7 +3142,7 @@ export class Runs extends Context.Service<
         const sql = yield* SqlClient.SqlClient
         const rows = yield* sql<{ id: string; taskId: string; kind: string; since: string }>`
           SELECT q.id, q.task_id, t.kind, json_extract(q.payload, '$.waitsForPlace') AS since
-          FROM attention_requests q JOIN threads t ON t.id = json_extract(q.payload, '$.threadId')
+          FROM attention_requests q JOIN threads t ON t.id = q.thread_id
           JOIN tasks k ON k.id = q.task_id JOIN projects p ON p.id = q.project_id
           WHERE q.kind = 'question' AND q.state = 'answered' AND json_extract(q.payload, '$.waitsForPlace') IS NOT NULL
             AND k.state IN ('draft', 'open') AND p.archived_at IS NULL
@@ -3538,7 +3538,7 @@ export class Runs extends Context.Service<
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
               const [on] = yield* sql<{ taskId: string | null; kind: string | null }>`
-                SELECT q.task_id, t.kind FROM attention_requests q LEFT JOIN threads t ON t.id = json_extract(q.payload, '$.threadId')
+                SELECT q.task_id, t.kind FROM attention_requests q LEFT JOIN threads t ON t.id = q.thread_id
                 WHERE q.id = ${input.attentionId}`
               const onward = (told: Answered) =>
                 told.told

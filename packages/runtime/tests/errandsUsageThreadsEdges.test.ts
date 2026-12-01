@@ -308,8 +308,9 @@ describe('a thread said as text', () => {
     Effect.gen(function* () {
       const { place, threadId } = yield* inThread
       let calls = 0
+      // Items of every shape, as older releases kept them, part of a card too: kept as given.
       const add = (kind: Parameters<typeof addItem>[1], content: unknown) =>
-        addItem(place, kind, content, kind === 'tool_call' ? { toolCallId: `call-${calls++}` } : {})
+        addItem(place, kind, content as never, kind === 'tool_call' ? { toolCallId: `call-${calls++}` } : {})
       const sent: string[] = []
       for (const body of ['one', 'two', 'three'])
         yield* (yield* Sessions).send({

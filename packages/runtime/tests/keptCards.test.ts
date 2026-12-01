@@ -2,12 +2,15 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId, type ProjectId } from '@althar/domain'
+import { identify } from '@althar/testing'
 import { readClock } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Tracer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Changes } from '../src/Changes'
 import { Instance } from '../src/Instance'
 import { Plans } from '../src/Plans'
 import { Projects } from '../src/Projects'
@@ -18,14 +21,16 @@ import { Tasks } from '../src/Tasks'
 import { retitleTask } from '../src/taskTitle'
 import { addItem } from '../src/threads'
 import { boardProjections } from '../src/boardProjections'
-import { repository, runtime, until } from './support'
+import { ask, cards, connect, tipOf } from './changesSupport'
+import { fakeConnectors, HOST, hosted, repository, runtime, settle, until } from './support'
 
 /*
  * A board's cards are kept between reads until their task moves (Queries.ts):
  * a read after one task changed works out that card alone, as the card
  * watcher worked it out already, or the read itself where it is ahead of
  * the watcher; and no read gives out a card older than what it has seen of
- * the store, nor one whose moment, by its time, is over.
+ * the store, nor one whose moment, by its time, is over, nor, in its task's
+ * thread, one that says otherwise than the pull requests read beside it.
  */
 
 /** The statement a board reads its tasks with, once a read. */
@@ -390,6 +395,68 @@ describe('a kept card', () => {
         [[taskId, true]],
       )
     }).pipe(Effect.provide(keeping), Effect.provide(traced.layer))
+  })
+
+  it.live('is worked out again where its thread reads its pull request otherwise, as one read past where the read stands', () => {
+    const traced = cardsWorkedOut()
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare) })
+    github.addRepository(['meridian', 'api'])
+    identify(working, 'Fake', 'fake@althar.test')
+    return Effect.gen(function* () {
+      const queries = yield* Queries
+      const sql = yield* SqlClient.SqlClient
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      const [made] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0].change !== null, 'its pull request')
+      const { taskId, threadId } = made ?? { taskId: '', threadId: '' }
+      /** Its thread's head: where its card says it stands, and its pull request's checks, as the thread read them. */
+      const head = Effect.map(queries.thread(threadId, { limit: 0 }), ({ task }) => ({
+        phase: task.phase,
+        step: task.step,
+        checks: task.changes?.at(-1)?.checks?.outcome ?? null,
+      }))
+      // Its checks run, then pass, as its host says each time Althar looks.
+      github.setChecks(1, [{ name: 'test', state: 'running' }])
+      yield* (yield* Changes).refresh(taskId)
+      yield* until(head, (now) => now.step === 'checks_running', 'its checks running')
+      const [running] = yield* sql<{ snapshot: string }>`SELECT snapshot FROM external_links WHERE task_id = ${taskId} AND kind = 'change'`
+      github.setChecks(1, [{ name: 'test', state: 'passed' }])
+      yield* (yield* Changes).refresh(taskId)
+      yield* until(head, (now) => now.phase === 'ready' && now.checks === 'passed', 'its checks passed')
+      yield* settle()
+      yield* until(
+        Effect.gen(function* () {
+          traced.since()
+          yield* head
+          return traced.since()
+        }),
+        (worked) => worked.length === 0,
+        'its card to be kept',
+      )
+      // They run again, written as a read of its thread reads: after where it stands, so no change up to there says so, and
+      // before it reads its pull request. Here, with nothing recorded. Its head says what its pull request does, its card
+      // worked out again.
+      yield* sql`UPDATE external_links SET snapshot = ${running?.snapshot ?? ''} WHERE task_id = ${taskId} AND kind = 'change'`
+      assert.deepStrictEqual(yield* head, { phase: 'running', step: 'checks_running', checks: 'running' })
+      assert.deepStrictEqual(
+        traced.since().map((one) => [one.taskId, one.kept]),
+        [[taskId, true]],
+      )
+      // Read again, with nothing moved, it is kept.
+      assert.deepStrictEqual(yield* head, { phase: 'running', step: 'checks_running', checks: 'running' })
+      assert.deepStrictEqual(traced.since(), [])
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(
+            // Its pull request is listened to only as the test asks: nothing reads its host again by itself.
+            runtime(':memory:', {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1), keptFor: Duration.hours(1) }),
+          ),
+        ),
+      ),
+      Effect.provide(traced.layer),
+    )
   })
 
   it.live('is worked out again as the person reads the reply that kept it in Needs you', () => {

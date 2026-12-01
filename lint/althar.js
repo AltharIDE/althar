@@ -1,5 +1,6 @@
 import { definePlugin } from 'vite-plus/lint/plugins'
 
+import { noAgentIds } from './agents.js'
 import { callRules, callsInAreas } from './areas.js'
 import { specTime, testTime } from './budget.js'
 import { oneClock } from './clock.js'
@@ -31,5 +32,6 @@ export default definePlugin({
     'call-rules': callRules,
     'status-words': statusWords,
     'no-host-names': noHostNames,
+    'no-agent-ids': noAgentIds,
   },
 })

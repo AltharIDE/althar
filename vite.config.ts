@@ -77,6 +77,11 @@ export default defineConfig({
         files: ['packages/runtime/src/**'],
         rules: { 'althar/no-host-names': 'error' },
       },
+      /* The runtime asks an agent's strategy, or the person's agent's keeper, what differs between agents, never compares its id (lint/agents.js). */
+      {
+        files: ['packages/runtime/src/**'],
+        rules: { 'althar/no-agent-ids': 'error' },
+      },
       /*
        * The kit's modules import down its layers, and its areas of parts don't import each other (packages/ui/ARCHITECTURE.md,
        * "Layers"; lint/layers.js, packages/ui/layers.js).
