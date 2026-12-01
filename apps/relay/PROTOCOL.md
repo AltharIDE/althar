@@ -37,7 +37,9 @@ A node listens on TCP 443 for both clients and links.
 
 1. **PROXY protocol.** With `proxy_protocol = "required"`, every connection
    MUST start with a PROXY protocol v2 header, which gives the client's
-   address; anything else is closed. With `"off"` (no load balancer in front),
+   address, and come from one of the balancer's addresses the operator lists
+   (`proxy_protocol_from`, which `"required"` can't go without); anything else
+   is closed, a `LOCAL` header too. With `"off"` (no load balancer in front),
    none is read and the socket's peer address is the client's.
 2. **ClientHello.** The node reads TLS records until it holds the whole
    ClientHello: at most 16 KiB of handshake message, within 5 seconds. It
@@ -323,7 +325,8 @@ bundles**:
 - A bundle is in force from `issuedAt` up to, not including, `expiresAt`, and
   for 7 days from `issuedAt` at most, whatever `expiresAt` says.
 - A node fetches the bundle from its configured URL every 30 seconds, accepts
-  only a higher `seq` with a valid signature, and writes it atomically to disk
+  only a higher `seq` with a valid signature that is in force now (one issued
+  ahead of its clock is left until it is), and writes it atomically to disk
   before using it. It loads the stored bundle on start, so a restart never
   forgets a revocation. With no bundle in force, a node refuses new links
   (`trust`) and keeps serving the links it has.
@@ -369,6 +372,7 @@ or its IPv6 address's /64.
 | New client connections per client address, all homes | 120 a minute, bursts of 120 |
 | `unrecognized_name` answers per client address | 30 a minute, bursts of 30, then silence |
 | Link attempts per address | 30 a minute, bursts of 10 |
+| Connections from one client address not yet past their ClientHello, or a link's hello | 16 at once |
 | Control messages from a home | 120 a minute |
 | Open client streams per home | 255 (the control stream is the 256th) |
 | Throughput per client stream | 8 MB/s each way |
@@ -378,7 +382,9 @@ or its IPv6 address's /64.
 
 A node also caps its connections, its links, the addresses its limiters
 remember and the mesh's connections and streams, so no amount of traffic grows
-its memory without bound. Its README lists them.
+its memory without bound. Its README lists them. A limiter that is full forgets
+the address it heard from longest ago, rather than refusing new ones: a full
+table never locks out a home's own devices.
 
 ## 9. What the home does with a relayed connection
 
