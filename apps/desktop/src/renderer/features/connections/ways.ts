@@ -1,5 +1,5 @@
 import type { CliSignIn, ConnectGuide, ConnectionSummary, ConnectPlace, Product, ProductOption, Service } from '@althar/contracts'
-import { Brand } from '@althar/ui'
+import { Brand } from '@althar/ui/foundations'
 
 /*
  * The ways in to a service, and the steps of each, from what the runtime

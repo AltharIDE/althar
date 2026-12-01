@@ -2,18 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
 import { MOST_AT_ONCE } from '@althar/contracts'
-import {
-  AddWorkerByHandDialog,
-  AddWorkerDialog,
-  AgentsAtOnce,
-  Button,
-  Computers,
-  fewerOf,
-  PhoneList,
-  Problem,
-  SettingGroup,
-  SettingList,
-} from '@althar/ui'
+import { fewerOf } from '@althar/ui/chrome'
+import { Button, Problem } from '@althar/ui/primitives'
+import { AddWorkerByHandDialog, AddWorkerDialog, AgentsAtOnce, Computers, PhoneList, SettingGroup, SettingList } from '@althar/ui/setup'
 
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/services'
@@ -26,6 +17,7 @@ import {
   useRemoveWorker,
   useWorkerCheck,
   useWorkerProjects,
+  useWorkerAtOnce,
   useWorkerReach,
   useWorkersRead,
   useWorkerSignIn,
@@ -61,8 +53,9 @@ import { device } from '../../shared/device'
  * set up at. A home that takes workers only by its operator's certificates
  * gets the commands that add one by hand.
  * Under them, the phones paired with the home, each with Remove, and Pair a
- * phone…, the Computers menu's own dialog. Add a worker…, from that menu,
- * opens its dialog here.
+ * phone…, the Computers menu's own dialog; in a window that may not pair one,
+ * where that's done instead. Add a worker…, from that menu, opens its dialog
+ * here.
  */
 
 export function ComputersSection({
@@ -93,7 +86,9 @@ export function ComputersSection({
   const workersRead = useWorkersRead(true)
   // What was pressed, held over the reads until one confirms it.
   const pressed = usePressed()
-  const workers = withIntents(workersRead.data ?? null, pressed.intents)
+  const workerAtOnce = useWorkerAtOnce(withIntents(workersRead.data ?? null, pressed.intents))
+  // Each worker's Agents at once as chosen, over reads until one says it.
+  const workers = workerAtOnce.shown
   const removing = useRemoveWorker()
   const picking = useWorkerProjects()
   const signing = useWorkerSignIn()
@@ -112,9 +107,9 @@ export function ComputersSection({
     setAdding(true)
   }, [addWorker])
   const [pairing, setPairing] = useState(false)
-  const phones = usePairedPhones()
-  const now = useNow(false)
   const here = useWindowHome()
+  const phones = usePairedPhones(here.canPair)
+  const now = useNow(false)
   const projects = useQuery({ ...reads(client).projects(), enabled: here.canManageWorkers })
   const allProjects = (projects.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }))
   const added = useCallback(
@@ -205,6 +200,7 @@ export function ComputersSection({
         canRemove={here.canManageWorkers}
         {...(here.olderHome ? { text: { removeElsewhere: text.olderHome } } : {})}
         onTask={onTask}
+        {...(here.canManageWorkers ? { onAtOnce: workerAtOnce.set } : {})}
         onUpdate={updates.update}
         onCancelUpdate={updates.cancel}
         {...(newest === null ? {} : { newest })}
@@ -262,13 +258,19 @@ export function ComputersSection({
       <SettingGroup
         title="Phones"
         headingLevel={2}
-        action={
-          <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
-            Pair a phone…
-          </Button>
-        }
+        {...(here.canPair
+          ? {
+              action: (
+                <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
+                  Pair a phone…
+                </Button>
+              ),
+            }
+          : {})}
       >
-        {phones.devices === null ? null : phones.devices.length === 0 ? (
+        {!here.canPair ? (
+          <p className={s.quiet}>{text.phonesElsewhere}</p>
+        ) : phones.devices === null ? null : phones.devices.length === 0 ? (
           <p className={s.quiet}>No phones paired with {here.name} yet.</p>
         ) : (
           <PhoneList
@@ -282,6 +284,11 @@ export function ComputersSection({
       {pairing && <PhonesDialog home={here.name} onClose={() => setPairing(false)} />}
       {removing.failed !== null && <Problem className={s.failed}>{removing.failed}</Problem>}
       {picking.failed !== null && <Problem className={s.failed}>{picking.failed}</Problem>}
+      {[...workerAtOnce.failed].map(([workerId, why]) => (
+        <Problem key={workerId} className={s.failed}>
+          {why}
+        </Problem>
+      ))}
       {atOnce?.failed === true && <Problem className={s.failed}>{text.failed}</Problem>}
       {/* Asked before the home's workers are read, as from the Computers menu: held until they are, to pick the right way to add one. */}
       {adding && workers === null && workersRead.isError && (

@@ -432,7 +432,9 @@ describe('home confirmations', () => {
   })
   it('refuses incompatible hosts before saving and discards late checks after their window closes', async () => {
     const incompatible = fixture(async () => ({ ...status, apiVersion: 2 }))
-    await expect(incompatible.controller.inspect(1, { target: 'fixture' })).rejects.toThrow('Update them')
+    await expect(incompatible.controller.inspect(1, { target: 'fixture' })).rejects.toThrow(
+      'This home runs a newer Althar than this one. Update this one, then connect again.',
+    )
     expect(await incompatible.controller.list()).toEqual([])
     let finish: (value: typeof status) => void = () => {}
     const at = fixture(

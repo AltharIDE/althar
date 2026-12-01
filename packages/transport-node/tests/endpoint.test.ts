@@ -29,7 +29,10 @@ describe('private endpoint discovery', () => {
       reason: 'HomeMismatch',
     })
     writeFileSync(at.file, JSON.stringify({ ...at.endpoint, apiVersion: 2 }))
-    expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(at.root)))).toMatchObject({ reason: 'ApiVersionMismatch' })
+    expect(await Effect.runPromise(Effect.flip(readLocalEndpoint(at.root)))).toMatchObject({
+      reason: 'ApiVersionMismatch',
+      message: 'This home runs a newer Althar than this one. Update this one, then connect again.',
+    })
   })
   it('fails closed on missing, linked, exposed, malformed and oversized descriptors without echoing secrets', async () => {
     const at = fixture()

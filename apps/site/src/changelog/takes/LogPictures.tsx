@@ -1,4 +1,6 @@
-import { Brand, BrandMark, Icon, Logo, planPeekText, reportProblemText, undoTurnText } from '@althar/ui'
+import { planPeekText, reportProblemText } from '@althar/ui/chrome'
+import { Brand, BrandMark, Icon, Logo } from '@althar/ui/foundations'
+import { undoTurnText } from '@althar/ui/thread'
 import { YourWorkers } from '@althar/ui/screens'
 import { sealSvg } from '@althar/ui/seal'
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'

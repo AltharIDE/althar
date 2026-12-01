@@ -1,4 +1,4 @@
-import { Logo } from '@althar/ui'
+import { Logo } from '@althar/ui/foundations'
 import { useRef } from 'react'
 
 import { LINKS } from '../../content/facts'

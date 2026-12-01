@@ -17,7 +17,8 @@ import { compacted, describeWorktree, taskTitleOf, titleOfBranch } from '../src/
 import { Accounts } from '../src/Accounts'
 import { PlanUsage } from '../src/PlanUsage'
 import { Fetches, type Wanted } from '../src/Fetches'
-import { ToolRefused, type ToolAccess } from '../src/ToolServer'
+import { ToolRefused } from '../src/toolErrors'
+import type { ToolAccess } from '../src/ToolServer'
 import { ActionNotPerformed } from '../src/toolErrors'
 import { timestamp } from '../src/records'
 import { type AskedAction, CALLED_OFF, errandLines, Errands, type ErrandStep, type FreshAction } from '../src/Errands'
@@ -307,8 +308,9 @@ describe('a thread said as text', () => {
     Effect.gen(function* () {
       const { place, threadId } = yield* inThread
       let calls = 0
+      // Items of every shape, as older releases kept them, part of a card too: kept as given.
       const add = (kind: Parameters<typeof addItem>[1], content: unknown) =>
-        addItem(place, kind, content, kind === 'tool_call' ? { toolCallId: `call-${calls++}` } : {})
+        addItem(place, kind, content as never, kind === 'tool_call' ? { toolCallId: `call-${calls++}` } : {})
       const sent: string[] = []
       for (const body of ['one', 'two', 'three'])
         yield* (yield* Sessions).send({

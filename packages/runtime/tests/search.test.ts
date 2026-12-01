@@ -14,7 +14,8 @@ import { Instance } from '../src/Instance'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import * as Runtime from '../src/Runtime'
-import { backfill, fileOf, findTasks, foundWords, indexTask, matchOf, partsOf, phaseOf } from '../src/Search'
+import { findTasks, foundWords, matchOf, partsOf, phaseOf } from '../src/Search'
+import { backfill, fileOf, indexTask } from '../src/searchRows'
 import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
 import { addItem } from '../src/threads'
@@ -63,22 +64,42 @@ const report = (projectId: string, threadId: string, summary: string, built: str
     agentId: 'claude-code',
   })
 
-const edit = (projectId: string, threadId: string, id: string, path: string, declined = false) =>
+/** An edit by its lead's session, as the recorder keeps one (threads.ts): its kind as ACP says it, and the files it names. */
+const edit = (projectId: string, threadId: string, sessionId: string, id: string, path: string) =>
   addItem(
-    { projectId: projectId as ProjectId, threadId },
+    { projectId: projectId as ProjectId, threadId, sessionId },
     'tool_call',
-    {
-      title: `Edit ${path}`,
-      toolKind: 'edit',
-      status: 'completed',
-      command: null,
-      locations: [{ path }],
-      declined,
-      output: null,
-      exit: null,
-    },
+    { title: `Edit ${path}`, kind: 'edit', status: 'completed', locations: [{ path }] },
     { toolCallId: id },
   )
+
+/** The person refusing a call as it asked: what the thread says of it as declined. */
+const refuse = (projectId: string, sessionId: string, toolCallId: string, actorId: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const at = '2026-10-14T09:00:00.000Z'
+    const requestId = `perm_${'6'.repeat(32)}`
+    yield* sql`INSERT INTO permission_requests ${sql.insert({
+      id: requestId,
+      projectId,
+      providerSessionId: sessionId,
+      toolCallId,
+      toolKind: 'edit',
+      title: 'Edit',
+      actionDigest: 'digest',
+      state: 'decided',
+      receivedAt: at,
+    })}`
+    yield* sql`INSERT INTO decisions ${sql.insert({
+      id: `dec_${'7'.repeat(32)}`,
+      projectId,
+      permissionRequestId: requestId,
+      outcome: 'reject',
+      scope: 'once',
+      decidedByActorId: actorId,
+      decidedAt: at,
+    })}`
+  })
 
 describe('finding tasks', () => {
   it.live('finds a task by what it was about, kept current as that changes', () =>
@@ -139,9 +160,19 @@ describe('finding tasks', () => {
       assert.deepStrictEqual(yield* found('pelican'), [])
 
       // The files its lead changed, as of its next report: inside its worktree, from there; never one refused, or outside it.
-      yield* edit(projectId, created.threadId, 'call-1', join(created.worktree, 'src', 'payments', 'backoff.ts'))
-      yield* edit(projectId, created.threadId, 'call-2', join(created.worktree, 'src', 'secret-plan.ts'), true)
-      yield* edit(projectId, created.threadId, 'call-3', '/etc/hosts')
+      const sessionId = `sess_${'5'.repeat(32)}`
+      yield* sql`INSERT INTO provider_sessions ${sql.insert({
+        id: sessionId,
+        projectId,
+        threadId: created.threadId,
+        agentId: 'codex',
+        state: 'completed',
+        startedAt: '2026-10-14T09:00:00.000Z',
+      })}`
+      yield* edit(projectId, created.threadId, sessionId, 'call-1', join(created.worktree, 'src', 'payments', 'backoff.ts'))
+      yield* edit(projectId, created.threadId, sessionId, 'call-2', join(created.worktree, 'src', 'secret-plan.ts'))
+      yield* refuse(projectId, sessionId, 'call-2', instance.personId)
+      yield* edit(projectId, created.threadId, sessionId, 'call-3', '/etc/hosts')
       assert.deepStrictEqual(yield* found('backoff.ts'), [], 'not until it reports')
       yield* report(projectId, created.threadId, 'Settled the review.', null, 'settle')
       const [file] = yield* findTasks({ text: 'backoff.ts' }, none)

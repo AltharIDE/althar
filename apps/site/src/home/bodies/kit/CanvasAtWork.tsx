@@ -1,4 +1,5 @@
-import { AsideTabs, CanvasLine, CanvasPanel, HalftoneMark, ThreadShellProvider } from '@althar/ui'
+import { HalftoneMark } from '@althar/ui/foundations'
+import { AsideTabs, CanvasLine, CanvasPanel, ThreadShellProvider } from '@althar/ui/thread'
 import { useRef } from 'react'
 
 import { Tabs } from './app'

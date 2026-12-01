@@ -1,5 +1,6 @@
 import type { AgentStatus, AttentionRequest, StuckStep } from '@althar/contracts'
-import { Code, type ModelInfo, Stuck, type StuckAttempt, type StuckWay } from '@althar/ui'
+import { Code, type ModelInfo } from '@althar/ui/primitives'
+import { Stuck, type StuckAttempt, type StuckWay } from '@althar/ui/thread'
 import { type ReactNode, useMemo, useState } from 'react'
 
 import type { StuckAnswer } from '../../data/client'

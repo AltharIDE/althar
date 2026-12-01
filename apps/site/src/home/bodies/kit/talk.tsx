@@ -1,4 +1,4 @@
-import { Composer } from '@althar/ui'
+import { Composer } from '@althar/ui/composer'
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
 
 /*

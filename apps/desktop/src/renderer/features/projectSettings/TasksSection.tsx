@@ -1,23 +1,19 @@
 import type { AfterMergeRule, ProjectRepository, ProjectRulesView, WorksIn } from '@althar/contracts'
 import type { ReactNode } from 'react'
+import { TaskEnd } from '@althar/ui/foundations'
+import { BranchSelect, LinkButton, Segmented, Select, Problem } from '@althar/ui/primitives'
 import {
-  BranchSelect,
-  LinkButton,
   newProjectDefaultsText,
   PullRequestPreview,
   PULL_REQUEST_PREVIEW_SAMPLE,
   RepositoryFiles,
   repositoryFilesWords,
-  Segmented,
-  Select,
   SettingGroup,
   SettingList,
   SettingPreviews,
   SettingRow,
   SettingSwitch,
-  TaskEnd,
-  Problem,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
 import { device } from '../../shared/device'
 import { useWorkToward } from '../../shared/useWorkToward'

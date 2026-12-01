@@ -1,7 +1,8 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 
 import type { ThreadItem } from '@althar/contracts'
-import { MergingBack, MergingPill, MOTION } from '@althar/ui'
+import { MergingBack, MergingPill } from '@althar/ui/composer'
+import { MOTION } from '@althar/ui/lib'
 
 import { type MergingGroup, mergingIn } from './merging'
 

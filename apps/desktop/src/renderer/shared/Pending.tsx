@@ -1,4 +1,5 @@
-import { Skeleton, ThreadMeasure, ThreadSkeleton } from '@althar/ui'
+import { Skeleton } from '@althar/ui/primitives'
+import { ThreadMeasure, ThreadSkeleton } from '@althar/ui/thread'
 
 import s from './Pending.module.css'
 

@@ -1,5 +1,5 @@
 import type { ThreadItem } from '@althar/contracts'
-import { Delivery, PlanState, ToolKind, ToolState } from '@althar/ui'
+import { Delivery, PlanState, ToolKind, ToolState } from '@althar/ui/foundations'
 import { describe, expect, it } from 'vitest'
 
 import {

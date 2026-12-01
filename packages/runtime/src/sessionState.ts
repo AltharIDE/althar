@@ -1,32 +1,33 @@
 import { dirname, join } from 'node:path'
 import { isAgentDefault, knownModelName, standsFor } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
-import { type CommandIdReused, Commands, Ledger, type RevisionConflict, type RowNotFound } from '@althar/persistence-sqlite'
+import type { CommandIdReused, Commands, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import type { AgentConnection, AgentDefinition, AgentSession, ConfigOption, SessionEvent } from '@althar/provider-adapters'
-import { Crypto, Deferred, Duration, Effect, Option, Queue, Schema, Scope, Semaphore } from 'effect'
-import { SqlClient, type SqlError } from 'effect/sql'
-import { type Account, Accounts } from './Accounts'
-import { Artifacts } from './Artifacts'
+import { type Crypto, type Deferred, Duration, Effect, Option, type Queue, Schema, type Scope, type Semaphore } from 'effect'
+import type { SqlClient, SqlError } from 'effect/sql'
+import type { Account, Accounts } from './Accounts'
+import type { Artifacts } from './Artifacts'
 import { canCompact, COMPACT, contextFull } from './compact'
-import { type AgentEntry, Agents, RuntimeConfig } from './Config'
+import type { AgentEntry, Agents, RuntimeConfig } from './Config'
 import type { CoordinatorFolder } from './coordinatorFolder'
-import { Instance } from './Instance'
+import type { FollowUps, Owed } from './FollowUps'
+import type { Instance } from './Instance'
 import type { LeftRunning } from './leftRunning'
-import { Limits } from './Limits'
-import { Live } from './Live'
+import type { Limits } from './Limits'
+import type { Live } from './Live'
 import type { TimeTold } from './localTime'
 import { type Models, modelsOf } from './Models'
-import { Permissions, type RequestContext } from './Permissions'
-import { PlanUsage } from './PlanUsage'
-import { Policies } from './Policies'
+import type { Permissions, RequestContext } from './Permissions'
+import type { PlanUsage } from './PlanUsage'
+import type { Policies } from './Policies'
 import { blockedModelsOf, defaultEffortOf } from './preferences'
-import { Questions } from './Questions'
+import type { Questions } from './Questions'
 import type { Reviewed } from './reviewing'
 import type { Reach } from './sandboxReach'
-import { Setups } from './Setups'
+import type { Setups } from './Setups'
 import { alsoPlanned, siblingsOf } from './siblings'
 import type { OutputSoFar } from './threads'
-import { ToolServer } from './ToolServer'
+import type { ToolServer } from './ToolServer'
 import type { Starting } from './turnTimes'
 
 /*
@@ -338,6 +339,8 @@ export interface Running {
   blockedInputs: ReadonlySet<string> | undefined
   /** The failed turn whose input waits, so a later person message can resume even when it arrived as that turn ended. */
   heldTurn?: string | undefined
+  /** What follows from the end of the turn ending now, owed and not given yet (FollowUps.ts). */
+  owed?: Owed | undefined
   /**
    * Told once the prompt of the turn running has reached the agent, which may stop it: between `turnRunning` and that
    * moment there is nothing for an interrupt to stop.
@@ -469,7 +472,7 @@ export const canCompactWhileIdle = (running: Running) => {
     running.callsOpen.size === 0 &&
     (thread.role === 'coordinator' || (thread.role === 'task' && thread.review === null && thread.helper === undefined)) &&
     contextFull(running.context, thread.role === 'task') &&
-    canCompact(running.entry.definition.id)
+    canCompact(running.entry.definition)
   )
 }
 
@@ -536,6 +539,7 @@ export type Store =
   | Crypto.Crypto
   | Instance
   | Live
+  | FollowUps
   | Agents
   | Permissions
   | Questions

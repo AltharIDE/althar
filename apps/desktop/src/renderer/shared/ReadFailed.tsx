@@ -1,4 +1,4 @@
-import { Button, Problem } from '@althar/ui'
+import { Button, Problem } from '@althar/ui/primitives'
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 
 /** Said by a screen whose first read failed. */

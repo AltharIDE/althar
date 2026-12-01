@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-import type { UpdateKind } from '@althar/ui'
+import type { UpdateKind } from '@althar/ui/chrome'
 
 /*
  * The updates the person put aside in the bar's Updates, each until its next

@@ -1,7 +1,11 @@
 import { type DragEvent, useEffect, useState } from 'react'
 
 import type { HomeCall, HomeEvent, HomeTask } from '@althar/contracts'
-import { type IconName, modKey, PermissionAnswers, type ProjectRef, Problem, RemoveProject } from '@althar/ui'
+import { RemoveProject } from '@althar/ui/chrome'
+import { type IconName, modKey } from '@althar/ui/foundations'
+import { type ProjectRef } from '@althar/ui/home'
+import { Problem } from '@althar/ui/primitives'
+import { PermissionAnswers } from '@althar/ui/thread'
 import { Home, type HomeEvent as HomeLine, type HomeNeed, type HomeProject, type HomeRun } from '@althar/ui/screens'
 
 import { messageOf } from '../../data/client'
@@ -255,7 +259,7 @@ export function HomeView({
     setRemoveFailed(null)
     setRemoved((now) => new Set([...now, projectId]))
     void client
-      .removeProject(projectId)
+      .removeProject({ projectId })
       .then(() =>
         Promise.all([cache.refetchQueries({ queryKey: keys.projects }), cache.refetchQueries({ queryKey: keys.home, exact: true })]),
       )

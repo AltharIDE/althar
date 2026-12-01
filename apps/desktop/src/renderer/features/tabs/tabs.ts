@@ -1,5 +1,6 @@
 import type { ProjectSummary } from '@althar/contracts'
-import { type ProjectTab, Room } from '@althar/ui'
+import { type ProjectTab } from '@althar/ui/chrome'
+import { Room } from '@althar/ui/foundations'
 
 import { refOf } from '../home/glance'
 import { sectionOf, type Section } from '../settings/sections'

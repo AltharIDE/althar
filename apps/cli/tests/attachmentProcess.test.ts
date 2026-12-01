@@ -3,12 +3,13 @@ import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import { Agents, listenLocalApi, Projects, Runtime, Secrets, services } from '@althar/runtime'
+import { Agents, Secrets } from '@althar/runtime'
+import { startHost } from '@althar/runtime/host'
 import { apiClient, openLocalConnection } from '@althar/transport-node'
 import { removeTreeSync } from '@althar/testing'
 import { until } from '@althar/testing/effect'
 import { assert, it } from '@effect/vitest'
-import { Context, Effect, Layer } from 'effect'
+import { Effect, Layer } from 'effect'
 import { runAttachment } from '../src/attachment'
 import { Readable } from 'node:stream'
 
@@ -26,24 +27,19 @@ it.live('attaches the built CLI to an already locked profile and disconnects on 
         ['-c', 'user.name=CLI Fixture', '-c', 'user.email=balazs@otakomaiya.com', 'commit', '--allow-empty', '-m', 'Initial'],
         { cwd: repo, stdio: 'ignore' },
       )
-      const context = yield* Layer.build(
-        services({
-          database: join(profile, 'althar.sqlite'),
-          worktreeRoot: join(root, 'worktrees'),
-          accountsRoot: join(root, 'accounts'),
-          artifactsRoot: join(root, 'artifacts'),
-          agentConfigs: { homeDir: root, folder: join(root, 'sync') },
-          appVersion: 'test',
-          deviceName: 'fixture',
-          agents: Layer.succeed(Agents, Agents.from([])),
-          secrets: Secrets.memory(),
-        }),
-      )
-      const project = yield* Effect.gen(function* () {
-        const path = repo
-        return yield* Context.get(context, Projects).open({ path, envelope: yield* Runtime.envelope('project.open', { path }) })
-      }).pipe(Effect.provideContext(context))
-      const endpoint = yield* listenLocalApi(profile).pipe(Effect.provideContext(context))
+      const host = yield* startHost({
+        database: join(profile, 'althar.sqlite'),
+        worktreeRoot: join(root, 'worktrees'),
+        accountsRoot: join(root, 'accounts'),
+        artifactsRoot: join(root, 'artifacts'),
+        agentConfigs: { homeDir: root, folder: join(root, 'sync') },
+        appVersion: 'test',
+        deviceName: 'fixture',
+        agents: Layer.succeed(Agents, Agents.from([])),
+        secrets: Secrets.memory(),
+      })
+      const project = yield* host.openProject(repo)
+      const endpoint = yield* host.listenLocal(profile)
       const { api } = yield* apiClient(yield* openLocalConnection(profile, endpoint.homeId))
       let inspected = ''
       yield* runAttachment(

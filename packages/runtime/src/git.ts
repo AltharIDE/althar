@@ -576,6 +576,13 @@ export const askedRemoteTip = (cwd: string, target: { readonly url: string; read
   )
 
 /**
+ * Whether a remote, by URL, advertises any ref at all, a branch, a tag or any other: a repository just made on its host,
+ * with no commits yet, advertises none.
+ */
+export const remoteHasRefs = (cwd: string, target: { readonly url: string; readonly header: string | null }) =>
+  run(60_000, cwd, ['ls-remote', target.url], signedIn(target)).pipe(Effect.map((listed) => listed.trim() !== ''))
+
+/**
  * Fetches a remote's branch by URL into a ref here, as a push is signed in:
  * the commit it is at, or git's failure where it can't be fetched.
  */

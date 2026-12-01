@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ProjectInk } from '@althar/ui'
+import { ProjectInk } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
 import { makeQueryClient } from '../src/renderer/data/reads'

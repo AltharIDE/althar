@@ -1,12 +1,13 @@
 import { StrictMode } from 'react'
-import { SOCKET_CALLS } from '@althar/contracts'
+import { SOCKET_CALLS, socketCallsOf } from '@althar/contracts'
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
 import type { CheckedHome, HomeState, HomesHost, HomesOverview, RemoteHome } from '../src/homes'
 import { ConnectHome, useConnect } from '../src/renderer/features/homes/ConnectHome'
-import { Chip, HomeConnections } from '../src/renderer/features/homes/HomeConnections'
+import { Chip, HomeButton, HomeConnections } from '../src/renderer/features/homes/HomeConnections'
 import { ManageHomes } from '../src/renderer/features/homes/ManageHomes'
 import { HomeOpening } from '../src/renderer/features/homes/HomeOpening'
 import { HomeReport } from '../src/renderer/features/homes/HomeReport'
@@ -293,6 +294,31 @@ it('names a paired home in the chip and keeps an HTTPS disconnect explicit', asy
   expect(at.homes.reconnect).toHaveBeenCalledOnce()
 })
 
+it('offers Pair a phone… where the window may pair one with its home, and not where it was paired over the network', async () => {
+  const at = fixture()
+  const state: HomeState = { ...remote, current: { kind: 'https', home: paired } }
+  at.homes.state.mockResolvedValue(state)
+  at.homes.overview.mockResolvedValue({ ...overview, homes: [paired] })
+  // As its home answers each: one paired over the network isn't told it may pair devices, and one over SSH is.
+  for (const [calls, offered] of [
+    [socketCallsOf(false), false],
+    [SOCKET_CALLS, true],
+  ] as const) {
+    const { client } = fakeClient({ connection: remoteConnection(calls) })
+    const router = createRouter({ routeTree: createRootRoute({ component: HomeButton }), history: createMemoryHistory() })
+    const view = render(
+      <ServicesProvider value={servicesFor(client, fakeHost({ homes: at.homes }))}>
+        <RouterProvider router={router} />
+      </ServicesProvider>,
+    )
+    await userEvent.click(await screen.findByRole('button', { name: 'Secure server, connected. Computers' }))
+    expect(await screen.findByRole('menuitem', { name: 'Connect a home…' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Pair a phone…' }) !== null).toBe(offered)
+    act(() => homesUi.set({ menu: false }))
+    view.unmount()
+  }
+})
+
 it('opens the chip’s menu from File › Computers… where there is a chip, and Connect a home where there is none', async () => {
   const at = fixture()
   at.homes.overview.mockResolvedValue({ ...overview, homes: [] })
@@ -573,7 +599,7 @@ it('reports the project snapshot and live attention counts, and sends only chang
 
 it('tells main where this computer’s projects’ code is, by each one’s page on its host, and nothing of another home’s', async () => {
   const at = fixture()
-  const repositories = await fakeClient().client.getRepositories(project.id)
+  const repositories = await fakeClient().client.getRepositories({ projectId: project.id })
   const { client } = fakeClient({ listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })) })
   render(
     <ServicesProvider value={servicesFor(client, fakeHost({ homes: at.homes }))}>

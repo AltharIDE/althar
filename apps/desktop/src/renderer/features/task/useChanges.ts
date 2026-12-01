@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import type { DiffLine as ApiDiffLine, TaskFinding } from '@althar/contracts'
-import { type DiffLine, DiffLineKind, type FileView, type ViewedFinding, worstFirst } from '@althar/ui'
+import { DiffLineKind } from '@althar/ui/foundations'
+import { type FileView, type ViewedFinding, worstFirst } from '@althar/ui/outputs'
+import { type DiffLine } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'
@@ -100,7 +102,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   useEffect(() => {
     if (!open || taskId === null) return
     let current = true
-    client.getTaskFindings(taskId, asked).then(
+    client.getTaskFindings({ taskId, ...(asked === undefined ? {} : { review: asked }) }).then(
       (answer) => {
         if (current) setFound({ taskId, moved, review: answer.review, findings: answer.findings })
       },
@@ -129,7 +131,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   useEffect(() => {
     if (!open || waiting || taskId === null || path === null) return
     let current = true
-    const diff = whole ? client.getFileDiff(taskId, path, true) : client.getFileDiff(taskId, path)
+    const diff = whole ? client.getFileDiff({ taskId, path, untouched: true }) : client.getFileDiff({ taskId, path })
     diff.then(
       (read) => {
         if (current)

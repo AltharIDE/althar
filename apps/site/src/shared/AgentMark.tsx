@@ -1,4 +1,4 @@
-import { Brand, BrandMark } from '@althar/ui'
+import { Brand, BrandMark } from '@althar/ui/foundations'
 
 import { Agent } from '../content/agents'
 

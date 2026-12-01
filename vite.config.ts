@@ -57,10 +57,92 @@ export default defineConfig({
         files: ['packages/{provider-adapters,connectors}/src/testing/**'],
         rules: { 'althar/off-the-thread': 'off' },
       },
-      /* A press in the window or the kit shows its result at once, never after a call answers (lint/press.js). */
+      /*
+       * The runtime's modules import one way (packages/runtime/ARCHITECTURE.md, "Where a file goes"): never in a cycle of
+       * values, never up its layers (lint/layers.js, packages/runtime/layers.js), each name from the file that makes it
+       * (lint/exports.js), and a type as a type, so an import that only names one loads nothing.
+       */
       {
-        files: ['apps/desktop/src/renderer/**/*.tsx', 'packages/ui/src/**/*.tsx'],
+        files: ['packages/runtime/src/**'],
+        rules: {
+          'import/no-cycle': ['error', { ignoreTypes: true }],
+          'althar/layers': 'error',
+          'althar/exported-where-made': 'error',
+          'typescript/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }],
+          'typescript/no-import-type-side-effects': 'error',
+        },
+      },
+      /* The runtime asks a code host's adapter what differs between hosts, never compares a host's name (lint/hosts.js). */
+      {
+        files: ['packages/runtime/src/**'],
+        rules: { 'althar/no-host-names': 'error' },
+      },
+      /* The runtime asks an agent's strategy, or the person's agent's keeper, what differs between agents, never compares its id (lint/agents.js). */
+      {
+        files: ['packages/runtime/src/**'],
+        rules: { 'althar/no-agent-ids': 'error' },
+      },
+      /*
+       * The kit's modules import down its layers, and its areas of parts don't import each other (packages/ui/ARCHITECTURE.md,
+       * "Layers"; lint/layers.js, packages/ui/layers.js).
+       */
+      {
+        files: ['packages/ui/src/**'],
+        rules: { 'althar/layers': 'error' },
+      },
+      /*
+       * A call is made in its area, and each package's Api.ts only puts the areas together (lint/areas.js; AGENTS.md,
+       * "Where a change goes").
+       */
+      {
+        files: ['packages/contracts/src/Api.ts', 'packages/runtime/src/Api.ts'],
+        rules: { 'althar/calls-in-areas': 'error' },
+      },
+      /* Each call says its rules as it is made, never annotated on after (lint/areas.js; packages/contracts/src/api/rpc.ts). */
+      {
+        files: ['packages/contracts/src/api/**/*.ts'],
+        excludeFiles: ['packages/contracts/src/api/rpc.ts'],
+        rules: { 'althar/call-rules': 'error' },
+      },
+      /* A press in the window or the kit shows its result at once, never after a call answers, and so does a view model's intent (lint/press.js). */
+      {
+        files: ['apps/desktop/src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.tsx'],
         rules: { 'althar/press-at-once': 'error' },
+      },
+      /* A test takes its size's time, never one of its own (lint/budget.js). */
+      {
+        files: ['packages/*/tests/**/*.{ts,tsx}', 'apps/*/tests/**/*.{ts,tsx}', 'brand/tests/**/*.{ts,tsx}'],
+        rules: { 'althar/test-time': 'error' },
+      },
+      /* But the tests of real agents and real accounts, run by hand with configs of their own, a benchmark run by hand, and @althar/testing's own, which test the budget. */
+      {
+        files: ['**/tests/agents/**', '**/tests/real/**', '**/openBenchMerged.test.ts', 'packages/testing/**'],
+        rules: { 'althar/test-time': 'off' },
+      },
+      /* An end-to-end spec takes the budget's times, never sleeps, and presses each system's own keys (lint/budget.js, lint/keys.js). */
+      {
+        files: ['apps/desktop/e2e/**/*.ts', 'apps/desktop/playwright.config.ts'],
+        rules: { 'althar/spec-time': 'error', 'althar/system-keys': 'error' },
+      },
+      /* But the specs that drive real agents or a machine of the person's own, run by hand, which take as long as those do. */
+      {
+        files: ['apps/desktop/e2e/{real,real-tools,real-artifact,workerLab}.spec.ts'],
+        rules: { 'althar/spec-time': 'off', 'althar/system-keys': 'off' },
+      },
+      /* No test or fixture rests on a date still to come (lint/dates.js). */
+      {
+        files: ['packages/*/tests/**/*.{ts,tsx}', 'apps/*/tests/**/*.{ts,tsx}', 'apps/*/e2e/**/*.ts', 'brand/tests/**/*.{ts,tsx}'],
+        rules: { 'althar/no-future-dates': 'error' },
+      },
+      /* A task's status and the board's lanes are said in the kit's words wherever the window, the site or the kit shows them (lint/words.js). */
+      {
+        files: ['apps/*/src/**/*.{ts,tsx}', 'packages/ui/src/**/*.{ts,tsx}'],
+        rules: { 'althar/status-words': 'error' },
+      },
+      /* But where those words are written. */
+      {
+        files: ['packages/ui/src/foundations/vocabularyText.ts'],
+        rules: { 'althar/status-words': 'off' },
       },
     ],
   },

@@ -1,7 +1,9 @@
 import { Schema } from 'effect'
 import { assert, describe, it } from '@effect/vitest'
 
-import { ProjectWorker, WorkerSelection, type PlanStep } from '../src/Api'
+import { WorkerSelection } from '../src/api/plans'
+import { type PlanStep } from '../src/api/shared'
+import { ProjectWorker } from '../src/api/workers'
 import {
   automaticWorker,
   planUnfitWords,
@@ -66,7 +68,7 @@ describe('worker placement', () => {
 
   it('rejects disappeared, busy, exhausted and incompatible workers', () => {
     assert.strictEqual(workerProblem(undefined, [lead]), 'That worker isn’t connected to this project now.')
-    assert.strictEqual(workerProblem({ ...worker, busy: true }, [lead]), 'Linux worker 111111 is at work on another task.')
+    assert.strictEqual(workerProblem({ ...worker, busy: true }, [lead]), 'Linux worker 111111 has no room for another task now.')
     // Picked by name, one at work on another task takes it anyway: the task waits for it.
     assert.isUndefined(workerProblem({ ...worker, busy: true }, [lead], 1, true))
     for (const limit of ['freeDiskMib', 'freeMemoryMib'] as const)

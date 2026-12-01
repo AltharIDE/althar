@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 import { socketCanCall, type FinderQuery, type SearchDocument } from '@althar/contracts'
 
 import { reads } from '../../data/reads'
@@ -96,7 +96,7 @@ export function FinderView({
   const fileThread = thread ?? projects.find((one) => one.id === projectId)?.coordinatorThreadId ?? null
   const files = useQuery({
     queryKey: ['searchFiles', fileThread],
-    queryFn: () => client.getSearchFiles(fileThread!),
+    queryFn: () => client.getSearchFiles({ threadId: fileThread! }),
     enabled: fileThread !== null,
     staleTime: 30_000,
   })
@@ -229,7 +229,7 @@ export function FinderView({
         await client.answer({ attentionId: go.attentionId, decision: 'allow' })
         return
       case 'merge':
-        await client.merge(go.taskId, go.head, go.url)
+        await client.merge({ taskId: go.taskId, head: go.head, url: go.url })
         return
       case 'copy':
         await navigator.clipboard.writeText(go.text)
@@ -250,7 +250,7 @@ export function FinderView({
           else newTab.start()
         } else if (go.command === 'usage') onUsage?.()
         else if (go.command === 'dictate') pressDictationShortcut()
-        else if (go.command === 'stop' && go.taskId !== undefined) await client.stopTask(go.taskId)
+        else if (go.command === 'stop' && go.taskId !== undefined) await client.stopTask({ taskId: go.taskId })
         else if (go.command === 'resume' && go.taskId !== undefined) await client.resumeTask({ taskId: go.taskId })
     }
   }

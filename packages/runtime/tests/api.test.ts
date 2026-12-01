@@ -8,6 +8,8 @@ import { MessageChannel } from 'node:worker_threads'
 import {
   type MessageSender,
   Api,
+  API_CALLS,
+  API_VERSION,
   ApiError,
   GOAL_LENGTH,
   GOAL_ROUNDS,
@@ -32,9 +34,11 @@ import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
 import { fakeGitHub, install } from '../../skills/tests/support'
+import { defineTool } from '../src/toolDefinition'
 import { ToolServer } from '../src/ToolServer'
 import { thisDevice } from '../src/device'
-import { connection, isInside, services } from '../src/Api'
+import { connection, services } from '../src/Api'
+import { isInside } from '../src/api/launches'
 import {
   ChangedSinceSeen,
   CantMerge,
@@ -60,7 +64,8 @@ import { ALWAYS } from '../src/sandboxReach'
 import { Folders } from '../src/Folders'
 import { ClientIdentities } from '../src/ClientIdentities'
 import { listProcesses, marksOf, WORK } from '../src/machine'
-import { itemOf, stuckOf } from '../src/Queries'
+import { stuckOf } from '../src/queries/calls'
+import { itemOf } from '../src/queries/items'
 import { agentSaid, summarize, words } from '../src/words'
 import { type AgentEntry, Agents, Connectors, type RuntimeOptions } from '../src/Config'
 import { type Failure, Failures } from '../src/Failures'
@@ -451,7 +456,8 @@ describe('the API', () => {
         })
         const send = (body: string) => client.Send({ commandId: commandId(), threadId, body, disposition: 'after_current' })
         if (sender.kind === 'socket') {
-          assert.strictEqual((yield* Effect.flip(set)).reason, 'Forbidden')
+          // Its rules keep the goal from a socket; and /goal to a lead, which a socket may talk to, is refused there.
+          assert.strictEqual((yield* Effect.flip(set)).reason, 'PersonRequired')
           assert.strictEqual((yield* Effect.flip(send(`/goal ${objective}`))).reason, 'Forbidden')
           assert.isNull((yield* client.GetThread({ threadId, limit: 0 })).task.goal)
           return
@@ -584,12 +590,48 @@ describe('the API', () => {
     ),
   )
 
+  it.live('refuses a client of another major version before any call, saying which of the two to update', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { context } = yield* connected()
+        for (const [version, words] of [
+          [API_VERSION + 1, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
+          [API_VERSION - 1, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
+        ] as const) {
+          // Through the runtime's own middleware, as a window or a phone of that version meets it.
+          const channel = new MessageChannel()
+          yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+          yield* Effect.forkScoped(
+            Layer.launch(
+              connection(
+                emitterPort(channel.port1, (data) => data),
+                { kind: 'window' },
+              ),
+            ).pipe(Effect.provideContext(context)),
+          )
+          const protocol = yield* Layer.build(
+            clientProtocol(
+              emitterPort(channel.port2, (data) => data),
+              version,
+            ),
+          )
+          const other = yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
+          const refused = yield* Effect.flip(other.GetConnectionInfo({}))
+          assert.instanceOf(refused, ApiError)
+          assert.deepInclude(refused, { reason: 'ApiVersionMismatch', message: words, clientVersion: version, runtimeVersion: API_VERSION })
+        }
+      }),
+    ),
+  )
+
   it.live('opens a project by its grant, runs a task, and says what changes after a cursor', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
         const status = yield* client.Status({})
         assert.strictEqual(status.apiVersion, 1)
+        // What the home has it says to every client, a window too, so one of a newer release makes none it lacks.
+        assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, [...API_CALLS])
         assert.deepStrictEqual(
           status.agents.map((agent) => [agent.id, agent.signIn]),
           [
@@ -1528,6 +1570,12 @@ it.live('opens Copilot CLI on the selected enterprise host and reports that host
         }),
       )
       assert.strictEqual(rejected.reason, 'AccountRefused')
+      assert.lengthOf(opened, count)
+      // An account that isn't there is refused as it was without a host, opening nothing.
+      const gone = yield* Effect.flip(client.SignInAccount({ commandId: commandId(), accountId: 'acc_gone', host: 'company.ghe.com' }))
+      const plain = yield* Effect.flip(client.SignInAccount({ commandId: commandId(), accountId: 'acc_gone' }))
+      assert.strictEqual(gone.reason, plain.reason)
+      assert.strictEqual(gone.message, plain.message)
       assert.lengthOf(opened, count)
     }),
   ),
@@ -4306,10 +4354,10 @@ describe('connection authority', () => {
           const first = rows[0]!
           const answer = yield* Effect.provideContext(
             Effect.gen(function* () {
-              yield* (yield* ToolServer).serve('lead', [
-                {
+              yield* (yield* ToolServer).serve([
+                defineTool({
                   name: 'test_connection_asked',
-                  kind: 'asked-for',
+                  roles: 'lead',
                   description: 'Test only.',
                   input: { type: 'object' },
                   action: () =>
@@ -4324,7 +4372,7 @@ describe('connection authority', () => {
                           return 'Acted on the live word.'
                         }),
                     }),
-                },
+                }),
               ])
               return yield* callTool(
                 {

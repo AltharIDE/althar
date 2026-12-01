@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
-import { ModelMove, Problem } from '@althar/ui'
+import { Problem } from '@althar/ui/primitives'
+import { ModelMove } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'
@@ -45,8 +46,8 @@ export function ModelMoveOf({ move, itemId, named }: { move: ModelMoveContent; i
         resetsAt={move.why.resetsAt}
         kept={choice ?? move.kept}
         busy={busy}
-        onKeep={() => act(true, () => client.keepTheModel(itemId))}
-        onUndo={() => act(false, () => client.undoTheModelMove(itemId))}
+        onKeep={() => act(true, () => client.keepTheModel({ itemId }))}
+        onUndo={() => act(false, () => client.undoTheModelMove({ itemId }))}
       />
       {error !== null && <Problem className={s.failure}>That didn’t go through. {error}</Problem>}
     </>

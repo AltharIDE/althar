@@ -1,4 +1,5 @@
-import { Button, NeedLine } from '@althar/ui'
+import { NeedLine } from '@althar/ui/home'
+import { Button } from '@althar/ui/primitives'
 import { Home, type HomeEvent } from '@althar/ui/screens'
 import { cloneElement, isValidElement, type ReactNode, useRef } from 'react'
 

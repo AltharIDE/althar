@@ -2,9 +2,11 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit } from 'effect'
 
 import {
+  attentionRequestLifecycle,
   canTransition,
   InvalidTransition,
   isTerminal,
+  issueChangeLifecycle,
   type Lifecycle,
   NodeAttemptState,
   nodeAttemptLifecycle,
@@ -14,13 +16,15 @@ import {
   taskLifecycle,
   transition,
 } from '../src/lifecycles'
-import { RunState, TaskState } from '../src/vocabulary'
+import { AttentionState, IssueChangeState, RunState, TaskState } from '../src/vocabulary'
 
 const lifecycles = [
   { lifecycle: nodeAttemptLifecycle as Lifecycle<string>, states: NodeAttemptState.literals as ReadonlyArray<string> },
   { lifecycle: providerSessionLifecycle as Lifecycle<string>, states: ProviderSessionState.literals as ReadonlyArray<string> },
   { lifecycle: taskLifecycle as Lifecycle<string>, states: TaskState.literals as ReadonlyArray<string> },
   { lifecycle: runLifecycle as Lifecycle<string>, states: RunState.literals as ReadonlyArray<string> },
+  { lifecycle: issueChangeLifecycle as Lifecycle<string>, states: IssueChangeState.literals as ReadonlyArray<string> },
+  { lifecycle: attentionRequestLifecycle as Lifecycle<string>, states: AttentionState.literals as ReadonlyArray<string> },
 ]
 
 describe('lifecycles', () => {
@@ -91,6 +95,21 @@ describe('lifecycles', () => {
     assert.isTrue(canTransition(runLifecycle, 'suspended', 'running'))
     assert.isFalse(canTransition(runLifecycle, 'suspended', 'succeeded'))
     assert.isFalse(canTransition(runLifecycle, 'cancelled', 'running'))
+  })
+
+  it('applies issue changes again only where they failed, and never once applied or discarded', () => {
+    assert.isTrue(canTransition(issueChangeLifecycle, 'failed', 'applying'))
+    assert.isFalse(canTransition(issueChangeLifecycle, 'pending', 'applied'))
+    assert.isTrue(isTerminal(issueChangeLifecycle, 'applied'))
+    assert.isTrue(isTerminal(issueChangeLifecycle, 'discarded'))
+  })
+
+  it('ends a call answered, expired or withdrawn, and never opens it again', () => {
+    for (const end of ['answered', 'expired', 'withdrawn'] as const) {
+      assert.isTrue(canTransition(attentionRequestLifecycle, 'open', end))
+      assert.isTrue(isTerminal(attentionRequestLifecycle, end))
+    }
+    assert.isFalse(canTransition(attentionRequestLifecycle, 'answered', 'open'))
   })
 
   it('reconciles an uncertain attempt before deciding its outcome', () => {

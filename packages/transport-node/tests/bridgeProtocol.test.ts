@@ -46,6 +46,18 @@ describe('the socket-only SSH bridge handshake', () => {
         server.post(reply)
         expect(await Effect.runPromise(Effect.flip(receiveBridgeIdentity(client, homeId)))).toMatchObject({ reason })
       })
+    // A host of another major version says which it serves, and the client which to update.
+    for (const [apiVersion, words] of [
+      [API_VERSION + 1, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
+      [API_VERSION - 1, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
+    ] as const)
+      await withPorts(async (client, server) => {
+        server.post({ type: 'BridgeRejected', protocol: 1, reason: 'ApiVersionMismatch', apiVersion })
+        expect(await Effect.runPromise(Effect.flip(receiveBridgeIdentity(client, homeId)))).toMatchObject({
+          reason: 'ApiVersionMismatch',
+          message: words,
+        })
+      })
     await withPorts(async (client) => {
       expect(await Effect.runPromise(Effect.flip(receiveBridgeIdentity(client, 'untrusted')))).toMatchObject({
         reason: 'InvalidConnection',

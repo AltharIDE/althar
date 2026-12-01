@@ -1,9 +1,10 @@
-import { ShipRoute, shipsToOpen } from '@althar/contracts'
+import { type ShipRoute, shipsToOpen } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, type Crypto, Deferred, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
+import { moveAttention } from './attentionRequests'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
 import type { Agents } from './Config'
@@ -11,6 +12,8 @@ import { envelope } from './envelope'
 import { type GitFailed, NotFound, ShipRefused, TaskRefused } from './errors'
 import type { Instance, InstanceInfo } from './Instance'
 import type { MergeReviews } from './MergeReviews'
+import { moveAttempt } from './nodeAttempts'
+import { PlanParameters, type PlanStep, type TaskEnd, endingOf } from './planParameters'
 import { roundsNow } from './plansAndReviews'
 import { touchQuestion } from './Questions'
 import { change, fact, timestamp } from './records'
@@ -19,15 +22,11 @@ import {
   AFTER_TURN_WAIT,
   NEXT_SHIP_EVERY,
   NEXT_SHIP_TRIES,
-  PlanParameters,
-  PlanStep,
   type ReviewerChange,
   type RunRow,
   type ShipOptions,
   type Store,
-  TaskEnd,
   type TeamChanged,
-  endingOf,
   reviewerChange,
   roundOf,
 } from './runRecords'
@@ -618,11 +617,10 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
                   AND a.state IN ('admitted', 'running', 'waiting_attention', 'held')`
           const at = yield* timestamp
           for (const attempt of reviews) {
-            const ended = yield* change('node_attempts', attempt.id, {
-              state: 'cancelled',
-              holdReason: null,
-              output: JSON.stringify({ skipped: true }),
-              endedAt: at,
+            const ended = yield* moveAttempt(attempt.id, {
+              to: 'cancelled',
+              set: { holdReason: null, output: JSON.stringify({ skipped: true }), endedAt: at },
+              by: 'runPlanChanges.skipReview',
             })
             yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* fact({
@@ -643,13 +641,14 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
           if (reviews.length > 0 || called !== undefined) yield* unstuck(current)
           // And what its reviewer asked the person: there is no review left to answer it for.
           const asked = yield* sql<{ id: string; payload: string }>`
-                SELECT a.id, a.payload FROM attention_requests a JOIN threads t ON t.id = json_extract(a.payload, '$.threadId')
+                SELECT a.id, a.payload FROM attention_requests a JOIN threads t ON t.id = a.thread_id
                 WHERE a.task_id = ${input.taskId} AND a.kind = 'question' AND a.state = 'open' AND t.kind = 'step' AND t.node_key = 'review'`
           for (const question of asked) {
             // Said as the agent going on without an answer: the task goes on.
-            const revision = yield* change('attention_requests', question.id, {
-              state: 'withdrawn',
-              payload: JSON.stringify({ ...(JSON.parse(question.payload) as object), withdrawn: 'turn' }),
+            const revision = yield* moveAttention(question.id, {
+              to: 'withdrawn',
+              set: { payload: JSON.stringify({ ...(JSON.parse(question.payload) as object), withdrawn: 'turn' }) },
+              by: 'runPlanChanges.skipReview',
             })
             yield* fact({
               projectId: current.projectId,

@@ -217,7 +217,7 @@ describe('connecting GitLab', () => {
     expect(within(panel).getByText('api')).toBeTruthy()
     expect(within(panel).getByText('Every project balazs.k can, team’s included')).toBeTruthy()
     await press('Use this sign-in')
-    expect(client.connectCli).toHaveBeenCalledWith('gitlab', halyard, undefined)
+    expect(client.connectCli).toHaveBeenCalledWith({ product: 'gitlab', webUrl: halyard })
 
     // It can't open merge requests: GitLab keeps a token's scopes, so a new one is made there.
     expect(await heading('This token can’t open merge requests')).toBeTruthy()
@@ -275,7 +275,7 @@ describe('connecting GitLab', () => {
     await press(/git.halyard.dev\s*halyard’s server, from its remote/)
     expect(await heading('halyard’s GitLab')).toBeTruthy()
     expect(await within(panel).findByText('GitLab answers at git.halyard.dev · from halyard’s remote, origin')).toBeTruthy()
-    expect(client.findServer).toHaveBeenCalledWith('gitlab', halyard)
+    expect(client.findServer).toHaveBeenCalledWith({ service: 'gitlab', webUrl: halyard })
     await press('Make a token')
     expect(await heading('Make a token on git.halyard.dev')).toBeTruthy()
     await press('Back')
@@ -289,7 +289,7 @@ describe('connecting GitLab', () => {
     await press('Open the page again')
     expect(open).toHaveBeenLastCalledWith('https://gitlab.com/oauth/device?user_code=WXYZ-0000', '_blank')
     expect(await within(panel).findByText('The code expired.')).toBeTruthy()
-    expect(client.startSignIn).toHaveBeenCalledWith('gitlab', 'https://gitlab.com', undefined)
+    expect(client.startSignIn).toHaveBeenCalledWith({ product: 'gitlab', webUrl: 'https://gitlab.com' })
   })
 
   it('says each thing it asks GitLab while GitLab is asked, with who the token is', async () => {
@@ -512,7 +512,7 @@ describe('connecting Linear', () => {
     expect(within(panel).getByRole('button', { name: 'Copy the link for another browser' })).toBeTruthy()
     state = 'done'
     expect(await heading('Connected to Northwind')).toBeTruthy()
-    expect(client.startSignIn).toHaveBeenLastCalledWith('linear', 'https://linear.app', undefined)
+    expect(client.startSignIn).toHaveBeenLastCalledWith({ product: 'linear', webUrl: 'https://linear.app' })
     expect(within(panel).getByText('3 teams')).toBeTruthy()
     expect(within(panel).getByText('Reads your workspace’s issues')).toBeTruthy()
     expect(within(panel).getByText('Moves an issue’s status')).toBeTruthy()
@@ -631,7 +631,7 @@ describe('connecting Jira', () => {
   it('asks its site, says what isn’t one, and connects Data Center with a token made there', async () => {
     const site = 'https://jira.northwind.test'
     const { client, panel, press, heading } = await walk('jira', {
-      findServer: vi.fn(async (_service, typed: string) =>
+      findServer: vi.fn(async ({ webUrl: typed }: { webUrl: string }) =>
         typed.includes('northwind')
           ? { product: 'jira_dc' as const, webUrl: site, reason: null, tokenPage: `${site}/secure/ViewProfile.jspa` }
           : typed.includes('wiki')
@@ -1099,7 +1099,7 @@ describe('connecting GitHub', () => {
     expect(within(panel).queryByText('Scopes')).toBeNull()
     expect(within(panel).getByText('Every repository you can')).toBeTruthy()
     await press('Use this sign-in')
-    expect(client.connectCli).toHaveBeenCalledWith('github', meridian, 'conn5')
+    expect(client.connectCli).toHaveBeenCalledWith({ product: 'github', webUrl: meridian, connectionId: 'conn5' })
     expect(await heading('Connected as you')).toBeTruthy()
     expect(within(panel).getByText('gh’s token; it runs out when gh’s does.')).toBeTruthy()
   })
@@ -1139,7 +1139,7 @@ describe('connecting GitHub', () => {
       'A new tokenMade on github.com',
     ])
     await press(/Continue with GitHub/)
-    expect(client.startSignIn).toHaveBeenCalledWith('github', 'https://github.com', 'conn6')
+    expect(client.startSignIn).toHaveBeenCalledWith({ product: 'github', webUrl: 'https://github.com', connectionId: 'conn6' })
     // How it stands couldn't be read: said, with the sign-in started again on a press.
     expect(await within(panel).findByText('That sign-in isn’t there any more.')).toBeTruthy()
     await press('Try again')

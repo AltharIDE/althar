@@ -10,7 +10,7 @@ import { withServices } from './render'
 /* A document's pictures follow it: one replaced at the same path while the page is open is read again. */
 
 const picture = (data: () => string) =>
-  vi.fn(async (_threadId: string, path: string) => ({
+  vi.fn(async ({ path }: { path: string }) => ({
     path,
     text: '',
     from: 1,

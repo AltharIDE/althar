@@ -158,6 +158,7 @@ export const callAccess = {
   RemoveWorker: org('pools.manage'),
   CreateWorkerCode: org('pools.manage'),
   SetWorkerProjects: org('pools.manage'),
+  SetWorkerAgentsAtOnce: org('pools.manage'),
   UpdateWorker: org('pools.manage'),
   CancelWorkerUpdate: org('pools.manage'),
 

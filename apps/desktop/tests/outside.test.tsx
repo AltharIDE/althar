@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type Product, type Service, type ThreadItem, type ThreadSnapshot } from '@althar/contracts'
-import { Brand, IssuePriority, IssueStatus } from '@althar/ui'
+import { Brand, IssuePriority, IssueStatus } from '@althar/ui/foundations'
 
 import { useConnections } from '../src/renderer/features/connections/useConnections'
 import { useBoard } from '../src/renderer/features/board/useBoard'
@@ -61,7 +61,7 @@ describe('connections', () => {
     await connect(0)
     // gh is signed in on this Mac, so its sign-in is a way in, beside a token.
     const ways = await screen.findByRole('group', { name: 'Ways to connect GitHub' })
-    expect(client.getConnectGuide).toHaveBeenCalledWith('github')
+    expect(client.getConnectGuide).toHaveBeenCalledWith({ service: 'github' })
     expect(within(ways).getByRole('button', { name: /Use gh’s sign-in\s*Signed in as you on this Mac/ })).toBeTruthy()
     expect(within(ways).getByRole('button', { name: /Make a token\s*On GitHub’s token page, opened filled in/ })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Connect GitHub' })).toBeTruthy()
@@ -76,7 +76,7 @@ describe('connections', () => {
     expect(await screen.findByText('Signed in as you')).toBeTruthy()
     vi.mocked(client.listConnections).mockResolvedValue(connectionList)
     await userEvent.click(screen.getByRole('button', { name: 'Disconnect GitHub' }))
-    expect(client.disconnect).toHaveBeenCalledWith('conn1')
+    expect(client.disconnect).toHaveBeenCalledWith({ connectionId: 'conn1' })
     await waitFor(() => expect(screen.queryByText('Signed in as you')).toBeNull())
   })
 
@@ -107,7 +107,7 @@ describe('connections', () => {
 
     // What it can do, as GitHub says.
     expect(await screen.findByRole('heading', { name: 'Connected as you' })).toBeTruthy()
-    expect(client.checkConnection).toHaveBeenCalledWith('conn1')
+    expect(client.checkConnection).toHaveBeenCalledWith({ connectionId: 'conn1' })
     const can = screen.getByRole('list', { name: 'What GitHub lets Althar do' })
     // Named by its owner and name, so the owner isn't a fact beside it.
     expect(within(can).getByText('Reaches northwind/meridian-api')).toBeTruthy()
@@ -193,7 +193,7 @@ describe('connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Use this sign-in' }))
     expect(await screen.findByText('gh isn’t signed in to github.com on this Mac.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Use this sign-in' }))
-    expect(client.connectCli).toHaveBeenLastCalledWith('github', 'https://github.com', undefined)
+    expect(client.connectCli).toHaveBeenLastCalledWith({ product: 'github', webUrl: 'https://github.com' })
     expect(await screen.findByRole('heading', { name: 'Connected as you' })).toBeTruthy()
     expect(screen.getByText('gh’s token; it runs out when gh’s does.')).toBeTruthy()
     // Another way goes back to the ways.
@@ -255,7 +255,7 @@ describe('connections', () => {
   it('connects a company’s own server by its address, asking what answers there', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const { client } = fakeClient({
-      findServer: vi.fn(async (_service, webUrl: string) =>
+      findServer: vi.fn(async ({ webUrl }: { webUrl: string }) =>
         webUrl.includes('meridian')
           ? {
               product: 'github' as const,
@@ -423,7 +423,7 @@ describe('connections', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /Continue with GitHub\s*Approve in your browser, then let Althar into northwind/ }),
     )
-    expect(client.startSignIn).toHaveBeenCalledWith('github', 'https://github.com', undefined)
+    expect(client.startSignIn).toHaveBeenCalledWith({ product: 'github', webUrl: 'https://github.com' })
     expect(await screen.findByText('ABCD-1234')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Type this code on GitHub' })).toBeTruthy()
     expect(open).toHaveBeenCalledWith('https://github.com/login/device', '_blank')
@@ -455,7 +455,7 @@ describe('connections', () => {
     expect(client.startSignIn).toHaveBeenCalledTimes(2)
     await userEvent.click(screen.getByRole('button', { name: 'Another way' }))
     expect(await screen.findByRole('group', { name: 'Ways to connect GitHub' })).toBeTruthy()
-    expect(client.cancelSignIn).toHaveBeenCalledWith('flow1')
+    expect(client.cancelSignIn).toHaveBeenCalledWith({ flowId: 'flow1' })
     open.mockRestore()
   })
 
@@ -530,7 +530,7 @@ describe('connections', () => {
       expiresAt: '2026-10-11T10:00:00.000Z',
     }
     await act(async () => started.answer(0, { ...device, flowId: 'first' }))
-    expect(client.cancelSignIn).toHaveBeenCalledWith('first')
+    expect(client.cancelSignIn).toHaveBeenCalledWith({ flowId: 'first' })
     await act(async () => started.answer(1, { ...device, flowId: 'second', userCode: 'WXYZ-0000' }))
     expect(await within(panel).findByText('WXYZ-0000')).toBeTruthy()
 
@@ -603,7 +603,7 @@ describe('connections', () => {
     expect(screen.getAllByText('mate.kokai99')).toHaveLength(2)
     // Each disconnects on its own, its Disconnect named for it.
     await userEvent.click(screen.getByRole('button', { name: 'Disconnect FNT' }))
-    await waitFor(() => expect(client.disconnect).toHaveBeenCalledWith('conn6'))
+    await waitFor(() => expect(client.disconnect).toHaveBeenCalledWith({ connectionId: 'conn6' }))
     // Another workspace is the first one's walk in again, not a server's.
     expect(screen.queryByRole('button', { name: 'Add a server' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Add a workspace' }))
@@ -766,7 +766,7 @@ describe('the thread, reaching outside', () => {
     // Only the untrusted one offers to trust it.
     expect(screen.getAllByRole('button', { name: /^Trust / })).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Trust Claude' }))
-    expect(trustBot).toHaveBeenCalledWith('t1', 'claude[bot]')
+    expect(trustBot).toHaveBeenCalledWith({ taskId: 't1', login: 'claude[bot]' })
     expect(await screen.findByText('Trusted. The lead hears what Claude says from now on.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Trust Claude' })).toBeNull()
   })
@@ -799,7 +799,7 @@ describe('running what a task built, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Run bun run dev' }),
     )
-    expect(client.runProject).toHaveBeenCalledWith('p1', 't1', 'th1', 'rnbl_dev')
+    expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: 't1', threadId: 'th1', runnableId: 'rnbl_dev' })
     await userEvent.keyboard('{Escape}')
     // The run comes back on the watch: one for another task, or another project, says nothing here.
     const launch = {
@@ -820,14 +820,14 @@ describe('running what a task built, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Stop bun run dev' }),
     )
-    expect(client.stopLaunch).toHaveBeenCalledWith('proc_1')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_1' })
     await userEvent.keyboard('{Escape}')
     // The chip over the composer has only what the lead left running, stopped its own way.
     await userEvent.click(await screen.findByRole('button', { name: 'bun dev, localhost:5173' }))
     const list = within(await screen.findByRole('dialog', { name: 'Behind this task' }))
     expect(list.queryByText('bun run dev')).toBeNull()
     await userEvent.click(list.getByRole('button', { name: 'Stop bun dev' }))
-    expect(client.stopBackground).toHaveBeenCalledWith('th1', 'bg-1')
+    expect(client.stopBackground).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-1' })
   })
 
   it('leaves a card in the thread that follows the run: open where it answers, stop it, run it again once it ended', async () => {
@@ -844,12 +844,12 @@ describe('running what a task built, with no agent', () => {
     await userEvent.click(shown.getByRole('button', { name: 'Open localhost:4173' }))
     expect(opened).toHaveBeenCalledWith('http://localhost:4173/', '_blank')
     await userEvent.click(shown.getByRole('button', { name: 'Stop bun run dev' }))
-    expect(client.stopLaunch).toHaveBeenCalledWith('proc_1')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_1' })
     expect(shown.queryByRole('button', { name: 'Run bun run dev again' })).toBeNull()
     // Its console reads what it printed only once it is opened, and shows it under the command.
     expect(client.readLaunchOutput).not.toHaveBeenCalled()
     await userEvent.click(shown.getByRole('button', { name: 'Output' }))
-    expect(client.readLaunchOutput).toHaveBeenCalledWith('proc_1')
+    expect(client.readLaunchOutput).toHaveBeenCalledWith({ id: 'proc_1' })
     const output = await screen.findByRole('dialog', { name: 'Output of bun run dev' })
     expect(await within(output).findByText('VITE ready in 312 ms')).toBeTruthy()
     await userEvent.keyboard('{Escape}')
@@ -864,7 +864,7 @@ describe('running what a task built, with no agent', () => {
     expect(screen.getByText('Error: Port 4173 is already in use')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Stop bun run dev' })).toBeNull()
     await userEvent.click(again)
-    expect(client.runProject).toHaveBeenCalledWith('p1', 't1', 'th1')
+    expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: 't1', threadId: 'th1' })
     opened.mockRestore()
   })
 
@@ -943,7 +943,7 @@ describe('what keeps the places a task waits for', () => {
     expect(list.getByText('bun dev left running')).toBeTruthy()
     expect(list.getAllByRole('button', { name: /^Stop what/ })).toHaveLength(1)
     await userEvent.click(list.getByRole('button', { name: 'Stop what Prototype the board left running' }))
-    expect(client.stopBackground).toHaveBeenCalledWith('th2', 'bg-1')
+    expect(client.stopBackground).toHaveBeenCalledWith({ threadId: 'th2', id: 'bg-1' })
   })
 })
 
@@ -962,7 +962,7 @@ describe('a task waiting in its project’s line', () => {
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Waiting for a place, 2nd in Up next' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Move to the front of the line' }))
-    expect(client.moveInLine).toHaveBeenCalledWith(thread.task.id, 0)
+    expect(client.moveInLine).toHaveBeenCalledWith({ taskId: thread.task.id, to: 0 })
     // First in line, it has nowhere further to go.
     place = 1
     act(() => emit(changed('task', 't1')))
@@ -1011,7 +1011,7 @@ describe('what a task’s lead left running', () => {
     await userEvent.click(list.getByRole('button', { name: 'Open localhost:5173' }))
     expect(open).toHaveBeenCalledWith('http://localhost:5173/', '_blank')
     await userEvent.click(list.getByRole('button', { name: 'Stop bun dev' }))
-    expect(client.stopBackground).toHaveBeenCalledWith('th1', 'bg-1')
+    expect(client.stopBackground).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-1' })
     await userEvent.keyboard('{Escape}')
     // It follows what the runtime says: one that exited by itself says how, and can be cleared.
     act(() =>
@@ -1026,7 +1026,7 @@ describe('what a task’s lead left running', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'Behind this task' })).getByRole('button', { name: 'Clear bun run seed' }),
     )
-    expect(client.clearBackground).toHaveBeenCalledWith('th1', 'bg-2')
+    expect(client.clearBackground).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-2' })
     act(() => emit({ _tag: 'Background', threadId: 'th1', background: [] }))
     await waitFor(() => expect(screen.queryByRole('button', { name: /bun run seed/ })).toBeNull())
     // What finished well isn't named on the chip: with nothing else behind the task, it is a quiet count, and its output still opens.
@@ -1039,7 +1039,7 @@ describe('what a task’s lead left running', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'Behind this task' })).getByRole('button', { name: 'Show the output of bun dev' }),
     )
-    expect(client.readBackgroundOutput).toHaveBeenCalledWith('th1', 'bg-1')
+    expect(client.readBackgroundOutput).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-1' })
     await userEvent.keyboard('{Escape}')
     act(() => emit({ _tag: 'Background', threadId: 'th1', background: [] }))
     await waitFor(() => expect(screen.queryByRole('button', { name: '1 finished' })).toBeNull())
@@ -1076,7 +1076,7 @@ describe('a server a task’s lead left running, as it named it', () => {
     await userEvent.click(list.getByRole('button', { name: 'Show the output of Site dev server' }))
     const output = within(await screen.findByRole('dialog', { name: 'Output of Site dev server' }))
     expect(await output.findByText(/VITE ready in 312 ms/)).toBeTruthy()
-    expect(readBackgroundOutput).toHaveBeenCalledWith('th1', 'bg-1')
+    expect(readBackgroundOutput).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-1' })
     await userEvent.click(output.getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Output of Site dev server' })).toBeNull())
   })
@@ -1103,7 +1103,7 @@ describe('a task’s pull request', () => {
     expect(list.getByText('meridian/api')).toBeTruthy()
     expect(list.getByText(/^review comments and checks · ./)).toBeTruthy()
     await userEvent.click(list.getByRole('button', { name: 'Stop listening to PR #12' }))
-    expect(client.stopListening).toHaveBeenCalledWith('t1', 'https://github.com/meridian/api/pull/12')
+    expect(client.stopListening).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
     // Once it no longer listens, the pill goes.
     thread = { ...thread, task: { ...thread.task, changes: [change({ listening: false })] } }
     act(() => emit(changed('external_link', 'l1')))
@@ -1141,7 +1141,7 @@ describe('a task’s pull request', () => {
     // Ready, it opens on what it made.
     const outputs = within(await screen.findByRole('article', { name: 'Add a retry' }))
     // Opening a task with a pull request asks its host for news.
-    await waitFor(() => expect(client.refreshTask).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.refreshTask).toHaveBeenCalledWith({ taskId: 't1' }))
     expect(outputs.getByText('limit.ts')).toBeTruthy()
     // Its checks in a line, what failed by name, opening to the list.
     await userEvent.click(outputs.getByRole('button', { name: 'Its checks: test failed' }))
@@ -1156,7 +1156,7 @@ describe('a task’s pull request', () => {
     )
     expect(outputs.getAllByRole('link')).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Mark ready for review' }))
-    expect(ready).toHaveBeenCalledWith('t1', 'https://github.com/meridian/api/pull/12')
+    expect(ready).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
     // The conversation is a switch away, and the issue heads it.
     await userEvent.click(screen.getByRole('radio', { name: /Conversation/ }))
     expect(await screen.findByText('Rate-limit refunds like charges')).toBeTruthy()
@@ -1175,7 +1175,7 @@ describe('a task’s pull request', () => {
     })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Push 2 commits' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith('t1', 'def456', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/meridian/api/pull/12' }))
   })
 
   it('says plainly a branch rewritten since it was pushed, replaces its commits only once confirmed, or asks the lead to merge', async () => {
@@ -1203,7 +1203,7 @@ describe('a task’s pull request', () => {
     expect(client.replacePullRequest).not.toHaveBeenCalled()
     expect(screen.getByText(/^Replace the 4 commits on PR #12 with the 5 commits here\?/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Replace them' }))
-    await waitFor(() => expect(client.replacePullRequest).toHaveBeenCalledWith('t1', 'def456', 'abc123', url))
+    await waitFor(() => expect(client.replacePullRequest).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', replaces: 'abc123', url }))
     // Or the lead merges instead: Althar fetches what was pushed, and the note goes to it.
     await userEvent.click(screen.getByRole('button', { name: 'Ask the lead to merge instead' }))
     await waitFor(() => expect(client.mergeNote).toHaveBeenCalledWith('t1', url))
@@ -1285,7 +1285,9 @@ describe('a task’s pull request', () => {
     await userEvent.click(card.getByRole('button', { name: 'Open PR #12' }))
     expect(opened).toHaveBeenCalledWith('https://github.com/meridian/api/pull/12', '_blank')
     await userEvent.click(card.getByRole('button', { name: 'Push 2 commits to PR #12' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith('t1', 'def4567890', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def4567890', url: 'https://github.com/meridian/api/pull/12' }),
+    )
     // The branch changed since: the runtime shows what is on it now, and Push pushes that.
     const moved = {
       ...asked,
@@ -1295,7 +1297,9 @@ describe('a task’s pull request', () => {
     act(() => emit(changed('thread_item', asked.id)))
     expect(await screen.findByText('The branch changed since this was asked. This is what is on it now.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Push 1 commit to PR #12' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith('t1', 'fed7654321', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'fed7654321', url: 'https://github.com/meridian/api/pull/12' }),
+    )
     // Changed so that it can't go up: why, and what would let it, with nothing to press.
     current = {
       ...current,
@@ -1326,7 +1330,7 @@ describe('a task’s pull request', () => {
       uncommitted: false,
       ...more,
     })
-    const getFileDiff = vi.fn(async (_taskId: string, path: string) => {
+    const getFileDiff = vi.fn(async ({ path }: { path: string }) => {
       if (path === 'notes.md') throw new ApiError({ reason: 'NotFound', message: 'It went away' })
       return {
         file: file(path),
@@ -1364,7 +1368,7 @@ describe('a task’s pull request', () => {
     const line = (words: string) => (_: string, element: Element | null) =>
       element?.tagName === 'SPAN' && element.textContent === words && element.querySelector('mark') !== null
     expect(await within(view).findByText(line('const tries = 5'))).toBeTruthy()
-    expect(getFileDiff).toHaveBeenLastCalledWith('t1', 'src/limit.ts')
+    expect(getFileDiff).toHaveBeenLastCalledWith({ taskId: 't1', path: 'src/limit.ts' })
     // An editor here opens the task's folder at the file and its first change; the others are a menu away.
     await userEvent.click(await within(view).findByRole('button', { name: 'Open in Zed' }))
     expect(client.openInEditor).toHaveBeenLastCalledWith({ taskId: 't1', editor: 'zed', path: 'src/limit.ts', line: 1 })
@@ -1523,7 +1527,7 @@ describe('a project, reaching outside', () => {
       ),
       listConnections: vi.fn(async () => ({ ...connectionList, connections: [githubConnection] })),
       // Linear's walk starts from nothing of GitHub's.
-      getConnectGuide: vi.fn(async (service: Service) =>
+      getConnectGuide: vi.fn(async ({ service }: { service: Service }) =>
         service === 'github' ? githubGuide : { service, places: [], clis: [], email: null, tokenPages: [] },
       ),
     })
@@ -1571,7 +1575,7 @@ describe('a project, reaching outside', () => {
     expect(screen.getByRole('button', { name: 'Mark both ready for review' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Each on its own' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark web ready for review' }))
-    expect(ready).toHaveBeenCalledWith('t1', 'https://github.com/meridian/web/pull/4')
+    expect(ready).toHaveBeenCalledWith({ taskId: 't1', url: 'https://github.com/meridian/web/pull/4' })
   })
 
   it('accepts its pull requests in turn, each at the head it showed, and stops at the first refused', async () => {
@@ -1589,7 +1593,7 @@ describe('a project, reaching outside', () => {
     let finish: () => void = () => undefined
     let landed = false
     const merge = vi.fn(
-      (_taskId: string, head: string) =>
+      ({ head }: { head: string }) =>
         new Promise<void>((resolve) => {
           if (head === 'abc123')
             finish = () => {
@@ -1606,7 +1610,7 @@ describe('a project, reaching outside', () => {
     const view = withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Accept and merge both' }))
     await waitFor(() => expect(merge).toHaveBeenCalledTimes(1))
-    expect(merge).toHaveBeenLastCalledWith('t1', 'abc123', 'https://github.com/meridian/api/pull/12')
+    expect(merge).toHaveBeenLastCalledWith({ taskId: 't1', head: 'abc123', url: 'https://github.com/meridian/api/pull/12' })
     // Merging in Accept's place at once, never Accept again meanwhile.
     expect(screen.queryByRole('button', { name: 'Accept and merge both' })).toBeNull()
     expect(screen.getAllByRole('status').some((status) => status.textContent?.includes('Merging'))).toBe(true)
@@ -1615,7 +1619,9 @@ describe('a project, reaching outside', () => {
     expect(order[0]?.textContent).toMatch(/Merging into main/)
     expect(order[1]?.textContent).toMatch(/Merges after api/)
     act(() => finish())
-    await waitFor(() => expect(merge).toHaveBeenLastCalledWith('t1', 'def456', 'https://github.com/meridian/web/pull/4'))
+    await waitFor(() =>
+      expect(merge).toHaveBeenLastCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/meridian/web/pull/4' }),
+    )
     view.unmount()
 
     // Taken by its host into its merge queue but not landed, the first holds the second back: nothing to press until it lands.
@@ -1695,7 +1701,7 @@ describe('a project, reaching outside', () => {
     await userEvent.click(await screen.findByRole('radio', { name: /Outputs/ }))
     expect(await screen.findByRole('button', { name: 'Push 2 commits to api' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Push 1 commit to web' }))
-    await waitFor(() => expect(push).toHaveBeenCalledWith('t1', 'def456', 'https://github.com/meridian/web/pull/4'))
+    await waitFor(() => expect(push).toHaveBeenCalledWith({ taskId: 't1', head: 'def456', url: 'https://github.com/meridian/web/pull/4' }))
   })
 
   it('shows only the button pressed as working, the others waiting beside it', async () => {
@@ -1789,7 +1795,7 @@ describe('a project, reaching outside', () => {
     await userEvent.click(screen.getByRole('button', { name: /Open a draft PR/ }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /Push the branch only/ }))
     expect(screen.queryByText('this task only')).toBeNull()
-    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith('pln1', expect.any(Array), 'none'))
+    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith({ planId: 'pln1', steps: expect.any(Array), end: 'none' }))
   })
 
   it('starts a plan from another preset, picked from its kicker, and offers a review only the presets that review', async () => {
@@ -1820,7 +1826,7 @@ describe('a project, reaching outside', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
     expect(screen.queryByRole('menuitemradio', { name: /Review a PR/ })).toBeNull()
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /Prototype/ }))
-    await waitFor(() => expect(client.applyPreset).toHaveBeenCalledWith('pln1', 'Prototype'))
+    await waitFor(() => expect(client.applyPreset).toHaveBeenCalledWith({ planId: 'pln1', preset: 'Prototype' }))
   })
 })
 

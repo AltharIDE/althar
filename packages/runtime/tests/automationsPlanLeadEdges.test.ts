@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { chmodSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { products } from '@althar/connectors'
 import type { AutomationDefinition } from '@althar/contracts'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import { identify, removeTree } from '@althar/testing'
@@ -172,10 +171,11 @@ describe('a task’s pull request on another host', () => {
       return Effect.gen(function* () {
         const { lead, worktree } = yield* withPullRequest(working, true)
         const again = yield* callTool(lead, 'rerun_check', {})
+        // Each host's own reason, as its adapter says it: a Bitbucket pipeline does run again, a check that isn't one doesn't.
         const why =
           product === 'gitlab'
             ? "only a pipeline's job runs again from Althar, and it isn't one"
-            : `${products[product].name}'s checks don't run again from Althar`
+            : 'only a Bitbucket pipeline runs again from Althar, and it isn’t one'
         assert.include(again, `pipeline can't be run again here: ${why}. The person can run it again from its page: https://ci.example/1`)
         assert.include(again, `quiet can't be run again here: ${why}. Ask the person to run it again where it ran.`)
         const branch = yield* callTool(lead, 'read_checks', { ref: 'main' })

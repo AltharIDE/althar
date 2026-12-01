@@ -1,4 +1,5 @@
-import { type Pane, Room } from '@althar/ui'
+import { type Pane } from '@althar/ui/chrome'
+import { Room } from '@althar/ui/foundations'
 
 /*
  * A project's home: the conversation with its coordinator, the board of its

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { Evidence, ThreadSnapshot } from '@althar/contracts'
-import { EvidenceKind } from '@althar/ui'
+import { EvidenceKind } from '@althar/ui/foundations'
 
 import { TaskView } from '../src/renderer/features/task/TaskView'
 import { useTask } from '../src/renderer/features/task/useTask'

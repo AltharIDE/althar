@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
-import { SYNCED_AGENTS, type SyncedAgent } from '@althar/provider-adapters'
+import { eachSynced, keeperOf, SYNCED_AGENTS, type SyncedAgent } from '@althar/provider-adapters'
 
 /*
  * One switch that keeps the person's skills the same in each of their
@@ -37,19 +37,13 @@ export interface SkillIo {
   readonly now: () => string
 }
 
-/** Each agent's own folder of the person's skills, where a link to one goes. */
-export const skillFolders = (io: Pick<SkillIo, 'homeDir' | 'env'>): Readonly<Record<SyncedAgent, string>> => ({
-  claude: join(io.homeDir, '.claude', 'skills'),
-  codex: join(io.homeDir, '.agents', 'skills'),
-  opencode: join(io.env?.['XDG_CONFIG_HOME'] || join(io.homeDir, '.config'), 'opencode', 'skills'),
-})
+/** Each agent's own folder of the person's skills, where a link to one goes, as its keeper says. */
+export const skillFolders = (io: Pick<SkillIo, 'homeDir' | 'env'>): Readonly<Record<SyncedAgent, string>> =>
+  eachSynced((agent) => keeperOf(agent).skills.at(io.homeDir, io.env))
 
-/** The folders each agent reads skills from: its own, and for OpenCode the other two as well. */
-const readsFrom = (folders: Readonly<Record<SyncedAgent, string>>): Readonly<Record<SyncedAgent, ReadonlyArray<string>>> => ({
-  claude: [folders.claude],
-  codex: [folders.codex],
-  opencode: [folders.opencode, folders.claude, folders.codex],
-})
+/** The folders each agent reads skills from: its own, and the others' it reads too (OpenCode's both). */
+const readsFrom = (folders: Readonly<Record<SyncedAgent, string>>): Readonly<Record<SyncedAgent, ReadonlyArray<string>>> =>
+  eachSynced((agent) => [folders[agent], ...keeperOf(agent).skills.alsoReads.map((other) => folders[other])])
 
 export interface SkillLink {
   readonly agent: SyncedAgent
@@ -69,7 +63,7 @@ export interface SkillRecord {
   readonly errors?: ReadonlyArray<string>
 }
 
-const NONE: Readonly<Record<SyncedAgent, ReadonlyArray<string>>> = { claude: [], codex: [], opencode: [] }
+const NONE: Readonly<Record<SyncedAgent, ReadonlyArray<string>>> = eachSynced(() => [])
 export const emptySkillRecord: SkillRecord = { on: false, linked: [], keptOut: NONE, picks: {} }
 
 const recordPath = (io: SkillIo) => join(io.folder, 'skill-sync.json')
@@ -153,7 +147,7 @@ export const planSkills = (io: SkillIo, record: SkillRecord): SkillPlan => {
     const versions = copies.filter(
       (one, index) => copies.findIndex((other) => other.real === one.real || other.text === one.text) === index,
     )
-    const row: Record<SyncedAgent, SkillHere> = { claude: 'missing', codex: 'missing', opencode: 'missing' }
+    const row = eachSynced((): SkillHere => 'missing')
     for (const agent of SYNCED_AGENTS) {
       const mine = record.linked.some((each) => each.agent === agent && each.name === name)
       if (copies.some((each) => reads[agent].includes(each.folder))) row[agent] = mine ? 'linked' : 'in'

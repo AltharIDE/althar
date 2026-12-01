@@ -5,7 +5,7 @@ import { fleetUpdate, shortUpdate, type UpdatingWorker, type WorkerUpdateView } 
 const worker = (id: string, update: WorkerUpdateView | undefined, task?: string | null): UpdatingWorker => ({
   id,
   name: id,
-  ...(task === undefined ? {} : { task: task === null ? null : { title: task } }),
+  ...(task === undefined ? {} : { tasks: task === null ? [] : [{ title: task }] }),
   ...(update === undefined ? {} : { update }),
 })
 
@@ -25,7 +25,7 @@ describe('a fleet’s update, said once', () => {
     })
     expect(fleetUpdate([worker('ada', { state: 'offer', to: '2' }, 'the poll')])).toMatchObject({
       line: 'It’s at work on the poll. It updates once that’s done, before its next task.',
-      press: 'Update after its task',
+      press: 'Update once free',
     })
     expect(fleetUpdate([worker('ada', { state: 'byItself', to: '2' })])).toMatchObject({ state: 'byItself', byHand: true })
     expect(fleetUpdate([worker('ada', { state: 'afterTask', to: '2' }, 'the poll')])).toMatchObject({
@@ -104,7 +104,7 @@ describe('a fleet’s update, said once', () => {
     })
     expect(fleetUpdate([worker('ada', { state: 'afterTask', to: '2' }), worker('bea', { state: 'done', version: '2' })])).toMatchObject({
       state: 'waiting',
-      title: 'ada updates after its task',
+      title: 'ada updates once its tasks are done',
       cancel: 'ada',
     })
     expect(fleetUpdate([worker('ada', { state: 'whenOnline', to: '2' }), worker('bea', { state: 'done', version: '2' })])).toMatchObject({
@@ -129,7 +129,7 @@ describe('a fleet’s update, said once', () => {
     expect(shortUpdate({ state: 'done', version: '2' }, 'ada')).toBe('Updated to 2')
     expect(shortUpdate({ state: 'failed', to: '2', message: 'no' }, 'ada')).toBe('Couldn’t update')
     expect(shortUpdate({ state: 'byItself', to: '2' }, 'ada')).toBe('Updates to 2 on its own')
-    expect(shortUpdate({ state: 'afterTask', to: '2' }, 'ada')).toBe('Updates after its task')
+    expect(shortUpdate({ state: 'afterTask', to: '2' }, 'ada')).toBe('Updates once its tasks are done')
     expect(shortUpdate({ state: 'whenOnline', to: '2' }, 'ada')).toBe('Updates when it connects')
   })
 })

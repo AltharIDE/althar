@@ -2,7 +2,8 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
 
 import type { AccessReason, ConnectionCheck, ConnectionList, Service } from '@althar/contracts'
-import { FirstConnections, type FirstConnectionsService, LinkButton } from '@althar/ui'
+import { LinkButton } from '@althar/ui/primitives'
+import { FirstConnections, type FirstConnectionsService } from '@althar/ui/setup'
 
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/services'
@@ -203,7 +204,7 @@ export function FirstConnectionsView({ projectId, project, model, className }: F
     queries: codes.map((code) => ({
       queryKey: keyOf(code),
       // For this project alone: where its own work is pushed, never another project's destinations on the same host.
-      queryFn: () => client.checkConnection(code.connection.id, project),
+      queryFn: () => client.checkConnection({ connectionId: code.connection.id, project }),
       enabled: canCall(client, 'CheckConnection'),
       staleTime: 5 * 60_000,
       retry: false,

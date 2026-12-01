@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type BoardCall, type HomeCall, type QuestionField, type ThreadSnapshot } from '@althar/contracts'
-import { ProjectInk, type ProjectRef } from '@althar/ui'
+import { ProjectInk } from '@althar/ui/foundations'
+import { type ProjectRef } from '@althar/ui/home'
 
 import { callCardOf } from '../src/renderer/features/board/BoardView'
 import { needLineOf, needsOf } from '../src/renderer/features/home/needs'

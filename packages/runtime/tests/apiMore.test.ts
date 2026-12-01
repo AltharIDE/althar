@@ -17,7 +17,8 @@ import { Context, Deferred, Duration, Effect, Fiber, Layer, Stream } from 'effec
 import { RpcClient } from 'effect/rpc'
 import { until } from '@althar/testing/effect'
 
-import { connection, services, text } from '../src/Api'
+import { connection, services } from '../src/Api'
+import { text } from '../src/api/plans'
 import { type AgentEntry, Agents, type RuntimeOptions } from '../src/Config'
 import { ClientIdentities } from '../src/ClientIdentities'
 import { Instance } from '../src/Instance'
@@ -558,10 +559,19 @@ describe('a normal task assigned to a worker', () => {
             capacity,
             providers: ['codex'],
             projects: [{ id: project.id, name: project.name }],
+            tasks: [{ taskId: task.id, threadId: task.threadId, title: 'Run it on the worker', project: project.name }],
             task: { taskId: task.id, threadId: task.threadId, title: 'Run it on the worker', project: project.name },
           },
           // A project the home no longer has isn't named.
-          { workerId: away, connected: false, busy: false, providers: [], projects: [{ id: project.id, name: project.name }], task: null },
+          {
+            workerId: away,
+            connected: false,
+            busy: false,
+            tasks: [],
+            providers: [],
+            projects: [{ id: project.id, name: project.name }],
+            task: null,
+          },
         ])
         yield* client.RemoveWorker({ commandId: commandId(), workerId: away })
         assert.deepStrictEqual(revoked, [away])
@@ -935,6 +945,14 @@ describe('a normal task assigned to a worker', () => {
           ['Forbidden', 'Forbidden', 'Forbidden', 'Forbidden'],
         )
         assert.strictEqual(added.length, 1)
+        // Nor is it told it may: what its window offers follows from the calls it's told, and updating stays any client's.
+        const said = yield* paired.GetConnectionInfo({})
+        const offered = said.calls ?? []
+        for (const tag of ['AddWorker', 'CreateWorkerCode', 'SetWorkerProjects', 'RemoveWorker', 'IssueDevicePairing'])
+          assert.notInclude(offered, tag)
+        // Though the home has them, and says so: so a window tells a call it keeps from one it hasn't, being older.
+        for (const tag of ['AddWorker', 'IssueDevicePairing']) assert.include(said.has ?? [], tag)
+        assert.include(offered, 'UpdateWorker')
 
         // A home with no authority of its own enrolls by its operator's command only.
         const { client: operators } = yield* connected({

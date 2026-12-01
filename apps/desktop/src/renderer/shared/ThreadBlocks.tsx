@@ -1,20 +1,19 @@
 import { createContext, Fragment, useContext, useState, type ReactNode } from 'react'
 
 import type { FieldAnswer, SentLineComment, Unfurl } from '@althar/contracts'
+import { Issue, IssueRef } from '@althar/ui/coordinator'
+import { Delivery, ToolKind, ToolState } from '@althar/ui/foundations'
+import { CommentExcerpt } from '@althar/ui/outputs'
+import { LinkButton } from '@althar/ui/primitives'
 import {
   AltharLine,
-  Delivery,
   Arrived,
   CodeBlock,
-  CommentExcerpt,
   FailedLogs,
   logLines,
   CanvasLine,
   Gallery,
   glyphOf,
-  Issue,
-  IssueRef,
-  LinkButton,
   Markdown,
   MergeLine,
   Plan,
@@ -25,8 +24,6 @@ import {
   Thinking,
   ThreadDivider,
   Tool,
-  ToolKind,
-  ToolState,
   Turn,
   WorkedFor,
   WorkNow,
@@ -39,7 +36,7 @@ import {
   WebFetch,
   WebSearch,
   VirtualBlocks,
-} from '@althar/ui'
+} from '@althar/ui/thread'
 
 import { messageOf } from '../data/client'
 import { ArtifactInThread, NewestArtifacts, newestArtifacts } from '../features/canvases/ArtifactInThread'

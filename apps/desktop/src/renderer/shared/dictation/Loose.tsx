@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 
-import { DictationSetup, DictationTray } from '@althar/ui'
+import { DictationTray } from '@althar/ui/composer'
+import { DictationSetup } from '@althar/ui/foundations'
 
 import { draftKey, draftOf, setDraftDictated, setDraftText } from '../drafts'
 import s from './Carried.module.css'

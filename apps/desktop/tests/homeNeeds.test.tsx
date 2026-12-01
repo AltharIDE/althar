@@ -188,7 +188,9 @@ describe('the home', () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => home({ tasks: [ready] })) })
     withServices(<Home />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Accept and merge #12' }))
-    await waitFor(() => expect(client.merge).toHaveBeenCalledWith('t5', '', 'https://github.com/meridian/api/pull/12'))
+    await waitFor(() =>
+      expect(client.merge).toHaveBeenCalledWith({ taskId: 't5', head: '', url: 'https://github.com/meridian/api/pull/12' }),
+    )
   })
 
   it('ships what waits on a task’s branch from its line', async () => {
@@ -202,7 +204,7 @@ describe('the home', () => {
     const { client } = fakeClient({ getHome: vi.fn(async () => home({ tasks: [held] })) })
     withServices(<Home />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Ship 2 commits' }))
-    await waitFor(() => expect(client.ship).toHaveBeenCalledWith('t6'))
+    await waitFor(() => expect(client.ship).toHaveBeenCalledWith({ taskId: 't6' }))
     expect(client.push).not.toHaveBeenCalled()
   })
 
@@ -219,7 +221,7 @@ describe('the home', () => {
     withServices(<Home />, client)
     expect(await screen.findByText('After #12 merged')).toBeTruthy()
     await userEvent.click(await screen.findByRole('button', { name: /new pull request after #12/ }))
-    await waitFor(() => expect(client.fixAfterMerge).toHaveBeenCalledWith('t7'))
+    await waitFor(() => expect(client.fixAfterMerge).toHaveBeenCalledWith({ taskId: 't7' }))
   })
 
   it('keeps a change merged from its line where it was, Merging and waiting on nobody, and says why where it didn’t', async () => {

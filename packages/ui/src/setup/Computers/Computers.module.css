@@ -206,11 +206,20 @@
 .sheetReadings .readings {
   margin-top: 4px;
 }
+/* the tasks at work there, a line each, each opening its task */
+.tasks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
 .taskLink {
-  justify-self: start;
-  align-self: flex-start;
-  margin-top: -8px;
-  font-size: 12px;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* the first fact level with the readings' top */
 .facts {

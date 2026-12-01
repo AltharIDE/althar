@@ -1,7 +1,9 @@
 import { useState } from 'react'
 
 import type { ReviewBrief, ReviewDraftState as State, ReviewVerdict as Verdict, Unfurl } from '@althar/contracts'
-import { Markdown, Outside, type ReachPhrase, ReviewDraft, ReviewDraftState, ReviewVerdict } from '@althar/ui'
+import { type ReachPhrase } from '@althar/ui/chrome'
+import { Outside, ReviewDraftState, ReviewVerdict } from '@althar/ui/foundations'
+import { Markdown, ReviewDraft } from '@althar/ui/thread'
 
 import { productBrand, productName } from '../../shared/products'
 import type { ReviewDraftContent } from '../../shared/thread'

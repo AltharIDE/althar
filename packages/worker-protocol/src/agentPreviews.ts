@@ -6,6 +6,7 @@ import { status, type MethodDefinition, type ServerDuplexStream } from '@grpc/gr
 import { AgentPreviewRequestSchema, AgentPreviewResponseSchema, WorkerControlService } from './gen/althar/worker/v1/control_pb.ts'
 import { deferred } from './deferred.ts'
 import { validWorkerProtocolId } from './handshake.ts'
+import { framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
 
 const CHUNK = 2_048
 const OPEN_TIMEOUT = 4_000
@@ -31,7 +32,8 @@ interface Tunnel {
   attached: boolean
 }
 
-export const makePreviewTunnels = () => {
+/** `busy`: whether a call failed only because another connection held the home's worker ledger for a moment. */
+export const makePreviewTunnels = (busy: (error: unknown) => boolean = () => false) => {
   const tunnels = new Map<string, Tunnel>()
   return {
     open(workerId: string, commandId: string, active: () => boolean, notify: (id: string) => void, signal?: AbortSignal) {
@@ -96,37 +98,36 @@ export const makePreviewTunnels = () => {
       const timer = setTimeout(() => fail(status.DEADLINE_EXCEEDED, 'The worker did not attach its preview.'), OPEN_TIMEOUT).unref()
       const cleanup = () => {
         clearTimeout(timer)
+        frames.close()
         if (!ended) output?.destroy()
         ended = true
       }
       call.once('close', cleanup)
       call.once('error', cleanup)
       call.once('cancelled', cleanup)
-      call.once('end', () => {
-        if (output === undefined) return fail(status.INVALID_ARGUMENT, 'The worker did not attach its preview.')
-        clearTimeout(timer)
-        ended = true
-        output.end()
-        call.end()
-      })
-      call.on('data', (bytes: Buffer) => {
+      const receive = (bytes: Buffer) => {
         if (ended) return
         try {
           const { payload } = fromBinary(AgentPreviewRequestSchema, bytes, { readUnknownFields: false })
-          const enrolled = workerId()
+          const enrolled = frames.before(workerId)
           if (enrolled === undefined) return fail(status.UNAUTHENTICATED, 'The certificate is no longer enrolled.')
           if (tunnel === undefined) {
             if (payload.case !== 'tunnelId' || !validWorkerProtocolId(payload.value, 'prv_'))
               return fail(status.INVALID_ARGUMENT, 'The first preview frame needs its ticket.')
             const offered = tunnels.get(payload.value)
-            if (offered === undefined || offered.attached || offered.workerId !== enrolled || !offered.active())
+            if (offered === undefined || offered.attached || offered.workerId !== enrolled || !frames.before(offered.active))
               return fail(status.PERMISSION_DENIED, 'There is no active preview with that ticket.')
             tunnel = offered
             const { read, write } = offered.attach(call)
             clearTimeout(timer)
             output = read
             write.on('data', (chunk: Buffer) => {
-              if (!offered.active() || workerId() !== enrolled) return fail(status.PERMISSION_DENIED, 'The preview has ended.')
+              // Asked as the preview's bytes come, off any frame: a busy ledger ends the preview, never the home.
+              try {
+                if (!offered.active() || workerId() !== enrolled) return fail(status.PERMISSION_DENIED, 'The preview has ended.')
+              } catch (error) {
+                return fail(status.UNAVAILABLE, busy(error) ? LEDGER_BUSY : 'The home couldn’t check the preview.')
+              }
               for (let offset = 0; offset < chunk.byteLength; offset += CHUNK) {
                 const data = chunk.subarray(offset, offset + CHUNK)
                 if (!call.write(Buffer.from(toBinary(AgentPreviewResponseSchema, create(AgentPreviewResponseSchema, { data })))))
@@ -136,7 +137,7 @@ export const makePreviewTunnels = () => {
             call.on('drain', () => write.resume())
             return
           }
-          if (tunnel.workerId !== enrolled || !tunnel.active()) return fail(status.PERMISSION_DENIED, 'The preview has ended.')
+          if (tunnel.workerId !== enrolled || !frames.before(tunnel.active)) return fail(status.PERMISSION_DENIED, 'The preview has ended.')
           if (payload.case !== 'data' || payload.value.byteLength === 0 || payload.value.byteLength > CHUNK)
             return fail(status.INVALID_ARGUMENT, 'The worker sent invalid preview data.')
           if (output?.write(payload.value) === false) {
@@ -145,10 +146,26 @@ export const makePreviewTunnels = () => {
               if (!ended) call.resume()
             })
           }
-        } catch {
+        } catch (error) {
+          if (frames.again(error)) return
+          if (busy(error)) return fail(status.UNAVAILABLE, LEDGER_BUSY)
           fail(status.INVALID_ARGUMENT, 'The worker sent an invalid preview frame.')
         }
-      })
+      }
+      const frames = framesInOrder(
+        receive,
+        () => {
+          if (output === undefined) return fail(status.INVALID_ARGUMENT, 'The worker did not attach its preview.')
+          clearTimeout(timer)
+          ended = true
+          output.end()
+          call.end()
+        },
+        busy,
+        call,
+      )
+      call.on('data', frames.push)
+      call.once('end', frames.end)
     },
   }
 }

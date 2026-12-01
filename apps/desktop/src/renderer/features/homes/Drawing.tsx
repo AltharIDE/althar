@@ -1,5 +1,6 @@
 import { useId, type ReactNode } from 'react'
 import { PAIRING_CODE_MAX_LENGTH } from '@althar/contracts'
+import { Icon, ProjectInk, ProjectMark } from '@althar/ui/foundations'
 import {
   Caret,
   Code,
@@ -8,14 +9,11 @@ import {
   DisclosureTrigger,
   Field,
   Fold,
-  Icon,
   LiveDot,
   Problem,
-  ProjectInk,
-  ProjectMark,
   Segmented,
   Spinner,
-} from '@althar/ui'
+} from '@althar/ui/primitives'
 
 import { device } from '../../shared/device'
 import { OptionFields } from './ConnectHome'

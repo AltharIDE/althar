@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@althar/testing'
 
 import { type Client, connect, newProjectId } from '../src/renderer/data/client'
+import { homeSince, makeQueryClient, reads } from '../src/renderer/data/reads'
 
 /*
  * What the window's client puts on the wire for each call: what it was
@@ -88,21 +89,26 @@ describe('what the client sends', () => {
   it('opens a project by the id and ink the window drew its mark from, and leaves them to the runtime otherwise', async () => {
     const { client, heard } = await standIn()
     const projectId = newProjectId()
-    expect(await sent(heard, client.openProject('grant_1', { projectId, ink: 'teal' }))).toEqual({
+    expect(await sent(heard, client.openProject({ grant: 'grant_1', projectId, ink: 'teal' }))).toEqual({
       tag: 'OpenProject',
       payload: { grant: 'grant_1', projectId, ink: 'teal' },
     })
-    expect((await sent(heard, client.openProject('grant_1'))).payload).toEqual({ grant: 'grant_1' })
+    expect((await sent(heard, client.openProject({ grant: 'grant_1' }))).payload).toEqual({ grant: 'grant_1' })
   })
 
   it('reads saved cards for the board and home, with a date for home where given', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.getBoard('p1'))).toEqual({ tag: 'GetBoard', payload: { projectId: 'p1', cached: true } })
-    expect(await sent(heard, client.getHome('2026-10-06T18:00:00.000Z'))).toEqual({
+    const read = reads(client)
+    expect(await sent(heard, makeQueryClient().fetchQuery(read.board('p1')))).toEqual({
+      tag: 'GetBoard',
+      payload: { projectId: 'p1', cached: true },
+    })
+    expect((await sent(heard, makeQueryClient().fetchQuery(read.home()))).payload).toEqual({ cached: true })
+    homeSince(client).since = '2026-10-06T18:00:00.000Z'
+    expect(await sent(heard, makeQueryClient().fetchQuery(read.home()))).toEqual({
       tag: 'GetHome',
       payload: { since: '2026-10-06T18:00:00.000Z', cached: true },
     })
-    expect((await sent(heard, client.getHome())).payload).toEqual({ cached: true })
   })
 
   it('sends a bounded search or the requested page of the older catalog', async () => {
@@ -115,8 +121,8 @@ describe('what the client sends', () => {
   it('changes a plan’s steps, and how it ends where that was changed too', async () => {
     const { client, heard } = await standIn()
     const steps: ReadonlyArray<PlanStep> = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }]
-    expect((await sent(heard, client.changePlan('plan_1', steps))).payload).toEqual({ planId: 'plan_1', steps })
-    expect((await sent(heard, client.changePlan('plan_1', steps, 'ready'))).payload).toEqual({
+    expect((await sent(heard, client.changePlan({ planId: 'plan_1', steps }))).payload).toEqual({ planId: 'plan_1', steps })
+    expect((await sent(heard, client.changePlan({ planId: 'plan_1', steps, end: 'ready' }))).payload).toEqual({
       planId: 'plan_1',
       steps,
       end: 'ready',
@@ -126,40 +132,52 @@ describe('what the client sends', () => {
   it('changes the team of a task that has begun', async () => {
     const { client, heard } = await standIn()
     const steps: ReadonlyArray<PlanStep> = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }]
-    expect((await sent(heard, client.changeTeam('task_1', steps))).payload).toEqual({ taskId: 'task_1', steps })
-    expect((await sent(heard, client.declineReview('task_1'))).payload).toEqual({ taskId: 'task_1' })
+    expect((await sent(heard, client.changeTeam({ taskId: 'task_1', steps }))).payload).toEqual({ taskId: 'task_1', steps })
+    expect((await sent(heard, client.declineReview({ taskId: 'task_1' }))).payload).toEqual({ taskId: 'task_1' })
   })
 
   it('says whether one small change is reviewed after it merges, or goes back to the project’s rule', async () => {
     const { client, heard } = await standIn()
-    expect((await sent(heard, client.setReviewAfterMerge('task_1', 'none'))).payload).toEqual({ taskId: 'task_1', review: 'none' })
-    expect((await sent(heard, client.setReviewAfterMerge('task_1', null))).payload).toEqual({ taskId: 'task_1', review: null })
+    expect((await sent(heard, client.setReviewAfterMerge({ taskId: 'task_1', review: 'none' }))).payload).toEqual({
+      taskId: 'task_1',
+      review: 'none',
+    })
+    expect((await sent(heard, client.setReviewAfterMerge({ taskId: 'task_1', review: null }))).payload).toEqual({
+      taskId: 'task_1',
+      review: null,
+    })
   })
 
   it('removes an account, anyway only where the person said so', async () => {
     const { client, heard } = await standIn()
-    expect((await sent(heard, client.removeAccount('acc_1'))).payload).toEqual({ accountId: 'acc_1' })
-    expect((await sent(heard, client.removeAccount('acc_1', true))).payload).toEqual({ accountId: 'acc_1', anyway: true })
+    expect((await sent(heard, client.removeAccount({ accountId: 'acc_1' }))).payload).toEqual({ accountId: 'acc_1' })
+    expect((await sent(heard, client.removeAccount({ accountId: 'acc_1', anyway: true }))).payload).toEqual({
+      accountId: 'acc_1',
+      anyway: true,
+    })
   })
 
   it('acts on the task’s own pull request, or on the one it names', async () => {
     const { client, heard } = await standIn()
     const url = 'https://github.com/meridian/web/pull/4'
-    expect((await sent(heard, client.markReady('t1'))).payload).toEqual({ taskId: 't1' })
-    expect((await sent(heard, client.merge('t1', 'abc'))).payload).toEqual({ taskId: 't1', head: 'abc' })
-    expect((await sent(heard, client.merge('t1', 'abc', 'https://github.com/meridian/api/pull/12', undefined, true))).payload).toEqual({
+    expect((await sent(heard, client.markReady({ taskId: 't1' }))).payload).toEqual({ taskId: 't1' })
+    expect((await sent(heard, client.merge({ taskId: 't1', head: 'abc' }))).payload).toEqual({ taskId: 't1', head: 'abc' })
+    expect(
+      (await sent(heard, client.merge({ taskId: 't1', head: 'abc', url: 'https://github.com/meridian/api/pull/12', bypassQueue: true })))
+        .payload,
+    ).toEqual({
       taskId: 't1',
       head: 'abc',
       url: 'https://github.com/meridian/api/pull/12',
       bypassQueue: true,
     })
-    expect((await sent(heard, client.push('t1', 'abc'))).payload).toEqual({ taskId: 't1', head: 'abc' })
-    expect((await sent(heard, client.push('t1', 'abc', url))).payload).toEqual({ taskId: 't1', head: 'abc', url })
-    expect(await sent(heard, client.replacePullRequest('t1', 'abc', 'def'))).toEqual({
+    expect((await sent(heard, client.push({ taskId: 't1', head: 'abc' }))).payload).toEqual({ taskId: 't1', head: 'abc' })
+    expect((await sent(heard, client.push({ taskId: 't1', head: 'abc', url }))).payload).toEqual({ taskId: 't1', head: 'abc', url })
+    expect(await sent(heard, client.replacePullRequest({ taskId: 't1', head: 'abc', replaces: 'def' }))).toEqual({
       tag: 'ReplacePullRequest',
       payload: { taskId: 't1', head: 'abc', replaces: 'def' },
     })
-    expect((await sent(heard, client.replacePullRequest('t1', 'abc', 'def', url))).payload).toEqual({
+    expect((await sent(heard, client.replacePullRequest({ taskId: 't1', head: 'abc', replaces: 'def', url }))).payload).toEqual({
       taskId: 't1',
       head: 'abc',
       replaces: 'def',
@@ -171,11 +189,13 @@ describe('what the client sends', () => {
 
   it('runs the project’s usual runnable, or the one picked', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.runProject('p1', 't1', 'th1'))).toEqual({
+    expect(await sent(heard, client.runProject({ projectId: 'p1', taskId: 't1', threadId: 'th1' }))).toEqual({
       tag: 'RunProject',
       payload: { projectId: 'p1', taskId: 't1', threadId: 'th1' },
     })
-    expect((await sent(heard, client.runProject('p1', null, null, 'rnbl_storybook'))).payload).toEqual({
+    expect(
+      (await sent(heard, client.runProject({ projectId: 'p1', taskId: null, threadId: null, runnableId: 'rnbl_storybook' }))).payload,
+    ).toEqual({
       projectId: 'p1',
       taskId: null,
       threadId: null,
@@ -185,26 +205,26 @@ describe('what the client sends', () => {
 
   it('keeps chosen clone destinations and repository grants distinct from runtime defaults', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.prepareFolder('grant_1'))).toEqual({
+    expect(await sent(heard, client.prepareFolder({ grant: 'grant_1' }))).toEqual({
       tag: 'PrepareFolder',
       payload: { grant: 'grant_1' },
     })
-    expect((await sent(heard, client.prepareFolder('grant_1', '/code/api'))).payload).toEqual({
+    expect((await sent(heard, client.prepareFolder({ grant: 'grant_1', path: '/code/api' }))).payload).toEqual({
       grant: 'grant_1',
       path: '/code/api',
     })
     const from = { url: 'https://github.com/meridian/api.git' }
-    expect(await sent(heard, client.cloneRepository('grant_1', from))).toEqual({
+    expect(await sent(heard, client.cloneRepository({ grant: 'grant_1', from }))).toEqual({
       tag: 'CloneRepository',
       payload: { grant: 'grant_1', from },
     })
-    expect((await sent(heard, client.cloneRepository('grant_1', from, 'backend'))).payload).toEqual({
+    expect((await sent(heard, client.cloneRepository({ grant: 'grant_1', from, folder: 'backend' }))).payload).toEqual({
       grant: 'grant_1',
       from,
       folder: 'backend',
     })
     const repositories = [{ grant: 'grant_2', path: '/code/api' }]
-    expect((await sent(heard, client.openProject('grant_1', { name: 'Meridian', repositories }))).payload).toEqual({
+    expect((await sent(heard, client.openProject({ grant: 'grant_1', name: 'Meridian', repositories }))).payload).toEqual({
       grant: 'grant_1',
       name: 'Meridian',
       repositories,
@@ -214,34 +234,41 @@ describe('what the client sends', () => {
   it('reads working changes by default and named revisions or untouched files on request', async () => {
     const { client, heard } = await standIn()
     const path = 'src/index.ts'
-    expect(await sent(heard, client.getFileDiff('t1', path, false))).toEqual({
+    expect(await sent(heard, client.getFileDiff({ taskId: 't1', path }))).toEqual({
       tag: 'GetFileDiff',
       payload: { taskId: 't1', path },
     })
-    expect((await sent(heard, client.getFileDiff('t1', path, true))).payload).toEqual({ taskId: 't1', path, untouched: true })
-    expect(await sent(heard, client.readCode('th1', path))).toEqual({ tag: 'ReadCode', payload: { threadId: 'th1', path } })
-    expect((await sent(heard, client.readCode('th1', path, { commit: 'abc', line: 42 }))).payload).toEqual({
+    expect((await sent(heard, client.getFileDiff({ taskId: 't1', path, untouched: true }))).payload).toEqual({
+      taskId: 't1',
+      path,
+      untouched: true,
+    })
+    expect(await sent(heard, client.readCode({ threadId: 'th1', path }))).toEqual({ tag: 'ReadCode', payload: { threadId: 'th1', path } })
+    expect((await sent(heard, client.readCode({ threadId: 'th1', path, commit: 'abc', line: 42 }))).payload).toEqual({
       threadId: 'th1',
       path,
       commit: 'abc',
       line: 42,
     })
-    expect((await sent(heard, client.readCode('th1', 'icon.png', { image: true }))).payload).toEqual({
+    expect((await sent(heard, client.readCode({ threadId: 'th1', path: 'icon.png', image: true }))).payload).toEqual({
       threadId: 'th1',
       path: 'icon.png',
       image: true,
     })
-    expect(await sent(heard, client.getTaskFindings('t1'))).toEqual({ tag: 'GetTaskFindings', payload: { taskId: 't1' } })
-    expect((await sent(heard, client.getTaskFindings('t1', 'review_2'))).payload).toEqual({ taskId: 't1', review: 'review_2' })
+    expect(await sent(heard, client.getTaskFindings({ taskId: 't1' }))).toEqual({ tag: 'GetTaskFindings', payload: { taskId: 't1' } })
+    expect((await sent(heard, client.getTaskFindings({ taskId: 't1', review: 'review_2' }))).payload).toEqual({
+      taskId: 't1',
+      review: 'review_2',
+    })
   })
 
   it('lists archived artifacts only on request and sets a project default only when saving asks for it', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.listCanvases('p1', true))).toEqual({
+    expect(await sent(heard, client.listCanvases({ projectId: 'p1', archived: true }))).toEqual({
       tag: 'ListCanvases',
       payload: { projectId: 'p1', archived: true },
     })
-    expect((await sent(heard, client.listCanvases('p1', false))).payload).toEqual({ projectId: 'p1' })
+    expect((await sent(heard, client.listCanvases({ projectId: 'p1' }))).payload).toEqual({ projectId: 'p1' })
     const save = { canvasId: 'cv1', repositoryId: 'repo_1', path: 'docs/design.md', how: 'pr', follow: false } as const
     expect(await sent(heard, client.saveCanvas(save))).toEqual({ tag: 'SaveCanvas', payload: save })
     expect((await sent(heard, client.saveCanvas({ ...save, follow: true, makeHome: true }))).payload).toEqual({
@@ -249,20 +276,23 @@ describe('what the client sends', () => {
       follow: true,
       makeHome: true,
     })
-    expect(await sent(heard, client.stopSavingCanvas('cv1'))).toEqual({ tag: 'StopSavingCanvas', payload: { canvasId: 'cv1' } })
+    expect(await sent(heard, client.stopSavingCanvas({ canvasId: 'cv1' }))).toEqual({
+      tag: 'StopSavingCanvas',
+      payload: { canvasId: 'cv1' },
+    })
   })
 
   it('keeps terminal keystrokes out of the command retry path', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.writeTerminal('term_1', 'ls\n'))).toEqual({
+    expect(await sent(heard, client.writeTerminal({ id: 'term_1', data: 'ls\n' }))).toEqual({
       tag: 'WriteTerminal',
       payload: { id: 'term_1', data: 'ls\n' },
     })
-    expect(await sent(heard, client.resizeTerminal('term_1', 120, 35))).toEqual({
+    expect(await sent(heard, client.resizeTerminal({ id: 'term_1', cols: 120, rows: 35 }))).toEqual({
       tag: 'ResizeTerminal',
       payload: { id: 'term_1', cols: 120, rows: 35 },
     })
-    expect(await sent(heard, client.closeTerminal('term_1'))).toEqual({ tag: 'CloseTerminal', payload: { id: 'term_1' } })
+    expect(await sent(heard, client.closeTerminal({ id: 'term_1' }))).toEqual({ tag: 'CloseTerminal', payload: { id: 'term_1' } })
     expect(heard.map(({ tag }) => tag)).toEqual(['WriteTerminal', 'ResizeTerminal', 'CloseTerminal'])
     expect(heard[0]?.payload).not.toHaveProperty('commandId')
     expect(heard[2]?.payload.commandId).toMatch(/^cmd_/)

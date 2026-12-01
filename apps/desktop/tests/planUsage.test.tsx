@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Client } from '../src/renderer/data/client'
 import type { ModelRoom, PlanUsage, Status } from '@althar/contracts'
 
-import { PlanGauge } from '@althar/ui'
+import { PlanGauge } from '@althar/ui/chrome'
 
 import type { Host } from '../src/renderer/data/services'
 import { SettingsPage } from '../src/renderer/features/settings/SettingsPage'
@@ -795,7 +795,7 @@ describe('an account signed in again from its card in the bar’s peek', () => {
     // A minute on: Settings reads the agents again as it opens, and starts the sign-in once that read is newer than it.
     vi.setSystemTime(new Date(NOW.getTime() + 60_000))
     await userEvent.click(within(within(opened).getByRole('group', { name: 'side' })).getByRole('button', { name: 'Sign in' }))
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_codex_side'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_codex_side' }))
     expect(client.signInAccount).toHaveBeenCalledTimes(1)
     expect(peek()).toBeNull()
   })
@@ -855,7 +855,7 @@ describe('a sign-in that ends soon, in the bar (DEV-196)', () => {
     const said = await screen.findByText(`Claude Code (personal)’s sign-in ends by ${clock(ENDS, NOW)}`)
     expect(said).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(fake.client.dismissSignInEnding).toHaveBeenCalledWith('acc_claude', ENDS, 'soon')
+    expect(fake.client.dismissSignInEnding).toHaveBeenCalledWith({ accountId: 'acc_claude', endsAt: ENDS, stage: 'soon' })
     expect(screen.queryByText(/sign-in ends/)).toBeNull()
   })
 

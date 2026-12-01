@@ -11,15 +11,18 @@ import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
+import { authenticateApiClient, openApiSocket } from '@althar/transport-node'
 
 import { services } from '../src/Api'
-import { authenticateApiClient, listenLocalApi, openApiSocket } from '../src/apiSocket'
+import { listenLocalApi } from '../src/apiSocket'
 import { artifactPath } from '../src/artifactFiles'
 import { ClientIdentities } from '../src/ClientIdentities'
 import { Connections } from '../src/Connections'
 import { Instance } from '../src/Instance'
+import { Projects } from '../src/Projects'
+import * as Runtime from '../src/Runtime'
 import { Secrets } from '../src/Secrets'
-import { fakeAgents, fakeConnectors, HOST, ROOMY } from './support'
+import { fakeAgents, fakeConnectors, HOST, repository, ROOMY } from './support'
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 const options = {
@@ -172,6 +175,8 @@ describe('the authenticated private API', () => {
       const api = yield* client(port)
       const calls = (yield* api.GetConnectionInfo({})).calls ?? []
       for (const tag of ['ConnectToken', 'StartSignIn', 'AddAccount', 'StartAccountSignIn']) assert.include(calls, tag)
+      // A socket on the home's own computer is the person's own: it pairs devices and adds workers, and is told so.
+      for (const tag of ['IssueDevicePairing', 'AddWorker', 'RemoveWorker']) assert.include(calls, tag)
       const connected = yield* api.ConnectToken({ commandId: commandId(), product: 'github', webUrl: HOST, token: 'ghp_x' })
       assert.strictEqual(connected.product, 'github')
       assert.isTrue((yield* api.ListConnections()).connections.some((one) => one.id === connected.id))
@@ -276,6 +281,52 @@ describe('the authenticated private API', () => {
       ),
     )
   })
+
+  it.live('sets no goal for a socket, the home’s own or a device paired with a code, and says where goals are set', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const { threadId } = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Check the release',
+        draft: true,
+        plain: true,
+      })
+      const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')))
+      // The home's own socket, as a window over SSH reaches it, and a device paired with a code, as a phone or a window
+      // on another computer is: both sockets, which give the person's word to nothing.
+      const operator = yield* openApiSocket(endpoint.address)
+      yield* authenticateApiClient(operator, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+      const pair = generateKeyPairSync('ed25519')
+      const publicKey = pair.publicKey.export({ format: 'jwk' }).x
+      if (publicKey === undefined) throw new Error('Missing Ed25519 public key')
+      const registered = yield* (yield* ClientIdentities).register({ name: 'Phone', publicKey, role: 'socket' })
+      const paired = yield* openApiSocket(endpoint.address)
+      yield* authenticateApiClient(paired, endpoint.homeId, {
+        kind: 'device',
+        deviceId: registered.deviceId,
+        sign: (message) => Effect.sync(() => sign(null, Buffer.from(message), pair.privateKey).toString('base64url')),
+      })
+      for (const port of [operator, paired]) {
+        const api = yield* client(port)
+        const info = yield* api.GetConnectionInfo({})
+        assert.strictEqual(info.identity.role, 'socket')
+        // Not told it may, so its window doesn't offer it, and refused it by its rules; and said no to, with where goals
+        // are set, where it says /goal to a lead, as it may talk to one.
+        assert.notInclude(info.calls ?? [], 'SetThreadGoal')
+        assert.include(info.calls ?? [], 'Send')
+        const objective = 'Verify production'
+        const set = yield* Effect.flip(api.SetThreadGoal({ commandId: commandId(), threadId, control: { action: 'set', objective } }))
+        assert.strictEqual(set.reason, 'PersonRequired')
+        const said = yield* Effect.flip(
+          api.Send({ commandId: commandId(), threadId, body: `/goal ${objective}`, disposition: 'after_current' }),
+        )
+        assert.deepStrictEqual([said.reason, said.message], ['Forbidden', 'Set goals from Althar’s window on the home itself.'])
+        assert.isNull((yield* api.GetThread({ threadId, limit: 0 })).task.goal)
+      }
+    }).pipe(Effect.scoped, Effect.provide(environment)),
+  )
 
   it.live('authenticates a device key, records the client device, and revokes its live connection', () =>
     Effect.gen(function* () {

@@ -4,6 +4,7 @@ import { Server, ServerCredentials, status, type MethodDefinition, type ServerDu
 import { removedFrame, runAgentMethod, type AgentWorkerPool } from './agentRuns.ts'
 import { agentToolsMethod, connectAgentTools } from './agentTools.ts'
 import { agentPreviewMethod } from './agentPreviews.ts'
+import { askWhenFree, framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
 import {
   DiagnosticOutcome,
   DiagnosticLeaseSchema,
@@ -42,6 +43,11 @@ interface HomeWorkerTransport {
   readonly workerForCertificate: (fingerprint: string) => string | undefined
   /** Whether the person removed the worker of this fingerprint, and it hasn't been added again since. */
   readonly workerRemoved?: (fingerprint: string) => boolean
+  /**
+   * Whether a call failed only because another connection held the ledger for a moment, as an operator's command does
+   * from its own process: the frame is taken again shortly, rather than end the exchange and a run it granted with it.
+   */
+  readonly busy?: (error: unknown) => boolean
   readonly agentWorkers?: AgentWorkerPool
   readonly diagnostics?: {
     readonly cancellationRequested?: (workerId: string, attemptId: string, fence: string) => boolean
@@ -148,6 +154,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         const clear = (): void => clearTimeout(timer)
         const release = (): void => {
           clear()
+          frames.close()
           if (ownsStream && workerId !== undefined) connected.delete(workerId)
           ownsStream = false
         }
@@ -160,7 +167,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         const receive = (bytes: Buffer): void => {
           if (finished) return
           try {
-            const enrolled = enrolledNow()
+            const enrolled = frames.before(enrolledNow)
             if (!enrolled || (workerId !== undefined && workerId !== enrolled)) {
               reject(status.UNAUTHENTICATED, 'The worker certificate is not enrolled')
               return
@@ -193,6 +200,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
               call.write(frame({ case: 'diagnosticOffer', value: create(DiagnosticOfferSchema, offer) }))
               return
             }
+            const worker = workerId
             const payload = fromBinary(WorkerFrameSchema, bytes, { readUnknownFields: false }).payload
             if (
               offer === undefined ||
@@ -208,10 +216,12 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
             }
             if (payload.case === 'diagnosticClaim') {
               if (askedToStart || offer.claimableForMs === 0) return reject(status.FAILED_PRECONDITION, 'This attempt cannot start again')
-              askedToStart = true
               const { attemptId, fence } = offer
               const at = performance.now()
-              const runForMs = diagnostics.claim(workerId, attemptId, fence, supportsRenewal ? DIAGNOSTIC_RENEWAL_MS : undefined)
+              const runForMs = frames.before(() =>
+                diagnostics.claim(worker, attemptId, fence, supportsRenewal ? DIAGNOSTIC_RENEWAL_MS : undefined),
+              )
+              askedToStart = true
               if (runForMs === 0) return reject(status.FAILED_PRECONDITION, 'The start lease is no longer available')
               if (supportsRenewal)
                 execution = {
@@ -235,9 +245,8 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
                 return reject(status.FAILED_PRECONDITION, 'There is no current execution lease to renew on this stream')
               }
               const project = offer.projectCommand !== undefined
-              const worker = workerId
               const sendCancellation = () => {
-                if (!project || !diagnostics.cancellationRequested?.(worker, attemptId, fence)) return false
+                if (!project || !frames.before(() => diagnostics.cancellationRequested?.(worker, attemptId, fence))) return false
                 cancellationSent = true
                 call.write(
                   frame({ case: 'diagnosticLease', value: create(DiagnosticLeaseSchema, { attemptId, fence, sequence, runForMs: 0 }) }),
@@ -247,7 +256,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
               if (sendCancellation()) return
               const maximumMs = Math.min(DIAGNOSTIC_RENEWAL_MS, Math.floor(execution.budget - at))
               if (maximumMs <= 0) return reject(status.FAILED_PRECONDITION, 'The diagnostic has reached its execution limit')
-              const runForMs = diagnostics.renew?.(workerId, attemptId, fence, maximumMs) ?? 0
+              const runForMs = frames.before(() => diagnostics.renew?.(worker, attemptId, fence, maximumMs)) ?? 0
               if (runForMs === 0) {
                 if (sendCancellation()) return
                 return reject(status.FAILED_PRECONDITION, 'The execution lease has expired')
@@ -269,7 +278,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
               ) {
                 return reject(status.INVALID_ARGUMENT, 'The diagnostic log chunk exceeds its size limit')
               }
-              if (!diagnostics.appendLog?.(workerId, chunk)) {
+              if (!frames.before(() => diagnostics.appendLog?.(worker, chunk))) {
                 return reject(status.FAILED_PRECONDITION, 'The diagnostic log cursor or lease is no longer current')
               }
               logChunks += 1
@@ -290,19 +299,29 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
             ) {
               return reject(status.INVALID_ARGUMENT, 'The worker returned an invalid diagnostic result')
             }
-            if (!diagnostics.complete(workerId, result)) return reject(status.FAILED_PRECONDITION, 'The attempt is no longer active')
+            if (!frames.before(() => diagnostics.complete(worker, result)))
+              return reject(status.FAILED_PRECONDITION, 'The attempt is no longer active')
             return finish()
           } catch (error) {
+            if (frames.again(error)) return
             if (error instanceof WorkerHandshakeError) {
               const code = error.reason === 'WrongWorker' ? status.PERMISSION_DENIED : status.INVALID_ARGUMENT
               reject(code, error.message)
               return
             }
+            if (home.busy?.(error) === true) return reject(status.UNAVAILABLE, LEDGER_BUSY)
             reject(status.INTERNAL, 'Could not complete the worker exchange')
           }
         }
-        call.on('data', receive)
-        call.once('end', () => reject(status.INVALID_ARGUMENT, 'The worker exchange ended before completion'))
+        // Each frame asks the ledger before it changes anything (`frames.before`), but a hello's offer.
+        const frames = framesInOrder(
+          receive,
+          () => reject(status.INVALID_ARGUMENT, 'The worker exchange ended before completion'),
+          home.busy,
+          call,
+        )
+        call.on('data', frames.push)
+        call.once('end', frames.end)
       },
     },
   )
@@ -315,20 +334,33 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
           const peer = call.getAuthContext().sslPeerCertificate
           if (!peer) return fail(call, status.UNAUTHENTICATED, 'A verified worker certificate is required')
           const enrolledNow = enrolledBy(home, peer.raw)
-          if (!enrolledNow()) {
-            // Removed while it was away: it hears so in place of a hello, and takes itself off its computer.
-            if (removedBy(home, peer.raw)) {
-              call.write(removedFrame(), () => call.end())
-              return
-            }
-            return fail(call, status.UNAUTHENTICATED, 'The worker certificate is not enrolled')
-          }
-          agentWorkers.connect(call, home.homeId, enrolledNow)
+          const busy = (error: unknown) => home.busy?.(error) === true
+          const stop = askWhenFree(
+            () => (enrolledNow() !== undefined ? 'enrolled' : removedBy(home, peer.raw) ? 'removed' : 'unknown'),
+            (standing) => {
+              if (call.cancelled) return
+              // Removed while it was away: it hears so in place of a hello, and takes itself off its computer.
+              if (standing === 'removed') return void call.write(removedFrame(), () => call.end())
+              if (standing === 'unknown') return fail(call, status.UNAUTHENTICATED, 'The worker certificate is not enrolled')
+              agentWorkers.connect(call, home.homeId, enrolledNow)
+            },
+            (error) => {
+              if (call.cancelled) return
+              fail(
+                call,
+                busy(error) ? status.UNAVAILABLE : status.INTERNAL,
+                busy(error) ? LEDGER_BUSY : 'Could not check the worker certificate',
+              )
+            },
+            busy,
+          )
+          // A worker that gave up meanwhile isn't asked for any more.
+          call.once('cancelled', stop)
         },
         agentTools(call: ServerDuplexStream<Buffer, Buffer>) {
           const peer = call.getAuthContext().sslPeerCertificate
           if (!peer) return fail(call, status.UNAUTHENTICATED, 'A verified worker certificate is required')
-          connectAgentTools(call, agentWorkers, enrolledBy(home, peer.raw))
+          connectAgentTools(call, agentWorkers, enrolledBy(home, peer.raw), (error) => home.busy?.(error) === true)
         },
         agentPreview(call: ServerDuplexStream<Buffer, Buffer>) {
           const peer = call.getAuthContext().sslPeerCertificate

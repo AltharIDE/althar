@@ -1,5 +1,6 @@
 import { type BackgroundCommand, type Launch, workerNameOf, workerPreviewTarget } from '@althar/contracts'
-import type { RunCardProps, RunningProcess } from '@althar/ui'
+import type { RunningProcess } from '@althar/ui/composer'
+import type { RunCardProps } from '@althar/ui/thread'
 
 import type { RunContent } from './thread'
 import { ago, running } from './time'

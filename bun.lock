@@ -311,6 +311,7 @@
         "@simplewebauthn/server": "14.1.0",
         "effect": "4.0.7",
         "fflate": "0.8.3",
+        "js-yaml": "4.3.2",
         "jsonc-parser": "3.3.1",
         "node-pty": "1.1.0",
         "sharp": "^0.35.5",
@@ -318,6 +319,7 @@
       "devDependencies": {
         "@althar/testing": "workspace:*",
         "@effect/vitest": "4.0.7",
+        "@types/js-yaml": "^4.0.9",
         "@types/node": "^24.0.0",
         "@vitest/coverage-v8": "5.1.0",
         "typescript": "^7.0.2",

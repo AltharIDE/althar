@@ -3,7 +3,8 @@ import { useNavigate } from '@tanstack/react-router'
 import { createContext, useContext } from 'react'
 
 import type { BoardTask, CanvasSummary } from '@althar/contracts'
-import { ArtifactPicture, Room, useThreadShell } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
+import { ArtifactPicture, useThreadShell } from '@althar/ui/thread'
 
 import { pictureUrl } from '../../../main/pictureAddress'
 import { reads } from '../../data/reads'

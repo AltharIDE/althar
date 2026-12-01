@@ -1,5 +1,5 @@
 import { ApiError } from '@althar/contracts'
-import { UndoTurnDialog } from '@althar/ui'
+import { UndoTurnDialog } from '@althar/ui/thread'
 import { Option, Schema } from 'effect'
 import { useState, type ReactNode } from 'react'
 

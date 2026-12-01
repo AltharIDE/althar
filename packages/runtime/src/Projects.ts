@@ -15,10 +15,18 @@ import {
   type ThreadId,
   type WorksIn,
 } from '@althar/domain'
-import { bumpRevision, Commands, type CommandIdReused, Ledger, type RevisionConflict, type RowNotFound } from '@althar/persistence-sqlite'
-import { Context, Crypto, Effect, Layer, Option, Schema } from 'effect'
+import {
+  bumpRevision,
+  Commands,
+  type CommandIdReused,
+  type Ledger,
+  type RevisionConflict,
+  type RowNotFound,
+} from '@althar/persistence-sqlite'
+import { Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { postCard } from './cards'
 import { RuntimeConfig } from './Config'
 import { branchFor, conventionsOnBase, ruleOf } from './conventions'
@@ -32,7 +40,7 @@ import {
   ProjectRefused,
   RepositoriesNeeded,
 } from './errors'
-import { type Fork, forkOf, onRemote, parentRemote } from './forks'
+import { forkOf, onRemote } from './forks'
 import { makeKeyedLock } from './keyedLock'
 import { makeScratch } from './firstWrite'
 import {
@@ -55,9 +63,13 @@ import {
 import { Instance } from './Instance'
 import { seedRules } from './Policies'
 import { linkTask } from './automated'
+import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
-import { indexTask } from './Search'
-import { recordedOf, setupOf, Setups } from './Setups'
+import { moveRun } from './runStates'
+import { indexTask } from './searchRows'
+import { setupOf, Setups } from './Setups'
+import { recordedOf } from './recordedSetup'
+import { forkAt, startOf } from './startsFrom'
 
 /*
  * Projects and tasks (docs/architecture/01). Opening a folder makes it a
@@ -257,15 +269,6 @@ export interface ProjectRepository {
   readonly branches: ReadonlyArray<string>
 }
 
-/** The fork a repository's clone is here, read from its remotes; none where it has no clone here, or isn't one. */
-const forkAt = (path: string | null): Effect.Effect<Fork | null> =>
-  path === null
-    ? Effect.succeed(null)
-    : namedRemotes(path).pipe(
-        Effect.map(forkOf),
-        Effect.orElseSucceed(() => null),
-      )
-
 /** A slug from a name: lowercase letters, digits and dashes. */
 export const slugify = (name: string, fallback: string) => {
   const slug = name
@@ -290,30 +293,6 @@ export const branchName = (named: string, remotes: ReadonlyArray<string> = []) =
   const plain = named.trim().replace(/^refs\/(heads|remotes\/[^/]+)\//, '')
   return onRemote(plain, remotes)?.branch ?? plain
 }
-
-/**
- * Where a task starts in a repository: the branch it works toward, else its
- * default branch; for a fork whose work goes to the repository it came from,
- * on that repository, its default branch there unless it works toward
- * another.
- */
-export const startOf = (binding: {
-  readonly repository: string
-  readonly base: string | null
-  readonly changeTarget: string | null
-  readonly toward?: string | null
-}) =>
-  Effect.gen(function* () {
-    // From the repository it was forked from, by whatever name the clone has it; one the clone hasn't as a remote, from origin.
-    const upstream =
-      binding.changeTarget === 'upstream' || binding.changeTarget === 'upstream_branch'
-        ? parentRemote(yield* forkAt(binding.repository))
-        : null
-    const toward = binding.toward ?? null
-    return upstream !== null
-      ? { remote: upstream, base: toward ?? (yield* defaultBranch(binding.repository, upstream)) }
-      : { remote: 'origin', base: toward ?? binding.base ?? 'main' }
-  })
 
 /**
  * The branch a task's work goes into in a repository (ADR-093): the one asked
@@ -1614,7 +1593,7 @@ export class Projects extends Context.Service<
               const calls = yield* sql<{ id: string }>`
                 SELECT id FROM attention_requests WHERE project_id = ${project.id} AND state = 'open'`
               for (const call of calls) {
-                const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Projects.remove' })
                 yield* fact({
                   projectId: project.id,
                   aggregateType: 'attention_request',
@@ -1631,12 +1610,13 @@ export class Projects extends Context.Service<
                 const attempts = yield* sql<{ id: string }>`
                   SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
                   WHERE e.run_id = ${runRow.id} AND a.state IN ('ready', 'admitted', 'running', 'waiting_attention', 'verifying', 'held', 'reconciling')`
-                for (const attempt of attempts) yield* change('node_attempts', attempt.id, { state: 'cancelled', endedAt: at })
+                for (const attempt of attempts)
+                  yield* moveAttempt(attempt.id, { to: 'cancelled', set: { endedAt: at }, by: 'Projects.remove' })
                 const live = yield* sql<{ id: string; kind: 'run_attempts' | 'workflow_executions' }>`
                   SELECT id, 'run_attempts' AS kind FROM run_attempts WHERE run_id = ${runRow.id} AND state = 'active'
                   UNION ALL SELECT id, 'workflow_executions' AS kind FROM workflow_executions WHERE run_id = ${runRow.id} AND state = 'running'`
                 for (const row of live) yield* change(row.kind, row.id, { state: 'cancelled', endedAt: at })
-                const revision = yield* change('runs', runRow.id, { state: 'cancelled', endedAt: at })
+                const revision = yield* moveRun(runRow.id, { to: 'cancelled', set: { endedAt: at }, by: 'Projects.remove' })
                 yield* fact({
                   projectId: project.id,
                   aggregateType: 'run',

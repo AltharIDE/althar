@@ -36,7 +36,7 @@ import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import * as Runtime from '../src/Runtime'
 import { Reviews } from '../src/Reviews'
-import { until, callTool, fakeConnectors, HOST, hosted, notices, repository, runtime } from './support'
+import { until, callTool, callToolWhole, fakeConnectors, HOST, hosted, notices, repository, runtime } from './support'
 import type { ToolAccess } from '../src/ToolServer'
 
 /*
@@ -308,8 +308,21 @@ describe('issues searched and read through a runtime', () => {
       assert.include(blank.message, 'Althar can’t read')
       const many = yield* Effect.flip(issues.readTool({ issues: Array.from({ length: 30 }, (_, i) => `MER-${i + 1}`) }, projectId))
       assert.include(many.message, 'read at most 25 at once')
-      const odd = yield* Effect.flip(issues.readTool({ issue: 4 }, projectId))
-      assert.include(odd.message, 'couldn')
+      // What isn't an issue's key is refused as its input is read, before it is asked for: the coordinator's read_issue, and
+      // the one a task's lead and its reviewer share.
+      const coordinator: ToolAccess = {
+        role: 'coordinator',
+        projectId,
+        threadId: yield* (yield* Coordinator).thread(projectId),
+        sessionId: 'none',
+        taskId: null,
+      }
+      for (const access of [coordinator, { ...coordinator, role: 'lead' as const }, { ...coordinator, role: 'reviewer' as const }]) {
+        const odd = yield* callToolWhole(access, 'read_issue', { issue: 4 })
+        assert.isTrue(odd.isError, access.role)
+        const [said] = odd.content
+        assert.match(typeof said?.text === 'string' ? said.text : '', /^Althar couldn't read that: /, access.role)
+      }
     }).pipe(Effect.provide(runtime(':memory:', {}, { connectors: fakeConnectors({ linear: linear() }) }))),
   )
 

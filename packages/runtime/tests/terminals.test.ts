@@ -12,6 +12,7 @@ import { Live, type LiveEvent } from '../src/Live'
 import { NotFound } from '../src/errors'
 import { envOf, isShell, keptOf, type Pty, type PtyOptions, PtySpawner, shellOf, Terminals } from '../src/Terminals'
 import type { WorkerExecutionPlatform } from '../src/workerExecution'
+import { tick } from './support'
 
 /*
  * The person's own terminals: one opens in the folder asked for, what it
@@ -244,7 +245,8 @@ describe('terminals', () => {
       assert.isFalse(idle?.busy)
       assert.strictEqual(yield* terminals.busy, 0)
       pty.process = 'bun'
-      yield* Effect.sleep('1100 millis')
+      // What runs in front is read every second: now, rather than once the second is over.
+      yield* tick('Terminals.front')
       const [busy] = yield* terminals.ofProject('p')
       assert.deepStrictEqual([busy?.busy, busy?.title], [true, 'bun'])
       // Quit counts it, in any project; the idle shell beside it, not.

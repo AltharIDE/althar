@@ -10,6 +10,7 @@ import {
   products,
   splitForCreate,
   type Tracker,
+  trackerCapabilities,
 } from '@althar/connectors'
 import type { IssueChangeLine } from '@althar/contracts'
 import { type ActorId, Ids, type IssueDraftState, newId, type ProjectId } from '@althar/domain'
@@ -29,7 +30,7 @@ import { projectTracker } from './projectTracker'
 import { change, fact, timestamp } from './records'
 import { Sessions } from './Sessions'
 import { addItem, updateItem } from './threads'
-import { ToolRefused } from './ToolServer'
+import { ToolRefused } from './toolErrors'
 
 /*
  * Issues the coordinator, or a task's lead, drafts on the person's connected
@@ -362,8 +363,8 @@ export class IssueDrafts extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const row = yield* load(draftId)
           const [item] = yield* sql<{ id: string }>`
-            SELECT id FROM thread_items WHERE thread_id = ${row.threadId} AND kind = 'issue_draft' AND json_extract(content, '$.draftId') = ${draftId}`
-          if (item !== undefined) yield* updateItem(row.projectId, item.id, cardOf(row))
+            SELECT id FROM thread_items WHERE thread_id = ${row.threadId} AND kind = 'issue_draft' AND subject_id = ${draftId}`
+          if (item !== undefined) yield* updateItem(row.projectId, item.id, 'issue_draft', cardOf(row))
           return cardOf(row)
         })
 
@@ -597,7 +598,8 @@ export class IssueDrafts extends Context.Service<
             tracker: where.tracker,
             product: where.product,
             name: products[where.product].name,
-            ...(where.product === 'github' || where.product === 'gitlab' ? { repository: where.container.id } : {}),
+            // A repository's issues are its own: the repository is where they are filed.
+            ...(trackerCapabilities(where.product)?.repositories === true ? { repository: where.container.id } : {}),
             choices: (field: ChosenField, typed?: string) => where.tracker.choicesIn(where.container.id, field, typed),
           }
           const read = input.fields === undefined ? { change: {}, left: [], already: [] } : yield* readFields(at, input.fields)

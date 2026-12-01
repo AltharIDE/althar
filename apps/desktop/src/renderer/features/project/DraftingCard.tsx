@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 
 import type { Draft, ThreadItem } from '@althar/contracts'
-import { type LaunchPhase, type LaunchStep, TaskLaunch } from '@althar/ui'
+import { type LaunchPhase, type LaunchStep, TaskLaunch } from '@althar/ui/coordinator'
 
 import { useModelNames, useStepEfforts } from '../../shared/modelNames'
 import { stepText } from '../../shared/steps'
