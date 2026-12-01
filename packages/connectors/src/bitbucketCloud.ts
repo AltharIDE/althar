@@ -369,6 +369,7 @@ export const BITBUCKET_CLOUD_HOSTING: Hosting = {
   // At least 1,000 an hour.
   allowance: { hourly: 1_000, perMinute: false },
   changeRef: () => null,
+  refsKept: false,
   scm: false,
   page: plainPage,
   teams: false,

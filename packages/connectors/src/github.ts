@@ -627,6 +627,7 @@ export const GITHUB_HOSTING: Hosting = {
   cli: { tool: 'gh', tokens: 'gho_' },
   allowance: { hourly: 5_000, perMinute: false },
   changeRef: (number) => `refs/pull/${number}/head`,
+  refsKept: true,
   scm: false,
   page: plainPage,
   teams: true,

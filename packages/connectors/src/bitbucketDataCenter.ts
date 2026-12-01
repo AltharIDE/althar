@@ -328,6 +328,7 @@ export const BITBUCKET_DC_HOSTING: Hosting = {
   // Its administrator's, taken as Bitbucket Cloud's.
   allowance: { hourly: 1_000, perMinute: false },
   changeRef: (number) => `refs/pull-requests/${number}/from`,
+  refsKept: false,
   scm: true,
   page: (base, path) => {
     const [key = '', slug = ''] = path[0]?.toLowerCase() === 'scm' ? path.slice(1) : path

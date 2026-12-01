@@ -579,6 +579,7 @@ export const GITLAB_HOSTING: Hosting = {
   // Set by its administrator, and by the minute on gitlab.com: one request a second stands in.
   allowance: { hourly: 3_600, perMinute: true },
   changeRef: (number) => `refs/merge-requests/${number}/head`,
+  refsKept: true,
   scm: false,
   page: plainPage,
   teams: false,

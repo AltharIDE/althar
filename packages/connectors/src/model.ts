@@ -636,6 +636,12 @@ export interface Hosting {
   readonly allowance: { readonly hourly: number; readonly perMinute: boolean }
   /** The ref it keeps a change's head at, a fork's change's too, to fetch it by; null where it keeps none, and the head is its branch's. */
   readonly changeRef: (number: number) => string | null
+  /**
+   * That ref is there for every change, closed or not, to whoever can read the
+   * repository: GitHub's and GitLab's. Not Data Center's, whose goes with a
+   * declined change, and which its administrator can hide.
+   */
+  readonly refsKept: boolean
   /** Its HTTPS addresses put `scm/` before a repository's path, which its SSH addresses and its pages don't: Data Center's. */
   readonly scm: boolean
   /** A repository's page, from its path under the host's address (`base`), as a remote says it. */

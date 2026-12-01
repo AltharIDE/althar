@@ -516,7 +516,8 @@ process (3.7).
   coordinator does (only a pipeline runs again, and it isn't one), where it
   heard that Bitbucket's checks don't, which its pipelines do; and a pull
   request on Bitbucket Data Center is fetched by its own ref, as a review
-  fetches it, so a fork's is fetched where it was refused. What a call
+  fetches it, so a fork's is fetched where it was refused, and refused as
+  before where that ref can't be fetched (`refsKept`). What a call
   refuses before or whatever the host answers (a GitLab reviewer by name,
   GitHub's thousand matches, a thread on another pull request) is Althar's
   refusal (`CallRefused`), said and logged as before; an answer a call can't
