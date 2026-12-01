@@ -14378,8 +14378,22 @@
                       ]
                     },
                     "kind": {
-                      "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
+                          "type": "string"
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "not": {
+                                "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"]
+                              }
+                            }
+                          ],
+                          "type": "string"
+                        }
+                      ]
                     },
                     "name": {
                       "type": "string"

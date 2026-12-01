@@ -61,6 +61,13 @@ describe('a client of an older version', () => {
     assert.throws(() => decode(notice(7 as never)))
   })
 
+  it('reads a step of the work of a kind it doesn’t know as unknown, and the rest of its line', () => {
+    const step = { kind: 'rebased', name: 'lanes', branch: 'althar/lanes', toward: null }
+    const item = Schema.decodeUnknownSync(ThreadItem)({ ...notice(), content: { ...notice().content, step } })
+    assert.deepStrictEqual(item.kind === 'notice' ? item.content.step : null, { ...step, kind: 'unknown' })
+    assert.strictEqual(item.kind === 'notice' && item.content.title, 'Context compacted')
+  })
+
   it('leaves out of a thread an item of a kind it doesn’t know, and reads the rest', () => {
     const items = Schema.decodeUnknownSync(ThreadItems)([notice('aside'), poll, said])
     assert.deepStrictEqual(

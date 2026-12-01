@@ -310,6 +310,17 @@ describe('a task’s parts', () => {
     await waitFor(() => expect(client.dropChange).toHaveBeenCalledWith({ taskId: base.task.id, change: 'spike' }))
   })
 
+  it('draws a step of a kind a newer home has as Althar’s own line, not a row it can’t stamp', async () => {
+    const newer = items.notice(
+      { source: 'runtime', title: 'Rebased · lanes', step: { kind: 'unknown', name: 'lanes', branch: 'althar/lanes', toward: null } },
+      null,
+    )
+    const { client } = fakeClient({ getThread: vi.fn(async () => snapshot({ items: [newer] })) })
+    withServices(<Task />, client)
+    expect(await screen.findByText('Rebased · lanes')).toBeTruthy()
+    expect(screen.queryByText('lanes')).toBeNull()
+  })
+
   it('posts a review draft from its row', async () => {
     const { client } = fakeClient({ getThread: vi.fn(async () => snapshot({ items: [items.review({ state: 'pending' })] })) })
     withServices(<Task />, client)
