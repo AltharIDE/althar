@@ -43,7 +43,18 @@ import { commitsOf } from './git'
 import { Instance } from './Instance'
 import { IssueDrafts, refusedDraft } from './IssueDrafts'
 import { AskedFields, fieldSchema, wantedFields } from './issueFields'
-import { findWords, foundLine, Issues, keysOf, pickIssue, READ_ISSUE, READ_ISSUE_INPUT, readRefusal, stoppedAt } from './Issues'
+import {
+  findWords,
+  foundLine,
+  Issues,
+  keysOf,
+  pickIssue,
+  READ_ISSUE,
+  READ_ISSUE_INPUT,
+  ReadIssueAsked,
+  readRefusal,
+  stoppedAt,
+} from './Issues'
 import { asideIn, quickIn } from './kinds'
 import { DRAFT_THEN_PRESET, PICK_A_PRESET } from './presetBrief'
 import { presetModels } from './presetModels'
@@ -2465,7 +2476,8 @@ export class Coordinator extends Context.Service<
             : `No lead is running on ${task.slug}, so nobody reads this yet; its lead will when one starts. Tell the person.`
         })
 
-      const readIssue = (access: ToolAccess, input: unknown) => issues.readTool(input, access.projectId)
+      const readIssue = (access: ToolAccess, input: unknown) =>
+        Effect.flatMap(read(ReadIssueAsked, input), (asked) => issues.readTool(asked, access.projectId))
 
       /**
        * Issues as a search narrows them, a line each, and where to read on from; each tracker it couldn't read or didn't search

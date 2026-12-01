@@ -8,7 +8,7 @@ import { commitOf, type FetchSource, fetchSpecs, git, gitOutcome, hostNameOf, na
 import { Instance } from './Instance'
 import { canonicalHost } from './sshHosts'
 import { ToolRefused } from './toolErrors'
-import type { Tool } from './toolDefinition'
+import { defineTool } from './toolDefinition'
 import { ToolServer } from './ToolServer'
 
 /*
@@ -433,8 +433,9 @@ export class Fetches extends Context.Service<
         repository: Schema.optional(Schema.String),
       })
 
-      const fetchTool: Tool = {
+      const fetchTool = defineTool({
         name: 'fetch_from_remote',
+        roles: 'lead',
         description:
           "Fetches a branch, a tag or a pull request from the code host into your repository, as Althar, with its own sign-in: you carry none, so `git fetch` and `git pull` that need one fail in your worktree, sandboxed or not. Give one of branch (its name on the remote), tag, or pull_request (its number or link). A branch lands at origin/<branch>, current, as `git fetch` would put it; a pull request's own branch there too, and a fork's at refs/althar/pull/<number>. It says the commit it got. Nothing is pushed, and no branch of yours moves: check it out or merge it yourself. In a task of several repositories, say which, as repository.",
         input: {
@@ -446,12 +447,10 @@ export class Fetches extends Context.Service<
             repository: { type: 'string' },
           },
         },
-        call: (input, access) =>
+        decode: Asked,
+        call: (asked, access) =>
           Effect.gen(function* () {
             if (access.taskId === null) return yield* new ToolRefused({ message: 'This tool is for a task’s lead.' })
-            const asked = yield* Schema.decodeUnknownEffect(Asked)(input).pipe(
-              Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
-            )
             const wanted: ReadonlyArray<Wanted> = [
               ...(asked.branch === undefined ? [] : [{ kind: 'branch' as const, name: asked.branch }]),
               ...(asked.tag === undefined ? [] : [{ kind: 'tag' as const, name: asked.tag }]),
@@ -500,9 +499,9 @@ export class Fetches extends Context.Service<
                 : `To look at it: \`git switch --detach ${short}\`.`
             return `Fetched ${what} from ${got.remote}: ${at} is at ${short}${subject === '' ? '' : ` (${subject})`}. ${switching}`
           }),
-      }
+      })
 
-      yield* toolServer.serve('lead', [fetchTool])
+      yield* toolServer.serve([fetchTool])
 
       return Fetches.of({
         fetch,

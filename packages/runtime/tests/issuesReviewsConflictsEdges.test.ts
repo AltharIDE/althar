@@ -308,8 +308,15 @@ describe('issues searched and read through a runtime', () => {
       assert.include(blank.message, 'Althar can’t read')
       const many = yield* Effect.flip(issues.readTool({ issues: Array.from({ length: 30 }, (_, i) => `MER-${i + 1}`) }, projectId))
       assert.include(many.message, 'read at most 25 at once')
-      const odd = yield* Effect.flip(issues.readTool({ issue: 4 }, projectId))
-      assert.include(odd.message, 'couldn')
+      // What isn't an issue's key is refused as its input is read, before it is asked for.
+      const coordinator: ToolAccess = {
+        role: 'coordinator',
+        projectId,
+        threadId: yield* (yield* Coordinator).thread(projectId),
+        sessionId: 'none',
+        taskId: null,
+      }
+      assert.include(yield* callTool(coordinator, 'read_issue', { issue: 4 }), 'couldn')
     }).pipe(Effect.provide(runtime(':memory:', {}, { connectors: fakeConnectors({ linear: linear() }) }))),
   )
 
