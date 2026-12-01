@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { MessageChannel } from 'node:worker_threads'
 
-import { Api, ApiError, clientProtocol, emitterPort, isKnownEvent } from '@althar/contracts'
+import { Api, ApiError, clientProtocol, emitterPort } from '@althar/contracts'
 import { type Host, type HostOptions, startHost } from '@althar/runtime/host'
-import { Cause, Effect, Exit, Layer, Queue, Stream } from 'effect'
+import { Cause, Effect, Exit, Layer, Queue } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
 import type { AttachedApi } from './attachment'
+import { inOrder, watching } from './following'
 import { type Action, HELP, parseLine } from './input'
 import type { Options } from './options'
 import { printer } from './printer'
@@ -89,35 +90,14 @@ export const localSession = (
       agentId: options.agent,
       ...(options.model === undefined ? {} : { model: options.model }),
     })
-    write(out.started(sessionId, options.agent, options.model))
-    // Watched from where the thread was read, so the printer misses nothing: each change since is heard, and a message that
-    // streams comes whole the first time this watch hears it. Each change to the thread is read again, as many as come
-    // while one is read taken as one.
-    const changed = yield* Queue.sliding<void>(1)
-    const failed = (error: unknown) => Effect.sync(() => write(`! ${messageOf(Cause.fail(error))}\n`))
-    yield* Effect.forkScoped(
-      api.Watch({ since: first.cursor, deltas: true }).pipe(
-        Stream.filter(isKnownEvent),
-        Stream.runForEach((event) =>
-          Effect.sync(() => {
-            if (event._tag === 'Changed' && event.threadId === threadId) Queue.offerUnsafe(changed, undefined)
-            else write(out.heard(event))
-          }),
-        ),
-        Effect.catch(failed),
-      ),
-    )
-    yield* Effect.forkScoped(
-      Effect.forever(
-        Effect.andThen(
-          Queue.take(changed),
-          api.GetThread({ threadId, limit: 100 }).pipe(
-            Effect.flatMap((thread) => Effect.sync(() => write(out.read(thread)))),
-            Effect.catch(failed),
-          ),
-        ),
-      ),
-    )
+    // Said with the model the session is on, as the thread reads now; the one asked for where it doesn't say one yet.
+    const on = (yield* api.GetThread({ threadId, limit: 0 })).session
+    write(out.started(sessionId, options.agent, (on?.id === sessionId ? on.model : null) ?? options.model))
+    // What the watch hears and the thread read again after each change, in the order they came. Watched from where the
+    // thread was read, so the printer misses nothing: each change since is heard, and a message that streams comes whole
+    // the first time a watch hears it.
+    const tell = yield* inOrder(out, api.GetThread({ threadId, limit: 100 }), write, messageOf)
+    yield* Effect.forkScoped(watching((since) => api.Watch({ since, deltas: true }), first.cursor, threadId, tell, messageOf))
     write(`${HELP}\n`)
 
     const send = (body: string, disposition: 'after_current' | 'interrupt_and_continue') =>

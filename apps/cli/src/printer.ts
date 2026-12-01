@@ -22,6 +22,8 @@ export interface Printer {
    * where it had said nothing yet, the next to end in this session, ended so.
    */
   stopping(asked: boolean): void
+  /** A line of the CLI's own, after whatever streams. */
+  said(text: string): string
   /** The question waiting for the person, if there is one. */
   readonly waiting: string | undefined
 }
@@ -33,7 +35,9 @@ interface Question {
 }
 
 export const printer = (threadId: string): Printer => {
+  // Whether a message is streaming, and which; and whether the thinking mark is the line's last.
   let streaming = false
+  let streamingItem: string | undefined
   let thinking = false
   // How much of each message has been written, by its item; and the thoughts said already.
   const written = new Map<string, number>()
@@ -73,8 +77,10 @@ export const printer = (threadId: string): Printer => {
     written.set(itemId, offset + text.length)
     speaking.add(itemId)
     const fresh = text.slice(Math.max(0, before - offset))
-    const out = streaming ? fresh : `${thinking ? '\n' : ''}${fresh}`
+    // A message that starts while another streams starts a line of its own.
+    const out = streaming ? (streamingItem === itemId ? fresh : `\n${fresh}`) : `${thinking ? '\n' : ''}${fresh}`
     streaming = true
+    streamingItem = itemId
     thinking = false
     return out
   }
@@ -266,6 +272,7 @@ export const printer = (threadId: string): Printer => {
       return decision === 'allow' ? line('  allowed') : ''
     },
     // A turn runs where the agent has said something no ended turn holds, or where the thread last said one ran.
+    said: (text) => line(text),
     stopping: (asked) => {
       const last = [...speaking].at(-1)
       stopAsked = !asked ? undefined : last !== undefined ? { item: last } : session?.running === true ? { item: undefined } : undefined

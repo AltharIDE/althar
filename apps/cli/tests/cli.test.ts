@@ -232,7 +232,7 @@ describe('the printer', () => {
     const said = (given: Parameters<typeof thread>[0]) => out.read(thread({ session: session(), ...given }))
     // Two turns ended since the thread was last read: the one whose items came first ended first.
     const first = [message('a', 'One'), message('b', 'Two')].map((one, at) => ({ ...one, sequence: at, turn: at === 0 ? 'u1' : 'u2' }))
-    assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }), 'OneTwo\n— completed\n— completed\n')
+    assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }), 'One\nTwo\n— completed\n— completed\n')
     assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }), '')
     // Stopped by the person in the window, its notice says so; a failure says why.
     const stoppedByYou = {
@@ -291,6 +291,16 @@ describe('the printer', () => {
     assert.strictEqual(
       out.read(thread({ session: session({ id: 'fourth' }), turns: turns('u2') })),
       '● codex (gpt-6-sol) started.\n— completed\n',
+    )
+  })
+
+  it('starts a new message on a line of its own, while another streams', () => {
+    const out = printer('t')
+    assert.strictEqual(
+      [out.heard(streaming('m1', 'First')), out.heard(streaming('m1', ' part', { offset: 5 })), out.heard(streaming('m2', 'Second'))].join(
+        '',
+      ),
+      'First part\nSecond',
     )
   })
 
