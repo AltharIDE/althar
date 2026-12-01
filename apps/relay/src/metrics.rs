@@ -154,7 +154,7 @@ pub struct Metrics {
     /// From a client's ClientHello to its home's answer.
     pub stream_open_seconds: Histogram,
     /// How each fetch of the trust bundle ended.
-    pub trust_fetches: Family<4>,
+    pub trust_fetches: Family<5>,
     /// The seq of the bundle held, or -1.
     pub trust_seq: Gauge,
     /// When the bundle held lapses, in Unix seconds, or 0.
@@ -230,7 +230,10 @@ impl Default for Metrics {
             stream_open_seconds: Histogram::new(&[
                 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
             ]),
-            trust_fetches: Family::new("result", ["accepted", "stale", "rejected", "failed"]),
+            trust_fetches: Family::new(
+                "result",
+                ["accepted", "stale", "early", "rejected", "failed"],
+            ),
             trust_seq: Gauge::default(),
             trust_lapses_at: Gauge::default(),
             peers: Gauge::default(),

@@ -187,6 +187,10 @@ pub async fn run(node: Arc<Node>, fetcher: Fetcher) {
                 node.metrics.trust_fetches.get("failed").inc();
                 warn!(%error, "couldn't store a new trust bundle, so it isn't used");
             }
+            Err(TrustError::NotYet(issued_at)) => {
+                node.metrics.trust_fetches.get("early").inc();
+                info!(%issued_at, "the trust URL served a bundle issued ahead of this node's clock; it's taken once in force");
+            }
             Err(error) => {
                 node.metrics.trust_fetches.get("rejected").inc();
                 warn!(%error, "the trust URL served a bundle that isn't valid");
