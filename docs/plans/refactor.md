@@ -262,8 +262,11 @@ Its first slices start beside Phase 1.
   release its wait on something outside, which the turn they start does
   again); Busy's end of a session that waited for a place, in memory
   (`turns`) and on its thread (`waits_for_place`), which rides on Live with
-  its wake; a call closed other than one set aside and answered, which owes
-  nothing; what ends as the runtime closes, once its modules have stopped
+  its wake; the card in the coordinator's thread for a draft whose plan
+  never came, posted at its turn's end from what `Coordinator.drafts`
+  follows on Live in memory, which a restart loses, though a board reads
+  such a draft as the person's on its face; a call closed other than one set
+  aside and answered, which owes nothing; what ends as the runtime closes, once its modules have stopped
   listening, which is done with nothing given, as a restart carries it on
   itself; a turn a stop cut short, which owes nothing, so Changes' hold and
   push at launch (`holdAfterRestart`, `pushNow`) stay; Stalls, Busy's wake,
