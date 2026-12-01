@@ -78,6 +78,17 @@ const NOT_STARTED = 'Its agent couldn’t start.'
 /** Why a helper failed whose agent went before it was done. */
 const AGENT_WENT = 'Its agent stopped before it was done.'
 
+/** A helper's end told to its lead (`tell`): what is left to do once its lock is let go (`hear`). */
+interface Told {
+  readonly taskId: string
+  /** Its lead's thread; none where its task has none. */
+  readonly lead: string | undefined
+  /** The id of the command its lead was told with, by which its news is found. */
+  readonly once: string
+  /** Whether its lead is started to hear it, where it stopped: not for a helper whose agent went. */
+  readonly wakes: boolean
+}
+
 export interface HelperRow {
   readonly id: string
   readonly name: string
@@ -380,8 +391,8 @@ export class Helpers extends Context.Service<
               writeFileSync(path, `# ${helper.name}\n\n${result}\n`)
             }).pipe(Effect.ignore)
           }
-          if (yield* ended(helper.id, 'done', result)) yield* tell(helper.id)
-        }).pipe((delivery) => delivering.withLock(helper.id, delivery))
+          return (yield* ended(helper.id, 'done', result)) ? yield* tell(helper.id) : undefined
+        }).pipe((delivery) => delivering.withLock(helper.id, delivery), Effect.flatMap(hear))
 
       /** The models a helper's lead may use now to start another, by name, as many as its news names. */
       const usableNow = (projectId: string | undefined) =>
@@ -393,9 +404,9 @@ export class Helpers extends Context.Service<
        * agent went, which doesn't. Then its session ends. Told once: told again, it is the same message, by the helper and how
        * it ended, as Situations tells a lead what the person answered. So what follows from its end, given again after a
        * restart that came between its being kept and its being told (`heard`), tells it then; one told already says nothing,
-       * and starts a lead only where its news waits still. Stopped, it is its stopper's to say; not started, start_helper's.
-       * The models it names are worked out before it is kept failed where they can be (`failedForGood`), as reading them may
-       * take seconds.
+       * and starts a lead only where its news waits still (`hear`). Stopped, it is its stopper's to say; not started,
+       * start_helper's. The models it names are worked out before it is kept failed where they can be (`failedForGood`), as
+       * reading them may take seconds.
        */
       const tell = (id: string, models?: ReadonlyArray<string>) =>
         Effect.gen(function* () {
@@ -433,14 +444,27 @@ export class Helpers extends Context.Service<
           // Its session ends once its lead is told, as ending takes seconds: a quit meanwhile leaves nothing untold. However the
           // telling went: one that failed leaves no agent at work past its end. One whose agent went has none.
           yield* went ? telling : telling.pipe(Effect.ensuring(sessions.stop(helper.threadId).pipe(Effect.ignore)))
-          if (lead !== undefined && !went) {
-            // Its lead is started where its news waits still: one at work hears it after its turn, and one that heard it
-            // already, or whose task settled, isn't started (ADR-068).
-            const [waits] = yield* sql<{ one: number }>`SELECT 1 AS one FROM user_inputs WHERE command_id = ${once} AND state = 'queued'`
-            if (waits !== undefined && Option.isNone(yield* sessions.running(lead.id)) && !(yield* settled(helper.taskId)))
-              yield* sessions.startLast(lead.id).pipe(Effect.ignore)
+          const told: Told = { taskId: helper.taskId, lead: lead?.id, once, wakes: !went }
+          return told
+        })
+
+      /**
+       * Once a helper's lead is told (`tell`), and the helper's lock let go: its lead started to hear it where its news waits
+       * still, and its card moved. One at work hears it after its turn; one that heard it already, or whose task settled,
+       * isn't started (ADR-068). Out of the lock, so a lead slow to start holds back no other end of the helper's, nor its hour.
+       */
+      const hear = (told: Told | undefined) =>
+        Effect.gen(function* () {
+          if (told === undefined) return
+          const sql = yield* SqlClient.SqlClient
+          if (told.lead !== undefined && told.wakes) {
+            const [waits] = yield* sql<{
+              one: number
+            }>`SELECT 1 AS one FROM user_inputs WHERE command_id = ${told.once} AND state = 'queued'`
+            if (waits !== undefined && Option.isNone(yield* sessions.running(told.lead)) && !(yield* settled(told.taskId)))
+              yield* sessions.startLast(told.lead).pipe(Effect.ignore)
           }
-          yield* touchTask(helper.taskId)
+          yield* touchTask(told.taskId)
         })
 
       /** Tries a helper's failing service again, by turn: how many times it has, kept for this run of Althar. */
@@ -455,12 +479,13 @@ export class Helpers extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [row] = yield* sql<{ projectId: string }>`SELECT project_id FROM helpers WHERE id = ${helper.id}`
           const models = yield* usableNow(row?.projectId)
-          yield* delivering.withLock(
+          const told = yield* delivering.withLock(
             helper.id,
             Effect.gen(function* () {
-              if (yield* ended(helper.id, 'failed', why)) yield* tell(helper.id, models)
+              return (yield* ended(helper.id, 'failed', why)) ? yield* tell(helper.id, models) : undefined
             }),
           )
+          yield* hear(told)
         })
 
       /** A helper's turn failed: its service tried again after each pause, then its lead hears with the models it may use. */
@@ -524,8 +549,10 @@ export class Helpers extends Context.Service<
           const [helper] = yield* sql<HelperRow & { taskId: string; projectId: ProjectId }>`
             SELECT id, name, thread_id, agent_id, model, state, task_id, project_id FROM helpers WHERE thread_id = ${event.threadId}`
           if (helper === undefined) return
+          // Told on a fiber of its own, so a lead slow to start holds back none of what this launch's helpers' ends wait for.
           if (helper.state !== 'working') {
-            if (afterRestart) yield* tell(helper.id).pipe((telling) => delivering.withLock(helper.id, telling))
+            if (afterRestart)
+              yield* followUps.later('Helpers.tell', provide(Effect.flatMap(delivering.withLock(helper.id, tell(helper.id)), hear)), scope)
             return
           }
           if (event._tag === 'SessionEnded' && afterRestart) return
@@ -536,8 +563,7 @@ export class Helpers extends Context.Service<
             if (still?.state !== 'working') return
             // Its task settled, which stops everything of it: it stops with it, and its lead isn't woken (ADR-068).
             if (yield* settled(helper.taskId)) return yield* ended(helper.id, 'stopped', 'Its task settled.')
-            if (yield* ended(helper.id, 'failed', AGENT_WENT))
-              yield* tell(helper.id).pipe((telling) => delivering.withLock(helper.id, telling))
+            if (yield* ended(helper.id, 'failed', AGENT_WENT)) yield* hear(yield* delivering.withLock(helper.id, tell(helper.id)))
             return
           }
           // A turn that failed on its service is tried again, then its lead hears; one stopped is the stopper's to say.
