@@ -96,8 +96,6 @@ export interface ConversationOf<S extends Talk> {
    * holds it and the way to change it there.
    */
   readonly hear?: (event: WatchEvent, held: S | undefined, setSnapshot: (change: (current: S) => S) => void) => Own
-  /** What an interrupt shows at once, where the conversation shows it: a task's goal, paused. */
-  readonly interrupted?: Showing<S>
   /**
    * A model picked with no lead on the thread starts one on it, as a task's does; or waits for what the person says next,
    * as the coordinator's does.
@@ -176,7 +174,6 @@ export interface Conversation<S extends Talk> {
   readonly sendQueuedNow: (itemId: string, body: string, images?: Outgoing, unsent?: () => void) => void
   /** Hands the conversation to another agent with what the person says, and any images: its first turn, after its brief. */
   readonly handOver: (choice: Choice, body: string, images?: Outgoing) => Promise<boolean>
-  readonly interrupt: () => Promise<void>
   /** Tries the agent's last turn again, where it failed: what the person said in it goes again. */
   readonly tryAgain: () => Promise<void>
   /** Has the agent compact its context, after what it was told before. */
@@ -497,25 +494,22 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
   /**
    * Runs an action as a press (data/press.ts), says what went wrong if it did, and reads the thread's head again: under
    * way by its own key (`which`), so nothing else shows as busy for it, until a head read begun after its answer is shown.
-   * What it `shows` is there from the press, over whatever is read, until that read is shown; what fails takes it back.
+   * A press that shows something of the screen's own, as a task's interrupt pauses its goal, is the screen's, written
+   * where it is, with what it shows (`setShows`).
    */
   const act = useCallback(
-    async (action: () => Promise<unknown>, which: string = PRESS, shows?: Showing<S>) => {
+    async (action: () => Promise<unknown>, which: string = PRESS) => {
       let press = 0
-      const kept = await pressed({
+      await pressed({
         show: (at) => {
           setError(null)
           mark(which, 1)
           press = at
-          if (shows !== undefined) setShows((now) => new Map([...now, [at, shows]]))
         },
         send: action,
-        back: (failure, at) => {
-          setShows((now) => (now.has(at) ? new Map([...now].filter(([one]) => one !== at)) : now))
-          fail(failure)
-        },
+        back: (failure) => fail(failure),
       })
-      await confirm(which, press, kept ? shows?.setting : undefined)
+      await confirm(which, press)
     },
     [pressed, mark, fail, confirm],
   )
@@ -573,9 +567,6 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
       next.delete(itemId)
       return next
     })
-
-  const { interrupted } = of
-  const stop = async () => (threadId === null ? undefined : client.interrupt({ threadId }))
 
   return {
     snapshot,
@@ -639,9 +630,6 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
         images,
         false,
       ),
-    // Where the conversation shows it, at once (a task's goal, paused).
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet where it shows nothing of it (the coordinator's): under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    interrupt: () => (interrupted === undefined ? act(stop) : act(stop, PRESS, interrupted)),
     // On its way as a send is: what it sends again shows as going at once, not as not sent.
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     tryAgain: () => act(async () => (threadId === null ? undefined : client.tryAgain({ threadId })), SEND),

@@ -157,14 +157,15 @@ Guard the wire and remove the busywork that made every later step expensive.
   `apps/desktop/src/renderer/shared/conversation/`, which a task's thread (and
   so an aside's and an artifact's chat) and the coordinator's stand on:
   `useConversation` reads the thread and makes what the person does in it,
-  sending, the queue, interrupting, trying again, compacting, moving the lead
-  and handing it over, and the cards an agent leaves in its thread;
+  sending, the queue, trying again, compacting, moving the lead and handing it
+  over, and the cards an agent leaves in its thread;
   `useLead` keeps who leads, as the picker says it, the switch's race
   (`cb1d6b08`) among it; `useComposer` sends what a composer holds and gives
   back what Althar doesn't take, an artifact's first words too. Each screen
   gives it what differs (where its thread is kept, what a rewrite does, what
-  it hears of its own) and keeps its own presses, on `usePress` with the
-  conversation's parts. Where the copies had drifted, the fixed one was
+  it hears of its own) and keeps its own presses, an interrupt among them so
+  the lint reads what each shows, on `usePress` with the conversation's parts
+  and in its order. Where the copies had drifted, the fixed one was
   taken: the coordinator now spends a stale pick, holds a pick until the
   newest read of its thread lands, shows Try again on its way, and its
   presses stay under way until a read after them shows; an artifact's first

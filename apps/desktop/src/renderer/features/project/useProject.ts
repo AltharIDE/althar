@@ -331,7 +331,8 @@ export const useProject = (projectId: string): ProjectModel => {
     sayNow: conversation.sendNow,
     takeBack: conversation.takeBack,
     sayQueuedNow: conversation.sendQueuedNow,
-    interrupt: conversation.interrupt,
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
+    interrupt: () => act(async () => (threadId === null ? undefined : client.interrupt({ threadId }))),
     tryAgain: conversation.tryAgain,
     compact: conversation.compact,
     clearView: () => rewrite((id) => client.clearView({ threadId: id }), true),

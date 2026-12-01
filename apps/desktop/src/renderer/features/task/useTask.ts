@@ -437,8 +437,6 @@ export const useTask = (threadId: string): TaskModel => {
       if (event._tag === 'Changed' && event.aggregateType === 'card' && event.aggregateId === held?.task.id) return 'head'
       return undefined
     },
-    // Interrupted, its goal pauses, as the runtime pauses it.
-    interrupted: overTask({ setting: 'goal', show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, { action: 'pause' }) }) }),
     pickStarts: true,
     noted: (failure) => {
       if (failure instanceof ApiError && failure.reason === 'ConnectorFailed' && failure.why === 'unauthorized')
@@ -691,7 +689,12 @@ export const useTask = (threadId: string): TaskModel => {
     },
     takeBack: conversation.takeBack,
     sendQueuedNow: conversation.sendQueuedNow,
-    interrupt: conversation.interrupt,
+    // Interrupted, its goal pauses, as the runtime pauses it: written here, where what it shows is read with it.
+    interrupt: () =>
+      act(() => client.interrupt({ threadId }), presses.act, {
+        setting: 'goal',
+        show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, { action: 'pause' }) }),
+      }),
     compact: conversation.compact,
     tryAgain: conversation.tryAgain,
     choose: conversation.choose,
