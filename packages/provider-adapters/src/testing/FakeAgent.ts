@@ -1881,8 +1881,26 @@ export const fakeAgent = (options: FakeAgentOptions = {}): InProcessAgent => ({ 
 export const fakeAgentStreams = (options: FakeAgentOptions = {}) => {
   const toAgent = new TransformStream<Uint8Array, Uint8Array>()
   const fromAgent = new TransformStream<Uint8Array, Uint8Array>()
-  fakeAgentApp(options).connect(acp.ndJsonStream(fromAgent.writable, toAgent.readable))
-  return { stdin: toAgent.writable, stdout: fromAgent.readable }
+  // What it writes is passed on as it comes, and ends where its connection does, as an agent that goes on its own ends.
+  const out = new TransformStream<Uint8Array, Uint8Array>()
+  const connection = fakeAgentApp(options).connect(acp.ndJsonStream(fromAgent.writable, toAgent.readable)) as acp.AcpConnection
+  const writer = out.writable.getWriter()
+  const reader = fromAgent.readable.getReader()
+  let ended = false
+  const end = () => {
+    if (ended) return
+    ended = true
+    void writer.close().catch(() => undefined)
+  }
+  void (async () => {
+    for (;;) {
+      const read = await reader.read().catch(() => ({ done: true as const, value: undefined }))
+      if (read.done || ended) return end()
+      await writer.write(read.value).catch(() => undefined)
+    }
+  })()
+  void connection.closed.then(end, end)
+  return { stdin: toAgent.writable, stdout: out.readable }
 }
 
 export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {

@@ -186,8 +186,25 @@ pub(crate) async fn bring(
             "The worker couldn't take in what the home sent: its checkout lacks what the send builds on.",
         ));
     }
-    // Each at the commit the home named: a tag as itself, which names that commit.
+    // Each at the commit the home named, a tag as itself, which names that commit: each name itself, never a branch it is
+    // a symbolic ref to. The branch checked out is checked to be where it was, in the same transaction, so nothing of it
+    // moves.
     let mut updates = String::new();
+    let current = git_command(checkout)
+        .args(["symbolic-ref", "-q", "HEAD"])
+        .output()
+        .await?;
+    let current = String::from_utf8_lossy(&current.stdout).trim().to_owned();
+    if !current.is_empty() {
+        let at = git_command(checkout)
+            .args(["rev-parse", "--verify", "--quiet", &current])
+            .output()
+            .await?;
+        let at = String::from_utf8_lossy(&at.stdout).trim().to_owned();
+        if object_id(&at) {
+            updates.push_str(&format!("verify {current} {at}\n"));
+        }
+    }
     for (at, one) in refs.iter().enumerate() {
         let read = |what: String| {
             let mut git = git();
@@ -204,7 +221,7 @@ pub(crate) async fn bring(
                 one.name
             )));
         }
-        updates.push_str(&format!("update {} {object}\n", one.name));
+        updates.push_str(&format!("option no-deref\nupdate {} {object}\n", one.name));
     }
     let mut setting = git_command(checkout)
         .args(["update-ref", "--stdin"])
@@ -569,6 +586,145 @@ mod tests {
             run_git(&checkout, &["rev-parse", "HEAD"]).await?.trim(),
             start
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sets_a_name_that_was_another_for_the_task_branch_itself_and_leaves_the_branch()
+    -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let (home, checkout, start, main) = fixture(&root).await?;
+        // A name in the checkout that is the task's own branch by another: set, it is itself, and the branch stays.
+        run_git(
+            &checkout,
+            &[
+                "symbolic-ref",
+                "refs/remotes/origin/main",
+                "refs/heads/task",
+            ],
+        )
+        .await?;
+        let sent = root.join("refs.bundle");
+        bundle(&home, &sent, &["refs/remotes/origin/main"], &start).await?;
+        let scratch = root.join("scratch");
+        fs::create_dir(&scratch)?;
+        bring(
+            &checkout,
+            &sent,
+            &[one("refs/remotes/origin/main", &main)],
+            &scratch,
+        )
+        .await?;
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "refs/heads/task"])
+                .await?
+                .trim(),
+            start
+        );
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "HEAD"]).await?.trim(),
+            start
+        );
+        assert_eq!(
+            run_git(&checkout, &["rev-parse", "origin/main"])
+                .await?
+                .trim(),
+            main
+        );
+        assert!(
+            run_git(
+                &checkout,
+                &["symbolic-ref", "-q", "refs/remotes/origin/main"]
+            )
+            .await
+            .is_err()
+        );
+        Ok(())
+    }
+
+    /// The whole way on the worker: main brought as the home's remote-tracking branch, the lead's merge of it settling a
+    /// conflict, and the checkpoint that takes the merge home, which the home then holds with main in it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_merge_of_what_was_brought_goes_home_with_the_checkpoint() -> io::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let (home, checkout, start, main) = fixture(&root).await?;
+        // The task's own change to the file main changed too: merging conflicts.
+        let task = commit(&checkout, "CHANGELOG.md", "On the task\n", "Task").await?;
+        let base_tree = run_git(&checkout, &["rev-parse", "HEAD^{tree}"])
+            .await?
+            .trim()
+            .to_owned();
+        run_git(
+            &home,
+            &[
+                "fetch",
+                "--quiet",
+                checkout.to_str().unwrap_or_default(),
+                "task",
+            ],
+        )
+        .await?;
+        let sent = root.join("refs.bundle");
+        bundle(&home, &sent, &["refs/remotes/origin/main"], &start).await?;
+        let scratch = root.join("scratch");
+        fs::create_dir(&scratch)?;
+        bring(
+            &checkout,
+            &sent,
+            &[one("refs/remotes/origin/main", &main)],
+            &scratch,
+        )
+        .await?;
+        let lead = |args: &'static [&'static str]| {
+            let mut all = vec!["-c", "user.name=Lead", "-c", "user.email=lead@localhost"];
+            all.extend(args);
+            all
+        };
+        assert!(
+            run_git(
+                &checkout,
+                &lead(&["merge", "--quiet", "--no-edit", "origin/main"])
+            )
+            .await
+            .is_err()
+        );
+        fs::write(checkout.join("CHANGELOG.md"), "On the task\nOn main\n")?;
+        run_git(&checkout, &["add", "-A"]).await?;
+        run_git(&checkout, &lead(&["commit", "--quiet", "--no-edit"])).await?;
+        let merged = run_git(&checkout, &["rev-parse", "HEAD"])
+            .await?
+            .trim()
+            .to_owned();
+        let checkpoint = crate::agent_workspace::workspace_patch(
+            &checkout,
+            "check",
+            &base_tree,
+            &task,
+            false,
+            crate::agent_checkpoint::CheckpointLimits::of(true),
+        )
+        .await?;
+        assert_eq!(checkpoint.head, merged);
+        let commits = checkpoint
+            .commits
+            .path
+            .clone()
+            .ok_or_else(|| refused("No commits came"))?;
+        run_git(
+            &home,
+            &[
+                "fetch",
+                "--quiet",
+                commits.to_str().unwrap_or_default(),
+                "refs/althar/worker-head:refs/heads/merged",
+            ],
+        )
+        .await?;
+        run_git(&home, &["merge-base", "--is-ancestor", &main, "merged"]).await?;
+        run_git(&home, &["merge-base", "--is-ancestor", &task, "merged"]).await?;
         Ok(())
     }
 }

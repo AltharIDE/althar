@@ -420,6 +420,21 @@ it.live(
       )
       yield* Effect.scoped(service.open(lead(worktree)))
       assert.deepStrictEqual(worker.asked.brought[2]?.refs, [`refs/remotes/origin/main ${main}`, `refs/tags/v1 ${main}`])
+      // Fetched again on the home since, and one whose commit the home no longer has: neither keeps a new one from going.
+      yield* until(
+        Effect.sync(() => worker.asked.stopped),
+        (stopped) => stopped >= 2,
+      )
+      git('commit', '-q', '--allow-empty', '-m', 'Main again')
+      git('update-ref', 'refs/remotes/origin/main', git('rev-parse', 'HEAD'))
+      yield* service.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/gone', commit: 'f'.repeat(40) }] })
+      yield* service.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/feature', commit: main }] })
+      yield* Effect.scoped(service.open(lead(worktree)))
+      assert.deepStrictEqual(worker.asked.brought[3]?.refs, [
+        `refs/remotes/origin/main ${main}`,
+        `refs/tags/v1 ${main}`,
+        `refs/remotes/origin/feature ${main}`,
+      ])
       const older = workerExecution(() => fakeWorker({ shares: true }).pool)
       const refused = yield* Effect.scoped(
         Effect.gen(function* () {

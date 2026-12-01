@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 
 import type { ProjectWorker } from '@althar/contracts'
+import { AgentRequestFailed } from '@althar/provider-adapters'
 import { fakeAgentStreams, played, type Script, script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Layer, Option } from 'effect'
@@ -49,7 +50,11 @@ const ready: ProjectWorker = {
  * task as a start sends it, with none of the home's refs; refs brought into it from a bundle the home makes, at once
  * where its folder is open, else as it next opens; and what the lead did there brought home as a checkpoint does.
  */
-const worker = (lead: Script) => {
+const worker = (
+  lead: Script,
+  /** Its syncs fail, as where its connection to the home dropped. */
+  syncs: 'land' | 'fail' = 'land',
+) => {
   let checkout: string | undefined
   let home: string | undefined
   const carried = new Map<string, string>()
@@ -95,7 +100,10 @@ const worker = (lead: Script) => {
           transport: {
             _tag: 'Remote',
             stdin: streams.stdin,
-            stdout: streams.stdout,
+            // Its agent gone, as on a worker whose stream to the home drops, its process is over.
+            stdout: streams.stdout.pipeThrough(
+              new TransformStream({ flush: () => void Effect.runSync(Deferred.succeed(stopped, { code: null, signal: null })) }),
+            ),
             exited: Deferred.await(stopped),
             stop: Deferred.succeed(stopped, { code: 0, signal: null }).pipe(Effect.asVoid),
           },
@@ -109,7 +117,12 @@ const worker = (lead: Script) => {
         yield* bring(input.worktree, checkout, input.refs)
         return 'brought' as const
       }),
-    checkpointWorktree: () => bringHome,
+    checkpointWorktree: () =>
+      syncs === 'land'
+        ? bringHome
+        : Effect.fail(
+            new AgentRequestFailed({ method: 'workspace/checkpoint', failure: 'transient', message: 'hermes-box isn’t connected.' }),
+          ),
   }
   return { platform, took, checkout: () => checkout }
 }
@@ -227,6 +240,51 @@ describe('a task on a worker bringing its branch up to date', () => {
       assert.include(answer?.answer, 'in your checkout on the worker')
       assert.deepStrictEqual(took, [`refs/remotes/origin/feature/rates ${feature}`])
       assert.strictEqual(git(checkout() ?? '', 'rev-parse', 'origin/feature/rates'), feature)
+      played(lead)
+    }).pipe(Effect.provide(onRuntime(platform)))
+  })
+
+  it.live('asks the lead again, not counting it, where its agent went partway, as on a worker whose connection dropped', () => {
+    const working = repository()
+    const lead = script({ lead: [[{ fail: 'gone' }], [{ merge: 'main' }]] })
+    const { platform } = worker(lead)
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* onWorker(working, true)
+      moveMainOn(working)
+      const main = git(working, 'rev-parse', 'main')
+      assert.deepStrictEqual(cantOf(yield* Effect.flip(mergeHere(taskId))).slice(0, 2), ['CantMerge', 'resolving'])
+      yield* titled(threadId, 'The lead resolved the conflict with main, in change.txt')
+      const titles = (yield* notices(threadId)).map((notice) => notice.title ?? '')
+      assert.include(titles, 'The lead stopped before it resolved the conflict with main, in change.txt.')
+      // Still its first try: going on its own wasn't the lead's.
+      assert.deepStrictEqual(
+        (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),
+        [['resolved', 1]],
+      )
+      const { path } = yield* worktreeOf(taskId)
+      assert.strictEqual(git(path, 'merge-base', '--is-ancestor', main, 'HEAD'), '')
+      played(lead)
+    }).pipe(Effect.provide(onRuntime(platform)))
+  })
+
+  it.live('settles nothing on a home copy that passes where the lead’s work on the worker couldn’t come home', () => {
+    const working = repository()
+    const lead = script({ lead: [[{ merge: 'main' }], []] })
+    const { platform } = worker(lead, 'fail')
+    return Effect.gen(function* () {
+      const { taskId, threadId } = yield* onWorker(working, true)
+      moveMainOn(working)
+      assert.deepStrictEqual(cantOf(yield* Effect.flip(mergeHere(taskId))).slice(0, 2), ['CantMerge', 'resolving'])
+      // An earlier sync brought a merge of main home: the home's copy passes, but it isn't the branch as the worker has it.
+      const { path } = yield* worktreeOf(taskId)
+      git(path, 'merge', '-q', '--no-edit', '-X', 'theirs', 'main')
+      yield* titled(threadId, 'The lead couldn’t resolve the conflict with main')
+      const said = (yield* notices(threadId)).find((notice) => notice.title?.startsWith('The lead couldn’t resolve') === true)
+      assert.include(said?.description, "didn't come home to be looked at: hermes-box isn’t connected.")
+      assert.deepStrictEqual(
+        (yield* rounds(taskId)).map((round) => [round.state, round.attempt]),
+        [['failed', 2]],
+      )
       played(lead)
     }).pipe(Effect.provide(onRuntime(platform)))
   })

@@ -429,30 +429,41 @@ export const workerExecution = (
     })
   }
   /**
-   * Brings refs into a repository of an open folder: a bundle thin against the commit the home last had of its checkout,
-   * which the checkout holds, set there as the worker takes it. Fails with words to show.
+   * Brings refs into a repository of a folder its worker has open: a bundle thin against the commit the home last had of
+   * its checkout, which the checkout holds, set there as the worker takes it. A ref the home has since moved goes at the
+   * commit it was brought at, and one whose commit the home no longer has is left out. Fails with words to show.
    */
-  const bringInto = (hold: Hold, entry: HoldEntry, refs: ReadonlyArray<{ readonly name: string; readonly commit: string }>) =>
+  const bringInto = (
+    at: { readonly workerId: string; readonly agent: WorkerAgentProcess },
+    entry: Pick<HoldEntry, 'worktree' | 'workspaceId' | 'base'>,
+    refs: ReadonlyArray<{ readonly name: string; readonly commit: string }>,
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const bring = hold.agent.bringRefs
+        const bring = at.agent.bringRefs
         if (bring === undefined)
           return yield* Effect.fail(
-            `${nameOf(hold.workerId, true)} runs an older release that can’t take a branch from its home. Update it in Settings › Computers.`,
+            `${nameOf(at.workerId, true)} runs an older release that can’t take a branch from its home. Update it in Settings › Computers.`,
           )
         const bundle = yield* prepareWorkerRefs(entry.worktree, refs, [entry.base.head]).pipe(
           Effect.mapError((error) => error.reason ?? 'The home couldn’t package the refs for the worker.'),
         )
-        yield* Effect.tryPromise({ try: () => bring(refs, bundle, entry.workspaceId ?? ''), catch: unavailable })
+        yield* Effect.tryPromise({ try: () => bring(bundle.refs, bundle, entry.workspaceId ?? ''), catch: unavailable })
       }),
     ).pipe(Effect.mapError((message) => new AgentRequestFailed({ method: 'workspace/refs', failure: 'transient', message })))
-  /** Brings what the home carries for each of a folder's repositories, as it opens: one that doesn't go is said in the log. */
-  const bringCarried = (hold: Hold) =>
-    Effect.forEach(hold.entries, (entry) => {
+  /**
+   * Brings what the home carries for each of a folder's repositories, as it opens or is taken up again, before anything of
+   * the task can use it there: one that doesn't go is said in the log.
+   */
+  const bringCarried = (
+    at: { readonly workerId: string; readonly agent: WorkerAgentProcess },
+    entries: ReadonlyArray<Pick<HoldEntry, 'worktree' | 'workspaceId' | 'base'>>,
+  ) =>
+    Effect.forEach(entries, (entry) => {
       const refs = [...(carried.get(entry.worktree) ?? [])].map(([name, commit]) => ({ name, commit }))
       return refs.length === 0
         ? Effect.void
-        : bringInto(hold, entry, refs).pipe(
+        : bringInto(at, entry, refs).pipe(
             Effect.catch((error) => Effect.logWarning('Could not bring refs to a task’s folder on its worker', error.message)),
           )
     })
@@ -737,6 +748,8 @@ export const workerExecution = (
         worktrees.some((one) => barred.has(barKey(workerId, one)) || (placedOn.has(one) && placedOn.get(one) !== workerId))
       )
         return yield* failed(new Error(`This task moved off ${nameOf(workerId)} as its folder opened there: it carries on where it went.`))
+      // The refs the home brought the task go before the folder is anyone's to use: its lead finds them as it starts.
+      yield* bringCarried({ workerId, agent }, entries)
       const hold = yield* holdOf({
         workerId,
         projectId,
@@ -759,9 +772,8 @@ export const workerExecution = (
                 }),
         },
       }).pipe(Effect.mapError(failed))
-      // Its canvases, which no checkout carries, go there too; and the refs the home brought it, as a branch to merge.
+      // Its canvases, which no checkout carries, go there too.
       yield* canvasesThere(hold)
-      yield* bringCarried(hold)
       return hold
     })
 
@@ -829,6 +841,9 @@ export const workerExecution = (
           }
           entries.push({ worktree: entry.worktree, directory: entry.directory, workspaceId: entry.workspaceId, base })
         }
+        // What the home brought the task while its worker kept it goes before the folder is taken up: a lead joining it then,
+        // as one asked to resolve a conflict meanwhile, finds it.
+        yield* bringCarried({ workerId, agent }, entries)
         const scope = yield* Scope.make()
         // Its run stops as its hold closes, as one opened here does.
         yield* Scope.addFinalizer(

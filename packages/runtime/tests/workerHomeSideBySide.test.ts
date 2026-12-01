@@ -329,6 +329,49 @@ it.live('takes up a folder its worker kept while the home restarted: its work co
   }),
 )
 
+it.live('brings refs the home brought a kept folder meanwhile before it is taken up, so a lead joining it finds them', () =>
+  Effect.gen(function* () {
+    const worker = newerWorker()
+    const { ledger, folders } = ledgerOf()
+    const worktree = repository()
+    const main = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: worktree }).toString().trim()
+    execFileSync('git', ['update-ref', 'refs/remotes/origin/main', main], { cwd: worktree })
+    const workspaceId = 'ws_' + 'c'.repeat(32)
+    const before = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+    )
+    const scope = yield* Scope.make()
+    yield* before.startCommand!(run(worktree, workspaceId, 'proc_' + '5'.repeat(32))).pipe(Scope.provide(scope))
+    const [runId] = [...folders.keys()]
+    const assignment: AgentRunAssignment = { runId: runId!, projectId, workspaceId, providerId: '' }
+    const after = workerExecution(
+      () => worker.pool,
+      () => ledger,
+      undefined,
+      Duration.hours(1),
+      Duration.millis(200),
+    )
+    after.homeTools!(3200)
+    // A conflict round asks for main while the worker keeps the folder and the home hasn't taken it up yet.
+    const asking = { workerId, projectId, worktree }
+    assert.strictEqual(yield* after.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/main', commit: main }] }), 'later')
+    const brought: Array<{ refs: Array<string>; open: boolean }> = []
+    after.kept!.taken(workerId, assignment, {
+      ...worker.agentOf(runId!, '/worker/kept'),
+      bringRefs: async (refs) => {
+        brought.push({ refs: refs.map((ref) => `${ref.name} ${ref.commit}`), open: after.holds!(asking) })
+      },
+    })
+    yield* waitFor(() => after.holds!(asking))
+    // Brought before the folder was anyone's to join.
+    assert.deepStrictEqual(brought, [{ refs: [`refs/remotes/origin/main ${main}`], open: false }])
+    yield* Scope.close(scope, Exit.void)
+  }),
+)
+
 it.live('says the home’s copy is behind where its worker stopped keeping a folder before the home took it up', () =>
   Effect.gen(function* () {
     const worker = newerWorker()

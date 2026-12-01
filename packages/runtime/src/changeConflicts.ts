@@ -691,9 +691,12 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
      * for the person; not, the lead is asked once more with why, unless it
      * was stopped or has been asked enough, and then it is the person's.
      */
+    /** The tries of each round whose lead went on its own and was asked again, by round and attempt: once for each. */
+    const lostOn = new Set<string>()
+
     const settleRound = (
       id: string,
-      how: { readonly why?: string; readonly stopped?: boolean } = {},
+      how: { readonly why?: string; readonly stopped?: boolean; readonly lost?: boolean } = {},
     ): Effect.Effect<void, unknown, Store> =>
       Effect.gen(function* () {
         const round = yield* roundOf({ id })
@@ -721,8 +724,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           failures.push(several ? `${conflict.name}: ${left.why}` : left.why)
           if (left.uncommitted) uncommitted.push(conflict)
         }
-        // What the home's copy says may be behind the worker's: why is said first.
-        if (away !== null && failures.length > 0) failures.unshift(away)
+        // The home's copy may be behind the worker's, which is the branch as it is: nothing is settled, or pushed, on it.
+        if (away !== null) failures.unshift(away)
         const ended = yield* endedOf(round.taskId, conflicts)
         // Asked to fix the checks on what Althar pushed: what it pushed is where a fix goes on top.
         const fixing = round.pushedHead
@@ -744,6 +747,25 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         }
         const failure = [...(how.why === undefined ? [] : [how.why]), ...failures].join(' ')
         const what = fixing === null ? `the conflict with ${whereLine(conflicts)}` : `the checks on the merge`
+        // Its agent went on its own partway, as a lead on a worker does when the home's connection to it drops: that try
+        // isn't the lead's, and it is asked again, once for each, where its work there, a merge under way, waits for it.
+        const tried = `${round.id}:${round.attempt}`
+        if (how.lost === true && fixing === null && !lostOn.has(tried)) {
+          lostOn.add(tried)
+          yield* addItem(thread, 'notice', {
+            source: 'runtime',
+            severity: 'info',
+            title: `The lead stopped before it resolved the conflict with ${whereLine(conflicts)}.`,
+            description: 'The lead is asked again.',
+          })
+          const note = noteFor(
+            conflicts,
+            place,
+            `Your agent stopped before you were done. ${failure}`,
+            uncommitted.length === failures.length ? uncommitted : [],
+          )
+          return yield* askLead(round, 'trying again', round.attempt, note, { failure, lost: true })
+        }
         // A fix for the checks is the lead's one more try already: only resolving the conflict is asked again.
         if (fixing === null && how.why === undefined && round.attempt < ATTEMPTS) {
           yield* addItem(thread, 'notice', {
@@ -1349,7 +1371,12 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         if (event._tag !== 'TurnEnded' && event._tag !== 'SessionEnded') return
-        if (event._tag === 'TurnEnded' && (event.state === 'interrupted' || event.errorClass === 'usage_limit')) return
+        // A turn its agent went in the middle of is looked at as its session ends, which says how.
+        if (
+          event._tag === 'TurnEnded' &&
+          (event.state === 'interrupted' || event.errorClass === 'usage_limit' || event.errorClass === 'agent_exited')
+        )
+          return
         if (event._tag === 'SessionEnded' && event.state === 'superseded') return
         const round = yield* roundOf({ threadId: event.threadId })
         if (round === undefined) return
@@ -1369,10 +1396,14 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if (asking !== undefined) return
         // Not at once: a lead may report what it left running just after its turn (`REPORT_FOR`).
         if (event._tag === 'TurnEnded' && !waited) return yield* hold(round.id, event)
-        // Stopped by the person, it is theirs: it isn't started again to try once more.
+        // Stopped by the person, it is theirs: it isn't started again to try once more. Gone on its own, it is asked again.
         const stopped = event._tag === 'SessionEnded' && event.state === 'completed'
+        const lost = event._tag === 'SessionEnded' && event.state === 'lost'
         yield* locked(round.taskId)(
-          settleRound(round.id, stopped ? { why: 'The lead was stopped before it resolved it.', stopped: true } : {}),
+          settleRound(
+            round.id,
+            stopped ? { why: 'The lead was stopped before it resolved it.', stopped: true } : lost ? { lost: true } : {},
+          ),
         )
       })
 
@@ -1391,7 +1422,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if (round.pushedHead !== null) return yield* settleRound(id, { why: stopped })
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
-        yield* workHome(round, worktrees)
+        // Not brought home, the home's copy isn't the branch as it is: the lead is asked again rather than the round settled.
+        const away = yield* workHome(round, worktrees)
         const left = yield* Effect.forEach(conflicts, (conflict) => {
           const worktree = worktrees.get(conflict.repository)
           return worktree === undefined || !existsSync(worktree)
@@ -1399,7 +1431,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
             : unresolved(worktree, conflict).pipe(Effect.orElseSucceed(() => 'gone' as const))
         })
         if (left.includes('gone')) return yield* settleRound(id, { why: stopped })
-        if (left.every((one) => one === null)) return yield* settleRound(id)
+        if (away === null && left.every((one) => one === null)) return yield* settleRound(id)
         const place = yield* placeOf(round.taskId, round.url)
         const waiting: RoundWaiting = {
           attempt: round.attempt,
