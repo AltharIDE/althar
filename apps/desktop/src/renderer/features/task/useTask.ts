@@ -448,7 +448,7 @@ export const useTask = (threadId: string): TaskModel => {
     },
   })
   const { snapshot, error } = conversation
-  const { setSnapshot, newest, mark, setError, fail, setShows, confirm, shown } = conversation.tools
+  const { setSnapshot, newest, mark, setError, fail, order, setShows, confirm, shown } = conversation.tools
   const status = useQuery(read.status()).data
   // Its merges as the window keeps them: pressed and not answered, or answered and not yet read back merged, wherever pressed.
   const shownChange = snapshot === null ? null : shownChangeOf(snapshot.task.changes)
@@ -472,8 +472,9 @@ export const useTask = (threadId: string): TaskModel => {
     heldNow.current = heldMerges
   })
   const agents = useMemo(() => status?.agents.filter(canPick) ?? [], [status])
-  // The task's own presses, each its own: what fails is taken back whichever it was, an older one too.
-  const pressed = usePress()
+  // The task's own presses, each its own, in the order its conversation's are made in: what fails is taken back whichever
+  // it was, an older one too.
+  const pressed = usePress({ order })
   // Ship's route as the person chose it for the next Ship, and as pressed or changed under way, held until a read has it.
   // The choice is kept with the task it was made on, so another task's never shows on this one.
   const [choice, setChoice] = useState<{ readonly taskId: string; readonly route: ShipRoute | null } | null>(null)

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { Activity, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { CanvasSummary, CoordinatorSnapshot, SessionSummary, ThreadSnapshot } from '@althar/contracts'
+import type { CanvasSummary, CoordinatorSnapshot, SessionSummary, ThreadGoal, ThreadSnapshot } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
@@ -13,6 +13,7 @@ import { ArtifactRoom } from '../src/renderer/features/canvases/ArtifactRoom'
 import { useConnections } from '../src/renderer/features/connections/useConnections'
 import { ProjectView } from '../src/renderer/features/project/ProjectView'
 import { useProject } from '../src/renderer/features/project/useProject'
+import { useTask } from '../src/renderer/features/task/useTask'
 import { forgetComments } from '../src/renderer/shared/comments'
 import { useComposer } from '../src/renderer/shared/conversation/useComposer'
 import { type Lead, type Saying, useLead } from '../src/renderer/shared/conversation/useLead'
@@ -256,6 +257,79 @@ function Project() {
     />
   )
 }
+
+/** A task's model, its thread read and its heads answered when the test says (`heads`). */
+const taskOf = (read: ThreadSnapshot, overrides: Parameters<typeof fakeClient>[0] = {}) => {
+  const heads: Array<(snapshot: ThreadSnapshot) => void> = []
+  const fake = fakeClient({
+    getThread: vi.fn(({ limit }: { readonly limit?: number }) =>
+      limit === 0 ? new Promise<ThreadSnapshot>((resolve) => heads.push(resolve)) : Promise.resolve(read),
+    ),
+    ...overrides,
+  })
+  const services = servicesFor(fake.client)
+  const wrapper = ({ children }: { children: ReactNode }) => <ServicesProvider value={services}>{children}</ServicesProvider>
+  return { ...fake, ...renderHook(() => useTask('th1'), { wrapper }), heads, services }
+}
+
+/** A goal the task works toward, as its head says it. */
+const goal = (status: ThreadGoal['status']): ThreadGoal => ({
+  revision: 1,
+  objective: 'Ship the retry',
+  status,
+  rounds: 1,
+  roundLimit: 10,
+  progress: null,
+  detail: null,
+  waiting: false,
+})
+
+describe('a task’s own presses beside its conversation’s', () => {
+  it('keeps what a press of the task’s own shows while a message sent before it is confirmed', async () => {
+    const read = snapshot()
+    const { result, heads } = taskOf(read, { setTaskAllowEverything: vi.fn(() => deferred<void>().promise) })
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull())
+    act(() => void result.current.send('Carry on.'))
+    // Althar has it, and its head is read again after it.
+    await waitFor(() => expect(heads).toHaveLength(1))
+    act(() => void result.current.setAllowEverything(true))
+    expect(result.current.snapshot?.task.allowEverything.task).toBe(true)
+    // The message's read lands while the switch's call is still out: the switch stays on.
+    await act(async () => heads[0]?.(read))
+    expect(result.current.snapshot?.task.allowEverything.task).toBe(true)
+  })
+
+  it('keeps a Stop’s goal paused where an interrupt made while it goes fails', async () => {
+    const read = snapshot({ task: { ...snapshot().task, goal: goal('active') } })
+    const { result } = taskOf(read, {
+      stopTask: vi.fn(() => deferred<void>().promise),
+      interrupt: vi.fn(async () => {
+        throw new Error('The lead didn’t stop.')
+      }),
+    })
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull())
+    act(() => void result.current.stop())
+    expect(result.current.snapshot?.task.goal?.status).toBe('paused')
+    act(() => void result.current.interrupt())
+    // The interrupt is taken back; the Stop, still on its way, isn't.
+    await waitFor(() => expect(result.current.error).not.toBeNull())
+    expect(result.current.snapshot?.task.goal?.status).toBe('paused')
+  })
+
+  it('keeps a goal resumed after an interrupt while the resume goes, as the interrupt is confirmed', async () => {
+    const read = snapshot({ task: { ...snapshot().task, goal: goal('active') } })
+    const { result, heads } = taskOf(read, { setThreadGoal: vi.fn(() => deferred<null>().promise) })
+    await waitFor(() => expect(result.current.snapshot).not.toBeNull())
+    act(() => void result.current.interrupt())
+    await waitFor(() => expect(heads).toHaveLength(1))
+    expect(result.current.snapshot?.task.goal?.status).toBe('paused')
+    act(() => void result.current.setGoal({ action: 'resume' }))
+    expect(result.current.snapshot?.task.goal?.status).toBe('active')
+    // The interrupt is confirmed by a read that has the goal paused: the resume, made after it, still shows.
+    await act(async () => heads[0]?.({ ...read, task: { ...read.task, goal: goal('paused') } }))
+    expect(result.current.snapshot?.task.goal?.status).toBe('active')
+  })
+})
 
 describe('the model picked for the coordinator while it doesn’t run', () => {
   it('isn’t picked again once the coordinator it started was moved to another model and stopped', async () => {

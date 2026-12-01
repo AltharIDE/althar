@@ -231,7 +231,7 @@ export const useProject = (projectId: string): ProjectModel => {
     },
     pickStarts: false,
   })
-  const { setError, mark, fail, readHead, confirm, shown } = conversation.tools
+  const { setError, mark, fail, readHead, order, confirm, shown } = conversation.tools
   const readNow = conversation.snapshot
   // What a clear or a forgotten conversation takes from the thread, gone from the press until the thread is read rewritten:
   // the view's version as it was pressed on, and what goes, by id.
@@ -248,8 +248,9 @@ export const useProject = (projectId: string): ProjectModel => {
   const agents = useMemo(() => status?.agents.filter(canPick) ?? [], [status])
   const error = conversation.error ?? (listed.error === null ? null : messageOf(listed.error))
   const drafts = useDrafts(threadId)
-  // The coordinator's own presses, each its own: what fails is taken back whichever it was.
-  const pressed = usePress()
+  // The coordinator's own presses, each its own, in the order its conversation's are made in: what fails is taken back
+  // whichever it was.
+  const pressed = usePress({ order })
 
   /**
    * Runs an action as a press (data/press.ts), as its conversation runs its own: says what went wrong if it did, and reads

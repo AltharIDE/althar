@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { ConversationView, FieldAnswer, SessionSummary, ThreadItem, WatchEvent } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
-import { usePress } from '../../data/press'
+import { type PressOrder, usePress } from '../../data/press'
 import { useServices, useWatch } from '../../data/services'
 import type { OutputSoFar } from '../handed'
 import type { Heard } from '../heard'
@@ -120,7 +120,12 @@ export interface ConversationTools<S extends Talk> {
   readonly setError: (error: string | null) => void
   /** Says what went wrong, over the composer. */
   readonly fail: (failure: unknown) => void
-  /** What the presses under way show, by press (`Showing`). */
+  /**
+   * The order the screen's presses are made in, its own and the conversation's alike (`usePress`'s `order`), giving each
+   * its place: what each shows is held by it, so no press of the screen's takes back, or supersedes, what another shows.
+   */
+  readonly order: PressOrder
+  /** What the presses under way show, by their place in `order` (`Showing`). */
   readonly setShows: (change: (now: ReadonlyMap<number, Showing<S>>) => ReadonlyMap<number, Showing<S>>) => void
   /**
    * A press answered: under way by its key, and what it shows held, until a head read begun after its answer is shown;
@@ -242,8 +247,11 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
   // What is on its way to the runtime, by each press's key, so a press marks only its own control busy: how many of each.
   const [under, setUnder] = useState<ReadonlyMap<string, number>>(new Map())
   const busy = useMemo<ReadonlySet<string>>(() => new Set(under.keys()), [under])
-  // Its presses, each its own: what fails is taken back whichever it was, an older one too.
-  const pressed = usePress()
+  // Its presses, each its own, in the one order the screen's are made in: what fails is taken back whichever it was, an
+  // older one too.
+  const made = useRef(0)
+  const order = useCallback(() => ++made.current, [])
+  const pressed = usePress({ order })
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [newest] = useState(() => newestReads('head'))
@@ -696,6 +704,6 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     clearLaunch: (id) => act(() => client.clearLaunch({ id })),
     dismissError: () => setError(null),
-    tools: { setSnapshot, readHead, newest, mark, setError, fail, setShows, confirm, shown },
+    tools: { setSnapshot, readHead, newest, mark, setError, fail, order, setShows, confirm, shown },
   }
 }
