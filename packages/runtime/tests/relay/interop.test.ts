@@ -383,7 +383,15 @@ describe('the home and the relay together', () => {
             'the home to hear its pass was revoked',
           ),
         )
-        assert.isTrue(events.some((event) => event.type === 'needs-pass' && event.why === 'revoked'))
+        // It asks for a new pass: told by the link's renewal, which wakes on the refusal a moment after it is said.
+        yield* awaited(
+          relay,
+          waitFor(
+            () => events.some((event) => event.type === 'needs-pass' && event.why === 'revoked'),
+            Boolean,
+            'the home to ask for a new pass',
+          ),
+        )
         // It doesn't link again with that pass: when its backoff is up, it waits for a new one.
         yield* awaited(
           relay,
