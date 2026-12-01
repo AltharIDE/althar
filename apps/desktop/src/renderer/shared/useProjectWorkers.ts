@@ -44,7 +44,7 @@ export const useProjectWorkersRead = (projectId: string | undefined): ProjectWor
   const read = useQuery({
     queryKey: ['project-workers', projectId],
     queryFn: async () => {
-      const workers = await client.listProjectWorkers(projectId ?? '')
+      const workers = await client.listProjectWorkers({ projectId: projectId ?? '' })
       if (projectId !== undefined) keep(projectId, workers)
       return workers
     },

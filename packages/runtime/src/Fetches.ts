@@ -8,7 +8,8 @@ import { commitOf, type FetchSource, fetchSpecs, git, gitOutcome, hostNameOf, na
 import { Instance } from './Instance'
 import { canonicalHost } from './sshHosts'
 import { ToolRefused } from './toolErrors'
-import { type Tool, ToolServer } from './ToolServer'
+import { defineTool } from './toolDefinition'
+import { ToolServer } from './ToolServer'
 
 /*
  * Fetching from the code host, which only Althar reaches (ADR-011, ADR-066):
@@ -247,15 +248,14 @@ export class Fetches extends Context.Service<
           return { reach, ref }
         })
 
-      /** The host's own ref for a pull request, which a fork's has too: GitHub's and GitLab's; Bitbucket keeps none to fetch. */
+      /**
+       * The host's own ref for a pull request, which a fork's has too (`hosting.changeRef`): Bitbucket Cloud keeps none to
+       * fetch. On a host Althar can't ask, GitHub's and GitLab's are each tried.
+       */
       const changeRefOf = (host: CodeHost | null, number: number) =>
         host === null
           ? [`refs/pull/${number}/head`, `refs/merge-requests/${number}/head`]
-          : host.product === 'github'
-            ? [`refs/pull/${number}/head`]
-            : host.product === 'gitlab'
-              ? [`refs/merge-requests/${number}/head`]
-              : []
+          : [host.hosting.changeRef(number)].filter((ref) => ref !== null)
 
       const fetchPull = (repository: string, which: string) =>
         Effect.gen(function* () {
@@ -303,12 +303,14 @@ export class Fetches extends Context.Service<
             ...(own ? [{ spec: `+refs/heads/${change.source}:${ownInto}`, into: ownInto }] : []),
             ...changeRefOf(signed?.host ?? null, number).map((from) => ({ spec: `+${from}:${into}`, into })),
           ]
-          if (specs.length === 0)
-            return yield* new FetchRefused({
-              message: `${name}’s branch is on a fork, and Althar can’t fetch a fork’s pull request from this host yet.`,
-            })
+          const onFork = new FetchRefused({
+            message: `${name}’s branch is on a fork, and Althar can’t fetch a fork’s pull request from this host yet.`,
+          })
+          if (specs.length === 0) return yield* onFork
           const ref = yield* fetchFirst(repository, reach, specs)
           if (ref === null) {
+            // A fork's whose host may not keep its ref (Data Center's goes with a declined one, or is hidden) can't be fetched here.
+            if (!own && signed !== null && !signed.host.hosting.refsKept) return yield* onFork
             // Reached, with no connection to ask: it has no such pull request, as far as its refs say.
             const reached = change === null && (yield* headsOf(repository, reach)) !== null
             return yield* reached
@@ -432,8 +434,9 @@ export class Fetches extends Context.Service<
         repository: Schema.optional(Schema.String),
       })
 
-      const fetchTool: Tool = {
+      const fetchTool = defineTool({
         name: 'fetch_from_remote',
+        roles: 'lead',
         description:
           "Fetches a branch, a tag or a pull request from the code host into your repository, as Althar, with its own sign-in: you carry none, so `git fetch` and `git pull` that need one fail in your worktree, sandboxed or not. Give one of branch (its name on the remote), tag, or pull_request (its number or link). A branch lands at origin/<branch>, current, as `git fetch` would put it; a pull request's own branch there too, and a fork's at refs/althar/pull/<number>. It says the commit it got. Nothing is pushed, and no branch of yours moves: check it out or merge it yourself. In a task of several repositories, say which, as repository.",
         input: {
@@ -445,12 +448,10 @@ export class Fetches extends Context.Service<
             repository: { type: 'string' },
           },
         },
-        call: (input, access) =>
+        decode: Asked,
+        call: (asked, access) =>
           Effect.gen(function* () {
             if (access.taskId === null) return yield* new ToolRefused({ message: 'This tool is for a task’s lead.' })
-            const asked = yield* Schema.decodeUnknownEffect(Asked)(input).pipe(
-              Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
-            )
             const wanted: ReadonlyArray<Wanted> = [
               ...(asked.branch === undefined ? [] : [{ kind: 'branch' as const, name: asked.branch }]),
               ...(asked.tag === undefined ? [] : [{ kind: 'tag' as const, name: asked.tag }]),
@@ -499,9 +500,9 @@ export class Fetches extends Context.Service<
                 : `To look at it: \`git switch --detach ${short}\`.`
             return `Fetched ${what} from ${got.remote}: ${at} is at ${short}${subject === '' ? '' : ` (${subject})`}. ${switching}`
           }),
-      }
+      })
 
-      yield* toolServer.serve('lead', [fetchTool])
+      yield* toolServer.serve([fetchTool])
 
       return Fetches.of({
         fetch,

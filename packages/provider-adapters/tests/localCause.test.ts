@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { codexHome, codexLogSaid, inRepository, localCauseOf, stillThere, strayIn } from '../src/localCause'
+import { agents } from '../src/registry'
 
 /*
  * A local reason an agent couldn't go on (DEV-285), read from what each agent
@@ -224,6 +225,30 @@ describe('Codex’s own log', () => {
     const home = mkdtempSync(join(tmpdir(), 'codex-home-'))
     made.push(home)
     expect(await codexLogSaid(home, { id: 'x', since: 0 })).toBe('')
+  })
+
+  it('is read through Codex’s strategy, in the home an account’s sessions run with, else its usual one', async () => {
+    const thread = 'thread-1'
+    const own = log([{ ts: 100, level: 'WARN', target: 'codex_core::responses_retry', thread, body: codexRetry }])
+    const usual = log([
+      {
+        ts: 100,
+        level: 'WARN',
+        target: 'codex_core::responses_retry',
+        thread,
+        body: 'sampling_error=unexpected status 500 Internal Server Error',
+      },
+    ])
+    const sessionLog = agents.codex.strategy.sessionLog!
+    const before = process.env['CODEX_HOME']
+    process.env['CODEX_HOME'] = usual
+    try {
+      expect(await sessionLog({ CODEX_HOME: own }, { id: thread, since: 0 })).toBe('failed to load workspace requirements: not a directory')
+      expect(await sessionLog({}, { id: thread, since: 0 })).toBe('unexpected status 500 Internal Server Error')
+    } finally {
+      if (before === undefined) delete process.env['CODEX_HOME']
+      else process.env['CODEX_HOME'] = before
+    }
   })
 })
 

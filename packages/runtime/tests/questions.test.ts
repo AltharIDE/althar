@@ -423,6 +423,8 @@ describe('questions an agent asks the person', () => {
           message: 'One thing.',
           fields: [retries],
         }),
+        threadId: created.threadId,
+        providerSessionId: 'gone',
         state: 'open',
         createdAt: new Date().toISOString(),
       })}`

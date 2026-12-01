@@ -77,7 +77,7 @@ export const useRemoveWorker = (): RemoveWorkerModel => {
       cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
         was === undefined ? was : { ...was, workers: was.workers.filter((one) => one.workerId !== workerId) },
       )
-      client.removeWorker(workerId).then(
+      client.removeWorker({ workerId }).then(
         () => undefined,
         (error: unknown) => {
           void cache.refetchQueries({ queryKey: keys.workers })
@@ -230,15 +230,10 @@ export const useWorkerProjects = (): WorkerProjectsModel => {
           ? was
           : { ...was, workers: was.workers.map((one) => (one.workerId === workerId ? { ...one, projects: [...projects] } : one)) },
       )
-      client
-        .setWorkerProjects(
-          workerId,
-          projects.map(({ id }) => id),
-        )
-        .catch((error: unknown) => {
-          void cache.refetchQueries({ queryKey: keys.workers })
-          setFailed(error instanceof Error ? error.message : 'Couldn’t change its projects.')
-        })
+      client.setWorkerProjects({ workerId, projectIds: projects.map(({ id }) => id) }).catch((error: unknown) => {
+        void cache.refetchQueries({ queryKey: keys.workers })
+        setFailed(error instanceof Error ? error.message : 'Couldn’t change its projects.')
+      })
     },
     [cache, client],
   )

@@ -152,7 +152,8 @@ export interface ChangePublishingDependencies {
     readonly workspaceId: string
     readonly cwd: string
     readonly end: string
-    readonly github: boolean
+    /** The host draws the seal: a description's `<picture>` with a source for the dark theme. */
+    readonly seal: boolean
   }) => Effect.Effect<
     { seal: null; details: null; note: string } | { seal: string | null; details: string; note: string | null } | null,
     never,
@@ -835,7 +836,7 @@ export const makeChangePublishing = (dependencies: ChangePublishingDependencies)
         issueLinks.map((link) => ({ key: link.key, url: link.url, sameHost: sameHostOf(link), partOf: link.partOf === 1 })),
         { slug: task.slug, template: conventions.template?.text ?? null },
         next?.openedAt ?? null,
-        yield* reviewFor({ runId: input.runId, workspaceId: task.workspaceId, cwd: task.path, end, github: host.product === 'github' }),
+        yield* reviewFor({ runId: input.runId, workspaceId: task.workspaceId, cwd: task.path, end, seal: host.hosting.themedPictures }),
         following?.body ?? null,
       )
       const opened = yield* outward({

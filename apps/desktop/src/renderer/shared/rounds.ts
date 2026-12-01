@@ -130,7 +130,7 @@ export type RoundBlock =
   /** Its folder went, or came back: a line across the thread, a change of scene (ADR-056). */
   | { readonly kind: 'folder'; readonly id: string; readonly text: string }
   /** A step of the work: a change started, a stamped row of its own (a task is a conversation plus parts). */
-  | { readonly kind: 'work_step'; readonly id: string; readonly step: NonNullable<NoticeContent['step']> }
+  | { readonly kind: 'work_step'; readonly id: string; readonly step: KnownStep }
   /**
    * A reviewer's verdict and findings, in its own voice, on the model its review ran; with the lead's round settling them,
    * where a later round of the lead's handed the work over since.
@@ -147,6 +147,10 @@ export type RoundBlock =
   | { readonly kind: 'published'; readonly id: string; readonly at: string; readonly result: StepResult }
 
 type NoticeContent = Extract<ThreadItem, { kind: 'notice' }>['content']
+type NoticeStep = NonNullable<NoticeContent['step']>
+/** A step of the work of a kind this window knows: one a newer home says that it doesn't is drawn as Althar's own line. */
+type KnownStep = NoticeStep & { readonly kind: Exclude<NoticeStep['kind'], 'unknown'> }
+const knownStep = (step: NoticeStep | undefined): step is KnownStep => step !== undefined && step.kind !== 'unknown'
 
 /** Althar's housekeeping, by its role; before roles, by what it said. */
 const ASIDES = [
@@ -393,7 +397,7 @@ export const roundsOf = (
       case 'divider': {
         const content = noticeOf(block)
         // A step of the work is a row of its own, between rounds.
-        if (content.step !== undefined) {
+        if (knownStep(content.step)) {
           close()
           out.push({ kind: 'work_step', id: block.id, step: content.step })
           return

@@ -74,7 +74,7 @@ describe('what the project runs, from its front', () => {
     const list = await listed()
     expect(client.runProject).not.toHaveBeenCalled()
     await userEvent.click(list.getByRole('button', { name: 'Run bun run dev' }))
-    expect(client.runProject).toHaveBeenCalledWith('p1', null, 'thc', 'rnbl_dev')
+    expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: null, threadId: 'thc', runnableId: 'rnbl_dev' })
     // Up, it says where it answers; Storybook starts beside it; the button still says Run, and how many run.
     act(() =>
       emit({
@@ -98,7 +98,7 @@ describe('what the project runs, from its front', () => {
     opened.mockRestore()
     expect(list.getByText('Starting…')).toBeTruthy()
     await userEvent.click(list.getByRole('button', { name: 'Stop Storybook' }))
-    expect(client.stopLaunch).toHaveBeenCalledWith('proc_2')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_2' })
   })
 
   it('adds one by its command, picks scripts from package.json, or asks the coordinator to work it out', async () => {
@@ -184,14 +184,14 @@ describe('what the project runs, from its front', () => {
     await userEvent.click((await listed()).getByRole('button', { name: 'Edit the list' }))
     const list = within(await screen.findByRole('dialog', { name: 'What meridian runs' }))
     await userEvent.click(list.getByRole('button', { name: 'Make default' }))
-    expect(client.orderRunnables).toHaveBeenCalledWith('p1', ['rnbl_storybook', 'rnbl_dev'])
+    expect(client.orderRunnables).toHaveBeenCalledWith({ projectId: 'p1', ids: ['rnbl_storybook', 'rnbl_dev'] })
     // A grip moves its row with the arrow keys, as dragging it does.
     list.getByRole('button', { name: 'Drag to move bun run dev' }).focus()
     await userEvent.keyboard('{ArrowDown}')
     expect(client.orderRunnables).toHaveBeenCalledTimes(2)
-    expect(client.orderRunnables).toHaveBeenLastCalledWith('p1', ['rnbl_storybook', 'rnbl_dev'])
+    expect(client.orderRunnables).toHaveBeenLastCalledWith({ projectId: 'p1', ids: ['rnbl_storybook', 'rnbl_dev'] })
     await userEvent.click(list.getByRole('button', { name: 'Remove Storybook' }))
-    expect(client.dropRunnable).toHaveBeenCalledWith('p1', 'rnbl_storybook')
+    expect(client.dropRunnable).toHaveBeenCalledWith({ projectId: 'p1', id: 'rnbl_storybook' })
     // Gone from the list at once, before the runtime's word of it.
     expect(list.queryByRole('button', { name: 'Remove Storybook' })).toBeNull()
     // Its repository's own way: named, it stays its own.
@@ -210,7 +210,7 @@ describe('what the project runs, from its front', () => {
     const again = within(await screen.findByRole('dialog', { name: 'What meridian runs' }))
     await userEvent.click(again.getByRole('button', { name: 'Edit bun run dev' }))
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Edit bun run dev' })).getByRole('button', { name: 'Remove' }))
-    expect(client.dropRunnable).toHaveBeenLastCalledWith('p1', 'rnbl_dev')
+    expect(client.dropRunnable).toHaveBeenLastCalledWith({ projectId: 'p1', id: 'rnbl_dev' })
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What meridian runs' })).getByRole('button', { name: 'Add something to run' }),
     )
@@ -220,7 +220,7 @@ describe('what the project runs, from its front', () => {
   it('runs on a pull request picked beside Run, fetching it, and says on its line what went wrong', async () => {
     // The host has more open than it listed: words are searched there.
     const older = { number: 12, name: 'PR #12', title: 'An older pull request', branch: 'older', author: 'sam', draft: false, fork: true }
-    const getRunnableRefs = vi.fn(async (_projectId: string, text?: string) =>
+    const getRunnableRefs = vi.fn(async ({ text }: { text?: string }) =>
       text === undefined
         ? [
             {
@@ -263,7 +263,7 @@ describe('what the project runs, from its front', () => {
     const picker = within(await screen.findByRole('dialog', { name: 'Where Run runs' }))
     // Asked as it opens: the default branch, then the pull request, then the branches.
     await picker.findByRole('option', { name: /Add a services directory/ })
-    expect(getRunnableRefs).toHaveBeenCalledWith('p1')
+    expect(getRunnableRefs).toHaveBeenCalledWith({ projectId: 'p1' })
     expect(picker.getAllByRole('option').map((one) => one.textContent)).toEqual([
       'main',
       expect.stringContaining('Add a services directory'),
@@ -273,7 +273,7 @@ describe('what the project runs, from its front', () => {
     // One past the listing, found on the host by its words.
     await userEvent.type(picker.getByRole('combobox'), 'older')
     expect(await picker.findByRole('option', { name: /An older pull request/ })).toBeTruthy()
-    expect(getRunnableRefs).toHaveBeenCalledWith('p1', 'older')
+    expect(getRunnableRefs).toHaveBeenCalledWith({ projectId: 'p1', text: 'older' })
     await userEvent.clear(picker.getByRole('combobox'))
     await userEvent.type(picker.getByRole('combobox'), 'services{Enter}')
     expect(await screen.findByRole('button', { name: 'PR #41' })).toBeTruthy()
@@ -281,7 +281,13 @@ describe('what the project runs, from its front', () => {
     // Run there fetches it; refused, its line says why, and tries again.
     const list = await listed()
     await userEvent.click(list.getByRole('button', { name: 'Run bun run dev' }))
-    expect(client.runProject).toHaveBeenLastCalledWith('p1', null, 'thc', 'rnbl_dev', { pullRequest: '41' })
+    expect(client.runProject).toHaveBeenLastCalledWith({
+      projectId: 'p1',
+      taskId: null,
+      threadId: 'thc',
+      runnableId: 'rnbl_dev',
+      pullRequest: '41',
+    })
     expect(await list.findByText('origin has no pull request #41.')).toBeTruthy()
     expect(screen.getByRole('button', { name: /^Run\s*1 failed$/ })).toBeTruthy()
     await userEvent.click(list.getByRole('button', { name: 'Clear bun run dev' }))
@@ -289,7 +295,13 @@ describe('what the project runs, from its front', () => {
 
     // Again, it runs and says where it answers; the switcher says it.
     await userEvent.click(list.getByRole('button', { name: 'Run bun run dev' }))
-    expect(client.runProject).toHaveBeenLastCalledWith('p1', null, 'thc', 'rnbl_dev', { pullRequest: '41' })
+    expect(client.runProject).toHaveBeenLastCalledWith({
+      projectId: 'p1',
+      taskId: null,
+      threadId: 'thc',
+      runnableId: 'rnbl_dev',
+      pullRequest: '41',
+    })
     act(() =>
       emit({
         _tag: 'Launches',
@@ -371,7 +383,7 @@ describe('where Run runs with no task, by name', () => {
     // Run's own place runs it: no fetched copy of the branch.
     expect(await screen.findByRole('button', { name: 'release/0.8.0' })).toBeTruthy()
     await userEvent.click((await listed()).getByRole('button', { name: 'Run bun run dev' }))
-    expect(client.runProject).toHaveBeenLastCalledWith('p1', null, 'thc', 'rnbl_dev')
+    expect(client.runProject).toHaveBeenLastCalledWith({ projectId: 'p1', taskId: null, threadId: 'thc', runnableId: 'rnbl_dev' })
     await userEvent.keyboard('{Escape}')
 
     // A name it doesn't have is made from the default branch, then worked toward.

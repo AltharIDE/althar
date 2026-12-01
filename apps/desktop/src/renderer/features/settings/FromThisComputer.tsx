@@ -211,7 +211,8 @@ export function SkillsFromThisComputer({
               // At the commit approved here, which the home's card must be of before it is approved there.
               const card = await client.stageSkill({ repo: skill.repo, ref: skill.sha, subpath: skill.subpath })
               if (card.source.sha !== skill.sha || !card.installable) return fromThisComputerText.changed(skill.name)
-              await client.approveSkill(card, false)
+              const { repo, ref, sha, subpath } = card.source
+              await client.approveSkill({ id: card.id, repo, ref, sha, subpath, treeHash: card.treeHash, replace: false })
               return null
             } catch (failure) {
               return messageOf(failure)

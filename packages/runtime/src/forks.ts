@@ -1,4 +1,4 @@
-import { parseRemote, type Product } from '@althar/connectors'
+import { parseRemote, type Product, productInfo } from '@althar/connectors'
 
 /*
  * A fork, as its host says, else as its clone's remotes say (DEV-171). Its
@@ -51,8 +51,8 @@ const endsIn = (remote: ReadonlyArray<string>, host: ReadonlyArray<string>) =>
 
 /**
  * Where a host's paths for repositories sit in its addresses, as its answer for `origin` told: what the server puts in front of
- * them in `origin`'s address (`context`: nothing on GitHub, a server's own path where it is under one), and whether the host is
- * Bitbucket Data Center (`scm`), whose HTTPS addresses have `scm/` in front of what its SSH ones have.
+ * them in `origin`'s address (`context`: nothing on GitHub, a server's own path where it is under one), and whether the host's
+ * HTTPS addresses have `scm/` in front of what its SSH ones have (`scm`, its adapter's `hosting.scm`), as Bitbucket Data Center's do.
  */
 export type Place = { readonly context: ReadonlyArray<string>; readonly scm: boolean }
 
@@ -138,7 +138,12 @@ export const tellOf = (
   if (repository.parent === undefined || ref === null || !endsIn(ref.path, repository.path)) return false
   const was = told.get(keyOf(ref))?.parent
   const context = ref.path.slice(0, ref.path.length - repository.path.length)
-  told.set(keyOf(ref), { at, parent: repository.parent, context, scm: product === 'bitbucket_dc' })
+  told.set(keyOf(ref), {
+    at,
+    parent: repository.parent,
+    context,
+    scm: product !== undefined && productInfo(product)?.hosting?.scm === true,
+  })
   return was === undefined ? true : saying(was) !== saying(repository.parent)
 }
 

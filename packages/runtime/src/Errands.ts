@@ -29,6 +29,7 @@ import {
   unwatched,
 } from './errandNotes'
 import { Instance } from './Instance'
+import type { ItemContent } from './itemContent'
 import { makeKeyedLock } from './keyedLock'
 import { outward } from './outward'
 import type { ErrandRecord } from './errandWords'
@@ -347,7 +348,10 @@ export class Errands extends Context.Service<
           if (row === undefined || access.role === 'reviewer') return yield* refused('This errand does not belong to this thread.')
           return row
         })
-      const noteContent = (note: StepNote, errand?: { id: string; quiet: boolean; merges: ReadonlyArray<MergeLeft> }) => ({
+      const noteContent = (
+        note: StepNote,
+        errand?: { id: string; quiet: boolean; merges: ReadonlyArray<MergeLeft> },
+      ): ItemContent<'notice'> => ({
         source: 'runtime',
         severity: 'info',
         title: note.title,

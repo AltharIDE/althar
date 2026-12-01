@@ -56,7 +56,12 @@ RUNTIME = {
         "sql`SELECT json_extract(output, '$.summary') FROM node_attempts WHERE JSON_EXTRACT(input, '$.a') = 1`",
         "yield* change('node_attempts', id, { state: 'running', startedAt })",
         "yield* change('node_attempts', id, { output: JSON.stringify({ state }) })",
+        "yield* move(nodeAttemptLifecycle, 'node_attempts', id, { to: 'held', set: { holdReason }, by })",
+        "yield* move(issueChangeLifecycle, 'issue_changes', id, { from: 'pending', to: 'applying', by })",
         "yield* change('tasks', id, { state })",
+        "yield* change('runs', id, { state: 'cancelled', endedAt: at })",
+        "yield* change('runs', id, { parameters })",
+        "yield* sql`UPDATE runs SET parameters = json_set(parameters, '$.ships.at', ${stop}) WHERE id = ${id}`",
         "yield* sql`UPDATE attention_requests SET state = 'withdrawn' WHERE task_id = ${id}`",
         "yield* sql`UPDATE tasks SET seen_at = ${at} WHERE id = ${id} AND state = 'open'`",
     ]),
@@ -68,6 +73,21 @@ RUNTIME = {
         "yield* background.every('Sweep', every, sweep)",
     ]),
     'packages/runtime/src/Background.ts': "return Effect.forkIn(work(loop), scope)",
+    # Two listen on Live, one through the service itself; Live's own file, and a module that only says, don't count.
+    'packages/runtime/src/heard.ts': "\n".join([
+        "const events = yield* live.subscribe",
+        "yield* Stream.runForEach((yield* Live).events, heard)",
+        "yield* live.publish({ _tag: 'Connection', online })",
+    ]),
+    'packages/runtime/src/Live.ts': "subscribe: Effect.map(PubSub.subscribe(pubsub), Stream.fromSubscription),\nevents: live.events",
+    # Two reads on the writer; one given to the readers, a loop started by name, and a read outside the queries don't count.
+    'packages/runtime/src/queries/feed.ts': "\n".join([
+        "changesSince: (after, limit) => run(changesSince(after, limit)),",
+        "cursor: run(cursor),",
+        "thread: (threadId) =>\n  run(\n    onReaders(thread(threadId)),\n  ),",
+        "yield* (yield* Background).run('Queries.cards', (loop) => loop)",
+    ]),
+    'packages/runtime/src/Coordinator.ts': "yield* reading((taskId) => run(pullRequestsOf(taskId)))",
     'packages/runtime/tests/clock.test.ts': "\n".join([
         "it.live('waits a moment', () => Effect.gen(function* () { yield* Effect.sleep('10 millis') }))",
         "it.live.skipIf(windows)('runs git', () => run('git status'))",
@@ -116,6 +136,21 @@ WINDOW = {
 }
 
 
+FAKE = {
+    # What the runtime and the adapters say to an agent, a comment's words among them.
+    'packages/runtime/src/briefs.ts': "const settling = `The review found:\\n\\n${found}\\n\\nSettle each: fix what holds.`",
+    'packages/provider-adapters/src/refusals.ts': "// What the person declined, said back.\nconst said = `The person declined ${title}. Carry on without it.`",
+    # Three reads of those words, by a regex and two searches; a marker, the test's own words and a string it says don't count.
+    'packages/provider-adapters/src/testing/FakeAgent.ts': "\n".join([
+        "if (text.includes('Settle each') || text.includes('[lead:finish]')) settle()",
+        "const resumed = /The person declined|not allowed/.test(text)",
+        "if (text.startsWith(\"Carry on without it\") && /\\bpush pls\\b/i.test(text)) push()",
+        "const half = total / 2 / count",
+        "await say('Settle each, as told.')",
+    ]),
+}
+
+
 class Counts(unittest.TestCase):
     def test_counts_each_measure_over_the_tree(self):
         self.assertEqual(Tree({**RUNTIME, **WINDOW}).count(), {
@@ -125,13 +160,18 @@ class Counts(unittest.TestCase):
             'runtime-code-host-names': 3,
             'runtime-agent-ids': 2,
             'runtime-live-sleeps': 2,
-            'runtime-node-attempt-writers': 1,
+            'runtime-node-attempt-writers': 2,
             'runtime-attention-writers': 1,
             'runtime-task-writers': 1,
+            'runtime-run-writers': 1,
             'desktop-client-methods': 0,
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,
             'runtime-unnamed-forks': 2,
+            'runtime-live-listeners': 2,
+            'runtime-writer-reads': 2,
+            'runtime-uncoded-errors': 0,
+            'fake-agent-reads': 0,
         })
 
     def test_counts_an_import_of_another_feature_that_goes_out_of_the_features_and_back(self):
@@ -146,6 +186,26 @@ class Counts(unittest.TestCase):
                     "// oxlint-disable-next-line althar/layers -- not a press"]),
                 'apps/desktop/src/renderer/features/board/Lane.test.tsx': "// oxlint-disable-next-line althar/press-at-once -- a test's"}
         self.assertEqual(Tree({**RUNTIME, **tree}).count()['desktop-presses-that-wait'], 2)
+
+    def test_counts_where_the_fake_agent_reads_althars_words(self):
+        self.assertEqual(Tree({**RUNTIME, **FAKE}).count()['fake-agent-reads'], 3)
+
+    def test_counts_the_errors_the_runtime_sends_with_no_code(self):
+        tree = {
+            # Of three reasons the person can put right, two have codes.
+            'packages/runtime/src/words.ts': "export const expected = new Set([\n  'NotFound',\n  'TaskRefused',\n  'NotARepository',\n])",
+            'packages/runtime/src/errorCodes.ts': "switch (tag) { case 'NotFound': return {} }\nconst BARE = ['TaskRefused'] as const",
+            # Two made with none, a code only in words among them; one given its code, one made of one, and a comment's, don't count.
+            'packages/runtime/src/api/home.ts': "\n".join([
+                "return yield* new ApiError({ reason: 'Invalid', message: 'Say which (one).' })",
+                "Effect.fail(new ApiError(code === undefined ? said : { ...said, code }))",
+                "// A comment of a new ApiError( made otherwise.",
+                "return yield* codedError({ _tag: 'Forbidden', why: 'admin' })",
+                "const told = new ApiError({ reason: 'Other', message: 'Its code is wrong.' })",
+            ]),
+        }
+        found = measures.count(measures.Tree(Tree(tree).root))
+        self.assertEqual(found['runtime-uncoded-errors'], (3, {'made': 2, 'worded': 1}))
 
     def test_counts_the_methods_the_desktop_client_writes_by_hand(self):
         self.assertEqual(Tree({**RUNTIME, **CLIENT}).count()['desktop-client-methods'], 4)

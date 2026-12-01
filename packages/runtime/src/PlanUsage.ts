@@ -9,6 +9,8 @@ import {
   type CredentialsRead,
   type SignInCheck,
   type EndpointRead,
+  type EndpointSource,
+  goReadable,
   majorOf,
   noReadingOf,
   OPENCODE_GO,
@@ -376,18 +378,22 @@ export class PlanUsage extends Context.Service<
             const entry = agents.list.find((each) => each.definition.id === account.agentId)
             if (entry === undefined) return
             const definition = entry.definition
-            const generation = definition.id === 'opencode' ? (openCodeReads.get(account.id) ?? 0) + 1 : 0
-            if (definition.id === 'opencode') openCodeReads.set(account.id, generation)
-            const listing = definition.id === 'opencode' && !refreshListing ? listings.get(account.id) : undefined
+            // How its usage is read is its strategy's; a listing of its sign-ins (OpenCode's) is costly, so it is kept and asked
+            // again only when it is no longer what the sign-in check last read.
+            const way = definition.strategy.usage
+            const lists = way === 'listing'
+            const generation = lists ? (openCodeReads.get(account.id) ?? 0) + 1 : 0
+            if (lists) openCodeReads.set(account.id, generation)
+            const listing = lists && !refreshListing ? listings.get(account.id) : undefined
             const cached = listing === undefined ? undefined : yield* signIns.cached(account)
             const check = listing !== undefined && cached === listing.check ? cached : yield* signIns.account(account)
             const current = Effect.gen(function* () {
-              if (definition.id !== 'opencode') return true
+              if (!lists) return true
               const signedIn = yield* signIns.cached(account)
               return openCodeReads.get(account.id) === generation && signedIn === check
             })
             const keep = (accountId: string, next: Held) =>
-              definition.id === 'opencode'
+              lists
                 ? openCodeWrites.withPermits(1)(
                     Effect.flatMap(current, (valid) => (valid ? Effect.asVoid(keepUsage(accountId, next)) : Effect.void)),
                   )
@@ -415,8 +421,9 @@ export class PlanUsage extends Context.Service<
               fault: null,
               paidBy: 'key',
             }
-            // Its status says plan, but the sign-in its usage is read with isn't where its agent keeps it: what was heard stays.
-            const unfound = fault('no_data_yet', definition.id === 'claude-code' ? usageSaid.afterTurn : usageSaid.noSignIn)
+            // Its status says plan, but the sign-in its usage is read with isn't where its agent keeps it: what was heard stays,
+            // and an agent whose sessions say their windows says them after its next turn.
+            const unfound = fault('no_data_yet', way === 'sessions' ? usageSaid.afterTurn : usageSaid.noSignIn)
             /* What failed, in its own words, to the log only: the person is shown a short line (`usageSaid`). Once per change, as reads repeat. */
             const logFailure = (raw: string | undefined) =>
               Effect.gen(function* () {
@@ -511,19 +518,26 @@ export class PlanUsage extends Context.Service<
                 )
               })
             if (check.status === 'signed_out') return yield* keep(account.id, fault('sign_in_again', usageSaid.signedOut))
-            if (definition.id === 'codex') {
+            // Its plan's endpoint, as its plan lists it (`usageSources.ts`): what an agent with a way of its own asks where that
+            // way can't say, and what the rest ask.
+            const pair = planPairOf(definition.id)
+            const endpoint = pair?.sources.find((source): source is EndpointSource => source.kind === 'endpoint')
+            if (way === 'channel') {
               if (check.paidBy === 'key') return yield* keep(account.id, key)
               const asked = yield* Effect.promise(() => readAgent(definition, env))
               if (asked.kind === 'usage') return yield* read(asked.usage)
               if (asked.kind === 'none')
-                return yield* keep(account.id, fault('no_data_yet', 'Codex reported no plan window for this account.'))
+                return yield* keep(account.id, fault('no_data_yet', `${definition.name} reported no plan window for this account.`))
               yield* logFailure(asked.message)
               const failure = usageFailureOf(asked.message)
               const failed = fault(failure.signedOut ? 'sign_in_again' : 'unreachable', failure.said)
-              // Its app-server couldn't answer, for another reason than its sign-in: ChatGPT's own usage endpoint instead.
-              return yield* failure.signedOut ? keep(account.id, failed) : fromEndpoint('codex-chatgpt', 'openai', failed)
+              // Its own channel couldn't answer, for another reason than its sign-in: its plan's endpoint instead (for Codex,
+              // ChatGPT's own usage endpoint).
+              return yield* failure.signedOut || pair === undefined || endpoint === undefined
+                ? keep(account.id, failed)
+                : fromEndpoint(endpoint.id, pair.provider, failed)
             }
-            if (definition.id === 'claude-code') {
+            if (way === 'sessions') {
               if (check.paidBy === 'key') return yield* keep(account.id, key)
               // A session said its windows lately: fresher than the endpoint, which limits how often it is asked. Unless it holds
               // a window no session has said as lately, or one whose reset has passed, as a model's own week only the endpoint
@@ -542,9 +556,11 @@ export class PlanUsage extends Context.Service<
                 !(yield* limited(account.id))
               )
                 return
-              return yield* fromEndpoint('claude-oauth', 'anthropic', unfound)
+              // With no endpoint, what its sessions said is all there is.
+              if (pair === undefined || endpoint === undefined) return
+              return yield* fromEndpoint(endpoint.id, pair.provider, unfound)
             }
-            if (definition.id === 'opencode') {
+            if (lists) {
               // Its listing is OpenCode 2's: on 1.x the command fails with its help, and what it can list says no plan from a key.
               const cannotList = openCodeCannotList(definition.name, yield* agentMajorOf(definition))
               if (cannotList !== null) return yield* keep(account.id, fault('cannot_classify', cannotList))
@@ -569,10 +585,9 @@ export class PlanUsage extends Context.Service<
                 providers[provider] = providers[provider] === undefined || providers[provider] === pays ? pays : 'unknown'
               // OpenCode Go is the account's plan where it has Go's key, or its OpenCode Console sign-in reads Go's limits.
               const go = listed.credentials.some((credential) => credential.provider === 'opencode-go')
-              const asked =
-                go || listed.credentials.some((credential) => credential.provider === 'opencode')
-                  ? yield* Effect.promise(() => readGoUsage(definition, env))
-                  : ({ kind: 'none' } as const)
+              const asked = goReadable(listed.credentials)
+                ? yield* Effect.promise(() => readGoUsage(definition, env))
+                : ({ kind: 'none' } as const)
               // Go refused its key lately, or OpenCode says it needs signing in, and nothing has put it right since: its models
               // need it signed in again first, though its key may be gone from the listing.
               const refused = ((yield* signIns.providers(account, check)) ?? []).some(
@@ -599,12 +614,12 @@ export class PlanUsage extends Context.Service<
                   return yield* keep(account.id, { ...failed, ...onGo, ...why, fault: again ?? failed.fault })
                 }
                 // Connected, its usage unread: OpenCode reads it only through a Console sign-in.
-                const pair = usagePairs.find((one) => one.agent === 'opencode' && one.provider === 'opencode-go')
+                const goPair = usagePairs.find((one) => one.agent === definition.id && one.provider === 'opencode-go')
                 return yield* keep(account.id, {
                   ...key,
                   ...onGo,
                   fault: again,
-                  noReading: (pair === undefined ? null : noReadingOf(pair)) ?? `${OPENCODE_GO}’s usage can’t be read.`,
+                  noReading: (goPair === undefined ? null : noReadingOf(goPair)) ?? `${OPENCODE_GO}’s usage can’t be read.`,
                 })
               }
               // A key needs nothing. A plan says why it has no reading, or that its sign-in isn't one Althar knows.
@@ -623,9 +638,7 @@ export class PlanUsage extends Context.Service<
               )
             }
             if (check.paidBy === 'key') return yield* keep(account.id, key)
-            const pair = planPairOf(definition.id)
-            const endpoint = pair?.sources.find((source) => source.kind === 'endpoint')
-            if (pair !== undefined && endpoint?.kind === 'endpoint')
+            if (pair !== undefined && endpoint !== undefined)
               return yield* fromEndpoint(endpoint.id, pair.provider, pair.classification === 'token' ? key : unfound)
             // It reports no usage anyone can read: it says why, calmly.
             yield* keep(account.id, {
@@ -653,7 +666,8 @@ export class PlanUsage extends Context.Service<
                 due,
                 (account) =>
                   Effect.gen(function* () {
-                    if (background && account.agentId === 'opencode') {
+                    // A listing of its sign-ins is costly (OpenCode's starts its own server): not read on a timer while nothing works on it.
+                    if (background && entry.definition.strategy.usage === 'listing') {
                       const windows = held.get(account.id)?.windows ?? []
                       const [working] = yield* sql<{ one: number }>`
                         SELECT 1 AS one FROM provider_sessions s JOIN turn_deliveries d ON d.provider_session_id = s.id
@@ -701,7 +715,7 @@ export class PlanUsage extends Context.Service<
               // Rendering a timer's result must not itself start OpenCode's expensive sign-in listing. A read or an
               // explicit sign-in check fills this cache; until then the account's sign-in is simply unknown.
               const check: SignInCheck =
-                entry.definition.id === 'opencode'
+                entry.definition.strategy.usage === 'listing'
                   ? ((yield* signIns.cached(account)) ?? { status: 'unknown', paidBy: 'unknown' })
                   : yield* signIns.account(account)
               // A sign-in that ends within its last days, read with its account, warns once at each stage (signInEnding.ts); one

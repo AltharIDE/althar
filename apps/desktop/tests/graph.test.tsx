@@ -372,7 +372,7 @@ describe('a task’s Graph face', () => {
       ],
       review: 'natt_review',
     }))
-    const getFileDiff = vi.fn(async (_taskId: string, path: string) => ({
+    const getFileDiff = vi.fn(async ({ path }: { path: string }) => ({
       file: { path, from: null, status: 'modified' as const, add: 0, del: 0, binary: false, uncommitted: false },
       lines: Array.from({ length: 20 }, (_, i) => ({ kind: 'context' as const, old: i + 1, new: i + 1, text: `line ${i + 1}` })),
       truncated: false,
@@ -384,12 +384,12 @@ describe('a task’s Graph face', () => {
     const graph = await screen.findByRole('region', { name: 'The task’s steps' })
     await user.click(within(graph).getByRole('button', { name: /Review 1/ }))
     const view = await screen.findByRole('dialog', { name: 'Changes' })
-    expect(getTaskFindings).toHaveBeenLastCalledWith('t1', 'item_review')
+    expect(getTaskFindings).toHaveBeenLastCalledWith({ taskId: 't1', review: 'item_review' })
     expect(screen.queryByRole('dialog', { name: 'Review 1' })).toBeNull()
     // The worst first: in a file the change left alone, read whole, the note under the line it is about now.
     const note = await within(view).findByRole('article', { current: true })
     expect(note.textContent).toContain('The caller still retries forever')
-    expect(getFileDiff).toHaveBeenLastCalledWith('t1', 'src/caller.ts', true)
+    expect(getFileDiff).toHaveBeenLastCalledWith({ taskId: 't1', path: 'src/caller.ts', untouched: true })
     expect(note.parentElement?.previousElementSibling?.textContent).toContain('line 14')
     expect(within(view).getByText('3 open')).toBeTruthy()
     // ] goes to the next, about no file.

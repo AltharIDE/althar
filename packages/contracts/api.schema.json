@@ -1678,6 +1678,16 @@
             }
           ]
         },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "detail": {
           "anyOf": [
             {
@@ -6785,6 +6795,19 @@
             }
           ]
         },
+        "has": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "hostDeviceId": {
           "$ref": "#/$defs/ClientDeviceId"
         },
@@ -7958,6 +7981,582 @@
       ],
       "type": "object"
     },
+    "ErrorCode": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ApiVersionMismatch"],
+              "type": "string"
+            },
+            "clientVersion": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "runtimeVersion": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": ["_tag", "runtimeVersion"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["HomeLacks"],
+              "type": "string"
+            },
+            "call": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "call"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["HomeKeeps"],
+              "type": "string"
+            },
+            "call": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "call"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PersonRequired"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["socket", "trackers"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["socket", "trackers"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Forbidden"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["admin", "goals"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["admin", "goals"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NotFound"],
+              "type": "string"
+            },
+            "what": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "project",
+                    "task",
+                    "worktree",
+                    "message",
+                    "plan",
+                    "automation",
+                    "call",
+                    "agent",
+                    "folder",
+                    "account",
+                    "repository",
+                    "output",
+                    "document",
+                    "file",
+                    "note",
+                    "preset",
+                    "helper",
+                    "change",
+                    "remote",
+                    "offered_model"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "project",
+                          "task",
+                          "worktree",
+                          "message",
+                          "plan",
+                          "automation",
+                          "call",
+                          "agent",
+                          "folder",
+                          "account",
+                          "repository",
+                          "output",
+                          "document",
+                          "file",
+                          "note",
+                          "preset",
+                          "helper",
+                          "change",
+                          "remote",
+                          "offered_model"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["TaskRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "merged",
+                    "branch_gone",
+                    "abandoned",
+                    "no_title",
+                    "title_too_long",
+                    "folder_in_use",
+                    "folder_in_way",
+                    "no_lead",
+                    "pull_open"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "merged",
+                          "branch_gone",
+                          "abandoned",
+                          "no_title",
+                          "title_too_long",
+                          "folder_in_use",
+                          "folder_in_way",
+                          "no_lead",
+                          "pull_open"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ShipRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["held", "working", "nothing", "not_shipping", "merging"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["held", "working", "nothing", "not_shipping", "merging"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CantMerge"],
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "into": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pull_request",
+                    "settled",
+                    "changed",
+                    "conflicts",
+                    "resolving",
+                    "busy",
+                    "submodule",
+                    "unreadable",
+                    "untracked",
+                    "moved",
+                    "missing",
+                    "nothing"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "pull_request",
+                          "settled",
+                          "changed",
+                          "conflicts",
+                          "resolving",
+                          "busy",
+                          "submodule",
+                          "unreadable",
+                          "untracked",
+                          "moved",
+                          "missing",
+                          "nothing"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "files", "detail"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NoChangeToOpen"],
+              "type": "string"
+            },
+            "files": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ChangedSinceSeen"],
+              "type": "string"
+            },
+            "what": {
+              "anyOf": [
+                {
+                  "enum": ["branch", "folder"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["branch", "folder"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["SessionRunning"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NoSession"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RetryRefused"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NothingToClear"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AlreadyDelivered"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AttentionClosed"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["QuestionUnanswered"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AlwaysNotOffered"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NothingToWaitFor"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NotHeld"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RulesChanged"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": [
+                      "ApiVersionMismatch",
+                      "HomeLacks",
+                      "HomeKeeps",
+                      "PersonRequired",
+                      "Forbidden",
+                      "NotFound",
+                      "TaskRefused",
+                      "ShipRefused",
+                      "CantMerge",
+                      "NoChangeToOpen",
+                      "ChangedSinceSeen",
+                      "SessionRunning",
+                      "NoSession",
+                      "RetryRefused",
+                      "NothingToClear",
+                      "AlreadyDelivered",
+                      "AttentionClosed",
+                      "QuestionUnanswered",
+                      "AlwaysNotOffered",
+                      "NothingToWaitFor",
+                      "NotHeld",
+                      "RulesChanged"
+                    ]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        }
+      ]
+    },
     "Evidence": {
       "additionalProperties": true,
       "properties": {
@@ -9114,7 +9713,22 @@
               "type": "string"
             },
             "kind": {
-              "$ref": "#/$defs/NudgeKind"
+              "anyOf": [
+                {
+                  "enum": ["call", "stopped", "ready"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["call", "stopped", "ready"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
             },
             "threadId": {
               "type": "string"
@@ -14350,8 +14964,22 @@
                       ]
                     },
                     "kind": {
-                      "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
+                          "type": "string"
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "not": {
+                                "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"]
+                              }
+                            }
+                          ],
+                          "type": "string"
+                        }
+                      ]
                     },
                     "name": {
                       "type": "string"
@@ -14475,10 +15103,6 @@
       },
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
-    },
-    "NudgeKind": {
-      "enum": ["call", "stopped", "ready"],
-      "type": "string"
     },
     "OfferedPullRequest": {
       "additionalProperties": true,
@@ -34445,7 +35069,7 @@
         "required": ["commandId", "threadId", "control"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "anyOf": [
           {

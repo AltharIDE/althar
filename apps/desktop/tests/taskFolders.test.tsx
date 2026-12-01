@@ -68,7 +68,7 @@ describe('finished tasks’ folders under Work on this computer', () => {
     const legend = await within(page).findByRole('button', { name: /Can go now 2\.4 GB.*Held back 2\.3 GB/ })
     await userEvent.click(within(page).getByRole('combobox', { name: 'Remove finished tasks’ folders' }))
     await userEvent.click(within(document.body).getByRole('option', { name: 'Only when I clean up' }))
-    expect(client.setFolderWait).toHaveBeenLastCalledWith('never')
+    expect(client.setFolderWait).toHaveBeenLastCalledWith({ wait: 'never' })
     expect(await within(page).findByText('Their branches stay.')).toBeTruthy()
     // The legend opens the folders, held back apart with why.
     await userEvent.click(legend)
@@ -146,7 +146,7 @@ describe('finished tasks’ folders under Work on this computer', () => {
     const held = await screen.findByRole('region', { name: 'Held back' })
     await userEvent.click(within(held).getByRole('button', { name: 'Remove' }))
     await userEvent.click(within(held).getByRole('button', { name: 'Remove anyway' }))
-    expect(client.removeTaskFolder).toHaveBeenLastCalledWith('t2', { why: 'uncommitted', count: 3 })
+    expect(client.removeTaskFolder).toHaveBeenLastCalledWith({ taskId: 't2', seen: { why: 'uncommitted', count: 3 } })
     expect(await within(page).findByText('Freed 4.1 GB just now')).toBeTruthy()
     // A row opens its task.
     await userEvent.click(within(screen.getByRole('region', { name: 'Goes with Clean up' })).getByText('CI on Windows'))

@@ -761,7 +761,7 @@ export class Busy extends Context.Service<
         // A turn waiting on the person releases its place. An open call can outlive the session or be set aside.
         const asking = new Set(
           (yield* sql<{ sessionId: string | null }>`
-            SELECT json_extract(payload, '$.sessionId') AS session_id FROM attention_requests WHERE kind = 'question'
+            SELECT provider_session_id AS session_id FROM attention_requests WHERE kind = 'question'
               AND (state = 'open'
                 OR (state = 'answered' AND json_extract(payload, '$.waitsForPlace') IS NOT NULL))
             UNION ALL

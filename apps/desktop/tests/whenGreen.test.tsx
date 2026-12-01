@@ -217,7 +217,7 @@ describe('the window’s record of Merge when checks pass', () => {
   it('waits from the press, and lets older reads not take it back; a read of this very press says why it came back', async () => {
     pressIds = []
     const { client } = fakeClient({
-      mergeWhenGreen: vi.fn(async (_task: string, _url: string, _head: string, press: string) => {
+      mergeWhenGreen: vi.fn(async ({ press }: { press: string }) => {
         pressIds.push(press)
       }),
     })
@@ -226,7 +226,12 @@ describe('the window’s record of Merge when checks pass', () => {
     await press('press')
     expect(stands()).toBe('waiting')
     await waitFor(() =>
-      expect(client.mergeWhenGreen).toHaveBeenCalledWith('t1', 'https://github.com/meridian/api/pull/12', 'head-12', expect.any(String)),
+      expect(client.mergeWhenGreen).toHaveBeenCalledWith({
+        taskId: 't1',
+        url: 'https://github.com/meridian/api/pull/12',
+        head: 'head-12',
+        press: expect.any(String),
+      }),
     )
     // A read of before the press, sent back then: not this press's answer.
     await press('read sent back, of before')

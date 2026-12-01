@@ -50,7 +50,9 @@ export const placesOf = (home: string, env: Readonly<Record<string, string | und
         : [set(env['XDG_CONFIG_HOME']) ?? join(home, '.config')]
   return {
     home,
+    // oxlint-disable-next-line althar/no-agent-ids -- other tools' work: where Claude Code and Codex, as tools Althar reads, keep their stores, not an agent of Althar's.
     claude: set(env['CLAUDE_CONFIG_DIR']) ?? join(home, '.claude'),
+    // oxlint-disable-next-line althar/no-agent-ids -- other tools' work: where Claude Code and Codex, as tools Althar reads, keep their stores, not an agent of Althar's.
     codex: set(env['CODEX_HOME']) ?? join(home, '.codex'),
     t3: set(env['T3CODE_HOME']) ?? join(home, '.t3'),
     paradev: [
@@ -117,6 +119,7 @@ export const toolNames: Record<OtherTool, string> = {
   t_three_code: 'T3 Code',
   paradev: 'Paradev',
   cursor: 'Cursor',
+  // oxlint-disable-next-line althar/no-agent-ids -- Codex as another tool, by the contract's `OtherTool`.
   codex: 'Codex',
   claude_code: 'Claude Code',
   hand: 'By hand',

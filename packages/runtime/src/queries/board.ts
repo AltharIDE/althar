@@ -6,10 +6,13 @@ import { boardRows } from '../boardProjections'
 import type { Queries } from '../Queries'
 import { callsIn } from './calls'
 import type { Cards } from './cards'
-import { AT_ONCE, type QueriesKit, SETTLED_SHOWN, sharing } from './kit'
+import { AT_ONCE, type QueriesKit, SETTLED_SHOWN } from './kit'
 
 /** A project's board: its tasks, each as its card, and the calls that wait on the person; and its settled tasks, a page at a time. */
-export const boardReads = ({ run, instance, cursor, readAt, forget, settledCards }: QueriesKit, { getProjected, onBoard }: Cards) => {
+export const boardReads = (
+  { run, onReaders, sharing, instance, cursor, readAt, forget, settledCards }: QueriesKit,
+  { getProjected, onBoard }: Cards,
+) => {
   /** A project's board: its tasks, each as its card, and every call that waits on the person. */
   const board = (projectId: string, cached = false) =>
     Effect.gen(function* () {
@@ -56,7 +59,7 @@ export const boardReads = ({ run, instance, cursor, readAt, forget, settledCards
   const boards = sharing<Effect.Success<ReturnType<typeof board>>, Effect.Error<ReturnType<typeof board>>>()
 
   return {
-    board: (projectId, cached = false) => run(boards(`${projectId} ${cached}`, board(projectId, cached))),
-    olderSettled: (projectId, before, taskId) => run(olderSettled(projectId, before, taskId)),
+    board: (projectId, cached = false) => run(onReaders(boards(`${projectId} ${cached}`, board(projectId, cached)))),
+    olderSettled: (projectId, before, taskId) => run(onReaders(olderSettled(projectId, before, taskId))),
   } satisfies Partial<Queries['Service']>
 }

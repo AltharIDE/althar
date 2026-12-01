@@ -29,7 +29,7 @@ import { defineRule } from 'vite-plus/lint/plugins'
  * window's one way to show a press at once is `usePress` (apps/desktop/src/renderer/data/press.ts), whose `show` runs
  * before its call goes: a press is read by its `show`, and one that shows nothing, or only marks itself busy, waits for
  * its answer. A function that shows only what it is given, as `act(action, which, shows)` does where `shows` is there,
- * is read as it is called: `act(() => client.compact(id))` shows nothing.
+ * is read as it is called: `act(() => client.compactContext({ threadId }))` shows nothing.
  *
  * Where waiting is the point, as for a system dialog the person answers, a form whose answer only the runtime can check
  * and whose error goes at its field, long work shown under way from the press, or something only the answer can show (a

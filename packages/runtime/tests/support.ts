@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { type AgentDefinition, type AgentId, agents as registry, type SessionOptions } from '@althar/provider-adapters'
+import { type AgentDefinition, type AgentId, agents as registry, PLAIN_STRATEGY, type SessionOptions } from '@althar/provider-adapters'
 import { codexLikeMeanings, fakeAgent, type FakeAgentOptions, fakeAgentMain } from '@althar/provider-adapters/testing'
 import { Clock, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -29,7 +29,9 @@ import {
 } from '../src/Config'
 import { Background } from '../src/Background'
 import type { CliUnanswered } from '../src/errors'
+import { FollowUps, type TurnEnd } from '../src/FollowUps'
 import { Instance } from '../src/Instance'
+import { Live } from '../src/Live'
 import { Policies } from '../src/Policies'
 import { Projects } from '../src/Projects'
 import * as Runtime from '../src/Runtime'
@@ -37,7 +39,7 @@ import { ToolServer, type ToolAccess } from '../src/ToolServer'
 import { Secrets } from '../src/Secrets'
 import { Sessions } from '../src/Sessions'
 import { timestamp } from '../src/records'
-import { Ids, newId } from '@althar/domain'
+import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { LoadOptions } from '../src/MachineLoad'
 import { WORK } from '../src/machine'
 import type { PlanUsageOptions } from '../src/PlanUsage'
@@ -225,6 +227,9 @@ export const definition = (
   reviewing: {},
   knownGaps: [],
   ownHelpers: { off: true, how: 'nothing of its own', kept: 'none' },
+  // Where agents differ, as the registry's agent of the same id says it, so the runtime takes each one's ways as it would
+  // that agent's; an id the registry hasn't has none.
+  strategy: registry[id as AgentId]?.strategy ?? PLAIN_STRATEGY,
 })
 
 /**
@@ -643,6 +648,22 @@ export const tick = (name: string) => {
     where,
   )
 }
+
+/**
+ * A turn's end no agent ran, as a session says one (sessionTurns.ts): what follows from it owed in a transaction of its
+ * own, then given as Live says the turn ended, in one step. A test settles for what follows.
+ */
+export const endTurn = (turn: Omit<TurnEnd, '_tag'>) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const followUps = yield* FollowUps
+    const live = yield* Live
+    const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${turn.threadId}`
+    if (thread === undefined) return yield* Effect.die(new Error(`No thread ${turn.threadId} to end a turn on.`))
+    const ended: TurnEnd = { _tag: 'TurnEnded', ...turn }
+    const owed = yield* sql.withTransaction(followUps.owe(thread.projectId, ended))
+    yield* Effect.uninterruptible(Effect.andThen(followUps.release(owed), live.publish(ended)))
+  })
 
 /** The thread's items, oldest first, with their content parsed. */
 export const items = (threadId: string) =>

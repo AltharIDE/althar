@@ -1,6 +1,7 @@
 import { budget } from '@althar/testing'
 import { ConnectorFailed } from '@althar/connectors'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
+import { BUILT, BUILT_FIXED, DESCRIBED, played, type Script, script, type Turn } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -22,6 +23,49 @@ import { refused, runtimeWith, connect, ask, cards, tipOf, git, arrivals, pushBy
  * say arrives in the thread and reaches the lead; failed checks too; a merge
  * settles the task.
  */
+
+/** Its lead does the task, committing it, and reports it with its pull request's description. */
+const did: Turn = [
+  { commit: 'change.txt', message: 'Change it' },
+  { call: 'finish_step', input: { summary: 'Did the task.', built: BUILT, descriptions: [{ text: DESCRIBED }] } },
+]
+/** Told its checks failed, it commits its `n`th fix and pushes it itself, as a lead may while the person hasn't seen the change. */
+const fixes = (n: number): Turn => [
+  { commit: `fixed-${n}.txt`, message: 'Fix the failing check' },
+  { call: 'push_to_pull_request' },
+  { call: 'finish_step', input: { summary: 'Fixed the failing check, and pushed it.', built: BUILT_FIXED } },
+  { say: 'Fixed the failing check, and pushed it.' },
+]
+/** A lead that does the task, then fixes the failure it is told of: or would, where none should be told it. */
+const fixing = () => script({ lead: [did, fixes(1)] })
+/** What each of the lead's scripted turns was given, in order. */
+const toldLead = (agent: Script) => agent.given.flatMap((one) => (one.role === 'lead' ? [one.prompt] : []))
+/** Its lead was told its checks failed in the turn it fixed or brought them to the person, after the turn that did the task. */
+const toldFailed = (agent: Script) => {
+  played(agent)
+  const [, failed] = toldLead(agent)
+  assert.include(failed, 'Checks failed on PR #1')
+}
+/** Its lead did the task, and was told nothing of its checks: the fix it had for them is left. */
+const toldNothing = (agent: Script) => {
+  assert.deepStrictEqual(agent.wrong, [])
+  assert.lengthOf(toldLead(agent), 1)
+  assert.lengthOf(agent.lead, 1)
+}
+/** Told its checks failed, it reads main's, which fail too, and brings the failure to the person, changing nothing. */
+const failsOnMain = () =>
+  script({
+    lead: [
+      did,
+      [
+        { call: 'read_default_branch_checks' },
+        {
+          call: 'hand_checks_to_person',
+          input: { why: 'Fails on main too: `test` fails in limit.test.ts', fix: 'Fixing it on main brings this one green.' },
+        },
+      ],
+    ],
+  })
 
 describe('a change whose checks Althar sees through', () => {
   /** Checks for each commit, in the order the host first saw them. */
@@ -196,17 +240,18 @@ describe('a change whose checks Althar sees through', () => {
       checksFor: byCommit((index) => (index === 0 ? [failing] : [passing])),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && fixesOn(bare).length === 1)
+      // Its lead was told what failed, and fixed it.
+      toldFailed(agent)
+      assert.include(toldLead(agent)[1], 'Checks failed on PR #1: test.')
       // The fix went up without the person: nothing asked of them, and their card comes once the checks pass.
       assert.lengthOf(yield* pushRequests(ready?.threadId ?? ''), 0)
       assert.strictEqual(ready?.change?.unpushed ?? 0, 0)
-    }).pipe(Effect.provide(runtimeWith({ github })))
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('leaves a failure of a check its host doesn’t require alone: no fix asked, and ready to accept (#1117)', () => {
@@ -218,12 +263,10 @@ describe('a change whose checks Althar sees through', () => {
       rulesOf: () => ({ requiredChecks: ['test'], needs: [] }),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && all[0]?.change?.checks?.outcome === 'failed')
       assert.isNull(ready?.step)
       assert.lengthOf(fixesOn(bare), 0)
@@ -238,7 +281,8 @@ describe('a change whose checks Althar sees through', () => {
         outcomes.map((one) => one.outcome),
         ['passed'],
       )
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldNothing(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('starts its lead again for a failure when its session has ended', () => {
@@ -250,12 +294,10 @@ describe('a change whose checks Althar sees through', () => {
       checksFor: byCommit((index) => (index === 0 ? [{ ...failing, state: first }] : [passing])),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [running] = yield* until(cards(projectId), (all) => all[0]?.step === 'checks_running')
       const sessions = yield* Sessions
       yield* sessions.stop(running?.threadId ?? '')
@@ -264,7 +306,8 @@ describe('a change whose checks Althar sees through', () => {
       const sql = yield* SqlClient.SqlClient
       const started = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${running?.threadId ?? ''}`
       assert.lengthOf(started, 2)
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live(
@@ -273,12 +316,25 @@ describe('a change whose checks Althar sees through', () => {
       const { working, bare } = hosted()
       const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare), checksFor: byCommit(() => [failing]) })
       github.addRepository(['meridian', 'api'])
+      const agent = script({
+        lead: [
+          did,
+          ...Array.from({ length: FIX_ROUNDS }, (_, index) => fixes(index + 1)),
+          // Out of tries, it says what it tried, and changes nothing more.
+          [
+            {
+              call: 'hand_checks_to_person',
+              input: {
+                why: 'Tried three fixes to the retry limit; the test still fails.',
+                fix: 'The test expects a limit the brief doesn’t give.',
+              },
+            },
+          ],
+        ],
+      })
       return Effect.gen(function* () {
         yield* connect('github', HOST)
-        const projectId = yield* ask(
-          working,
-          'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-        )
+        const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
         const [given] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && fixesOn(bare).length === FIX_ROUNDS)
         const threadId = given?.threadId ?? ''
         assert.include(
@@ -296,7 +352,16 @@ describe('a change whose checks Althar sees through', () => {
         assert.strictEqual(why?.phase, 'ready')
         assert.lengthOf(yield* pushRequests(threadId), 0)
         assert.lengthOf(fixesOn(bare), FIX_ROUNDS)
-      }).pipe(Effect.provide(runtimeWith({ github })))
+        // Told of each failure as it fixed it, and only then that it was out of tries, as it brought them to the person.
+        played(agent)
+        const told = toldLead(agent)
+        assert.lengthOf(told, FIX_ROUNDS + 2)
+        for (const fixing of told.slice(1, -1)) {
+          assert.include(fixing, 'Checks failed on PR #1')
+          assert.notInclude(fixing, 'last of your')
+        }
+        assert.include(told.at(-1), `That was the last of your ${FIX_ROUNDS} tries`)
+      }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
     },
     budget.large,
   )
@@ -311,12 +376,10 @@ describe('a change whose checks Althar sees through', () => {
       checksFor: byCommit((index) => (index === 0 ? [{ ...failing, state: first }] : [{ ...passing, state: second }])),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [running] = yield* until(cards(projectId), (all) => all[0]?.step === 'checks_running')
       const threadId = running?.threadId ?? ''
       // Opened by the person, it is still under way while its checks run, nothing theirs to do yet (DEV-173); its lead's session ends.
@@ -340,7 +403,8 @@ describe('a change whose checks Althar sees through', () => {
       const sql = yield* SqlClient.SqlClient
       const started = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${threadId}`
       assert.lengthOf(started, 2)
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live(
@@ -382,13 +446,11 @@ describe('a change whose checks Althar sees through', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare, headOf: tipOf(bare), checksFor: () => [failing] })
     github.addRepository(['meridian', 'api'])
+    const agent = script({ lead: [did, [{ fail: 'gone' }], [{ fail: 'gone' }]] })
     return Effect.gen(function* () {
       yield* connect('github', HOST)
       // A lead whose agent goes each time it hears of the failure, before it does anything with it.
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-gone]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.checksBack != null)
       assert.strictEqual(ready?.phase, 'ready')
       assert.strictEqual(ready?.checksBack, "test still fails, and the lead's agent stopped. Tell it what to do.")
@@ -400,7 +462,12 @@ describe('a change whose checks Althar sees through', () => {
       const lost = yield* sql<{ id: string }>`SELECT id FROM provider_sessions WHERE thread_id = ${threadId} AND state = 'lost'`
       assert.lengthOf(lost, 2)
       assert.lengthOf(fixesOn(bare), 0)
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      // Told of the failure, it went; told its agent stopped before it dealt with them, it went again.
+      played(agent)
+      const [, failed, stopped] = toldLead(agent)
+      assert.include(failed, 'Checks failed on PR #1')
+      assert.include(stopped, 'Your agent stopped')
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('leaves a fix to the person to push where the branch had commits not pushed yet when its checks failed', () => {
@@ -412,13 +479,10 @@ describe('a change whose checks Althar sees through', () => {
       checksFor: byCommit((index) => (index === 0 ? [{ ...failing, state: first }] : [passing])),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-        pushByHand,
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]', pushByHand)
       const [running] = yield* until(cards(projectId), (all) => all[0]?.step === 'checks_running')
       const threadId = running?.threadId ?? ''
       // Work committed on the branch while its checks run, not pushed: the person's to push.
@@ -430,7 +494,8 @@ describe('a change whose checks Althar sees through', () => {
       const [asked] = yield* until(pushRequests(threadId), (all) => all.length === 1)
       assert.strictEqual(asked?.content.count, 2)
       assert.lengthOf(fixesOn(bare), 0)
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('leaves a fix to the person, saying why, where someone else pushed what failed (ADR-072)', () => {
@@ -441,12 +506,10 @@ describe('a change whose checks Althar sees through', () => {
       checksFor: byCommit((index) => (index === 0 ? [{ ...failing, state: 'running' as const }] : index === 1 ? [failing] : [passing])),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [running] = yield* until(cards(projectId), (all) => all[0]?.step === 'checks_running')
       const threadId = running?.threadId ?? ''
       // The person commits in the task's folder and pushes it themselves, outside Althar; its checks fail, and the lead is told.
@@ -463,7 +526,8 @@ describe('a change whose checks Althar sees through', () => {
       assert.strictEqual(git(bare, 'rev-parse', 'althar/add-a-retry'), theirs)
       const [card] = yield* until(cards(projectId), (all) => all[0]?.change?.pushing?.held != null)
       assert.strictEqual(card?.change?.pushing?.held, 'Someone else pushed to PR #1')
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('stops counting a failure on a pull request Althar no longer follows', () => {
@@ -475,18 +539,17 @@ describe('a change whose checks Althar sees through', () => {
       checksOn: (sha) => (sha === git(bare, 'rev-parse', 'main') ? [failing] : undefined),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = failsOnMain()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:checks-main]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [handed] = yield* until(cards(projectId), (all) => all[0]?.checksBack != null)
       // Followed no more, as one an attached pull request replaces: its failure, open still as last seen, says nothing of the task.
       yield* (yield* Changes).stopListening(handed?.taskId ?? '', handed?.change?.url ?? '')
       const [after] = yield* until(cards(projectId), (all) => all[0]?.checksBack == null)
       assert.notStrictEqual(after?.phase, 'running')
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('waits for the checks on a fix only so long, however often it looks', () => {
@@ -498,23 +561,22 @@ describe('a change whose checks Althar sees through', () => {
       checksFor: byCommit((index) => (index === 0 ? [failing] : [])),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       yield* until(cards(projectId), (all) => all[0]?.change != null && fixesOn(bare).length === 1)
       // Looked at every 100 ms, it is the person's once the 2 s for checks to show are up.
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       assert.isNull(ready?.step)
+      toldFailed(agent)
     }).pipe(
       Effect.provide(
         Queries.layer.pipe(
           Layer.provideMerge(
             runtime(
               ':memory:',
-              {},
+              { script: agent },
               { connectors: fakeConnectors({ github }), listenEvery: Duration.millis(100), checksAppear: Duration.seconds(2) },
             ),
           ),
@@ -533,12 +595,10 @@ describe('a change whose checks Althar sees through', () => {
       checksOn: (sha) => (sha === git(bare, 'rev-parse', 'main') ? [failing, { name: 'lint', state: 'passed' }] : undefined),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = failsOnMain()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:checks-main]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.checksBack != null)
       assert.strictEqual(ready?.phase, 'ready')
       assert.strictEqual(ready?.checksBack, 'Fails on main too: test fails in limit.test.ts. Fixing it on main brings this one green.')
@@ -556,7 +616,8 @@ describe('a change whose checks Althar sees through', () => {
       // Its line stands: the same failure isn't the lead's again.
       yield* Effect.sleep('500 millis')
       assert.strictEqual((yield* cards(projectId))[0]?.phase, 'ready')
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('leaves a failure to the person once they stop its lead, and wakes it again only for a new one on a new commit', () => {
@@ -644,16 +705,15 @@ describe('what failed, in full', () => {
       },
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && fixesOn(bare).length === 1)
       assert.lengthOf(github.reruns, 1)
       assert.include(yield* notices(ready?.threadId ?? ''), AGAIN)
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('takes a check that passes when run again as passed: its lead isn’t told', () => {
@@ -664,17 +724,16 @@ describe('what failed, in full', () => {
       checksFor: () => (github.reruns.length === 0 ? [failing] : [passing]),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && github.reruns.length === 1)
       yield* Effect.sleep('500 millis')
       assert.lengthOf(fixesOn(bare), 0)
       assert.include(yield* notices(ready?.threadId ?? ''), AGAIN)
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldNothing(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('runs a cancelled check again once, under way meanwhile, and leaves it to the person cancelled again', () => {
@@ -747,17 +806,16 @@ describe('what failed, in full', () => {
       rulesOf: () => ({ requiredChecks: ['test'], needs: [] }),
     })
     github.addRepository(['meridian', 'api'])
+    const agent = fixing()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit] [lead:fix-push]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       // The required failure is run again once, then its lead fixes it; the optional one is never run again.
       yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && fixesOn(bare).length === 1)
       assert.isAtLeast(reads, 3)
       assert.isFalse(github.reruns.some((one) => JSON.stringify(one).includes('preview')))
-    }).pipe(Effect.provide(runtimeWith({ github })))
+      toldFailed(agent)
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('gives its lead a check’s whole log, a page at a time', () => {

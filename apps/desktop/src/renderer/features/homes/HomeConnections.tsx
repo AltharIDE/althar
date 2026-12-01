@@ -13,6 +13,7 @@ import { ManageHomes } from './ManageHomes'
 import { PhonesDialog } from '../phones/PhonesDialog'
 import { SetupChip } from './SetUp'
 import { homesUi, livenessOf, openedAgo, useHomeSetup, useHomesOverview, useHomeState, useHomesUi } from './useHomes'
+import { useWindowHome } from './windowHome'
 import s from './Homes.module.css'
 
 /*
@@ -21,7 +22,8 @@ import s from './Homes.module.css'
  * Its menu, Computers, is every computer Althar works with: this computer and
  * each home to open, Connect a home…, Manage homes…; Add a worker… and Manage
  * workers…, in Settings › Computers, where the window can reach it; then Pair
- * a phone… for the window's home. A dropped connection shows in the
+ * a phone… for the window's home, where the window may pair one with it. A
+ * dropped connection shows in the
  * chip itself, with Reconnect beside it: the window stays as it was,
  * readable, and nothing covers it.
  */
@@ -46,12 +48,15 @@ function HomesMenu({
   overview,
   trigger,
   workers,
+  phones = false,
 }: {
   homes: HomesHost
   here: HomeState
   overview: HomesOverview | null
   trigger: React.ReactElement
   workers?: MenuWorkers | undefined
+  /** Pair a phone… is offered: the window may pair one with its home. */
+  phones?: boolean | undefined
 }) {
   const { menu } = useHomesUi()
   const saved = overview?.homes ?? []
@@ -124,10 +129,14 @@ function HomesMenu({
           )}
         </>
       )}
-      <MenuSeparator />
-      <MenuItem icon="phone" onSelect={() => homesUi.set({ dialog: 'phones' })}>
-        Pair a phone…
-      </MenuItem>
+      {phones && (
+        <>
+          <MenuSeparator />
+          <MenuItem icon="phone" onSelect={() => homesUi.set({ dialog: 'phones' })}>
+            Pair a phone…
+          </MenuItem>
+        </>
+      )}
     </Menu>
   )
 }
@@ -135,6 +144,7 @@ function HomesMenu({
 /** At the bar's end: the home's name in its window; a plug in this computer's, including for its first connection. */
 export function HomeButton() {
   const { host } = useServices()
+  const { canPair } = useWindowHome()
   const navigate = useNavigate()
   const { menu } = useHomesUi()
   // Read while the menu is open, so Manage workers… is there where the home has some.
@@ -150,8 +160,8 @@ export function HomeButton() {
   }
   return host.homes === undefined ? null : (
     <>
-      <Chip homes={host.homes} workers={workers} />
-      <PhonesFromMenu homes={host.homes} />
+      <Chip homes={host.homes} workers={workers} phones={canPair} />
+      {canPair && <PhonesFromMenu homes={host.homes} />}
     </>
   )
 }
@@ -169,7 +179,7 @@ function PhonesFromMenu({ homes }: { homes: HomesHost }) {
   )
 }
 
-export function Chip({ homes, workers }: { homes: HomesHost; workers?: MenuWorkers | undefined }) {
+export function Chip({ homes, workers, phones }: { homes: HomesHost; workers?: MenuWorkers | undefined; phones?: boolean | undefined }) {
   const here = useHomeState(homes)
   const overview = useHomesOverview(homes)
   const setup = useHomeSetup(homes)
@@ -195,6 +205,7 @@ export function Chip({ homes, workers }: { homes: HomesHost; workers?: MenuWorke
           here={here}
           overview={overview}
           workers={workers}
+          phones={phones}
           trigger={<ChromeButton icon="plug" label={MENU} kbd={SHORTCUT} compact />}
         />
       </span>
@@ -210,6 +221,7 @@ export function Chip({ homes, workers }: { homes: HomesHost; workers?: MenuWorke
         here={here}
         overview={overview}
         workers={workers}
+        phones={phones}
         trigger={
           <button
             type="button"

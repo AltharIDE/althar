@@ -31,9 +31,9 @@ describe('thread reads that outlive a cache update', () => {
         const first = kind === 'coordinator' ? coordinatorSnapshot({ session, items: [queued] }) : snapshot({ session, items: [queued] })
         const head = { ...first, session: { ...session, turnRunning: true } }
         const fake = fakeClient({
-          getCoordinator: vi.fn(async (_id, options) => (options?.limit === 0 ? head : first) as CoordinatorSnapshot),
-          getThread: vi.fn(async (_id, options) => (options?.limit === 0 ? head : first) as ThreadSnapshot),
-          getThreadItem: vi.fn(async (_id, itemId) => (itemId === queued.id ? slow.promise : arrived)),
+          getCoordinator: vi.fn(async ({ limit }) => (limit === 0 ? head : first) as CoordinatorSnapshot),
+          getThread: vi.fn(async ({ limit }) => (limit === 0 ? head : first) as ThreadSnapshot),
+          getThreadItem: vi.fn(async ({ itemId }) => (itemId === queued.id ? slow.promise : arrived)),
         })
         const seen: Array<string> = []
         function capture(current: ThreadSnapshot | CoordinatorSnapshot | null) {
@@ -60,7 +60,7 @@ describe('thread reads that outlive a cache update', () => {
           fake.emit(changed('thread_item', arrived.id, first.threadId))
         })
         await vi.advanceTimersByTimeAsync(50)
-        await waitFor(() => expect(fake.client.getThreadItem).toHaveBeenCalledWith(first.threadId, arrived.id))
+        await waitFor(() => expect(fake.client.getThreadItem).toHaveBeenCalledWith({ threadId: first.threadId, itemId: arrived.id }))
         expect(seen.some((value) => value.startsWith('Idle:') && value.includes(arrived.id))).toBe(false)
         slow.resolve({ ...queued, kind: 'user_message', input: { state: 'delivered', interrupting: false } })
         await vi.advanceTimersByTimeAsync(0)
@@ -85,12 +85,12 @@ describe('thread reads that outlive a cache update', () => {
         const task = snapshot({ items: [] })
         const queued = items.you('Arrived while reading', { state: 'queued', interrupting: false })
         const fake = fakeClient({
-          getCoordinator: vi.fn(async (_projectId, options) => {
-            if (options?.limit === 0) await ready
+          getCoordinator: vi.fn(async ({ limit }) => {
+            if (limit === 0) await ready
             return coordinator
           }),
-          getThread: vi.fn(async (_threadId, options) => {
-            if (options?.limit === 0) await ready
+          getThread: vi.fn(async ({ limit }) => {
+            if (limit === 0) await ready
             return task
           }),
           getThreadItem: vi.fn(async () => ({ ...queued, input: { state: 'delivered' as const, interrupting: false } })),
@@ -102,7 +102,9 @@ describe('thread reads that outlive a cache update', () => {
         act(() => fake.emit(changed('provider_session', 's1', threadId)))
         await vi.advanceTimersByTimeAsync(50)
         const headRead = kind === 'coordinator' ? fake.client.getCoordinator : fake.client.getThread
-        await waitFor(() => expect(headRead).toHaveBeenLastCalledWith(kind === 'coordinator' ? 'p1' : 'th1', { limit: 0 }))
+        await waitFor(() =>
+          expect(headRead).toHaveBeenLastCalledWith(kind === 'coordinator' ? { projectId: 'p1', limit: 0 } : { threadId: 'th1', limit: 0 }),
+        )
         // Another read lands in the cache while this head is in flight. Its promise resolves before React renders it.
         act(() => {
           if (kind === 'coordinator')
@@ -111,7 +113,7 @@ describe('thread reads that outlive a cache update', () => {
           finishHead()
         })
         await vi.advanceTimersByTimeAsync(0)
-        await waitFor(() => expect(fake.client.getThreadItem).toHaveBeenCalledWith(threadId, queued.id))
+        await waitFor(() => expect(fake.client.getThreadItem).toHaveBeenCalledWith({ threadId, itemId: queued.id }))
       } finally {
         vi.useRealTimers()
       }
@@ -142,7 +144,7 @@ describe('thread reads that outlive a cache update', () => {
         expect(
           vi
             .mocked(fake.client.getThreadItem)
-            .mock.calls.map(([, id]) => id)
+            .mock.calls.map(([{ itemId }]) => itemId)
             .toSorted(),
         ).toEqual(['c1', 'c2']),
       )

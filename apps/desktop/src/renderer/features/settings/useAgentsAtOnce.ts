@@ -65,7 +65,7 @@ export const useAgentsAtOnce = (): AgentsAtOnceModel | null => {
         },
         // Answered, kept or not and the latest or not, it is on its way no more.
         send: () =>
-          client.setAgentsAtOnce(count).finally(() => {
+          client.setAgentsAtOnce({ count }).finally(() => {
             going.current.count -= 1
           }),
         kept: (_, at) => {

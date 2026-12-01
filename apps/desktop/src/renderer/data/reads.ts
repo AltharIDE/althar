@@ -138,41 +138,47 @@ export const reads = (client: Client) => ({
   home: () =>
     queryOptions({
       queryKey: keys.home,
-      queryFn: () => client.getHome(homeSince(client).since),
+      queryFn: () => {
+        const { since } = homeSince(client)
+        // The cards as the runtime keeps them, not worked out again for this read.
+        return client.getHome({ ...(since === undefined ? {} : { since }), cached: true })
+      },
     }),
-  board: (projectId: string) => queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard(projectId) }),
+  board: (projectId: string) =>
+    queryOptions({ queryKey: keys.board(projectId), queryFn: () => client.getBoard({ projectId, cached: true }) }),
   coordinator: (projectId: string) =>
     queryOptions({
       queryKey: keys.coordinator(projectId),
       queryFn: async ({ client: cache }) =>
-        continued(cache.getQueryData<CoordinatorSnapshot>(keys.coordinator(projectId)), await client.getCoordinator(projectId)),
+        continued(cache.getQueryData<CoordinatorSnapshot>(keys.coordinator(projectId)), await client.getCoordinator({ projectId })),
       gcTime: 10 * 60_000,
     }),
   thread: (threadId: string) =>
     queryOptions({
       queryKey: keys.thread(threadId),
       queryFn: async ({ client: cache }) =>
-        continued(cache.getQueryData<ThreadSnapshot>(keys.thread(threadId)), await client.getThread(threadId)),
+        continued(cache.getQueryData<ThreadSnapshot>(keys.thread(threadId)), await client.getThread({ threadId })),
       gcTime: 10 * 60_000,
     }),
   head: (threadId: string, version: string) =>
-    queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread(threadId, { limit: 0 }), gcTime: 60_000 }),
-  rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules(projectId) }),
-  notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes(projectId) }),
+    queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread({ threadId, limit: 0 }), gcTime: 60_000 }),
+  rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules({ projectId }) }),
+  notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes({ projectId }) }),
   // Read once a window, as someone first dictates in the project: the names change slowly, and nothing on the feed says when.
-  vocabulary: (projectId: string) => queryOptions({ queryKey: keys.vocabulary(projectId), queryFn: () => client.getVocabulary(projectId) }),
+  vocabulary: (projectId: string) =>
+    queryOptions({ queryKey: keys.vocabulary(projectId), queryFn: () => client.getVocabulary({ projectId }) }),
   repositories: (projectId: string) =>
-    queryOptions({ queryKey: keys.repositories(projectId), queryFn: () => client.getRepositories(projectId) }),
+    queryOptions({ queryKey: keys.repositories(projectId), queryFn: () => client.getRepositories({ projectId }) }),
   connections: () => queryOptions({ queryKey: keys.connections, queryFn: () => client.listConnections() }),
   projectTracker: (projectId: string) =>
-    queryOptions({ queryKey: keys.projectTracker(projectId), queryFn: () => client.getProjectTracker(projectId) }),
+    queryOptions({ queryKey: keys.projectTracker(projectId), queryFn: () => client.getProjectTracker({ projectId }) }),
   // Asked of the tracker itself, so kept a while: its teams change slowly.
   containers: (connectionId: string) =>
-    queryOptions({ queryKey: keys.containers(connectionId), queryFn: () => client.listContainers(connectionId), staleTime: 60_000 }),
+    queryOptions({ queryKey: keys.containers(connectionId), queryFn: () => client.listContainers({ connectionId }), staleTime: 60_000 }),
   hostRepositories: (connectionId: string) =>
     queryOptions({
       queryKey: keys.hostRepositories(connectionId),
-      queryFn: () => client.listHostRepositories(connectionId),
+      queryFn: () => client.listHostRepositories({ connectionId }),
       staleTime: 60_000,
       retry: false,
     }),
@@ -180,33 +186,33 @@ export const reads = (client: Client) => ({
   hostReach: (connectionId: string) =>
     queryOptions({
       queryKey: keys.hostReach(connectionId),
-      queryFn: () => client.readHostReach(connectionId),
+      queryFn: () => client.readHostReach({ connectionId }),
       staleTime: 60_000,
       retry: false,
     }),
   repositoryOwners: (connectionId: string) =>
     queryOptions({
       queryKey: keys.repositoryOwners(connectionId),
-      queryFn: () => client.listRepositoryOwners(connectionId),
+      queryFn: () => client.listRepositoryOwners({ connectionId }),
       staleTime: 5 * 60_000,
       retry: false,
     }),
   settings: () => queryOptions({ queryKey: keys.settings, queryFn: () => client.getSettings() }),
   settingChanges: (projectId: string | null) =>
-    queryOptions({ queryKey: keys.settingChanges(projectId), queryFn: () => client.getSettingChanges(projectId) }),
+    queryOptions({ queryKey: keys.settingChanges(projectId), queryFn: () => client.getSettingChanges({ projectId }) }),
   // The runtime sends it whole on the feed whenever it changes, so it is read once a window, and again only by asking.
   planUsage: () => queryOptions({ queryKey: keys.planUsage, queryFn: () => client.getPlanUsage() }),
   automations: (projectId: string) =>
-    queryOptions({ queryKey: keys.automations(projectId), queryFn: () => client.getAutomations(projectId) }),
+    queryOptions({ queryKey: keys.automations(projectId), queryFn: () => client.getAutomations({ projectId }) }),
   automation: (automationId: string) =>
-    queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation(automationId), gcTime: 5 * 60_000 }),
+    queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation({ automationId }), gcTime: 5 * 60_000 }),
   skills: () => queryOptions({ queryKey: keys.skills, queryFn: () => client.listSkills() }),
   agentTools: (projectId: string | null) =>
-    queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools(projectId) }),
+    queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools({ projectId }) }),
   serverDetail: (name: string, repository: string | null) =>
     queryOptions({
       queryKey: keys.serverDetail(name, repository),
-      queryFn: () => client.getServerDetail(name, repository),
+      queryFn: () => client.getServerDetail({ name, repository }),
       // Counting its tools starts the server: read once as it opens, and again only when it is opened again.
       staleTime: 60_000,
       gcTime: 60_000,
@@ -227,30 +233,30 @@ export const reads = (client: Client) => ({
       gcTime: 30_000,
     }),
   output: (threadId: string, itemId: string) =>
-    queryOptions({ queryKey: keys.output(threadId, itemId), queryFn: () => client.readOutput(threadId, itemId), gcTime: 5 * 60_000 }),
+    queryOptions({ queryKey: keys.output(threadId, itemId), queryFn: () => client.readOutput({ threadId, itemId }), gcTime: 5 * 60_000 }),
   document: (threadId: string, path: string, version: string) =>
     queryOptions({
       queryKey: keys.document(threadId, path, version),
-      queryFn: () => client.readDocument(threadId, path),
+      queryFn: () => client.readDocument({ threadId, path }),
       gcTime: 5 * 60_000,
     }),
-  canvases: (projectId: string) => queryOptions({ queryKey: keys.canvases(projectId), queryFn: () => client.listCanvases(projectId) }),
+  canvases: (projectId: string) => queryOptions({ queryKey: keys.canvases(projectId), queryFn: () => client.listCanvases({ projectId }) }),
   artifactsDrawing: (projectId: string) =>
-    queryOptions({ queryKey: keys.artifactsDrawing(projectId), queryFn: () => client.listArtifactsDrawing(projectId) }),
-  canvas: (canvasId: string) => queryOptions({ queryKey: keys.canvas(canvasId), queryFn: () => client.getCanvas(canvasId) }),
+    queryOptions({ queryKey: keys.artifactsDrawing(projectId), queryFn: () => client.listArtifactsDrawing({ projectId }) }),
+  canvas: (canvasId: string) => queryOptions({ queryKey: keys.canvas(canvasId), queryFn: () => client.getCanvas({ canvasId }) }),
   artifactsPlace: (projectId: string) =>
-    queryOptions({ queryKey: keys.artifactsPlace(projectId), queryFn: () => client.getArtifactsPlace(projectId) }),
+    queryOptions({ queryKey: keys.artifactsPlace(projectId), queryFn: () => client.getArtifactsPlace({ projectId }) }),
   repositoryFolders: (projectId: string, repositoryId: string) =>
     queryOptions({
       queryKey: keys.repositoryFolders(projectId, repositoryId),
-      queryFn: () => client.listRepositoryFolders(projectId, repositoryId),
+      queryFn: () => client.listRepositoryFolders({ projectId, repositoryId }),
       // Read when Save to repo opens; a folder made since shows the next time it opens.
       staleTime: 60_000,
     }),
   canvasText: (canvasId: string, version: number) =>
     queryOptions({
       queryKey: keys.canvasText(canvasId, version),
-      queryFn: () => client.readCanvasText(canvasId, version),
+      queryFn: () => client.readCanvasText({ canvasId, version }),
       // A version never changes.
       staleTime: Number.POSITIVE_INFINITY,
       gcTime: 5 * 60_000,

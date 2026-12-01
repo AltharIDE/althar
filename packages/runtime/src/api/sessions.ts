@@ -137,7 +137,7 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope }: ApiKit) =>
             const said = yield* envelope('attention.answer_question', { attentionId, answers }, commandId)
             const [on] = yield* sql<{ kind: string | null; automationId: string | null; state: string }>`
                 SELECT t.kind, q.state, json_extract(q.payload, '$.automationId') AS automation_id FROM attention_requests q
-                LEFT JOIN threads t ON t.id = json_extract(q.payload, '$.threadId')
+                LEFT JOIN threads t ON t.id = q.thread_id
                 WHERE q.id = ${attentionId}`
             // A task's lead or reviewer carries on with the answer once it has a place among the agents at work here (Runs).
             const answer =

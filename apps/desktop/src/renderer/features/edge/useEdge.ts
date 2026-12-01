@@ -35,7 +35,7 @@ export const SAY_FOR = 4_200
 export const EDGE_GATHER = 1_000
 
 export const edgeKey = ['edge'] as const
-export const edgeRead = (client: Client) => queryOptions({ queryKey: edgeKey, queryFn: () => client.getHome() })
+export const edgeRead = (client: Client) => queryOptions({ queryKey: edgeKey, queryFn: () => client.getHome({ cached: true }) })
 
 /** Whether the edge is seen: the menu bar's sheet is kept hidden between clicks. */
 const seen = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'

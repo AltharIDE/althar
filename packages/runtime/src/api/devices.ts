@@ -1,4 +1,4 @@
-import { API_VERSION, socketCallsOf, type ApiHandlers } from '@althar/contracts'
+import { API_CALLS, API_VERSION, socketCallsOf, type ApiHandlers } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -32,6 +32,8 @@ export const devicesHandlers = ({ identity, api }: ApiKit) =>
               appVersion: config.appVersion,
               position: { homeId: instance.homeId, cursor: last?.cursor ?? 0, checkpoint: last?.checkpoint ?? null },
               ...(identity.role === 'socket' ? { calls: [...socketCallsOf(isAdmin(identity, instance))] } : {}),
+              // What this home has, so a client of a newer release makes none of what it doesn't.
+              has: [...API_CALLS],
             }),
           ),
         ),

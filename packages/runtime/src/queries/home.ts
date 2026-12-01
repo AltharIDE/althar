@@ -9,7 +9,7 @@ import type { Queries } from '../Queries'
 import { callRows, callsIn } from './calls'
 import type { Cards } from './cards'
 import { itemOf } from './items'
-import { type QueriesKit, sharing } from './kit'
+import type { QueriesKit } from './kit'
 
 /** A call that waits on the person, as what counts and says what waits reads it. */
 export interface WaitingCall {
@@ -37,7 +37,7 @@ const EVENTS = 50
 
 /** The home, every project and what waits on the person across them: what the home, the edge, the Dock's badge and the notifications read. */
 export const homeReads = (
-  { run, instance, config, reader, cursor, readAt, live, forget, standing, primed }: QueriesKit,
+  { run, onReaders, sharing, instance, config, reader, cursor, readAt, live, forget, standing, primed }: QueriesKit,
   { homeTasks }: Cards,
 ) => {
   /** Every project not archived, newest first: its work, its rules for accounts, and how much waits on the person in it. */
@@ -198,8 +198,10 @@ export const homeReads = (
   const homes = sharing<Effect.Success<ReturnType<typeof home>>, Effect.Error<ReturnType<typeof home>>>()
 
   return {
-    projects: run(projects),
-    home: (since, deviceId, cached = false) => run(homes(`${since ?? ''} ${deviceId ?? ''} ${cached}`, home(since, deviceId, cached))),
+    projects: run(onReaders(projects)),
+    home: (since, deviceId, cached = false) =>
+      run(onReaders(homes(`${since ?? ''} ${deviceId ?? ''} ${cached}`, home(since, deviceId, cached)))),
+    // Read by Nudges as the feed grows, not by a screen: like the feed, it has nothing new until a write commits.
     waiting: run(waiting),
   } satisfies Partial<Queries['Service']>
 }

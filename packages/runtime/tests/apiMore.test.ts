@@ -946,9 +946,12 @@ describe('a normal task assigned to a worker', () => {
         )
         assert.strictEqual(added.length, 1)
         // Nor is it told it may: what its window offers follows from the calls it's told, and updating stays any client's.
-        const offered = (yield* paired.GetConnectionInfo({})).calls ?? []
+        const said = yield* paired.GetConnectionInfo({})
+        const offered = said.calls ?? []
         for (const tag of ['AddWorker', 'CreateWorkerCode', 'SetWorkerProjects', 'RemoveWorker', 'IssueDevicePairing'])
           assert.notInclude(offered, tag)
+        // Though the home has them, and says so: so a window tells a call it keeps from one it hasn't, being older.
+        for (const tag of ['AddWorker', 'IssueDevicePairing']) assert.include(said.has ?? [], tag)
         assert.include(offered, 'UpdateWorker')
 
         // A home with no authority of its own enrolls by its operator's command only.

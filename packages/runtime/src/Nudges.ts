@@ -280,7 +280,18 @@ export class Nudges extends Context.Service<
               { _tag: 'Waiting', count: yield* Ref.get(waiting) },
               { _tag: 'Working', working: yield* Ref.get(working) },
             ]
-            return Stream.concat(Stream.fromIterable(now), Stream.fromSubscription(subscription))
+            // The count and whether work runs are said to each only where they changed from what it was told last: told where
+            // things stand as it starts, it would hear it again from a first read, or from one made as it started.
+            const told = new Map<'Waiting' | 'Working', number | boolean>()
+            return Stream.concat(Stream.fromIterable(now), Stream.fromSubscription(subscription)).pipe(
+              Stream.filter((event) => {
+                if (event._tag !== 'Waiting' && event._tag !== 'Working') return true
+                const value = event._tag === 'Waiting' ? event.count : event.working
+                if (told.get(event._tag) === value) return false
+                told.set(event._tag, value)
+                return true
+              }),
+            )
           }),
         ),
       })

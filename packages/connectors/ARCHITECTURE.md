@@ -10,7 +10,7 @@ The code host and tracker connectors of [docs/architecture/06](../../docs/archit
 
 | Module | What it does |
 | --- | --- |
-| `model.ts` | The two models: code host and tracker, their data and their capabilities |
+| `model.ts` | The two models: code host and tracker, their data and their capabilities, and what a code host does its own way (`Hosting`) |
 | `products.ts` | Every product: its name, hosted service, whether it runs self-hosted, how a person signs in, where its tokens are made, its adapter and its check |
 | `access.ts` | What a connection can do, as its service says: the check's lines, each ok, no or unknown, with why and where it is put right |
 | `probe.ts` | How a check asks: reads with the connection's credential, bounded in time, an answer kept whatever its status, never failing |
@@ -38,6 +38,7 @@ The code host and tracker connectors of [docs/architecture/06](../../docs/archit
 ## Principles
 
 - **The models come before the adapters.** Both were laid against all six products before the first adapter; ClickUp, added later, fit them unchanged. A field only one product fills is a capability, or that product's own business.
+- **What differs between hosts is the adapter's to say, not the runtime's to tell by name.** A code host's adapter says what its connection can do (`capabilities`) and what its product does its own way (`Hosting`, on every host it makes and on `products`): its words, the ref a change's head is kept at, its limits, what of the model it does otherwise, and the calls Althar makes of its API past the model, built as it takes them and sent through the connection's `ServiceApi`. A tracker says whether its issues are a repository's (`repositories`) and why it can't set a field (`gaps`). The fake takes its product's `Hosting`, so the runtime's tests send what each adapter builds.
 - **A service's own words reach the screen; its shapes don't.** Changes, checks, reviews, comments and issues are the model's; the adapter converts, including text to Markdown.
 - **Every answer is read through a schema.** An answer that doesn't fit fails as `invalid_response`, never as a wrong value downstream.
 - **Cheap "anything new?".** A GET can be cached by its ETag, so polling an unchanged pull request costs GitHub's rate limit nothing; activity reads from a cursor.

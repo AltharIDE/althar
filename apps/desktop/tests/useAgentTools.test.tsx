@@ -47,7 +47,7 @@ describe('a round switch', () => {
     await waitFor(() => expect(result.current.tools?.servers).toHaveLength(1))
     act(() => result.current.setRoles('server', 'playwright', [], null))
     expect(result.current.tools?.servers[0]?.roles).toEqual([])
-    expect(client.setToolRoles).toHaveBeenCalledWith('server', 'playwright', [], null, null)
+    expect(client.setToolRoles).toHaveBeenCalledWith({ kind: 'server', name: 'playwright', roles: [], projectId: null, repository: null })
   })
 
   it('names the project whose repository holds a server of its own, so one of the same name isn’t turned with it', async () => {
@@ -60,7 +60,13 @@ describe('a round switch', () => {
       [null, 3],
       ['p1', 1],
     ])
-    expect(client.setToolRoles).toHaveBeenCalledWith('server', 'site-browser', ['lead'], null, 'p1')
+    expect(client.setToolRoles).toHaveBeenCalledWith({
+      kind: 'server',
+      name: 'site-browser',
+      roles: ['lead'],
+      projectId: null,
+      repository: 'p1',
+    })
   })
 })
 
@@ -71,7 +77,7 @@ describe('a project’s mark', () => {
     await waitFor(() => expect(result.current.tools?.servers).toHaveLength(1))
     act(() => result.current.setInProject('server', 'playwright', 'p1', false))
     expect(result.current.tools?.servers[0]?.offIn).toEqual(['p1'])
-    expect(client.setToolInProject).toHaveBeenLastCalledWith('server', 'playwright', 'p1', false)
+    expect(client.setToolInProject).toHaveBeenLastCalledWith({ kind: 'server', name: 'playwright', projectId: 'p1', on: false })
     act(() => result.current.setInProject('server', 'playwright', 'p1', true))
     expect(result.current.tools?.servers[0]?.offIn).toEqual([])
   })
@@ -88,7 +94,7 @@ describe('adding and removing a server', () => {
       failed = await result.current.add({ name: 'linear', url: 'https://mcp.linear.app/mcp' }, ['opencode'])
     })
     expect(failed).toBeNull()
-    expect(client.addServer).toHaveBeenCalledWith({ name: 'linear', url: 'https://mcp.linear.app/mcp' }, ['opencode'])
+    expect(client.addServer).toHaveBeenCalledWith({ server: { name: 'linear', url: 'https://mcp.linear.app/mcp' }, agents: ['opencode'] })
     await waitFor(() => expect(vi.mocked(client.getAgentTools).mock.calls.length).toBeGreaterThan(reads))
     expect(result.current.busy).toBe(false)
   })
@@ -126,7 +132,7 @@ describe('adding and removing a server', () => {
     })
     expect(first).toBeNull()
     expect(second).toBe('OpenCode wasn’t changed.')
-    expect(client.removeServer).toHaveBeenCalledWith('playwright')
+    expect(client.removeServer).toHaveBeenCalledWith({ name: 'playwright' })
   })
 })
 

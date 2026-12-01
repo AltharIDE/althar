@@ -105,7 +105,10 @@ describe('changing the team of a task that has begun', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Add a review' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('r', [{ key: 'review', agentId: 'claude-code', model: null, skipped: false }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 'r',
+        steps: [{ key: 'review', agentId: 'claude-code', model: null, skipped: false }],
+      }),
     )
   })
 
@@ -119,7 +122,10 @@ describe('changing the team of a task that has begun', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Remove from this step' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('r', [{ key: 'review', agentId: 'codex', model: null, skipped: true }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 'r',
+        steps: [{ key: 'review', agentId: 'codex', model: null, skipped: true }],
+      }),
     )
     expect(client.changePlan).not.toHaveBeenCalled()
   })
@@ -167,7 +173,10 @@ describe('changing the team of a task that has begun', () => {
     expect(dialog.getByText('Its review starts now, on the change as it stands.')).toBeTruthy()
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('r', [{ key: 'review', agentId: 'codex', model: null, skipped: false }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 'r',
+        steps: [{ key: 'review', agentId: 'codex', model: null, skipped: false }],
+      }),
     )
   })
 
@@ -181,7 +190,10 @@ describe('changing the team of a task that has begun', () => {
     await userEvent.click(dialog.getByRole('button', { name: 'Add a review' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('r', [{ key: 'review', agentId: 'codex', model: null, skipped: false }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 'r',
+        steps: [{ key: 'review', agentId: 'codex', model: null, skipped: false }],
+      }),
     )
     cleanup()
     // A plain task has no review to add; a change whose review is done takes one for what ships next.
@@ -255,7 +267,10 @@ describe('changing the team of a task that has begun', () => {
     expect(dialog.getByText('No review')).toBeTruthy()
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('r', [{ key: 'review', agentId: 'claude-code', model: 'opus', skipped: true }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 'r',
+        steps: [{ key: 'review', agentId: 'claude-code', model: 'opus', skipped: true }],
+      }),
     )
   })
 
@@ -284,9 +299,10 @@ describe('changing the team of a task that has begun', () => {
     expect(await dialog.findByRole('button', { name: /Implement:.*gpt-5\.2-codex/ })).toBeTruthy()
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('r', [
-        { key: 'implement', agentId: 'codex', model: 'gpt-5.2-codex', effort: null, skipped: false },
-      ]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 'r',
+        steps: [{ key: 'implement', agentId: 'codex', model: 'gpt-5.2-codex', effort: null, skipped: false }],
+      }),
     )
   })
 })
@@ -427,15 +443,15 @@ describe('changing a plan’s team before it begins', () => {
     expect(dialog.getByText('No review')).toBeTruthy()
 
     await userEvent.click(dialog.getByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith('plh'))
-    expect(client.changePlan).toHaveBeenCalledWith(
-      'plh',
-      [
+    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith({ planId: 'plh' }))
+    expect(client.changePlan).toHaveBeenCalledWith({
+      planId: 'plh',
+      steps: [
         { key: 'implement', agentId: 'claude-code', model: null, skipped: false },
         { key: 'review', agentId: 'codex', model: null, skipped: true },
       ],
-      null,
-    )
+      end: null,
+    })
     expect(vi.mocked(client.changePlan).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(client.startPlan).mock.invocationCallOrder[0]!)
     expect(onClose).toHaveBeenCalled()
   })
@@ -505,7 +521,7 @@ describe('changing a plan’s team before it begins', () => {
     const { client } = fakeClient()
     const counting = task({ taskId: 'c', phase: 'planned', plan: { ...card().plan!, id: 'plc' } })
     withServices(<ChangeTeam projectId="p1" task={counting} agents={agents} onClose={vi.fn()} />, client)
-    await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith('plc'))
+    await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'plc' }))
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Start' })).toBeTruthy()
   })
 
@@ -524,7 +540,9 @@ describe('changing a plan’s team before it begins', () => {
     await userEvent.click(dialog.getByRole('button', { name: /^Review:/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Remove from this step' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(client.changeTeam).toHaveBeenCalledWith('sm', [expect.objectContaining({ key: 'review', skipped: true })]))
+    await waitFor(() =>
+      expect(client.changeTeam).toHaveBeenCalledWith({ taskId: 'sm', steps: [expect.objectContaining({ key: 'review', skipped: true })] }),
+    )
     expect(client.changePlan).not.toHaveBeenCalled()
   })
 
@@ -550,11 +568,11 @@ describe('changing a plan’s team before it begins', () => {
     const { client } = fakeClient()
     const waiting = { ...queued, plan: { ...queued.plan!, preset: 'Small change' } }
     withServices(<ChangeTeam projectId="p1" task={waiting} agents={agents} onClose={vi.fn()} />, client)
-    await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith('plq'))
+    await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'plq' }))
     const dialog = within(screen.getByRole('dialog'))
     await waitFor(() => expect(dialog.getByRole('button', { name: 'Start' })).toBeTruthy())
     await userEvent.click(dialog.getByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith('plq'))
+    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith({ planId: 'plq' }))
   })
 
   it.each([
@@ -568,16 +586,16 @@ describe('changing a plan’s team before it begins', () => {
       expect(teamChangeOf(waiting)).toBe(checkout ? 'begun' : 'waits')
       withServices(<ChangeTeam projectId="p1" task={waiting} agents={agents} onClose={vi.fn()} />, client)
       const dialog = within(screen.getByRole('dialog'))
-      await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith('plq'))
+      await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith({ planId: 'plq' }))
       await userEvent.click(await dialog.findByRole('button', { name: /^Review:/ }))
       await userEvent.click(await screen.findByRole('button', { name: 'Remove from this step' }))
       await userEvent.click(dialog.getByRole('button', { name: 'Start' }))
-      await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith('plq'))
-      expect(client.changePlan).toHaveBeenCalledWith(
-        'plq',
-        expect.arrayContaining([expect.objectContaining({ key: 'review', skipped: true })]),
-        null,
-      )
+      await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith({ planId: 'plq' }))
+      expect(client.changePlan).toHaveBeenCalledWith({
+        planId: 'plq',
+        steps: expect.arrayContaining([expect.objectContaining({ key: 'review', skipped: true })]),
+        end: null,
+      })
       expect(client.changeTeam).not.toHaveBeenCalled()
     },
   )
@@ -642,14 +660,14 @@ describe('changing a plan’s team before it begins', () => {
     )
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changePlan).toHaveBeenCalledWith(
-        'plh',
-        [
+      expect(client.changePlan).toHaveBeenCalledWith({
+        planId: 'plh',
+        steps: [
           { key: 'implement', agentId: 'codex', model: null, skipped: false },
           { key: 'review', agentId: 'codex', model: null, skipped: true },
         ],
-        null,
-      ),
+        end: null,
+      }),
     )
   })
 
@@ -684,7 +702,7 @@ describe('changing a plan’s team before it begins', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Change the team…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Team' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(client.changePlan).toHaveBeenCalledWith('plh', held.plan!.steps, null))
+    await waitFor(() => expect(client.changePlan).toHaveBeenCalledWith({ planId: 'plh', steps: held.plan!.steps, end: null }))
     expect(client.startPlan).not.toHaveBeenCalled()
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Team' })).toBeNull())
   })

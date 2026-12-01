@@ -23,13 +23,13 @@ const modelOf = <T,>(client: Client, useModel: () => T) => {
 
 describe('settings saved while an earlier change is still in flight', () => {
   it.each([
-    { name: 'co-author', hook: useCoAuthor, write: 'setCoAuthor', original: true },
-    { name: 'review seal', hook: useReviewSeal, write: 'setReviewSeal', original: true },
-    { name: 'posting team reviews', hook: usePostTeamReviews, write: 'setPostTeamReviews', original: false },
-    { name: 'pausing automations', hook: useAutomationsPaused, write: 'setAutomationsPaused', original: false },
+    { name: 'co-author', hook: useCoAuthor, write: 'setCoAuthor', field: 'on', original: true },
+    { name: 'review seal', hook: useReviewSeal, write: 'setReviewSeal', field: 'on', original: true },
+    { name: 'posting team reviews', hook: usePostTeamReviews, write: 'setPostTeamReviews', field: 'on', original: false },
+    { name: 'pausing automations', hook: useAutomationsPaused, write: 'setAutomationsPaused', field: 'paused', original: false },
   ] as const)(
     'keeps the latest $name choice when an older write fails, and recovers when the latest fails',
-    async ({ hook, write, original }) => {
+    async ({ hook, write, field, original }) => {
       const { client } = fakeClient()
       const older = Promise.withResolvers<void>()
       const latest = Promise.withResolvers<void>()
@@ -51,7 +51,7 @@ describe('settings saved while an earlier change is still in flight', () => {
       expect(client.getSettings).toHaveBeenCalledTimes(2)
       act(() => result.current?.set(!original))
       await waitFor(() => expect(result.current).toMatchObject({ on: !original, failed: false }))
-      expect(keep.mock.calls.map(([on]) => on)).toEqual([!original, original, !original])
+      expect(keep.mock.calls.map(([given]) => given)).toEqual([{ [field]: !original }, { [field]: original }, { [field]: !original }])
     },
   )
 
@@ -75,7 +75,7 @@ describe('settings saved while an earlier change is still in flight', () => {
     await waitFor(() => expect(result.current).toMatchObject({ to: 'ask', failed: true }))
     act(() => result.current?.set('safe'))
     await waitFor(() => expect(result.current).toMatchObject({ to: 'safe', failed: false }))
-    expect(vi.mocked(client.setRunOutside).mock.calls.map(([to]) => to)).toEqual(['safe', 'full', 'safe'])
+    expect(vi.mocked(client.setRunOutside).mock.calls.map(([given]) => given)).toEqual([{ to: 'safe' }, { to: 'full' }, { to: 'safe' }])
   })
 
   it('keeps changes to different new-project defaults together and ignores an older refusal', async () => {

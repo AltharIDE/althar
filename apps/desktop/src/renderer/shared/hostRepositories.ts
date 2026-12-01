@@ -300,7 +300,7 @@ export const checkoutOf = async (choice: CloneChoice, host: Host, client: Client
   if (choice.here === null) return null
   const grant = await host.grantFound(choice.here.found).catch(() => null)
   if (grant === null) return null
-  const reading = await client.readFolder(grant).catch(() => null)
+  const reading = await client.readFolder({ grant }).catch(() => null)
   const [found] = reading?.kind === 'repository' ? reading.repositories : []
   const ref = found?.remote == null ? null : remoteOf(found.remote)
   return ref !== null && sameRepository({ host: ref.host, remote: ref.path }, choice) ? grant : null

@@ -27,12 +27,13 @@ import { galleryUpdateIn } from '../evidenceGallery'
 import { builtIn, descriptionsIn, evidenceOf, keptViewsIn, shownOf, unverifiedIn } from '../evidence'
 import { keptIn, sentOf } from '../lineComments'
 import { filesOf, outputOf, picturesOf } from '../handed'
-import { changeOf, field, number, parse, PRODUCTS, text } from '../changeSnapshot'
+import { changeOf, field, parse, PRODUCTS, text } from '../changeSnapshot'
 import { documentKept, documentText, outputText } from '../reading'
 import { NotFound } from '../errors'
 import { KEPT } from '../bringBack'
 import { commitsOf } from '../git'
 import { commandIn } from '../toolCalls'
+import { contentOf, type ItemContent } from '../itemContent'
 import { shortCommand } from '../shellCommands'
 import { Sessions } from '../Sessions'
 import type { Queries } from '../Queries'
@@ -45,20 +46,24 @@ import type { QueriesKit } from './kit'
  * keeps of it (`itemOf`); and an item at a time, as a window reads one it hears changed.
  */
 
+/** A tool call, as its item keeps it. */
+type ToolCallContent = ItemContent<'tool_call'>
+
 /** What a call to one of the person's MCP servers did, as its item keeps it (ADR-097); nothing for any other call. */
-const mcpOf = (kept: unknown) => {
-  const server = text(kept, 'server')
-  const tool = text(kept, 'tool')
+const mcpOf = (kept: ToolCallContent['mcp']) => {
+  const server = kept?.server ?? ''
+  const tool = kept?.tool ?? ''
   if (server === '' || tool === '') return {}
-  const words = text(kept, 'words')
-  const link = text(kept, 'link')
+  const words = kept?.words ?? ''
+  const link = kept?.link ?? ''
+  const did = kept?.did ?? ''
   return {
     mcp: {
       server,
       tool,
-      acts: field(kept, 'acts') === true,
+      acts: kept?.acts === true,
       // What it did, in words: a read kept only the tool's own name, which reads as a phrase here.
-      did: text(kept, 'did') !== tool && text(kept, 'did') !== '' ? text(kept, 'did') : toolPhrase(server, tool),
+      did: did !== tool && did !== '' ? did : toolPhrase(server, tool),
       ...(words === '' ? {} : { words }),
       ...(link.startsWith('https://') ? { link } : {}),
     },
@@ -66,19 +71,19 @@ const mcpOf = (kept: unknown) => {
 }
 
 /** A search on the web or a page read, as `threads.ts` keeps it; nothing for anything else. */
-const webOf = (kept: unknown) => {
-  const action = text(kept, 'action')
-  if (action === 'search') return { web: { action: 'search' as const, query: text(kept, 'query') } }
-  const url = text(kept, 'url')
+const webOf = (kept: ToolCallContent['web']) => {
+  const action = kept?.action
+  if (action === 'search') return { web: { action: 'search' as const, query: kept?.query ?? '' } }
+  const url = kept?.url ?? ''
   return action === 'fetch' && /^https?:\/\//.test(url) ? { web: { action: 'fetch' as const, url } } : {}
 }
 
 /** A sub-agent the agent started, as `threads.ts` keeps it, and the call that made a sub-agent's call. */
-const subAgentOf = (kept: unknown, parent: unknown) => {
-  const label = text(kept, 'label')
-  const type = text(kept, 'type')
-  const model = text(kept, 'model')
-  const said = text(kept, 'said')
+const subAgentOf = (kept: ToolCallContent['subAgent'], parent: string | undefined) => {
+  const label = kept?.label ?? ''
+  const type = kept?.type ?? ''
+  const model = kept?.model ?? ''
+  const said = kept?.said ?? ''
   return {
     ...(label === ''
       ? {}
@@ -90,19 +95,19 @@ const subAgentOf = (kept: unknown, parent: unknown) => {
             ...(said === '' ? {} : { said }),
           },
         }),
-    ...(typeof parent === 'string' && parent !== '' ? { parent } : {}),
+    ...(parent === undefined || parent === '' ? {} : { parent }),
   }
 }
 
 const COMPACTION_STATUSES = ['in_progress', 'completed', 'failed', 'cancelled'] as const
 
 /** How a compaction stood, as `threads.ts` keeps it on its notice. */
-const compactionOf = (kept: unknown) => {
-  const said = text(kept, 'status')
+const compactionOf = (kept: ItemContent<'notice'>['compaction']) => {
+  const said = kept?.status
   const status = COMPACTION_STATUSES.find((one) => one === said)
   if (status === undefined) return {}
-  const summary = text(kept, 'summary')
-  const error = text(kept, 'error')
+  const summary = kept?.summary ?? ''
+  const error = kept?.error ?? ''
   return { compaction: { status, ...(summary === '' ? {} : { summary }), ...(error === '' ? {} : { error }) } }
 }
 
@@ -111,11 +116,9 @@ type Role = typeof ROLES extends Set<infer R> ? R : never
 const isRole = (role: string): role is Role => ROLES.has(role as Role)
 
 /** A tool call's skills, as `threads.ts` keeps them. */
-const skillOf = (skill: unknown) => {
-  const names = field(skill, 'names')
-  return Array.isArray(names) && names.length > 0
-    ? { skill: { names: names.filter((name): name is string => typeof name === 'string'), reported: field(skill, 'reported') === true } }
-    : {}
+const skillOf = (skill: ToolCallContent['skill']) => {
+  const names = skill?.names ?? []
+  return names.length > 0 ? { skill: { names, reported: skill?.reported === true } } : {}
 }
 
 export interface ItemRow {
@@ -172,10 +175,6 @@ const decodeTaskAsk = Schema.decodeUnknownOption(TaskAskItem.fields.content)
 const decodeSettingChange = Schema.decodeUnknownOption(SettingChangeCard)
 const decodeModelMove = Schema.decodeUnknownOption(ModelMoveItem.fields.content)
 const decodeMergeLine = Schema.decodeUnknownOption(MergeLineItem.fields.content)
-/** The task a notice is about, which the thread links to: one its lead started (ADR-097), in one line. */
-const decodeNoticeTask = Schema.decodeUnknownOption(
-  Schema.Struct({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String }),
-)
 /** What a notice offers: parts kept as a preset, or a review a lead or the coordinator offered a task, which its buttons answer. */
 const decodeNoticeOffer = Schema.decodeUnknownOption(NoticeItem.fields.content.fields.offer)
 
@@ -186,7 +185,6 @@ const decodeNoticeOffer = Schema.decodeUnknownOption(NoticeItem.fields.content.f
  * such as a step's result, are left out.
  */
 export const itemOf = (row: ItemRow): ThreadItem | undefined => {
-  const content = parse(row.content)
   const base = {
     id: row.id,
     sequence: row.sequence,
@@ -197,15 +195,16 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
   }
   switch (row.kind) {
     case 'user_message': {
-      const comments = keptIn(field(content, 'comments'))
+      const content = contentOf('user_message', row.content) ?? {}
+      const comments = keptIn(content.comments)
       return {
         ...base,
         kind: 'user_message',
         content: {
-          text: text(content, 'text'),
-          links: Option.getOrElse(decodeLinks(field(content, 'links') ?? []), () => []),
-          pictures: picturesOf(field(content, 'pictures')),
-          files: Option.getOrElse(decodeAttached(field(content, 'files') ?? []), () => []),
+          text: content.text ?? '',
+          links: Option.getOrElse(decodeLinks(content.links ?? []), () => []),
+          pictures: picturesOf(content.pictures),
+          files: Option.getOrElse(decodeAttached(content.files ?? []), () => []),
           ...(comments.length === 0 ? {} : { comments: sentOf(row.id, comments) }),
         },
         input:
@@ -222,102 +221,97 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
     }
     case 'agent_message':
     case 'agent_thought': {
-      const answer = field(content, 'answer')
+      const content = contentOf(row.kind, row.content) ?? {}
       return {
         ...base,
         kind: row.kind,
         content: {
-          text: text(content, 'text'),
-          pictures: picturesOf(field(content, 'pictures')),
-          files: filesOf(field(content, 'files')),
-          ...(typeof answer === 'boolean' ? { answer } : {}),
+          text: content.text ?? '',
+          pictures: picturesOf(content.pictures),
+          files: filesOf(content.files),
+          ...(content.answer === undefined ? {} : { answer: content.answer }),
         },
       }
     }
     case 'tool_call': {
-      const locations = field(content, 'locations')
-      const exit = field(content, 'exit')
-      const command = commandIn(field(content, 'rawInput')) ?? null
+      const content = contentOf('tool_call', row.content) ?? {}
+      const command = commandIn(content.rawInput) ?? null
       const label = command === null ? command : shortCommand(command)
       const allowedBy = row.decision === 'allow' ? allowedByOf(row.rule) : undefined
       return {
         ...base,
         kind: 'tool_call',
         content: {
-          title: text(content, 'title'),
-          toolKind: text(content, 'kind') || 'other',
-          status: text(content, 'status') || 'pending',
+          title: content.title ?? '',
+          toolKind: content.kind || 'other',
+          status: content.status || 'pending',
           command,
           ...(label !== null && label !== command ? { label } : {}),
-          locations: (Array.isArray(locations) ? locations : []).flatMap((location) => {
-            const path = text(location, 'path')
-            const line = field(location, 'line')
-            return path === '' ? [] : [{ path, ...(typeof line === 'number' ? { line } : {}) }]
-          }),
+          locations: (content.locations ?? []).flatMap(({ path, line }) =>
+            path === undefined || path === '' ? [] : [{ path, ...(typeof line === 'number' ? { line } : {}) }],
+          ),
           declined: row.decision === 'reject',
           ...(row.decision === 'reject' && row.decidedBy ? { declinedBy: row.decidedBy } : {}),
           ...(row.decision === 'reject' && row.reason ? { declinedWhy: row.reason } : {}),
           ...(row.asks === 1 ? { asks: true } : {}),
           ...(allowedBy === undefined ? {} : { allowedBy }),
-          ...skillOf(field(content, 'skill')),
-          ...mcpOf(field(content, 'mcp')),
-          ...webOf(field(content, 'web')),
-          ...subAgentOf(field(content, 'subAgent'), field(content, 'parent')),
-          pictures: picturesOf(field(content, 'pictures')),
-          files: filesOf(field(content, 'files')),
-          output: outputOf(field(content, 'output')),
-          exit: typeof exit === 'number' ? exit : null,
+          ...skillOf(content.skill),
+          ...mcpOf(content.mcp),
+          ...webOf(content.web),
+          ...subAgentOf(content.subAgent, content.parent),
+          pictures: picturesOf(content.pictures),
+          files: filesOf(content.files),
+          output: outputOf(content.output),
+          exit: content.exit ?? null,
         },
       }
     }
     case 'plan': {
-      const entries = field(content, 'entries')
+      const content = contentOf('plan', row.content) ?? {}
       return {
         ...base,
         kind: 'plan',
-        content: {
-          entries: (Array.isArray(entries) ? entries : []).map((entry) => ({
-            content: text(entry, 'content'),
-            status: text(entry, 'status'),
-          })),
-        },
+        content: { entries: (content.entries ?? []).map((entry) => ({ content: entry.content ?? '', status: entry.status ?? '' })) },
       }
     }
     case 'notice': {
+      const content = contentOf('notice', row.content) ?? {}
       // Quota belongs in Plan usage, and blocking work keeps its actionable task state; but a handover to another model is
       // always said, where it happens: who ran out, who took over, until when (never a silent switch).
-      if (text(content, 'source') === 'runtime' && text(content, 'about') === 'limit' && field(content, 'handover') !== true)
-        return undefined
-      const severity = text(content, 'severity')
-      const description = text(content, 'description')
-      const role = text(content, 'role')
+      if (content.source === 'runtime' && content.about === 'limit' && content.handover !== true) return undefined
+      const severity = content.severity
+      const description = content.description ?? ''
+      const role = content.role ?? ''
       // Why an agent's turn failed, so the thread offers the way out that fits.
-      const failure = text(content, 'failure')
+      const failure = content.failure
       // Older threads kept the agent's explanation of a refusal as a notice; the refused call's own row says it now.
-      const title = text(content, 'title')
+      const title = content.title ?? ''
       if (title === 'Resumed after a rejection.') return undefined
       // The coordinator's offer of a preset, as a line of its own, from before its task's card offered it: the card says it now.
-      if (field(field(content, 'offer'), 'kind') === 'preset') return undefined
+      if (field(content.offer, 'kind') === 'preset') return undefined
       // What a lead's agent could see is kept for `skillsRead`, not for a chat: a line for it never reaches the window.
       if (role === 'skills') return undefined
       // What older threads said of another task (one that ended, or one changing the same files): news for the lead, not for the chat.
-      if (field(content, 'situation') !== undefined) return undefined
+      if (content.situation !== undefined) return undefined
       // Likewise the coordinator's receipt of a denial, kept by older threads.
-      if (title?.startsWith('Denied ') && description?.startsWith('By the coordinator:') && text(content, 'about') === 'permission')
-        return undefined
+      if (title.startsWith('Denied ') && description.startsWith('By the coordinator:') && content.about === 'permission') return undefined
       return {
         ...base,
         kind: 'notice',
         content: {
-          source: text(content, 'source') === 'runtime' ? 'runtime' : 'agent',
+          source: content.source === 'runtime' ? 'runtime' : 'agent',
           severity: severity === 'error' || severity === 'warning' ? severity : 'info',
-          title: text(content, 'title'),
+          title,
           description: description === '' ? null : description,
           ...(isRole(role) ? { role } : {}),
-          ...(role === 'compacted' ? compactionOf(field(content, 'compaction')) : {}),
+          ...(role === 'compacted' ? compactionOf(content.compaction) : {}),
           ...(failure === undefined || failure === '' ? {} : { failure }),
-          ...Option.match(decodeNoticeTask(field(content, 'task')), { onNone: () => ({}), onSome: (task) => ({ task }) }),
-          ...Option.match(decodeNoticeOffer(field(content, 'offer')), {
+          ...(content.task === undefined
+            ? {}
+            : {
+                task: { taskId: content.task.taskId, slug: content.task.slug, title: content.task.title, threadId: content.task.threadId },
+              }),
+          ...Option.match(decodeNoticeOffer(content.offer), {
             onNone: () => ({}),
             onSome: (offer) => (offer === undefined ? {} : { offer }),
           }),
@@ -325,22 +319,21 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
       }
     }
     case 'step_result': {
-      const step = text(content, 'step')
-      const verdict = text(content, 'verdict')
-      const findings = field(content, 'findings')
-      const round = field(content, 'round')
-      const agentId = text(content, 'agentId')
-      const model = text(content, 'model')
+      const content = contentOf('step_result', row.content) ?? {}
+      const { step, verdict, findings, model } = content
+      const agentId = content.agentId ?? ''
+      const gallery = galleryUpdateIn(content.gallery)
+      const afterMerge = content.afterMerge
       return {
         ...base,
         kind: 'step_result',
         content: {
           step: step === 'review' || step === 'settle' || step === 'publish' ? step : 'implement',
-          round: typeof round === 'number' ? round : 0,
-          summary: text(content, 'summary'),
-          change: changeOf(field(content, 'change'), text(field(content, 'change'), 'product'), false),
+          round: content.round ?? 0,
+          summary: content.summary ?? '',
+          change: changeOf(content.change, text(content.change, 'product'), false),
           verdict: verdict === 'pass' || verdict === 'changes_requested' ? verdict : null,
-          findings: (Array.isArray(findings) ? findings : []).map((finding) => {
+          findings: (findings ?? []).map((finding) => {
             const severity = text(finding, 'severity')
             const line = field(finding, 'line')
             const title = text(finding, 'title')
@@ -352,40 +345,34 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
               ...(title === '' ? {} : { title }),
             }
           }),
-          built: builtIn(field(content, 'built')),
-          evidence: evidenceOf(field(content, 'evidence')),
-          unverified: unverifiedIn(field(content, 'unverified')),
-          ...descriptionsIn(field(content, 'descriptions')),
-          ...keptViewsIn(field(content, 'keptViews')),
-          ...(galleryUpdateIn(field(content, 'gallery')) === undefined ? {} : { gallery: galleryUpdateIn(field(content, 'gallery')) }),
+          built: builtIn(content.built),
+          evidence: evidenceOf(content.evidence),
+          unverified: unverifiedIn(content.unverified),
+          ...descriptionsIn(content.descriptions),
+          ...keptViewsIn(content.keptViews),
+          ...(gallery === undefined ? {} : { gallery }),
           // A review after a merge says which pull request it read.
-          ...(text(field(content, 'afterMerge'), 'url') === ''
+          ...(afterMerge?.url === undefined || afterMerge.url === ''
             ? {}
-            : {
-                afterMerge: {
-                  url: text(field(content, 'afterMerge'), 'url'),
-                  words: text(field(content, 'afterMerge'), 'words'),
-                  ...(field(field(content, 'afterMerge'), 'kept') === true ? { kept: true } : {}),
-                },
-              }),
+            : { afterMerge: { url: afterMerge.url, words: afterMerge.words ?? '', ...(afterMerge.kept === true ? { kept: true } : {}) } }),
           agentId: agentId === '' ? null : agentId,
-          ...(model === '' ? {} : { model }),
+          ...(model === undefined || model === null || model === '' ? {} : { model }),
         },
       }
     }
     case 'pictures':
-      return { ...base, kind: 'pictures', content: { pictures: shownOf(field(content, 'pictures')) } }
+      return { ...base, kind: 'pictures', content: { pictures: shownOf(contentOf('pictures', row.content)?.pictures) } }
     case 'canvas': {
-      const canvasKind = text(content, 'canvasKind')
-      const version = field(content, 'version')
-      const note = text(content, 'note')
+      const content = contentOf('canvas', row.content) ?? {}
+      const canvasKind = content.canvasKind
+      const note = content.note ?? ''
       return {
         ...base,
         kind: 'canvas',
         content: {
-          canvasId: text(content, 'canvasId'),
-          name: text(content, 'name'),
-          title: text(content, 'title'),
+          canvasId: content.canvasId ?? '',
+          name: content.name ?? '',
+          title: content.title ?? '',
           canvasKind:
             canvasKind === 'markdown' ||
             canvasKind === 'mermaid' ||
@@ -394,36 +381,37 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
             canvasKind === 'boards'
               ? canvasKind
               : 'html',
-          version: typeof version === 'number' ? version : 1,
+          version: content.version ?? 1,
           note: note === '' ? null : note,
-          action: text(content, 'action') === 'opened' ? 'opened' : 'published',
-          open: field(content, 'open') === true,
+          action: content.action === 'opened' ? 'opened' : 'published',
+          open: content.open === true,
         },
       }
     }
     case 'artifact': {
-      const version = field(content, 'version')
+      const content = contentOf('artifact', row.content) ?? {}
       return {
         ...base,
         kind: 'artifact',
         content: {
-          taskId: text(content, 'taskId'),
-          threadId: text(content, 'threadId'),
-          projectId: text(content, 'projectId'),
-          title: text(content, 'title'),
-          version: typeof version === 'number' ? version : null,
+          taskId: content.taskId ?? '',
+          threadId: content.threadId ?? '',
+          projectId: content.projectId ?? '',
+          title: content.title ?? '',
+          version: content.version ?? null,
         },
       }
     }
     case 'question': {
+      const content = contentOf('question', row.content) ?? {}
       const payload = parse(row.questionPayload ?? '{}')
       const state = row.questionState === 'answered' ? 'answered' : row.questionState === 'open' ? 'open' : 'withdrawn'
-      const toolCallId = text(content, 'toolCallId')
+      const toolCallId = content.toolCallId ?? ''
       return {
         ...base,
         kind: 'question',
         content: {
-          attentionId: text(content, 'attentionId'),
+          attentionId: content.attentionId ?? '',
           ...questionOf(content),
           toolCallId: toolCallId === '' ? null : toolCallId,
           state,
@@ -433,13 +421,11 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
       }
     }
     case 'arrival': {
-      const source = text(content, 'source')
-      const kind = text(content, 'kind')
-      const verdict = text(content, 'verdict')
-      const failing = field(content, 'failing')
-      const product = PRODUCTS.find((candidate) => candidate === source)
+      const content = contentOf('arrival', row.content) ?? {}
+      const { verdict } = content
+      const product = PRODUCTS.find((candidate) => candidate === content.source)
       const kinds = ['comment', 'review', 'checks', 'merged', 'closed', 'ready'] as const
-      const what = kinds.find((candidate) => candidate === kind)
+      const what = kinds.find((candidate) => candidate === content.kind)
       if (product === undefined || what === undefined) return undefined
       return {
         ...base,
@@ -447,133 +433,125 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
         content: {
           source: product,
           kind: what,
-          from: text(content, 'from') || null,
-          where: text(content, 'where'),
-          text: text(content, 'text') || null,
+          from: content.from || null,
+          where: content.where ?? '',
+          text: content.text || null,
           verdict: verdict === 'approved' || verdict === 'changes_requested' || verdict === 'commented' ? verdict : null,
-          path: text(content, 'path') || null,
-          line: number(content, 'line'),
-          passed: number(content, 'passed'),
-          failed: number(content, 'failed'),
-          failing: Array.isArray(failing) ? failing.filter((name) => typeof name === 'string') : [],
-          logs: logsShown(field(content, 'logs')),
-          url: text(content, 'url') || null,
-          outsider: field(content, 'outsider') === true,
+          path: content.path || null,
+          line: content.line ?? null,
+          passed: content.passed ?? null,
+          failed: content.failed ?? null,
+          failing: (content.failing ?? []).filter((name): name is string => typeof name === 'string'),
+          logs: logsShown(content.logs),
+          url: content.url || null,
+          outsider: content.outsider === true,
         },
       }
     }
     case 'run': {
-      const ended = field(content, 'ended')
-      const code = field(ended, 'code')
-      const ref = field(content, 'ref')
-      const kind = field(ref, 'kind')
+      const content = contentOf('run', row.content) ?? {}
+      const { ended, ref } = content
+      const kind = ref?.kind
       return {
         ...base,
         kind: 'run',
         content: {
-          launchId: text(content, 'launchId'),
-          taskId: text(content, 'taskId') || null,
-          runnableId: text(content, 'runnableId') || null,
-          name: text(content, 'name') || null,
-          where: text(content, 'where'),
+          launchId: content.launchId ?? '',
+          taskId: content.taskId || null,
+          runnableId: content.runnableId || null,
+          name: content.name || null,
+          where: content.where ?? '',
           // A branch's or a pull request's run (ADR-066): what it is at a glance, and what was asked for, to run it again.
-          branch: text(content, 'branch') || null,
-          ref: kind === 'branch' || kind === 'pull_request' ? { kind, which: text(ref, 'which') } : null,
-          command: text(content, 'command'),
-          url: text(content, 'url') || null,
-          startedAt: text(content, 'startedAt'),
+          branch: content.branch || null,
+          ref: kind === 'branch' || kind === 'pull_request' ? { kind, which: ref?.which ?? '' } : null,
+          command: content.command ?? '',
+          url: content.url || null,
+          startedAt: content.startedAt ?? '',
           ended:
-            typeof ended === 'object' && ended !== null
-              ? {
-                  at: text(ended, 'at'),
-                  code: typeof code === 'number' ? code : null,
-                  stopped: field(ended, 'stopped') === true,
-                  last: text(ended, 'last') || null,
-                }
-              : null,
+            ended === undefined || ended === null
+              ? null
+              : { at: ended.at ?? '', code: ended.code ?? null, stopped: ended.stopped === true, last: ended.last || null },
         },
       }
     }
     // An issue draft's card: Althar writes it whole with each change to the draft.
     case 'issue_draft':
-      return Option.match(decodeDraft(content), {
+      return Option.match(decodeDraft(parse(row.content)), {
         onNone: () => undefined,
         onSome: (card) => ({ ...base, kind: 'issue_draft' as const, content: card }),
       })
     // An automation's card, written whole as the coordinator proposes or changes it, and kept current with where it stands.
     case 'automation':
-      return Option.match(decodeAutomation(content), {
+      return Option.match(decodeAutomation(parse(row.content)), {
         onNone: () => undefined,
         onSome: (card): ThreadItem => ({ ...base, kind: 'automation', content: card }),
       })
     // Changes to issues, written whole with each change, as an issue draft's card is.
     case 'issue_changes':
-      return Option.match(decodeIssueChanges(content), {
+      return Option.match(decodeIssueChanges(parse(row.content)), {
         onNone: () => undefined,
         onSome: (card): ThreadItem => ({ ...base, kind: 'issue_changes', content: card }),
       })
     // A review draft's card, written whole with each change to the draft, as an issue draft's is.
     case 'review_draft':
-      return Option.match(decodeReviewDraft(content), {
+      return Option.match(decodeReviewDraft(parse(row.content)), {
         onNone: () => undefined,
         onSome: (card): ThreadItem => ({ ...base, kind: 'review_draft', content: card }),
       })
     case 'push_request':
       // Althar writes it whole, as the contract has it; one that doesn't read so is left out.
-      return Option.match(decodePushRequest(content), {
+      return Option.match(decodePushRequest(parse(row.content)), {
         onNone: () => undefined,
         onSome: (asked): ThreadItem => ({ ...base, kind: 'push_request', content: asked }),
       })
     // The coordinator asking the person to move a task on, written whole as it is asked and answered.
     case 'task_ask':
-      return Option.match(decodeTaskAsk(content), {
+      return Option.match(decodeTaskAsk(parse(row.content)), {
         onNone: () => undefined,
         onSome: (asked): ThreadItem => ({ ...base, kind: 'task_ask', content: asked }),
       })
     // A setting changed, or a change that loosens what asks waiting on the person's card (SettingsTools.ts).
     case 'setting':
-      return Option.match(decodeSettingChange(content), {
+      return Option.match(decodeSettingChange(parse(row.content)), {
         onNone: () => undefined,
         onSome: (card): ThreadItem => ({ ...base, kind: 'setting', content: card }),
       })
     // Auto's line on moving the lead to a lighter model (modelMoves.ts), written whole, and kept current with the person's keep.
     case 'model_move':
-      return Option.match(decodeModelMove(content), {
+      return Option.match(decodeModelMove(parse(row.content)), {
         onNone: () => undefined,
         onSome: (move): ThreadItem => ({ ...base, kind: 'model_move', content: move }),
       })
     // The merge line for a branch (MergeLine.ts), kept current in place.
     case 'merge_line':
-      return Option.match(decodeMergeLine(content), {
+      return Option.match(decodeMergeLine(parse(row.content)), {
         onNone: () => undefined,
         onSome: (card): ThreadItem => ({ ...base, kind: 'merge_line', content: card }),
       })
     case 'setup': {
-      const ended = field(content, 'ended')
-      const code = field(ended, 'code')
+      const content = contentOf('setup', row.content) ?? {}
+      const { ended } = content
       // The files a recorded setup names that it couldn't copy, which fail it as they fail the lead's (Setups.ts).
-      const missing = field(ended, 'missing')
+      const missing = ended?.missing ?? []
       return {
         ...base,
         kind: 'setup',
         content: {
-          repository: text(content, 'repository'),
-          command: text(content, 'command'),
-          kept: field(content, 'kept') === true,
-          startedAt: text(content, 'startedAt'),
+          repository: content.repository ?? '',
+          command: content.command ?? '',
+          kept: content.kept === true,
+          startedAt: content.startedAt ?? '',
           ended:
-            typeof ended === 'object' && ended !== null
-              ? {
-                  at: text(ended, 'at'),
-                  code: typeof code === 'number' ? code : null,
-                  timedOut: field(ended, 'timedOut') === true,
-                  stopped: field(ended, 'stopped') === true,
-                  last: text(ended, 'last') || null,
-                  ...(Array.isArray(missing) && missing.length > 0
-                    ? { missing: missing.filter((one): one is string => typeof one === 'string') }
-                    : {}),
-                }
-              : null,
+            ended === undefined || ended === null
+              ? null
+              : {
+                  at: ended.at ?? '',
+                  code: ended.code ?? null,
+                  timedOut: ended.timedOut === true,
+                  stopped: ended.stopped === true,
+                  last: ended.last || null,
+                  ...(missing.length > 0 ? { missing } : {}),
+                },
         },
       }
     }
@@ -583,7 +561,7 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
 }
 
 /** A thread's items one by one, as a window reads each it hears changed; what a command printed; a document an agent wrote. */
-export const itemReads = ({ run, itemRows, worktreesOf }: QueriesKit, { cardOf }: Cards) => {
+export const itemReads = ({ run, onReaders, itemRows, worktreesOf }: QueriesKit, { cardOf }: Cards) => {
   /**
    * One item, read by id, as a window does each one it hears changed: null for one the thread keeps for Althar and never
    * shows (what a lead could see, say), which is there, only not for the window; not found, one that isn't.
@@ -603,40 +581,47 @@ export const itemReads = ({ run, itemRows, worktreesOf }: QueriesKit, { cardOf }
     )
 
   return {
-    item: (threadId, itemId) => run(item(threadId, itemId)),
-    shown: (threadId, itemId) => run(shown(threadId, itemId)),
+    item: (threadId, itemId) => run(onReaders(item(threadId, itemId))),
+    shown: (threadId, itemId) => run(onReaders(shown(threadId, itemId))),
     // A command still running is read from what it has printed so far; one that ended, from what was kept.
     output: (threadId, itemId) =>
       run(
-        Effect.gen(function* () {
-          const soFar = yield* (yield* Sessions).outputSoFar(threadId, itemId)
-          return Option.isSome(soFar) ? { text: soFar.value.text, dropped: soFar.value.dropped } : yield* outputText(threadId, itemId)
-        }),
+        onReaders(
+          Effect.gen(function* () {
+            const soFar = yield* (yield* Sessions).outputSoFar(threadId, itemId)
+            return Option.isSome(soFar) ? { text: soFar.value.text, dropped: soFar.value.dropped } : yield* outputText(threadId, itemId)
+          }),
+        ),
       ),
     document: (threadId, path) =>
       run(
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          // A task's documents are in its worktrees here; the coordinator writes none.
-          const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
-          if (thread?.taskId == null) return yield* new NotFound({ kind: 'document', id: path })
-          const worktrees = yield* worktreesOf(thread.taskId)
-          // Whose it is: the worktree an absolute path is in, else the first.
-          const owner = isAbsolute(path)
-            ? worktrees.find((worktree) => path === worktree.path || path.startsWith(`${worktree.path}${sep}`))
-            : worktrees[0]
-          // Its folder removed once it finished, a document it committed reads from the commit kept as it went (ADR-056).
-          if (owner !== undefined && owner.state === 'cleaned' && owner.root !== null && !existsSync(owner.path)) {
-            const [kept = null, branch = null] = yield* commitsOf(owner.root, [`${KEPT}${owner.workspaceId}`, `refs/heads/${owner.branch}`])
-            const head = kept ?? branch
-            if (head === null) return yield* new NotFound({ kind: 'document', id: path })
-            return yield* documentKept(path, { root: owner.root, head, worktree: owner.path })
-          }
-          return yield* documentText(
-            path,
-            worktrees.map((worktree) => worktree.path),
-          )
-        }),
+        onReaders(
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            // A task's documents are in its worktrees here; the coordinator writes none.
+            const [thread] = yield* sql<{ taskId: string | null }>`SELECT task_id FROM threads WHERE id = ${threadId}`
+            if (thread?.taskId == null) return yield* new NotFound({ kind: 'document', id: path })
+            const worktrees = yield* worktreesOf(thread.taskId)
+            // Whose it is: the worktree an absolute path is in, else the first.
+            const owner = isAbsolute(path)
+              ? worktrees.find((worktree) => path === worktree.path || path.startsWith(`${worktree.path}${sep}`))
+              : worktrees[0]
+            // Its folder removed once it finished, a document it committed reads from the commit kept as it went (ADR-056).
+            if (owner !== undefined && owner.state === 'cleaned' && owner.root !== null && !existsSync(owner.path)) {
+              const [kept = null, branch = null] = yield* commitsOf(owner.root, [
+                `${KEPT}${owner.workspaceId}`,
+                `refs/heads/${owner.branch}`,
+              ])
+              const head = kept ?? branch
+              if (head === null) return yield* new NotFound({ kind: 'document', id: path })
+              return yield* documentKept(path, { root: owner.root, head, worktree: owner.path })
+            }
+            return yield* documentText(
+              path,
+              worktrees.map((worktree) => worktree.path),
+            )
+          }),
+        ),
       ),
   } satisfies Partial<Queries['Service']>
 }

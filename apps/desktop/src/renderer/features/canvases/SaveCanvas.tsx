@@ -137,12 +137,12 @@ export function SaveCanvas({
             const repository = repositories.data?.find((one) => one.id === repositoryId)?.name ?? home?.repository ?? ''
             show((one) => savingOf(one, { repositoryId, repository, path, how, follow }))
             setOpen(false)
-            settle(client.saveCanvas({ canvasId: summary.id, repositoryId, path, how, follow, makeHome }))
+            settle(client.saveCanvas({ canvasId: summary.id, repositoryId, path, how, follow, ...(makeHome ? { makeHome } : {}) }))
           }}
           onStop={() => {
             show((one) => ({ ...one, saved: null }))
             setOpen(false)
-            settle(client.stopSavingCanvas(summary.id))
+            settle(client.stopSavingCanvas({ canvasId: summary.id }))
           }}
           onSettings={() => {
             setOpen(false)

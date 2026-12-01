@@ -41,7 +41,7 @@ export function HelperWork({ threadId }: { threadId: string }) {
   const { client } = useServices()
   const read = useQuery({
     queryKey: ['helper-work', threadId],
-    queryFn: () => client.getThread(threadId, { limit: SHOWN }),
+    queryFn: () => client.getThread({ threadId, limit: SHOWN }),
     refetchInterval: EVERY,
   })
   if (read.isError) return <p className={s.work}>{helperWorkText.failed}</p>

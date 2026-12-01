@@ -14,6 +14,7 @@ import { Changes } from './Changes'
 import { type Agents, RuntimeConfig } from './Config'
 import { suggestedCoordinator } from './coordinatorChoice'
 import { branchFor, ruleOf } from './conventions'
+import { BROUGHT_TOOLS, broughtTool } from './broughtTools'
 import { type Message, transcriptOf } from './elsewhere/conversations'
 import { type FoundConversation, type FoundWorktree, lookAt } from './elsewhere/look'
 import { openElsewhere } from './elsewhere/open'
@@ -27,6 +28,7 @@ import { fact, timestamp } from './records'
 import { indexTask } from './searchRows'
 import type { SignIns } from './SignIns'
 import { addItem } from './threads'
+import { type ItemContent, storedOf } from './itemContent'
 
 /*
  * Bringing in other tools' work (docs/decisions/workspaces-and-runs.md,
@@ -291,10 +293,10 @@ export class Elsewhere extends Context.Service<
         })
 
       /** An item in a thread, at the time it was said there: after what the thread has, in the order it is brought in. */
-      const addAt = (
+      const addAt = <K extends 'user_message' | 'agent_message' | 'notice'>(
         place: { readonly projectId: ProjectId; readonly threadId: string },
-        kind: 'user_message' | 'agent_message' | 'notice',
-        content: unknown,
+        kind: K,
+        content: ItemContent<K>,
         at: string,
         userInputId: string | null = null,
       ) =>
@@ -306,7 +308,7 @@ export class Elsewhere extends Context.Service<
             INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, content, created_at)
             VALUES (${id}, ${place.projectId}, ${place.threadId},
               (SELECT coalesce(max(sequence), 0) + 1 FROM thread_items WHERE thread_id = ${place.threadId}),
-              ${kind}, ${userInputId}, ${JSON.stringify(content)}, ${at})`
+              ${kind}, ${userInputId}, ${storedOf(kind, content)}, ${at})`
           yield* ledger.notify({ projectId: place.projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: 1 })
           return id
         })
@@ -905,12 +907,12 @@ export class Elsewhere extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const brought = yield* sql<{ key: string }>`
             SELECT i.key FROM brought_in i JOIN threads t ON t.task_id = i.task_id
-            WHERE t.id = ${threadId} AND i.kind = 'conversation' AND i.tool IN ('claude_code', 'codex')`
+            WHERE t.id = ${threadId} AND i.kind = 'conversation' AND i.tool IN ${sql.in(BROUGHT_TOOLS.map((one) => one.tool))}`
           // Keyed `<agent>:<id>` (look.ts).
           const conversations = brought.flatMap(({ key }) => {
             const at = key.indexOf(':')
-            const agent = key.slice(0, at)
-            return agent === 'claude_code' || agent === 'codex' ? [{ agent, id: key.slice(at + 1) } as const] : []
+            const agent = broughtTool(key.slice(0, at))?.tool
+            return agent === undefined ? [] : [{ agent, id: key.slice(at + 1) } as const]
           })
           return yield* openElsewhere(conversations, places)
         }).pipe(

@@ -166,7 +166,7 @@ export function FirstConnectionsView({ projectId, project, model, className }: F
     queries: codes.map((code) => ({
       queryKey: keyOf(code),
       // For this project alone: where its own work is pushed, never another project's destinations on the same host.
-      queryFn: () => client.checkConnection(code.connection.id, project),
+      queryFn: () => client.checkConnection({ connectionId: code.connection.id, project }),
       enabled: canCall(client, 'CheckConnection'),
       staleTime: 5 * 60_000,
       retry: false,

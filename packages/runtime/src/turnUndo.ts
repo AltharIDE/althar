@@ -247,8 +247,8 @@ export const undoConversation = (input: { readonly envelope: CommandEnvelope; re
               WHERE thread_id = ${target.threadId} AND undone_at = ${at} AND user_input_id IS NOT NULL)))`
           // Outstanding permission/question cards from the discarded suffix must not reach a new session.
           yield* sql`UPDATE attention_requests SET state = 'withdrawn' WHERE task_id = ${target.taskId} AND state = 'open'
-            AND (json_extract(payload, '$.threadId') = ${target.threadId} OR id IN (
-              SELECT json_extract(content, '$.attentionId') FROM thread_items
+            AND (thread_id = ${target.threadId} OR id IN (
+              SELECT subject_id FROM thread_items
               WHERE thread_id = ${target.threadId} AND undone_at = ${at} AND kind = 'question'))`
           const [version] = yield* sql<{
             version: number

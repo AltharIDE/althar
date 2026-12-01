@@ -78,7 +78,7 @@ export const useLineComments = (
   const diffs = useQueries({
     queries: paths.map((path) => ({
       queryKey: ['draft-diff', taskId, path, moved],
-      queryFn: () => client.behind(() => client.getFileDiff(taskId ?? '', path)),
+      queryFn: () => client.behind(() => client.getFileDiff({ taskId: taskId ?? '', path })),
       enabled: taskId !== null,
       gcTime: 0,
     })),
@@ -102,7 +102,7 @@ export const useLineComments = (
   useEffect(() => {
     if (!open || taskId === null) return
     let current = true
-    client.getLineComments(taskId).then(
+    client.getLineComments({ taskId }).then(
       (answer) => {
         if (current) setSent({ taskId, comments: answer.comments })
       },

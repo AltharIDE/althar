@@ -15,7 +15,6 @@ import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
 import { FastLane } from '../src/fastLane'
 import { Instance } from '../src/Instance'
-import { Live } from '../src/Live'
 import { MergeReviews } from '../src/MergeReviews'
 import { Models } from '../src/Models'
 import { Policies } from '../src/Policies'
@@ -26,7 +25,7 @@ import { mergeCopyOf } from '../src/reviewCopy'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import type { ToolAccess } from '../src/ToolServer'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, turns, until } from './support'
+import { callTool, endTurn, fakeConnectors, HOST, hosted, items, runtime, settle, turns, until } from './support'
 
 /*
  * The edges of the review after a merge, in the same task (a task is a
@@ -802,9 +801,9 @@ describe('the review after a merge, at its edges', () => {
       const reviewer = yield* reviewerThread(task.taskId)
       yield* reviewing(reviewer)
       // Its first turn fails, out of reach: owed, once, with a wait before the next try.
-      yield* (yield* Live).publish({ _tag: 'TurnEnded', threadId: reviewer, turnId: 'turn', state: 'failed', errorClass: 'unreachable' })
-      const failed = yield* until(reviewOf(task.url), (row) => row?.state === 'owed')
-      assert.strictEqual(failed?.attempts, 1)
+      yield* endTurn({ threadId: reviewer, turnId: 'turn', state: 'failed', errorClass: 'unreachable' })
+      yield* settle()
+      assert.deepInclude(yield* reviewOf(task.url), { state: 'owed', attempts: 1 })
       // Listened to again at once, it isn't started again, whatever the number of listening turns.
       yield* (yield* FastLane).retryPendingReviews()
       yield* (yield* FastLane).retryPendingReviews()

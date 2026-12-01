@@ -191,6 +191,8 @@ CREATE TABLE attention_requests (
   expires_at TEXT CHECK (expires_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   answered_at TEXT CHECK (answered_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+  thread_id TEXT,
+  provider_session_id TEXT,
   CHECK ((kind = 'permission') = (permission_request_id IS NOT NULL)),
   FOREIGN KEY (task_id, project_id) REFERENCES tasks (id, project_id),
   FOREIGN KEY (node_attempt_id, project_id) REFERENCES node_attempts (id, project_id),
@@ -201,7 +203,11 @@ CREATE TABLE attention_requests (
 
 CREATE INDEX attention_requests_by_project ON attention_requests (project_id, state);
 
+CREATE INDEX attention_requests_by_session ON attention_requests (provider_session_id) WHERE provider_session_id IS NOT NULL;
+
 CREATE INDEX attention_requests_by_task ON attention_requests (task_id);
+
+CREATE INDEX attention_requests_by_thread ON attention_requests (thread_id) WHERE thread_id IS NOT NULL;
 
 CREATE TABLE automation_definitions (
   automation_id TEXT NOT NULL,
@@ -1731,6 +1737,7 @@ CREATE TABLE thread_items (
   created_at TEXT NOT NULL CHECK (created_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   undone_at TEXT,
+  subject_id TEXT,
   UNIQUE (thread_id, sequence),
   CHECK ((kind = 'user_message') = (user_input_id IS NOT NULL)),
   CHECK ((kind = 'tool_call') = (tool_call_id IS NOT NULL)),
@@ -1756,6 +1763,8 @@ CREATE UNIQUE INDEX one_item_per_tool_call ON thread_items (provider_session_id,
 
 CREATE INDEX thread_items_by_delivery ON thread_items (delivery_id, kind) WHERE delivery_id IS NOT NULL;
 
+CREATE INDEX thread_items_by_subject ON thread_items (subject_id) WHERE subject_id IS NOT NULL;
+
 CREATE INDEX thread_items_by_thread_date ON thread_items (thread_id, created_at DESC);
 
 CREATE INDEX thread_items_by_user_input ON thread_items (user_input_id) WHERE user_input_id IS NOT NULL;
@@ -1773,8 +1782,6 @@ CREATE INDEX thread_items_search_passages ON thread_items (id DESC) WHERE kind I
 CREATE INDEX thread_items_setups ON thread_items (kind) WHERE kind = 'setup';
 
 CREATE INDEX thread_items_setups_by_thread ON thread_items (thread_id, sequence DESC) WHERE kind = 'setup';
-
-CREATE INDEX thread_items_task_cards ON thread_items (json_extract(content, '$.taskId')) WHERE kind = 'task';
 
 CREATE INDEX thread_items_tool_calls ON thread_items (thread_id, sequence) WHERE kind = 'tool_call';
 

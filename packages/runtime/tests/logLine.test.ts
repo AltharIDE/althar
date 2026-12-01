@@ -1,11 +1,11 @@
-import { GitFailed } from '@althar/runtime'
 import { Cause, Effect, Logger } from 'effect'
 import { describe, expect, it } from 'vitest'
 
-import { logLine } from '../src/runtime/logging'
+import { GitFailed } from '../src/errors'
+import { logLine } from '../src/logFile'
 
 /*
- * The runtime's log line for a git failure (runtime.log): besides its stack,
+ * The runtime's log line for a git failure (runtime.log, cli.log): besides its stack,
  * the command's arguments, where it ran and all git said, as fields, and
  * nothing that signs Althar in.
  */

@@ -65,9 +65,9 @@ export class Ledger extends Context.Service<
     /**
      * Listens for the feed to grow, from now until the scope closes: the
      * effect it gives waits until something is added, or returns at once if
-     * something was since it last returned. A reader woken by a write inside a
-     * transaction reads after the commit, since the store's one connection is
-     * held by the transaction until then.
+     * something was since it last returned. It wakes once what was added is
+     * committed (a transaction's as it ends, and not at all where it is rolled
+     * back), so a reader on any connection reads what woke it.
      */
     readonly listen: Effect.Effect<Effect.Effect<void>, never, Scope.Scope>
   }
@@ -77,9 +77,12 @@ export class Ledger extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const crypto = yield* Crypto.Crypto
-      // Each listener needs only to know something was added since it last looked.
+      // Each listener needs only to know something was added since it last looked, and is told once it is committed: as
+      // its transaction ends, or at once outside one, or from a fiber a transaction left going as it ended, whose write
+      // that end can't wait for.
       const grew = yield* PubSub.sliding<void>(1)
-      const signal = PubSub.publish(grew, undefined)
+      const publish = Effect.asVoid(PubSub.publish(grew, undefined))
+      const signal = sql.afterCommit(publish).pipe(Effect.catchDefect(() => publish))
 
       /*
        * A change on the feed, with its checkpoint made in the same statement:

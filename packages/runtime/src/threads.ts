@@ -3,7 +3,7 @@ import { relative } from 'node:path'
 
 import { toolPhrase } from '@althar/contracts'
 import { Ids, newId, type ProjectId, type ThreadItemKind } from '@althar/domain'
-import { Ledger } from '@althar/persistence-sqlite'
+import { canonicalJson, Ledger } from '@althar/persistence-sqlite'
 import {
   answerWords,
   type FieldAnswer,
@@ -30,10 +30,12 @@ import {
   printedIn,
   together,
 } from './handed'
+import { broughtTool } from './broughtTools'
 import { diagnosticIn, diagnosticOf, printedFields } from './diagnostics'
 import { commandIn, essentials, stoppedIn } from './toolCalls'
 import { changeLinesWords } from './issueChangeWords'
 import { change, timestamp } from './records'
+import { asKept, contentOf, type ItemContent, storedOf, subjectOf } from './itemContent'
 import { indexThread } from './searchRows'
 import { mcpActOf } from './mcpActs'
 import { toolCallMoved } from './toolMoves'
@@ -49,9 +51,9 @@ const WORDS_KEPT = 600
  */
 const mcpKept = (
   event: Extract<SessionEvent, { _tag: 'ToolCall' | 'ToolCallUpdate' }>,
-  stored: Readonly<Record<string, unknown>> | undefined,
-): { readonly mcp?: Readonly<Record<string, unknown>> } => {
-  const had = typeof stored?.mcp === 'object' && stored.mcp !== null ? (stored.mcp as Readonly<Record<string, unknown>>) : undefined
+  stored: ToolCallContent | undefined,
+): Pick<ToolCallContent, 'mcp'> => {
+  const had = stored?.mcp
   const call =
     event.mcp ?? (typeof had?.server === 'string' && typeof had.tool === 'string' ? { server: had.server, tool: had.tool } : undefined)
   if (call === undefined) return {}
@@ -85,10 +87,9 @@ export const SUMMARY_KEPT = 20_000
  */
 const subAgentKept = (
   event: Extract<SessionEvent, { _tag: 'ToolCall' | 'ToolCallUpdate' }>,
-  stored: Readonly<Record<string, unknown>> | undefined,
-): { readonly subAgent?: Readonly<Record<string, unknown>> } => {
-  const had =
-    typeof stored?.subAgent === 'object' && stored.subAgent !== null ? (stored.subAgent as Readonly<Record<string, unknown>>) : undefined
+  stored: ToolCallContent | undefined,
+): Pick<ToolCallContent, 'subAgent'> => {
+  const had = stored?.subAgent
   if (event.subAgent === undefined && had === undefined) return {}
   const ended = event.status === 'completed' || event.status === 'failed'
   const report = ended
@@ -110,10 +111,10 @@ const subAgentKept = (
 /** A web call as it stands: a search an update says no query of keeps the query it had. */
 const webKept = (
   event: Extract<SessionEvent, { _tag: 'ToolCall' | 'ToolCallUpdate' }>,
-  stored: Readonly<Record<string, unknown>> | undefined,
-): { readonly web?: unknown } => {
+  stored: ToolCallContent | undefined,
+): Pick<ToolCallContent, 'web'> => {
   if (event.web === undefined) return {}
-  const had = stored?.web as { readonly action?: unknown; readonly query?: unknown } | undefined
+  const had = stored?.web
   const empty = event.web.action === 'search' && event.web.query === ''
   return empty && had?.action === 'search' && typeof had.query === 'string' && had.query !== '' ? {} : { web: event.web }
 }
@@ -142,6 +143,9 @@ const linkIn = (output: unknown): string | undefined => {
 
 export type ItemKind = ThreadItemKind
 
+/** A tool call, as its item keeps it. */
+type ToolCallContent = ItemContent<'tool_call'>
+
 export interface ItemPlace {
   readonly projectId: ProjectId
   readonly threadId: string
@@ -157,11 +161,11 @@ export interface ItemPlace {
   readonly leadId?: string
 }
 
-/** Adds an item at the end of the thread. */
-export const addItem = (
+/** Adds an item at the end of the thread, with what its kind keeps (`itemContent.ts`). */
+export const addItem = <K extends ItemKind>(
   place: ItemPlace,
-  kind: ItemKind,
-  content: unknown,
+  kind: K,
+  content: ItemContent<K>,
   /** What it answers, and its id where the caller made it first, to keep what belongs to it before it is added. */
   links: { readonly toolCallId?: string; readonly userInputId?: string; readonly id?: string } = {},
 ) =>
@@ -172,11 +176,11 @@ export const addItem = (
     yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* sql`
-          INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, delivery_id, provider_session_id, tool_call_id, content, created_at)
+          INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, delivery_id, provider_session_id, tool_call_id, content, subject_id, created_at)
           VALUES (${id}, ${place.projectId}, ${place.threadId},
             (SELECT coalesce(max(sequence), 0) + 1 FROM thread_items WHERE thread_id = ${place.threadId}),
             ${kind}, ${links.userInputId ?? null}, ${place.deliveryId ?? null}, ${place.sessionId ?? null}, ${links.toolCallId ?? null},
-            ${JSON.stringify(content)}, ${yield* timestamp})`
+            ${storedOf(kind, content)}, ${subjectOf(kind, content)}, ${yield* timestamp})`
         yield* ledger.notify({ projectId: place.projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: 1 })
         // What the person asks of a task, and what its lead reports, are what it is found by.
         if (kind === 'user_message' || kind === 'step_result') yield* indexThread(place.threadId)
@@ -210,8 +214,8 @@ export const moveToEnd = (projectId: ProjectId, threadId: string, id: string, af
     )
   })
 
-/** Replaces an item's content. */
-export const updateItem = (projectId: ProjectId, id: string, content: unknown) =>
+/** Replaces an item's content, with what its kind keeps (`itemContent.ts`). */
+export const updateItem = <K extends ItemKind>(projectId: ProjectId, id: string, kind: K, content: ItemContent<K>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     const ledger = yield* Ledger
@@ -224,7 +228,7 @@ export const updateItem = (projectId: ProjectId, id: string, content: unknown) =
             ? []
             : yield* sql<{ threadId: string; kind: string; status: unknown }>`
                 SELECT thread_id, kind, json_extract(content, '$.status') AS status FROM thread_items WHERE id = ${id}`
-        const revision = yield* change('thread_items', id, { content: JSON.stringify(content) })
+        const revision = yield* change('thread_items', id, { content: storedOf(kind, content), subjectId: subjectOf(kind, content) })
         yield* ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: revision })
         return was !== undefined && was.kind === 'tool_call' && was.status !== status ? was.threadId : null
       }),
@@ -242,7 +246,7 @@ const waitingFor = (sessionId: string, toolCallId: string) =>
     const rows = yield* sql<{ id: string; content: string }>`
       SELECT id, content FROM thread_items
       WHERE provider_session_id = ${sessionId} AND kind = 'tool_call' AND json_extract(content, '$.parentCall') = ${toolCallId}`
-    return rows.map((row) => ({ id: row.id, content: JSON.parse(row.content) as Record<string, unknown> }))
+    return rows.map((row) => ({ id: row.id, content: contentOf('tool_call', row.content) ?? {} }))
   })
 
 /** A session's tool call, as the thread keeps it, and the revision it is at. */
@@ -254,9 +258,7 @@ export const toolItem = (sessionId: string, toolCallId: string) =>
       content: string
       revision: number
     }>`SELECT id, content, revision FROM thread_items WHERE provider_session_id = ${sessionId} AND tool_call_id = ${toolCallId}`
-    return row === undefined
-      ? undefined
-      : { id: row.id, content: JSON.parse(row.content) as Record<string, unknown>, revision: row.revision }
+    return row === undefined ? undefined : { id: row.id, content: contentOf('tool_call', row.content) ?? {}, revision: row.revision }
   })
 
 /** How much of an Althar tool's input, and of its error, a thread keeps of a call made inside another tool. */
@@ -279,9 +281,10 @@ export const keepAltharCall = (
       WHERE thread_id = ${place.threadId} AND provider_session_id = ${place.sessionId} AND kind = 'tool_call'
       ORDER BY sequence DESC LIMIT 8`
     for (const row of open) {
-      const content = JSON.parse(row.content) as Record<string, unknown>
+      const content = contentOf('tool_call', row.content) ?? {}
       const running = content.status === 'pending' || content.status === 'in_progress'
-      const bare = content.rawInput === undefined || Object.keys(content.rawInput as object).length === 0
+      const bare =
+        content.rawInput === undefined || (typeof content.rawInput === 'object' && Object.keys(content.rawInput ?? {}).length === 0)
       if (content.kind !== 'execute' || !running || !bare) continue
       const shown = (value: unknown) => {
         const text = typeof value === 'string' ? value : (JSON.stringify(value) ?? '')
@@ -296,10 +299,15 @@ export const keepAltharCall = (
         input,
         ...(call.error === undefined ? {} : { error: shown(call.error) }),
       }
-      const before = Array.isArray(content.althar) ? content.althar : []
-      return yield* updateItem(place.projectId, row.id, { ...content, althar: [...before, kept] })
+      // The calls it kept as it kept them, those of another shape too.
+      const had = asKept(content, 'althar')
+      const before = (Array.isArray(had) ? had : []) as NonNullable<ToolCallContent['althar']>
+      return yield* updateItem(place.projectId, row.id, 'tool_call', { ...content, althar: [...before, kept] })
     }
   })
+
+/** Whether two contents say the same, whatever the order of their fields: one read from the store has its schema's. */
+const sameContent = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b)
 
 /** Whether a path is inside a folder: the folder itself isn't. */
 const inside = (path: string, folder: string) => path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
@@ -322,12 +330,7 @@ interface ShownSkill extends SeenSkill {
 interface SkillsLine {
   readonly id: string
   readonly sessionId: string | null
-  readonly content: {
-    readonly title: string
-    readonly lead?: string
-    readonly hidden?: boolean
-    readonly skills: ReadonlyArray<ShownSkill>
-  }
+  readonly content: ItemContent<'notice'>
 }
 
 /** The thread's lines of what its lead could see, newest first. Each carries its whole list, which `skillsRead` reads from the latest. */
@@ -338,14 +341,18 @@ const skillsLines = (threadId: string) =>
       SELECT id, content, provider_session_id FROM thread_items
       WHERE thread_id = ${threadId} AND kind = 'notice' AND json_extract(content, '$.role') = 'skills'
       ORDER BY sequence DESC`
-    return rows.map((row): SkillsLine => ({ id: row.id, sessionId: row.providerSessionId, content: JSON.parse(row.content) }))
+    return rows.map((row): SkillsLine => ({
+      id: row.id,
+      sessionId: row.providerSessionId,
+      content: contentOf('notice', row.content) ?? {},
+    }))
   })
 
 /** The line the marks read: the newest one the thread shows, which each session's report keeps current, not a hidden one it left behind. */
 const skillsLine = (threadId: string) => Effect.map(skillsLines(threadId), (lines) => lines.find((line) => line.content.hidden !== true))
 
 /** Whose line it is: the agent it names, which lines from before it said so have in their title. */
-const leadOfLine = (line: SkillsLine) => line.content.lead ?? line.content.title.split(' could see ')[0]
+const leadOfLine = (line: SkillsLine) => line.content.lead ?? (line.content.title ?? '').split(' could see ')[0]
 
 const NAMES_SHOWN = 3
 const namesOf = (names: ReadonlyArray<string>) =>
@@ -379,7 +386,7 @@ const sawSkills = (place: ItemPlace & { readonly lead: string }, skills: Readonl
     const was = new Set((baseline ?? []).map((skill) => skill.name))
     const added = shown.map((skill) => skill.name).filter((name) => !was.has(name))
     const removed = [...was].filter((name) => !names.has(name)).toSorted()
-    const base = { source: 'runtime', severity: 'info', role: 'skills', lead: place.lead, skills: shown }
+    const base = { source: 'runtime', severity: 'info', role: 'skills', lead: place.lead, skills: shown } as const
     if (baseline === undefined) {
       const title =
         shown.length === 0
@@ -387,17 +394,17 @@ const sawSkills = (place: ItemPlace & { readonly lead: string }, skills: Readonl
           : `${place.lead} could see ${shown.length === 1 ? 'a skill' : `${shown.length} skills`}`
       const content = { ...base, title }
       if (own !== undefined) {
-        if (JSON.stringify(own.content) !== JSON.stringify(content)) yield* updateItem(place.projectId, own.id, content)
+        if (!sameContent(own.content, content)) yield* updateItem(place.projectId, own.id, 'notice', content)
       } else yield* addItem(place, 'notice', content)
       return
     }
     if (added.length === 0 && removed.length === 0) {
       // The same names, perhaps spelled otherwise (a path): the line the thread shows keeps what this session says, which `skillsRead` reads.
-      if (before !== undefined && JSON.stringify(before.content.skills) !== JSON.stringify(shown))
-        yield* updateItem(place.projectId, before.id, { ...before.content, skills: shown })
+      if (before !== undefined && !sameContent(before.content.skills, shown))
+        yield* updateItem(place.projectId, before.id, 'notice', { ...before.content, skills: shown })
       // Where the names are as the line before said, this session has nothing to add: its own line, if it made one, goes quiet.
       if (own !== undefined && own.content.hidden !== true)
-        yield* updateItem(place.projectId, own.id, { ...base, title: own.content.title, hidden: true })
+        yield* updateItem(place.projectId, own.id, 'notice', { ...base, title: own.content.title, hidden: true })
       return
     }
     const title = `${place.lead} ${[
@@ -408,7 +415,7 @@ const sawSkills = (place: ItemPlace & { readonly lead: string }, skills: Readonl
       .join(' and ')}`
     const content = { ...base, title }
     if (own !== undefined) {
-      if (JSON.stringify(own.content) !== JSON.stringify(content)) yield* updateItem(place.projectId, own.id, content)
+      if (!sameContent(own.content, content)) yield* updateItem(place.projectId, own.id, 'notice', content)
     } else yield* addItem(place, 'notice', content)
   })
 
@@ -420,14 +427,10 @@ const PRINTS = /\b(cat|sed|head|tail|less|more|bat|nl|awk)\b/
  * its agent could see: all Codex shows of using one (`skills.ts`). A file read,
  * or a shell command that prints it: never one that only names it.
  */
-const skillsRead = (place: ItemPlace, content: Readonly<Record<string, unknown>>) =>
+const skillsRead = (place: ItemPlace, content: ToolCallContent) =>
   Effect.gen(function* () {
     if (content.status !== 'completed' || (content.kind !== 'read' && content.kind !== 'execute')) return []
-    const paths = Array.isArray(content.locations)
-      ? (content.locations as ReadonlyArray<{ readonly path?: unknown }>).flatMap((location) =>
-          typeof location.path === 'string' ? [location.path] : [],
-        )
-      : []
+    const paths = (content.locations ?? []).flatMap((location) => (location.path === undefined ? [] : [location.path]))
     const command = content.kind === 'execute' ? (commandIn(content.rawInput) ?? '') : ''
     if (!command.includes('SKILL.md') && !paths.some((path) => path.endsWith('SKILL.md'))) return []
     const printing = command.split(/&&|\|\||;|\|/).filter((part) => PRINTS.test(part))
@@ -467,7 +470,7 @@ export const TOOL_GATHER = Duration.millis(150)
 interface Call {
   readonly id: string
   /** Its content as it will be written, with what is held. */
-  content: Record<string, unknown>
+  content: ToolCallContent
   /** Its content as last written, as written. */
   written: string
   /** Where it stood as last written: a call that moves on is written at once. */
@@ -475,28 +478,29 @@ interface Call {
   /** The revision it was last written or read at: another writer moved it where the store's differs (`keepAltharCall`). */
   revision: number
   /** What its events said since it was last written, to put over what another writer kept on it meanwhile. */
-  held: Record<string, unknown>
+  held: ToolCallContent
 }
 
 /** Whether a tool call has ended: what comes after changes little, and it needn't be kept to hand. */
 const over = (status: unknown) => status === 'completed' || status === 'failed'
 
 /** What was left out of a stored tool call, as it says. */
-const cutOf = (content: Record<string, unknown> | undefined): ReadonlyArray<string> =>
-  Array.isArray(content?.cut) ? content.cut.filter((entry): entry is string => typeof entry === 'string') : []
+const cutOf = (content: ToolCallContent | undefined): ReadonlyArray<string> => content?.cut ?? []
 
-const defined = (entries: Record<string, unknown>) => Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined))
+/** What is said, without what isn't. */
+const defined = <A extends object>(entries: A) =>
+  Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined)) as { [K in keyof A]?: Exclude<A[K], undefined> }
 
 const NOTHING: HandedNow = { pictures: [], files: [] }
 
 /** What an item already holds of what was handed back, as it was stored. */
-const handedIn = (content: Record<string, unknown> | undefined): HandedNow => ({
-  pictures: Array.isArray(content?.pictures) ? (content.pictures as ReadonlyArray<KeptPicture>) : [],
-  files: Array.isArray(content?.files) ? (content.files as ReadonlyArray<FileMention>) : [],
+const handedIn = (content: ToolCallContent | undefined): HandedNow => ({
+  pictures: (content?.pictures ?? []) as ReadonlyArray<KeptPicture>,
+  files: (content?.files ?? []) as ReadonlyArray<FileMention>,
 })
 
 /** An item's content with what was handed back, where there is any. */
-const withHanded = (content: Record<string, unknown>, handed: HandedNow) => ({
+const withHanded = <A extends object>(content: A, handed: HandedNow) => ({
   ...content,
   ...(handed.pictures.length === 0 ? {} : { pictures: handed.pictures }),
   ...(handed.files.length === 0 ? {} : { files: handed.files }),
@@ -543,7 +547,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
   /** Commands that ended, whose output is kept. */
   const finished = new Set<string>()
   /** Each compaction the agent reported, by its id: its line, and what it says so far. */
-  const compactions = new Map<string, { id: string | undefined; content: Record<string, unknown>; summary: string }>()
+  const compactions = new Map<string, { id: string | undefined; content: ItemContent<'notice'>; summary: string }>()
   /** The compaction reported last, by its id. */
   let lastCompaction: string | undefined
   /** Each tool call as last written, by its id, while it runs. */
@@ -567,7 +571,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
   const flushMessage = Effect.gen(function* () {
     const open = gathering
     if (open === undefined) return
-    yield* updateItem(place.projectId, open.id, withHanded(said(open), open.handed)).pipe(
+    yield* updateItem(place.projectId, open.id, open.kind, withHanded(said(open), open.handed)).pipe(
       Effect.onExit((exit) =>
         Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)
           ? Effect.void
@@ -617,7 +621,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       open.text += text
       // A long message is written as it grows, so a crash loses only its last few seconds.
       if (open.text.length - open.written >= WRITE_EVERY_CHARACTERS || now - open.writtenAt >= WRITE_EVERY_MILLIS) {
-        yield* updateItem(place.projectId, open.id, withHanded(said(open), open.handed))
+        yield* updateItem(place.projectId, open.id, open.kind, withHanded(said(open), open.handed))
         open.written = open.text.length
         open.writtenAt = now
       }
@@ -630,7 +634,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       const now = yield* handedNow(where(open.id), content)
       if (now.pictures.length === 0 && now.files.length === 0) return
       open.handed = together(open.handed, now)
-      yield* updateItem(place.projectId, open.id, withHanded(said(open), open.handed))
+      yield* updateItem(place.projectId, open.id, open.kind, withHanded(said(open), open.handed))
       open.written = open.text.length
       open.writtenAt = yield* Clock.currentTimeMillis
     })
@@ -643,7 +647,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
    */
   const writeCall = (toolCallId: string, call: Call) =>
     Effect.gen(function* () {
-      const json = JSON.stringify(call.content)
+      const json = storedOf('tool_call', call.content)
       if (json === call.written) {
         call.held = {}
         return
@@ -660,8 +664,8 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
             const [now] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE id = ${call.id}`
             // Gone from the thread: nothing to show it on, and a later event of it starts it again.
             if (now === undefined) return undefined
-            const content = { ...(JSON.parse(now.content) as Record<string, unknown>), ...call.held }
-            const merged = JSON.stringify(content)
+            const content = { ...contentOf('tool_call', now.content), ...call.held }
+            const merged = storedOf('tool_call', content)
             wrote = { content, json: merged, revision: yield* change('thread_items', call.id, { content: merged }) }
           }
           yield* ledger.notify({
@@ -688,7 +692,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
   /** Writes every tool call with something held, each on its own: one that fails says so and the rest are written. */
   const writeHeld = Effect.suspend(() =>
     Effect.forEach(
-      [...calls].filter(([, call]) => JSON.stringify(call.content) !== call.written),
+      [...calls].filter(([, call]) => storedOf('tool_call', call.content) !== call.written),
       ([toolCallId, call]) =>
         writeCall(toolCallId, call).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record a tool call', cause))),
       { discard: true },
@@ -735,13 +739,13 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
   const extrasOf = (
     toolCallId: string,
     itemId: string,
-    stored: Record<string, unknown>,
+    stored: ToolCallContent,
     event: Extract<SessionEvent, { _tag: 'ToolCall' | 'ToolCallUpdate' }>,
   ) =>
     Effect.gen(function* () {
-      const kind = typeof stored.kind === 'string' ? stored.kind : 'other'
+      const kind = stored.kind ?? 'other'
       const content = event.content ?? []
-      let extras: Record<string, unknown> | undefined
+      let extras: ToolCallContent | undefined
       if (content.length > 0 || kind === 'edit') {
         const had = handedIn(stored)
         const now = together(had, yield* handedByTool(where(itemId), content, event.rawInput, kind))
@@ -805,7 +809,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
           const item = yield* toolItem(place.sessionId, toolCallId)
           const kept = yield* ended(toolCallId, output)
           calls.delete(toolCallId)
-          if (item !== undefined) yield* updateItem(place.projectId, item.id, { ...item.content, ...kept })
+          if (item !== undefined) yield* updateItem(place.projectId, item.id, 'tool_call', { ...item.content, ...kept })
         }
       }),
     ),
@@ -826,7 +830,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       const call: Call = {
         id: found.id,
         content: { ...found.content, ...known?.held },
-        written: JSON.stringify(found.content),
+        written: storedOf('tool_call', found.content),
         stood: found.content.status,
         revision: found.revision,
         held: { ...known?.held },
@@ -835,7 +839,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       return call
     })
 
-  const notice = (content: Record<string, unknown>) => Effect.andThen(flushMessage, addItem(place, 'notice', defined(content)))
+  const notice = (content: ItemContent<'notice'>) => Effect.andThen(flushMessage, addItem(place, 'notice', defined(content)))
 
   const record = (event: SessionEvent) => {
     switch (event._tag) {
@@ -874,7 +878,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
               ...(typeof existing?.content.parent === 'string' ? {} : yield* parentKept(event)),
             }
             // Only what it read of the skills its agent listed: an agent that says what it loads has said so.
-            const read = (stored: Readonly<Record<string, unknown>>) =>
+            const read = (stored: ToolCallContent) =>
               stored.skill === undefined
                 ? Effect.map(skillsRead(place, stored), (names) => (names.length === 0 ? {} : { skill: { names, reported: false } }))
                 : Effect.succeed({})
@@ -889,7 +893,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
                 calls.set(event.toolCallId, {
                   id,
                   content: whole,
-                  written: JSON.stringify(whole),
+                  written: storedOf('tool_call', whole),
                   stood: whole.status,
                   revision: 1,
                   held: {},
@@ -906,7 +910,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
             existing.held = { ...existing.held, ...marked, ...said, ...extras }
             // Where it stands, and what it handed back, show at once; what it says as it runs, a moment later, gathered.
             if (existing.content.status !== existing.stood || extras !== undefined) yield* writeCall(event.toolCallId, existing)
-            else if (JSON.stringify(existing.content) !== existing.written) yield* writeSoon
+            else if (storedOf('tool_call', existing.content) !== existing.written) yield* writeSoon
             if (marked.subAgent !== undefined && !wasSubAgent) yield* adopt(event.toolCallId, existing.id)
           }),
         )
@@ -928,7 +932,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
         return Effect.gen(function* () {
           yield* flushMessage
           if (plan === undefined) plan = yield* addItem(place, 'plan', { entries: event.entries })
-          else yield* updateItem(place.projectId, plan, { entries: event.entries })
+          else yield* updateItem(place.projectId, plan, 'plan', { entries: event.entries })
         })
       case 'SkillsSeen':
         return place.lead === undefined
@@ -971,7 +975,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
     Effect.gen(function* () {
       for (const child of yield* waitingFor(place.sessionId, toolCallId)) {
         const { parentCall: _, ...content } = child.content
-        yield* updateItem(place.projectId, child.id, { ...content, parent: id })
+        yield* updateItem(place.projectId, child.id, 'tool_call', { ...content, parent: id })
         // One held to hand is read again on its next event; what it holds names its sub-agent's item now too.
         for (const call of calls.values())
           if (call.id === child.id) {
@@ -998,7 +1002,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
         if (known.id !== undefined) return
       } else if (event.summary !== undefined) known.summary = event.summary.slice(0, SUMMARY_KEPT)
       const status = event._tag === 'Compaction' ? event.status : 'in_progress'
-      const had = typeof known.content.compaction === 'object' ? (known.content.compaction as Record<string, unknown>) : {}
+      const had = known.content.compaction ?? {}
       const error = event._tag === 'Compaction' ? event.error : undefined
       known.content = {
         ...known.content,
@@ -1014,7 +1018,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
         },
       }
       if (known.id === undefined) known.id = yield* addItem(place, 'notice', known.content)
-      else yield* updateItem(place.projectId, known.id, known.content)
+      else yield* updateItem(place.projectId, known.id, 'notice', known.content)
     })
 
   /**
@@ -1025,20 +1029,20 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
   const settleCompaction = (status: 'completed' | 'cancelled') =>
     Effect.suspend(() => {
       const known = lastCompaction === undefined ? undefined : compactions.get(lastCompaction)
-      const had = known?.content.compaction as Record<string, unknown> | undefined
+      const had = known?.content.compaction
       if (known?.id === undefined || had?.status !== 'in_progress') return Effect.void
       known.content = {
         ...known.content,
         title: COMPACTION_TITLES[status],
         compaction: { ...had, status, ...(known.summary === '' ? {} : { summary: known.summary }) },
       }
-      return updateItem(place.projectId, known.id, known.content)
+      return updateItem(place.projectId, known.id, 'notice', known.content)
     })
 
   /** How the compaction reported last stands, where one was. */
   const compaction = (): 'in_progress' | 'completed' | 'failed' | 'cancelled' | undefined => {
     const known = lastCompaction === undefined ? undefined : compactions.get(lastCompaction)
-    const status = (known?.content.compaction as { readonly status?: unknown } | undefined)?.status
+    const status = known?.content.compaction?.status
     return status === 'in_progress' || status === 'completed' || status === 'failed' || status === 'cancelled' ? status : undefined
   }
 
@@ -1048,7 +1052,7 @@ export const recorder = (place: ItemPlace & { readonly sessionId: string; readon
       const known = lastCompaction === undefined ? undefined : compactions.get(lastCompaction)
       if (known?.id === undefined) return Effect.void
       known.content = { ...known.content, description }
-      return updateItem(place.projectId, known.id, known.content)
+      return updateItem(place.projectId, known.id, 'notice', known.content)
     })
 
   /** A call to a server that was down, once it failed: which, and how, for the thread to say under it. */
@@ -1168,16 +1172,16 @@ export const transcriptLines = (threadId: string, options: Saying = {}) =>
       askedState: string | null
     }>`
       SELECT i.kind, i.content, s.agent_id,
-        (SELECT k.slug || ': ' || k.title FROM tasks k WHERE k.id = json_extract(i.content, '$.taskId')) AS task,
+        (SELECT k.slug || ': ' || k.title FROM tasks k WHERE i.kind = 'task' AND k.id = i.subject_id) AS task,
         (SELECT d.title || ' (' || d.state || CASE WHEN d.issue_key IS NULL THEN '' ELSE ', ' || d.issue_key || ' ' || d.issue_url END || ')'
-          FROM issue_drafts d WHERE d.id = json_extract(i.content, '$.draftId')) AS draft,
+          FROM issue_drafts d WHERE i.kind = 'issue_draft' AND d.id = i.subject_id) AS draft,
         (SELECT 'of #' || r.number || ', suggesting ' || r.suggested || ' (' || r.state || CASE WHEN r.review_url IS NULL THEN '' ELSE ', ' || r.review_url END || ')'
-          FROM review_drafts r WHERE i.kind = 'review_draft' AND r.id = json_extract(i.content, '$.draftId')) AS review,
-        (SELECT c.state FROM issue_changes c WHERE i.kind = 'issue_changes' AND c.id = json_extract(i.content, '$.changesId')) AS changes,
+          FROM review_drafts r WHERE i.kind = 'review_draft' AND r.id = i.subject_id) AS review,
+        (SELECT c.state FROM issue_changes c WHERE i.kind = 'issue_changes' AND c.id = i.subject_id) AS changes,
         a.payload AS asked, a.state AS asked_state
       FROM thread_items i
       LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
-      LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = json_extract(i.content, '$.attentionId')
+      LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = i.subject_id
       WHERE i.thread_id = ${threadId} AND i.undone_at IS NULL${
         options.waiting === false
           ? sql` AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id AND u.state IN ('queued', 'noted'))`
@@ -1187,12 +1191,7 @@ export const transcriptLines = (threadId: string, options: Saying = {}) =>
       const content = JSON.parse(item.content) as Record<string, unknown>
       const text = (key: string) => (typeof content[key] === 'string' ? (content[key] as string) : '')
       // A message brought in from another tool (Elsewhere.ts) was said by the agent there, in no session of Althar's.
-      const agent =
-        content['brought'] === 'claude_code'
-          ? 'claude-code'
-          : content['brought'] === 'codex'
-            ? 'codex'
-            : (options.agent ?? item.agentId ?? 'agent')
+      const agent = broughtTool(content['brought'])?.agentId ?? options.agent ?? item.agentId ?? 'agent'
       switch (item.kind) {
         case 'user_message': {
           // Images the person sent are said, though only the agent they went to saw them.

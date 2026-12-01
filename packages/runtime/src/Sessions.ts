@@ -30,6 +30,7 @@ import {
   type UnknownAgent,
 } from './errors'
 import { Failures } from './Failures'
+import { FollowUps } from './FollowUps'
 import { git } from './git'
 import { makeInputBatches } from './inputBatches'
 import { Instance } from './Instance'
@@ -474,6 +475,7 @@ export class Sessions extends Context.Service<
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
       const live = yield* Live
+      const followUps = yield* FollowUps
       const policies = yield* Policies
       const permissions = yield* Permissions
       const questions = yield* Questions
@@ -510,14 +512,14 @@ export class Sessions extends Context.Service<
           ),
         )
       }
-      // What a session says of one of the person's servers, kept for Settings' tiles (mcpHealth.ts); Claude Code is who says it.
+      // What a session says of one of the person's servers, kept for Settings' tiles (mcpHealth.ts), under the agent the notice says keeps it.
       const heardServer = (event: SessionEvent) => {
         const server = event._tag === 'Notice' ? event.server : undefined
         if (event._tag !== 'Notice' || server === undefined) return Effect.void
         return Effect.gen(function* () {
           const io = yield* syncIo.pipe(Effect.provideService(RuntimeConfig, runtimeConfig))
           const why = [event.title, event.description ?? ''].filter((words) => words.trim() !== '').join(' ')
-          if (io !== undefined) noteServerStatus(io, 'claude', server.name, server.status, why)
+          if (io !== undefined) noteServerStatus(io, server.keeper, server.name, server.status, why)
         }).pipe(Effect.ignore)
       }
       /**
@@ -1501,6 +1503,7 @@ export class Sessions extends Context.Service<
         get afterCompaction(): SessionTurnsDependencies['afterCompaction'] {
           return afterCompaction
         },
+        followUps,
         // Callbacks can be registered after the layer starts. Turns use the current callback.
         get gate(): SessionTurnsDependencies['gate'] {
           return gate
@@ -1590,6 +1593,7 @@ export class Sessions extends Context.Service<
         betweenAgents,
         deliveries,
         failures,
+        followUps,
         heardBackground,
         heardPlan,
         heardWork,

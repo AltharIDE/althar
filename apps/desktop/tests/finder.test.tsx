@@ -316,8 +316,8 @@ describe('Finder actions in a home window', () => {
 
   it.each([
     [/Allow Read project logs/, 'answer', [{ attentionId: 'a1', decision: 'allow' }]],
-    [/Merge #12/, 'merge', ['t1', 'abc123', change().url]],
-    [/Stop task/, 'stopTask', ['t1']],
+    [/Merge #12/, 'merge', [{ taskId: 't1', head: 'abc123', url: change().url }]],
+    [/Stop task/, 'stopTask', [{ taskId: 't1' }]],
     [/Resume task/, 'resumeTask', [{ taskId: 't1' }]],
   ] as const)('runs the chosen local task action %s for the selected task', async (name, method, args) => {
     const client = windowAt({ getThread: vi.fn(async () => activeThread()) }, '/threads/th1')

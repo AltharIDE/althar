@@ -101,7 +101,7 @@ export function FinderView({
   const fileThread = thread ?? projects.find((one) => one.id === projectId)?.coordinatorThreadId ?? null
   const files = useQuery({
     queryKey: ['searchFiles', fileThread],
-    queryFn: () => client.getSearchFiles(fileThread!),
+    queryFn: () => client.getSearchFiles({ threadId: fileThread! }),
     enabled: fileThread !== null,
     staleTime: 30_000,
   })
@@ -234,7 +234,7 @@ export function FinderView({
         await client.answer({ attentionId: go.attentionId, decision: 'allow' })
         return
       case 'merge':
-        await client.merge(go.taskId, go.head, go.url)
+        await client.merge({ taskId: go.taskId, head: go.head, url: go.url })
         return
       case 'copy':
         await navigator.clipboard.writeText(go.text)
@@ -255,7 +255,7 @@ export function FinderView({
           else newTab.start()
         } else if (go.command === 'usage') onUsage?.()
         else if (go.command === 'dictate') pressDictationShortcut()
-        else if (go.command === 'stop' && go.taskId !== undefined) await client.stopTask(go.taskId)
+        else if (go.command === 'stop' && go.taskId !== undefined) await client.stopTask({ taskId: go.taskId })
         else if (go.command === 'resume' && go.taskId !== undefined) await client.resumeTask({ taskId: go.taskId })
     }
   }
