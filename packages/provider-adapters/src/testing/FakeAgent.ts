@@ -1052,22 +1052,19 @@ const playTurn = async (
   },
 ): Promise<acp.PromptResponse> => {
   const client = session.tools === undefined || !turn.some((act) => 'call' in act) ? undefined : await toolsClient(session.tools)
-  const seen = { cwd: session.cwd }
   try {
     for (const act of turn) {
       if ('say' in act) await aloud.say(act.say)
       else if ('uses' in act) await aloud.step(act.uses)
       else if ('call' in act) {
         if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
-        const input = typeof act.input === 'function' ? await act.input(seen) : (act.input ?? {})
-        const result = await client.callTool({ name: act.call, arguments: { ...input } })
+        const result = await client.callTool({ name: act.call, arguments: { ...act.input } })
         const content = Array.isArray(result.content) ? result.content : []
         const answer = content
           .map((part) => (typeof part === 'object' && part !== null && 'text' in part ? String(part.text) : ''))
           .join('')
         answered.push({ role, call: act.call, answer, refused: result.isError === true })
       } else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
-      else if ('does' in act) await act.does(seen)
       else if ('end' in act) return { stopReason: act.end }
       else if (act.fail === 'gone') {
         aloud.gone()

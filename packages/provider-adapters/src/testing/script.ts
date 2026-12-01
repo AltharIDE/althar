@@ -11,11 +11,6 @@
 /** What one of Althar's tools is called with. */
 export type ToolInput = Readonly<Record<string, unknown>>
 
-/** What a turn may go by, besides what the test said: where its session works. Never the words it was sent. */
-export interface Seen {
-  readonly cwd: string
-}
-
 /** What one of Althar's tools answered a scripted call, in its words, and whether it refused it. */
 export interface Answered {
   readonly role: Role
@@ -30,12 +25,10 @@ export type Act =
   | { readonly say: string }
   /** Uses a tool of its own, titled so, as it reads a file: a step in the thread, which parts what it says around it. */
   | { readonly uses: string }
-  /** Calls one of Althar's tools with this input, or with what a function makes of where it works (a commit's hash). */
-  | { readonly call: string; readonly input?: ToolInput | ((seen: Seen) => ToolInput | Promise<ToolInput>) }
+  /** Calls one of Althar's tools with this input. */
+  | { readonly call: string; readonly input?: ToolInput }
   /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */
   | { readonly commit: string; readonly message?: string }
-  /** Does this in its folder, as it writes or deletes a file it doesn't commit. */
-  | { readonly does: (seen: Seen) => void | Promise<void> }
   /** Ends the turn so; a turn with no end ends as done. */
   | { readonly end: 'cancelled' | 'refusal' | 'max_tokens' }
   /**
