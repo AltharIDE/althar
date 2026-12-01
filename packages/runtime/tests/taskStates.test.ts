@@ -88,7 +88,7 @@ describe('a task’s state', () => {
       const id = yield* made(1, 'open')
       const refused = yield* Effect.flip(moveTask(id, { to: 'done', set: { settledAt: 'now' }, by: 'Reviews.settle' }))
       assert.strictEqual(refused._tag, 'SqlError')
-      const off = yield* Effect.flip(moveTask(id, { to: 'draft', set: { settledAt: 'now' }, by: 'Tasks.reopen' }))
+      const off = yield* Effect.flip(moveTask(id, { to: 'draft', set: { settledAt: 'now' }, by: 'taskStates.test' }))
       assert.strictEqual(off._tag, 'SqlError')
       assert.deepStrictEqual(yield* row(id), { state: 'open', settledAt: null, revision: 1 })
     }).pipe(Effect.provide(store(Layer.empty))),

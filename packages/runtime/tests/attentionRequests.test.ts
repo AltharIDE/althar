@@ -95,7 +95,8 @@ describe('an attention request’s state', () => {
       const id = yield* asked(1)
       const refused = yield* Effect.flip(moveAttention(id, { to: 'withdrawn', set: { payload: 'withdrawn' }, by: 'Questions.withdraw' }))
       assert.strictEqual(refused._tag, 'SqlError')
-      yield* moveAttention(id, { to: 'expired', by: 'Permissions.layer' })
+      // Nothing in the runtime writes `expired` yet: this test's own move stands for one that would.
+      yield* moveAttention(id, { to: 'expired', by: 'attentionRequests.test' })
       const off = yield* Effect.flip(moveAttention(id, { to: 'open', set: { payload: 'open' }, by: 'runRecovery.reopenStuck' }))
       assert.strictEqual(off._tag, 'SqlError')
       assert.deepStrictEqual(yield* row(id), { state: 'expired', answeredAt: null, payload: '{"step":"implement"}', revision: 2 })

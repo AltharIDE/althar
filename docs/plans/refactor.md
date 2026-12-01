@@ -332,6 +332,11 @@ Its first slices start beside Phase 1.
     would move draft to done. No test took it. Nothing takes a run along an
     edge its lifecycle forbids, and nothing writes an attention request
     `expired`.
+  - **An attention request answered to withdrawn**, only by a race: as
+    Althar starts, the permission calls an earlier launch set aside are read
+    open, then each withdrawn in a transaction of its own without being read
+    again (`Permissions.layer`), so one answered between the two would move
+    answered to withdrawn. No test took it.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
 
