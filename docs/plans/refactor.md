@@ -257,13 +257,26 @@ Its first slices start beside Phase 1.
   the domain now draws as doc 06 says it. A node attempt's state is written only
   by `nodeAttempts.ts`, which admits an attempt and moves it from where it really
   stands: its 27 writers call it, each naming itself, and their measure is 1.
+  Its second slice: a task's, a run's and an attention request's state are
+  written only by their modules, `taskStates.ts`, `runStates.ts` and
+  `attentionRequests.ts`, each moving its row from where it really stands: the
+  tasks' 12 writers, the runs' 6 and the calls' 20 call them, each naming
+  itself, and their measures are 1, 1 and 2 (runs' is new). Those that checked a
+  literal starting state, which could never refuse, move from where the row
+  stands; abandoning and reopening a task still refuse what the lifecycle
+  forbids from where it stands, before anything moves. The domain draws an
+  attention request's lifecycle, as doc 01's lifetimes say it, and doc 05 draws
+  it too. The calls' other writer withdraws an undone turn's calls in one UPDATE
+  that moves no revision (`turnUndo.ts`), which `move` would.
   Left: Plans, Reviews, IssueDrafts and the worker ledger onto `move`; the fact
-  in the same statement and rows decoded with schemas; tasks, runs and attention
-  requests; and refusing what the lifecycle forbids, once each edge below is
-  decided. These are the edges node attempts take that their lifecycle forbids,
-  seen in the runtime's tests or read from the code, each logged now with its
-  caller. Each is a decision: the lifecycle and doc 05 draw it, or the code takes
-  another way.
+  in the same statement and rows decoded with schemas; an undone turn's calls,
+  once their revision is to move; where a task, a run and a call are made,
+  still in the modules that ask for them, not their own, as `admitAttempt` is
+  for an attempt; and refusing what the lifecycle forbids, once each edge below
+  is decided. These are the edges node attempts take that their lifecycle
+  forbids, seen in the runtime's tests or read from the code, each logged now
+  with its caller. Each is a decision: the lifecycle and doc 05 draw it, or the
+  code takes another way.
   - **admitted to held**: a step that waits before it starts, for a place
     (`Runs.waitForPlace`), for its checkout (`runCheckouts.holdForCheckout`), or
     for a reset, its agent nearly out (`runCapacity.holdForLimit`).
@@ -296,13 +309,37 @@ Its first slices start beside Phase 1.
     a review's verdict, and a round or an aside that ends quietly).
   - **Where an attempt starts**: it is made `admitted` (`admitAttempt`), where
     doc 05 draws it starting at `ready`, which nothing writes.
+
+  These are the edges tasks, runs and attention requests take that their
+  lifecycles forbid, seen in the runtime's tests of the modules whose writers
+  moved (34 files) or read from the code; each is a decision as those above
+  are.
+  - **An attention request answered to open**: a stuck call whose answer
+    failed to carry on is open again, to answer anew
+    (`runRecovery.reopenStuck`), where doc 01 ends a call once answered and doc
+    05 now draws it so.
+  - **Where a task starts**: it is made `open` where it is asked for without a
+    plan to wait on (`Projects.createTask`), as a review (`Reviews.start`) and
+    as a worktree another tool made, brought in (`Elsewhere.makeTask`), where
+    doc 05 draws a task starting as a draft.
+  - **Where a run starts**: it is made `running`, as its plan starts
+    (`Runs.run`), as a round of work after it opens (`runShipping.openRound`)
+    and as a Ship (`runShipping.ship`), where doc 05 draws it starting
+    `admitted`, which nothing writes.
+  - **A task settled from a draft**, only by a race: settling a merged task
+    reads where it stands before git's work and moves it after
+    (`changeShipping.settleIfDone`), so one reopened as a draft between the two
+    would move draft to done. No test took it. Nothing takes a run along an
+    edge its lifecycle forbids, and nothing writes an attention request
+    `expired`.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
 
 For every item: a reconcile pass for rows already in states the lifecycle
 forbids, tests that start from a store the last release made, and migrations
 batched per release. Where the code takes edges the lifecycle forbids (held to
-admitted, cancelled without cancelling, a handover ending as failed), either the
+admitted, cancelled without cancelling, a handover ending as failed, a call
+answered opened again, a task made open and a run made running), either the
 lifecycle and doc 05 change, or the code does: a decision for each.
 
 ### Phase 3: shape it for where Althar is going
@@ -330,7 +367,7 @@ work in flight follows, rather than a refactor under it.
 | Code-host and agent name comparisons in the runtime | 62 and 58 | `measures.json` |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
-| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks | `measures.json` |
+| Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Quarantined tests | 12 | each run's summary |
@@ -371,6 +408,6 @@ work in flight follows, rather than a refactor under it.
   session's state, the option a permission was answered with, how a closed
   permission request went, an agent resuming after a refusal, and whether a
   turn the person stopped from the CLI was cut short (apps/cli/ARCHITECTURE.md).
-- **Next:** 2.3's next aggregates (tasks, runs, attention requests) once its
-  edges are decided; then 1.5, the rest of 2.2 and 2.4. 1.8 has landed
-  (above).
+- **Next:** 2.3's edges decided, so what the lifecycles forbid can be
+  refused; then 1.5, the rest of 2.2 and 2.4. 1.8 has landed, and 2.3's
+  tasks, runs and attention requests (above).
