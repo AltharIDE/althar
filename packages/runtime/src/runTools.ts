@@ -37,10 +37,10 @@ import { branchOnFirstWrite, unbranched } from './firstWrite'
 import { commitsAhead, uncommittedFiles } from './git'
 import type { Instance, InstanceInfo } from './Instance'
 import type { MergeReviews } from './MergeReviews'
+import { moveAttempt } from './nodeAttempts'
 import { roundsOutNow } from './plansAndReviews'
 import { unreviewedLine } from './pullRequestReview'
 import { DESCRIPTION_SHAPE, type Undescribed, descriptionAsk, filesLine } from './pullRequestWords'
-import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
 import {
   type Finding,

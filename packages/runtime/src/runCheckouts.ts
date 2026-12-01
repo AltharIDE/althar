@@ -25,8 +25,8 @@ import {
   settledHolding,
   waitMove,
 } from './local'
-import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import { moveAttempt } from './nodeAttempts'
+import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import { change, fact, timestamp } from './records'
 import { type CheckoutHold, type Place, type RunRow, type Store, type StuckInfo, waitingOf } from './runRecords'
 import type { Sessions } from './Sessions'

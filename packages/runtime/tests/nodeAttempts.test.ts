@@ -36,7 +36,7 @@ const admitted = (n: number) =>
       attemptNumber: 1,
       runAttemptId: `ratt_${hex(1)}`,
       input: '{"start":"now"}',
-      admittedAt: '2026-12-01T09:00:00.000Z',
+      admittedAt: '2026-11-30T09:00:00.000Z',
     })
     return id
   })

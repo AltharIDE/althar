@@ -43,7 +43,7 @@ const attempt = (n: number, state: string, holdReason: string | null = null) =>
       controllerGeneration: 1,
       state,
       holdReason,
-      admittedAt: '2026-12-01T09:00:00.000Z',
+      admittedAt: '2026-11-30T09:00:00.000Z',
     })}`
     return id
   })
@@ -67,11 +67,11 @@ describe('a move of a row’s state', () => {
       const revision = yield* move(nodeAttemptLifecycle, 'node_attempts', id, {
         from: 'admitted',
         to: 'running',
-        set: { startedAt: '2026-12-01T09:01:00.000Z' },
+        set: { startedAt: '2026-11-30T09:01:00.000Z' },
         by: 'records.test',
       })
       assert.strictEqual(revision, 2)
-      assert.deepStrictEqual(yield* row(id), { state: 'running', holdReason: null, startedAt: '2026-12-01T09:01:00.000Z', revision: 2 })
+      assert.deepStrictEqual(yield* row(id), { state: 'running', holdReason: null, startedAt: '2026-11-30T09:01:00.000Z', revision: 2 })
       assert.lengthOf(lines, 0)
     }).pipe(Effect.provide(store(layer)))
   })
@@ -142,7 +142,7 @@ describe('a move of a row’s state', () => {
         assert.strictEqual(
           yield* move(nodeAttemptLifecycle, 'node_attempts', running, {
             to: 'running',
-            set: { startedAt: '2026-12-01T09:02:00.000Z' },
+            set: { startedAt: '2026-11-30T09:02:00.000Z' },
             by: 'Runs.started',
           }),
           2,

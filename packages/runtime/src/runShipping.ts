@@ -28,10 +28,10 @@ import { makeKeyedLock } from './keyedLock'
 import { quickIn } from './kinds'
 import type { LeftBehind } from './LeftBehind'
 import type { MergeReviews } from './MergeReviews'
+import { moveAttempt } from './nodeAttempts'
 import { roundsNow } from './plansAndReviews'
 import { reviewedCommit } from './pullRequestReview'
 import { nameOf } from './pullRequestWords'
-import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
 import {
   type Lead,

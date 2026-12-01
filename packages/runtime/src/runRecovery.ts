@@ -37,9 +37,9 @@ import { type ExternalWait, type Observation, externalWaitOf, observeExternal, w
 import { backoff, contained } from './Failures'
 import type { Instance, InstanceInfo } from './Instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from './Limits'
+import { moveAttempt } from './nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import type { Questions } from './Questions'
-import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
 import type { LimitedStep } from './runCapacity'
 import {
