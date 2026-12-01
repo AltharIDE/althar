@@ -2,7 +2,7 @@ import { join, resolve } from 'node:path'
 
 import { Cause, Effect, Exit, Logger } from 'effect'
 
-import { clearServiceEnvironment, failureMessage, runCommand } from './commands'
+import { clearServiceEnvironment, failureMessage, packaged, runCommand } from './commands'
 import { loginEnvironment } from './loginEnvironment'
 import { parseOptions } from './options'
 import { workerMain } from './workerSetup'
@@ -54,7 +54,7 @@ if (process.argv[2] === 'worker') {
             login: loginEnvironment({ node: process.execPath, env: process.env }),
           },
           // What is known of models, for the coordinator to weigh, as on the desktop: fetched as the home starts, kept in its profile.
-          { modelFacts: { url: MODEL_LIST, cache: join(options.profile, 'model-facts.json') } },
+          { ...packaged, modelFacts: { url: MODEL_LIST, cache: join(options.profile, 'model-facts.json') } },
         ).pipe(Effect.provide(Logger.layer([Logger.withConsoleError(Logger.formatJson)]))),
         { signal: stop.signal },
       )

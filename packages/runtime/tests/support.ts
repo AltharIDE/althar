@@ -443,6 +443,8 @@ export const runtime = (
     readonly serving?: RuntimeOptions['serving']
     /** The home's workers, where a test places work on one; none unless it says. */
     readonly workers?: RuntimeOptions['workers']
+    /** A release, as a packaged app starts it: a move its lifecycle forbids made, not refused. */
+    readonly release?: boolean
   } = {},
 ) =>
   Runtime.layer({
@@ -505,6 +507,7 @@ export const runtime = (
     leftFirst: more.leftFirst ?? Duration.hours(1),
     ...(more.leftEvery === undefined ? {} : { leftEvery: more.leftEvery }),
     local: { every: more.localEvery ?? Duration.millis(100) },
+    ...(more.release === undefined ? {} : { release: more.release }),
   })
 
 /** A disk with half of its 1 TB free: room enough that no finished task's folder goes for want of space. */

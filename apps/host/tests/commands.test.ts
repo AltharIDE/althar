@@ -1,17 +1,25 @@
 import { assert, describe, it } from '@effect/vitest'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { Cause, Effect, Fiber, Layer } from 'effect'
 import { Agents } from '@althar/runtime'
 import { until } from '@althar/testing/effect'
 
-import { clearServiceEnvironment, failureMessage, runCommand } from '../src/commands'
+import { clearServiceEnvironment, failureMessage, packaged, runCommand } from '../src/commands'
 import { HostError } from '../src/errors'
 import { HOST_VERSION } from '../src/home'
 import { parseOptions } from '../src/options'
 import { temporary } from './support'
 
 describe('host command execution', () => {
+  it('runs every command of the packaged host on a release, whose runtime never refuses a move a lifecycle forbids', () => {
+    assert.deepStrictEqual(packaged, { release: true })
+    // Its entry gives each command those, whatever the environment says; its tests give theirs, and refuse one.
+    const entry = readFileSync(join(import.meta.dirname, '../src/main.ts'), 'utf8')
+    assert.match(entry, /runCommand\(\s*options,\s*\{[\s\S]*?\n\s*\},(?:\s*\/\/[^\n]*)?\s*\{\s*\.\.\.packaged,[^\n]*\},?\s*\)/)
+  })
+
   it.live('prints help and version without opening a profile and reports unsupported service platforms', () =>
     Effect.gen(function* () {
       const output: string[] = []

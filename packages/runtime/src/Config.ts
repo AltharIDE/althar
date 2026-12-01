@@ -99,6 +99,11 @@ export interface HostConfig {
  */
 export interface StoreConfig {
   readonly appVersion: string
+  /**
+   * A release, as a packaged app says it is: a move its lifecycle forbids is logged and made, never refused, whatever
+   * the environment says (records.ts, `RefuseForbidden`). Left out, as by the tests, their setup says.
+   */
+  readonly release?: boolean
   /** What this device is called, when the profile is new. */
   readonly deviceName: string
   /**

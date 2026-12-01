@@ -6,6 +6,8 @@ import { SqlClient } from 'effect/sql'
 
 import { contained } from '../src/Failures'
 import { ForbiddenMove, move, RefuseForbidden } from '../src/records'
+import { moveTask } from '../src/taskStates'
+import { runtime, task } from './support'
 
 /*
  * A row's state moves along its lifecycle (records.ts, `move`): in one
@@ -198,5 +200,32 @@ describe('a move of a row’s state', () => {
         )
       }).pipe(released, Effect.provide(store(layer)))
     },
+  )
+})
+
+describe('a runtime started as a release', () => {
+  it.live('never refuses a move its lifecycle forbids, though the tests’ setup says to: it says it and makes it', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      assert.isFalse(yield* RefuseForbidden)
+      const { task: created } = yield* task()
+      // Nothing moves an open task back to a draft; this test's own move stands for one that would.
+      yield* moveTask(created.taskId, { to: 'draft', by: 'records.test' })
+      const sql = yield* SqlClient.SqlClient
+      assert.deepStrictEqual(yield* sql`SELECT state FROM tasks WHERE id = ${created.taskId}`, [{ state: 'draft' }])
+      assert.deepInclude(
+        lines.map((line) => line.annotations),
+        { id: created.taskId, from: 'open', to: 'draft', by: 'records.test' },
+      )
+    }).pipe(Effect.provide(Layer.merge(runtime(':memory:', {}, { release: true }), layer)))
+  })
+
+  it.live('refuses one where it isn’t a release, as under the tests', () =>
+    Effect.gen(function* () {
+      assert.isTrue(yield* RefuseForbidden)
+      const { task: created } = yield* task()
+      const exit = yield* Effect.exit(moveTask(created.taskId, { to: 'draft', by: 'records.test' }))
+      assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ForbiddenMove)
+    }).pipe(Effect.provide(runtime())),
   )
 })
