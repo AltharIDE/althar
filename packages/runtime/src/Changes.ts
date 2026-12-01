@@ -682,7 +682,7 @@ export class Changes extends Context.Service<
           const after = sql`(${since} IS NULL OR created_at > ${since})`
           const [lead] = yield* sql<{ summary: string }>`
             SELECT json_extract(content, '$.summary') AS summary FROM thread_items WHERE thread_id = ${threadId} AND kind = 'step_result'
-              AND json_extract(content, '$.step') IN ('implement', 'settle') AND ${after} ORDER BY sequence DESC LIMIT 1`
+              AND step IN ('implement', 'settle') AND ${after} ORDER BY sequence DESC LIMIT 1`
           // The lead's latest description, for this repository: settling that changed the work may have written it again.
           const [written] = yield* sql<{ text: string | null }>`
             SELECT json_extract(content, '$.descriptions.' || json_quote(${repository.slug})) AS text FROM thread_items

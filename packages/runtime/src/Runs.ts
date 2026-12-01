@@ -1657,7 +1657,7 @@ export class Runs extends Context.Service<
           const said = yield* sql<{ kind: string; sequence: number; content: string }>`
             SELECT kind, sequence, content FROM thread_items
             WHERE thread_id = ${event.threadId} AND sequence > ${ask?.at ?? 0}
-              AND (kind = 'agent_message' OR (kind = 'step_result' AND json_extract(content, '$.step') IN ('implement', 'settle')))
+              AND (kind = 'agent_message' OR (kind = 'step_result' AND step IN ('implement', 'settle')))
             ORDER BY sequence`
           const first = turn.first
           const round = said.map((item): RoundItem => {
@@ -2241,7 +2241,7 @@ export class Runs extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [last] = yield* sql<{ summary: string }>`
             SELECT json_extract(content, '$.summary') AS summary FROM thread_items
-            WHERE thread_id = ${run.threadId} AND kind = 'step_result' AND json_extract(content, '$.step') = 'settle'
+            WHERE thread_id = ${run.threadId} AND kind = 'step_result' AND step = 'settle'
             ORDER BY sequence DESC LIMIT 1`
           return last?.summary
         })
@@ -2252,7 +2252,7 @@ export class Runs extends Context.Service<
           const sql = yield* SqlClient.SqlClient
           const [lead] = yield* sql<{ summary: string | null }>`
             SELECT json_extract(content, '$.summary') AS summary FROM thread_items WHERE thread_id = ${run.threadId} AND kind = 'step_result'
-              AND json_extract(content, '$.step') = 'implement' ORDER BY sequence DESC LIMIT 1`
+              AND step = 'implement' ORDER BY sequence DESC LIMIT 1`
           const worktrees = yield* worktreesOf(run.taskId)
           const from = worktrees.flatMap((worktree) => {
             const head = start.heads[worktree.path]

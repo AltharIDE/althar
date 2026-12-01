@@ -21,7 +21,8 @@ import { repository, runtime, tick } from './support'
  * A store the release before this made, read by this one: its keys kept only
  * in JSON, which migration 0110 moves to columns as it opens, its items read
  * through their kinds' schemas (itemContent.ts), and its feed's changes with
- * no task or thread kept, which this fills in the background (0112).
+ * no task or thread kept, which this fills in the background, and a link's
+ * state and a step result's step only in JSON, which 0112 moves to columns.
  */
 
 /**
@@ -29,6 +30,8 @@ import { repository, runtime, tick } from './support'
  * what comes after the last it finds, so each later one is undone too, newest first.
  */
 const BEFORE_0110 = [
+  'DROP INDEX thread_items_steps',
+  'ALTER TABLE thread_items DROP COLUMN step',
   'DROP INDEX external_links_by_state',
   'ALTER TABLE external_links DROP COLUMN state',
   'DROP TABLE change_log_history',
@@ -106,6 +109,17 @@ describe('a store the release before made', () => {
                 state: 'open',
                 createdAt,
               })}`
+              // Its task's lead's report, its step only in its JSON.
+              const [own] = yield* sql<{ id: string }>`SELECT id FROM threads WHERE task_id = ${made.taskId} AND kind = 'task'`
+              yield* sql`INSERT INTO thread_items ${sql.insert({
+                id: `item_${'d'.repeat(32)}`,
+                projectId: made.projectId,
+                threadId: own?.id ?? '',
+                sequence: 1000,
+                kind: 'step_result',
+                content: JSON.stringify({ step: 'implement', round: 1, summary: 'Retried the checkout.' }),
+                createdAt,
+              })}`
               // Its task's pull request, its state only in what was last seen of it.
               yield* sql`INSERT INTO external_links ${sql.insert({
                 id: `xlink_${'c'.repeat(32)}`,
@@ -156,6 +170,9 @@ describe('a store the release before made', () => {
               const [link] = yield* sql<{ state: string | null; kept: string | null }>`
                 SELECT state, json_extract(snapshot, '$.state') AS kept FROM external_links WHERE task_id = ${made.taskId}`
               assert.deepStrictEqual(link, { state: 'merged', kept: 'merged' })
+              // Its lead's report is found by its step.
+              const [report] = yield* sql<{ step: string | null }>`SELECT step FROM thread_items WHERE id = ${`item_${'d'.repeat(32)}`}`
+              assert.deepStrictEqual(report, { step: 'implement' })
 
               // Its feed reads the same before its history is filled in the background and after, the thread of each
               // change as a window follows it and the task as the card watcher does.

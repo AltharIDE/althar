@@ -434,8 +434,8 @@ describe('A lead-started task that stops reaching its parent', () => {
       const sql = yield* SqlClient.SqlClient
       const { parent, child } = yield* parentAndChild
       yield* sql`UPDATE tasks SET state = 'done' WHERE id = ${child.taskId}`
-      yield* sql`INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, content, created_at)
-        SELECT 'item_00000000000000000000000000000001', project_id, ${child.threadId}, 1, 'step_result',
+      yield* sql`INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, step, content, created_at)
+        SELECT 'item_00000000000000000000000000000001', project_id, ${child.threadId}, 1, 'step_result', 'implement',
           '{"step":"implement","round":0,"summary":"The sandbox has no network switch. I tried two other ways.","change":null,"verdict":null,"findings":[],"built":null,"evidence":[],"unverified":null}',
           '2026-11-07T10:00:00.000Z' FROM tasks WHERE id = ${child.taskId}`
       yield* situations.look()

@@ -35,7 +35,7 @@ import { diagnosticIn, diagnosticOf, printedFields } from './diagnostics'
 import { commandIn, essentials, stoppedIn } from './toolCalls'
 import { changeLinesWords } from './issueChangeWords'
 import { change, timestamp } from './records'
-import { asKept, contentOf, type ItemContent, storedOf, subjectOf } from './itemContent'
+import { asKept, contentOf, type ItemContent, stepOf, storedOf, subjectOf } from './itemContent'
 import { indexThread } from './searchRows'
 import { mcpActOf } from './mcpActs'
 import { toolCallMoved } from './toolMoves'
@@ -176,11 +176,11 @@ export const addItem = <K extends ItemKind>(
     yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* sql`
-          INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, delivery_id, provider_session_id, tool_call_id, content, subject_id, created_at)
+          INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, delivery_id, provider_session_id, tool_call_id, content, subject_id, step, created_at)
           VALUES (${id}, ${place.projectId}, ${place.threadId},
             (SELECT coalesce(max(sequence), 0) + 1 FROM thread_items WHERE thread_id = ${place.threadId}),
             ${kind}, ${links.userInputId ?? null}, ${place.deliveryId ?? null}, ${place.sessionId ?? null}, ${links.toolCallId ?? null},
-            ${storedOf(kind, content)}, ${subjectOf(kind, content)}, ${yield* timestamp})`
+            ${storedOf(kind, content)}, ${subjectOf(kind, content)}, ${stepOf(kind, content)}, ${yield* timestamp})`
         yield* ledger.notify({ projectId: place.projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: 1 })
         // What the person asks of a task, and what its lead reports, are what it is found by.
         if (kind === 'user_message' || kind === 'step_result') yield* indexThread(place.threadId)
@@ -228,7 +228,11 @@ export const updateItem = <K extends ItemKind>(projectId: ProjectId, id: string,
             ? []
             : yield* sql<{ threadId: string; kind: string; status: unknown }>`
                 SELECT thread_id, kind, json_extract(content, '$.status') AS status FROM thread_items WHERE id = ${id}`
-        const revision = yield* change('thread_items', id, { content: storedOf(kind, content), subjectId: subjectOf(kind, content) })
+        const revision = yield* change('thread_items', id, {
+          content: storedOf(kind, content),
+          subjectId: subjectOf(kind, content),
+          step: stepOf(kind, content),
+        })
         yield* ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: revision })
         return was !== undefined && was.kind === 'tool_call' && was.status !== status ? was.threadId : null
       }),

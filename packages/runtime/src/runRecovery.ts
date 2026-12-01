@@ -749,7 +749,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             )
           const [last] = yield* sql<{ summary: string }>`
               SELECT json_extract(content, '$.summary') AS summary FROM thread_items
-              WHERE thread_id = ${current.threadId} AND kind = 'step_result' AND json_extract(content, '$.step') = 'settle'
+              WHERE thread_id = ${current.threadId} AND kind = 'step_result' AND step = 'settle'
               ORDER BY sequence DESC LIMIT 1`
           const round = yield* review(
             current,

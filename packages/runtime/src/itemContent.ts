@@ -398,6 +398,16 @@ export const subjectOf = <K extends ThreadItemKind>(kind: K, content: ItemConten
 }
 
 /**
+ * A step result's step, kept beside it in `thread_items.step` (migration 0112): what finds a step's latest report, or
+ * a review's, finds it by that column, not by every report's JSON. Null for any other kind, and for a report that names
+ * no step.
+ */
+export const stepOf = <K extends ThreadItemKind>(kind: K, content: ItemContent<K>): string | null => {
+  const step = kind === 'step_result' ? (content as ItemContent<'step_result'>).step : undefined
+  return typeof step === 'string' && step !== '' ? step : null
+}
+
+/**
  * The fields of a content read from the store that its schema read otherwise
  * than they were kept: each as it was read (absent where it didn't read at
  * all) and as it was kept. It rides on the content, and on what is spread

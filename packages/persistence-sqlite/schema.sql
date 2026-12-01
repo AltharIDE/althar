@@ -1754,6 +1754,7 @@ CREATE TABLE thread_items (
   revision INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
   undone_at TEXT,
   subject_id TEXT,
+  step TEXT,
   UNIQUE (thread_id, sequence),
   CHECK ((kind = 'user_message') = (user_input_id IS NOT NULL)),
   CHECK ((kind = 'tool_call') = (tool_call_id IS NOT NULL)),
@@ -1798,6 +1799,8 @@ CREATE INDEX thread_items_search_passages ON thread_items (id DESC) WHERE kind I
 CREATE INDEX thread_items_setups ON thread_items (kind) WHERE kind = 'setup';
 
 CREATE INDEX thread_items_setups_by_thread ON thread_items (thread_id, sequence DESC) WHERE kind = 'setup';
+
+CREATE INDEX thread_items_steps ON thread_items (thread_id, step) WHERE kind = 'step_result';
 
 CREATE INDEX thread_items_tool_calls ON thread_items (thread_id, sequence) WHERE kind = 'tool_call';
 

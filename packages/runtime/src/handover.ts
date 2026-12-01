@@ -100,7 +100,7 @@ const lastReport = (threadId: string) =>
     const sql = yield* SqlClient.SqlClient
     const [report] = yield* sql<{ content: string }>`
       SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'step_result'
-        AND json_extract(content, '$.step') IN ('implement', 'settle') ORDER BY sequence DESC LIMIT 1`
+        AND step IN ('implement', 'settle') ORDER BY sequence DESC LIMIT 1`
     return report === undefined ? '' : ((JSON.parse(report.content) as { summary?: string }).summary ?? '').trim()
   })
 

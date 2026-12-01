@@ -675,7 +675,7 @@ describe('schema', () => {
   )
 
   it.effect(
-    'opens a store from before the feed kept each change’s task and thread with its history left to fill, and each link’s state as a column',
+    'opens a store from before the feed kept each change’s task and thread with its history left to fill, and each link’s state and step result’s step as columns',
     () =>
       withFile((filename) =>
         Effect.gen(function* () {
@@ -687,7 +687,20 @@ describe('schema', () => {
               yield* sql`INSERT INTO change_log ${sql.insert({ projectId, aggregateType: 'project', aggregateId: projectId, aggregateRevision: revision, changedAt: createdAt })}`
             const taskId = yield* newId(Ids.task)
             yield* sql`INSERT INTO tasks ${sql.insert({ id: taskId, projectId, title: 'Retry', slug: 'retry', state: 'open', createdByActorId: actorId, createdAt })}`
-            // As the release before kept them: a pull request's state only in its snapshot, an issue's status with none.
+            // As the release before kept them: a step result's step only in its JSON.
+            const threadId = yield* newId(Ids.thread)
+            yield* sql`INSERT INTO threads ${sql.insert({ id: threadId, projectId, kind: 'task', taskId, createdAt })}`
+            for (const [index, content] of [{ step: 'implement', summary: 'Done.' }, { step: 7 }, { summary: 'No step.' }].entries())
+              yield* sql`INSERT INTO thread_items ${sql.insert({
+                id: yield* newId(Ids.threadItem),
+                projectId,
+                threadId,
+                sequence: index + 1,
+                kind: 'step_result',
+                content: JSON.stringify(content),
+                createdAt,
+              })}`
+            // A pull request's state only in its snapshot, an issue's status with none.
             const links = [
               ['change', '1', { number: 1, state: 'merged' }],
               ['review', '2', { number: 2, state: 'open' }],
@@ -710,6 +723,8 @@ describe('schema', () => {
                 createdAt,
                 updatedAt: createdAt,
               })}`
+            // The finder has indexed them all.
+            yield* sql`DELETE FROM finder_dirty`
           }).pipe(Effect.provide(WebCrypto))
           yield* Effect.provide(made, Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })))
           const read = Effect.gen(function* () {
@@ -718,11 +733,26 @@ describe('schema', () => {
             const kept = yield* sql`SELECT * FROM change_log_of`
             const history = yield* sql<{ unfilledBefore: number }>`SELECT unfilled_before FROM change_log_history`
             const links = yield* sql<{ ref: string; state: string | null }>`SELECT ref, state FROM external_links ORDER BY ref`
+            const steps = yield* sql<{ step: string | null }>`SELECT step FROM thread_items ORDER BY sequence`
             // Found by the column, through its index, not the JSON.
             const plan = yield* sql<{ detail: string }>`EXPLAIN QUERY PLAN SELECT id FROM external_links WHERE state = 'open'`
-            return { changes, kept, history, links, plan: plan.map((step) => step.detail).join('\n') }
+            const stepPlan = yield* sql<{ detail: string }>`
+              EXPLAIN QUERY PLAN SELECT id FROM thread_items WHERE thread_id = 'thr_x' AND kind = 'step_result' AND step = 'implement'`
+            const dirty = yield* sql`SELECT * FROM finder_dirty WHERE source IN ('said', 'link')`
+            return {
+              changes,
+              kept,
+              history,
+              links,
+              steps,
+              dirty,
+              plan: [...plan, ...stepPlan].map((step) => step.detail).join('\n'),
+            }
           })
-          const { changes, kept, history, links, plan } = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
+          const { changes, kept, history, links, steps, dirty, plan } = yield* Effect.provide(
+            read,
+            Layer.fresh(Database.layer({ filename })),
+          )
           // Nothing kept of what they are of, nor read to work it out: the runtime fills them in the background, below the
           // first the ledger keeps.
           assert.deepStrictEqual(changes, [{ cursor: 1 }, { cursor: 2 }, { cursor: 3 }])
@@ -734,10 +764,14 @@ describe('schema', () => {
             { ref: '3', state: null },
             { ref: '4', state: null },
           ])
+          assert.deepStrictEqual(steps, [{ step: 'implement' }, { step: null }, { step: null }])
           assert.match(plan, /USING INDEX external_links_by_state/)
+          assert.match(plan, /USING INDEX thread_items_steps/)
+          // Filling them marks none for the finder to index again.
+          assert.deepStrictEqual(dirty, [])
           // A store with no changes has no history to fill.
           const empty = yield* Effect.provide(read, InMemory)
-          assert.deepInclude(empty, { changes: [], kept: [], history: [], links: [] })
+          assert.deepInclude(empty, { changes: [], kept: [], history: [], links: [], steps: [] })
         }),
       ),
   )

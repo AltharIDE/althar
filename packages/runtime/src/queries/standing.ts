@@ -435,7 +435,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       const madeInOpenTurn = madeIn?.madeInOpenTurn ?? 0
       const [latest] = yield* sql<{ content: string; sequence: number }>`
         SELECT content, sequence FROM thread_items WHERE thread_id = ${task.threadId} AND kind = 'step_result'
-          AND json_extract(content, '$.step') IN ('implement', 'settle') ORDER BY sequence DESC LIMIT 1`
+          AND step IN ('implement', 'settle') ORDER BY sequence DESC LIMIT 1`
       const report = latest === undefined ? undefined : contentOf('step_result', latest.content)
       // A conflict round: its lead is at work on it, though between turns, or it is the person's now.
       const round = yield* (yield* Changes).conflictStanding(taskId)

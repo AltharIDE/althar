@@ -53,8 +53,8 @@ const stepReported = (taskId: string, kind: 'lead' | 'review') =>
       WHERE t.task_id = ${taskId} AND t.kind = 'task' AND i.kind = 'step_result'
         AND i.undone_at IS NULL AND ${
           kind === 'lead'
-            ? sql`json_extract(i.content, '$.step') IN ('implement', 'settle')`
-            : sql`json_extract(i.content, '$.step') = 'review'
+            ? sql`i.step IN ('implement', 'settle')`
+            : sql`i.step = 'review'
               AND (json_extract(i.content, '$.verdict') = 'pass' OR json_array_length(i.content, '$.findings') = 0)`
         }
       LIMIT 1`
