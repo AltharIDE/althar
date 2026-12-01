@@ -450,11 +450,10 @@ describe('a connection', () => {
       const { tracker } = yield* connections.adapters(id)
       const call = yield* Effect.forkChild(tracker?.account ?? Effect.void)
       yield* Effect.promise(() => askedFor)
-      const calledOff = yield* Effect.forkChild(Fiber.interrupt(call))
-      // Called off before Trello answers, having spent refresh_1 already.
-      yield* Effect.sleep(Duration.millis(50))
+      // Called off before Trello answers, having spent refresh_1 already: the interruption is sent at once, not waited for.
+      call.interruptUnsafe()
       answer()
-      yield* Fiber.join(calledOff)
+      yield* Fiber.await(call)
       // Spent, refresh_1 is gone: its successor is kept, and the next call uses the token it came with, renewing nothing.
       assert.deepInclude(JSON.parse((yield* secrets.get(id)) ?? '{}') as object, { accessToken: 'trello_2', refreshToken: 'refresh_2' })
       yield* tracker?.account ?? Effect.void
