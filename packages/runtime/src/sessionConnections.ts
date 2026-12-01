@@ -242,7 +242,8 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
   const supervise = (running: Running) => {
     let ended: string | undefined
     let interrupted = false
-    // What follows from its end, owed with it: given as Live says it ended once it is recorded, else let go.
+    // What follows from its end, owed with it and given as Live says it ended once it is recorded. Where the record failed,
+    // nothing is owed, and it is given all the same, as Live says it ended.
     let owed: Owed | undefined
     let recorded = false
     return Effect.gen(function* () {
@@ -356,7 +357,13 @@ export const makeSessionConnections = (dependencies: SessionConnectionsDependenc
         Effect.suspend(() => {
           const owing = owed
           owed = undefined
-          const given = owing === undefined ? Effect.void : recorded ? followUps.release(owing) : followUps.drop(owing)
+          const given =
+            owing !== undefined && recorded
+              ? followUps.release(owing)
+              : Effect.andThen(
+                  owing === undefined ? Effect.void : followUps.drop(owing),
+                  ended === undefined ? Effect.void : followUps.unowed(endOf(running, ended)),
+                )
           return Effect.andThen(
             Effect.andThen(
               Scope.close(running.scope, Exit.void),

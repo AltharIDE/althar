@@ -122,7 +122,8 @@ const keptOf = (kind: string, payload: string): Effect.Effect<End, Schema.Schema
 
 /** What of a follow-up is still to end: each reaction given it, and the work each handed on. Once none is, it is done. */
 interface Left {
-  readonly id: string
+  /** Its work item; none for an end owed nothing (`unowed`). */
+  readonly id: string | undefined
   count: number
   /** What of it failed, by name and why: kept on its work item as it is done, to read how it went. */
   readonly failed: Array<string>
@@ -207,6 +208,11 @@ export class FollowUps extends Context.Service<
     /** What an end owed, let go where it failed before it was said, or wasn't made: the next launch gives what was. */
     readonly drop: (owed: Owed) => Effect.Effect<void>
     /**
+     * An end said with nothing owed, as where its record failed: each reaction that takes it is given it all the same, as
+     * `release` gives it, so what follows goes on as when Live alone gave it. With no work item, a restart loses it.
+     */
+    readonly unowed: (end: End) => Effect.Effect<void>
+    /**
      * A reaction to every end of the kinds it takes (`of`), given each as work of its own by name (`fork`), in its module's
      * scope, one at a time. One that fails is logged, and the end is done with it as with one that went through; one
      * stopped, as the runtime closes, leaves it owed. Given `among`, what its module still hears on Live, FollowUps runs that
@@ -277,6 +283,7 @@ export class FollowUps extends Context.Service<
           background.fork(
             'FollowUps.done',
             Effect.gen(function* () {
+              if (left.id === undefined) return
               yield* change('work_items', left.id, {
                 state: 'done',
                 claimedByInstanceId: null,
@@ -310,7 +317,11 @@ export class FollowUps extends Context.Service<
         Effect.andThen(
           Effect.sync(() => void left.failed.push(`${name}: ${messageOf(cause)}`)),
           Effect.logWarning(`Could not do what follows ${saidOf(end)} (${name})`, cause).pipe(
-            Effect.annotateLogs({ followUp: left.id, thread: end.threadId, ...(afterRestart ? { afterRestart: true } : {}) }),
+            Effect.annotateLogs({
+              ...(left.id === undefined ? {} : { followUp: left.id }),
+              thread: end.threadId,
+              ...(afterRestart ? { afterRestart: true } : {}),
+            }),
           ),
         )
 
@@ -369,7 +380,7 @@ export class FollowUps extends Context.Service<
         })
 
       /** Gives an end to every reaction listening now that takes it. */
-      const give = (end: End, id: string, afterRestart: boolean) =>
+      const give = (end: End, id: string | undefined, afterRestart: boolean) =>
         Effect.suspend(() => {
           const takers = [...reactions].filter((reaction) => reaction.of.has(end._tag))
           const left: Left = { id, count: takers.length, failed: [] }
@@ -421,6 +432,7 @@ export class FollowUps extends Context.Service<
                 ),
           ),
         drop: (owed) => Effect.sync(() => void Deferred.doneUnsafe(owed.given, Exit.void)),
+        unowed: (end) => give(end, undefined, false),
         after: (name, of, react, options = {}) =>
           Effect.gen(function* () {
             const { among } = options

@@ -403,6 +403,23 @@ describe('a helper that can’t go on', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('whose agent goes, though the store refuses to record its session’s end, is failed, and its lead hears', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working)
+      // The store refuses a session's going: its end is recorded nowhere, and nothing is owed of it.
+      yield* sql`CREATE TRIGGER refuse_lost BEFORE UPDATE OF state ON provider_sessions WHEN NEW.state = 'lost'
+        BEGIN SELECT RAISE(ABORT, 'The store refused it.'); END`
+      yield* start(task, { name: 'Refused', brief: 'Look at the retry. [lead:gone-once]', inCopy: true })
+      const crashed = yield* helperIn(task.taskId, 'Refused', 'failed')
+      assert.strictEqual(crashed.result, 'Its agent stopped before it was done.')
+      yield* leadHears(task.threadId, 'Helper "Refused" (claude-code) stopped before it was done: its agent went.')
+      yield* settle()
+      assert.deepStrictEqual(yield* sessionEndOf(crashed.threadId), [])
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('after a restart, whose session’s end an earlier launch owed, is carried on as any at work, and failed once', () => {
     const { working, github } = onGitHub()
     const file = join(mkdtempSync(join(tmpdir(), 'althar-helpers-')), 'althar.sqlite')

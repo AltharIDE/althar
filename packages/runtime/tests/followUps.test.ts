@@ -360,6 +360,31 @@ describe('what follows a turn’s end', () => {
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 
+  it.effect('gives an end owed nothing, as where its record failed, in its place, and keeps no work item of it', () =>
+    Effect.gen(function* () {
+      const followUps = yield* FollowUps
+      const module = yield* hearing
+      yield* followUps.after(
+        'Test.placed',
+        ['TurnEnded', 'SessionEnded'],
+        (ending) => Effect.sync(() => void module.done.push(ofEnd(ending))),
+        {
+          among: module.among,
+        },
+      )
+      yield* followUps.resume
+      yield* module.hear(said('before'))
+      const session = went('s1')
+      yield* followUps.unowed(session)
+      yield* module.hear(session)
+      yield* module.hear(said('after'))
+      yield* module.open
+      yield* settle()
+      assert.deepStrictEqual(module.done, ['before', 's1', 'after'])
+      assert.deepStrictEqual(yield* keptAll, [])
+    }).pipe(Effect.scoped, Effect.provide(launch())),
+  )
+
   it.effect('keeps a reaction in its place among what its module hears, and one not in place goes at once', () =>
     Effect.gen(function* () {
       const projectId = yield* project
