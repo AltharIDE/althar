@@ -470,7 +470,22 @@ mod tests {
         run_git(&checkout, &["checkout", "--quiet", "-b", "task", &start]).await?;
         let main = commit(&home, "CHANGELOG.md", "On main\n", "Main moved on").await?;
         run_git(&home, &["update-ref", "refs/remotes/origin/main", &main]).await?;
-        run_git(&home, &["tag", "-a", "-m", "First", "v1", &main]).await?;
+        run_git(
+            &home,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@localhost",
+                "tag",
+                "-a",
+                "-m",
+                "First",
+                "v1",
+                &main,
+            ],
+        )
+        .await?;
         Ok((home, checkout, start, main))
     }
 

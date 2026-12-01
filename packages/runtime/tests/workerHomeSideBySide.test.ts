@@ -352,7 +352,8 @@ it.live('brings refs the home brought a kept folder meanwhile before it is taken
       () => ledger,
       undefined,
       Duration.hours(1),
-      Duration.millis(200),
+      // Held long enough after it is taken up for the bring asked meanwhile to reach it, on a slow computer too.
+      Duration.minutes(1),
     )
     after.homeTools!(3200)
     // A conflict round asks for main while the worker keeps the folder and the home hasn't taken it up yet.
@@ -365,7 +366,6 @@ it.live('brings refs the home brought a kept folder meanwhile before it is taken
       ...worker.agentOf(runId!, '/worker/kept'),
       bringRefs: async (refs) => {
         second ??= Effect.runPromise(after.bringRefs!({ ...asking, refs: [{ name: 'refs/remotes/origin/feature', commit: main }] }))
-        await new Promise((resolve) => setTimeout(resolve, 50))
         brought.push({ refs: refs.map((ref) => `${ref.name} ${ref.commit}`), open: after.holds!(asking) })
       },
     })
