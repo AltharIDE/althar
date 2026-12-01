@@ -10,7 +10,8 @@ The agent adapter of [docs/architecture/03](../../docs/architecture/03-agent-run
 
 | Module | What it does |
 | --- | --- |
-| `registry.ts` | One entry per agent: how to launch it, its asking and read-only modes, its option ids and what its permission options mean, what keeps it asking, its sign-in commands, how it is given a session's skills (`skills.via`, ADR-094) and whether it can be counted on for subagents, its known gaps |
+| `registry.ts` | One entry per agent: how to launch it, its asking and read-only modes, its option ids and what its permission options mean, what keeps it asking, its sign-in commands, how it is given a session's skills (`skills.via`, ADR-094) and whether it can be counted on for subagents, its known gaps, and its `strategy`: what the runtime asks where agents differ |
+| `agentServers.ts`, `serverKeepers.ts` | The person's own agents' MCP servers (ADR-097): each one's file read into one shape, and its keeper, how it writes, takes out, lists and signs in a server, shows it in its file, and where it reads skills |
 | `AgentConnection.ts` | Connects over a process or in this process; starts and closes sessions; runs turns one at a time; answers permissions and questions; sets options; cancels |
 | `process.ts` | Starts an agent as a process Althar owns, in its own group, with an allowlisted environment; captures the raw protocol; hands on its stderr as it comes, for the app's log, keeping the last few kilobytes for errors; stops it in stages and reports survivors |
 | `events.ts` | Normalizes the agent's updates into Althar's events: words, what a message or a tool call hands back (pictures, links, resources), the files a call writes (a path, and whether it is new, never the text), and a command's output and exit from `_meta` |
@@ -27,6 +28,7 @@ The agent adapter of [docs/architecture/03](../../docs/architecture/03-agent-run
 ## Principles
 
 - **ACP is the transport; the domain never sees it.** Agent updates become normalized events, and SDK errors become tagged failures. A native side channel or a full native adapter can later replace ACP for one agent without the callers changing (ADR-002).
+- **What differs between agents is said here, not told by the runtime by id.** Each entry's `strategy` holds what the runtime asks where agents differ, each agent's whole, and each of the person's agents' keeper how it keeps its servers and skills; the runtime asks those and lint refuses an agent's id decided by there (`althar/no-agent-ids`). A new difference is a field every entry says, or a keeper's; a new agent says them all.
 - **The registry is data, read from the agents.** Modes and option ids come from `scripts/probe.ts`, run against the real agents; each entry records when, and which versions. Probe again after an upgrade.
 - **Sessions start in a mode Althar chose** (ADR-007). A session never runs in the agent's default mode: on some machines Claude Code defaults to `bypassPermissions`, which approves every tool call without asking. The mode is set before anything else and checked; an agent with no way to set one is refused.
 - **Answers are the narrowest that carry the decision out.** Allow is for this action, or for the rest of the turn where the agent offers nothing narrower. Reject skips the action and lets the agent carry on; where the only rejection stops the turn, the adapter resumes it with the reason. Never an "always" option. What each option id means is the registry's, since agents give the same ACP kind to options that do different things.

@@ -581,6 +581,62 @@ process (3.7).
   same gap; and the fake service, which picks its words and capabilities by
   its product's name, where it could take its adapter's.
 
+- **3.3 Agents as strategies (M).** Landed: what differs between agents is
+  said by each agent's entry in the registry, as its `strategy`
+  (`AgentStrategy`, `packages/provider-adapters/src/registry.ts`), which
+  every entry says whole: whether its adapter runs `/compact`; how its
+  plan's usage is read (`usage`: its own channel first, Codex's app-server,
+  then its plan's endpoint; what its sessions say, then the endpoint, Claude
+  Code's; its listing of sign-ins by provider, OpenCode's, read only when
+  asked or while the account works; or its plan's endpoint); the provider
+  whose week it shares (Codex's ChatGPT, which OpenCode's ChatGPT sign-in
+  draws on); who makes its models and its plan's name; the switchers that
+  keep its accounts; whether what it shares of its usual folder is other
+  programs' (OpenCode's data folder); where its usual account lives in a
+  Flatpak; the host its sign-in takes (Copilot CLI's GHE.com tenant, by its
+  variables and flag); and its own log of a session (Codex's). One the
+  person connects, and the fake under an id the registry hasn't, has
+  `PLAIN_STRATEGY`, none of these ways, as an id the runtime didn't name
+  took none before; the runtime's fake agents take the strategy of the
+  registry's agent of the same id. OpenCode's own providers say how they
+  are always paid, and whether Go's usage can be read is OpenCode's
+  (`goReadable`). The person's own agents, whose MCP servers and skills
+  Althar keeps in step, each have a keeper (`serverKeepers.ts`, beside how
+  their files are read): its name and command, how a server is added,
+  taken out and signed in, through its own command or, OpenCode's, its file
+  edited in place, what Codex refuses and leaves of a server, a server's
+  lines in its file, how its list is asked and read (an older Codex by its
+  table), and its skills' folder, the others' it reads, and whether it
+  takes plugins' and a repository's. The tools whose conversations come in
+  (Claude Code's and Codex's, as other tools) say once how they run
+  (`broughtTools.ts`). Native Copilot is asked whether it is native, never
+  which, as three places did already. The runtime asks these: its 64
+  comparisons of an agent's id, and the tables by agent the measure didn't
+  see (a model's maker, a plan's name, OpenCode's providers' pay, Settings'
+  and sync's records by the person's agent), are gone but one, Codex as
+  another tool naming its worktrees' folders by their parent. Every agent
+  runs the same commands with the same arguments and environment and says
+  the same words, which provider-adapters' `tests/strategy.test.ts` and
+  `tests/serverKeepers.test.ts` hold per agent, as the runtime took each
+  branch by its id. `althar/no-agent-ids` refuses an agent's id, as the
+  registry writes it or `claude`, compared, asked with `in`, looked for in
+  a list or a set, or keyed on in the runtime's `src`, but in other tools'
+  work, whose ids (`OtherTool`) name the tools whose stores Althar reads;
+  the names agents credit themselves by in commits say why on their two
+  lines. A regex and a string's start or end are left alone, as a model's
+  name and a program's path share an agent's. Along the way, a sign-in to
+  another host forgets that account's agent's models, where it named
+  Copilot. Left: OpenCode's providers' plans in the runtime, which compares
+  their ids, not an agent's (Go's reading and its week in `PlanUsage` and
+  `Spending`, `opencode-go` 9 times), where OpenCode's entry could say its
+  plans' ways; the words that name the agent with a way of its own
+  (Spending's why a ChatGPT week can't be read names Codex), said where a
+  strategy could say them; native Copilot's own names (`ALTHAR_COPILOT_ACCOUNT`, its sign-in host's
+  settings key), its one loop's; the desktop's comparisons of an agent's id
+  (19) and the host's (3), which the lint doesn't reach; and an agent's id
+  named as a value, as a default lead is `claude-code`, which the lint lets
+  pass.
+
 - **3.4 The fake agent split, with no fake reading the briefs (M).** Landed, its
   first slice: a runtime test says what the fake agent does, turn by turn, in
   a script (`packages/provider-adapters/src/testing/script.ts`): each role's
@@ -757,7 +813,7 @@ work in flight follows, rather than a refactor under it.
 | Edits to add one RPC | 7, five of them mechanical | by hand |
 | Runtime modules on a value import cycle | 45 (cycles of 28, 8, 6 and 3) | `measures.json`, and lint |
 | `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice | `measures.json` |
-| Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2 | `measures.json`, and lint for code hosts |
+| Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2; agents' 64 on 1 Dec, 1 after 3.3 | `measures.json`, and lint for both |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
@@ -822,6 +878,12 @@ work in flight follows, rather than a refactor under it.
   each host's adapter, and lint refuses a host's name decided by in the
   runtime. Left from it: the trackers' names, the words that name the one
   host with a gap, and the fake's choice by name.
+- **3.3** has landed (above): what differs between agents is said by each
+  agent's `strategy` in the registry, and by each of the person's agents'
+  keeper of its servers and skills, and lint refuses an agent's id decided
+  by in the runtime. Left from it: OpenCode's providers' plans, the words
+  that name the agent with a way of its own, native Copilot's own names, and
+  the desktop's and the host's comparisons.
 - **3.5** has landed (above): `API_VERSION` is a major version, the wire check
   judges a newer client on an older home too, every client is told what its
   home has, and one of another major says which to update. Left from it: a
