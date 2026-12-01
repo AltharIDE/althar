@@ -138,16 +138,30 @@ export function StatusLine({ items, chosen, onPress, onDismiss, onNewTerminal, n
           <Item key={item.id} item={item} chosen={chosen === item.id} onPress={onPress} onDismiss={onDismiss} text={t} />
         ))}
       </div>
-      <IconButton
-        icon="terminal"
-        label={t.newTerminal}
-        {...(newTerminalKbd === undefined ? {} : { kbd: newTerminalKbd })}
-        size="small"
-        tooltip="above"
-        tooltipAlign="end"
-        className={s.end}
-        onClick={onNewTerminal}
-      />
+      {items.length === 0 ? (
+        // Nothing runs yet: the way to start a terminal is in words, where the items would be.
+        <Button
+          size="small"
+          variant="quiet"
+          icon="terminal"
+          {...(newTerminalKbd === undefined ? {} : { kbd: newTerminalKbd })}
+          onClick={onNewTerminal}
+          className={s.start}
+        >
+          {t.newTerminal}
+        </Button>
+      ) : (
+        <IconButton
+          icon="terminal"
+          label={t.newTerminal}
+          {...(newTerminalKbd === undefined ? {} : { kbd: newTerminalKbd })}
+          size="small"
+          tooltip="above"
+          tooltipAlign="end"
+          className={s.end}
+          onClick={onNewTerminal}
+        />
+      )}
     </footer>
   )
 }
