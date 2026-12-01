@@ -2,7 +2,8 @@ import { arch, release } from 'node:os'
 
 import { app, ipcMain, type UtilityProcess } from 'electron'
 
-import { type Fields, type LogFile, openLogFile } from '../logs/logFile'
+import { type Fields, type LogFile, openLogFile } from '@althar/runtime/logFile'
+
 import { framesIn } from './lag'
 
 /*

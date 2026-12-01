@@ -16,15 +16,20 @@ import {
 import { readdir, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { Logger } from 'effect'
+
+import { gitFields } from './gitSaid'
+
 /*
  * One of the app's log files (docs/architecture/02): main.log, runtime.log
- * or agents.log, in the folder the system keeps logs in. Each process kind
- * has its own file and is its only writer. Lines are stamped with the time
- * they were written. A file that grows past its size starts afresh, the old
- * one kept beside it as name.1.log, name.2.log and so on, up to a few;
- * anything older than a week goes as the file is opened or turned over. What
- * goes in is the caller's to keep quiet: lifecycle, errors, and each turn's
- * start and end by its ids, never what anyone wrote.
+ * or agents.log, in the folder the system keeps logs in; or the command
+ * line's cli.log, in its profile. Each process kind has its own file and is
+ * its only writer. Lines are stamped with the time they were written. A file
+ * that grows past its size starts afresh, the old one kept beside it as
+ * name.1.log, name.2.log and so on, up to a few; anything older than a week
+ * goes as the file is opened or turned over. What goes in is the caller's to
+ * keep quiet: lifecycle, errors, and each turn's start and end by its ids,
+ * never what anyone wrote.
  *
  * The processes that write them answer the person (the main process draws
  * every window, the runtime answers every call), so a line never waits for
@@ -35,6 +40,24 @@ import { join } from 'node:path'
  * there all the same.
  */
 
+/** The runtime's log line: level, message, cause and annotations, as logfmt, without the time or the fiber. */
+const runtimeLine = Logger.map(Logger.formatLogFmt, (formatted) => formatted.replace(/^timestamp=\S+ /, '').replace(/ fiber=#\d+/, ''))
+
+/**
+ * What a line adds for a git failure, besides its stack: the command's
+ * arguments, where it ran and all git said, redacted (`gitFields`).
+ */
+const gitPart = (cause: Parameters<typeof gitFields>[0]) =>
+  Object.entries(gitFields(cause))
+    .map(([key, value]) => ` ${key}=${JSON.stringify(value)}`)
+    .join('')
+
+/**
+ * A log line as the runtime writes it, for runtime.log and cli.log, which stamp it as they keep it: logfmt, with what git
+ * said where its cause is a git failure.
+ */
+export const logLine = (options: Parameters<typeof runtimeLine.log>[0]) => `${runtimeLine.log(options)}${gitPart(options.cause)}`
+
 /** How long a log is kept: about a week. */
 export const KEPT_FOR = 7 * 24 * 60 * 60 * 1000
 
@@ -43,7 +66,7 @@ export const LONGEST_LINE = 4_000
 
 export interface LogFileOptions {
   readonly dir: string
-  /** The process kind: main, runtime, agents. */
+  /** The process kind: main, runtime, agents, cli. */
   readonly name: string
   /** The size the file turns over at: 2 MB unless said. */
   readonly maxBytes?: number
@@ -121,6 +144,7 @@ export const openLogFile = ({
   maxBytes = 2_000_000,
   keep = 4,
   keptFor = KEPT_FOR,
+  // oxlint-disable-next-line althar/one-clock -- a line's stamp and a file's age, outside any effect, as the process writes it.
   now = Date.now,
   atExit = processExit,
 }: LogFileOptions): LogFile => {

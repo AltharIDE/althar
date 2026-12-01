@@ -14,6 +14,7 @@ The runtime of [docs/architecture/02](../../docs/architecture/02-desktop-runtime
 | `Host.ts` | The Host port, what a host has of the runtime (`@althar/runtime/host`): `startHost` with its options, and a `Host` that serves the API over a client's port, opens the local and network listeners, lets a window switch phones, opens a project on the host's own word, passes on usage, failures and settled owners, and answers what a host reads for itself (`hostReads.ts`) |
 | `hostReads.ts` | What a host reads for itself rather than a window: what Quit would stop, what a report needs (agents' versions and sign-ins, migrations, failed turns, the names to hide) and how much the store holds |
 | `index.ts` | What a host gives the runtime beside the Host port: the agents, code hosts and secrets it may give instead, their errors and types, and plain functions it shares; no service |
+| `logFile.ts` | A process's log file (`@althar/runtime/logFile`), which the app's main and runtime processes and the command line each write alone: lines stamped and written off the thread, cut at their longest, started afresh by size and kept about a week; and the runtime's log line, as runtime.log and cli.log keep it (`logLine`) |
 | `envelope.ts` | Makes a command's envelope: a person's, or the coordinator's |
 | `Instance.ts` | Records this launch, finds or creates the device and its actors, and reconciles before anything starts |
 | `reconcile.ts` | Settles what an earlier launch left: stops its processes if they are provably its own, and marks sessions, turns and requests |

@@ -4,8 +4,9 @@ import { join } from 'node:path'
 
 import { app, BrowserWindow, ipcMain, net, shell, type WebContents } from 'electron'
 
+import { tail } from '@althar/runtime/logFile'
+
 import { masker } from '../../logs/mask'
-import { tail } from '../../logs/logFile'
 import { readPreferences, writePreference } from '../preferences'
 import { assemble, type Gathered, type Opened, type Picture, preview, type ReportChoices, type ReportContext, type Sent } from './bundle'
 import { mailto, NotDelivered, post, reportAddress, save } from './deliver'

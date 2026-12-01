@@ -403,6 +403,7 @@ export const layers = {
         'attachments.ts',
         'privateFiles.ts',
         'locations.ts',
+        'logFile.ts',
         'DiskUsage.ts',
         'findingPaths.ts',
         'computerBridge.ts',
