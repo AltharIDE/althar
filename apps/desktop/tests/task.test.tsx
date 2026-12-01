@@ -417,13 +417,14 @@ describe('a task', () => {
     await userEvent.click(within(card).getByRole('button', { name: 'Post review' }))
     expect(client.postReviewDraft).not.toHaveBeenCalled()
     await userEvent.click(within(card).getByRole('radio', { name: 'Request changes' }))
-    expect(client.changeReviewDraft).toHaveBeenCalledWith('rdr_1', { verdict: 'changes' })
+    expect(client.changeReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1', verdict: 'changes' })
     await userEvent.click(within(card).getByRole('switch', { name: 'Keep the comment on src/retry.ts:57' }))
-    expect(client.changeReviewDraft).toHaveBeenCalledWith('rdr_1', { comments: [{ id: 'c2', kept: false }] })
+    expect(client.changeReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1', comments: [{ id: 'c2', kept: false }] })
     await userEvent.click(within(card).getByRole('button', { name: 'Edit' }))
     await userEvent.type(screen.getByRole('textbox', { name: 'Summary' }), ' Soon.')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
-    expect(client.changeReviewDraft).toHaveBeenLastCalledWith('rdr_1', {
+    expect(client.changeReviewDraft).toHaveBeenLastCalledWith({
+      draftId: 'rdr_1',
       summary: 'The fix is **right**, but it needs a test. Soon.',
       comments: [
         { id: 'c1', body: 'Nothing covers the cap.' },
@@ -431,7 +432,7 @@ describe('a task', () => {
       ],
     })
     await userEvent.click(screen.getByRole('button', { name: 'Discard' }))
-    expect(client.discardReviewDraft).toHaveBeenCalledWith('rdr_1')
+    expect(client.discardReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' })
   })
 
   it('says a team’s review reads with the network, and posts once drafted where the person’s setting says so', () => {
@@ -485,11 +486,11 @@ describe('a task', () => {
     const first = (await screen.findByRole('heading', { name: 'Refunds skip the limiter' })).closest('article') as HTMLElement
     expect(within(first).getByText('Milestone: Beta · Labels: payments')).toBeTruthy()
     await userEvent.click(within(first).getByRole('button', { name: 'Always file at once' }))
-    expect(client.fileIssueDraft).toHaveBeenCalledWith('idr_1')
-    expect(client.preferIssueCards).toHaveBeenCalledWith(expect.any(String), true)
+    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1' })
+    expect(client.preferIssueCards).toHaveBeenCalledWith({ threadId: expect.any(String), atOnce: true })
     expect(screen.getByText('Left off: Label “nonesuch”: Linear left it off.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Always ask first' }))
-    expect(client.preferIssueCards).toHaveBeenLastCalledWith(expect.any(String), false)
+    expect(client.preferIssueCards).toHaveBeenLastCalledWith({ threadId: expect.any(String), atOnce: false })
   })
 
   it('says whether the task does all of its issue or only part, and changes it', async () => {
@@ -646,12 +647,12 @@ describe('a task', () => {
     withServices(<Task />, client)
     const first = (await screen.findByRole('heading', { name: 'Refunds skip the limiter' })).closest('article')
     await userEvent.click(within(first as HTMLElement).getByRole('button', { name: 'File issue' }))
-    expect(client.fileIssueDraft).toHaveBeenCalledWith('idr_1')
+    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1' })
     await userEvent.click(within(first as HTMLElement).getByRole('button', { name: 'Discard' }))
-    expect(client.discardIssueDraft).toHaveBeenCalledWith('idr_1')
+    expect(client.discardIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1' })
     // Two wait: one press files both, in order; the one filed already isn't counted.
     await userEvent.click(screen.getByRole('button', { name: 'File all 2' }))
-    await waitFor(() => expect(client.fileIssueDraft).toHaveBeenLastCalledWith('idr_2'))
+    await waitFor(() => expect(client.fileIssueDraft).toHaveBeenLastCalledWith({ draftId: 'idr_2' }))
     expect(client.fileIssueDraft).toHaveBeenCalledTimes(3)
     expect(screen.getByRole('link', { name: /MER-3/ }).getAttribute('href')).toBe('https://linear.app/m/issue/MER-3')
     // The header says what it waits for, though no call does.
@@ -697,9 +698,9 @@ describe('a task', () => {
       card.getByText((_, node) => node?.tagName === 'SPAN' && node.textContent === 'Status In Review' && node.childElementCount > 0),
     ).toBeTruthy()
     await userEvent.click(card.getByRole('button', { name: 'Apply' }))
-    expect(client.applyIssueChanges).toHaveBeenCalledWith('ich_1')
+    expect(client.applyIssueChanges).toHaveBeenCalledWith({ changesId: 'ich_1' })
     await userEvent.click(card.getByRole('button', { name: 'Discard' }))
-    expect(client.discardIssueChanges).toHaveBeenCalledWith('ich_1')
+    expect(client.discardIssueChanges).toHaveBeenCalledWith({ changesId: 'ich_1' })
     // The lead's comment, posted at once: a line.
     expect(screen.getByText('Commented on')).toBeTruthy()
     expect(screen.getByText('Refunds share the charge limiter now.')).toBeTruthy()
@@ -726,7 +727,7 @@ describe('a task', () => {
     })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Post review' }))
-    expect(client.postReviewDraft).toHaveBeenCalledWith('rdr_1')
+    expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' })
     expect(screen.getByText('The lead suggests Comment')).toBeTruthy()
     expect(screen.getByRole('link', { name: /Open on GitHub/ }).getAttribute('href')).toBe(
       'https://github.com/meridian/api/pull/1212#pullrequestreview-9',
@@ -761,7 +762,7 @@ describe('a task', () => {
     // Once its reviews post themselves, or once one is on its way or failed, only Post is offered.
     expect(fromNow).toHaveLength(1)
     await userEvent.click(fromNow[0] as HTMLElement)
-    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith('rdr_1'))
+    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' }))
     expect(client.setAutomationPostsReviews).toHaveBeenCalledWith({ automationId: 'auto1', on: true })
     expect(vi.mocked(client.setAutomationPostsReviews).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(client.postReviewDraft).mock.invocationCallOrder[0] ?? 0,

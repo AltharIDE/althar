@@ -661,7 +661,7 @@ describe('the Talk room', () => {
     expect(card.getByText('refunds').tagName).toBe('STRONG')
     expect(card.getByText('Labels: payments')).toBeTruthy()
     await userEvent.click(card.getByRole('button', { name: 'File issue' }))
-    expect(client.fileIssueDraft).toHaveBeenCalledWith('idr_1')
+    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1' })
     await userEvent.click(card.getByRole('button', { name: 'Edit' }))
     const title = card.getByRole('textbox', { name: 'Title' })
     await userEvent.clear(title)
@@ -669,19 +669,20 @@ describe('the Talk room', () => {
     await userEvent.type(card.getByRole('textbox', { name: /Labels/ }), ', billing')
     await userEvent.click(card.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeIssueDraft).toHaveBeenCalledWith('idr_1', {
+      expect(client.changeIssueDraft).toHaveBeenCalledWith({
+        draftId: 'idr_1',
         title: 'Refunds bypass the limiter',
         body: 'Charges go through it; **refunds** don’t.',
         labels: ['payments', 'billing'],
       }),
     )
     await userEvent.click(card.getByRole('button', { name: 'Discard' }))
-    expect(client.discardIssueDraft).toHaveBeenCalledWith('idr_1')
+    expect(client.discardIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_1' })
 
     // Not filed: why, and filing it again.
     expect(screen.getByText(/Couldn’t file it on Linear\. Linear didn’t answer\./)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'File again' }))
-    expect(client.fileIssueDraft).toHaveBeenCalledWith('idr_2')
+    expect(client.fileIssueDraft).toHaveBeenCalledWith({ draftId: 'idr_2' })
     // Filed: its key, as a link to it; discarded: said so.
     expect(screen.getByRole('link', { name: /MER-240/ }).getAttribute('href')).toBe('https://linear.app/m/issue/MER-240')
     expect(screen.getByText('Issue draft discarded')).toBeTruthy()
@@ -702,9 +703,9 @@ describe('the Talk room', () => {
       card.getByText((_, node) => node?.tagName === 'SPAN' && node.textContent === 'Priority Low' && node.childElementCount > 0),
     ).toBeTruthy()
     await userEvent.click(card.getByRole('button', { name: 'Apply' }))
-    expect(client.applyIssueChanges).toHaveBeenCalledWith('ich_1')
+    expect(client.applyIssueChanges).toHaveBeenCalledWith({ changesId: 'ich_1' })
     await userEvent.click(card.getByRole('button', { name: 'Discard' }))
-    expect(client.discardIssueChanges).toHaveBeenCalledWith('ich_1')
+    expect(client.discardIssueChanges).toHaveBeenCalledWith({ changesId: 'ich_1' })
     expect(screen.getByText('Changed')).toBeTruthy()
   })
 

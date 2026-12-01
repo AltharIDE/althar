@@ -315,7 +315,7 @@ describe('a task’s parts', () => {
     withServices(<Task />, client)
     const popover = await parts()
     await userEvent.click(popover.getByRole('button', { name: 'Post it' }))
-    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith('rdr_1'))
+    await waitFor(() => expect(client.postReviewDraft).toHaveBeenCalledWith({ draftId: 'rdr_1' }))
   })
 
   it('opens a failing check in place and asks the lead to fix it', async () => {

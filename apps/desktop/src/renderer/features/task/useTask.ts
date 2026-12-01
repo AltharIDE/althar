@@ -1422,34 +1422,34 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     stopListening: (url) => onTask((taskId) => client.stopListening({ taskId, url })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    changeReview: (draftId, edit) => act(() => client.changeReviewDraft(draftId, edit)),
+    changeReview: (draftId, edit) => act(() => client.changeReviewDraft({ draftId, ...edit })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    postReview: (draftId) => act(() => client.postReviewDraft(draftId)),
+    postReview: (draftId) => act(() => client.postReviewDraft({ draftId })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     postReviewsFromNow: (draftId, automationId) =>
       act(async () => {
         await client.setAutomationPostsReviews({ automationId, on: true })
-        await client.postReviewDraft(draftId)
+        await client.postReviewDraft({ draftId })
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardReview: (draftId) => act(() => client.discardReviewDraft(draftId)),
+    discardReview: (draftId) => act(() => client.discardReviewDraft({ draftId })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    fileIssueDraft: (draftId) => act(() => client.fileIssueDraft(draftId)),
+    fileIssueDraft: (draftId) => act(() => client.fileIssueDraft({ draftId })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     fileIssueDrafts: (draftIds) =>
       act(async () => {
-        for (const draftId of draftIds) await client.fileIssueDraft(draftId)
+        for (const draftId of draftIds) await client.fileIssueDraft({ draftId })
       }, presses.fileIssues),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft(draftId, edit)),
+    changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft({ draftId, ...edit })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardIssueDraft: (draftId) => act(() => client.discardIssueDraft(draftId)),
+    discardIssueDraft: (draftId) => act(() => client.discardIssueDraft({ draftId })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    applyIssueChanges: (changesId) => act(() => client.applyIssueChanges(changesId)),
+    applyIssueChanges: (changesId) => act(() => client.applyIssueChanges({ changesId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardIssueChanges: (changesId) => act(() => client.discardIssueChanges(changesId)),
+    discardIssueChanges: (changesId) => act(() => client.discardIssueChanges({ changesId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    preferIssueCards: (atOnce) => act(() => client.preferIssueCards(threadId, atOnce)),
+    preferIssueCards: (atOnce) => act(() => client.preferIssueCards({ threadId, atOnce })),
     // Shown at once on the issue it names, by the task's tie to it or its key; with none named, on the task's first.
     setIssuePart: (partOf, issue) =>
       onTask((taskId) => client.setTaskIssuePart({ taskId, partOf, ...(issue === undefined ? {} : { issue }) }), presses.act, {

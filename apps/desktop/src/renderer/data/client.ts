@@ -34,7 +34,6 @@ import {
   type FolderHeld,
   type FoldersFreed,
   type FolderWait,
-  type ReviewVerdict,
   type ThreadItem,
   type WatchEvent,
   PictureApi,
@@ -167,31 +166,6 @@ interface Written {
     readonly reason?: string
     readonly always?: AlwaysScope
   }) => Promise<void>
-  /** Changes what an issue the coordinator drafted says, before it is filed. */
-  readonly changeIssueDraft: (
-    draftId: string,
-    edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
-  ) => Promise<void>
-  /** Files an issue the coordinator drafted, or one that wasn't filed, again: its card says how it went. */
-  readonly fileIssueDraft: (draftId: string) => Promise<void>
-  readonly discardIssueDraft: (draftId: string) => Promise<void>
-  /** Applies changes to issues, or what of them didn't apply, again: their card says how it went. */
-  readonly applyIssueChanges: (changesId: string) => Promise<void>
-  readonly discardIssueChanges: (changesId: string) => Promise<void>
-  /** Says to the coordinator, as the person, that issues are filed and changed at once from now on, or wait on a card first: from an issue card in a thread. */
-  readonly preferIssueCards: (threadId: string, atOnce: boolean) => Promise<void>
-  /** Changes a review the lead drafted, before it is posted: its verdict, its summary, which comments are kept and what they say. */
-  readonly changeReviewDraft: (
-    draftId: string,
-    edit: {
-      readonly verdict?: ReviewVerdict
-      readonly summary?: string
-      readonly comments?: ReadonlyArray<{ readonly id: string; readonly kept?: boolean; readonly body?: string }>
-    },
-  ) => Promise<void>
-  /** Posts a review the lead drafted, or one that wasn't posted, again: its card says how it went. */
-  readonly postReviewDraft: (draftId: string) => Promise<void>
-  readonly discardReviewDraft: (draftId: string) => Promise<void>
   /** Folders account switchers keep the agent's accounts in, not added yet. */
   readonly findAccounts: (agentId: string) => Promise<ReadonlyArray<FoundAccount>>
   /** What to tell the lead so its branch takes the pull request's commits in by merging; they are fetched to its worktree first. */
@@ -448,15 +422,6 @@ export const connect = async (
       answerPermission === undefined
         ? command((commandId) => api.Answer({ commandId, ...input }))
         : answerPermission({ commandId: newCommandId(), ...input }),
-    changeIssueDraft: (draftId, edit) => command((commandId) => api.ChangeIssueDraft({ commandId, draftId, ...edit })),
-    fileIssueDraft: (draftId) => command((commandId) => api.FileIssueDraft({ commandId, draftId })),
-    discardIssueDraft: (draftId) => command((commandId) => api.DiscardIssueDraft({ commandId, draftId })),
-    applyIssueChanges: (changesId) => command((commandId) => api.ApplyIssueChanges({ commandId, changesId })),
-    discardIssueChanges: (changesId) => command((commandId) => api.DiscardIssueChanges({ commandId, changesId })),
-    preferIssueCards: (threadId, atOnce) => command((commandId) => api.PreferIssueCards({ commandId, threadId, atOnce })),
-    changeReviewDraft: (draftId, edit) => command((commandId) => api.ChangeReviewDraft({ commandId, draftId, ...edit })),
-    postReviewDraft: (draftId) => command((commandId) => api.PostReviewDraft({ commandId, draftId })),
-    discardReviewDraft: (draftId) => command((commandId) => api.DiscardReviewDraft({ commandId, draftId })),
     findAccounts: (agentId) => settle(api.FindAccounts({ agentId })).then((list) => list.found),
     mergeNote: (taskId, url) =>
       command((commandId) => api.MergeNote({ commandId, taskId, ...(url === undefined ? {} : { url }) })).then(({ note }) => note),
