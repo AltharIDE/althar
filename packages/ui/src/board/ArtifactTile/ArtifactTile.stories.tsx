@@ -72,9 +72,18 @@ export const AsksInWords: Story = {
   args: { question: 'What should the headline on the first frame say?' },
 }
 
-/** A permission its chat asks: what it asks in a line, never the command; decided in its chat, which the tile opens. */
+/** A permission its chat asks: a task's compact card, what it asks in a line, never the command; pressed, it opens the artifact's room. */
 export const AsksPermission: Story = {
-  args: { picture: null, title: 'Althar’s Christmas icon: first directions', question: 'Wants to run a command' },
+  render: () => (
+    <BoardCard status={TaskStatus.Yours} word="Permission" at="2m" title={STORE_TITLE} why="Wants to run a command" onOpen={fn()} />
+  ),
+}
+
+/** What can't be undone, by its action. */
+export const AsksIrreversible: Story = {
+  render: () => (
+    <BoardCard status={TaskStatus.Yours} word="Permission" at="2m" title={STORE_TITLE} why="Merge #635. Can’t be undone." onOpen={fn()} />
+  ),
 }
 
 /** In Running, its chat at work on the answer: still, what it is at under it. */

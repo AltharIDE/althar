@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -264,32 +264,50 @@ describe('an artifact’s own chat on the board', () => {
     await waitFor(() => expect(screen.getByText(/Your answer didn’t go/)).toBeTruthy())
   })
 
-  it('says what a permission asks in a line, never the script, and opens its chat when pressed', async () => {
-    const script = 'for b in overview dock star; do cat > $b.html <<EOF\n<!doctype html>\nEOF\ndone'
-    const permission: BoardCall = { ...question, id: 'p_script', kind: 'permission', title: script, command: script, question: undefined }
-    const { client } = fakeClient({ listCanvases: vi.fn(async () => [canvas(1)]) })
-    const onOpen = vi.fn()
-    const snapshot = board([chatOn('waiting')], [permission])
+  const permission = (over: Partial<BoardCall>): BoardCall => ({
+    ...question,
+    id: 'p_ask',
+    kind: 'permission',
+    command: 'git grep x',
+    question: undefined,
+    ...over,
+  })
+
+  const viewOf = (snapshot: BoardSnapshot, listCanvases: () => Promise<CanvasSummary[]>) => {
+    const { client } = fakeClient({ listCanvases: vi.fn(listCanvases) })
     const services = servicesFor(client)
     services.cache.setQueryData(keys.board(PROJECT), snapshot)
-    const { container } = render(
+    return render(
       <ServicesProvider value={services}>
-        <BoardView projectId={PROJECT} lanes={lanesOf(snapshot)} agents={[]} now={NOW} onOpen={onOpen} />
+        <BoardView projectId={PROJECT} lanes={lanesOf(snapshot)} agents={[]} now={NOW} onOpen={vi.fn()} />
       </ServicesProvider>,
     )
-    expect(await screen.findByText('Wants to run a command')).toBeTruthy()
-    expect(container.textContent).not.toContain('cat >')
-    expect(screen.getByText(TITLE)).toBeTruthy()
+  }
+
+  it('says what a permission asks in a line, never the script nor a title that carries it, and opens its room when pressed', async () => {
+    const script = 'for b in overview dock star; do cat > $b.html <<EOF\n<!doctype html>\nEOF\ndone'
+    for (const title of [script, 'Run git grep x']) {
+      const { container, unmount } = viewOf(
+        board([chatOn('waiting', null)], [permission({ title, command: title === script ? script : 'git grep x' })]),
+        async () => [],
+      )
+      expect(await screen.findByText('Wants to run a command')).toBeTruthy()
+      expect(container.textContent).not.toContain('git grep')
+      expect(container.textContent).not.toContain('cat >')
+      // The compact card of a task's permission, with no preview to reserve.
+      expect(container.querySelector('img')).toBeNull()
+      await userEvent.click(screen.getByRole('button', { name: TITLE }))
+      // Before its first version, by its chat's task.
+      expect(takeAsked(PROJECT)).toBe(CHAT)
+      expect(navigated.to.at(-1)).toMatchObject({ params: { projectId: PROJECT }, search: { room: 'artifacts' } })
+      unmount()
+    }
   })
 
   it('says what can’t be undone on a permission that can’t', async () => {
-    const merge: BoardCall = {
-      ...question,
-      id: 'p_merge',
-      kind: 'permission',
+    const merge = permission({
       title: 'gh pr merge 635',
       command: 'gh pr merge 635',
-      question: undefined,
       irreversible: {
         kind: 'publish',
         verb: 'Merge #635',
@@ -297,10 +315,18 @@ describe('an artifact’s own chat on the board', () => {
         stays: 'The merge stays.',
         through: { command: 'gh pr merge 635' },
       },
-    }
-    const { client } = fakeClient({ listCanvases: vi.fn(async () => [canvas(1)]) })
-    view(board([chatOn('waiting')], [merge]), client)
+    })
+    viewOf(board([chatOn('waiting')], [merge]), async () => [canvas(1)])
     expect(await screen.findByText('Merge #635. Can’t be undone.')).toBeTruthy()
+  })
+
+  it('keeps the command off the board for a permission set aside, its chat no longer waiting, and opens its room', async () => {
+    const { container } = viewOf(board([chatOn('running')], [permission({ title: 'Run git grep x' })]), async () => [canvas(1)])
+    expect(await screen.findByText('Wants to run a command')).toBeTruthy()
+    expect(container.textContent).not.toContain('git grep')
+    const asked = (await screen.findByText('Wants to run a command')).closest('article')
+    await userEvent.click(within(asked as HTMLElement).getByRole('button', { name: TITLE }))
+    expect(navigated.to.at(-1)).toMatchObject({ search: { room: 'artifacts' } })
   })
 
   it('works on in Running as its tile, with what is coming', async () => {
