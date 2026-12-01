@@ -1,11 +1,12 @@
-import { randomBytes } from 'node:crypto'
+import { randomBytes, X509Certificate } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import type { OutgoingHttpHeaders } from 'node:http2'
+import { constants, type OutgoingHttpHeaders } from 'node:http2'
 import type { Duplex } from 'node:stream'
-import { connect, createSecureContext, createServer as createTlsServer, type Server, TLSSocket } from 'node:tls'
+import { connect, createSecureContext, createServer as createTlsServer, type PeerCertificate, type Server, TLSSocket } from 'node:tls'
 
 import { relayHomeName } from '@althar/contracts'
 import { waitFor } from '@althar/testing'
+import { isoAfter } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect, Exit, Random, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
@@ -27,6 +28,13 @@ import {
 const certificate = readFileSync(new URL('./fixtures/tls/certificate.pem', import.meta.url))
 const key = readFileSync(new URL('./fixtures/tls/key.pem', import.meta.url))
 const DOMAIN = 'relay.test'
+/** A phone's trust in the home: its certificate, pinned, whatever name it was given. */
+const pinned = {
+  ca: certificate,
+  checkServerIdentity: (_name: string, peer: PeerCertificate) =>
+    peer.raw.equals(new X509Certificate(certificate).raw) ? undefined : new Error('Not the home’s certificate'),
+}
+const { NGHTTP2_CANCEL } = constants
 const authority = testAuthority()
 const signer = passSigner()
 /** Half of every backoff, and the second of two nodes. */
@@ -78,7 +86,7 @@ const phone = (node: RelayNode, name: string, said = 'hello') =>
   Effect.promise(
     () =>
       new Promise<string | null>((resolve) => {
-        const socket = connect({ host: node.host, port: node.clientPort, servername: name, rejectUnauthorized: false })
+        const socket = connect({ host: node.host, port: node.clientPort, servername: name, ...pinned })
         socket.once('secureConnect', () => socket.write(said))
         socket.once('data', (data: Buffer) => {
           resolve(data.toString())
@@ -95,7 +103,7 @@ const heldPhone = (node: RelayNode, name: string) =>
     Effect.promise(
       () =>
         new Promise<TLSSocket>((resolve, reject) => {
-          const socket = connect({ host: node.host, port: node.clientPort, servername: name, rejectUnauthorized: false })
+          const socket = connect({ host: node.host, port: node.clientPort, servername: name, ...pinned })
           socket.once('secureConnect', () => resolve(socket))
           socket.once('error', reject)
         }),
@@ -295,6 +303,36 @@ describe('a home’s link to the relay', () => {
     ),
   )
 
+  it.live('links with a pass whose signer named its key in a form of its own, as a self-hosted relay’s may', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const selfHosted = passSigner('self-hosted signer #2')
+        const node = yield* aNode({ signer: selfHosted })
+        const home = aHome()
+        const events: Array<RelayLinkEvent> = []
+        yield* relayLink({
+          homeId: home.homeId,
+          domain: DOMAIN,
+          key: home.relay,
+          pass: signedPass(selfHosted, { home: home.homeId, key: home.relay.publicKey, regions: ['eu'] }),
+          software: 'althar test',
+          door: echoDoor().door,
+          ca: authority.certificate,
+          nodes: () => Effect.succeed([at(node)]),
+          report: (event) => Effect.sync(() => void events.push(event)),
+        })
+        yield* until(
+          () => events,
+          (seen) => seen.some((event) => event.type === 'linked'),
+        )
+        assert.deepStrictEqual(
+          node.hellos.map((hello) => hello.answer),
+          ['welcome'],
+        )
+      }),
+    ),
+  )
+
   it.live('won’t start with a pass for another home or key, or a domain that isn’t one', () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -351,17 +389,155 @@ describe('a home’s link to the relay', () => {
           )
           // A message of a type it doesn't know is ignored, and so are fields it doesn't know; one it knows, written wrong, ends the link.
           node.links[0]?.send({ type: 'news', about: 'something later' })
-          node.links[0]?.send({ type: 'expiring', notAfter: 'tomorrow', renewAt: 'a field from later' })
+          node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000), renewAt: 'a field from later' })
           yield* until(
             () => told('expiring'),
             (count) => count === 1,
           )
           assert.isTrue(events.some((event) => event.type === 'needs-pass' && event.why === 'expiring'))
-          node.links[0]?.send({ type: 'expiring' })
+          // Said again, it is nothing new: the home acts on it once a pass.
+          for (let again = 0; again < 5; again++) node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000) })
+          // An instant in any form but the protocol's is a message written wrong.
+          node.links[0]?.send({ type: 'expiring', notAfter: 'tomorrow' })
           yield* Effect.promise(() => node.links[0]?.closed ?? Promise.resolve())
           assert.strictEqual(told('lost'), 1)
+          assert.strictEqual(told('expiring'), 1)
+          assert.strictEqual(events.filter((event) => event.type === 'needs-pass').length, 1)
         }),
       ),
+  )
+})
+
+describe('a link’s streams and passes', () => {
+  it.live('aborts with CANCEL a stream the door lets go or can’t take', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const node = yield* aNode()
+        const home = aHome()
+        let decide: 'cancel' | 'throw' = 'cancel'
+        const door = (): RelayAnswer =>
+          decide === 'throw'
+            ? (() => {
+                throw new Error('A door that breaks')
+              })()
+            : { status: 200, take: (_stream, cancel) => cancel() }
+        const { told } = yield* linked(home, door, () => [at(node)])
+        yield* until(
+          () => told('linked'),
+          (count) => count === 1,
+        )
+        const name = relayHomeName(home.homeId, 'eu', DOMAIN)
+        assert.isNull(yield* phone(node, name))
+        decide = 'throw'
+        assert.isNull(yield* phone(node, name))
+        yield* until(
+          () => node.reset,
+          (codes) => codes.length === 2,
+        )
+        assert.deepStrictEqual(node.reset, [NGHTTP2_CANCEL, NGHTTP2_CANCEL])
+      }),
+    ),
+  )
+
+  it.live('gives the relay a renewal that came while its link was being made, once the control stream opens', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const node = yield* aNode({ holdControl: true })
+        const home = aHome()
+        const { link, told } = yield* linked(home, echoDoor().door, () => [at(node)])
+        yield* until(
+          () => told('linked'),
+          (count) => count === 1,
+        )
+        const renewed = home.pass({ serial: '41', until: 80 * 60 * 60_000 })
+        yield* link.renew(renewed)
+        // Nothing to give it to yet, so nothing said to have been given.
+        assert.strictEqual(told('renewed'), 0)
+        node.links[0]?.openControl()
+        yield* until(
+          () => node.links[0]?.received ?? [],
+          (received) => received.length === 1,
+        )
+        assert.deepStrictEqual(node.links[0]?.received, [{ type: 'pass', pass: renewed }])
+        yield* until(
+          () => told('renewed'),
+          (count) => count === 1,
+        )
+      }),
+    ),
+  )
+
+  it.effect('takes a refusal on the control stream as of the pass the relay had last, which it links with no more', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.now())
+        const node = yield* aNode({ pingSeconds: 300 })
+        const home = aHome()
+        const { link, looked, told, events } = yield* linked(home, echoDoor().door, () => [at(node)])
+        yield* until(
+          () => told('linked'),
+          (count) => count === 1,
+        )
+        yield* link.renew(home.pass({ serial: '42', until: 80 * 60 * 60_000 }))
+        yield* until(
+          () => node.links[0]?.received.length ?? 0,
+          (count) => count === 1,
+        )
+        // Revoked: the renewal the relay was given, not the pass the link was made with.
+        node.links[0]?.send({ type: 'refused', reason: 'revoked' })
+        yield* until(
+          () => told('refused'),
+          (count) => count === 1,
+        )
+        yield* TestClock.adjust(500)
+        yield* until(
+          () => events,
+          (seen) => seen.some((event) => event.type === 'waiting' && event.why === 'revoked'),
+        )
+        yield* TestClock.adjust('10 minutes')
+        assert.strictEqual(looked.length, 1)
+        assert.strictEqual((yield* link.pass).serial, '42')
+      }).pipe(Effect.provideService(Random.Random, half)),
+    ),
+  )
+
+  it.effect('goes on with the pass that holds now until a renewal that hasn’t started does, then gives the relay that', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.now())
+        const node = yield* aNode({ pingSeconds: 300 })
+        const home = aHome()
+        const { link, told } = yield* linked(home, echoDoor().door, () => [at(node)])
+        yield* until(
+          () => told('linked'),
+          (count) => count === 1,
+        )
+        const first = (yield* link.pass).serial
+        // Starting in two minutes: within one ping interval, so the link needs no pings answered meanwhile.
+        yield* link.renew(home.pass({ serial: '43', from: 2 * 60_000, until: 80 * 60 * 60_000 }))
+        assert.strictEqual((yield* link.pass).serial, first)
+        // A relink meanwhile is made with the pass that holds.
+        node.links[0]?.close()
+        yield* until(
+          () => told('lost'),
+          (count) => count === 1,
+        )
+        yield* TestClock.adjust(500)
+        yield* until(
+          () => told('linked'),
+          (count) => count === 2,
+        )
+        assert.strictEqual(node.hellos[1]?.serial, first)
+        assert.deepStrictEqual(node.links[1]?.received, [])
+        // Once it has started, the relay is given it.
+        yield* TestClock.adjust('3 minutes')
+        yield* until(
+          () => node.links[1]?.received.length ?? 0,
+          (count) => count === 1,
+        )
+        assert.strictEqual((yield* link.pass).serial, '43')
+      }).pipe(Effect.provideService(Random.Random, half)),
+    ),
   )
 })
 
@@ -515,8 +691,8 @@ describe('a link keeps itself up', () => {
         assert.strictEqual(second.links.length, 1)
         // The drained node saying the home was displaced is the home's own new link: nothing to tell. What it says next,
         // on the same stream, comes after, so by then the home has heard it.
-        first.links[0]?.send({ type: 'displaced', at: 1 })
-        first.links[0]?.send({ type: 'expiring', notAfter: 'soon' })
+        first.links[0]?.send({ type: 'displaced', at: '2026-11-30T14:20:00.000Z' })
+        first.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000) })
         yield* until(
           () => told('expiring'),
           (count) => count === 1,
@@ -575,11 +751,45 @@ describe('a link keeps itself up', () => {
           () => told('unreachable'),
           (count) => count === 1,
         )
+        // It is the region's only node, so after the next backoff the home tries it anyway.
         yield* TestClock.adjust(999)
         assert.strictEqual(looked.length, 2)
         yield* TestClock.adjust(1)
         assert.strictEqual(looked.length, 3)
-        assert.strictEqual(node.hellos.length, 1)
+        yield* until(
+          () => node.hellos.length,
+          (count) => count === 2,
+        )
+      }).pipe(Effect.provideService(Random.Random, half)),
+    ),
+  )
+
+  it.effect('tries a region’s only node again after a backoff once it has drained, rather than waiting five minutes', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.now())
+        const node = yield* aNode({ pingSeconds: 300 })
+        const { looked, told } = yield* linked(aHome(), echoDoor().door, () => [at(node)])
+        yield* until(
+          () => told('linked'),
+          (count) => count === 1,
+        )
+        yield* TestClock.adjust('10 seconds')
+        node.links[0]?.drain()
+        // At once to another node, but there is none: the only one is being stayed off.
+        yield* until(
+          () => told('unreachable'),
+          (count) => count === 1,
+        )
+        assert.strictEqual(looked.length, 2)
+        yield* TestClock.adjust(499)
+        assert.strictEqual(looked.length, 2)
+        yield* TestClock.adjust(1)
+        yield* until(
+          () => told('linked'),
+          (count) => count === 2,
+        )
+        assert.strictEqual(node.hellos.length, 2)
       }).pipe(Effect.provideService(Random.Random, half)),
     ),
   )
@@ -617,7 +827,7 @@ describe('a link keeps itself up', () => {
           (count) => count === 1,
         )
         // Closing it, the relay sends GOAWAY, which HTTP/2 may put ahead of the message saying why.
-        node.links[0]?.send({ type: 'displaced', at: 1764512400000 })
+        node.links[0]?.send({ type: 'displaced', at: '2026-11-30T14:20:00.000Z' })
         node.links[0]?.session.goaway()
         yield* until(
           () => told('displaced'),
@@ -626,7 +836,7 @@ describe('a link keeps itself up', () => {
         node.links[0]?.close()
         assert.deepStrictEqual(
           events.find((event) => event.type === 'displaced'),
-          { type: 'displaced', node: 'eu-1', at: 1764512400000 },
+          { type: 'displaced', node: 'eu-1', at: '2026-11-30T14:20:00.000Z' },
         )
         yield* TestClock.adjust(59_999)
         assert.strictEqual(looked.length, 1)
@@ -676,23 +886,33 @@ describe('a link keeps itself up', () => {
           Effect.promise(() => silentHop({ host: node.host, port: node.port })),
           (made) => Effect.promise(() => made.close()),
         )
-        const { looked, told } = yield* linked(aHome(), echoDoor().door, () => [{ address: '127.0.0.1', port: hop.port }])
+        const home = aHome()
+        const { door, clients } = echoDoor()
+        const { looked, told } = yield* linked(home, door, () => [{ address: '127.0.0.1', port: hop.port }])
         yield* until(
           () => told('linked'),
           (count) => count === 1,
         )
-        // Each ping answered: a message sent after the node saw it arrives after its answer, so then the home has it.
+        // Each ping answered: a stream the node opens after it saw the ping comes after its answer, so then the home has it.
+        const name = relayHomeName(home.homeId, 'eu', DOMAIN)
         for (const pinged of [1, 2, 3]) {
           yield* TestClock.adjust('15 seconds')
           yield* until(
             () => node.links[0]?.pings ?? 0,
             (count) => count === pinged,
           )
-          node.links[0]?.send({ type: 'expiring', notAfter: String(pinged) })
-          yield* until(
-            () => told('expiring'),
-            (count) => count === pinged,
+          const link = node.links[0]
+          if (link === undefined) return
+          assert.strictEqual(
+            yield* opened(link, {
+              ':method': 'CONNECT',
+              ':authority': `${name}:443`,
+              'althar-client': '198.51.100.4',
+              'althar-relay-node': 'eu-1',
+            }),
+            200,
           )
+          assert.strictEqual(clients.length, pinged)
         }
         assert.strictEqual(told('lost'), 0)
         // The network drops the link without closing it: the next ping goes unanswered, and at two intervals it is dead.

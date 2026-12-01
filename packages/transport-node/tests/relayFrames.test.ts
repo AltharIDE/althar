@@ -78,10 +78,10 @@ describe('frames', () => {
   })
 
   it('reads frames however the stream splits them, a byte at a time or two in one chunk', () => {
-    const two = Buffer.concat([relayFrame({ type: 'draining' }), relayFrame({ type: 'expiring', notAfter: 'soon' })])
+    const two = Buffer.concat([relayFrame({ type: 'draining' }), relayFrame({ type: 'expiring', notAfter: '2026-11-30T14:20:00Z' })])
     const read = relayFrameReader()
     const seen = Array.from(two).flatMap((byte) => read(Buffer.from([byte])))
-    expect(seen).toEqual([{ type: 'draining' }, { type: 'expiring', notAfter: 'soon' }])
+    expect(seen).toEqual([{ type: 'draining' }, { type: 'expiring', notAfter: '2026-11-30T14:20:00Z' }])
     expect(relayFrameReader()(two)).toEqual(seen)
     // A frame of exactly the limit is still a frame.
     const largest = `{"type":"x","pad":"${'p'.repeat(RELAY_FRAME_LIMIT - 21)}"}`
@@ -119,7 +119,12 @@ describe('frames', () => {
     expect(Schema.decodeUnknownSync(RelayAnswer)({ type: 'refused', reason: 'busy' })).toEqual({ type: 'refused', reason: 'busy' })
     expect(relayRefusal('revoked')).toBe('revoked')
     expect(relayRefusal('something_new')).toBe('other')
-    expect(Schema.decodeUnknownSync(RelayDisplaced)({ type: 'displaced', at: 1764512400000 }).at).toBe(1764512400000)
+    expect(Schema.decodeUnknownSync(RelayDisplaced)({ type: 'displaced', at: '2026-11-30T14:20:00.000Z' }).at).toBe(
+      '2026-11-30T14:20:00.000Z',
+    )
+    // Instants in the protocol's one form only (PROTOCOL.md 3.1).
+    for (const at of [1764512400000, '2026-11-30 14:20:00Z', '2026-11-30T14:20:00.5Z', '2026-11-30T14:20:00+00:00'])
+      expect(() => Schema.decodeUnknownSync(RelayDisplaced)({ type: 'displaced', at })).toThrow()
     expect(Schema.decodeUnknownSync(RelayDisplaced)({ type: 'displaced' }).at).toBeUndefined()
   })
 })

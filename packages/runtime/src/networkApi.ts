@@ -104,6 +104,10 @@ export interface Door {
   ) => Effect.Effect<void, unknown, Services | Scope.Scope>
   /** Told when a connection becomes the API's, so a door that limits how long one may take knows it is through. */
   readonly upgraded?: (socket: Duplex) => void
+  /** Requests it serves at once, before it turns more away: 16. */
+  readonly inFlight?: number
+  /** What an upgrade to anything but the API answers: 403 on the home's own network, as it always has. */
+  readonly elsewhere?: 403 | 404
 }
 
 /** What every door does the same for the request in hand. */
@@ -123,6 +127,7 @@ export const doorway = (door: Door) =>
     const scope = yield* Effect.scope
     const active = new Set<ReturnType<typeof webSocketPort>>()
     const buckets = new Map<string, { until: number; count: number }>()
+    const inFlightMost = door.inFlight ?? 16
     let inFlight = 0
     const admit = (request: IncomingMessage) =>
       Effect.gen(function* () {
@@ -131,15 +136,17 @@ export const doorway = (door: Door) =>
         const ip = door.client(request)
         let bucket = buckets.get(ip)
         if (bucket === undefined) {
-          if (buckets.size >= 256) return false
+          // The least recently seen is forgotten, so strangers knocking from many addresses can't keep a new one out.
+          const oldest = buckets.size >= 256 ? buckets.keys().next() : undefined
+          if (oldest !== undefined && oldest.done !== true) buckets.delete(oldest.value)
           bucket = { until: now + 60_000, count: 0 }
-          buckets.set(ip, bucket)
-        }
+        } else buckets.delete(ip)
+        buckets.set(ip, bucket)
         bucket.count++
         return bucket.count <= 60
       })
     /** Turns a WebSocket upgrade down with a status rather than a dropped connection, which reads as an unreachable home. */
-    const refuse = (socket: Duplex, status: 403 | 429 | 503) => {
+    const refuse = (socket: Duplex, status: 403 | 404 | 429 | 503) => {
       if (socket.destroyed || !socket.writable) return void socket.destroy()
       // Closed once it's written: a few bytes, so that is at once.
       socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n`, () => socket.destroy())
@@ -175,7 +182,7 @@ export const doorway = (door: Door) =>
         ),
       )
     const request = (request: IncomingMessage, response: ServerResponse) => {
-      if (!door.addressed(request) || inFlight >= 16) {
+      if (!door.addressed(request) || inFlight >= inFlightMost) {
         reply(response, 403, { error: 'ConnectionRefused' })
         request.resume()
         return
@@ -206,8 +213,9 @@ export const doorway = (door: Door) =>
     }
     const ws = webSocketServer()
     const upgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-      if (!door.addressed(request) || request.url !== '/v1/api' || request.method !== 'GET') return refuse(socket, 403)
-      if (inFlight >= 16 || active.size >= MAX_CONNECTIONS) return refuse(socket, 503)
+      if (!door.addressed(request)) return refuse(socket, 403)
+      if (request.url !== '/v1/api' || request.method !== 'GET') return refuse(socket, door.elsewhere ?? 403)
+      if (inFlight >= inFlightMost || active.size >= MAX_CONNECTIONS) return refuse(socket, 503)
       inFlight++
       let upgraded = false
       // Said before the socket closes, so a phone can tell a refusal from a lost network.

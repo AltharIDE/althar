@@ -92,8 +92,14 @@ export interface RelayClient {
   readonly node: string
 }
 
-/** Whether the home takes a phone: with where its stream goes, or turned away as over its limits (429) or full (503). */
-export type RelayAnswer = { readonly status: 200; readonly take: (stream: Duplex) => void } | { readonly status: 429 | 503 }
+/**
+ * Whether the home takes a phone: with where its stream goes, or turned away as
+ * over its limits (429) or full (503). A door that lets a stream go calls
+ * `cancel`, which aborts it as the protocol says, with RST_STREAM CANCEL.
+ */
+export type RelayAnswer =
+  | { readonly status: 200; readonly take: (stream: Duplex, cancel: () => void) => void }
+  | { readonly status: 429 | 503 }
 export type RelayDoor = (client: RelayClient) => RelayAnswer
 
 /** What happens to a link, for the home's log and, where it matters, its person. */
@@ -105,7 +111,7 @@ export type RelayLinkEvent =
   | { readonly type: 'expiring'; readonly notAfter: string }
   | { readonly type: 'draining'; readonly node: string }
   /** A newer link for this home authenticated: another computer holds its relay key. */
-  | { readonly type: 'displaced'; readonly node: string; readonly at?: string | number }
+  | { readonly type: 'displaced'; readonly node: string; readonly at?: string }
   /**
    * The home should get a new pass now (from Althar Cloud, where it renews
    * them): its 12 hours are up, the relay says it is ending, it has ended, or
@@ -174,10 +180,27 @@ interface Open {
 type Ending =
   | { readonly kind: 'lost'; readonly retire: boolean }
   | { readonly kind: 'draining' }
-  | { readonly kind: 'displaced'; readonly at?: string | number }
-  | { readonly kind: 'refused'; readonly reason: RelayRefusal }
+  | { readonly kind: 'displaced'; readonly at?: string }
+  /** Refusing the pass the relay last had. */
+  | { readonly kind: 'refused'; readonly reason: RelayRefusal; readonly pass: Held }
 
-const UNREACHABLE = { kind: 'unreachable' } as const
+/** No node of any region linked; `avoided` where some were only being stayed off after draining. */
+const UNREACHABLE = { kind: 'unreachable', avoided: false } as const
+const AVOIDED = { kind: 'unreachable', avoided: true } as const
+
+/** How one attempt went: no node linked, a node refused the pass, or a link served until it ended. */
+type Outcome =
+  | typeof UNREACHABLE
+  | typeof AVOIDED
+  | { readonly kind: 'refused'; readonly reason: RelayRefusal }
+  | {
+      readonly kind: 'served'
+      readonly region: string
+      readonly ending: Ending
+      readonly upFor: number
+      readonly node: string
+      readonly where: string
+    }
 const LOST: Ending = { kind: 'lost', retire: false }
 
 const passWords = (reason: 'malformed' | 'other_home' | 'other_key') =>
@@ -201,6 +224,15 @@ const clientOf = (headers: IncomingHttpHeaders): RelayClient | undefined => {
   // A zone (fe80::1%eth0) is the relay's own business, and no key for a limit.
   if (address.length > 45 || address.includes('%') || isIP(address) === 0 || !/^[A-Za-z0-9._-]{1,64}$/.test(node)) return undefined
   return { address: address.toLowerCase(), node }
+}
+
+/** Aborts a stream as the protocol says (§3.5): RST_STREAM CANCEL, where destroying it would say NO_ERROR. */
+const cancel = (stream: ServerHttp2Stream) => {
+  try {
+    stream.close(http2.NGHTTP2_CANCEL)
+  } catch {
+    stream.destroy()
+  }
 }
 
 /** Exactly `size` bytes from a socket that isn't flowing, leaving whatever follows where HTTP/2 reads it next. */
@@ -270,10 +302,14 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
       changed = yield* Deferred.make<void>()
       yield* Deferred.succeed(was, undefined)
     })
+    /** A renewal that hasn't started yet: the home goes on with the pass it holds until it does. */
+    let next: Held | undefined
     /** A pass the relay refused, by serial, and why: never linked with again. */
     let refused: { readonly serial: string; readonly why: 'refused' | 'revoked' } | undefined
-    /** Sends a frame on the live link's control stream, while there is one. */
-    let control: ((frame: Buffer) => void) | undefined
+    /** Gives the live link's relay a pass on its control stream, while there is one. */
+    let control: ((pass: Held) => void) | undefined
+    /** The serial of the last pass the relay said was ending: said once a pass, whatever it repeats. */
+    let expiringTold: string | undefined
     /** Nodes that said they are draining, by address and port, until when. */
     const avoided = new Map<string, number>()
     /** Drained links still open for their phones. */
@@ -283,20 +319,36 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
       Effect.gen(function* () {
         const read = readRelayPass(raw, expected)
         if (!read.ok) return yield* transportError('InvalidConnection', passWords(read.reason))
-        if (read.notAfter <= (yield* Clock.currentTimeMillis))
-          return yield* transportError('InvalidConnection', 'This relay pass has ended.')
-        if (read.signed.pass.serial === held.pass.serial) return
-        if (read.notAfter < held.notAfter)
+        const now = yield* Clock.currentTimeMillis
+        if (read.notAfter <= now) return yield* transportError('InvalidConnection', 'This relay pass has ended.')
+        if (read.signed.pass.serial === held.pass.serial || read.signed.pass.serial === next?.pass.serial) return
+        // One not started yet waits as the next; the home links with the newest pass that holds now.
+        const starts = read.notBefore > now
+        const replaces = starts ? next : held
+        if (replaces !== undefined && read.notAfter < replaces.notAfter)
           return yield* transportError('InvalidConnection', 'This relay pass ends before the one the home holds.')
-        const frame = yield* Effect.try({
+        yield* Effect.try({
           try: () => relayFrame({ type: 'pass', pass: raw }),
           catch: () => transportError('InvalidConnection', 'This relay pass is too long to send.'),
         })
-        held = { raw, pass: read.signed.pass, issuedAt: read.issuedAt, notBefore: read.notBefore, notAfter: read.notAfter }
-        control?.(frame)
-        told({ type: 'renewed', serial: read.signed.pass.serial })
+        const renewal: Held = { raw, pass: read.signed.pass, issuedAt: read.issuedAt, notBefore: read.notBefore, notAfter: read.notAfter }
+        if (starts) next = renewal
+        else {
+          held = renewal
+          if (next !== undefined && next.notAfter <= renewal.notAfter) next = undefined
+          control?.(held)
+        }
         yield* change
       })
+    /** The next pass, once it has started: the relay is given it, and the home links with it from now on. */
+    const promote = Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      if (next === undefined || now < next.notBefore) return
+      held = next
+      next = undefined
+      control?.(held)
+      yield* change
+    })
 
     /** Why the pass held now won't link, if it won't: ended by the home's clock, or refused by the relay. */
     const unusable = (now: number) => (refused?.serial === held.pass.serial ? refused.why : now >= held.notAfter ? 'ended' : undefined)
@@ -304,6 +356,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
     const usable = Effect.gen(function* () {
       let waiting = false
       for (;;) {
+        yield* promote
         const now = yield* Clock.currentTimeMillis
         const waitingFor = changed
         const why = unusable(now)
@@ -323,17 +376,21 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
             return change
           })
         : Effect.void
-    // Asks for a new pass once the one held is 12 hours old or won't link, and each hour after, until one comes.
+    // Asks for a new pass once the one held is 12 hours old or won't link, and each hour after, until one comes; and
+    // moves to the next one as it starts.
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.gen(function* () {
+          yield* promote
           const now = yield* Clock.currentTimeMillis
           const waitingFor = changed
-          const due = held.issuedAt + RELAY_PASS_RENEWAL
-          const why = unusable(now) ?? (now >= due ? 'due' : undefined)
+          const newest = next ?? held
+          const due = newest.issuedAt + RELAY_PASS_RENEWAL
+          // A renewal in hand is all the home needs until it starts.
+          const why = next !== undefined ? undefined : (unusable(now) ?? (now >= due ? 'due' : undefined))
           if (why !== undefined) told({ type: 'needs-pass', why })
-          const next = why === undefined ? Math.min(due, held.notAfter) - now : ASK_AGAIN
-          yield* Effect.raceFirst(Deferred.await(waitingFor), Effect.sleep(next))
+          const wake = why === undefined ? Math.min(due, newest.notAfter, next?.notBefore ?? newest.notAfter) - now : ASK_AGAIN
+          yield* Effect.raceFirst(Deferred.await(waitingFor), Effect.sleep(Math.max(wake, 0)))
         }),
       ),
     )
@@ -369,22 +426,22 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
       )
 
     /** One node of one region, through the hello: open and welcomed, refused, or out of reach. */
-    const open = (region: string, pass: Held) =>
+    const open = (region: string, pass: Held, anyNode: boolean) =>
       Effect.gen(function* () {
         const linkScope = yield* Scope.fork(scope, 'sequential')
         const opened = yield* Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis
           for (const [node, until] of avoided) if (until <= now) avoided.delete(node)
           const found = (yield* nodes(relayRegionHost(region, options.domain))).filter(
-            (node) =>
-              isIP(node.address) !== 0 &&
-              Number.isSafeInteger(node.port) &&
-              node.port > 0 &&
-              node.port < 65_536 &&
-              !avoided.has(nodeKey(node)),
+            (node) => isIP(node.address) !== 0 && Number.isSafeInteger(node.port) && node.port > 0 && node.port < 65_536,
           )
+          const fresh = found.filter((node) => !avoided.has(nodeKey(node)))
+          // Where every node is one the home is staying off, as a self-hosted relay's only node after it drained, they
+          // are tried anyway once a backoff has passed, rather than waiting out the five minutes.
+          const choices = fresh.length > 0 ? fresh : anyNode ? found : []
+          if (choices.length === 0) return found.length > 0 ? AVOIDED : UNREACHABLE
           // Any of the region's nodes: the relay routes a phone to whichever holds the link.
-          const node = found[Math.floor((yield* Random.next) * found.length)]
+          const node = choices[Math.floor((yield* Random.next) * choices.length)]
           if (node === undefined) return UNREACHABLE
           const socket = yield* tls(node, region).pipe(Scope.provide(linkScope))
           const hello = yield* Effect.try(() => {
@@ -410,10 +467,12 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
       })
 
     /** Serves one welcomed link until it ends, and says how. */
-    const serve = (opened: Open, region: string) =>
+    const serve = (opened: Open, region: string, carried: Held) =>
       Effect.gen(function* () {
         const { socket, welcome } = opened
         const name = relayHomeName(options.homeId, region, options.domain)
+        /** The pass this link's relay holds: the hello's, then each it is given. */
+        let relayHas = carried
         const ended = yield* Deferred.make<Ending>()
         const end = (ending: Ending) => {
           Deferred.doneUnsafe(ended, Effect.succeed(ending))
@@ -459,6 +518,9 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
           switch (message.type) {
             case 'expiring': {
               const { notAfter } = Schema.decodeUnknownSync(RelayExpiring)(message)
+              // Acted on once a pass: a relay repeating it can't flood the log or the search for a renewal.
+              if (expiringTold === relayHas.pass.serial) return
+              expiringTold = relayHas.pass.serial
               told({ type: 'expiring', notAfter })
               return told({ type: 'needs-pass', why: 'expiring' })
             }
@@ -472,7 +534,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
             }
             case 'refused': {
               const { reason } = Schema.decodeUnknownSync(RelayRefused)(message)
-              end({ kind: 'refused', reason: relayRefusal(reason) })
+              end({ kind: 'refused', reason: relayRefusal(reason), pass: relayHas })
               return session.destroy()
             }
           }
@@ -490,10 +552,21 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
             }
           })
           stream.once('close', () => end(LOST))
-          control = (frame) => {
+          const give = (pass: Held) => {
+            let frame: Buffer
+            try {
+              frame = relayFrame({ type: 'pass', pass: pass.raw })
+            } catch {
+              return
+            }
             if (!stream.writable || stream.writableLength + frame.length > CONTROL_BACKLOG) return session.destroy()
             stream.write(frame)
+            relayHas = pass
+            told({ type: 'renewed', serial: pass.pass.serial })
           }
+          control = give
+          // A renewal that came while this link was being made: the hello carried the pass before it.
+          if (held.pass.serial !== relayHas.pass.serial && clock.currentTimeMillisUnsafe() < held.notAfter) give(held)
         }
         const turnAway = (stream: ServerHttp2Stream, status: number) => stream.respond({ ':status': status }, { endStream: true })
         const onStream = (stream: ServerHttp2Stream, headers: IncomingHttpHeaders) => {
@@ -517,7 +590,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
           try {
             stream.respond({ ':status': 200 })
           } finally {
-            answer.take(stream)
+            answer.take(stream, () => cancel(stream))
           }
         }
         session.on('stream', (stream: ServerHttp2Stream, headers: IncomingHttpHeaders) => {
@@ -526,7 +599,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
           try {
             onStream(stream, headers)
           } catch {
-            stream.destroy()
+            cancel(stream)
           }
         })
 
@@ -607,16 +680,20 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
       })
 
     /** Each region in the pass's order, until one links or turns the home away. */
-    const once = (pass: Held) =>
+    const once = (pass: Held, anyNode: boolean) =>
       Effect.gen(function* () {
+        let avoidedOnly = false
         for (const region of pass.pass.regions) {
-          const opened = yield* open(region, pass)
-          if (opened.kind === 'unreachable') continue
+          const opened = yield* open(region, pass, anyNode)
+          if (opened.kind === 'unreachable') {
+            avoidedOnly ||= opened.avoided
+            continue
+          }
           if (opened.kind === 'refused') return opened
-          const served = yield* serve(opened.open, region)
+          const served = yield* serve(opened.open, region, pass)
           return { kind: 'served', region, ...served } as const
         }
-        return UNREACHABLE
+        return avoidedOnly ? AVOIDED : UNREACHABLE
       }).pipe(
         // Whatever goes wrong in one attempt, the home tries again: nothing but its scope ends the link.
         Effect.catchCause((cause) => (Cause.hasInterrupts(cause) ? Effect.failCause(cause) : Effect.succeed(UNREACHABLE))),
@@ -629,9 +706,11 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         attempt += 1
         yield* Effect.sleep(wait)
       })
+      let anyNode = false
       for (;;) {
         const pass = yield* usable
-        const outcome = yield* once(pass)
+        const outcome: Outcome = yield* once(pass, anyNode)
+        anyNode = outcome.kind === 'unreachable' && outcome.avoided
         if (outcome.kind === 'unreachable') {
           told({ type: 'unreachable' })
           yield* backoff
@@ -661,7 +740,7 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
             break
           case 'refused':
             told({ type: 'refused', reason: ending.reason })
-            yield* refusedPass(ending.reason, pass)
+            yield* refusedPass(ending.reason, ending.pass)
             yield* backoff
             break
           case 'lost':

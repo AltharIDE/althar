@@ -109,12 +109,21 @@ describe('a home checks its relay pass before linking', () => {
       { serial: '01' },
       { key: 'short' },
       { notAfter: '2026-12-03 14:20:00Z' },
+      { notAfter: '2026-11-30T14:20:00.5Z' },
       { notAfter: '2026-11-30T14:15:00.000Z' },
       { notAfter: '2026-11-30T14:17:00.000Z' },
       { owner: { kind: 'team', id: 'org_5d1e0b9a7c3f42e8b6a1d0c9e8f7a6b5' } },
     ])
       expect(altered(pass)).toEqual({ ok: false, reason: 'malformed' })
     expect(checkRelayPass({ ...valid, sig: 'x' }, expected(given.pass.validAt))).toEqual({ ok: false, reason: 'malformed' })
+    for (const kid of ['', 'k'.repeat(257), 'tab\there', 'é'])
+      expect(checkRelayPass({ ...valid, kid }, expected(given.pass.validAt)), kid).toEqual({ ok: false, reason: 'malformed' })
+  })
+
+  it('takes a kid in any form a signer chooses: the relay compares it and reads nothing into it', () => {
+    const valid = Schema.decodeUnknownSync(Schema.Struct({ pass: Schema.Unknown, kid: Schema.String, sig: Schema.String }))(signedPass)
+    for (const kid of ['self-hosted signer #2', 'k'.repeat(256), 'rk_88821f91fedc9c5feab4dcedc8de5610'])
+      expect(checkRelayPass({ ...valid, kid }, expected(given.pass.validAt)).ok, kid).toBe(true)
     expect(checkRelayPass(null, expected(given.pass.validAt))).toEqual({ ok: false, reason: 'malformed' })
   })
 

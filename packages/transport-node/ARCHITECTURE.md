@@ -123,12 +123,16 @@ Everything the relay sends is a stranger's. Frames are at most 64 KiB, read
 one at a time into one allocation; a frame that is too long, malformed, or a
 known message written wrong, closes the link, and an unknown control message,
 or a field the home doesn't know in one it does, is ignored, so either side
-can add some. The hello and its answer have ten seconds. HTTP/2 allows 256
+can add some. An instant has the protocol's one form, and a node's name
+`[A-Za-z0-9._-]{1,64}`; these are the only text of the relay's that reaches
+the home's log. `expiring` is acted on once a pass, however often it comes. The hello and its answer have ten seconds. HTTP/2 allows 256
 streams of 1 MiB windows within a 16 MiB connection window, header lists of
 16 KiB, and the control stream's unsent backlog is bounded. A stream must
 name the home's relay name in the linked region and carry a well-formed
 address; anything else is turned away before the door sees it, and nothing
-the relay or the door does may throw out of Node's callbacks. HTTP/2 can't
+the relay or the door does may throw out of Node's callbacks. A stream the
+door lets go, or can't take, is aborted with RST_STREAM CANCEL, as the
+protocol says, never closed plainly. HTTP/2 can't
 take a socket with a write still queued in its TLS layer, so the hello is
 flushed before the welcome is read, and the welcome read exactly, leaving
 what follows for HTTP/2.
@@ -141,7 +145,9 @@ backoff reset, and stays off that node for five minutes; the drained link
 keeps the phones on it until the node closes it, or 90 s, four such links at
 most. A link drained within ten seconds of its welcome counts as lost for
 the backoff, so no relay can keep a home relinking without a pause. A relay
-that opens no control stream within ten seconds is dropped. `displaced` is
+that opens no control stream within ten seconds is dropped. Where every
+node of a region is one the home is staying off, as a self-hosted relay's
+only node after it drained, they are tried anyway after a backoff. `displaced` is
 told as an event and the home waits a minute; a link's first ending stands,
 so `displaced` on a link already draining, which the home's own new link
 elsewhere causes, is nothing. A GOAWAY is not a reason: HTTP/2
@@ -155,7 +161,14 @@ caller answers by getting one and calling `renew`: once the pass is 12 hours
 old, when the relay says it is `expiring`, when it has ended, and when the
 relay refuses it as ended, not Althar Cloud's, or revoked; and each hour
 after, until one comes. A pass that has ended or that the relay refused
-links no more; a live link sends a renewal on to the relay. The relay key is
+links no more; a refusal on the control stream is of the pass that relay
+was last given. A renewal goes to the live link's relay at once, or as the
+next link's control stream opens if it came while that link was being made,
+and `renewed` is told only once it has gone. A renewal that hasn't started
+waits: the home links with the newest pass that holds now, and moves to the
+renewal, giving it to the relay, as it starts. A pass's `kid` is opaque, any
+printable ASCII up to 256 characters, as a self-hosted relay's signer may
+choose. The relay key is
 refused if its public half is not a point on the curve or is one of small
 order (`ed25519.ts`, the same test as Althar Cloud's), as a signature under
 such a key proves nothing.

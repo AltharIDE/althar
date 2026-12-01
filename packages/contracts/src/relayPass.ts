@@ -27,8 +27,8 @@ export const canonicalJson = (value: unknown): string => {
   return JSON.stringify(value)
 }
 
-/** An instant as the cloud writes one: UTC, to the millisecond at most. */
-const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/))
+/** An instant as the protocol writes every one (PROTOCOL.md 3.1): UTC, whole seconds or three places of them. */
+const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/))
 
 export const RelayPass = Schema.Struct({
   v: Schema.Literal(1),
@@ -47,15 +47,16 @@ export type RelayPass = typeof RelayPass.Type
 
 export const SignedRelayPass = Schema.Struct({
   pass: RelayPass,
-  kid: Schema.String.check(Schema.isPattern(/^rk_[0-9a-f]{32}$/)),
+  /** Opaque: the relay compares it, and reads nothing into its form. `rk_<32 hex>` is Althar Cloud's choice, not a rule. */
+  kid: Schema.String.check(Schema.isPattern(/^[\x20-\x7e]{1,256}$/)),
   sig: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{86}$/)),
 })
 export type SignedRelayPass = typeof SignedRelayPass.Type
 
-/** What the cloud signs: this, then the pass in canonical JSON, as UTF-8. */
 /** A pass lasts 72 hours, and the home asks for a new one every 12 (PROTOCOL.md, section 5). */
 export const RELAY_PASS_RENEWAL = 12 * 60 * 60_000
 
+/** What the cloud signs: this, then the pass in canonical JSON, as UTF-8. */
 export const RELAY_PASS_DOMAIN = 'althar.relay-pass.v1\n'
 export const relayPassSigningInput = (pass: unknown): string => RELAY_PASS_DOMAIN + canonicalJson(pass)
 
