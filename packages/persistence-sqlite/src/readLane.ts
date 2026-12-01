@@ -148,7 +148,7 @@ export const lane = (name: string, readers: Readers, clock: Clock.Clock, start: 
       return Effect.logWarning('A read waited for room on a store reader').pipe(Effect.annotateLogs({ lane: name, waited_ms: now - asked }))
     })
 
-  /** A worker that stopped under the reads it had, said in the log once, by the first of them to hear it. */
+  /** A worker that stopped, said in the log once: by the first read it failed, or else by the next read, which starts another. */
   const told = Effect.suspend(() => {
     if (stopped === undefined) return Effect.void
     const why = stopped
@@ -163,7 +163,7 @@ export const lane = (name: string, readers: Readers, clock: Clock.Clock, start: 
    * answer goes nowhere.
    */
   const ask = (query: string, params: ReadonlyArray<unknown>) =>
-    Effect.flatMap(clock.currentTimeMillis, (asked) =>
+    Effect.flatMap(Effect.andThen(told, clock.currentTimeMillis), (asked) =>
       room.withPermit(
         Effect.andThen(
           waited(asked),
