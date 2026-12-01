@@ -258,7 +258,7 @@ work in flight follows, rather than a refactor under it.
   `RuntimeConfig`, not its area's part; and the CLI's printer can't say what
   the API doesn't carry: a turn's state where no notice says it, an ended
   session's state, the option a permission was answered with, how a closed
-  permission request went, and an agent resuming after a refusal; and the CLI
-  keeps no log for a failed call's cause (apps/cli/ARCHITECTURE.md).
+  permission request went, an agent resuming after a refusal, and whether a
+  turn the person stopped from the CLI was cut short (apps/cli/ARCHITECTURE.md).
 - **Next:** the rest of 1.6, one feature at a time; 2.3, node attempts first;
   then 1.5, 1.8, 2.2 and 2.4.

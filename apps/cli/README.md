@@ -31,7 +31,7 @@ This starts a local runtime and a task in its own worktree. Type a message and p
 | `--profile` | `~/Library/Application Support/Althar` on macOS, or the path you set in `$ALTHAR_PROFILE` |
 | `--worktrees` | `~/Althar`, or the path you set in `$ALTHAR_WORKTREES` |
 
-If you see `DatabaseInUse`, a runtime already has that profile open. Use `attach` to join a running home or choose another profile for a separate local session.
+If a command fails and says the log has the details, read `logs/cli.log` in the profile. If you see `DatabaseInUse`, a runtime already has that profile open. Use `attach` to join a running home or choose another profile for a separate local session.
 
 ## Attach to a running home
 
