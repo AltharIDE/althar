@@ -46,8 +46,11 @@ async fn a_draining_node_fails_readiness_tells_its_links_and_stops_once_nothing_
         .await
     );
     assert_eq!(admin_get(node.admin, "/healthz").await.0, 200);
-    // Within the grace period the node still takes connections: DNS and balancers are still moving on.
+    // Within the grace period the node still takes clients: DNS and balancers are still moving on.
     assert!(reaches_home(&world, node.public, "eu").await);
+    // But not new links, which it would only tell to go: the home links elsewhere now.
+    let another = link(&world, node.public, HomeOptions::default()).await;
+    assert_eq!(another.map(Linked::refusal).ok().as_deref(), Some("busy"));
     // Then the link is told, and the listener closes.
     let told = home.next_control(Duration::from_secs(5)).await;
     assert_eq!(told, Some(json!({"type": "draining"})));

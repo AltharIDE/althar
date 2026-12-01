@@ -115,13 +115,16 @@ IPv6 clients are limited by their /64, the block one subscriber usually gets; ot
 - **Not yet valid** reads as `pass`: there's no reason of its own.
 - **`kid`** is only looked up, bounded to 256 bytes so a log line stays a line.
 - **Small-order keys and signatures** are refused, and `S` must be canonical; see `keys`.
-- **The hello.** A hello frame that isn't JSON, or of another `type`, closes the link without a reply; a hello whose pass is malformed is `refused` `pass`. `busy` is checked last, so only an authenticated home learns a node is full; a home linking again isn't refused `busy`, since its new link replaces its old.
+- **Serials** are read as homes read them: a decimal of at most 20 digits with no leading zero, so one pass has one spelling and a revocation can't miss it by a zero. A pass with any other serial is `refused` `pass`. Revocation lists may hold any decimal: an entry no pass can match is harmless.
+- **The hello.** A hello frame that isn't JSON, or of another `type`, closes the link without a reply; a hello whose pass is malformed is `refused` `pass`. `busy` is checked last, so only an authenticated home learns a node is full; a home linking again isn't refused `busy`, since its new link replaces its old. A node that is leaving (from `SIGTERM` on) refuses new links `busy`: it would tell them `draining` within seconds, which a home counts as a lost link. Clients are still taken in the grace period.
 - **The link's own ALPN** is checked from the ClientHello before TLS: offering no ALPN, or not `althar-link/1`, is answered `no_application_protocol`.
 - **Renewals** are checked as a hello's pass is, for the same home and key. One that fails is ignored, and the link ends with its old pass, except a revoked one, which ends it at once. One issued before the pass held is ignored. A renewed pass that also ends within six hours is announced `expiring` again.
 - **A home ending its control stream** ends its link.
 - **`displaced`'s `at`** is the newer link's epoch, written as a timestamp in `toISOString`'s form.
 - **Epochs** are the node's clock in milliseconds, but never less than one past the last epoch it gave, so two links on one node are always ordered. Ties between nodes break on the link id.
-- **Displacement on a draining node** takes the old link out of the routes without telling the home `displaced`: it is already leaving, its streams finish, and `displaced` would tell its person a key was copied.
+- **Displacement of a draining link** takes it out of the routes without telling the home `displaced`: it was told `draining`, so its home linking elsewhere is expected, and `displaced` would tell its person a key was copied. A link that was told `draining` is never told `displaced`.
+- **Last words before the end.** `refused` and `displaced` go out on the control stream with `END_STREAM`, and the stream stays open, and the connection up, until the home closes or a second passes: HTTP/2 drops queued data once no stream is left, and would let GOAWAY overtake it. Only then is the connection dropped. `draining` goes out the same way and the link stays up while its streams finish.
+- **`pingSeconds`** is the PING interval in whole seconds, kept within the 1 to 300 homes accept.
 - **Forwarded streams** carry `althar-relay-node` naming the node the client reached, which the receiving node takes from the forwarding peer's certificate, since §7's `CONNECT` doesn't carry it.
 - **Peers answer** look-ups from their own links only, and a draining node answers look-ups `404` and forwarded connections `503`.
 - **Readiness** doesn't depend on trust: a node without a bundle still serves its links and forwards clients to peers.

@@ -207,10 +207,7 @@ impl Pass {
         {
             return Err(malformed("regions"));
         }
-        if wire.serial.is_empty()
-            || wire.serial.len() > 32
-            || !wire.serial.bytes().all(|byte| byte.is_ascii_digit())
-        {
+        if !valid_serial(&wire.serial) {
             return Err(malformed("serial"));
         }
         let time = |text: &str, field| Timestamp::parse(text).ok_or(malformed(field));
@@ -231,6 +228,15 @@ impl Pass {
             not_after,
         })
     }
+}
+
+/// Whether `serial` is a pass's serial as homes read it: a decimal of at most 20 digits with no leading zero, so
+/// one serial has one spelling and a revocation can't miss it by a zero.
+pub fn valid_serial(serial: &str) -> bool {
+    let bytes = serial.as_bytes();
+    (1..=20).contains(&bytes.len())
+        && bytes.iter().all(u8::is_ascii_digit)
+        && (bytes[0] != b'0' || bytes.len() == 1)
 }
 
 #[cfg(test)]
@@ -412,6 +418,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reads_serials_with_one_spelling() {
+        for serial in ["0", "7", "1842003", "99999999999999999999"] {
+            assert!(valid_serial(serial), "{serial}");
+        }
+        for serial in [
+            "",
+            "00",
+            "07",
+            "1".repeat(21).as_str(),
+            "-1",
+            "1e3",
+            " 1",
+            "１",
+        ] {
+            assert!(!valid_serial(serial), "{serial}");
+        }
+    }
+
+    #[test]
     fn refuses_anything_but_the_protocols_shape() {
         let edits: Vec<(&str, Edit)> = vec![
             ("v", Box::new(|pass| pass["v"] = json!(2))),
@@ -442,6 +467,15 @@ pub(crate) mod tests {
             ("regions", Box::new(|pass| pass["regions"] = json!(["EU"]))),
             ("serial", Box::new(|pass| pass["serial"] = json!("18x"))),
             ("serial", Box::new(|pass| pass["serial"] = json!(""))),
+            (
+                "serial",
+                Box::new(|pass| pass["serial"] = json!("01842003")),
+            ),
+            (
+                "serial",
+                Box::new(|pass| pass["serial"] = json!("1".repeat(21))),
+            ),
+            ("serial", Box::new(|pass| pass["serial"] = json!(1842003))),
             (
                 "notAfter",
                 Box::new(|pass| pass["notAfter"] = json!("2026-12-03T14:20:00Z")),

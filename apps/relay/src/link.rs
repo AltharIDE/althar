@@ -196,9 +196,16 @@ impl LinkHandle {
         });
     }
 
-    /// Tells the link a newer one for its home authenticated at `at`.
+    /// Tells the link a newer one for its home authenticated at `at`, unless it was told to drain: that home is
+    /// already linking elsewhere, and `displaced` would tell its person a key was copied.
     pub fn displace(&self, at: Timestamp) {
-        self.orders.send_replace(Order::Displace { at });
+        self.orders.send_if_modified(|order| {
+            let serving = *order != Order::Drain;
+            if serving {
+                *order = Order::Displace { at };
+            }
+            serving
+        });
     }
 
     /// Who holds the home, as this node announces it.
@@ -309,7 +316,8 @@ async fn handshake(
         protocol: 1,
         link: id.clone(),
         node: node.config.node.clone(),
-        ping_seconds: node.config.timings.ping.as_secs().max(1),
+        // Homes take 1 to 300.
+        ping_seconds: node.config.timings.ping.as_secs().clamp(1, 300),
     };
     tls.write_all(&welcome.frame())
         .await
@@ -349,6 +357,11 @@ fn check(
     message.extend_from_slice(exporter);
     if !keys::verify(&pass.pass.key, &message, &proof) {
         return Err((Refusal::Proof, "proof doesn't verify"));
+    }
+    // A node that is leaving would tell a new link `draining` within seconds, which a home counts as a lost link:
+    // better it links elsewhere now. Clients are still taken in the grace period; links aren't.
+    if node.lifecycle.phase() >= Phase::Leaving {
+        return Err((Refusal::Busy, "leaving"));
     }
     // A home linking again replaces its own link, so it takes no more room.
     if node.router.count() >= node.config.limits.max_links
@@ -952,25 +965,27 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn orders_a_link_to_drain_once_and_displacement_overrides() {
-        let link = handle(
-            HomeId::from_hex(&"ab".repeat(16)).unwrap_or_else(|| panic!("an id")),
-            "lnk_a",
-            1,
+    async fn orders_a_link_to_drain_once_and_never_displaces_a_drained_one() {
+        let id = HomeId::from_hex(&"ab".repeat(16)).unwrap_or_else(|| panic!("an id"));
+        let serving = handle(id, "lnk_s", 1);
+        serving.displace(Timestamp::from_millis(5));
+        assert_eq!(
+            *serving.orders.borrow(),
+            Order::Displace {
+                at: Timestamp::from_millis(5)
+            }
         );
+        let link = handle(id, "lnk_a", 1);
         let mut orders = link.orders.subscribe();
         link.drain();
         assert!(orders.has_changed().unwrap_or(false));
         assert_eq!(*orders.borrow_and_update(), Order::Drain);
         link.drain();
         assert!(!orders.has_changed().unwrap_or(true));
+        // Its home is linking elsewhere already: being displaced there is expected, not news.
         link.displace(Timestamp::from_millis(5));
-        assert_eq!(
-            *orders.borrow_and_update(),
-            Order::Displace {
-                at: Timestamp::from_millis(5)
-            }
-        );
+        assert!(!orders.has_changed().unwrap_or(true));
+        assert_eq!(*orders.borrow(), Order::Drain);
         assert!(matches!(
             link.open(
                 IpAddr::from([192, 0, 2, 9]),
