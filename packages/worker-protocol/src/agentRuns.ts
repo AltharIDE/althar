@@ -42,7 +42,7 @@ import {
   validCheckout,
   type WorkerCheckout,
 } from './agentCheckout.ts'
-import { makeWorkerFiles, type WorkerFile, type WorkerListedFile } from './agentFiles.ts'
+import { makeWorkerFiles, type WorkerFile, type WorkerListedFile, type WorkerRef, type WorkerRefsBundle } from './agentFiles.ts'
 import { receiveParts, type ReceivingParts, type WorkerBytes } from './agentReceived.ts'
 import {
   makeManagedCommands,
@@ -63,8 +63,11 @@ export {
   MAX_WORKER_LISTED_FILES,
   validWorkerFilePath,
   validWorkerPutPath,
+  validWorkerRef,
   type WorkerFile,
   type WorkerListedFile,
+  type WorkerRef,
+  type WorkerRefsBundle,
 } from './agentFiles.ts'
 export { readBytes, sizeOfBytes, type ReceivedFile, type WorkerBytes } from './agentReceived.ts'
 export {
@@ -341,6 +344,11 @@ export interface WorkerAgentProcess {
   readonly readFile?: (relativePath: string, workspaceId?: string) => Promise<WorkerFile>
   /** Puts a file beneath its checkout's .althar folder, as a canvas's version, where the worker takes such files. */
   readonly writeFile?: (relativePath: string, bytes: Uint8Array, workspaceId?: string) => Promise<void>
+  /**
+   * Brings refs the home fetched into a repository of its checkout, from a bundle thin against what it holds, where the
+   * worker takes them: settles once each is set there at its commit, or fails with why not, in words to show.
+   */
+  readonly bringRefs?: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, workspaceId?: string) => Promise<void>
   readonly readPatch: (baseTree: string, baseHead: string, workspaceId?: string, captureIndex?: boolean) => Promise<WorkerPatch>
 }
 
@@ -394,6 +402,7 @@ export interface AvailableAgentWorker {
           | 'terminals'
           | 'folderFiles'
           | 'folderRuns'
+          | 'refPuts'
         >
       >
   >
@@ -482,6 +491,8 @@ interface Run {
   readonly fileWrites: boolean
   /** It lists folders, and reads and writes at a repository set's own folder. */
   readonly folderFiles: boolean
+  /** It takes refs the home brings into its checkout. */
+  readonly refPuts: boolean
   /** A kept run taken up on this stream: it is ready once the worker says it resumed it. */
   readonly resumed: boolean
   /** What its send carried into the worker's copy of the project's history, once it is ready there. */
@@ -1039,6 +1050,7 @@ export const makeAgentWorkerPool = (
         () => run?.id === id && ownsRun(run),
         sendControl,
         (message) => fail(status.INVALID_ARGUMENT, message),
+        send,
       )
       return {
         id,
@@ -1050,6 +1062,7 @@ export const makeAgentWorkerPool = (
         fileReads: capability?.fileReads === true,
         fileWrites: capability?.fileWrites === true,
         folderFiles: capability?.folderFiles === true,
+        refPuts: capability?.refPuts === true,
         tunnels: new Set(),
         phase: 'starting',
       }
@@ -1143,6 +1156,14 @@ export const makeAgentWorkerPool = (
               readFile: (path: string, workspaceId = '') => {
                 if (!owns(workspaceId, true)) return Promise.reject(new Error('This run does not own that repository.'))
                 return current.files.read(workspaceId, path)
+              },
+            }
+          : {}),
+        ...(current.refPuts
+          ? {
+              bringRefs: (refs: ReadonlyArray<WorkerRef>, bundle: WorkerRefsBundle, workspaceId = '') => {
+                if (!owns(workspaceId, false)) return Promise.reject(new Error('This run does not own that repository.'))
+                return current.files.bring(workspaceId, refs, bundle)
               },
             }
           : {}),
@@ -1432,6 +1453,12 @@ export const makeAgentWorkerPool = (
             return fail(status.FAILED_PRECONDITION, 'The worker answered a file the home didn’t put.')
           // Each answer asks the ledger whether the run still owns its files before it does anything.
           if (current.phase !== 'stopping') frames.before(() => current.files.written(payload))
+          return
+        }
+        if (payload.case === 'refsResult') {
+          if (current === undefined || !current.refPuts)
+            return fail(status.FAILED_PRECONDITION, 'The worker answered refs the home didn’t bring.')
+          if (current.phase !== 'stopping') frames.before(() => current.files.brought(payload))
           return
         }
         if (payload.case === 'fileListing') {

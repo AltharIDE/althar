@@ -28,6 +28,7 @@ import { bindWorkerHandshake, workerCertificateFingerprint } from '../src/grpc.t
 import {
   AgentHomeFrameSchema,
   AgentFileResultSchema,
+  AgentRefsResultSchema,
   AgentFileChunkSchema,
   AgentWorkerCapacitySchema,
   AgentWorkerHeartbeatSchema,
@@ -200,6 +201,7 @@ const hello = (
     readonly folderFiles?: boolean
     readonly folderRuns?: boolean
     readonly moreDetached?: boolean
+    readonly refPuts?: boolean
   } = {},
 ): AgentWorkerFrame['payload'] => ({
   case: 'hello',
@@ -239,6 +241,7 @@ const hello = (
         terminals: newer.terminals === true,
         folderFiles: newer.folderFiles === true,
         folderRuns: newer.folderRuns === true,
+        refPuts: newer.refPuts === true,
       },
     ],
   },
@@ -500,6 +503,92 @@ void test(
     ok(second?.case === 'filePut')
     equal((await worker.read())?.case, 'filePutChunk')
     worker.send({ case: 'filePutResult', value: create(AgentFileResultSchema, { file: second.value.file, unavailable: true }) })
+    await refused
+  },
+)
+
+void test(
+  'brings refs into the active checkout from a bundle sent in order, and hears whether the worker set them',
+  { timeout: 15_000 },
+  async (t) => {
+    const { pool, connect } = await fixture(t)
+    const worker = connect()
+    worker.send(hello(workerId, journalId, false, false, false, false, false, { refPuts: true }))
+    equal((await worker.read())?.case, 'hello')
+    const pending = pool.start(workerId, placement)
+    const start = await worker.read()
+    ok(start?.case === 'start')
+    const runId = start.value.runId
+    worker.send({
+      case: 'ready',
+      value: {
+        $typeName: 'althar.worker.v1.AgentRunReady',
+        runId,
+        workspacePath: '/private/worker/workspace',
+        toolsPort: 0,
+        skillsPath: '',
+        mcpCommands: [],
+      },
+    })
+    const agent = await pending
+    ok(agent.bringRefs !== undefined)
+    const bytes = Buffer.alloc(5000, 9)
+    const bundle = {
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest(),
+      contents: async function* () {
+        yield bytes.subarray(0, 3000)
+        yield bytes.subarray(3000)
+      },
+    }
+    const main = { name: 'refs/remotes/origin/main', commit: 'a'.repeat(40) }
+    // Only refs a worker may set, at a commit, for the checkout this run holds.
+    for (const refs of [[], [{ name: 'HEAD', commit: main.commit }], [{ ...main, commit: 'main' }], [main, main]])
+      await rejects(agent.bringRefs(refs, bundle), /can’t take these refs/)
+    await rejects(agent.bringRefs([main], bundle, 'ws_' + '9'.repeat(32)), /does not own/)
+    const bringing = agent.bringRefs([main, { name: 'refs/tags/v1', commit: 'b'.repeat(40) }], bundle)
+    const put = await worker.read()
+    ok(put?.case === 'refsPut' && put.value.file !== undefined)
+    deepEqual(
+      [put.value.refs.map(({ name, commit }) => [name, commit]), put.value.size, Buffer.from(put.value.sha256).toString('hex')],
+      [
+        [
+          [main.name, main.commit],
+          ['refs/tags/v1', 'b'.repeat(40)],
+        ],
+        bytes.length,
+        createHash('sha256').update(bytes).digest('hex'),
+      ],
+    )
+    // One bring at a time.
+    await rejects(agent.bringRefs([main], bundle), /can’t take these refs/)
+    const received: Buffer[] = []
+    while (Buffer.concat(received).length < bytes.length) {
+      const chunk = await worker.read()
+      ok(chunk?.case === 'refsChunk')
+      deepEqual(chunk.value.file, put.value.file)
+      received.push(Buffer.from(chunk.value.data))
+    }
+    deepEqual(Buffer.concat(received), bytes)
+    worker.send({ case: 'refsResult', value: create(AgentRefsResultSchema, { file: put.value.file }) })
+    await bringing
+    // One the worker couldn't set says why, in its words.
+    const refused = rejects(agent.bringRefs([main], bundle), /lacks 1234567890ab/)
+    const second = await worker.read()
+    ok(second?.case === 'refsPut')
+    for (let got = 0; got < bytes.length;) {
+      const chunk = await worker.read()
+      ok(chunk?.case === 'refsChunk')
+      got += chunk.value.data.byteLength
+    }
+    worker.send({
+      case: 'refsResult',
+      value: create(AgentRefsResultSchema, {
+        file: second.value.file,
+        unavailable: true,
+        problem: "The worker's checkout lacks 1234567890ab, which the home's send builds on.",
+      }),
+    })
     await refused
   },
 )

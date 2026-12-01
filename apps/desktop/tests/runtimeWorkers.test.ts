@@ -37,6 +37,7 @@ const helloOf = (workerId: string, projectId: string, journalId = 'wjn_' + '3'.r
       terminals: false,
       folderFiles: false,
       folderRuns: false,
+      refPuts: false,
       projectId,
       providerId: 'codex',
       workspaceSetup: false,

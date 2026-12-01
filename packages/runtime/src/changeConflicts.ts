@@ -58,6 +58,7 @@ import { change, fact, timestamp } from './records'
 import type { Sessions } from './Sessions'
 import { spanOf } from './stallWatch'
 import { addItem } from './threads'
+import { bringToWorker, taskWorker } from './workerExecution'
 import { summarize, words } from './words'
 
 export interface ChangeConflictsDependencies {
@@ -423,6 +424,62 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       })
 
     /**
+     * On a worker, what the lead is asked to merge is brought to its
+     * checkout there first, as its start was: the home fetched it, and the
+     * checkout there shares none of the home's refs. Each at the commit the
+     * home has it at now. One that can't go is said in the thread, with why.
+     */
+    const bringConflicts = (round: {
+      readonly id: string
+      readonly projectId: ProjectId
+      readonly taskId: string
+      readonly threadId: string
+    }) =>
+      Effect.gen(function* () {
+        if ((yield* taskWorker(round.taskId)) === null) return
+        const row = yield* roundOf({ id: round.id })
+        if (row === undefined) return
+        const conflicts = yield* decodeConflicts(row.conflicts)
+        const worktrees = yield* worktreesOf(round.taskId)
+        for (const conflict of conflicts) {
+          const worktree = worktrees.get(conflict.repository)
+          if (worktree === undefined) continue
+          const name = (yield* gitOutcome(worktree, 'rev-parse', '--symbolic-full-name', conflict.ref)).stdout.trim()
+          const commit = yield* commitOf(worktree, conflict.ref).pipe(Effect.orElseSucceed(() => conflict.target))
+          const brought = yield* Effect.result(
+            name.startsWith('refs/')
+              ? bringToWorker(round.taskId, worktree, [{ name, commit }])
+              : Effect.fail(`${conflict.ref} isn't a branch here.`),
+          )
+          if (Result.isFailure(brought))
+            yield* addItem({ projectId: round.projectId, threadId: round.threadId }, 'notice', {
+              source: 'runtime',
+              severity: 'warning',
+              title: `Althar couldn’t bring ${conflict.ref} to the lead’s checkout on its worker.`,
+              description: brought.failure,
+            })
+        }
+      })
+
+    /**
+     * Where the task works on a worker, what its lead did there comes home
+     * before Althar looks at the branch, which it reads in the home's copy:
+     * why not, in words, where it couldn't; null where it came, or the task
+     * works here.
+     */
+    const workHome = (round: { readonly projectId: ProjectId; readonly taskId: string }, worktrees: ReadonlyMap<string, string>) =>
+      Effect.gen(function* () {
+        const workerId = yield* taskWorker(round.taskId)
+        const checkpoint = (yield* RuntimeConfig).workers?.checkpointWorktree
+        if (workerId === null || checkpoint === undefined) return null
+        for (const worktree of worktrees.values()) {
+          const came = yield* Effect.result(checkpoint({ workerId, projectId: round.projectId, worktree }))
+          if (Result.isFailure(came)) return `What the lead did on its worker didn't come home to be looked at: ${came.failure.message}`
+        }
+        return null
+      })
+
+    /**
      * Asks the lead: quietly, as Althar does, since the thread says it in a
      * notice; a lead that isn't running is started for it, on the agent last
      * on the thread, as an answer starts one (Runs.answered). The round keeps
@@ -436,6 +493,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
       why: Readonly<Record<string, unknown>> = {},
     ): Effect.Effect<void, unknown, Store> =>
       Effect.gen(function* () {
+        yield* bringConflicts(round).pipe(contained('Changes.bringConflicts', () => undefined))
         const accepted = yield* sessions.send({
           envelope: yield* envelope('thread.send', { threadId: round.threadId, resolving: round.id, attempt }),
           threadId: round.threadId,
@@ -642,6 +700,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if (round === undefined || round.state !== 'resolving') return
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
+        const away = yield* workHome(round, worktrees)
         const several = conflicts.length > 1
         const failures: Array<string> = []
         // Where all that is left is to commit the merge.
@@ -662,6 +721,8 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
           failures.push(several ? `${conflict.name}: ${left.why}` : left.why)
           if (left.uncommitted) uncommitted.push(conflict)
         }
+        // What the home's copy says may be behind the worker's: why is said first.
+        if (away !== null && failures.length > 0) failures.unshift(away)
         const ended = yield* endedOf(round.taskId, conflicts)
         // Asked to fix the checks on what Althar pushed: what it pushed is where a fix goes on top.
         const fixing = round.pushedHead
@@ -1330,6 +1391,7 @@ export const makeChangeConflicts = (dependencies: ChangeConflictsDependencies) =
         if (round.pushedHead !== null) return yield* settleRound(id, { why: stopped })
         const conflicts = yield* decodeConflicts(round.conflicts)
         const worktrees = yield* worktreesOf(round.taskId)
+        yield* workHome(round, worktrees)
         const left = yield* Effect.forEach(conflicts, (conflict) => {
           const worktree = worktrees.get(conflict.repository)
           return worktree === undefined || !existsSync(worktree)

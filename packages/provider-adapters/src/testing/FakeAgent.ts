@@ -1072,6 +1072,7 @@ const playTurn = async (
         if (refused !== (act.refused === true))
           script.wrong.push(`The ${role}'s ${act.call} was ${refused ? `refused: ${answer}` : 'answered, not refused'}`)
       } else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
+      else if ('merge' in act) await resolveIn(session.cwd, act.merge)
       else if ('end' in act) return { stopReason: act.end }
       else if (act.fail === 'gone') {
         aloud.gone()
@@ -1872,6 +1873,17 @@ const permissionOptions = (alwaysOnly: boolean): Array<acp.PermissionOption> =>
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds))
 
 export const fakeAgent = (options: FakeAgentOptions = {}): InProcessAgent => ({ _tag: 'InProcessAgent', app: fakeAgentApp(options) })
+
+/**
+ * The fake agent over a pair of byte streams, as an agent on a worker is reached: what the home writes to it, and what
+ * it reads of it. Its folder is the one each session is opened in, as on the worker.
+ */
+export const fakeAgentStreams = (options: FakeAgentOptions = {}) => {
+  const toAgent = new TransformStream<Uint8Array, Uint8Array>()
+  const fromAgent = new TransformStream<Uint8Array, Uint8Array>()
+  fakeAgentApp(options).connect(acp.ndJsonStream(fromAgent.writable, toAgent.readable))
+  return { stdin: toAgent.writable, stdout: fromAgent.readable }
+}
 
 export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
   const now = options.now ?? Date.now

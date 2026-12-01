@@ -34,6 +34,7 @@ use crate::{
     agent_history,
     agent_managed::ManagedCommands,
     agent_readiness::readiness_from,
+    agent_refs::RefsTransfer,
     agent_reservation::{Reservation, agent_service, reserve},
     agent_setup::{
         DESCRIPTOR_BYTES, OUTPUT_BYTES, SetupPlan, TOOLS_VARIABLE, WorkspaceSetup,
@@ -51,13 +52,13 @@ use crate::{
     relay::{WorkerRelay, relay_channel},
     update, valid_id,
     wire::{
-        AgentHomeFrame, AgentRunAccepted, AgentRunBytes, AgentRunExit, AgentRunOutcome,
-        AgentRunReady, AgentRunStart, AgentSkillFiles, AgentSnapshotIndex, AgentSnapshotRequest,
-        AgentSnapshotResult, AgentWorkerCapability, AgentWorkerFrame, AgentWorkerHeartbeat,
-        AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness, AgentWorkerUpdateOutcome,
-        AgentWorkerUpdateState, AgentWorkspaceSetup, AgentWorkspaceSetupResult,
-        AgentWorkspaceSetupSource, agent_home_frame::Payload as HomeMessage,
-        agent_worker_frame::Payload as WorkerMessage,
+        AgentHomeFrame, AgentRefsResult, AgentRunAccepted, AgentRunBytes, AgentRunExit,
+        AgentRunOutcome, AgentRunReady, AgentRunStart, AgentSkillFiles, AgentSnapshotIndex,
+        AgentSnapshotRequest, AgentSnapshotResult, AgentWorkerCapability, AgentWorkerFrame,
+        AgentWorkerHeartbeat, AgentWorkerHello, AgentWorkerMcpCommand, AgentWorkerReadiness,
+        AgentWorkerUpdateOutcome, AgentWorkerUpdateState, AgentWorkspaceSetup,
+        AgentWorkspaceSetupResult, AgentWorkspaceSetupSource,
+        agent_home_frame::Payload as HomeMessage, agent_worker_frame::Payload as WorkerMessage,
     },
 };
 
@@ -204,6 +205,7 @@ impl AgentConfig {
                     terminals: true,
                     folder_files: true,
                     folder_runs: true,
+                    ref_puts: true,
                 },
                 executable,
                 args: fields.map(str::to_owned).collect(),
@@ -898,6 +900,8 @@ async fn serve_agent(
     let mut files = JoinSet::new();
     // A file the home is putting in the checkout, as its bytes arrive: one at a time.
     let mut putting: Option<FilePut> = None;
+    // Refs the home is bringing into the checkout, as their bundle arrives: one bring at a time.
+    let mut bringing: Option<RefsTransfer> = None;
     let mut managed = ManagedCommands::new(
         &run.run_id,
         &workspace.root,
@@ -981,6 +985,26 @@ async fn serve_agent(
                         files.spawn(finish_put(slot.outgoing.clone(), done));
                     }
                 }
+                Some(HomeMessage::RefsPut(request)) if bringing.is_none() => {
+                    let file = request.file.as_ref().ok_or_else(|| invalid("No worker file identity"))?;
+                    if file.run_id != run.run_id || !valid_id(&file.file_id, "wfl_") {
+                        return Err(invalid("This run does not own the refs it was given").into());
+                    }
+                    let checkout = workspace.checkout(&request.workspace_id).map(Path::to_owned);
+                    let transfer = RefsTransfer::new(checkout, request);
+                    if transfer.complete() {
+                        files.spawn(finish_refs(slot.outgoing.clone(), transfer));
+                    } else {
+                        bringing = Some(transfer);
+                    }
+                }
+                Some(HomeMessage::RefsChunk(chunk)) if bringing.as_ref().is_some_and(|refs| refs.is(chunk.file.as_ref())) => {
+                    let transfer = bringing.as_mut().ok_or_else(|| invalid("No refs are being brought"))?;
+                    if transfer.take(&chunk.data)? {
+                        let done = bringing.take().ok_or_else(|| invalid("No refs are being brought"))?;
+                        files.spawn(finish_refs(slot.outgoing.clone(), done));
+                    }
+                }
                 Some(HomeMessage::ManagedStart(request)) => managed.start(request)?,
                 Some(HomeMessage::TerminalStart(request)) => managed.terminal(request)?,
                 Some(HomeMessage::TerminalSize(request)) => managed.terminal_size(request)?,
@@ -1013,6 +1037,24 @@ async fn serve_agent(
             }
         }
     }
+}
+
+/// Sets the refs the home brought, once their bundle has all come, and tells it whether they are there.
+async fn finish_refs(outgoing: Sender, transfer: RefsTransfer) -> io::Result<()> {
+    let file = transfer.file();
+    let set = transfer.finish().await;
+    if let Err(problem) = &set {
+        eprintln!("Could not set the refs the home brought: {problem}");
+    }
+    send(
+        &outgoing,
+        WorkerMessage::RefsResult(AgentRefsResult {
+            file,
+            unavailable: set.is_err(),
+            problem: set.err().unwrap_or_default(),
+        }),
+    )
+    .await
 }
 
 /// How a checkpoint part's bytes go to the home: as a patch, a staged patch or commits.

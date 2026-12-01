@@ -13,6 +13,7 @@ import type {
 import { Effect, type Scope } from 'effect'
 import type { WorkerTaken } from './workerWait'
 import { SqlClient } from 'effect/sql'
+import { RuntimeConfig } from './Config'
 
 /** A task’s accepted plan is the authority for where its processes run. */
 export const taskWorker = (taskId: string) =>
@@ -24,6 +25,22 @@ export const taskWorker = (taskId: string) =>
     ORDER BY decided_at DESC, rowid DESC LIMIT 1`
     return plan?.workerId ?? null
   })
+
+/**
+ * Brings refs the home fetched for a task (`refs/remotes/origin/main` at a commit) into its checkout on its worker, where
+ * it works on one: at once where its folder is open there, else as it next opens. None where it works here, as its
+ * worktree shares the repository's refs already. Fails with words to show, as for a worker too old to take them.
+ */
+export const bringToWorker = (taskId: string, worktree: string, refs: ReadonlyArray<{ readonly name: string; readonly commit: string }>) =>
+  Effect.gen(function* () {
+    const workerId = yield* taskWorker(taskId)
+    if (workerId === null || refs.length === 0) return null
+    const sql = yield* SqlClient.SqlClient
+    const [task] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
+    const bring = (yield* RuntimeConfig).workers?.bringRefs
+    if (bring === undefined || task === undefined) return yield* Effect.fail('This home can’t reach its workers now.')
+    return yield* bring({ workerId, projectId: task.projectId, worktree, refs }).pipe(Effect.mapError((error) => error.message))
+  }).pipe(Effect.mapError((error) => (typeof error === 'string' ? error : 'Althar couldn’t read where the task works.')))
 
 export interface WorkerSetupOutcome {
   readonly code: number
@@ -251,6 +268,16 @@ export interface WorkerExecutionPlatform {
   readonly captureCheckouts?: (
     input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'>,
   ) => Effect.Effect<ReadonlyMap<string, CapturedWorkerCheckout>, AgentRequestFailed>
+  /**
+   * Brings refs the home fetched for a task into its checkout on its worker (`refs/remotes/origin/main` at a commit): at
+   * once where its folder is open there (`brought`), else as it next opens there (`later`), so its lead finds them as the
+   * home has them. Fails with words to show, as for a worker too old to take them.
+   */
+  readonly bringRefs?: (
+    input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'> & {
+      readonly refs: ReadonlyArray<{ readonly name: string; readonly commit: string }>
+    },
+  ) => Effect.Effect<'brought' | 'later', AgentRequestFailed>
   readonly checkpointWorktree?: (
     input: Pick<AssignedCommand, 'workerId' | 'projectId' | 'worktree'>,
   ) => Effect.Effect<void, AgentRequestFailed>
