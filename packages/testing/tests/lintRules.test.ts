@@ -81,11 +81,15 @@ check(tsx, 'press-at-once', pressAtOnce, {
     component(`<Button onClick={(id) => void go(id)} />`, `  function go(id) { model.hide(id); void model.save(id) }`),
     // One passed down, from another file, is review's to read.
     component(`<Button onClick={onSave} />`),
-    // A wait on a press of the file's own, which changes what shows first, comes after that change.
-    component(`<Button onClick={async () => { await go(); close() }} />`, `  const go = () => { model.hide(); return model.save() }`),
+    // A wait on a press of the file's own, seen to change what shows first, comes after that change.
+    component(`<Button onClick={async () => { await go(); close() }} />`, `  const go = () => { setHidden(true); return model.save() }`),
     component(
       `<Button onClick={() => void go().then(close)} />`,
-      `  const go = useCallback(() => { model.hide(); return model.save() }, [model])`,
+      `  const go = useCallback(() => { cache.setQueryData(key, null); return model.save() }, [model])`,
+    ),
+    component(
+      `<Button onClick={async () => { await go(); close() }} />`,
+      `  const go = () => { setError(null); show(); return model.save() }\n  const show = () => setHidden(true)`,
     ),
     // A `.then` that only gives the answer back as a value leaves it, as `() => undefined` does.
     component(`<Button onClick={() => { setBusy(true); void model.save().then(() => null, (failure) => setError(failure)) }} />`),
@@ -153,12 +157,55 @@ check(tsx, 'press-at-once', pressAtOnce, {
     {
       code: component(
         `<Button onClick={async () => { await go(await model.pick()) }} />`,
-        `  const go = (picked) => { model.hide(picked); return model.save(picked) }`,
+        `  const go = (picked) => { setHidden(picked); return model.save(picked) }`,
+      ),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // A helper of the file's own that only calls on changes nothing the rule can see: awaiting or chaining it waits.
+    {
+      code: component(`<Button onClick={async () => { await load(); close() }} />`, `  const load = () => model.save()`),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    {
+      code: component(`<Button onClick={() => void load().then(close)} />`, `  const load = () => model.save()`),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: '.then' } }],
+    },
+    {
+      code: component(
+        `<Button onClick={async () => { await load(); close() }} />`,
+        `  const load = useCallback(() => model.save(), [model])`,
+      ),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // Nor does one whose first doing is a call it can't see into.
+    {
+      code: component(
+        `<Button onClick={async () => { await go(); close() }} />`,
+        `  const go = () => { model.hide(); return model.save() }`,
       ),
       errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
     },
   ],
 })
+
+/** A task's presses' one helper, as useTask has it: busy by its key, and what it is given to show, if anything. */
+const ACT = `  const mark = useCallback((which, by) => setUnder((now) => new Map([...now, [which, by]])), [])
+  const act = useCallback(async (action, which = 'act', shows) => {
+    const showing = typeof shows === 'function' ? { show: shows } : shows
+    let at = 0
+    const kept = await press({ show: (made) => { setError(null); mark(which, 1); at = made; if (showing !== undefined) setShows((now) => [...now, [made, showing]]) }, send: action, back: fail })
+    mark(which, -1)
+  }, [press])`
+
+/** The board's one helper, as useWorkActions has it: its card busy by a setter it is given, and moved where it is told. */
+const BUSY = `  const busy = useCallback(async (mark, taskId, act, to) => {
+    const set = (on) => mark((now) => (on ? new Set([...now, taskId]) : new Set([...now].filter((one) => one !== taskId))))
+    set(true)
+    setError(null)
+    setFailed(({ [taskId]: _, ...rest }) => rest)
+    if (to !== undefined) setMoved((now) => new Map([...now, [taskId, to]]))
+    try { await act(); return true } catch (failure) { fail(failure); return false } finally { set(false) }
+  }, [])`
 
 /** A view model, which reads what it needs and returns `model`. */
 const viewModel = (model: string, before = '') =>
@@ -180,9 +227,31 @@ check(ts, 'press-at-once in a view model', pressAtOnce, {
     viewModel(`{ set: (on) => change(on, () => client.set(on)) }`, `  const { change } = useSetting()`),
     // The window's one way to show a press at once: its `show` runs before its call goes.
     viewModel(
-      `{ remove: async () => { const kept = await press({ show: () => hide(id), send: () => client.remove(id), back: () => restore(id) }); return kept } }`,
+      `{ remove: async () => { const kept = await press({ show: () => setGone((now) => [...now, id]), send: () => client.remove(id), back: () => restore(id) }); return kept } }`,
       `  const press = usePress()`,
     ),
+    viewModel(
+      `{ set: (on) => void press({ show, send: () => client.set(on), back: read }) }`,
+      `  const press = usePress()\n  const show = () => cache.setQueryData(key, on)`,
+    ),
+    // A function that shows only what it is given, given something to show, past marking its press under way.
+    viewModel(
+      `{ stop: () => act(() => client.stop(id), 'stop', (task) => ({ ...task, stopped: true })) }`,
+      `  const press = usePress()\n${ACT}`,
+    ),
+    // A move is a change: closing a tab goes to the next at once, and lets go of its draft once there.
+    viewModel(
+      `{ closeNew: () => { if (draft === null) return; leaving(draft.id, go(next)) } }`,
+      `  const go = (to) => navigate({ to })\n  const leaving = (id, going) => void going.finally(() => drafts.end(id))`,
+    ),
+    // A card marked busy by a setter passed in, then moved, as it is given somewhere to move to.
+    viewModel(
+      `{ markDone: useCallback(async (taskId) => track(await busy(setSettling, taskId, () => client.markDone(taskId), { to: 'settled' })), [busy]) }`,
+      BUSY,
+    ),
+    // Intents kept by useCallback where they are written, and a model kept by useMemo, read as any.
+    viewModel(`{ set: useCallback((on) => { setShown(on); void client.set(on) }, [client]) }`),
+    viewModel(`useMemo(() => ({ set: (on) => { setShown(on); void client.set(on) } }), [client])`),
     // A form's answer given back as words, for its field: nothing waits but the form.
     viewModel(`{ answerQuestion: (callId) => client.answerQuestion(callId).then(() => null, (failure) => messageOf(failure)) }`),
     // What a function that isn't a hook returns is no view model's.
@@ -213,6 +282,61 @@ check(ts, 'press-at-once in a view model', pressAtOnce, {
     },
     {
       code: `export function useThing(client) {\n  return { start: async () => { const made = await client.start(); open(made) } }\n}`,
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'start', how: 'await' } }],
+    },
+    // A press that only marks itself busy shows nothing: it waits for its answer, awaited or not.
+    {
+      code: viewModel(
+        `{ remove: async () => { await press({ show: () => setBusy(true), send: () => client.remove(id), back: fail }); close() } }`,
+        `  const press = usePress()`,
+      ),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
+    },
+    {
+      code: viewModel(
+        `{ remove: () => void press({ show: () => { setError(null); mark('remove', 1) }, send: () => client.remove(id), back: fail }) }`,
+        `  const press = usePress()\n  const mark = (which, by) => setUnder((now) => new Map([...now, [which, by]]))`,
+      ),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
+    },
+    // A function that shows only what it is given, given nothing to show.
+    {
+      code: viewModel(`{ compact: () => act(() => client.compact(id)) }`, `  const press = usePress()\n${ACT}`),
+      errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'compact', handler: 'act', how: 'a press showing nothing' } }],
+    },
+    {
+      code: viewModel(
+        `{ resume: () => onTask((taskId) => client.resume(taskId)) }`,
+        `  const press = usePress()\n${ACT}\n  const onTask = (action, which = 'act', shows) => act(() => action(id), which, shows)`,
+      ),
+      errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'resume', handler: 'onTask', how: 'a press showing nothing' } }],
+    },
+    // Given nothing to move, the same card is only busy.
+    {
+      code: viewModel(
+        `{ push: useCallback(async (taskId) => track(await busy(setPushing, taskId, () => client.push(taskId))), [busy]) }`,
+        BUSY,
+      ),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'push', how: 'await' } }],
+    },
+    // A default of `false` takes nothing out, as one not given doesn't.
+    {
+      code: viewModel(
+        `{ showEarlier: () => rewrite((threadId) => client.showEarlier(threadId)) }`,
+        `  const rewrite = (action, clears = false) => { if (clears && read !== null) setGone(read.items); void action(id).then(readAgain) }`,
+      ),
+      errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'showEarlier', handler: 'rewrite', how: '.then' } }],
+    },
+    // Kept by useCallback where it is written, and in a model kept by useMemo.
+    {
+      code: viewModel(`{ answer: useCallback((callId) => client.answer(callId).then(() => setDone(callId)), [client]) }`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'answer', how: '.then' } }],
+    },
+    {
+      code: viewModel(
+        `model`,
+        `  const model = useMemo(() => { const read = cache.get(key); return { start: async () => { await client.start(read); open() } } }, [cache])`,
+      ),
       errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'start', how: 'await' } }],
     },
   ],

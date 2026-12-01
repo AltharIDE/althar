@@ -155,6 +155,7 @@ export const useBoard = (projectId: string): BoardModel => {
     ...actions,
     board,
     moreSettled: readBoard !== null && settled.length < readBoard.settledTotal,
+    // oxlint-disable-next-line althar/press-at-once -- A read, not a press: older work shows as it comes (showOlder).
     showOlder,
     olderError,
     line: {

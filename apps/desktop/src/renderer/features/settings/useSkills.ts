@@ -155,6 +155,7 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
           setCard(null)
         },
       ),
+    // oxlint-disable-next-line althar/press-at-once -- A read of GitHub, busy from the press: the skill's card is only the answer's to show.
     review: (subpath) => {
       if (found === null) return
       run(() => client.stageSkill({ repo: found.repo, ref: found.ref, subpath }), setCard)
@@ -165,6 +166,7 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
       setError(null)
       setCard(update.card)
     },
+    // oxlint-disable-next-line althar/press-at-once -- A dialog the runtime answers (the skill's card): it stays, busy, so a refusal lands in it.
     install: (replace) => {
       if (card === null) return
       run(

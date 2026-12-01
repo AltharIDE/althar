@@ -89,6 +89,7 @@ export function useEarlierTurns(load: (quiet?: boolean) => Promise<void>, versio
     }
   }, [failed, earlier, version])
 
+  // oxlint-disable-next-line althar/press-at-once -- A read, not a press: earlier turns show as they come (request).
   return { sentinel, failed, request }
 }
 
