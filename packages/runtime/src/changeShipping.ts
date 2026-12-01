@@ -39,7 +39,7 @@ import { commitsWord, nameOf } from './pullRequestWords'
 import { change, fact, timestamp } from './records'
 import type { Sessions } from './Sessions'
 import { noteUnsure, nowFor, there, unnoted } from './standsOn'
-import { moveTask } from './taskStates'
+import { moveTaskFrom } from './taskStates'
 import { addItem } from './threads'
 import { ToolRefused } from './toolErrors'
 import { words } from './words'
@@ -594,11 +594,20 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       // Counted as stopping from before it is done, so a checkout it holds stays its own until they have (ADR-091).
       yield* leftBehind.stoppingWhile(
         taskId,
-        Effect.andThen(
+        Effect.flatMap(
           sql.withTransaction(
             Effect.gen(function* () {
               const at = yield* timestamp
-              const revision = yield* moveTask(taskId, { to: 'done', set: { settledAt: at }, by: 'changeShipping.settleIfDone' })
+              // Done only from where this read it may be, before git's work: one reopened as a draft meanwhile is left a draft,
+              // and the next settle, as its run ends, reads it again; one abandoned meanwhile is done all the same, as what it
+              // made is in; one settled meanwhile is settled once.
+              const revision = yield* moveTaskFrom(taskId, {
+                from: ['open', 'abandoned'],
+                to: 'done',
+                set: { settledAt: at },
+                by: 'changeShipping.settleIfDone',
+              })
+              if (revision === undefined) return false
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -608,9 +617,10 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
                 payload: { merged: true, ...(by.here === undefined ? {} : { here: by.here }) },
                 actorId: by.actorId,
               })
+              return true
             }),
           ),
-          leftBehind.settled(taskId),
+          (done) => (done ? leftBehind.settled(taskId) : Effect.void),
         ),
       )
       yield* touchCard(taskId)

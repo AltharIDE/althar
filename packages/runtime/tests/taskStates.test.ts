@@ -3,12 +3,13 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer, Logger, References } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { moveTask } from '../src/taskStates'
+import { moveTask, moveTaskFrom } from '../src/taskStates'
 
 /*
  * A task's state is written by taskStates.ts alone: from wherever the task
- * stands, checked against its lifecycle; an edge the lifecycle forbids fails
- * under the tests (docs/plans/refactor.md, 2.3).
+ * stands, or only from where its caller read it, checked against its
+ * lifecycle; an edge the lifecycle forbids fails under the tests
+ * (docs/plans/refactor.md, 2.3).
  */
 
 const hex = (n: number) => n.toString(16).padStart(32, '0')
@@ -60,6 +61,21 @@ describe('a task’s state', () => {
         yield* moveTask(id, { to: 'done', set: { settledAt: '2026-11-30T11:00:00.000Z' }, by: 'changeShipping.settleIfDone' }),
         4,
       )
+      assert.lengthOf(lines, 0)
+    }).pipe(Effect.provide(store(layer)))
+  })
+
+  it.effect('moves one only from where its caller read it: reopened as a draft since, it is left where it is', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      // Settling a merged task reads where it stands before git's work and moves it after: reopened as a draft between the two,
+      // it isn't settled.
+      const id = yield* made(1, 'draft')
+      const settled = { to: 'done', set: { settledAt: '2026-11-30T10:00:00.000Z' }, by: 'changeShipping.settleIfDone' } as const
+      assert.isUndefined(yield* moveTaskFrom(id, { from: 'abandoned', ...settled }))
+      assert.deepStrictEqual(yield* row(id), { state: 'draft', settledAt: null, revision: 1 })
+      const abandoned = yield* made(2, 'abandoned')
+      assert.strictEqual(yield* moveTaskFrom(abandoned, { from: 'abandoned', ...settled }), 2)
       assert.lengthOf(lines, 0)
     }).pipe(Effect.provide(store(layer)))
   })

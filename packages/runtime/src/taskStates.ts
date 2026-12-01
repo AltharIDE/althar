@@ -14,12 +14,23 @@ import { type Move, move } from './records'
  * moves anything (`transition`).
  */
 
+const moved = (taskId: string, task: Move<TaskState>) => move(taskLifecycle, 'tasks', taskId, task)
+
 /**
  * Moves a task to `to` from wherever it stands, with what else `set`
  * changes, and returns its new revision, as `change` did. `by` names the
  * move for the log: the module and function that make it.
  */
 export const moveTask = (taskId: string, task: Omit<Move<TaskState>, 'from'>) =>
-  Effect.flatMap(move(taskLifecycle, 'tasks', taskId, task), (revision) =>
+  Effect.flatMap(moved(taskId, task), (revision) =>
     revision === undefined ? Effect.fail(new RowNotFound({ table: 'tasks', id: taskId })) : Effect.succeed(revision),
   )
+
+/**
+ * Moves a task to `to` only from where `from` says it may stand, as a move
+ * decided on what was read before work that takes a while: one that moved
+ * meanwhile anywhere else is left where it is now. Its new revision, or
+ * none where it stands elsewhere or isn't there.
+ */
+export const moveTaskFrom = (taskId: string, task: Move<TaskState> & { readonly from: TaskState | ReadonlyArray<TaskState> }) =>
+  moved(taskId, task)

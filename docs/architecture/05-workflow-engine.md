@@ -254,7 +254,10 @@ A task is made a draft, with its plan, or `open` where it has no plan to
 wait for: asked for so, as a review, or as a worktree another tool made,
 brought in. A run is made `running`, as its plan starts, as a round of work
 after it opens and as a Ship; `admitted` is drawn for one let in before it
-runs, and nothing writes it yet.
+runs, and nothing writes it yet. Settling a merged task moves it to `done`
+only from `open` or `abandoned`, as settling read it before git looked: one
+reopened as a draft meanwhile is left a draft, and the next settle reads it
+again; one abandoned meanwhile is done all the same.
 
 ```mermaid
 stateDiagram-v2
