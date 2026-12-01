@@ -30,7 +30,7 @@ import {
   type UnknownAgent,
 } from './errors'
 import { Failures } from './Failures'
-import { FollowUps } from './FollowUps'
+import { FollowUps, type Owed } from './FollowUps'
 import { git } from './git'
 import { makeInputBatches } from './inputBatches'
 import { Instance } from './Instance'
@@ -2141,125 +2141,136 @@ export class Sessions extends Context.Service<
           const [thread] = yield* sql<{ projectId: ProjectId }>`SELECT project_id FROM threads WHERE id = ${input.threadId}`
           if (thread === undefined) return yield* new NotFound({ kind: 'thread', id: input.threadId })
           let acceptedNow = false
-          const accepted = yield* commands.execute({
-            envelope: input.envelope,
-            projectId: thread.projectId,
-            result: AcceptedInput,
-            handle: Effect.gen(function* () {
-              // In the command's transaction, so a removal either came first or sees what was said.
-              yield* inLiveProject(input.threadId)
-              const inputId = yield* newId(Ids.userInput)
-              const [next] = yield* sql<{
-                sequence: number
-              }>`SELECT coalesce(max(sequence), 0) + 1 AS sequence FROM user_inputs WHERE thread_id = ${input.threadId}`
-              const sequence = next?.sequence ?? 1
-              yield* sql`INSERT INTO user_inputs ${sql.insert({
-                id: inputId,
-                projectId: thread.projectId,
-                threadId: input.threadId,
-                sequence,
-                commandId: input.envelope.commandId,
-                disposition,
-                // What the agent reads: the person's words, then their comments on the diff, each with its file, lines and code.
-                body: withLineComments(input.body, input.comments ?? []),
-                dictated: input.dictated === true ? 1 : 0,
-                senderKind: input.quiet === true ? 'internal' : (input.sender?.kind ?? 'internal'),
-                senderDeviceId: input.sender?.kind === 'paired_device' ? input.sender.deviceId : null,
-                inputOrigin: input.origin ?? 'system',
-                // What Althar writes quietly is its own, whoever's command it came with: the person's words are only what they say.
-                authorActorId: input.quiet === true ? instance.systemId : input.envelope.actorId,
-                // A note waits for the agent's next turn rather than starting one: only Althar's own, quiet words are noted.
-                state: input.note === true && input.quiet === true ? 'noted' : 'queued',
-                acceptedAt: yield* timestamp,
-              })}`
-              // Its images, in order, each an artifact the input refers to; their bytes are in the store already.
-              const kept = yield* Effect.forEach(images, (image, index) =>
-                Effect.gen(function* () {
-                  const artifact = {
-                    projectId: thread.projectId,
-                    sha256: image.sha256,
-                    size: image.size,
-                    mediaType: image.mediaType,
-                    kind: 'image' as const,
-                    // A screenshot can show anything on the screen.
-                    sensitivity: 'may_contain_secrets' as const,
-                  }
-                  const artifactId = yield* artifacts.record({ ...artifact, subject: { type: 'user_input', id: inputId, role: 'image' } })
-                  yield* sql`INSERT INTO user_input_images ${sql.insert({ projectId: thread.projectId, userInputId: inputId, position: index + 1, artifactId })}`
-                  return { artifact, picture: { artifactId, ...image, bytes: image.size } }
-                }),
-              )
-              // Its comments on canvases, kept with it and nowhere before (ADR-104): until now each was only the person's draft.
-              if (input.canvasComments !== undefined && input.canvasComments.length > 0)
-                yield* keepComments({
+          // The person's word: what waits on it hears it as they send, not when a turn takes it up. Althar's own words, and what
+          // other tasks' leads and the coordinator pass on, are not the person's.
+          const personSays = input.quiet !== true && (input.sender?.kind === 'window' || input.sender?.kind === 'paired_device')
+          // What follows from it is owed with it (FollowUps.ts): a launch that stops before it is done leaves it to the next.
+          let owed: Owed | undefined
+          const accepted = yield* commands
+            .execute({
+              envelope: input.envelope,
+              projectId: thread.projectId,
+              result: AcceptedInput,
+              handle: Effect.gen(function* () {
+                // In the command's transaction, so a removal either came first or sees what was said.
+                yield* inLiveProject(input.threadId)
+                const inputId = yield* newId(Ids.userInput)
+                const [next] = yield* sql<{
+                  sequence: number
+                }>`SELECT coalesce(max(sequence), 0) + 1 AS sequence FROM user_inputs WHERE thread_id = ${input.threadId}`
+                const sequence = next?.sequence ?? 1
+                yield* sql`INSERT INTO user_inputs ${sql.insert({
+                  id: inputId,
                   projectId: thread.projectId,
                   threadId: input.threadId,
-                  inputId,
-                  actorId: input.envelope.actorId,
-                  comments: input.canvasComments,
-                })
-              // Its files, in order, each by where its copy is; the copies are there already.
-              for (const [index, file] of files.entries())
-                yield* sql`INSERT INTO user_input_files ${sql.insert({
-                  projectId: thread.projectId,
-                  userInputId: inputId,
-                  position: index + 1,
-                  name: file.name,
-                  kind: file.kind,
-                  mediaType: file.mediaType,
-                  bytes: file.bytes,
-                  entries: file.entries,
-                  path: file.path,
-                })}`
-              if (input.quiet !== true) {
-                const itemId = yield* addItem(
-                  { projectId: thread.projectId, threadId: input.threadId },
-                  'user_message',
-                  {
-                    text: input.body,
-                    sender: input.sender ?? { kind: 'internal' },
-                    // As a picture an agent hands back is kept on its item: what it is, and its digest.
-                    ...(kept.length === 0
-                      ? {}
-                      : {
-                          pictures: kept.map(({ picture }) => ({
-                            artifactId: picture.artifactId,
-                            sha256: picture.sha256,
-                            mediaType: picture.mediaType,
-                            bytes: picture.bytes,
-                            width: picture.width,
-                            height: picture.height,
-                            name: picture.name,
-                          })),
-                        }),
-                    ...(files.length === 0 ? {} : { files: files.map((file, index) => ({ id: keptId(inputId, index + 1), ...file })) }),
-                    ...(input.comments === undefined || input.comments.length === 0 ? {} : { comments: input.comments }),
-                  },
-                  { userInputId: inputId },
-                )
-                // The item names them too, so it is one of what refers to them.
-                for (const { artifact } of kept)
-                  yield* artifacts.record({ ...artifact, subject: { type: 'thread_item', id: itemId, role: 'image' } })
-              }
-              yield* fact({
-                projectId: thread.projectId,
-                aggregateType: 'user_input',
-                aggregateId: inputId,
-                revision: 1,
-                type: disposition === 'interrupt_and_continue' ? 'user_input.interrupt_requested' : 'user_input.accepted',
-                payload: {
-                  disposition,
                   sequence,
-                  ...(images.length === 0 ? {} : { images: images.map((image) => image.sha256) }),
-                  ...(files.length === 0 ? {} : { files: files.length }),
-                },
-                actorId: input.envelope.actorId,
-                commandId: input.envelope.commandId,
-              })
-              acceptedNow = true
-              return { inputId, sequence }
-            }),
-          })
+                  commandId: input.envelope.commandId,
+                  disposition,
+                  // What the agent reads: the person's words, then their comments on the diff, each with its file, lines and code.
+                  body: withLineComments(input.body, input.comments ?? []),
+                  dictated: input.dictated === true ? 1 : 0,
+                  senderKind: input.quiet === true ? 'internal' : (input.sender?.kind ?? 'internal'),
+                  senderDeviceId: input.sender?.kind === 'paired_device' ? input.sender.deviceId : null,
+                  inputOrigin: input.origin ?? 'system',
+                  // What Althar writes quietly is its own, whoever's command it came with: the person's words are only what they say.
+                  authorActorId: input.quiet === true ? instance.systemId : input.envelope.actorId,
+                  // A note waits for the agent's next turn rather than starting one: only Althar's own, quiet words are noted.
+                  state: input.note === true && input.quiet === true ? 'noted' : 'queued',
+                  acceptedAt: yield* timestamp,
+                })}`
+                // Its images, in order, each an artifact the input refers to; their bytes are in the store already.
+                const kept = yield* Effect.forEach(images, (image, index) =>
+                  Effect.gen(function* () {
+                    const artifact = {
+                      projectId: thread.projectId,
+                      sha256: image.sha256,
+                      size: image.size,
+                      mediaType: image.mediaType,
+                      kind: 'image' as const,
+                      // A screenshot can show anything on the screen.
+                      sensitivity: 'may_contain_secrets' as const,
+                    }
+                    const artifactId = yield* artifacts.record({ ...artifact, subject: { type: 'user_input', id: inputId, role: 'image' } })
+                    yield* sql`INSERT INTO user_input_images ${sql.insert({ projectId: thread.projectId, userInputId: inputId, position: index + 1, artifactId })}`
+                    return { artifact, picture: { artifactId, ...image, bytes: image.size } }
+                  }),
+                )
+                // Its comments on canvases, kept with it and nowhere before (ADR-104): until now each was only the person's draft.
+                if (input.canvasComments !== undefined && input.canvasComments.length > 0)
+                  yield* keepComments({
+                    projectId: thread.projectId,
+                    threadId: input.threadId,
+                    inputId,
+                    actorId: input.envelope.actorId,
+                    comments: input.canvasComments,
+                  })
+                // Its files, in order, each by where its copy is; the copies are there already.
+                for (const [index, file] of files.entries())
+                  yield* sql`INSERT INTO user_input_files ${sql.insert({
+                    projectId: thread.projectId,
+                    userInputId: inputId,
+                    position: index + 1,
+                    name: file.name,
+                    kind: file.kind,
+                    mediaType: file.mediaType,
+                    bytes: file.bytes,
+                    entries: file.entries,
+                    path: file.path,
+                  })}`
+                if (input.quiet !== true) {
+                  const itemId = yield* addItem(
+                    { projectId: thread.projectId, threadId: input.threadId },
+                    'user_message',
+                    {
+                      text: input.body,
+                      sender: input.sender ?? { kind: 'internal' },
+                      // As a picture an agent hands back is kept on its item: what it is, and its digest.
+                      ...(kept.length === 0
+                        ? {}
+                        : {
+                            pictures: kept.map(({ picture }) => ({
+                              artifactId: picture.artifactId,
+                              sha256: picture.sha256,
+                              mediaType: picture.mediaType,
+                              bytes: picture.bytes,
+                              width: picture.width,
+                              height: picture.height,
+                              name: picture.name,
+                            })),
+                          }),
+                      ...(files.length === 0 ? {} : { files: files.map((file, index) => ({ id: keptId(inputId, index + 1), ...file })) }),
+                      ...(input.comments === undefined || input.comments.length === 0 ? {} : { comments: input.comments }),
+                    },
+                    { userInputId: inputId },
+                  )
+                  // The item names them too, so it is one of what refers to them.
+                  for (const { artifact } of kept)
+                    yield* artifacts.record({ ...artifact, subject: { type: 'thread_item', id: itemId, role: 'image' } })
+                }
+                yield* fact({
+                  projectId: thread.projectId,
+                  aggregateType: 'user_input',
+                  aggregateId: inputId,
+                  revision: 1,
+                  type: disposition === 'interrupt_and_continue' ? 'user_input.interrupt_requested' : 'user_input.accepted',
+                  payload: {
+                    disposition,
+                    sequence,
+                    ...(images.length === 0 ? {} : { images: images.map((image) => image.sha256) }),
+                    ...(files.length === 0 ? {} : { files: files.length }),
+                  },
+                  actorId: input.envelope.actorId,
+                  commandId: input.envelope.commandId,
+                })
+                acceptedNow = true
+                if (personSays) owed = yield* followUps.owe(thread.projectId, { _tag: 'PersonSaid', threadId: input.threadId, inputId })
+                return { inputId, sequence }
+              }),
+            })
+            .pipe(
+              // Not accepted after all: what it owed is let go.
+              Effect.onError(() => (owed === undefined ? Effect.void : followUps.drop(owed))),
+            )
           // Only a newly accepted message can resume a held turn or answer a wait.
           if (!acceptedNow) return accepted
           const running = threads.get(input.threadId)
@@ -2268,10 +2279,9 @@ export class Sessions extends Context.Service<
             running.blockedInputs = undefined
             if (running.deliveryHeld === 'transient' || running.deliveryHeld === 'recovery') running.deliveryHeld = null
           }
-          // The person's word, said now: what waits on it hears it as they send, not when a turn takes it up. Althar's own
-          // words, and what other tasks' leads and the coordinator pass on, are not the person's.
-          if (input.quiet !== true && (input.sender?.kind === 'window' || input.sender?.kind === 'paired_device'))
-            yield* live.publish({ _tag: 'PersonSaid', threadId: input.threadId })
+          // The person's word, said now, and what follows from it given in the same step.
+          const words = owed
+          if (words !== undefined) yield* Effect.uninterruptible(Effect.andThen(followUps.release(words), live.publish(words.end)))
           return accepted
         }).pipe((effect) => inputBatches.hold(input.threadId, effect))
 

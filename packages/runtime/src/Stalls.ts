@@ -6,7 +6,7 @@ import { Background } from './Background'
 import { Agents, RuntimeConfig } from './Config'
 import { envelope } from './envelope'
 import { Instance } from './Instance'
-import { Live } from './Live'
+import { Live, type LiveEvent } from './Live'
 import { treeCpus } from './processTree'
 import { Sessions } from './Sessions'
 import { makeStallWatch, spanOf, type StallAction } from './stallWatch'
@@ -53,9 +53,14 @@ export const redirecting = (action: Extract<StallAction, { _tag: 'Redirect' }>) 
 
 /**
  * Watches every running turn for as long as the scope lasts. `fresh` starts
- * a thread's budget again, as a step that starts does.
+ * a thread's budget again, as a step that starts does. `heard` is what its
+ * caller looks at as it happens too, each event in the same round: Runs',
+ * whose one loop on Live this is.
  */
-export const watchStalls = <R>(onGiveUp: (giveUp: GiveUp) => Effect.Effect<boolean, never, R>) =>
+export const watchStalls = <R>(
+  onGiveUp: (giveUp: GiveUp) => Effect.Effect<boolean, never, R>,
+  heard: (event: LiveEvent) => Effect.Effect<void> = () => Effect.void,
+) =>
   Effect.gen(function* () {
     const live = yield* Live
     const sessions = yield* Sessions
@@ -195,6 +200,7 @@ export const watchStalls = <R>(onGiveUp: (giveUp: GiveUp) => Effect.Effect<boole
           Effect.gen(function* () {
             const now = yield* Clock.currentTimeMillis
             for (const action of watch.observe(event, now)) yield* background.fork('Stalls.act', act(action))
+            yield* heard(event)
           }),
         ),
       ),

@@ -14,7 +14,7 @@ import { coordinatorFolder } from './coordinatorFolder'
 import { coordinatorNews, modelNamer } from './coordinatorNews'
 import type { GitFailed, NoSession, NotFound, TaskRefused } from './errors'
 import { contained } from './Failures'
-import type { FollowUps, TurnEnd } from './FollowUps'
+import type { FollowUps, Owed, TurnEnd, TurnStart } from './FollowUps'
 import { git } from './git'
 import type { makeInputBatches } from './inputBatches'
 import type { Instance, InstanceInfo } from './Instance'
@@ -598,6 +598,22 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const started = Effect.suspend(() => {
         if (received) return Effect.void
         received = true
+        const turnStart: TurnStart = {
+          _tag: 'TurnStarted',
+          threadId: thread.threadId,
+          turnId,
+          // Keep the stall watch's shown-message signal separate from asked-for authorization.
+          byPerson: inputs.some(
+            (input) =>
+              input.shown === 1 || (input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device')),
+          ),
+        }
+        // Said only while its turn runs: one over, or being stopped, by then starts nothing.
+        const saying = () => running.turnRunning && running.promptSent === promptSent && !running.stopping
+        // What follows from a turn that carries the person's words is owed with its start (FollowUps.ts): a launch that stops
+        // before it is done leaves it to the next.
+        let owed: Owed | undefined
+        let recorded = false
         return Effect.andThen(
           sql
             .withTransaction(
@@ -614,25 +630,30 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
                   type: 'turn_delivery.prompt_sent',
                   actorId: instance.systemId,
                 })
+                if (turnStart.byPerson === true && saying()) owed = yield* followUps.owe(thread.projectId, turnStart)
               }),
             )
-            .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not record prompt receipt', cause))),
-          Effect.andThen(
-            Effect.suspend(() =>
-              running.turnRunning && running.promptSent === promptSent && !running.stopping
-                ? live.publish({
-                    _tag: 'TurnStarted',
-                    threadId: thread.threadId,
-                    turnId,
-                    // Keep the stall watch's shown-message signal separate from asked-for authorization.
-                    byPerson: inputs.some(
-                      (input) =>
-                        input.shown === 1 ||
-                        (input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device')),
-                    ),
-                  })
-                : Effect.void,
+            .pipe(
+              Effect.andThen(Effect.sync(() => void (recorded = true))),
+              Effect.catchCause((cause) => Effect.logWarning('Could not record prompt receipt', cause)),
             ),
+          Effect.andThen(
+            Effect.suspend(() => {
+              const said = saying()
+              const owing = owed
+              // Owed, it is given as Live says it, or done with nothing given where Live won't say it; owed nothing, as where its
+              // record failed, it is given all the same, as Live alone gave it.
+              const given =
+                owing !== undefined && recorded
+                  ? said
+                    ? followUps.release(owing)
+                    : followUps.forgo(owing)
+                  : Effect.andThen(
+                      owing === undefined ? Effect.void : followUps.drop(owing),
+                      said && turnStart.byPerson === true ? followUps.unowed(turnStart) : Effect.void,
+                    )
+              return Effect.uninterruptible(Effect.andThen(given, said ? live.publish(turnStart) : Effect.void))
+            }),
             Effect.asVoid(Deferred.succeed(promptSent, undefined)),
           ),
         )
