@@ -167,4 +167,65 @@ describe('the private worker preview origin', () => {
       stop.abort()
     }
   })
+
+  it('says where the app sent it, rather than an empty page, where it won’t follow a redirect', async () => {
+    const stop = new AbortController()
+    const upstream = createServer((_req, res) => res.writeHead(302, { Location: 'https://sign-in.example/authorize' }).end())
+    try {
+      upstream.listen(0, '127.0.0.1')
+      await once(upstream, 'listening')
+      const { port } = upstream.address() as AddressInfo
+      const preview = await workerPreviewLoopback(async () => {
+        const socket = createConnection({ port, host: '127.0.0.1' })
+        await once(socket, 'connect')
+        return socket
+      }, stop.signal)
+      const moved = await fetch(preview.origin + '/', { headers: { [PREVIEW_HEADER]: preview.secret }, redirect: 'manual' })
+      expect(moved.status).toBe(502)
+      expect(moved.headers.get('location')).toBeNull()
+      expect(await moved.text()).toContain('The app sent this preview on to sign-in.example')
+      const older = await workerPreviewLoopback(
+        async () => {
+          throw homeLacks('OpenLaunchPreviewSocket')
+        },
+        stop.signal,
+        async () => ({ status: 302, contentType: 'text/plain', location: 'https://sign-in.example/', bodyBase64: '' }),
+      )
+      const olderMoved = await fetch(older.origin + '/', { headers: { [PREVIEW_HEADER]: older.secret }, redirect: 'manual' })
+      expect(await olderMoved.text()).toContain('sign-in.example')
+    } finally {
+      stop.abort()
+      upstream.closeAllConnections()
+      await new Promise<void>((resolve) => upstream.close(() => resolve()))
+    }
+  })
+
+  it('says the app didn’t answer where it takes the connection and never sends its headers', async () => {
+    const stop = new AbortController()
+    const held: Array<import('node:net').Socket> = []
+    const upstream = createServer()
+    upstream.on('connection', (socket) => held.push(socket))
+    try {
+      upstream.listen(0, '127.0.0.1')
+      await once(upstream, 'listening')
+      const { port } = upstream.address() as AddressInfo
+      const preview = await workerPreviewLoopback(
+        async () => {
+          const socket = createConnection({ port, host: '127.0.0.1' })
+          await once(socket, 'connect')
+          return socket
+        },
+        stop.signal,
+        undefined,
+        { answerWithin: 50 },
+      )
+      const response = await fetch(preview.origin + '/', { headers: { [PREVIEW_HEADER]: preview.secret } })
+      expect(response.status).toBe(502)
+      expect(await response.text()).toContain('didn’t start answering')
+    } finally {
+      stop.abort()
+      for (const socket of held) socket.destroy()
+      await new Promise<void>((resolve) => upstream.close(() => resolve()))
+    }
+  })
 })

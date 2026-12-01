@@ -29,6 +29,17 @@ const refuse = (response: ServerResponse, line: string) => {
   else response.destroy()
 }
 
+/** How long a run's app may take to start answering a page: a dev server's first build counts, a stalled one doesn't. */
+const ANSWER_WITHIN = 60_000
+const stalled = 'The app on the worker didn’t start answering within a minute. Check its run’s output in Althar.'
+
+/** A redirect the preview won't follow, off this run's own origin: said, rather than an empty page. */
+const leaving = (status: number, sent: string | undefined, kept: string | null) => {
+  if (sent === undefined || kept !== null || status < 300 || status >= 400) return null
+  const where = URL.parse(sent, REMOTE_ORIGIN)?.host
+  return `The app sent this preview on to ${where === undefined || where === '' ? 'another site' : where}, which a preview doesn’t open. Open it in your browser instead.`
+}
+
 /** Whether the home answered for its own release: one without the socket calls, older, reads a page whole instead. */
 const answered = (error: unknown) => error instanceof ApiError && error.code?._tag !== 'HomeLacks'
 const REMOTE_ORIGIN = 'http://localhost'
@@ -58,6 +69,7 @@ export const workerPreviewLoopback = async (
   connect: (signal: AbortSignal) => Promise<Duplex>,
   signal: AbortSignal,
   olderHome?: (path: string, method: 'GET' | 'HEAD', signal: AbortSignal) => Promise<WorkerPreviewResponse>,
+  { answerWithin = ANSWER_WITHIN }: { readonly answerWithin?: number } = {},
 ) => {
   signal.throwIfAborted()
   const sockets = new Set<Duplex>()
@@ -99,6 +111,11 @@ export const workerPreviewLoopback = async (
         if (olderHome === undefined || answered(error) || (method !== 'GET' && method !== 'HEAD')) throw error
         const cached = await olderHome(incoming.url ?? '/', method, localSignal)
         const location = cached.location === null ? null : linkFor(cached.location, origin)
+        const away = leaving(cached.status, cached.location ?? undefined, location)
+        if (away !== null) {
+          refuse(response, away)
+          return null
+        }
         response.writeHead(cached.status, {
           'content-type': cached.contentType,
           'cache-control': 'no-store',
@@ -116,10 +133,24 @@ export const workerPreviewLoopback = async (
         createConnection: () => socket,
         signal: localSignal,
       })
-      peer.on('error', () => refuse(response, unavailable))
+      // Until the app sends its headers; a page it streams after may take as long as it likes.
+      let late = false
+      const deadline = setTimeout(() => {
+        late = true
+        peer.destroy()
+      }, answerWithin)
+      peer.once('close', () => clearTimeout(deadline))
+      peer.on('error', () => refuse(response, late ? stalled : unavailable))
       peer.once('response', (result) => {
+        clearTimeout(deadline)
         const headers = headersFor(result.headers, ['location', 'set-cookie'])
         const location = result.headers.location === undefined ? null : linkFor(result.headers.location, origin)
+        const away = leaving(result.statusCode ?? 502, result.headers.location, location)
+        if (away !== null) {
+          result.resume()
+          refuse(response, away)
+          return
+        }
         if (location !== null) headers.location = location
         if (result.headers['set-cookie'] !== undefined)
           headers['set-cookie'] = result.headers['set-cookie'].map((cookie) => cookie.replace(/;\s*domain\s*=[^;]*/gi, ''))
