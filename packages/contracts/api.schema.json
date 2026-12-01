@@ -6785,6 +6785,19 @@
             }
           ]
         },
+        "has": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "hostDeviceId": {
           "$ref": "#/$defs/ClientDeviceId"
         },

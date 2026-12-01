@@ -8,6 +8,7 @@ import { MessageChannel } from 'node:worker_threads'
 import {
   type MessageSender,
   Api,
+  API_CALLS,
   ApiError,
   GOAL_LENGTH,
   GOAL_ROUNDS,
@@ -593,6 +594,8 @@ describe('the API', () => {
         const { client, grant } = yield* connected()
         const status = yield* client.Status({})
         assert.strictEqual(status.apiVersion, 1)
+        // What the home has it says to every client, a window too, so one of a newer release makes none it lacks.
+        assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, [...API_CALLS])
         assert.deepStrictEqual(
           status.agents.map((agent) => [agent.id, agent.signIn]),
           [

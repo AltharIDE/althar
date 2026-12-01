@@ -25,6 +25,7 @@ import { TasksApi } from './api/tasks'
 import { PictureApi, ThreadsApi } from './api/threads'
 import { ToolsApi } from './api/tools'
 import { WorkerPreviewApi, WorkersApi, WorkerSnapshotApi } from './api/workers'
+import type { ConnectionInfo } from './identities'
 
 /*
  * What a client can ask the runtime (docs/architecture/02): commands that
@@ -83,6 +84,20 @@ export const apiVersionRefusal = (headers: Readonly<Record<string, string | unde
     ...(spoken === undefined ? {} : { clientVersion: spoken }),
   })
 }
+
+/** The reason a client refuses a call with, before it goes, where its home doesn't have it: a home of an older release. */
+export const HOME_LACKS = 'HomeLacks'
+
+/** A call the client's home doesn't have, refused before it goes, in words a window can show and with the call's name. */
+export const homeLacks = (tag: string): ApiError =>
+  new ApiError({
+    reason: HOME_LACKS,
+    message: 'This home runs an older Althar, without this yet. Update Althar on the home to use it.',
+    detail: tag,
+  })
+
+/** Whether a client's home has a call, as it said when the client connected; a home from before it said has every one the client knows. */
+export const homeHas = (info: Pick<ConnectionInfo, 'has'>, tag: string): boolean => info.has?.includes(tag) ?? true
 
 /** The percent of a plan left at which a warning is told. */
 export const USAGE_WARN_AT = [50, 25, 10, 5] as const
@@ -163,6 +178,9 @@ export const Api = HomeApi.merge(
   CoordinatorApi,
 )
 export type Api = typeof Api
+
+/** Every call of the API, by name: what a home of this release has, as `GetConnectionInfo` tells each client (`has`). */
+export const API_CALLS: ReadonlyArray<string> = [...Api.requests.keys()]
 
 /** The calls a socket connection may make, as `GetConnectionInfo` tells it: what its window offers follows from them. */
 export const SOCKET_CALLS: ReadonlyArray<string> = [...Api.requests.values()]
