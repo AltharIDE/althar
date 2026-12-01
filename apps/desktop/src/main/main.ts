@@ -1,6 +1,5 @@
 import type { Asks } from '../channels'
 import { isStartupStage, type StartupStage } from '../startup'
-import { keepCompiledNow } from '../compileCache'
 import { compiledIn, windowFolderOf } from './windowFolder'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -32,8 +31,8 @@ import { crashConsent } from './crashConsent'
 import { startDictation } from './dictation'
 import { isEdgePlace } from './edge'
 import { type Edge, startEdge } from './edgeWindows'
-import { loginItemOf, openedAtLogin, opensAtLogin } from './loginItem'
-import { watchLag } from './lag'
+import { loginItemOf, opensAtLogin } from './loginItem'
+import { startedAtLogin, startLaunch } from './launch'
 import { startLogs } from './logs'
 import { isPlace, showPlace } from './storage'
 import { setAppMenu } from './menu'
@@ -269,33 +268,8 @@ const logs = startLogs({
   dir: ownProfile !== undefined && ownProfile !== '' ? join(ownProfile, 'logs') : app.getPath('logs'),
   passOn: !app.isPackaged,
 })
-const startupMark = (stage: string, duration_ms?: number, window_id?: number) =>
-  logs.info('Startup', { stage, elapsed_ms: Math.round(process.uptime() * 1000), duration_ms, pid: process.pid, window_id })
-logs.info('Startup', { stage: 'process-start', elapsed_ms: 0, pid: process.pid })
-startupMark('main-entry')
-// Each few seconds in which this thread ran late, as the runtime's log says of its own (lag.ts).
-watchLag((lag) => logs.warn('Event loop ran late', { max_ms: lag.maxMs, p99_ms: lag.p99Ms, mean_ms: lag.meanMs }))
+const launch = startLaunch(logs, () => runtime?.postMessage({ type: 'first-screen' }))
 let startupStage: StartupStage = 'data'
-let firstScreenDrawn = false
-/** How long after the first screen what was compiled is written, so it doesn't compete with the screen's first reads. */
-const KEEP_COMPILED_AFTER = 5_000
-let compiledKept = false
-let releaseBackground: () => void = () => {}
-const backgroundReady = new Promise<void>((resolve) => {
-  releaseBackground = resolve
-})
-hear('althar:startup', (event, stage: unknown, duration: unknown) => {
-  if (typeof stage !== 'string' || !/^[a-z-]{1,60}$/.test(stage)) return
-  startupMark(stage, typeof duration === 'number' && Number.isFinite(duration) ? duration : undefined, event.sender.id)
-  if (stage === 'first-screen-drawn') {
-    firstScreenDrawn = true
-    releaseBackground()
-    runtime?.postMessage({ type: 'first-screen' })
-    // What this launch compiled is kept for the next, once the first screen is up (compileCache.ts): after an update, once.
-    if (!compiledKept) setTimeout(keepCompiledNow, KEEP_COMPILED_AFTER).unref()
-    compiledKept = true
-  }
-})
 
 /* What reports ask the runtime (report/reports.ts). */
 const facts = factsAsker()
@@ -405,9 +379,6 @@ const preferencesRead = readAppPreferences(locations().profile).then((kept) => {
  * and an update installed when it opens on another version than last time.
  */
 const install = preferencesRead.then(() => installOf(locations().profile, app.getVersion()))
-const startedAtLogin = () =>
-  app.isPackaged &&
-  openedAtLogin(process.platform, process.argv, process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin)
 const usage = Promise.all([install, ready]).then(([install]) => {
   const sender = usageData({
     ...usageTarget,
@@ -778,7 +749,7 @@ const meterLoad = (child: UtilityProcess | undefined) => child?.postMessage({ ty
 
 const startRuntime = () => {
   const { profile } = locations()
-  startupMark('runtime-start')
+  launch.mark('runtime-start')
   const child = utilityProcess.fork(join(here, '../runtime/runtime.js'), [], {
     serviceName: 'Althar runtime',
     // What it writes goes to runtime.log, and in development on to the terminal too.
@@ -826,7 +797,7 @@ const startRuntime = () => {
     if (message.type === 'runtime-ready') {
       startupStage = 'screen'
       for (const window of windows) if (!window.isDestroyed()) tell(window.webContents, 'althar:startup-stage', startupStage)
-      startupMark('runtime-ready')
+      launch.mark('runtime-ready')
       // What pages kept for tasks that were settled while Althar wasn't running goes now, where the person keeps it only that long.
       void ownersOnDisk(partitionsIn(app.getPath('userData')))
         .then((owners) => askSettled(owners.map((owner) => owner.id)))
@@ -922,7 +893,7 @@ const startRuntime = () => {
   runtime = child
   // Whether to read the computer for the meter's trace while no window asks, once the preferences are known.
   void preferencesRead.then(() => (runtime === child ? meterLoad(child) : undefined))
-  if (firstScreenDrawn) child.postMessage({ type: 'first-screen' })
+  if (launch.drawn()) child.postMessage({ type: 'first-screen' })
 }
 
 /** Tells the runtime a folder the person chose, and returns the grant the window opens it by. */
@@ -943,7 +914,7 @@ const connect = (window: BrowserWindow) => {
   const { port1, port2 } = new MessageChannelMain()
   runtime.postMessage({ type: 'connect' }, [port1])
   handPort(window.webContents, port2)
-  startupMark('port-handed-over', undefined, window.webContents.id)
+  launch.mark('port-handed-over', undefined, window.webContents.id)
 }
 
 const workerHomePort = async (window: BrowserWindow, signal: AbortSignal) => {
@@ -1603,8 +1574,8 @@ void ready.then(() => {
       (glance: UpdateGlance) => {
         for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:update', glance)
       },
-      backgroundReady,
-      startupMark,
+      launch.background,
+      launch.mark,
     )
   // macOS keeps its system menu with the updater command, and Help → Report a Problem…, which opens the dialog in Althar's window, brought forward (report/reports.ts).
   // Elsewhere the hidden app menu keeps zoom, full screen, quit and dev tools' accelerators; Report a problem is at the quick settings' foot and in Settings' About there.
@@ -1622,11 +1593,7 @@ void ready.then(() => {
   }
   // Opened at login, it starts in the background, with no window: the runtime and its automations run, and a window opens as the person asks.
   const background = startedAtLogin()
-  if (background) {
-    firstScreenDrawn = true
-    releaseBackground()
-    runtime?.postMessage({ type: 'first-screen' })
-  }
+  if (background) launch.firstScreen()
   // Once the preferences are read, so the first window opens in the scheme the person chose, never the other one first;
   // on Linux, matching the desktop, in the scheme it said last time, or once it has said it (a moment at most) on a first
   // launch, since Electron can't tell it. And where the desktop said its window buttons go, last time or now, so they don't
@@ -1697,9 +1664,7 @@ app.on('second-instance', () => void ready.then(bringForward))
 app.on('window-all-closed', () => {
   computerConnection.stop('The Althar window closed.')
   // With no window left to draw, macOS still carries on with its background work.
-  firstScreenDrawn = true
-  releaseBackground()
-  runtime?.postMessage({ type: 'first-screen' })
+  launch.firstScreen()
   if (process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
 })
 
