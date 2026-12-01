@@ -318,6 +318,19 @@ describe('the separate read connections', () => {
     ),
   )
 
+  it.effect('read a statement asked for inside a transaction in the transaction, for a store in memory', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const { read } = yield* Database.ReadLane
+      yield* sql`CREATE TABLE sample (the_value TEXT NOT NULL) STRICT`
+      // The transaction holds the writer: a read that waited for it would never end.
+      const seen = yield* sql.withTransaction(
+        Effect.andThen(sql`INSERT INTO sample VALUES ('pending')`, read(sql<{ theValue: string }>`SELECT the_value FROM sample`)),
+      )
+      assert.deepEqual(seen, [{ theValue: 'pending' }])
+    }).pipe(Effect.provide(InMemory)),
+  )
+
   it.effect('read on the writer, read-only, for a store in memory', () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient

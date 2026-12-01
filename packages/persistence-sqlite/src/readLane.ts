@@ -1,6 +1,6 @@
 import { Worker } from 'node:worker_threads'
 
-import { Clock, Context, Effect, Layer, Semaphore, Stream } from 'effect'
+import { Clock, Context, Effect, Layer, Option, Semaphore, Stream } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient, type SqlConnection, SqlError, Statement } from 'effect/sql'
 import { camelToSnake, snakeToCamel } from 'effect/String'
@@ -245,7 +245,11 @@ const readsOn = (writer: SqlClient.SqlClient, run: Run) =>
   })
 
 interface Reader {
-  /** One statement read on a reader: `mode`'s, else the one `ReadPriority` names. */
+  /**
+   * One statement read on a reader: `mode`'s, else the one `ReadPriority` names. Inside a transaction of the writer's too,
+   * it reads what was committed, not what the transaction wrote. Where the store has no readers, as one in memory, it is
+   * the transaction's there, as the writer's own statements are, so it never waits for the writer the transaction holds.
+   */
   readonly read: <A>(
     statement: Statement.Statement<A>,
     mode?: 'background' | 'interactive',
@@ -305,9 +309,13 @@ export class ReadLane extends Context.Service<ReadLane, Reader>()('@althar/persi
             Effect.flatMap(on(mode), (one) => (one === null ? readOnly(writer)(query, params) : one.run(query, params)))
         return {
           read: <A>(statement: Statement.Statement<A>, mode?: 'background' | 'interactive') =>
-            Effect.suspend(() => {
+            Effect.flatMap(Effect.serviceOption(writer.transactionService), (transaction) => {
               const [query, params] = statement.compile()
-              return Effect.map(run(mode)(query, params), (rows) => camel(rows) as ReadonlyArray<A>)
+              const rows =
+                both === null && Option.isSome(transaction)
+                  ? transaction.value[0].execute(query, params, undefined)
+                  : run(mode)(query, params)
+              return Effect.map(rows, (read) => camel(read) as ReadonlyArray<A>)
             }),
           client: yield* readsOn(writer, run()),
           version: Effect.flatMap(ReadPriority, (mode) =>
