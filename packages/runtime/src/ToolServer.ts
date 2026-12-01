@@ -10,7 +10,7 @@ import { Context, Effect, Exit, Layer } from 'effect'
 
 import { Errands, type TurnWord } from './Errands'
 import { errandTools } from './errandTools'
-import type { Tool } from './toolDefinition'
+import type { Tool, ToolNeeds } from './toolDefinition'
 import type { ToolRefused } from './toolErrors'
 import { refusalWords } from './toolRefusal'
 import { redactCredentials } from './diagnostics'
@@ -95,7 +95,7 @@ export class ToolServer extends Context.Service<
      * set (ADR-097): a tool is defined once and served to both, and reads `access.role` where the two differ (a lead's own
      * task and folder).
      */
-    serve<R>(tools: ReadonlyArray<Tool<R>>): Effect.Effect<void, never, R>
+    serve<T extends Tool<unknown>>(tools: ReadonlyArray<T>): Effect.Effect<void, never, ToolNeeds<T>>
     /** Adds tools to a role, or to several, as `serve` does: for tools not defined with `defineTool` yet. */
     serve(role: ToolRole | ReadonlyArray<ToolRole>, tools: ReadonlyArray<Tool>): Effect.Effect<void>
     /** Adds a guard to a role's tools: a tool it refuses isn't listed to that session, and is refused if called. */
@@ -232,7 +232,7 @@ export class ToolServer extends Context.Service<
       const port = (http.address() as AddressInfo).port
       const url = `http://127.0.0.1:${port}/mcp`
 
-      function serve<R>(tools: ReadonlyArray<Tool<R>>): Effect.Effect<void, never, R>
+      function serve<T extends Tool<unknown>>(tools: ReadonlyArray<T>): Effect.Effect<void, never, ToolNeeds<T>>
       function serve(to: ToolRole | ReadonlyArray<ToolRole>, tools: ReadonlyArray<Tool>): Effect.Effect<void>
       function serve<R>(
         ...args: readonly [ReadonlyArray<Tool<R>>] | readonly [ToolRole | ReadonlyArray<ToolRole>, ReadonlyArray<Tool>]

@@ -1,4 +1,4 @@
-import { reportGoal } from './threadGoals'
+import { goalReportOf, reportGoal } from './threadGoals'
 import { join } from 'node:path'
 import { pictureViewKey, viewOfKey } from '@althar/contracts'
 import { Ids, type InvalidTransition, type NodeAttemptId, type ProjectId, newId } from '@althar/domain'
@@ -32,7 +32,7 @@ import {
   unverifiedOf,
 } from './evidence'
 import { evidenceGallery, galleryEditProblem } from './evidenceGallery'
-import { observeExternal, prepareExternalWait } from './externalWaits'
+import { observeExternal, prepareExternalWait, WAIT_FOR_UNREAD, WaitFor } from './externalWaits'
 import { branchOnFirstWrite, unbranched } from './firstWrite'
 import { commitsAhead, uncommittedFiles } from './git'
 import type { Instance, InstanceInfo } from './Instance'
@@ -54,16 +54,14 @@ import {
   type Store,
   type StuckInfo,
   WaitingForPerson,
-  read,
   roundOf,
   titleOf,
 } from './runRecords'
 import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import { addItem } from './threads'
-import { POOL, type Tool } from './toolDefinition'
+import { defineTool, POOL } from './toolDefinition'
 import type { ToolAccess, ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
-import { toolRefusalOf } from './toolRefusal'
 
 interface RunToolsDependencies {
   readonly acceptShipWork: (run: RunRow) => Effect.Effect<void, GitFailed | SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient>
@@ -313,10 +311,9 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
      * person's answer starts the lead again where it stopped. Never a step
      * done, so no review runs and the task isn't ready.
      */
-    const waitForPerson = (access: ToolAccess, input: unknown) =>
+    const waitForPerson = (access: ToolAccess, { question }: typeof WaitingForPerson.Type) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        const { question } = yield* read(WaitingForPerson, input)
         const asked = question.replace(/\s+/g, ' ').trim()
         if (asked === '')
           return yield* new ToolRefused({
@@ -354,7 +351,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
       })
 
     /** A durable hold is recorded before the agent yields; only the runtime polls it. */
-    const waitForExternal = (access: ToolAccess, input: unknown) =>
+    const waitForExternal = (access: ToolAccess, asked: typeof WaitFor.Type) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         if (access.taskId === null) return yield* new ToolRefused({ message: 'Only a task’s lead can wait for an external condition.' })
@@ -369,7 +366,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         const instructions = yield* externalInstructions(current.threadId)
         if (instructions.queued > 0)
           return yield* new ToolRefused({ message: 'A new instruction is waiting. Read it before deciding what to wait for.' })
-        const wait = yield* prepareExternalWait(access.projectId, input)
+        const wait = yield* prepareExternalWait(access.projectId, asked)
         // Establish the baseline for change watches. Terminal conditions are checked again after the hold commits.
         const conditions = yield* Effect.forEach(wait.conditions, (one) =>
           one.target.kind === 'pull_request' && one.target.until === 'changed'
@@ -417,7 +414,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
      * description it gives reaches the task's pull requests open already,
      * which opened with an earlier one; what became of each is said after.
      */
-    const finishStep = (access: ToolAccess, input: unknown) => {
+    const finishStep = (access: ToolAccess, finished: typeof Finished.Type) => {
       let described: ReadonlyArray<string> = []
       /** Sets the descriptions given on the task's open pull requests, once the step is taken; what came of it is said at the end. */
       const describe = (given: Readonly<Record<string, string>> | undefined, built: string | null) =>
@@ -451,7 +448,7 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
           expected_gallery_revision: expectedGalleryRevision,
           built: said,
           answered: answering = false,
-        } = yield* read(Finished, input)
+        } = finished
         const gallery = givenGallery ?? { mode: 'patch' as const }
         const validateCollection = () =>
           Effect.gen(function* () {
@@ -722,10 +719,9 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
      * are, so they stay once the worktree goes; in the lead's turn, where it
      * showed them.
      */
-    const showPictures = (access: ToolAccess, input: unknown) =>
+    const showPictures = (access: ToolAccess, { pictures: given }: typeof Shown.Type) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
-        const { pictures: given } = yield* read(Shown, input)
         // A lead's from its worktrees; the coordinator's from its copies (ADR-097: one tool set).
         const folders =
           access.role === 'coordinator'
@@ -811,12 +807,11 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
       })
 
     /** The reviewer's findings: the run ends if there are none, and the lead settles them if there are. */
-    const reportReview = (access: ToolAccess, input: unknown) =>
+    const reportReview = (access: ToolAccess, reviewed: typeof Reviewed.Type) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         // The model this review ran on, kept with its verdict so its round keeps its name after a switch (DEV-154).
         const model = yield* modelOf(access.sessionId)
-        const reviewed = yield* read(Reviewed, input)
         const findings = (reviewed.findings ?? []).map(({ title, ...finding }): Finding => {
           const line = titleOf(title)
           return line === null ? finding : { ...finding, title: line }
@@ -882,313 +877,317 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
         return 'Althar has your review. The lead settles your findings; you may be asked to look again.'
       })
 
-    const tool = (
-      name: string,
-      description: string,
-      input: Readonly<Record<string, unknown>>,
-      call: (access: ToolAccess, input: unknown) => Effect.Effect<string, unknown, Store>,
-    ): Tool => ({
-      name,
-      description,
-      input,
-      call: (value, access) =>
-        provide(call(access, value)).pipe(
-          Effect.catch((error) =>
-            error instanceof ToolRefused
-              ? Effect.fail(error)
-              : Effect.andThen(
-                  Effect.logWarning('A step tool did not succeed', error),
-                  Effect.fail(toolRefusalOf(error, 'Althar could not record that')),
-                ),
-          ),
-        ),
-    })
+    // What a step's tools say where Althar fails at what they asked, other than refusing it.
+    const failed = 'Althar could not record that'
 
-    yield* toolServer.serve('lead', [
-      tool(
-        'report_goal',
-        'Records progress or the outcome of the Althar goal given to this turn. Complete requires concrete evidence that meets the objective. Blocked requires the specific issue that prevents further work. Use the task’s wait tools for external changes or questions.',
-        {
-          type: 'object',
-          properties: {
-            turn: { type: 'string', description: 'The turn identifier from the current Althar goal brief.' },
-            status: { type: 'string', enum: ['progress', 'complete', 'blocked'] },
-            detail: { type: 'string', minLength: 1, maxLength: 4000 },
+    yield* provide(
+      toolServer.serve([
+        defineTool({
+          name: 'report_goal',
+          roles: 'lead',
+          failed,
+          description:
+            'Records progress or the outcome of the Althar goal given to this turn. Complete requires concrete evidence that meets the objective. Blocked requires the specific issue that prevents further work. Use the task’s wait tools for external changes or questions.',
+          input: {
+            type: 'object',
+            properties: {
+              turn: { type: 'string', description: 'The turn identifier from the current Althar goal brief.' },
+              status: { type: 'string', enum: ['progress', 'complete', 'blocked'] },
+              detail: { type: 'string', minLength: 1, maxLength: 4000 },
+            },
+            required: ['turn', 'status', 'detail'],
           },
-          required: ['turn', 'status', 'detail'],
-        },
-        reportGoal,
-      ),
-      tool(
-        'read_gallery',
-        'Reads this task’s complete visual collection, including its revision, stable view IDs, captions and report times. Use its revision for explicit removal, invalidation or replacement in finish_step. A new image with the same view updates it; unrelated views stay.',
-        { type: 'object', properties: {} },
-        (access) => Effect.map(evidenceGallery(access.threadId), (collection) => JSON.stringify(collection)),
-      ),
-      tool(
-        'finish_step',
-        "Tells Althar you have done your step: the task, or settling a review's findings. Don't call it while the work isn't done because it waits on the person: call wait_for_person with your question instead. The summary is what the person reads instead of your whole turn: a few lines on what you changed, how you checked it, and anything left open. In `built`, what the task has built as it stands now, which the person reads at its end. Where the task ends in a pull request, its description in `descriptions`, for whoever reviews it on the code host. With it, the evidence you gathered that the change does what it should, and in `unverified` what you couldn't show.",
-        {
-          type: 'object',
-          properties: {
-            summary: {
-              type: 'string',
-              description:
-                'What the person reads of your step, in a few lines: what you changed, how you checked it, and anything left open. What you said along the way folds out of sight. Where you write nothing after this report, it and `built` are what stays open, so they carry everything the person needs in full: the proposal, every question, the decisions you need from them, and what was built or not. Where you write after it, your last message stays open instead, and carries all of that. Never point at something said earlier in your turn ("see above").',
-            },
-            built: {
-              type: 'string',
-              description:
-                'What the task has built, as it stands now, for the person: what it does for them now, the main changes and where they are, anything left open or decided along the way and why, and what they should do next (try something, check it on a real device). A few lines or a short list, about the end state, not this step: a fixed review finding belongs only if it changed what was built. Needed when you finish the task, and again after settling a review that changed the work.',
-            },
-            evidence: {
-              type: 'array',
-              description:
-                "What shows the change does what it should, in the form that fits the task, each with a caption saying what it shows. A screenshot or recording is a PNG, JPEG, GIF or WebP file in the worktree, by its path (it needn't be committed); a command or test run is what you ran, its exit code and the end of its output, all three; a response, log or note is text. Where nothing fits (a typo, a version bump, a question answered), none.",
-              items: {
-                type: 'object',
-                properties: {
-                  kind: { type: 'string', enum: [...EVIDENCE_KINDS] },
-                  caption: {
-                    type: 'string',
-                    description: 'What it shows, in a line: "The Evidence section with two screenshots and a test run".',
-                  },
-                  path: { type: 'string', description: 'For a screenshot or recording: the picture, from the worktree.' },
-                  computer_capture: {
-                    type: 'string',
-                    description: 'For a screenshot captured in this task by the computer tool, its capture ID in place of path.',
-                  },
-                  command: { type: 'string', description: 'For a command or test run: what you ran.' },
-                  exit_code: { type: 'integer' },
-                  output: {
-                    type: 'string',
-                    description: 'What it printed: the part that shows the result, such as the summary of a test run.',
-                  },
-                  text: { type: 'string', description: 'For a response, log or note: the text.' },
-                  view: {
-                    type: 'string',
-                    description:
-                      'For a screenshot or recording of the work as built: the view it shows, by a short name you keep the same each time you take it again ("Running page", "Running page, a refused file"). A later picture of the same view replaces it in Outputs and on the pull request.',
-                  },
-                  option: {
-                    type: 'boolean',
-                    description:
-                      "For a screenshot or recording: true where it isn't the work as built but one of the options or directions the person chooses between, or an exploration. It stays in the thread, and out of the change's Outputs and its pull request.",
-                  },
-                  before: {
-                    type: 'boolean',
-                    description:
-                      "For a screenshot of the work before your change, such as main: true, with `view` the same name as the picture of it after (or a caption starting with its name, A1). The pull request's comment shows the two side by side as Before and After. A view you took again isn't a before unless you say so.",
-                  },
-                },
-                required: ['kind', 'caption'],
+          decode: goalReportOf,
+          call: (report, access) => reportGoal(access, report),
+        }),
+        defineTool({
+          name: 'read_gallery',
+          roles: 'lead',
+          failed,
+          description:
+            'Reads this task’s complete visual collection, including its revision, stable view IDs, captions and report times. Use its revision for explicit removal, invalidation or replacement in finish_step. A new image with the same view updates it; unrelated views stay.',
+          input: { type: 'object', properties: {} },
+          call: (_, access) => Effect.map(evidenceGallery(access.threadId), (collection) => JSON.stringify(collection)),
+        }),
+        defineTool({
+          name: 'finish_step',
+          roles: 'lead',
+          failed,
+          description:
+            "Tells Althar you have done your step: the task, or settling a review's findings. Don't call it while the work isn't done because it waits on the person: call wait_for_person with your question instead. The summary is what the person reads instead of your whole turn: a few lines on what you changed, how you checked it, and anything left open. In `built`, what the task has built as it stands now, which the person reads at its end. Where the task ends in a pull request, its description in `descriptions`, for whoever reviews it on the code host. With it, the evidence you gathered that the change does what it should, and in `unverified` what you couldn't show.",
+          input: {
+            type: 'object',
+            properties: {
+              summary: {
+                type: 'string',
+                description:
+                  'What the person reads of your step, in a few lines: what you changed, how you checked it, and anything left open. What you said along the way folds out of sight. Where you write nothing after this report, it and `built` are what stays open, so they carry everything the person needs in full: the proposal, every question, the decisions you need from them, and what was built or not. Where you write after it, your last message stays open instead, and carries all of that. Never point at something said earlier in your turn ("see above").',
               },
-            },
-            gallery: {
-              type: 'object',
-              description:
-                'An explicit edit to the persistent visual collection. Default: patch, keeping every unrelated view. replace starts a new collection deliberately; remove retires view IDs; invalidate keeps them visible as needing a new capture. Call read_gallery first and supply expected_gallery_revision for these edits.',
-              properties: {
-                mode: { type: 'string', enum: ['patch', 'replace'] },
-                remove: { type: 'array', items: { type: 'string' } },
-                invalidate: { type: 'array', items: { type: 'string' } },
+              built: {
+                type: 'string',
+                description:
+                  'What the task has built, as it stands now, for the person: what it does for them now, the main changes and where they are, anything left open or decided along the way and why, and what they should do next (try something, check it on a real device). A few lines or a short list, about the end state, not this step: a fixed review finding belongs only if it changed what was built. Needed when you finish the task, and again after settling a review that changed the work.',
               },
-              required: ['mode'],
-            },
-            expected_gallery_revision: {
-              type: 'integer',
-              description: 'The revision returned by read_gallery; required when removing, invalidating or replacing views.',
-            },
-            kept_views: {
-              type: 'array',
-              description:
-                'The views you pictured in an earlier step that still show the work as it is, by their names, where this step pictures something new. Earlier views now stay automatically. This legacy field is accepted for compatibility; use gallery.remove to retire a view explicitly.',
-              items: { type: 'string' },
-            },
-            answered: {
-              type: 'boolean',
-              description:
-                'In a round of work after the plan, true where the person only asked something and what you committed came with answering it: Althar opens no pull request for it, and leaves it for the person to open from the task.',
-            },
-            unverified: {
-              type: 'array',
-              description:
-                'What you changed but couldn\'t show working, each in a line, and why: "Not tried with a real microphone: none in the sandbox". A claim with no evidence belongs here. Settling a review, an empty list says what you couldn\'t show before, you have now.',
-              items: { type: 'string' },
-            },
-            title: {
-              type: 'string',
-              description:
-                'Only where your work goes in a pull request that follows one merged or closed already, as a fix after a merge does: what that pull request does, in a few words and the way a title reads ("Stop summing task timing into every snapshot"). Althar puts "After #12:" in front. Not the task\'s own title, which says what the first one did.',
-            },
-            descriptions: {
-              type: 'array',
-              description: `The description of the task's pull request, for whoever reviews it on the code host rather than the person in Althar: needed when you finish a task that ends in one, and again after settling a review that changes what it says. ${DESCRIPTION_SHAPE} Where the repository has a pull request template, write it in that: keep every heading and checklist, fill each section in that spirit, and leave every box unticked.`,
-              items: {
-                type: 'object',
-                properties: {
-                  repository: { type: 'string', description: 'Which repository it is for, where the task has several.' },
-                  text: { type: 'string' },
-                },
-                required: ['text'],
-              },
-            },
-            findings: {
-              type: 'array',
-              description: 'When settling a review: what became of each finding, by the id Althar gave it.',
-              items: {
-                type: 'object',
-                properties: {
-                  id: { type: 'string' },
-                  outcome: { type: 'string', enum: ['fixed', 'set_aside'] },
-                  reason: {
-                    type: 'string',
-                    description:
-                      'For one fixed, what changed, in a line of plain words ("A session’s windows stay over an endpoint answer asked before them."); for one set aside, why it stays, in a line. The pull request lists them.',
-                  },
-                  commit: {
-                    type: 'string',
-                    description:
-                      'For one fixed, the sha of the commit you made that fixed it, where one did. The pull request names it beside what changed.',
-                  },
-                },
-                required: ['id', 'outcome'],
-              },
-            },
-          },
-          required: ['summary'],
-        },
-        finishStep,
-      ),
-      tool(
-        'wait_for_person',
-        "Ends your turn waiting on the person's answer, without finishing your step: ask your question in a line, and the task waits in their Needs you until they answer, when their answer starts you again. Use this instead of finish_step when the work isn't done because it waits on the person. Don't call finish_step while you wait.",
-        {
-          type: 'object',
-          properties: {
-            question: {
-              type: 'string',
-              description:
-                'The question, in one line, the decision in a few words, with the options where there are any. Put the background in what you write just before it, which stays in the thread.',
-            },
-          },
-          required: ['question'],
-        },
-        waitForPerson,
-      ),
-      tool(
-        'wait_for',
-        'Wait for an external condition without finishing your step or occupying an agent place. Give a short reason and up to 16 conditions. A pull_request is in a connected repository of this project, by its name or full host path and number; until is merged, checks_complete, checks_passed, or changed (new checks, review/comment, head or queue state). checks watches a branch or commit ref, such as main. time uses a UTC timestamp. mode any wakes on the first met condition; all waits for every one. A PR closed without merging needs the person. Checks with no results are unknown. Default timeout is 24 hours, at most 7 days. Once recorded, end your turn without finish_step. Althar resumes you with what changed; re-read before taking action. This grants no additional push or merge permission.',
-        {
-          type: 'object',
-          properties: {
-            reason: { type: 'string', minLength: 1, maxLength: 240 },
-            mode: { enum: ['any', 'all'] },
-            timeout_seconds: { type: 'integer', minimum: 1, maximum: 604800 },
-            conditions: {
-              type: 'array',
-              minItems: 1,
-              maxItems: 16,
-              items: {
-                oneOf: [
-                  {
-                    type: 'object',
-                    properties: { kind: { const: 'time' }, at: { type: 'string', format: 'date-time' } },
-                    required: ['kind', 'at'],
-                  },
-                  {
-                    type: 'object',
-                    properties: {
-                      kind: { const: 'pull_request' },
-                      repository: { type: 'string' },
-                      number: { type: 'integer', minimum: 1 },
-                      until: { enum: ['merged', 'checks_complete', 'checks_passed', 'changed'] },
+              evidence: {
+                type: 'array',
+                description:
+                  "What shows the change does what it should, in the form that fits the task, each with a caption saying what it shows. A screenshot or recording is a PNG, JPEG, GIF or WebP file in the worktree, by its path (it needn't be committed); a command or test run is what you ran, its exit code and the end of its output, all three; a response, log or note is text. Where nothing fits (a typo, a version bump, a question answered), none.",
+                items: {
+                  type: 'object',
+                  properties: {
+                    kind: { type: 'string', enum: [...EVIDENCE_KINDS] },
+                    caption: {
+                      type: 'string',
+                      description: 'What it shows, in a line: "The Evidence section with two screenshots and a test run".',
                     },
-                    required: ['kind', 'repository', 'number', 'until'],
-                  },
-                  {
-                    type: 'object',
-                    properties: {
-                      kind: { const: 'checks' },
-                      repository: { type: 'string' },
-                      ref: { type: 'string' },
-                      until: { enum: ['checks_complete', 'checks_passed'] },
+                    path: { type: 'string', description: 'For a screenshot or recording: the picture, from the worktree.' },
+                    computer_capture: {
+                      type: 'string',
+                      description: 'For a screenshot captured in this task by the computer tool, its capture ID in place of path.',
                     },
-                    required: ['kind', 'repository', 'ref', 'until'],
+                    command: { type: 'string', description: 'For a command or test run: what you ran.' },
+                    exit_code: { type: 'integer' },
+                    output: {
+                      type: 'string',
+                      description: 'What it printed: the part that shows the result, such as the summary of a test run.',
+                    },
+                    text: { type: 'string', description: 'For a response, log or note: the text.' },
+                    view: {
+                      type: 'string',
+                      description:
+                        'For a screenshot or recording of the work as built: the view it shows, by a short name you keep the same each time you take it again ("Running page", "Running page, a refused file"). A later picture of the same view replaces it in Outputs and on the pull request.',
+                    },
+                    option: {
+                      type: 'boolean',
+                      description:
+                        "For a screenshot or recording: true where it isn't the work as built but one of the options or directions the person chooses between, or an exploration. It stays in the thread, and out of the change's Outputs and its pull request.",
+                    },
+                    before: {
+                      type: 'boolean',
+                      description:
+                        "For a screenshot of the work before your change, such as main: true, with `view` the same name as the picture of it after (or a caption starting with its name, A1). The pull request's comment shows the two side by side as Before and After. A view you took again isn't a before unless you say so.",
+                    },
                   },
-                ],
-              },
-            },
-          },
-          required: ['reason', 'conditions'],
-        },
-        waitForExternal,
-      ),
-    ])
-
-    // Showing pictures is in the shared set (ADR-097): a lead's from its worktree, the coordinator's from its copies.
-    yield* toolServer.serve(POOL, [
-      tool(
-        'show_pictures',
-        `Shows the person pictures in your thread, at any time, with a step open or none: when they ask to see something, show it this way rather than naming the files. Each is a PNG, JPEG, GIF or WebP file in your folder (a lead's worktree and its scratch folder; the coordinator's copies), by its path, with a caption saying what it shows; up to ${SHOWN_MOST} at once, in the order given, each up to 20 MB. Althar keeps a copy, so they stay once the worktree is gone; the files needn't be committed. What shows your step's work still goes in finish_step's evidence when you finish it.`,
-        {
-          type: 'object',
-          properties: {
-            pictures: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  path: { type: 'string', description: 'The picture, from your folder.' },
-                  caption: { type: 'string', description: 'What it shows, in a line: "The settings page in the dark theme".' },
+                  required: ['kind', 'caption'],
                 },
-                required: ['path', 'caption'],
               },
-            },
-          },
-          required: ['pictures'],
-        },
-        showPictures,
-      ),
-    ])
-
-    yield* toolServer.serve('reviewer', [
-      tool(
-        'report_review',
-        'Reports your review of the change: a verdict, a summary of a few lines, and your findings. With no findings worth fixing, the verdict is pass.',
-        {
-          type: 'object',
-          properties: {
-            verdict: { type: 'string', enum: ['pass', 'changes_requested'] },
-            summary: {
-              type: 'string',
-              description:
-                'Your review in a few lines. With your findings, it is what the person and the lead read: what you said along the way folds out of sight, so never point at it ("see above"); say it here.',
-            },
-            findings: {
-              type: 'array',
-              items: {
+              gallery: {
                 type: 'object',
+                description:
+                  'An explicit edit to the persistent visual collection. Default: patch, keeping every unrelated view. replace starts a new collection deliberately; remove retires view IDs; invalidate keeps them visible as needing a new capture. Call read_gallery first and supply expected_gallery_revision for these edits.',
                 properties: {
-                  severity: { type: 'string', enum: ['blocking', 'major', 'minor', 'nit'] },
-                  title: {
-                    type: 'string',
-                    description:
-                      'What is wrong, in one short line of plain words, under 80 characters: "The usage column has no header in the model browser". The person scans these before reading any claim.',
+                  mode: { type: 'string', enum: ['patch', 'replace'] },
+                  remove: { type: 'array', items: { type: 'string' } },
+                  invalidate: { type: 'array', items: { type: 'string' } },
+                },
+                required: ['mode'],
+              },
+              expected_gallery_revision: {
+                type: 'integer',
+                description: 'The revision returned by read_gallery; required when removing, invalidating or replacing views.',
+              },
+              kept_views: {
+                type: 'array',
+                description:
+                  'The views you pictured in an earlier step that still show the work as it is, by their names, where this step pictures something new. Earlier views now stay automatically. This legacy field is accepted for compatibility; use gallery.remove to retire a view explicitly.',
+                items: { type: 'string' },
+              },
+              answered: {
+                type: 'boolean',
+                description:
+                  'In a round of work after the plan, true where the person only asked something and what you committed came with answering it: Althar opens no pull request for it, and leaves it for the person to open from the task.',
+              },
+              unverified: {
+                type: 'array',
+                description:
+                  'What you changed but couldn\'t show working, each in a line, and why: "Not tried with a real microphone: none in the sandbox". A claim with no evidence belongs here. Settling a review, an empty list says what you couldn\'t show before, you have now.',
+                items: { type: 'string' },
+              },
+              title: {
+                type: 'string',
+                description:
+                  'Only where your work goes in a pull request that follows one merged or closed already, as a fix after a merge does: what that pull request does, in a few words and the way a title reads ("Stop summing task timing into every snapshot"). Althar puts "After #12:" in front. Not the task\'s own title, which says what the first one did.',
+              },
+              descriptions: {
+                type: 'array',
+                description: `The description of the task's pull request, for whoever reviews it on the code host rather than the person in Althar: needed when you finish a task that ends in one, and again after settling a review that changes what it says. ${DESCRIPTION_SHAPE} Where the repository has a pull request template, write it in that: keep every heading and checklist, fill each section in that spirit, and leave every box unticked.`,
+                items: {
+                  type: 'object',
+                  properties: {
+                    repository: { type: 'string', description: 'Which repository it is for, where the task has several.' },
+                    text: { type: 'string' },
                   },
-                  file: { type: 'string', description: "The file it is in, from the repository's root, where it is in one." },
-                  line: { type: 'integer', description: 'The line it points at in that file, as you read it.' },
-                  claim: { type: 'string', description: 'What is wrong, in full: why, and what would fix it.' },
+                  required: ['text'],
                 },
-                required: ['severity', 'title', 'claim'],
+              },
+              findings: {
+                type: 'array',
+                description: 'When settling a review: what became of each finding, by the id Althar gave it.',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    outcome: { type: 'string', enum: ['fixed', 'set_aside'] },
+                    reason: {
+                      type: 'string',
+                      description:
+                        'For one fixed, what changed, in a line of plain words ("A session’s windows stay over an endpoint answer asked before them."); for one set aside, why it stays, in a line. The pull request lists them.',
+                    },
+                    commit: {
+                      type: 'string',
+                      description:
+                        'For one fixed, the sha of the commit you made that fixed it, where one did. The pull request names it beside what changed.',
+                    },
+                  },
+                  required: ['id', 'outcome'],
+                },
               },
             },
+            required: ['summary'],
           },
-          required: ['verdict', 'summary'],
-        },
-        reportReview,
-      ),
-    ])
+          decode: Finished,
+          call: (finished, access) => finishStep(access, finished),
+        }),
+        defineTool({
+          name: 'wait_for_person',
+          roles: 'lead',
+          failed,
+          description:
+            "Ends your turn waiting on the person's answer, without finishing your step: ask your question in a line, and the task waits in their Needs you until they answer, when their answer starts you again. Use this instead of finish_step when the work isn't done because it waits on the person. Don't call finish_step while you wait.",
+          input: {
+            type: 'object',
+            properties: {
+              question: {
+                type: 'string',
+                description:
+                  'The question, in one line, the decision in a few words, with the options where there are any. Put the background in what you write just before it, which stays in the thread.',
+              },
+            },
+            required: ['question'],
+          },
+          decode: WaitingForPerson,
+          call: (asked, access) => waitForPerson(access, asked),
+        }),
+        defineTool({
+          name: 'wait_for',
+          roles: 'lead',
+          failed,
+          description:
+            'Wait for an external condition without finishing your step or occupying an agent place. Give a short reason and up to 16 conditions. A pull_request is in a connected repository of this project, by its name or full host path and number; until is merged, checks_complete, checks_passed, or changed (new checks, review/comment, head or queue state). checks watches a branch or commit ref, such as main. time uses a UTC timestamp. mode any wakes on the first met condition; all waits for every one. A PR closed without merging needs the person. Checks with no results are unknown. Default timeout is 24 hours, at most 7 days. Once recorded, end your turn without finish_step. Althar resumes you with what changed; re-read before taking action. This grants no additional push or merge permission.',
+          input: {
+            type: 'object',
+            properties: {
+              reason: { type: 'string', minLength: 1, maxLength: 240 },
+              mode: { enum: ['any', 'all'] },
+              timeout_seconds: { type: 'integer', minimum: 1, maximum: 604800 },
+              conditions: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 16,
+                items: {
+                  oneOf: [
+                    {
+                      type: 'object',
+                      properties: { kind: { const: 'time' }, at: { type: 'string', format: 'date-time' } },
+                      required: ['kind', 'at'],
+                    },
+                    {
+                      type: 'object',
+                      properties: {
+                        kind: { const: 'pull_request' },
+                        repository: { type: 'string' },
+                        number: { type: 'integer', minimum: 1 },
+                        until: { enum: ['merged', 'checks_complete', 'checks_passed', 'changed'] },
+                      },
+                      required: ['kind', 'repository', 'number', 'until'],
+                    },
+                    {
+                      type: 'object',
+                      properties: {
+                        kind: { const: 'checks' },
+                        repository: { type: 'string' },
+                        ref: { type: 'string' },
+                        until: { enum: ['checks_complete', 'checks_passed'] },
+                      },
+                      required: ['kind', 'repository', 'ref', 'until'],
+                    },
+                  ],
+                },
+              },
+            },
+            required: ['reason', 'conditions'],
+          },
+          decode: WaitFor,
+          unreadable: () => WAIT_FOR_UNREAD,
+          call: (asked, access) => waitForExternal(access, asked),
+        }),
+        // Showing pictures is in the shared set (ADR-097): a lead's from its worktree, the coordinator's from its copies.
+        defineTool({
+          name: 'show_pictures',
+          roles: POOL,
+          failed,
+          description: `Shows the person pictures in your thread, at any time, with a step open or none: when they ask to see something, show it this way rather than naming the files. Each is a PNG, JPEG, GIF or WebP file in your folder (a lead's worktree and its scratch folder; the coordinator's copies), by its path, with a caption saying what it shows; up to ${SHOWN_MOST} at once, in the order given, each up to 20 MB. Althar keeps a copy, so they stay once the worktree is gone; the files needn't be committed. What shows your step's work still goes in finish_step's evidence when you finish it.`,
+          input: {
+            type: 'object',
+            properties: {
+              pictures: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    path: { type: 'string', description: 'The picture, from your folder.' },
+                    caption: { type: 'string', description: 'What it shows, in a line: "The settings page in the dark theme".' },
+                  },
+                  required: ['path', 'caption'],
+                },
+              },
+            },
+            required: ['pictures'],
+          },
+          decode: Shown,
+          call: (shown, access) => showPictures(access, shown),
+        }),
+        defineTool({
+          name: 'report_review',
+          roles: 'reviewer',
+          failed,
+          description:
+            'Reports your review of the change: a verdict, a summary of a few lines, and your findings. With no findings worth fixing, the verdict is pass.',
+          input: {
+            type: 'object',
+            properties: {
+              verdict: { type: 'string', enum: ['pass', 'changes_requested'] },
+              summary: {
+                type: 'string',
+                description:
+                  'Your review in a few lines. With your findings, it is what the person and the lead read: what you said along the way folds out of sight, so never point at it ("see above"); say it here.',
+              },
+              findings: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    severity: { type: 'string', enum: ['blocking', 'major', 'minor', 'nit'] },
+                    title: {
+                      type: 'string',
+                      description:
+                        'What is wrong, in one short line of plain words, under 80 characters: "The usage column has no header in the model browser". The person scans these before reading any claim.',
+                    },
+                    file: { type: 'string', description: "The file it is in, from the repository's root, where it is in one." },
+                    line: { type: 'integer', description: 'The line it points at in that file, as you read it.' },
+                    claim: { type: 'string', description: 'What is wrong, in full: why, and what would fix it.' },
+                  },
+                  required: ['severity', 'title', 'claim'],
+                },
+              },
+            },
+            required: ['verdict', 'summary'],
+          },
+          decode: Reviewed,
+          call: (reviewed, access) => reportReview(access, reviewed),
+        }),
+      ]),
+    )
 
     return {}
   })

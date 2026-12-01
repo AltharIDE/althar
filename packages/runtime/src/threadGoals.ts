@@ -213,17 +213,28 @@ export const blockGoalAfterDisconnect = (threadId: string, sessionId: string) =>
     if (last?.id === sessionId) yield* endGoalRound(threadId, goal.revision, 'The lead disconnected. Resume the goal to try again.')
   })
 
+/** A goal's report as a lead gives it: how it stands, in its words, and the turn it says it is in (null where it says none). */
+export interface GoalReport {
+  readonly status: 'progress' | 'complete' | 'blocked'
+  readonly detail: string
+  readonly turn: string | null
+}
+
+/** report_goal's input, read: a status and a short report, or why it is none. */
+export const goalReportOf = (input: unknown): Effect.Effect<GoalReport, ToolRefused> => {
+  const report =
+    typeof input === 'object' && input !== null && 'status' in input && 'detail' in input && 'turn' in input ? input : undefined
+  const status = report?.status
+  const detail = typeof report?.detail === 'string' ? report.detail.trim() : ''
+  if ((status !== 'progress' && status !== 'complete' && status !== 'blocked') || detail.length === 0 || detail.length > GOAL_LENGTH)
+    return Effect.fail(new ToolRefused({ message: 'Give a progress update, completion evidence, or a blocker in a short report.' }))
+  return Effect.succeed({ status, detail, turn: typeof report?.turn === 'string' ? report.turn : null })
+}
+
 /** Only the live turn that received the current objective may report on it. */
-export const reportGoal = (access: ToolAccess, input: unknown) =>
+export const reportGoal = (access: ToolAccess, { status, detail, turn }: GoalReport) =>
   Effect.gen(function* () {
-    const report =
-      typeof input === 'object' && input !== null && 'status' in input && 'detail' in input && 'turn' in input ? input : undefined
-    const status = report?.status
-    const detail = typeof report?.detail === 'string' ? report.detail.trim() : ''
-    if ((status !== 'progress' && status !== 'complete' && status !== 'blocked') || detail.length === 0 || detail.length > GOAL_LENGTH)
-      return yield* new ToolRefused({ message: 'Give a progress update, completion evidence, or a blocker in a short report.' })
-    if (typeof report?.turn !== 'string' || report.turn !== access.turnId)
-      return yield* new ToolRefused({ message: 'This turn no longer holds the active goal.' })
+    if (turn === null || turn !== access.turnId) return yield* new ToolRefused({ message: 'This turn no longer holds the active goal.' })
     const sql = yield* SqlClient.SqlClient
     return yield* sql.withTransaction(
       Effect.gen(function* () {

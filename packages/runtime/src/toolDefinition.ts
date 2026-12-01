@@ -57,6 +57,9 @@ export type Tool<R = never> = ToolBase &
       }
   )
 
+/** What a tool's call needs, which the module that serves it gives it. */
+export type ToolNeeds<T> = T extends Tool<infer R> ? R : never
+
 /** One of Althar's tools, as its area says it: everything about it in one place. */
 type ToolDefinition<A, R> = Omit<ToolBase, 'roles'> & {
   /** Who is offered it: a role, or several (`POOL`, the coordinator and leads). */
