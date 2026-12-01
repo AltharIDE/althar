@@ -793,9 +793,20 @@ describe('the calls a socket may make', () => {
     // Which no home takes from one, of any release: what a window refuses for good, rather than until its home updates.
     for (const tag of admin) assert.isTrue(ownClientsOnly(tag), tag)
     for (const tag of ['UpdateWorker', 'ListProjects', 'Answer']) assert.isFalse(ownClientsOnly(tag), tag)
-    assert.deepStrictEqual(socketCallsOf(true), SOCKET_CALLS)
+    assert.deepStrictEqual(
+      socketCallsOf(true),
+      SOCKET_CALLS.filter((tag) => tag !== 'SetThreadGoal'),
+    )
     // Updating a worker only runs its own updater: any of the home's clients may ask.
     assert.include(socketCallsOf(false), 'UpdateWorker')
+  })
+
+  it("leave out, for every socket, what only the person's word does, which none gives", () => {
+    // Setting a goal: its rules let a socket make it, as they always did, and its handler refuses one.
+    assert.isTrue(socketCanCall('SetThreadGoal'))
+    for (const admin of [true, false]) assert.notInclude(socketCallsOf(admin), 'SetThreadGoal')
+    // Saying something to a lead isn't: a socket talks to leads, though it can't set a goal with /goal.
+    for (const admin of [true, false]) assert.include(socketCallsOf(admin), 'Send')
   })
 })
 

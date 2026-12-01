@@ -219,9 +219,19 @@ export const ownClientsOnly = (tag: string): boolean => adminCalls.has(tag)
  */
 export const homeTooOldFor = (info: Pick<ConnectionInfo, 'has' | 'identity'>, tag: string): boolean =>
   !homeHas(info, tag) && (info.identity.role !== 'socket' || socketCanCall(tag))
-/** The calls one socket may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of them. */
+/**
+ * Calls that do only what the person's word does, which no socket gives (foundations, "Where the runtime runs, and who
+ * may reach it"): setting a goal, as goals are the person's. Their rules say a socket may make them, though their
+ * handlers have refused every socket: the wire check refuses taking that from a call (Adding a call, 5). A home lists
+ * none of them for a socket, so no window on another computer offers them.
+ */
+const personsWordOnly: ReadonlySet<string> = new Set(['SetThreadGoal'])
+/**
+ * The calls one socket may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of
+ * them; never one that needs the person's word.
+ */
 export const socketCallsOf = (admin: boolean): ReadonlyArray<string> =>
-  admin ? SOCKET_CALLS : SOCKET_CALLS.filter((tag) => !adminCalls.has(tag))
+  SOCKET_CALLS.filter((tag) => !personsWordOnly.has(tag) && (admin || !adminCalls.has(tag)))
 /** Closed handlers capture their services when built; callers cannot accidentally require another client's context. */
 export type ApiHandlers = { readonly [R in RpcGroup.Rpcs<Api> as R['_tag']]: Rpc.ToHandlerFn<R, never> }
 

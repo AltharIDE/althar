@@ -498,6 +498,10 @@ export const ThreadsApi = RpcGroup.make(
     Schema.Void,
     { socket: true },
   ),
+  /**
+   * Sets, changes, pauses, resumes or clears a task's goal: on the person's word alone, which a socket never gives, so a
+   * home refuses a socket's and doesn't list it among a socket's calls (`socketCallsOf`).
+   */
   command(
     'SetThreadGoal',
     {

@@ -19,8 +19,10 @@ import { artifactPath } from '../src/artifactFiles'
 import { ClientIdentities } from '../src/ClientIdentities'
 import { Connections } from '../src/Connections'
 import { Instance } from '../src/Instance'
+import { Projects } from '../src/Projects'
+import * as Runtime from '../src/Runtime'
 import { Secrets } from '../src/Secrets'
-import { fakeAgents, fakeConnectors, HOST, ROOMY } from './support'
+import { fakeAgents, fakeConnectors, HOST, repository, ROOMY } from './support'
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 const options = {
@@ -279,6 +281,52 @@ describe('the authenticated private API', () => {
       ),
     )
   })
+
+  it.live('sets no goal for a socket, the home’s own or a device paired with a code, and says where goals are set', () =>
+    Effect.gen(function* () {
+      const projects = yield* Projects
+      const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+      const { threadId } = yield* projects.createTask({
+        envelope: yield* Runtime.envelope('task.create', {}),
+        projectId: project.projectId,
+        title: 'Check the release',
+        draft: true,
+        plain: true,
+      })
+      const endpoint = yield* listenLocalApi(mkdtempSync(join(tmpdir(), 'althar-api-profile-')))
+      // The home's own socket, as a window over SSH reaches it, and a device paired with a code, as a phone or a window
+      // on another computer is: both sockets, which give the person's word to nothing.
+      const operator = yield* openApiSocket(endpoint.address)
+      yield* authenticateApiClient(operator, endpoint.homeId, { kind: 'secret', secret: endpoint.secret })
+      const pair = generateKeyPairSync('ed25519')
+      const publicKey = pair.publicKey.export({ format: 'jwk' }).x
+      if (publicKey === undefined) throw new Error('Missing Ed25519 public key')
+      const registered = yield* (yield* ClientIdentities).register({ name: 'Phone', publicKey, role: 'socket' })
+      const paired = yield* openApiSocket(endpoint.address)
+      yield* authenticateApiClient(paired, endpoint.homeId, {
+        kind: 'device',
+        deviceId: registered.deviceId,
+        sign: (message) => Effect.sync(() => sign(null, Buffer.from(message), pair.privateKey).toString('base64url')),
+      })
+      for (const port of [operator, paired]) {
+        const api = yield* client(port)
+        const info = yield* api.GetConnectionInfo({})
+        assert.strictEqual(info.identity.role, 'socket')
+        // Not told it may, so its window doesn't offer it; and said no to, with /goal too, where its window is.
+        assert.notInclude(info.calls ?? [], 'SetThreadGoal')
+        assert.include(info.calls ?? [], 'Send')
+        const objective = 'Verify production'
+        for (const refused of [
+          api.SetThreadGoal({ commandId: commandId(), threadId, control: { action: 'set', objective } }),
+          api.Send({ commandId: commandId(), threadId, body: `/goal ${objective}`, disposition: 'after_current' }),
+        ]) {
+          const error = yield* Effect.flip(refused)
+          assert.deepStrictEqual([error.reason, error.message], ['Forbidden', 'Set goals from Althar’s window on the home itself.'])
+        }
+        assert.isNull((yield* api.GetThread({ threadId, limit: 0 })).task.goal)
+      }
+    }).pipe(Effect.scoped, Effect.provide(environment)),
+  )
 
   it.live('authenticates a device key, records the client device, and revokes its live connection', () =>
     Effect.gen(function* () {

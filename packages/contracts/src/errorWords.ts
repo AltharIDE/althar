@@ -138,7 +138,7 @@ export const codeWords = (code: ErrorCode): string | undefined => {
       return code.why === 'admin'
         ? 'Pair and remove devices from a window over SSH, or on the home itself.'
         : code.why === 'goals'
-          ? 'Set goals from Althar’s window or a paired device.'
+          ? 'Set goals from Althar’s window on the home itself.'
           : undefined
     case 'NotFound':
       // A push with nowhere to go: none of its repositories has a remote.

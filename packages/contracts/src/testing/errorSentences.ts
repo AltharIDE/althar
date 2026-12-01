@@ -167,7 +167,9 @@ export const PINNED_SENTENCES: ReadonlyArray<PinnedSentence> = [
   { code: { _tag: 'PersonRequired', why: 'socket' }, said: 'This home doesn’t take that from this connection yet.' },
   { code: { _tag: 'PersonRequired', why: 'trackers' }, said: 'Connect or remove a tracker in the person’s own window.' },
   { code: { _tag: 'Forbidden', why: 'admin' }, said: 'Pair and remove devices from a window over SSH, or on the home itself.' },
-  { code: { _tag: 'Forbidden', why: 'goals' }, said: 'Set goals from Althar’s window or a paired device.' },
+  // Until 1 Dec 2026 "Set goals from Althar’s window or a paired device.", untrue of a window on another computer and of
+  // a phone paired with a code, which are sockets and can't: a client released before then reads this from a newer home.
+  { code: { _tag: 'Forbidden', why: 'goals' }, said: 'Set goals from Althar’s window on the home itself.' },
   ...GONE.map(([what, said]): PinnedSentence => ({ code: { _tag: 'NotFound', ...(what === undefined ? {} : { what }) }, said })),
   ...byWhy(TASK, (why) => ({ _tag: 'TaskRefused', why })),
   ...byWhy(SHIP, (why) => ({ _tag: 'ShipRefused', why })),
