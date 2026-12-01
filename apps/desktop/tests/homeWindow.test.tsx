@@ -126,8 +126,8 @@ describe('a window on another computer’s home', () => {
     expect(screen.queryByText(/is older than this one/)).toBeNull()
     kept.unmount()
     // So does an older one without a call no window on another computer may make, as updating it wouldn't give it.
-    const neither = onHomeWindow({}, SOCKET_CALLS, without(every, ['GetProjectTracker']))
-    part(neither, ['GetProjectTracker'], [])
+    const neither = onHomeWindow({}, SOCKET_CALLS, without(every, ['GetStorageSize']))
+    part(neither, ['GetStorageSize'], [])
     expect(await screen.findByText('Its computer stays on runner-1')).toBeTruthy()
     expect(screen.getByText('Far.')).toBeTruthy()
     expect(screen.queryByText(/is older than this one/)).toBeNull()
