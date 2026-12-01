@@ -1,4 +1,4 @@
-import type { QueryKey, UseQueryResult } from '@tanstack/react-query'
+import { hashKey, type QueryKey, type UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { ConversationView, FieldAnswer, SessionSummary, ThreadItem, WatchEvent } from '@althar/contracts'
@@ -83,8 +83,8 @@ export interface ConversationOf<S extends Talk> {
   /** The coordinator's view of its thread, cleared or whole: an item read alone, or streamed, from before a clear isn't in it. */
   readonly view?: (snapshot: S) => ConversationView
   /**
-   * A head read over what is held: what shows. `whole` reads the thread whole again (`whole`), as a task's does once an undo
-   * rewrote it; null leaves what is held, for a head of a thread rewritten since.
+   * A head read over what is held: what shows. `whole` where the thread is read whole again instead (with `whole`), as a
+   * task's is once an undo rewrote it; null where the head is of the thread before a rewrite, and goes.
    */
   readonly over: (head: S, held: S | undefined) => S | 'whole' | null
   /** The thread read whole, where a head says it was rewritten (`over`). */
@@ -207,6 +207,12 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
   useLayoutEffect(() => {
     given.current = of
   })
+  // Where the window keeps the thread, the same for as long as it names the same place: what is begun for one thread lands
+  // on that one.
+  const hash = hashKey(of.key)
+  const [place, setPlace] = useState(() => ({ hash, key: of.key }))
+  if (place.hash !== hash) setPlace({ hash, key: of.key })
+  const { key } = place
   // What the presses under way show of it, each held over the thread as read until a read after its answer is shown.
   const [shows, setShows] = useState<ReadonlyMap<number, Showing<S>>>(new Map())
   // The messages taken back from the queue, out of it at once, until a read of each says so.
@@ -244,12 +250,11 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
   const changed = useRef({ head: false, kinds: new Set<ThreadItem['kind']>(), items: new Set<string>() })
 
   /** The thread as the window holds it now, for what lands later. */
-  const held = useCallback(() => cache.getQueryData<S>(given.current.key), [cache])
+  const held = useCallback(() => cache.getQueryData<S>(key), [cache, key])
 
   const setSnapshot = useCallback(
-    (change: (current: S) => S) =>
-      cache.setQueryData<S>(given.current.key, (current) => (current === undefined ? current : change(current))),
-    [cache],
+    (change: (current: S) => S) => cache.setQueryData<S>(key, (current) => (current === undefined ? current : change(current))),
+    [cache, key],
   )
 
   // Hidden while its screen is kept (`KeptScreens`) as well as gone: the read it gathered for goes, and so does the timer,
@@ -307,22 +312,25 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
    */
   const readHead = useCallback(
     (also: Iterable<string> = []) =>
-      newest(
-        'head',
-        given.current.head().finally(() => readItems(new Set([...also, ...waiting(held()?.items ?? NO_ITEMS)]))),
-        (head) => {
-          const { key, over, whole } = given.current
-          const shown = over(head, cache.getQueryData<S>(key))
-          if (shown === null) return
-          if (shown === 'whole') {
-            if (whole !== undefined) void newest('head', whole(), (fresh) => cache.setQueryData(key, fresh), fail)
-            return
-          }
-          cache.setQueryData<S>(key, shown)
-        },
-        fail,
-      ),
-    [cache, newest, readItems, held, fail],
+      // Asked of a thread the screen no longer shows, as by a press made before it went to another: nothing to read.
+      hashKey(given.current.key) !== hashKey(key)
+        ? Promise.resolve()
+        : newest(
+            'head',
+            given.current.head().finally(() => readItems(new Set([...also, ...waiting(held()?.items ?? NO_ITEMS)]))),
+            (head) => {
+              const { over, whole } = given.current
+              const shown = over(head, cache.getQueryData<S>(key))
+              if (shown === null) return
+              if (shown === 'whole') {
+                if (whole !== undefined) void newest('head', whole(), (fresh) => cache.setQueryData(key, fresh), fail)
+                return
+              }
+              cache.setQueryData<S>(key, shown)
+            },
+            fail,
+          ),
+    [cache, key, newest, readItems, held, fail],
   )
 
   const releaseUnstarted = useCallback(
