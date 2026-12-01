@@ -4,7 +4,7 @@ import { MessageChannel } from 'node:worker_threads'
 import { Api, ApiError, clientProtocol, emitterPort } from '@althar/contracts'
 import { CALL_FAILED } from '@althar/runtime'
 import { type Host, type HostOptions, startHost } from '@althar/runtime/host'
-import { Cause, Effect, Exit, Layer, Logger, Queue } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Layer, Logger, Queue } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
 import type { AttachedApi } from './attachment'
@@ -108,7 +108,9 @@ export const localSession = (
     // the first time a watch hears it.
     const tell = yield* inOrder(out, api.GetThread({ threadId, limit: 100 }), write, messageOf)
     yield* Effect.forkScoped(watching((since) => api.Watch({ since, deltas: true }), first.cursor, threadId, tell, messageOf))
-    write(`${HELP}\n`)
+    // The CLI's own lines from here on take their place after what was heard before them, on a line of their own.
+    const say = (text: string) => tell({ _tag: 'Said', text })
+    say(HELP)
 
     const send = (body: string, disposition: 'after_current' | 'interrupt_and_continue') =>
       api.Send({ commandId: newCommand(), threadId, body, disposition })
@@ -120,10 +122,17 @@ export const localSession = (
         Effect.tapError(stop, () => Effect.sync(() => out.stopping(false))),
       )
 
+    /** The person's answer to the permission waiting, as the printer is told first, so its read doesn't say it was withdrawn. */
+    const answering = <A, E>(attentionId: string, answer: Effect.Effect<A, E>) =>
+      Effect.andThen(
+        Effect.sync(() => out.answering(attentionId, true)),
+        Effect.tapError(answer, () => Effect.sync(() => out.answering(attentionId, false))),
+      )
+
     /** A message sent with no agent running waits in the queue; say so, rather than leave it silent. */
     const idleWarning = Effect.flatMap(api.GetThread({ threadId, limit: 1 }), (thread) =>
       Effect.sync(() => {
-        if (thread.session?.held !== true) write('No agent is running; your message waits for one. Start one with /agent <id>.\n')
+        if (thread.session?.held !== true) say('No agent is running; your message waits for one. Start one with /agent <id>.')
       }),
     )
 
@@ -150,17 +159,20 @@ export const localSession = (
           const attentionId = out.waiting
           if (attentionId === undefined)
             return Effect.as(
-              Effect.sync(() => write('No permission is waiting.\n')),
+              Effect.sync(() => say('No permission is waiting.')),
               undefined,
             )
           return Effect.gen(function* () {
-            yield* api.Answer({
-              commandId: newCommand(),
+            yield* answering(
               attentionId,
-              decision: action.decision,
-              ...(action.reason === undefined ? {} : { reason: action.reason }),
-            })
-            write(out.answered(attentionId, action.decision))
+              api.Answer({
+                commandId: newCommand(),
+                attentionId,
+                decision: action.decision,
+                ...(action.reason === undefined ? {} : { reason: action.reason }),
+              }),
+            )
+            tell({ _tag: 'Answered', decision: action.decision })
             return undefined
           })
         }
@@ -170,12 +182,12 @@ export const localSession = (
           return Effect.succeed('quit')
         case 'Help':
           return Effect.as(
-            Effect.sync(() => write(`${HELP}\n`)),
+            Effect.sync(() => say(HELP)),
             undefined,
           )
         case 'Unknown':
           return Effect.as(
-            Effect.sync(() => write(`${action.message}\n`)),
+            Effect.sync(() => say(action.message)),
             undefined,
           )
         case 'Nothing':
@@ -185,7 +197,12 @@ export const localSession = (
 
     for (;;) {
       const outcome = yield* Effect.exit(handle(parseLine(yield* Queue.take(io.lines))))
-      if (Exit.isFailure(outcome)) write(`! ${messageOf(outcome.cause)}\n`)
-      else if (outcome.value === 'quit') return
+      if (Exit.isFailure(outcome)) say(`! ${messageOf(outcome.cause)}`)
+      else if (outcome.value === 'quit') {
+        // What was said before the person left is printed first, as lines piped in end with the last one's answer.
+        const done = yield* Deferred.make<void>()
+        tell({ _tag: 'Settled', done })
+        return yield* Effect.ignore(Effect.timeout(Deferred.await(done), Duration.seconds(5)))
+      }
     }
   })

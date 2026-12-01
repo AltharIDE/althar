@@ -40,6 +40,7 @@ describe('following the thread', () => {
         tell({ _tag: 'Heard', event: streaming('m1', 'Before') })
         tell({ _tag: 'Changed' })
         tell({ _tag: 'Changed' })
+        tell({ _tag: 'Answered', decision: 'allow' })
         tell({ _tag: 'Heard', event: streaming('m2', 'After') })
         tell({ _tag: 'Said', text: '● Watching the thread again.' })
         yield* until(
@@ -47,7 +48,7 @@ describe('following the thread', () => {
           (count) => count === 1,
           'the read',
         )
-        // Held behind the read, the message heard after the change waits for it.
+        // Held behind the read, the answer and the message after the change wait for it.
         assert.strictEqual(said, 'Before')
         yield* Deferred.succeed(gate, undefined)
         yield* until(
@@ -55,7 +56,7 @@ describe('following the thread', () => {
           (text) => text.endsWith('again.\n'),
           'the rest',
         )
-        assert.strictEqual(said, 'Before\n→ ls\n  ✓ ls\n— completed\nAfter\n● Watching the thread again.\n')
+        assert.strictEqual(said, 'Before\n→ ls\n  ✓ ls\n— completed\n  allowed\nAfter\n● Watching the thread again.\n')
         assert.strictEqual(reads, 1)
       }),
     ),

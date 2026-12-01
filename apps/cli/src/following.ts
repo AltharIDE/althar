@@ -1,5 +1,5 @@
 import { type HeardEvent, isKnownEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
-import { Cause, Duration, Effect, Exit, Queue, Stream } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Queue, Stream } from 'effect'
 
 import type { Printer } from './printer'
 
@@ -9,12 +9,18 @@ import type { Printer } from './printer'
  * watch that breaks watched again from where it was.
  */
 
-/** What the printer is told, in the order it came: what the watch heard, a change to read the thread again for, or a line of the CLI's own. */
+/**
+ * What the printer is told, in the order it came: what the watch heard, a change to read the thread again for, the person's
+ * answer to a permission here, or a line of the CLI's own.
+ */
 export type Step =
   | { readonly _tag: 'Heard'; readonly event: WatchEvent }
   | { readonly _tag: 'Changed' }
+  | { readonly _tag: 'Answered'; readonly decision: 'allow' | 'reject' }
   /** A line of the CLI's own, without its line break. */
   | { readonly _tag: 'Said'; readonly text: string }
+  /** Everything told before it printed, as the person leaves. */
+  | { readonly _tag: 'Settled'; readonly done: Deferred.Deferred<void> }
 
 /**
  * Prints each step in the order it came: what the watch heard as it is, and a change as the thread reads again in its
@@ -36,6 +42,8 @@ export const inOrder = (
           for (const [at, step] of taken.entries()) {
             if (step._tag === 'Heard') write(out.heard(step.event))
             else if (step._tag === 'Said') write(out.said(step.text))
+            else if (step._tag === 'Answered') write(out.answered(step.decision))
+            else if (step._tag === 'Settled') yield* Deferred.succeed(step.done, undefined)
             else if (taken[at + 1]?._tag !== 'Changed')
               write(
                 yield* read.pipe(

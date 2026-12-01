@@ -102,8 +102,11 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
       // Another agent, or the same one again, takes the task and reads what waits.
       Queue.offerUnsafe(lines, '/agent claude-code')
       yield* until(saying, (text) => text.split('● claude-code').length > 2, 'the session to start again')
+      // What it said before the person left is written before it goes.
+      Queue.offerUnsafe(lines, '/later')
       Queue.offerUnsafe(lines, '/quit')
       yield* Fiber.join(session)
+      assert.include(said, 'There is no /later.')
     }),
   ),
 )

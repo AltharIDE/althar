@@ -15,8 +15,13 @@ export interface Printer {
   read(thread: ThreadSnapshot): string
   /** The text to write once the session was started here, on the agent and model asked for; none for one said already. */
   started(sessionId: string, agentId: string, model?: string): string
-  /** The text to write once the person answered the permission waiting, here. */
-  answered(attentionId: string, decision: 'allow' | 'reject'): string
+  /**
+   * The person answers the permission waiting, here, or the answer failed (false): told before it goes, so a read of the
+   * thread that finds it gone meanwhile doesn't take it to be withdrawn.
+   */
+  answering(attentionId: string, asked: boolean): void
+  /** The text to write once the person answered a permission here. */
+  answered(decision: 'allow' | 'reject'): string
   /**
    * The person asked here to stop the turn running, or the ask failed (false): the turn holding what the agent said last, or
    * where it had said nothing yet, the next to end in this session, ended so.
@@ -287,11 +292,12 @@ export const printer = (threadId: string): Printer => {
     heard,
     read,
     started: (sessionId, agentId, model) => (sessionId === '' ? '' : started(sessionId, agentId, model ?? null)),
-    // A refusal shows on its tool call, as it is declined.
-    answered: (attentionId, decision) => {
-      answers.add(attentionId)
-      return decision === 'allow' ? line('  allowed') : ''
+    answering: (attentionId, asked) => {
+      if (asked) answers.add(attentionId)
+      else answers.delete(attentionId)
     },
+    // A refusal shows on its tool call, as it is declined.
+    answered: (decision) => (decision === 'allow' ? line('  allowed') : ''),
     said: (text) => line(text),
     // A turn runs where the agent has said something no ended turn holds, or where the thread last said one ran.
     stopping: (asked) => {
