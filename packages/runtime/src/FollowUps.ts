@@ -3,6 +3,7 @@ import { Cause, Context, type Crypto, Deferred, Duration, Effect, Exit, type Fib
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Background } from './Background'
+import { redact } from './diagnostics'
 import { Instance } from './Instance'
 import type { LiveEvent } from './Live'
 import { change, timestamp } from './records'
@@ -567,12 +568,23 @@ const countedOf = (ends: ReadonlyArray<End>) => {
   return said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`
 }
 
-/** What a cause says went wrong, in a line: its error's message, else its tag and what it holds, as the runtime's own say it. */
+/** How much of what went wrong a work item keeps: a line to read, not a dump of what the error held. */
+const KEPT = 500
+
+/**
+ * What a cause says went wrong, in a line: its error's message, else its tag and what it holds, as the runtime's own say it;
+ * kept in the store, so with what looks like a credential taken out (diagnostics.ts), and short.
+ */
 const messageOf = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
-  if (!(error instanceof Error)) return String(error)
-  if (error.message !== '') return error.message
-  const held = Object.fromEntries(Object.entries(error).filter(([key]) => key !== '_tag'))
+  const said = !(error instanceof Error) ? String(error) : error.message !== '' ? error.message : heldBy(error)
+  const line = redact(said)
+  return line.length > KEPT ? `${line.slice(0, KEPT - 1)}…` : line
+}
+
+/** An error with no message, by its tag and what it holds. */
+const heldBy = (error: Error) => {
   const tag = (error as { readonly _tag?: unknown })._tag
+  const held = Object.fromEntries(Object.entries(error).filter(([key]) => key !== '_tag'))
   return `${typeof tag === 'string' ? tag : error.name} ${JSON.stringify(held)}`
 }

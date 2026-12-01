@@ -193,6 +193,28 @@ describe('what follows a turn’s end', () => {
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 
+  it.effect('keeps what failed with what looks like a credential taken out, and only a line of it', () =>
+    Effect.gen(function* () {
+      const projectId = yield* project
+      const followUps = yield* FollowUps
+      yield* followUps.after('Test.leaky', ['TurnEnded'], (turn) =>
+        Effect.fail(
+          new Error(
+            turn.turnId === 't1' ? 'The host said no to Bearer ghp_abcdefghijklmnopqrstuvwxyz0123' : `The host said: ${'x'.repeat(2_000)}`,
+          ),
+        ),
+      )
+      yield* followUps.resume
+      yield* end(projectId, ended('t1'))
+      yield* end(projectId, ended('t2'))
+      yield* settle()
+      const [first, second] = (yield* keptAll).map((one) => one.lastError ?? '')
+      assert.strictEqual(first, 'Test.leaky: The host said no to Bearer [REDACTED]')
+      assert.isAtMost(second?.length ?? 0, 'Test.leaky: '.length + 500)
+      assert.isTrue(second?.endsWith('…'))
+    }).pipe(Effect.scoped, Effect.provide(launch())),
+  )
+
   it.effect('is done only once what a reaction handed on is over, and keeps what of it failed', () =>
     Effect.gen(function* () {
       const projectId = yield* project
