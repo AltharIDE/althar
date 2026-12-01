@@ -134,7 +134,12 @@ Guard the wire and remove the busywork that made every later step expensive.
   reach it, with the reads a host makes for itself in the runtime
   (`hostReads.ts`); the main entry keeps what a host gives it, and no service.
   The CLI's own task is a client of the API over a port with the window's role,
-  and its printer reads what the API sends. `RuntimeOptions` is the sum of one
+  so it does what the window does, on purpose (apps/cli/ARCHITECTURE.md):
+  `/model` for the next turn, `/stop` pausing the goal, `/agent` as the
+  person's switch, messages and `/goal` as the window's, errors as
+  `reason: words`, and a question, a checkout or a stuck step answered in the
+  window. Its printer reads what the API sends, in the order it came, from a
+  watch that comes back when it breaks. `RuntimeOptions` is the sum of one
   interface per area of the layer table, each with the options its modules
   read; modules still read it whole.
 - **1.8 One conversation model in the window (M).** The task, the coordinator
@@ -252,7 +257,8 @@ work in flight follows, rather than a refactor under it.
 - **1.7** has landed (above). Left from it: a module still reads the whole of
   `RuntimeConfig`, not its area's part; and the CLI's printer can't say what
   the API doesn't carry: a turn's state where no notice says it, an ended
-  session's state, the option a permission was answered with, and how a closed
-  permission request went (apps/cli/ARCHITECTURE.md).
+  session's state, the option a permission was answered with, how a closed
+  permission request went, and an agent resuming after a refusal; and the CLI
+  keeps no log for a failed call's cause (apps/cli/ARCHITECTURE.md).
 - **Next:** the rest of 1.6, one feature at a time; 2.3, node attempts first;
   then 1.5, 1.8, 2.2 and 2.4.

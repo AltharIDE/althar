@@ -12,15 +12,30 @@ A thin in-process or attached client over the shared runtime API. The repository
 | `options.ts` | Reads the command line, and where the profile and worktrees live by default |
 | `input.ts` | What a typed line asks for |
 | `local.ts` | The task on a runtime this process starts through the Host port, as a client of the API over a port with the person's word, as the window is: opens the folder by the grant the host gives, starts the task and its agent, and turns each line into a call |
+| `following.ts` | Follows the thread: what the watch hears and the thread read again after each change, told to the printer in the order they came; a watch that breaks watched again from its last change |
 | `printer.ts` | What happens on the thread, as terminal output, from what the API sends: the thread read again after each change, and what the watch hears as it streams |
 | `main.ts` | Wires them to the terminal |
 
 ## Principles
 
-- **Decisions live in the runtime.** The CLI turns lines into calls of the API and what it hears into text; it keeps no state of its own beyond the question waiting for an answer and what it has said.
+- **Decisions live in the runtime.** The CLI turns lines into calls of the API and what it hears into text; it keeps no state of its own beyond the permission waiting for an answer and what it has said.
 - **A client like any other.** Local or attached, it calls the API the window calls. Locally it starts the runtime itself (`startHost`), serves the API to itself over a `MessageChannel` with the window's role, and opens the folder by the grant the host gives it, so it can answer permissions as the window does; attached, it has the socket's role, which can't.
-- **Pure modules, tested; one entry point, not.** `options`, `input` and `printer` are pure and fully tested, and `local` against a runtime with the scripted fake agent. `main.ts` only wires them to the terminal and is left out of coverage.
+- **What happens is said in the order it came.** What the watch hears, each change to the thread and the CLI's own lines (an answer given here, a failed call, help) go through one queue (`following.ts`): a change is printed as the thread reads again in its place, however long that read takes, so a tool call's line or a turn's end never lands inside the message after it, and a new message, or a line of the CLI's, starts a line of its own. A watch that breaks, or ends, is watched again from the last change it heard, as the window's client does, after a pause that doubles from a second to 30 while it keeps breaking; the person is told once that it stopped, and once it hears the thread again.
+- **Pure modules, tested; one entry point, not.** `options`, `input`, `printer` and `following` are tested on their own, and `local` against a runtime with the scripted fake agent. `main.ts` only wires them to the terminal and is left out of coverage.
 - **Built into one file.** Node can't run the workspace's TypeScript as it is, and Bun lacks `node:sqlite`, so Vite+ builds `dist/althar.js` with everything but Node's own modules inlined. The agent adapters stay as packages, since they run as processes of their own.
+
+## Acting as the window does
+
+The local CLI is a client like the window and makes the window's calls, so it does what the window does where the runtime's handlers do more than its services did when the CLI called them itself. Each is deliberate, and none is wrong for a terminal:
+
+- `/model` picks the model for the lead's next turn (`SetModel`, the runtime's `chooseLead`): set once the turn running is over, as an agent takes one request at a time, with what it wouldn't take said as a notice in the thread. It was set at once, and the model it was on already refused (`ModelUnchanged`); now that says nothing.
+- `/stop` (`StopSession`) also pauses the thread's goal, and hands a conflict or checks its lead was seeing to over to the person (`leadStopped`), as the window's Stop does.
+- `/agent` (`SwitchAgent`) is the person's switch (`byPerson`), as the window's picker is: the new agent's first turn goes on at once.
+- What the person types is the window's message (`Send`): said to the thread (`PersonSaid`), its links unfurled, a task kept for later brought back. A new task keeps its title as what the person asked (`request`), as the window's does.
+- `/interrupt /goal …` sets the thread's goal, pauses, resumes or clears it, or with nothing after it says it, as `/goal` does in the window's composer: nothing is sent to the agent, and no turn is stopped. It was sent to the agent as a message.
+- A permission is offered `/allow` and `/reject`. An agent's question, a Local task's checkout and a step that needs the person are said by the word the window names their kind by, with what they ask, and answered in the window, as `Answer` takes only a permission; they were offered `/allow` too, which `Answer` refused.
+- A failed call is said as the API answers it, `! reason: words`, the reason the runtime error's tag, where it said the error's tag and fields. One the person can't put right says the runtime's general words, that its log has the details, or the API's (`RequestFailed`). The runtime's warning for it, with its whole cause (`CALL_FAILED`), is left off the terminal, which shows every other warning as before: there it said the failure again, as a stack, and as the window's. The CLI keeps no log, so that cause is kept nowhere; a log of the CLI's own is later work. Failing to start, as with `DatabaseInUse`, still says the runtime's error with what it carries.
+- The start line names the model the session is on, as the thread reads it once it starts, else the one asked for. "Project …" names the project's repository as the store keeps it, where it said the folder as given.
 
 ## Attachment and remaining gaps
 
@@ -31,4 +46,5 @@ A thin in-process or attached client over the shared runtime API. The repository
   - a turn's state where no notice says it (`turn_deliveries.state` and `error_class` are on no item, `TurnTime` or `Changed`), so a failure said elsewhere (a lost session, a passing failure a run carries on) or a turn Althar stopped reads as completed, and a turn with no items on the page has no end line;
   - an ended session's state (`ThreadSnapshot.session` holds only a live one), so one that went quietly reads as completed;
   - the option a permission was answered with, and an allow by anything but an allow rule (a tool call item has only `declined` and `allowedBy`);
-  - how a closed permission request went (`attention` lists open ones, `WatchAttention` only nudges and counts), so one that went unanswered here is said to be withdrawn, though the coordinator judging or a change of rules may have answered it.
+  - how a closed permission request went (`attention` lists open ones, `WatchAttention` only nudges and counts), so one that went unanswered here is said to be withdrawn, though the coordinator judging or a change of rules may have answered it; and how a stuck step or a checkout's ask went, so neither is said;
+  - an agent carrying on after a refusal (its `Resumed` event, which the runtime records nothing of), so "resumed after the rejection" is no longer said.

@@ -18,9 +18,9 @@ This starts a local runtime and a task in its own worktree. Type a message and p
 | Command | What it does |
 | --- | --- |
 | `/interrupt <text>` | Stop the current turn and send this message first |
-| `/model <id>` | Change the model and carry on with the session |
+| `/model <id>` | Change the model from the next turn and carry on with the session |
 | `/agent <id> [model]` | Hand the task and its conversation to another agent |
-| `/allow [reason]`, `/reject [reason]` | Answer a permission request in local mode |
+| `/allow [reason]`, `/reject [reason]` | Answer a permission request in local mode. Answer an agent's question or a stuck task in the Althar window |
 | `/stop` | Stop the session |
 | `/quit` or Ctrl-C | Leave the CLI and stop its local runtime |
 
