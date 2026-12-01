@@ -1,4 +1,5 @@
 import '@fontsource-variable/instrument-sans'
+import '@fontsource/instrument-serif/400-italic.css'
 
 import { Icon, Kbd, SearchDialog } from '@althar/ui'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -7,7 +8,7 @@ import { cx } from '../../lib/cx'
 import { Bar } from '../../shared/Bar'
 import { Nav, NavSpace } from '../../shared/Nav'
 import { Out } from '../../shared/Out'
-import { Blocks, Inline, numbering } from './bits'
+import { Blocks, Framed, Inline, numbering, shotSrc } from './bits'
 import { GROUPS, groupOf, pageOf, PAGES, search, type Hit, type Page } from './library'
 import s from './Docs.module.css'
 
@@ -111,8 +112,8 @@ export function Docs() {
           <Tree here={here} page={page} shortcut={shortcut} onSearch={() => setSearching(true)} />
         </aside>
 
-        <main id="main" tabIndex={-1} className={s.main}>
-          {page ? <Article page={page} /> : <Overview />}
+        <main id="main" tabIndex={-1} className={cx(s.main, !page && s.wide)}>
+          {page ? <Article page={page} /> : <Overview shortcut={shortcut} onSearch={() => setSearching(true)} />}
           <Turn slug={here.slug} />
         </main>
 
@@ -150,7 +151,10 @@ function Tree({ here, page, shortcut, onSearch }: { here: Here; page?: Page; sho
       </a>
       {GROUPS.map((group) => (
         <div key={group.name} className={s.group}>
-          <p className={s.groupName}>{group.name}</p>
+          <p className={s.groupName}>
+            <Icon name={group.icon} size={14} />
+            {group.name}
+          </p>
           <ul>
             {group.pages.map((p) => (
               <li key={p.slug}>
@@ -192,12 +196,16 @@ function Article({ page }: { page: Page }) {
       <p className={s.crumbs}>
         <a href="#overview">Docs</a>
         <span aria-hidden="true">›</span>
-        {groupOf(page.slug).name}
+        <span className={s.crumbGroup}>
+          <Icon name={groupOf(page.slug).icon} size={14} />
+          {groupOf(page.slug).name}
+        </span>
       </p>
       <h1 className={s.title}>{page.title}</h1>
       <p className={s.lede}>
         <Inline text={page.lede} />
       </p>
+      {page.shot && <Framed name={page.shot.name} alt={page.shot.alt} className={s.hero} />}
       {page.sections.map((sec) => (
         <section key={sec.id} id={`${page.slug}--${sec.id}`} className={s.section}>
           <h2>
@@ -213,19 +221,49 @@ function Article({ page }: { page: Page }) {
   )
 }
 
-/** The docs' front page: every group, each page with what it covers. */
-function Overview() {
+const START = [
+  { slug: 'agents', shot: 'first-run', title: 'Sign in your agents', line: 'The agents you already pay for, on your own plans.' },
+  { slug: 'coordinator', shot: 'plan', title: 'Ask the coordinator', line: 'Say what you want; it plans who does the work.' },
+  { slug: 'tasks', shot: 'board', title: 'Follow a task', line: 'From its plan to the moment it’s settled.' },
+] as const
+
+/** The docs' front page: the headline and search, three ways in, then every group and its pages. */
+function Overview({ shortcut, onSearch }: { shortcut: string; onSearch: () => void }) {
   return (
     <article>
-      <h1 className={s.title}>Althar documentation</h1>
-      <p className={s.lede}>
-        How Althar works: installing it and signing in your agents, how the coordinator plans work and how tasks run, where you come in, and
-        running more at once.
-      </p>
+      <header className={s.front}>
+        <h1 className={s.frontTitle}>
+          Learn how Althar <em>works.</em>
+        </h1>
+        <p className={s.lede}>
+          From signing in your agents to how the coordinator plans work, how tasks run and review each other, and what waits on you.
+        </p>
+        <button type="button" className={s.bigSearch} onClick={onSearch}>
+          <Icon name="search" size={18} />
+          <span>Search the docs</span>
+          <Kbd>{shortcut}</Kbd>
+        </button>
+      </header>
+
+      <section className={s.start} aria-label="Start here">
+        {START.map((card) => (
+          <a key={card.slug} href={`#${card.slug}`} className={s.startCard}>
+            <img src={shotSrc(card.shot)} alt="" loading="lazy" />
+            <b>{card.title}</b>
+            <span>{card.line}</span>
+          </a>
+        ))}
+      </section>
+
       <div className={s.index}>
         {GROUPS.filter((g) => g.pages.length).map((group) => (
           <section key={group.name} className={s.indexGroup}>
-            <h2>{group.name}</h2>
+            <h2>
+              <span className={s.groupIcon}>
+                <Icon name={group.icon} size={16} />
+              </span>
+              {group.name}
+            </h2>
             <ul>
               {group.pages.map((p) => (
                 <li key={p.slug}>

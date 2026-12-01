@@ -9,6 +9,21 @@
 
 /* ---- The chapter written out -------------------------------------------- */
 
+/** The brand pack's framed screens (brand/export/screenshots/framed), as pictures/<name>.webp. */
+export type Shot =
+  | 'first-run'
+  | 'plan'
+  | 'project-home'
+  | 'project-rules'
+  | 'graph'
+  | 'review'
+  | 'home'
+  | 'review-code'
+  | 'browser'
+  | 'board'
+  | 'automations'
+  | 'canvas'
+
 export interface Table {
   head: readonly string[]
   rows: readonly (readonly string[])[]
@@ -20,9 +35,12 @@ export type Block =
   | { list: readonly string[] }
   | { steps: readonly string[] }
   | { table: Table }
-  | { figure: 'lifecycle' | 'board'; caption: string }
+  | { figure: 'lifecycle'; caption: string }
+  | { shot: Shot; caption: string; alt: string }
+  | { note: string; tone?: 'info' | 'you' }
   | { code: string }
   | { agents: true }
+  | { download: true }
 
 export interface Section {
   id: string
@@ -58,8 +76,8 @@ export const SETTLING: Table = {
   caption: 'What a task in Needs you says, and what settles it',
   head: ['It says', 'Which means', 'Settled by'],
   rows: [
-    ['Ready to accept', 'The change is done and reviewed.', 'Accept. Merging stays yours unless the project’s rules say otherwise.'],
-    ['Finished', 'A task that isn’t a change is done, with what it handed back.', 'Done, or Keep for later.'],
+    ['Ready to accept', 'The change is done and reviewed.', '**Accept**.'],
+    ['Finished', 'A task that isn’t a change is done, with what it handed back.', '**Done**, or **Keep for later**.'],
     [
       'Nothing built',
       'The lead finished without changing anything, often with a decision for you.',
@@ -117,7 +135,11 @@ export const TASKS = {
         {
           p: 'The plan starts by itself when its countdown ends. **Hold** stops the countdown; **Start now** starts it at once. Everything on the card is yours to change until it starts.',
         },
-        { figure: 'board', caption: 'A plan waiting to start in the coordinator’s thread, and the board beside it.' },
+        {
+          shot: 'plan',
+          caption: 'A plan waiting to start: Opus 5 implements, Codex reviews, and it ends in a draft pull request.',
+          alt: 'The coordinator’s plan for a task: Implement with Opus 5, Review with Codex, then Open a draft PR; it starts in 29 seconds, with Hold and Start now',
+        },
       ],
     },
     {
@@ -142,6 +164,11 @@ export const TASKS = {
         {
           p: 'A task’s **Graph** shows what it went through: a lane for each agent and model, and each step as a card in the order it ran.',
         },
+        {
+          shot: 'graph',
+          caption: 'A task’s graph: implemented, reviewed twice, and a pull request opened.',
+          alt: 'A task as a graph, a lane for each agent: implement, review with findings, settle them, review again, and a pull request opened',
+        },
       ],
     },
     {
@@ -156,9 +183,8 @@ export const TASKS = {
             'It hands the step to another agent, with no more access than the first.',
           ],
         },
-        {
-          p: 'Only then does the task wait on you as **Stuck**, with what it tried. There is no Failed status: a stuck task waits until you answer it, and then carries on where it stopped.',
-        },
+        { p: 'Only then does the task wait on you as **Stuck**, with what it tried.' },
+        { note: 'There is no Failed status. A stuck task waits until you answer it, and then carries on where it stopped.' },
         {
           p: 'A turn that goes quiet is handled the same way. After 10 minutes with no sign of life, or 20 while a command runs, Althar stops the turn and tells the agent to carry on, naming the command that held it up.',
         },
@@ -170,6 +196,7 @@ export const TASKS = {
       blocks: [
         { p: 'A task that needs a decision moves to **Needs you**: for a permission, a question, Stuck, or work that is done.' },
         { table: SETTLING },
+        { note: 'Nothing merges until you accept it, unless the project’s rules say otherwise.', tone: 'you' },
         { figure: 'lifecycle', caption: 'Where a task stands, from its plan to Settled, and what moves it on.' },
       ],
     },

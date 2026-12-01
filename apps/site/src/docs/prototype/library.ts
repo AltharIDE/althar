@@ -1,7 +1,9 @@
 import glossarySource from '../../../../../docs/glossary.md?raw'
 
 import { INSTALL, LINKS } from '../../content/facts'
-import { ACTIONS, MOVES, RULES, SETTLING, STAGES, TASKS, type Section } from './content'
+import type { IconName } from '@althar/ui'
+
+import { ACTIONS, MOVES, RULES, SETTLING, STAGES, TASKS, type Section, type Shot } from './content'
 
 /*
  * Every page of the docs, in the order the contents list them: groups of
@@ -18,10 +20,13 @@ export interface Page {
   title: string
   lede: string
   sections: readonly Section[]
+  /** A framed screen of what the page is about, at its head. */
+  shot?: { name: Shot; alt: string }
 }
 
 export interface Group {
   name: string
+  icon: IconName
   pages: readonly Page[]
   /** Pages that live elsewhere, such as the repository's own docs. */
   out?: readonly { name: string; href: string }[]
@@ -41,6 +46,7 @@ const install: Page = {
         {
           p: 'Download the latest release for your system from GitHub: a `.dmg` for macOS, the installer for Windows, or an AppImage, `.deb` or `.rpm` for Linux.',
         },
+        { download: true },
       ],
     },
     { id: 'homebrew', title: 'On a Mac, with Homebrew', blocks: [{ code: INSTALL.brew }] },
@@ -66,8 +72,9 @@ const install: Page = {
 
 const agents: Page = {
   slug: 'agents',
+  shot: { name: 'first-run', alt: 'Althar’s first screen: four agents signed in, each on its own plan, and two not on this computer yet' },
   title: 'Agents and accounts',
-  lede: 'Althar runs the coding agents you already pay for, on your own plans. Each agent keeps its own sign-in; Althar never holds the credential.',
+  lede: 'Althar runs the coding agents you already pay for, on your own plans.',
   sections: [
     {
       id: 'signing-in',
@@ -84,6 +91,7 @@ const agents: Page = {
         {
           p: 'GitHub Copilot signs in inside Althar, for personal and work accounts, with no Copilot CLI to install. Your organization’s application and model policies still apply.',
         },
+        { note: 'Althar never holds an agent’s credential. Each agent keeps its own sign-in.' },
       ],
     },
     {
@@ -113,6 +121,7 @@ const agents: Page = {
 
 const project: Page = {
   slug: 'project',
+  shot: { name: 'project-rules', alt: 'A project’s rules: what agents may do without asking, and what waits for you' },
   title: 'Projects',
   lede: 'A project is a body of work with its own rules, knowledge and history. It usually has repositories, but doesn’t have to.',
   sections: [
@@ -173,6 +182,7 @@ const project: Page = {
 
 const coordinator: Page = {
   slug: 'coordinator',
+  shot: { name: 'project-home', alt: 'A project: the coordinator’s thread with a plan, and the board beside it' },
   title: 'The coordinator',
   lede: 'Each project has a coordinator: the agent you tell what you want, as you would a project manager. It plans tasks and hands them out, but writes no code itself.',
   sections: [
@@ -201,6 +211,7 @@ const coordinator: Page = {
           ],
         },
         { p: '[How a task runs](#tasks) follows the task from there.' },
+        { note: 'Everything on the plan is yours to change until it starts.', tone: 'you' },
       ],
     },
     {
@@ -226,6 +237,7 @@ const coordinator: Page = {
 
 const tasks: Page = {
   slug: 'tasks',
+  shot: { name: 'board', alt: 'A project’s board: Up next, Running, Needs you and Settled' },
   title: TASKS.title,
   lede: TASKS.lede,
   sections: [...TASKS.sections, { id: 'in-short', title: 'In short', blocks: [{ list: TASKS.summary }] }],
@@ -233,6 +245,7 @@ const tasks: Page = {
 
 const steps: Page = {
   slug: 'steps',
+  shot: { name: 'review', alt: 'A review settled: findings by severity, each fixed by the lead or set aside with its reason' },
   title: 'Steps and review',
   lede: 'A task’s work goes through steps: Implement, Review and, where the plan has it, Verify. Each step reports back to the task’s lead.',
   sections: [
@@ -281,6 +294,11 @@ const steps: Page = {
         {
           p: 'A task’s **Graph** shows each round of its work: a lane for each agent and model, its steps as cards in the order they ran, and where each round started (You asked, You followed up, From the coordinator). A card opens its report.',
         },
+        {
+          shot: 'graph',
+          caption: 'A lane for each agent, a card for each step, round after round until the review passes.',
+          alt: 'A task as a graph: implement, review with two findings, settle them, review again, and a pull request opened',
+        },
       ],
     },
   ],
@@ -327,7 +345,7 @@ const workspaces: Page = {
       title: 'Folders after a task',
       blocks: [
         {
-          p: '**Remove finished tasks’ folders**, in **Settings › Work on this computer**, says when a finished task’s folder goes. Its branch stays, and the folder comes back if the task needs it.',
+          p: '**Remove finished tasks’ folders**, in **Settings › Work on this computer**, says when a finished task’s folder goes.',
         },
         {
           table: {
@@ -344,6 +362,7 @@ const workspaces: Page = {
         {
           p: 'Folders go sooner when the disk runs low. A folder is **Held back** while it has changes not committed, commits pushed nowhere, something running from it, was opened today, or git can’t read it. **Clean up** removes every finished folder nothing holds back.',
         },
+        { note: 'A finished task’s branch stays when its folder goes. The folder comes back if the task needs it.' },
       ],
     },
   ],
@@ -353,6 +372,7 @@ const workspaces: Page = {
 
 const needsYou: Page = {
   slug: 'needs-you',
+  shot: { name: 'home', alt: 'The home: two things need you, across projects' },
   title: 'Needs you',
   lede: 'A call is something only you can decide. Calls, and work that’s done, wait for you in Needs you.',
   sections: [
@@ -408,8 +428,9 @@ const needsYou: Page = {
       title: 'What agents ask about',
       blocks: [
         {
-          p: 'Agents work without asking about each command. A force push, or a push to the default branch, waits for you. A project’s rules can ask about more.',
+          p: 'Agents work without asking about each command. A project’s rules can ask about more.',
         },
+        { note: 'A force push, or a push to the default branch, always waits for you.', tone: 'you' },
       ],
     },
     {
@@ -426,6 +447,7 @@ const needsYou: Page = {
 
 const reviews: Page = {
   slug: 'reviews',
+  shot: { name: 'review-code', alt: 'A review’s findings, each under the line of code it’s about' },
   title: 'Reviewing pull requests',
   lede: 'A review is a task that reads someone else’s pull request and drafts a review for you to post.',
   sections: [
@@ -446,11 +468,12 @@ const reviews: Page = {
       title: 'The review draft',
       blocks: [
         {
-          p: 'The draft is a card in the review’s thread: your verdict beside the lead’s suggestion, its summary, and its comments on lines, each Kept or Dropped. Nothing is on GitHub until you post it.',
+          p: 'The draft is a card in the review’s thread: your verdict beside the lead’s suggestion, its summary, and its comments on lines, each Kept or Dropped.',
         },
         {
           p: 'The lead suggests a verdict, **Comment**, **Approve** or **Request changes**; yours is what posts. On a pull request from outside the team, Approve is never chosen for you.',
         },
+        { note: 'Nothing is on GitHub until you post it.', tone: 'you' },
       ],
     },
     {
@@ -476,6 +499,7 @@ const reviews: Page = {
 
 const run: Page = {
   slug: 'run',
+  shot: { name: 'browser', alt: 'A task beside the app it built, open in Althar’s browser' },
   title: 'Running your project',
   lede: 'Run starts what your project runs, such as a dev server, with no agent.',
   sections: [
@@ -512,6 +536,47 @@ const run: Page = {
       blocks: [
         {
           p: 'A run leaves a card in the thread it was asked for in: what runs, where it answers, and Stop, with its command and output a press away. It stays when the run is over, saying how it ended, with **Run again**.',
+        },
+      ],
+    },
+  ],
+}
+
+const canvases: Page = {
+  slug: 'canvases',
+  shot: { name: 'canvas', alt: 'A sign-in page a lead drew on a canvas, beside the conversation that asked for it' },
+  title: 'Canvases',
+  lede: 'Leads draw pages, mockups and diagrams on canvases. Comment on a version, and the next one answers it.',
+  sections: [
+    {
+      id: 'what',
+      title: 'What a canvas holds',
+      blocks: [
+        {
+          p: 'A canvas is what the project’s agents drew for you to look at and iterate on: a page, a mockup, a diagram, a chart, a document or a picture, with a version for each time it was published.',
+        },
+        { p: 'It’s the project’s, not a task’s: every lead and the coordinator can open and change it.' },
+      ],
+    },
+    {
+      id: 'where',
+      title: 'Where to find them',
+      blocks: [
+        { p: 'A canvas opens beside any conversation from its line (Drew …). Every one is in the project’s **Artifacts** view.' },
+        {
+          p: 'One whose latest version came after you last opened it has a violet dot on the Artifacts view, and **New** on its card, until you open it.',
+        },
+      ],
+    },
+    {
+      id: 'boards',
+      title: 'Boards and comments',
+      blocks: [
+        {
+          p: 'A canvas of boards shows designs side by side, each a page or picture at its own size. Point at a part of a board and say what to change: the comment is a numbered pin on it, and the next version answers it.',
+        },
+        {
+          p: '**Save to repo** puts a canvas in a folder of one of the project’s repositories, in a pull request of its own or straight to the default branch.',
         },
       ],
     },
@@ -565,6 +630,7 @@ const scheduling: Page = {
 
 const automations: Page = {
   slug: 'automations',
+  shot: { name: 'automations', alt: 'A project’s automations, each with its schedule and how its last runs went' },
   title: 'Automations',
   lede: 'An automation is a kept request and a schedule: work that starts itself, such as a review of each new pull request. It runs on your computer while Althar is open.',
   sections: [
@@ -597,8 +663,9 @@ const automations: Page = {
       title: 'Turning it on',
       blocks: [
         {
-          p: 'Nothing of an automation runs until you turn it on. **Try it once now** runs it once, as it would run. If the coordinator changes it so it reaches further than before, it waits for you to turn it on again.',
+          p: '**Try it once now** runs it once, as it would run. If the coordinator changes it so it reaches further than before, it waits for you to turn it on again.',
         },
+        { note: 'Nothing of an automation runs until you turn it on.', tone: 'you' },
       ],
     },
     {
@@ -850,14 +917,15 @@ const report: Page = {
 /* ---- The contents --------------------------------------------------------- */
 
 export const GROUPS: readonly Group[] = [
-  { name: 'Get started', pages: [install, agents, project] },
-  { name: 'How work runs', pages: [coordinator, tasks, steps, workspaces] },
-  { name: 'You and the work', pages: [needsYou, reviews, run] },
-  { name: 'At scale', pages: [scheduling, automations, workers] },
-  { name: 'Reference', pages: [states, words] },
-  { name: 'When something goes wrong', pages: [stuck, updates, report] },
+  { name: 'Get started', icon: 'goal', pages: [install, agents, project] },
+  { name: 'How work runs', icon: 'work', pages: [coordinator, tasks, steps, workspaces] },
+  { name: 'You and the work', icon: 'hand', pages: [needsYou, reviews, run, canvases] },
+  { name: 'At scale', icon: 'worker', pages: [scheduling, automations, workers] },
+  { name: 'Reference', icon: 'knowledge', pages: [states, words] },
+  { name: 'When something goes wrong', icon: 'problem', pages: [stuck, updates, report] },
   {
     name: 'Building Althar',
+    icon: 'terminal',
     pages: [],
     out: [
       { name: 'Development', href: `${LINKS.repo}/blob/main/DEVELOPMENT.md` },
