@@ -82,6 +82,8 @@ export const ErrorCode = OpenUnion(
     /**
      * A client and a home of different major versions: the one the home serves (`runtimeVersion`), and the one the
      * client said it speaks, left out where it said none. The same where the client refuses its home as it connects.
+     * Read by clients of every major version, as they refuse each other, so its fields never change, whatever
+     * `API_VERSION` says: a client that can't read a code can't read the error it comes in.
      */
     Schema.Struct({
       _tag: Schema.Literal('ApiVersionMismatch'),
