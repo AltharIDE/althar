@@ -32,21 +32,31 @@ impl Timestamp {
         Self(self.0.saturating_add(millis))
     }
 
-    /// Reads `YYYY-MM-DDTHH:MM:SS.sssZ` exactly, as `toISOString` writes it: a real date, no leap second.
+    /// Reads `YYYY-MM-DDTHH:MM:SS.sssZ`, as `toISOString` writes it, or `YYYY-MM-DDTHH:MM:SSZ` (PROTOCOL.md §3.1): a
+    /// real date, in UTC, no leap second.
     pub fn parse(text: &str) -> Option<Self> {
         let bytes = text.as_bytes();
-        if bytes.len() != 24 {
-            return None;
-        }
-        for (index, expected) in [
-            (4, b'-'),
-            (7, b'-'),
-            (10, b'T'),
-            (13, b':'),
-            (16, b':'),
-            (19, b'.'),
-            (23, b'Z'),
-        ] {
+        let separators: &[(usize, u8)] = match bytes.len() {
+            24 => &[
+                (4, b'-'),
+                (7, b'-'),
+                (10, b'T'),
+                (13, b':'),
+                (16, b':'),
+                (19, b'.'),
+                (23, b'Z'),
+            ],
+            20 => &[
+                (4, b'-'),
+                (7, b'-'),
+                (10, b'T'),
+                (13, b':'),
+                (16, b':'),
+                (19, b'Z'),
+            ],
+            _ => return None,
+        };
+        for &(index, expected) in separators {
             if bytes[index] != expected {
                 return None;
             }
@@ -59,7 +69,11 @@ impl Timestamp {
         };
         let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
         let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
-        let millis = number(20, 23)?;
+        let millis = if bytes.len() == 24 {
+            number(20, 23)?
+        } else {
+            0
+        };
         if !(1..=12).contains(&month)
             || day < 1
             || day > days_in_month(year, month)
@@ -216,13 +230,28 @@ mod tests {
             Timestamp::parse("1969-12-31T23:59:59.999Z"),
             Some(Timestamp::from_millis(-1))
         );
+        // Whole seconds may leave the milliseconds out (§3.1); they mean the same instant.
+        assert_eq!(
+            Timestamp::parse("2026-11-30T14:20:00Z"),
+            Timestamp::parse("2026-11-30T14:20:00.000Z")
+        );
+        assert_eq!(
+            Timestamp::parse("2000-02-29T23:59:59Z")
+                .map(|at| at.to_string())
+                .as_deref(),
+            Some("2000-02-29T23:59:59.000Z")
+        );
     }
 
     #[test]
     fn refuses_every_other_form_and_impossible_dates() {
         for text in [
             "",
-            "2026-11-30T14:20:00Z",
+            "2026-11-30T14:20:00.0Z",
+            "2026-11-30T14:20:00.00Z",
+            "2026-11-30T14:20Z",
+            "2026-11-30T14:20:00+00:00",
+            "2026-11-30T14:20:0000Z",
             "2026-11-30T14:20:00.000+00:00",
             "2026-11-30 14:20:00.000Z",
             "2026-11-30T14:20:00.0000Z",

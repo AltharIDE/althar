@@ -418,6 +418,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reads_times_with_or_without_milliseconds() {
+        let bundle = bundle_with(|_| {});
+        let whole = signed(|pass| {
+            pass["issuedAt"] = json!("2026-11-30T14:20:00Z");
+            pass["notBefore"] = json!("2026-11-30T14:15:00Z");
+            pass["notAfter"] = json!("2026-12-03T14:20:00Z");
+        });
+        let Ok(signed) = pass(&whole) else {
+            panic!("a pass with whole-second times reads");
+        };
+        assert_eq!(signed.pass.not_after, at("2026-12-03T14:20:00.000Z"));
+        assert_eq!(
+            signed.check(&bundle, at("2026-12-01T09:00:00Z"), "eu"),
+            Ok(())
+        );
+    }
+
+    #[test]
     fn reads_serials_with_one_spelling() {
         for serial in ["0", "7", "1842003", "99999999999999999999"] {
             assert!(valid_serial(serial), "{serial}");
@@ -478,7 +496,7 @@ pub(crate) mod tests {
             ("serial", Box::new(|pass| pass["serial"] = json!(1842003))),
             (
                 "notAfter",
-                Box::new(|pass| pass["notAfter"] = json!("2026-12-03T14:20:00Z")),
+                Box::new(|pass| pass["notAfter"] = json!("2026-12-03T14:20:00.0Z")),
             ),
             (
                 "window",
