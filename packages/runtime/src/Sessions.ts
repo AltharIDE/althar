@@ -156,6 +156,8 @@ export class Sessions extends Context.Service<
        * worker in the background, the thread saying for whom, and this answers at once, with no session id yet.
        */
       readonly waitsAside?: boolean
+      /** A socket's start, which gives none of the person's word: what they said that a turn took and gave back waits for it. */
+      readonly bySocket?: boolean
     }): Effect.Effect<string, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
     /**
      * Starts the agent last on the thread again, on the model and effort it
@@ -313,6 +315,8 @@ export class Sessions extends Context.Service<
       readonly accountId?: string
       /** The person switched, not Althar: the new agent's first turn is theirs, and goes on at once (ADR-037). */
       readonly byPerson?: boolean
+      /** A socket switched, which gives none of the person's word: what they said that a turn took and gave back waits for it. */
+      readonly bySocket?: boolean
     }): Effect.Effect<string, NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
     /** Stops the turn running, if there is one; the session waits for what comes next. */
     interrupt(threadId: string, by?: 'person', background?: boolean): Effect.Effect<void, NoSession>
@@ -1656,6 +1660,20 @@ export class Sessions extends Context.Service<
       const stoppedFirst = (agentId: string) =>
         Effect.fail(new SessionFailed({ agentId, reason: 'Stopped before it started.', summary: 'Stopped before it started.' }))
 
+      /**
+       * What the person said, from their window or a paired device, that a turn took and gave back, queued again: it waits for
+       * their own word, which a socket's start or switch doesn't give (decisions: foundations, "A socket's message past what
+       * the person said and was held").
+       */
+      const heldForPerson = (threadId: string) =>
+        Effect.map(
+          sessionsSql<{ id: string }>`
+            SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+            WHERE i.thread_id = ${threadId} AND i.state = 'queued' AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device')
+              AND EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.user_input_id = i.id)`,
+          (rows) => rows.map((one) => one.id),
+        )
+
       const startLocked = (
         input: {
           readonly threadId: string
@@ -1665,6 +1683,8 @@ export class Sessions extends Context.Service<
           readonly accountId?: string
           readonly recovering?: string
           readonly goalRevision?: number
+          /** As `start`'s: what the person said that a turn took and gave back waits for their word. */
+          readonly bySocket?: boolean
           /** Who it stands in for, as the session it starts again after did. */
           readonly standsIn?: StandIn
           /** The thread's stops counted as its start was asked for (`stopsOf`). */
@@ -1762,15 +1782,15 @@ export class Sessions extends Context.Service<
                 ...(slept?.accountId == null ? {} : { preferAccountId: slept.accountId }),
                 ...(input.model === undefined ? {} : { model: input.model }),
               })
-              const blocked =
+              const given =
                 input.recovering === undefined
-                  ? undefined
-                  : new Set(
-                      (yield* sessionsSql<{ id: string }>`
+                  ? []
+                  : (yield* sessionsSql<{ id: string }>`
               SELECT i.id FROM user_inputs i WHERE i.thread_id = ${input.threadId} AND i.state IN ('queued', 'noted')
                 AND EXISTS (SELECT 1 FROM turn_delivery_inputs di JOIN turn_deliveries d ON d.id = di.delivery_id
-                  WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)`).map((one) => one.id),
-                    )
+                  WHERE di.user_input_id = i.id AND d.delivered_at IS NOT NULL)`).map((one) => one.id)
+              const held = input.bySocket === true ? yield* heldForPerson(input.threadId) : []
+              const blocked = input.recovering === undefined && held.length === 0 ? undefined : new Set([...given, ...held])
               // The coordinator's brief reads the project's records and its copies, and nothing of the session: it is written while
               // the agent starts, which takes longer, so the person's first words to it wait for neither twice.
               const briefing = thread.role === 'coordinator' ? yield* Effect.forkChild(briefFor(thread, { kind: 'start' })) : undefined
@@ -2275,7 +2295,11 @@ export class Sessions extends Context.Service<
           if (!acceptedNow) return accepted
           const running = threads.get(input.threadId)
           if (running !== undefined) running.idleTouchedAt = yield* Clock.currentTimeMillis
-          if (running !== undefined && input.quiet !== true && input.envelope.actorId === instance.personId) {
+          // The person's word, said now, from their window or a paired device (`personSays`): what was held for them goes with
+          // it, and what waits on it hears it as they send, not when a turn takes it up. Althar's own words, what other tasks'
+          // leads and the coordinator pass on, and a socket's message are not the person's: a socket's goes on its own
+          // (sessionTurns.ts).
+          if (running !== undefined && personSays) {
             running.blockedInputs = undefined
             if (running.deliveryHeld === 'transient' || running.deliveryHeld === 'recovery') running.deliveryHeld = null
           }
@@ -2426,6 +2450,7 @@ export class Sessions extends Context.Service<
           readonly origin?: 'news' | 'system'
         }
         readonly byPerson?: boolean
+        readonly bySocket?: boolean
         /** As `startLocked`'s. */
         readonly stopsSince?: number
         readonly handedOn?: boolean
@@ -2511,6 +2536,8 @@ export class Sessions extends Context.Service<
                   })
                 return yield* briefFor(thread, { kind: 'takeover', from })
               }).pipe(beforeTakingOver(connected))
+              // A socket's switch leaves aside what the person said that a turn took and gave back, as a start of its does.
+              const held = input.bySocket === true ? yield* heldForPerson(input.threadId) : []
               const started = yield* activate(
                 connected,
                 {
@@ -2518,7 +2545,11 @@ export class Sessions extends Context.Service<
                   closing: 'Carry on with the task from where it stands.',
                   ...(input.byPerson === true ? { byPerson: true } : {}),
                 },
-                input.byPerson === true ? undefined : previous?.blockedInputs,
+                input.byPerson === true
+                  ? undefined
+                  : held.length === 0
+                    ? previous?.blockedInputs
+                    : new Set([...(previous?.blockedInputs ?? []), ...held]),
                 adopting(holder),
               )
               yield* adopted(input.threadId, holder)

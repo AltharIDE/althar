@@ -574,6 +574,8 @@ export class Coordinator extends Context.Service<
                 agentId: pick.agentId,
                 ...(pick.model === null ? {} : { model: pick.model }),
                 ...(pick.effort === null ? {} : { effort: pick.effort }),
+                // Started by a socket's message, it leaves aside what the person said that a turn gave back, for their word.
+                ...(input.sender?.kind === 'socket' ? { bySocket: true } : {}),
               })
               // One started meanwhile, as a fresh session taking the conversation over does: what was said waits for it.
               .pipe(Effect.catchTag('SessionRunning', () => Effect.void))

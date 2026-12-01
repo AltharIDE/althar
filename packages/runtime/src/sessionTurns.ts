@@ -50,6 +50,14 @@ import { endGoalRound, goalBrief, runnableGoal, startGoalRound } from './threadG
 import { toolClock } from './turnTimes'
 import { checkpointAfterTurn, checkpointBeforeTurn } from './turnUndo'
 
+/**
+ * Whether a waiting input is the person's word: what they said from their window or a paired device. A socket's message,
+ * though by the person's actor, gives none of it (decisions: foundations, "A client on the local socket can never give
+ * the person's word"), nor does Althar's own.
+ */
+const personsWord = (input: { readonly author: string; readonly senderKind: string }) =>
+  input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device')
+
 export interface SessionTurnsDependencies {
   readonly accountLimited: (
     running: Running,
@@ -343,9 +351,13 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
             WHERE i.thread_id = ${thread.threadId} AND i.state IN ('queued', 'noted')
             ORDER BY i.sequence`
-      // While connecting, send has no Running to update. The accepted person message is the durable resume request:
-      // it survives another restart, while previously dispatched person input and quiet news never authorize replay.
-      if (running.blockedInputs !== undefined && waiting.some((input) => input.author === 'person' && input.given === 0)) {
+      // While connecting, send has no Running to update. The person's word accepted meanwhile, from their window or a paired
+      // device, is the durable resume request: it survives another restart, while previously dispatched person input, what
+      // the person said that waits for their word again, quiet news and a socket's message never authorize replay.
+      if (
+        running.blockedInputs !== undefined &&
+        waiting.some((input) => personsWord(input) && input.given === 0 && !running.blockedInputs?.has(input.id))
+      ) {
         running.blockedInputs = undefined
         if (running.deliveryHeld === 'transient' || running.deliveryHeld === 'recovery') running.deliveryHeld = null
       }
@@ -457,7 +469,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       const words = promptFor(inputs, briefed, withRecords(becameWork))
       // What the goal's brief says of the latest message: the person's only where they sent it, from the window or a paired device.
       const latest = inputs.filter((input) => input.state === 'queued').at(-1)
-      const personsLatest = latest?.author === 'person' && (latest.senderKind === 'window' || latest.senderKind === 'paired_device')
+      const personsLatest = latest !== undefined && personsWord(latest)
       const withGoal = activeGoal === null ? words : `${goalBrief(activeGoal, goalRound, turnId, personsLatest)}\n\n${words}`
       let prompt = compacting ? COMPACT : asTold(running.entry.definition, withGoal)
       const [session] = yield* sql<{
@@ -502,11 +514,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
               goalRevision: activeGoal?.revision ?? null,
               goalRound: goalRound ? 1 : 0,
               state: 'pending',
-              origin: inputs.some((i) => i.author === 'person' && (i.senderKind === 'window' || i.senderKind === 'paired_device'))
-                ? 'person'
-                : inputs.some((i) => i.inputOrigin === 'news')
-                  ? 'news'
-                  : 'system',
+              origin: inputs.some(personsWord) ? 'person' : inputs.some((i) => i.inputOrigin === 'news') ? 'news' : 'system',
               requestedAt: at,
             })}`
             for (const [index, input] of inputs.entries()) {
@@ -605,14 +613,9 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           threadId: thread.threadId,
           turnId,
           // Keep the stall watch's shown-message signal separate from asked-for authorization.
-          byPerson: inputs.some(
-            (input) =>
-              input.shown === 1 || (input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device')),
-          ),
+          byPerson: inputs.some((input) => input.shown === 1 || personsWord(input)),
           // The person's word, as their words are (`PersonSaid`): only what they sent from a window or a paired device.
-          personsWord: inputs.some(
-            (input) => input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device'),
-          ),
+          personsWord: inputs.some(personsWord),
         }
         // Said only while its turn runs: one over, or being stopped, by then starts nothing.
         const saying = () => running.turnRunning && running.promptSent === promptSent && !running.stopping
@@ -1212,16 +1215,25 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           running.deliveryHeld = null
         }
         if (running.deliveryHeld === 'transient') {
-          const fresh = yield* run(
+          const waiting = yield* run(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
-              return (yield* sql<{ id: string }>`SELECT i.id FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
-                  WHERE i.thread_id = ${thread.threadId} AND i.state = 'queued' AND a.kind = 'person'
-                    AND NOT EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.user_input_id = i.id
-                      AND di.delivery_id = ${running.heldTurn ?? ''})`).some((input) => !running.blockedInputs?.has(input.id))
+              return yield* sql<{ id: string; author: string; senderKind: string; held: number }>`
+                  SELECT i.id, a.kind AS author, i.sender_kind,
+                    EXISTS (SELECT 1 FROM turn_delivery_inputs di WHERE di.user_input_id = i.id
+                      AND di.delivery_id = ${running.heldTurn ?? ''}) AS held
+                  FROM user_inputs i JOIN actors a ON a.id = i.author_actor_id
+                  WHERE i.thread_id = ${thread.threadId} AND i.state = 'queued'`
             }),
-          )
-          if (!fresh) return
+          ).pipe(Effect.map((rows) => rows.filter((input) => !running.blockedInputs?.has(input.id))))
+          const fresh = waiting.filter((input) => input.author === 'person' && input.held === 0)
+          if (fresh.length === 0) return
+          // New words let the hold go, but only the person's own let what they said go with them, as theirs. A socket's message
+          // goes on its own: what the person said waits for their next word or their Try again, as it was.
+          if (!fresh.some(personsWord)) {
+            const theirs = waiting.filter(personsWord).map((input) => input.id)
+            if (theirs.length > 0) running.blockedInputs = new Set([...(running.blockedInputs ?? []), ...theirs])
+          }
           running.deliveryHeld = null
         }
         if (running.deliveryHeld === 'usage_limit') {

@@ -51,6 +51,8 @@ export const sessionsHandlers = ({ sender, actorId, api, envelope, identity }: A
             ...(model === undefined ? {} : { model }),
             ...(effort === undefined ? {} : { effort }),
             waitsAside: true,
+            // A socket's start gives none of the person's word: what they said that a turn gave back waits for it.
+            ...(identity.role === 'socket' ? { bySocket: true } : {}),
           }),
         ),
       // Interrupted by the person, a conflict its lead was resolving is theirs (ADR-030): handed over first, so the turn's end doesn't ask the lead again.
