@@ -350,7 +350,7 @@ const movingTask = (threads: Readonly<Record<string, ThreadSnapshot>>, overrides
   const wrapper = ({ children }: { children: ReactNode }) => <ServicesProvider value={services}>{children}</ServicesProvider>
   const view = renderHook(({ threadId }: { threadId: string }) => useTask(threadId), { wrapper, initialProps: { threadId: 'th1' } })
   const held = (threadId: string) => services.cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))
-  return { ...fake, ...view, heads, held }
+  return { ...fake, ...view, heads, held, services }
 }
 
 describe('a conversation whose screen goes to another thread while its reads are out', () => {
@@ -398,6 +398,51 @@ describe('a conversation whose screen goes to another thread while its reads are
     await act(async () => view.heads[0]?.give({ ...first, conversationVersion: 2 }))
     expect(view.held('th1')?.threadId).toBe('th1')
     expect(vi.mocked(view.client.getThread).mock.calls.filter(([asked]) => asked.threadId === 'th2')).toHaveLength(1)
+  })
+})
+
+describe('a task’s thread rewritten while what it reads is out, as the coordinator’s is', () => {
+  /** The window holds the thread as an undo rewrote it, the same items in it: what was read before is of another thread. */
+  const rewritten = (view: ReturnType<typeof movingTask>, thread: ThreadSnapshot) =>
+    act(() => {
+      view.services.cache.setQueryData(keys.thread('th1'), { ...thread, conversationVersion: 2 })
+    })
+
+  it('lets an item read as gone go, though the thread was rewritten while it was read', async () => {
+    const read = deferred<ReadonlyMap<string, ThreadItem | null>>()
+    const thread = snapshot({
+      items: [items.says('One.', 'claude-code', 'i1'), items.says('Two.', 'claude-code', 'i9')],
+      conversationVersion: 1,
+    })
+    const view = movingTask({ th1: thread }, { getThreadItems: vi.fn(() => read.promise) })
+    await waitFor(() => expect(view.result.current.snapshot).not.toBeNull())
+    act(() => view.emit(changed('thread_item', 'i9', 'th1')))
+    await waitFor(() => expect(view.client.getThreadItems).toHaveBeenCalledWith('th1', ['i9']))
+    rewritten(view, thread)
+    // What it found is of the thread before the rewrite, but an item gone is gone: only that goes.
+    await act(async () => read.give(new Map([['i9', null]])))
+    expect(view.held('th1')?.items.map((item) => item.id)).toEqual(['i1'])
+  })
+
+  it('drops a page of earlier items read across a rewrite, though it came back of the thread as rewritten', async () => {
+    const page = deferred<ThreadSnapshot>()
+    const thread = snapshot({ items: [items.says('Later.', 'claude-code', 'later')], earlier: true, conversationVersion: 1 })
+    const view = movingTask(
+      { th1: thread },
+      {
+        getThread: vi.fn(({ limit, before }: { readonly limit?: number; readonly before?: number }) =>
+          before !== undefined ? page.promise : limit === 0 ? deferred<ThreadSnapshot>().promise : Promise.resolve(thread),
+        ),
+      },
+    )
+    await waitFor(() => expect(view.result.current.snapshot).not.toBeNull())
+    act(() => void view.result.current.loadEarlier().catch(() => undefined))
+    await waitFor(() => expect(view.client.getThread).toHaveBeenCalledWith(expect.objectContaining({ before: thread.items[0]?.sequence })))
+    rewritten(view, thread)
+    await act(async () =>
+      page.give({ ...thread, items: [items.says('Earlier.', 'claude-code', 'earlier')], earlier: false, conversationVersion: 2 }),
+    )
+    expect(view.held('th1')?.items.map((item) => item.id)).toEqual(['later'])
   })
 })
 

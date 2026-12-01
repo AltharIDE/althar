@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import {
   ApiError,
@@ -28,6 +28,7 @@ import { useDraftCanvasVersions } from '../src/renderer/features/canvases/draftV
 import { askToOpen } from '../src/renderer/features/canvases/opening'
 import { pages } from '../src/renderer/features/browser/pages'
 import { type ThreadPage, useThreadHost } from '../src/renderer/shared/ThreadHost'
+import { draftCrop } from '../src/renderer/shared/draftCrops'
 import { commentsOf, forgetComments, gather, type GatheredComment } from '../src/renderer/shared/comments'
 import { draftOf, forgetDrafts, setDraftDictated, setDraftFiles } from '../src/renderer/shared/drafts'
 import type { DictationHost } from '../src/renderer/data/services'
@@ -974,6 +975,44 @@ describe('the project’s Artifacts view', () => {
         canvasComments: [expect.objectContaining({ body: 'Too loud' })],
       }),
     )
+  })
+
+  it('holds a first message back while the picture of a part pointed at is still being read, as its chat holds any after it', async () => {
+    let ready: (started: { id: string; threadId: string }) => void = () => {}
+    const startTask = vi.fn(() => new Promise<never>((resolve) => (ready = resolve as never)))
+    const { client } = canvasClient({ listCanvases: vi.fn(async () => listed), startTask })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Cards' }))
+    await userEvent.click(
+      within(await screen.findByRole('list', { name: 'The project’s artifacts' })).getByRole('button', { name: /^Sign-in flow/ }),
+    )
+    const field = await screen.findByPlaceholderText('Ask about it, or say what to change')
+    // A part pointed at before a restart: its picture is kept apart, and read back while the person writes, slowly.
+    const reading = vi.spyOn(draftCrop, 'read').mockReturnValue(new Promise<never>(() => {}))
+    onTestFinished(() => reading.mockRestore())
+    act(() =>
+      gather(ARTIFACT_DRAFT, {
+        id: 'loud',
+        note: 'Too loud',
+        on: {
+          kind: 'canvas',
+          canvasId: CANVAS,
+          name: 'sign-in-flow',
+          title: 'Sign-in flow, take 3',
+          version: 3,
+          anchor: { kind: 'whole' },
+        },
+        crop: null,
+        cropId: 'crop_loud',
+      }),
+    )
+    await userEvent.type(field, 'Make it calmer{Enter}')
+    expect(await screen.findByText('The images are still being read. Send again in a moment.')).toBeTruthy()
+    await act(async () => ready({ id: 'task_new', threadId: 'thr_new' }))
+    // Nothing went without the picture: the words and the part wait in the draft, to send again once it is read.
+    expect(client.send).not.toHaveBeenCalled()
+    expect(draftOf(ARTIFACT_DRAFT).text).toBe('Make it calmer')
+    expect(notes()).toEqual(['Too loud'])
   })
 
   it('gives a first message’s words and parts back to the draft where its chat couldn’t start, beside one pointed at since', async () => {
