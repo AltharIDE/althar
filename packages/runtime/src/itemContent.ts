@@ -418,7 +418,9 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 
 /** A content as it was read, with the fields it read otherwise than they were kept. */
 const carrying = <A>(read: A, kept: unknown, json: string): A => {
-  // The same text, whatever the order of its fields: nothing read otherwise.
+  // As long as the text kept, whatever the order of its fields: nothing read otherwise. That holds because a schema
+  // here only leaves out what doesn't read (a field, an entry), never adds a default or changes a value, so anything
+  // read otherwise reads shorter. A schema that comes to add or change one must compare the fields here instead.
   if (!isRecord(read) || !isRecord(kept) || JSON.stringify(read).length === json.length) return read
   const otherwise = new Map<string, ReadOtherwise>()
   for (const [key, value] of Object.entries(kept))
