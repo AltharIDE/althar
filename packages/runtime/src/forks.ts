@@ -1,4 +1,4 @@
-import { parseRemote, type Product, products } from '@althar/connectors'
+import { parseRemote, type Product, productInfo } from '@althar/connectors'
 
 /*
  * A fork, as its host says, else as its clone's remotes say (DEV-171). Its
@@ -138,7 +138,12 @@ export const tellOf = (
   if (repository.parent === undefined || ref === null || !endsIn(ref.path, repository.path)) return false
   const was = told.get(keyOf(ref))?.parent
   const context = ref.path.slice(0, ref.path.length - repository.path.length)
-  told.set(keyOf(ref), { at, parent: repository.parent, context, scm: product !== undefined && products[product].hosting?.scm === true })
+  told.set(keyOf(ref), {
+    at,
+    parent: repository.parent,
+    context,
+    scm: product !== undefined && productInfo(product)?.hosting?.scm === true,
+  })
   return was === undefined ? true : saying(was) !== saying(repository.parent)
 }
 

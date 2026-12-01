@@ -7,6 +7,7 @@ import {
   type Issue,
   type IssueChange,
   type Product,
+  productInfo,
   products,
   type Tracker,
   trackerCapabilities,
@@ -638,7 +639,7 @@ export class IssueChanges extends Context.Service<
       const pacedEntry = (row: Row, entry: Entry, index: number, paced: boolean) =>
         Effect.gen(function* () {
           // In a batch that big, as long as its tracker asks between writes (its product's `paced`); others' limits hold one at once.
-          const pause = products[entry.product].paced ?? 0
+          const pause = productInfo(entry.product)?.paced ?? 0
           if (paced && index > 0 && pause > 0) yield* Effect.sleep(Duration.millis(pause))
           return yield* applyEntry(row, entry, index).pipe(
             Effect.catchIf(

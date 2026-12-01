@@ -1,4 +1,4 @@
-import { type Allowance, type Product, products } from '@althar/connectors'
+import { type Allowance, type Product, productInfo } from '@althar/connectors'
 
 /*
  * What following every open pull request may ask of a code host (ADR-081):
@@ -23,7 +23,7 @@ const FALLBACK = 1_000
  * administrator set, is scaled to an hour.
  */
 export const allowedAnHour = (product: Product, allowance: Allowance | undefined): number => {
-  const usual = products[product].hosting?.allowance
+  const usual = productInfo(product)?.hosting?.allowance
   const limit = allowance?.limit
   if (limit === undefined || limit <= 0) return usual?.hourly ?? FALLBACK
   return usual?.perMinute === true ? limit * 60 : limit

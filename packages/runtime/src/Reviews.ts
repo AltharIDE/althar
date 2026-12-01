@@ -6,7 +6,7 @@ import {
   ConnectorFailed,
   fromOutside,
   parseRemote,
-  products,
+  productInfo,
   reviewCommitMatches,
   type ChangeToReview,
   type CodeHost,
@@ -1272,7 +1272,8 @@ export class Reviews extends Context.Service<
           : !(error instanceof NotFound)
 
       const failureWords = (error: unknown, product: Product) => {
-        const service = products[product].hosting?.service ?? products[product].name
+        // Bitbucket's, as before, where the product has no hosting said.
+        const service = productInfo(product)?.hosting?.service ?? 'Bitbucket'
         if (uncertain(error))
           return `Its answer was lost, so Althar can’t tell whether ${service} took it. Look on the pull request before you post it again.`
         if (error instanceof ConnectorFailed)

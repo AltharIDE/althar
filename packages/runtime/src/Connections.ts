@@ -24,6 +24,7 @@ import {
   parseRemote,
   plainPage,
   type Product,
+  productInfo,
   type ProductInfo,
   products,
   refreshToken,
@@ -313,7 +314,7 @@ export const pageOf = (product: Product, web: string, path: ReadonlyArray<string
     // A connection's address is checked when it is made; a hosted one is Althar's own.
   }
   const own = under.every((segment, at) => path[at]?.toLowerCase() === segment.toLowerCase()) ? path.slice(under.length) : path
-  return (products[product].hosting?.page ?? plainPage)(base, own)
+  return (productInfo(product)?.hosting?.page ?? plainPage)(base, own)
 }
 
 export interface Adapters {
@@ -629,7 +630,7 @@ export class Connections extends Context.Service<
         Effect.gen(function* () {
           const kept = yield* stored(row).pipe(Effect.orElseSucceed(() => null))
           // The tokens only its command line makes, where they say so: gh's, of its OAuth app.
-          const cli = products[row.product].hosting?.cli
+          const cli = productInfo(row.product)?.hosting?.cli
           const tool: CliTool | null =
             row.cli === 'none'
               ? null

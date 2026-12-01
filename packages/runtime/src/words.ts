@@ -1,7 +1,7 @@
 import { basename, dirname } from 'node:path'
 
 import { codeWords, MESSAGE_FILES, MESSAGE_IMAGES, NOTE_LENGTH } from '@althar/contracts'
-import { products } from '@althar/connectors'
+import { productInfo, products } from '@althar/connectors'
 import {
   closingErrorLine,
   closingFailureOf,
@@ -653,7 +653,7 @@ export const refusedSignIn = (
     return `${service} won’t take a push to ${repository} from ${account}: the account may only read there. Ask its owners for write access, or connect ${service} as an account that can push, then try again.`
   const owner = repository.split('/')[0] ?? repository
   // What a token needs to push, where the host's tokens say it.
-  const writes = Object.values(products).find((info) => info.product === product)?.hosting?.says.tokenWrites
+  const writes = productInfo(product)?.hosting?.says.tokenWrites
   const fix =
     kind === 'app'
       ? `Give Althar’s app access to ${repository} on ${owner}`

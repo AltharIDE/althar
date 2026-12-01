@@ -25,7 +25,7 @@ export {
 } from './links'
 export * from './model'
 export * from './releases'
-export { addressOf, available, classicTokenPage, hostedOf, type ProductInfo, products, type TokenMade } from './products'
+export { addressOf, available, classicTokenPage, hostedOf, productInfo, type ProductInfo, products, type TokenMade } from './products'
 export { identify, type Identified } from './servers'
 export * from './signIn'
 export { makeTrello } from './trello'

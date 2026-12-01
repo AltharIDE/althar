@@ -1,4 +1,4 @@
-import { type CallRefused, products, reviewCommitMatches } from '@althar/connectors'
+import { type CallRefused, productInfo, reviewCommitMatches } from '@althar/connectors'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -83,7 +83,7 @@ export const hostIntegrationTools = [
         const limit = Math.min(100, Math.max(1, asked.limit ?? 100))
         if (!Number.isSafeInteger(page) || page < 1) return yield* refused('page must be a positive integer.')
         // Each host searches its own way, where it can: GitHub within its thousand matches, GitLab page by page.
-        const search = products[found.connection.product].hosting?.calls.search
+        const search = productInfo(found.connection.product)?.hosting?.calls.search
         if (search === undefined)
           return yield* refused(
             'Use code_host_api to page this host’s repositories and pull requests; global search is available on GitHub and GitLab.',

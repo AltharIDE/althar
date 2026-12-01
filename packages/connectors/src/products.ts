@@ -379,6 +379,13 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
 /** The address a connection to a product keeps, from what the person typed: without a trailing slash, and as the product says. */
 export const addressOf = (info: ProductInfo, typed: string): string => info.address?.(typed) ?? trimmed(typed)
 
+/**
+ * A product by its id, as a store or an answer names it: none for one this
+ * build doesn't know, as a store a newer Althar wrote can name, so what reads
+ * it does as for a product it has nothing to say of.
+ */
+export const productInfo = (product: string): ProductInfo | undefined => Object.values(products).find((info) => info.product === product)
+
 /** The products Althar can connect to now: those with an adapter. */
 export const available = (): ReadonlyArray<ProductInfo> => Object.values(products).filter((info) => info.make !== null)
 

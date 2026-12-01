@@ -7,7 +7,7 @@ import {
   type ConnectorFailed,
   MergeMethod,
   type MergeWays,
-  products,
+  productInfo,
   type Repository,
 } from '@althar/connectors'
 import { Ids, newId, type ProjectId } from '@althar/domain'
@@ -1263,7 +1263,7 @@ export class MergeLine extends Context.Service<
         Effect.gen(function* () {
           const link = yield* linkOf(input.projectId, input.taskId, input.url)
           // A host whose merge takes no head would merge whatever was pushed since: only Bitbucket Cloud's.
-          if (Object.values(products).find((info) => info.product === link.product)?.hosting?.mergesAtHead === false)
+          if (productInfo(link.product)?.hosting?.mergesAtHead === false)
             return yield* refused('Bitbucket Cloud can’t hold a merge to the head you saw, so merge it once its checks pass.')
           const kept = JSON.parse(link.snapshot) as { state?: string; draft?: boolean; headSha?: string | null }
           if (kept.state !== 'open') return yield* refused('It isn’t open.')
