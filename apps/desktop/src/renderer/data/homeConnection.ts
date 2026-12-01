@@ -19,7 +19,8 @@ export const hostForHome = (host: Host, state: HomeState): Host => {
     pickFolders: unavailable,
     pickPlace: unavailable,
     grantDropped: unavailable,
-    attach: unavailable,
+    // A file or folder added to a message says why it isn't, where the window has it: pictures go, read in the window.
+    attach: (file) => Promise.resolve({ ok: false, name: file.name, why: 'elsewhere' }),
     attachPasted: unavailable,
     grantFound: unavailable,
     findRepositories: unavailable,

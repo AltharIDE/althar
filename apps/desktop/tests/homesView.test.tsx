@@ -14,6 +14,7 @@ import { homeProblem, homesUi, keyOf, livenessOf, openedAgo, useHomeState, useHo
 import { foldersOnHome, hostForHome, receiveHomeConnection } from '../src/renderer/data/homeConnection'
 import { fakeClient, fakeHost, home as snapshot, project, remoteConnection } from './fixtures'
 import type { Host } from '../src/renderer/data/services'
+import { refusedText } from '../src/renderer/shared/files'
 import { servicesFor, withServices } from './render'
 import { ServicesProvider } from '../src/renderer/data/services'
 import { reads } from '../src/renderer/data/reads'
@@ -469,6 +470,13 @@ it('removes desktop-local capabilities from a remote window without calling nati
   // window connects the home's code host.
   expect(host.dictation).toBe(original.dictation)
   expect(host.clipboardToken).toBe(original.clipboardToken)
+  // A file added to a message says why it isn't, where the window has it, in words: pictures go, files don't yet.
+  const file = await host.attach(new File(['# notes'], 'notes.md'))
+  expect(file).toEqual({ ok: false, name: 'notes.md', why: 'elsewhere' })
+  expect(file !== null && !file.ok ? refusedText(file) : null).toBe(
+    'notes.md wasn’t added: a message to a home on another computer carries pictures, not files, for now.',
+  )
+  expect(original.attach).not.toHaveBeenCalled()
 })
 it('catches a fast port while metadata is pending, and cleans listeners after a connection failure', async () => {
   const at = fixture()
