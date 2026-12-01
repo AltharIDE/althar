@@ -34,7 +34,7 @@ import type { PlanUsage } from './PlanUsage'
 import { fact, timestamp } from './records'
 import { Runs } from './Runs'
 import type { StuckAnswer, StuckInfo } from './runRecords'
-import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from './planParameters'
+import { PlanParameters, type PlanStep, reviewOffTakesWord, type TaskEnd, type TaskEnding } from './planParameters'
 import { Sessions } from './Sessions'
 import { teamLeadOf } from './teamLead'
 import { actionsOf, standingOf, Tasks } from './Tasks'
@@ -1389,9 +1389,8 @@ export class TaskActions extends Context.Service<
         Effect.gen(function* () {
           const open = (yield* changes.ofTask(task.id).pipe(Effect.orElseSucceed(() => []))).filter((one) => one.state === 'open')
           if (end === 'ready' && open.some((one) => one.draft)) return true
-          const { plan, review } = yield* teamOf(task)
-          if (preset.parts.checked === 'none' && plan.parameters.reviewAfterMerge === true) return true
-          return preset.parts.checked !== 'before' && plan.state === 'accepted' && review !== undefined && !review.skipped
+          const { plan } = yield* teamOf(task)
+          return preset.parts.checked !== 'before' && reviewOffTakesWord(plan, preset.parts.checked === 'none')
         })
 
       /**

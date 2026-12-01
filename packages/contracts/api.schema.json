@@ -35638,7 +35638,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "type": "null"
       }

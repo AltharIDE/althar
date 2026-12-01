@@ -53,8 +53,11 @@ export const ReviewsApi = RpcGroup.make(
    * then on, as findings framed as data. A new revision of the project's rules, the person's, its other trusted bots kept.
    */
   command('TrustBot', { taskId: Schema.String, login: Schema.String }, Schema.Void),
-  /** Skips the review of the task's run under way: a review under way stops, and work whose lead is done is ready (ADR-034). */
-  command('SkipReview', { taskId: Schema.String }, Schema.Void, { socket: true }),
+  /**
+   * Skips the review of the task's run under way: a review under way stops, and work whose lead is done is ready (ADR-034).
+   * The person's own window's: what ships next, a merge pressed included, goes unreviewed.
+   */
+  command('SkipReview', { taskId: Schema.String }, Schema.Void),
   /** Turns down the review a change was offered as its work turned real: it isn't offered again. */
   command('DeclineReview', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**

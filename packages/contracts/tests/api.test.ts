@@ -819,6 +819,7 @@ describe('the calls a socket may make', () => {
       'Ship',
       'OpenChange',
       'MarkReady',
+      'SkipReview',
       'Merge',
       'MergeWhenGreen',
       'LeaveMergeLine',
