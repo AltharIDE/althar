@@ -3,7 +3,8 @@
 Each counted measure in .github/measures.json is something a refactor brings down and nothing should bring back up:
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
 that sleep on the real clock, the places that write a node attempt's, an attention request's or a task's state,
-the desktop client's methods written by hand, and the window's features' imports of each other (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue
+the desktop client's methods written by hand, the window's features' imports of each other, and the window's presses
+that still wait on an answer (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue
 group as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may
 lower a baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the
 tree and, for the baselines, main's file.
@@ -28,6 +29,7 @@ RUNTIME = 'packages/runtime/src'
 RUNTIME_TESTS = 'packages/runtime/tests'
 CLIENT = 'apps/desktop/src/renderer/data/client.ts'
 FEATURES = 'apps/desktop/src/renderer/features'
+WINDOW = 'apps/desktop/src/renderer'
 
 # A value import or re-export of a file beside it: not `import type` or `export type`, which nothing runs.
 VALUE_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?from\s+['"](\.[^'"]+)['"]""", re.S)
@@ -44,6 +46,8 @@ CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
 # A comment, or a string's words, which can hold a bracket or a colon that isn't code.
 LITERALS = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
+# A press `althar/press-at-once` lets wait on its answer, as the line before it says why.
+WAITS = re.compile(r'(?:eslint|oxlint)-disable(?:-next-line|-line)?\s+[^\n]*\balthar/press-at-once\b')
 # The client's object of calls written by hand, in `connect`.
 WRITTEN = re.compile(r'\bconst\s+written\b[^=]*=\s*')
 # A property at the start of its line, as the formatter puts each of a long object's.
@@ -220,6 +224,7 @@ def count(tree):
     found.update({name: (value, {}) for name, value in state_writers(runtime).items()})
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
     found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
+    found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})
     return found
 
 

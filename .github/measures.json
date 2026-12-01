@@ -55,6 +55,10 @@
     "desktop-cross-feature-imports": {
       "what": "Imports in a feature of the window, apps/desktop/src/renderer/features/<feature>, of a module of another feature: `import … from '../<other>/…'`, types too, `export … from` and `import('…')`, tests and stories apart. Each ties one feature to another's insides, so a change to one meets the other; what two features share belongs in shared/ or the kit. Rough: a path built at run time isn't seen.",
       "baseline": 214
+    },
+    "desktop-presses-that-wait": {
+      "what": "Presses in the window that wait on their answer before they show it: a line `althar/press-at-once` lets go, as the comment on it says why (apps/desktop/src/renderer, tests and stories apart). Some wait because waiting is the point (a system dialog, a form the runtime checks, a read); the rest are presses not instant yet (docs/decisions/foundations.md, \"Not built yet\"). One made instant lowers it; a new one that waits raises it.",
+      "baseline": 53
     }
   },
   "tracked": {
