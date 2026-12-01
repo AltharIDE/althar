@@ -169,8 +169,9 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
     // oxlint-disable-next-line althar/press-at-once -- A dialog the runtime answers (the skill's card): it stays, busy, so a refusal lands in it.
     install: (replace) => {
       if (card === null) return
+      const { repo, ref, sha, subpath } = card.source
       run(
-        () => client.approveSkill(card, replace),
+        () => client.approveSkill({ id: card.id, repo, ref, sha, subpath, treeHash: card.treeHash, replace }),
         () => {
           setCard(null)
           setFound(null)
@@ -188,8 +189,8 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
     // oxlint-disable-next-line althar/press-at-once -- A read of GitHub, busy from the press: which are ready is only the answer's to show.
     checkUpdates: () => run(() => client.checkSkillUpdates(), setUpdates),
     /* oxlint-disable althar/press-at-once -- Not instant yet: busy from the press, the skill changes once the runtime has it. */
-    rollBack: (id) => run(() => client.rollBackSkill(id), kept),
-    remove: (id) => run(() => client.uninstallSkill(id), reread),
+    rollBack: (id) => run(() => client.rollBackSkill({ id }), kept),
+    remove: (id) => run(() => client.uninstallSkill({ id }), reread),
     /* oxlint-enable althar/press-at-once */
   }
 }

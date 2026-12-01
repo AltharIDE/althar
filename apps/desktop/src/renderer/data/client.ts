@@ -19,14 +19,7 @@ import {
   type WorksIn,
   type AccountSignInState,
   type SignInEnding,
-  type InstalledSkill,
-  type SkillReviewCard,
   type AlwaysScope,
-  type AgentTools,
-  type SyncedAgent,
-  type ToolRole,
-  type ServerDetail,
-  type NewServer,
   type Attachment,
   type AutomationDefinition,
   type BoardTask,
@@ -244,29 +237,6 @@ interface Written {
   readonly getHome: (since?: string) => Promise<HomeSnapshot>
   /** The person opened a task's screen: a plain task that finished is done once seen. */
   readonly seeTask: (taskId: string) => Promise<void>
-  /** The person's MCP servers and skills, the roles each gets, for every project or one, and how sync stands (ADR-097). */
-  readonly getAgentTools: (projectId: string | null) => Promise<AgentTools>
-  /** Which roles get a server or skill in every project; `repository` names the project whose repository's own it is. */
-  readonly setToolRoles: (
-    kind: 'server' | 'skill',
-    name: string,
-    roles: ReadonlyArray<ToolRole>,
-    projectId: string | null,
-    repository?: string | null,
-  ) => Promise<void>
-  /** One project's mark pressed out or in on a server or skill. */
-  readonly setToolInProject: (kind: 'server' | 'skill', name: string, projectId: string, on: boolean) => Promise<void>
-  /** A server opened out: each agent's file as it keeps it, and its tools counted. */
-  readonly getServerDetail: (name: string, repository: string | null) => Promise<ServerDetail>
-  /** Adds a server to each agent listed, in its own file. */
-  readonly addServer: (server: NewServer, agents: ReadonlyArray<SyncedAgent>) => Promise<void>
-  /** Takes a server out of every agent's file that has it. */
-  readonly removeServer: (name: string) => Promise<void>
-  readonly setToolSync: (kind: 'server' | 'skill', on: boolean, takeBack: boolean) => Promise<void>
-  readonly setToolKeptOut: (kind: 'server' | 'skill', agent: SyncedAgent, name: string, out: boolean) => Promise<void>
-  readonly pickToolWay: (kind: 'server' | 'skill', name: string, way: SyncedAgent | 'apart') => Promise<void>
-  readonly undoToolSync: (id: string) => Promise<void>
-  readonly signInToolServer: (agent: SyncedAgent, name: string) => Promise<void>
   /** When finished tasks' folders go from now on (ADR-056). */
   readonly setFolderWait: (wait: FolderWait) => Promise<void>
   /** What a place Althar keeps data in takes on disk (About › Storage), kept for the session by the runtime, or measured again on a refresh; `signal` gives up on it, which stops the walk when no one else waits. */
@@ -308,10 +278,6 @@ interface Written {
   readonly keepTheModel: (itemId: string) => Promise<void>
   /** Puts the move Auto made again, after Keep. */
   readonly undoTheModelMove: (itemId: string) => Promise<void>
-  /** Installs the version on a card the person read. */
-  readonly approveSkill: (card: SkillReviewCard, replace: boolean) => Promise<InstalledSkill>
-  readonly rollBackSkill: (id: string) => Promise<InstalledSkill>
-  readonly uninstallSkill: (id: string) => Promise<void>
   readonly interrupt: (threadId: string) => Promise<void>
   /** Tries the thread's last turn again, where it failed: what the person said in it goes again. */
   readonly tryAgain: (threadId: string) => Promise<void>
@@ -848,20 +814,6 @@ export const connect = async (
     getOlderSettled: (projectId, before, taskId) => settle(api.GetOlderSettled({ projectId, before, taskId })).then((older) => older.tasks),
     getHome: (since) => settle(api.GetHome(since === undefined ? { cached: true } : { since, cached: true })),
     seeTask: (taskId) => command((commandId) => api.SeeTask({ commandId, taskId })),
-    getAgentTools: (projectId) => settle(api.GetAgentTools({ projectId })),
-    setToolRoles: (kind, name, roles, projectId, repository) =>
-      command((commandId) =>
-        api.SetToolRoles({ commandId, kind, name, roles: [...roles], projectId, ...(repository === undefined ? {} : { repository }) }),
-      ),
-    setToolInProject: (kind, name, projectId, on) => command((commandId) => api.SetToolInProject({ commandId, kind, name, projectId, on })),
-    getServerDetail: (name, repository) => settle(api.GetServerDetail({ name, repository })),
-    addServer: (server, agents) => command((commandId) => api.AddServer({ commandId, server, agents: [...agents] })),
-    removeServer: (name) => command((commandId) => api.RemoveServer({ commandId, name })),
-    setToolSync: (kind, on, takeBack) => command((commandId) => api.SetToolSync({ commandId, kind, on, takeBack })),
-    setToolKeptOut: (kind, agent, name, out) => command((commandId) => api.SetToolKeptOut({ commandId, kind, agent, name, out })),
-    pickToolWay: (kind, name, way) => command((commandId) => api.PickToolWay({ commandId, kind, name, way })),
-    undoToolSync: (id) => command((commandId) => api.UndoToolSync({ commandId, id })),
-    signInToolServer: (agent, name) => command((commandId) => api.SignInToolServer({ commandId, agent, name })),
     shelveTask: (taskId, shelf) => command((commandId) => api.ShelveTask({ commandId, taskId, shelf })),
     stopHelper: (taskId, helper) => command((commandId) => api.StopHelper({ commandId, taskId, helper })),
     joinChanges: (taskId, change, into) =>
@@ -877,13 +829,6 @@ export const connect = async (
     makeItAFullTask: (taskId) => command((commandId) => api.MakeItAFullTask({ commandId, taskId })),
     keepTheModel: (itemId) => command((commandId) => api.KeepTheModel({ commandId, itemId })),
     undoTheModelMove: (itemId) => command((commandId) => api.UndoTheModelMove({ commandId, itemId })),
-    approveSkill: (card, replace) =>
-      command((commandId) => {
-        const { repo, ref, sha, subpath } = card.source
-        return api.ApproveSkill({ commandId, id: card.id, repo, ref, sha, subpath, treeHash: card.treeHash, replace })
-      }),
-    rollBackSkill: (id) => command((commandId) => api.RollBackSkill({ commandId, id })),
-    uninstallSkill: (id) => command((commandId) => api.UninstallSkill({ commandId, id })),
     setFolderWait: (wait) => command((commandId) => api.SetFolderWait({ commandId, wait })),
     getStorageSize: (place, refresh, signal) => settle(api.GetStorageSize({ place, refresh }), signal),
     removeTaskFolder: (taskId, seen) => command((commandId) => api.RemoveTaskFolder({ commandId, taskId, seen })),

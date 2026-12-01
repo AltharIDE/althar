@@ -1252,7 +1252,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     switchAgent: vi.fn(async () => 's2'),
     getModels: vi.fn(async () => models),
     getAgentTools: vi.fn(async () => agentTools),
-    getServerDetail: vi.fn(async (name: string) => ({ name, runs: '', files: [], tools: null, toolsWhy: null })),
+    getServerDetail: vi.fn(async ({ name }: { name: string }) => ({ name, runs: '', files: [], tools: null, toolsWhy: null })),
     getSettings: vi.fn(async () => ({
       coAuthor: { on: true, line: 'Co-authored-by: Althar <337922799+AltharAi@users.noreply.github.com>' },
       reviewSeal: { on: true, style: 'ring' as const },

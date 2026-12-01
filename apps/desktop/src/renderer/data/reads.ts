@@ -202,11 +202,11 @@ export const reads = (client: Client) => ({
     queryOptions({ queryKey: keys.automation(automationId), queryFn: () => client.getAutomation({ automationId }), gcTime: 5 * 60_000 }),
   skills: () => queryOptions({ queryKey: keys.skills, queryFn: () => client.listSkills() }),
   agentTools: (projectId: string | null) =>
-    queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools(projectId) }),
+    queryOptions({ queryKey: keys.agentTools(projectId), queryFn: () => client.getAgentTools({ projectId }) }),
   serverDetail: (name: string, repository: string | null) =>
     queryOptions({
       queryKey: keys.serverDetail(name, repository),
-      queryFn: () => client.getServerDetail(name, repository),
+      queryFn: () => client.getServerDetail({ name, repository }),
       // Counting its tools starts the server: read once as it opens, and again only when it is opened again.
       staleTime: 60_000,
       gcTime: 60_000,
