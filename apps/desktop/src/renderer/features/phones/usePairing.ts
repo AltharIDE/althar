@@ -1,4 +1,4 @@
-import { ApiError, type ClientPage, errorWords, type PhoneAccess, type RegisteredClient } from '@althar/contracts'
+import { ApiError, type ClientPage, codeWords, type PhoneAccess, type RegisteredClient } from '@althar/contracts'
 import type { PairedPhone, PairPhoneState } from '@althar/ui/setup'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -19,12 +19,16 @@ const STATUS_EVERY = 1_500
 const ACCESS = ['phones', 'access'] as const
 const DEVICES = ['phones', 'devices'] as const
 
-const problemOf = (error: unknown) =>
-  error instanceof ApiError
-    ? errorWords(error)
-    : error instanceof Error && error.message !== ''
-      ? error.message
-      : 'The home didn’t answer. Try again.'
+/** A refusal in the window's words for its code, else the home's; one that says nothing, as the home not answering. */
+const problemOf = (error: unknown) => {
+  const said =
+    error instanceof ApiError
+      ? ((error.code === undefined ? undefined : codeWords(error.code)) ?? error.message)
+      : error instanceof Error
+        ? error.message
+        : ''
+  return said !== '' ? said : 'The home didn’t answer. Try again.'
+}
 /** Refusals that trying again won't change: this window may not make codes. */
 const refused = (error: unknown) =>
   typeof error === 'object' && error !== null && 'reason' in error && (error as { reason: unknown }).reason === 'Forbidden'
