@@ -134,6 +134,8 @@ A call's kind reads the same everywhere it shows: on the board, in the bar's pre
 |---|---|---|
 | This update couldn’t move your data | a migration that didn't finish (`MigrationFailed`, `ForeignKeyViolations`), or the copy before it (`BackupFailed`) | What the window shows instead of opening when an update couldn't bring the person's data to its new shape. It says the data is safe, where the copy from before the update is, and what stopped it. Nothing of Althar runs behind it. |
 | Copy from before the update | a backup, in the profile's `backups` folder | The copy of the person's data Althar makes before an update moves it, kept as a file they can find. The newest three are kept. |
+| This home runs a newer Althar than this one; This home runs an older Althar than this one | a home of another major version of the API (`API_VERSION`, `homeVersionWords`) | What a window, the command line or a pairing code says where it and its home can't read each other: which of the two to update, then connect again. A home's window says it under the home's name, before it opens. The phone says it in its own words: Your home runs a newer Althar. |
+| The Althar on runner-1 is older than this one | a call a home of an older release doesn't have (`GetConnectionInfo`'s `has`, `HomeLacks`) | Where a window's home, of the same major version, has no call yet for a part of a screen: the part says so in its place, and to update Althar there, rather than that a window on another computer can't have it. A call refused before it goes says This home runs an older Althar, without this yet. |
 
 ## When something goes wrong with Althar
 

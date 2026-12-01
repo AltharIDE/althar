@@ -44,7 +44,7 @@ import type {
   ConnectionInfo,
   HomeFolders,
 } from '@althar/contracts'
-import { Api, SOCKET_CALLS } from '@althar/contracts'
+import { Api, homeLacks, SOCKET_CALLS } from '@althar/contracts'
 import { vi } from 'vitest'
 
 import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/appPreferences'
@@ -1607,9 +1607,10 @@ export const onLinuxHome = (name = 'studio') => {
 /**
  * A window's connection to a home on another computer, with the calls the
  * home says it may make: today's, by default; none said, as a home from
- * before it said, where `calls` is null.
+ * before it said, where `calls` is null. `has` is every call the home has,
+ * where it says: fewer than the window knows, for a home of an older release.
  */
-export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CALLS): ConnectionInfo => {
+export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CALLS, has?: ReadonlyArray<string>): ConnectionInfo => {
   const homeId = `home_${'1'.repeat(32)}`
   return {
     identity: { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' },
@@ -1618,6 +1619,7 @@ export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CA
     appVersion: 'fixture',
     position: { homeId, cursor: 0, checkpoint: null },
     ...(calls === null ? {} : { calls }),
+    ...(has === undefined ? {} : { has }),
   }
 }
 
@@ -1626,15 +1628,16 @@ const API_TAGS: ReadonlySet<string> = new Set(Api.requests.keys())
 
 /**
  * A fake client as a window on another computer's home has it: each call the home doesn't list for this connection is
- * refused, as the real client refuses it (`refusedHere`), so a screen meets what that window meets. Every call the API
- * has, as the fake makes a call only when it is first read.
+ * refused, as the real client refuses it (`refusedHere`, or `homeLacks` for one a home of an older release doesn't have),
+ * so a screen meets what that window meets. Every call the API has, as the fake makes a call only when it is first read.
  */
-export const onHomeWindow = (overrides: Partial<Client> = {}, calls: ReadonlyArray<string> = SOCKET_CALLS) => {
-  const fake = fakeClient({ ...overrides, connection: remoteConnection(calls) })
+export const onHomeWindow = (overrides: Partial<Client> = {}, calls: ReadonlyArray<string> = SOCKET_CALLS, has?: ReadonlyArray<string>) => {
+  const fake = fakeClient({ ...overrides, connection: remoteConnection(calls, has) })
   const client = fake.client as unknown as Record<string, unknown>
   for (const tag of API_TAGS) {
-    if (calls.includes(tag)) continue
-    client[`${tag.slice(0, 1).toLowerCase()}${tag.slice(1)}`] = vi.fn(async () => Promise.reject(refusedHere(tag)))
+    const lacks = has !== undefined && !has.includes(tag)
+    if (calls.includes(tag) && !lacks) continue
+    client[`${tag.slice(0, 1).toLowerCase()}${tag.slice(1)}`] = vi.fn(async () => Promise.reject(lacks ? homeLacks(tag) : refusedHere(tag)))
   }
   return fake
 }
