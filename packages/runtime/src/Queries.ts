@@ -46,6 +46,13 @@ import { threadReads } from './queries/thread'
  * client that watches from there sees every change after, and at worst one
  * it already has.
  *
+ * What a screen reads runs on the store's readers (`onReaders` in
+ * queries/kit.ts), off the thread that answers the person: it reads what was
+ * committed, so a read after a command sees what the command did. What the
+ * ledger wakes, which it does inside the transaction that wrote, reads on the
+ * writer, which waits for the commit: the change feed, the card watcher and
+ * what waits on the person, which Nudges counts.
+ *
  * Each screen's reads are a module of queries/, on a kit of what several of
  * them share (queries/kit.ts), and a task's card, which most of them show
  * (queries/cards.ts). This puts them together behind one service: a new read

@@ -8,7 +8,7 @@ import type { Queries } from '../Queries'
 import { type QueriesKit, SHOWN_BRANCH } from './kit'
 
 /** A project's tasks, and one task, as a list names them. */
-export const taskReads = ({ run, instance, cursor, live }: QueriesKit) => {
+export const taskReads = ({ run, onReaders, instance, cursor, live }: QueriesKit) => {
   const taskRows = (where: { readonly projectId?: string; readonly taskId?: string }) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -28,15 +28,19 @@ export const taskReads = ({ run, instance, cursor, live }: QueriesKit) => {
   return {
     tasks: (projectId) =>
       run(
-        Effect.gen(function* () {
-          const at = yield* cursor
-          return { cursor: at, tasks: yield* taskRows({ projectId }) }
-        }),
+        onReaders(
+          Effect.gen(function* () {
+            const at = yield* cursor
+            return { cursor: at, tasks: yield* taskRows({ projectId }) }
+          }),
+        ),
       ),
     task: (taskId) =>
       run(
-        Effect.flatMap(taskRows({ taskId }), ([row]) =>
-          row === undefined ? Effect.fail(new NotFound({ kind: 'task', id: taskId })) : Effect.succeed(row),
+        onReaders(
+          Effect.flatMap(taskRows({ taskId }), ([row]) =>
+            row === undefined ? Effect.fail(new NotFound({ kind: 'task', id: taskId })) : Effect.succeed(row),
+          ),
         ),
       ),
   } satisfies Partial<Queries['Service']>

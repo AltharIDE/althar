@@ -19,7 +19,8 @@ const CARDS_GATHER = Duration.millis(50)
  * alone, so no kind of change a card reads can be missed, and what is said in a thread, most of what is recorded,
  * reads one card here rather than every board there. What was kept of a settled card goes as its task changes.
  * The one write of the screens' reads: a card that came out different is written for the board's cached reads
- * (board_card_views), in the transaction that says so.
+ * (board_card_views), in the transaction that says so. It reads on the writer: the ledger wakes it inside the
+ * transaction that wrote, and only the writer waits for that to commit.
  */
 export const watchCards = (
   { run, cursor, readUpTo, feed, movedAt, projectMovedAt, settledCards, shownCards, projections, standing, primed }: QueriesKit,

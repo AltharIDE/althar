@@ -108,7 +108,7 @@ const ROUND_ASK = `(i.kind = 'user_message' AND coalesce(u.state, 'delivered') =
 
 /** A thread as its screen shows it: a task's, with its head, or a project's coordinator's; each a page of its items at a time. */
 export const threadReads = (
-  { run, instance, readAt, live, launches, itemRows, linksOf, gitOf, worktreesOf }: QueriesKit,
+  { run, onReaders, instance, readAt, live, launches, itemRows, linksOf, gitOf, worktreesOf }: QueriesKit,
   { keptCard, cardOf }: Cards,
 ) => {
   /** The session working on a thread now, as a screen shows it. */
@@ -1071,7 +1071,7 @@ export const threadReads = (
     })
 
   return {
-    thread: (threadId, page) => run(thread(threadId, page)),
-    coordinator: (projectId, page) => run(coordinator(projectId, page)),
+    thread: (threadId, page) => run(onReaders(thread(threadId, page))),
+    coordinator: (projectId, page) => run(onReaders(coordinator(projectId, page))),
   } satisfies Partial<Queries['Service']>
 }

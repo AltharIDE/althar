@@ -61,6 +61,8 @@ export const feedReads = ({ run, instance, cursor }: QueriesKit) => {
     })
 
   return {
+    // On the writer: a watch reads as the ledger says the feed grew, inside the transaction that wrote, and the writer
+    // waits for its commit, where a reader would read the feed before it grew and hear of it only at the fallback.
     changesSince: (after, limit) => run(changesSince(after, limit)),
     cursor: run(cursor),
   } satisfies Partial<Queries['Service']>
