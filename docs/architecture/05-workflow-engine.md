@@ -182,6 +182,9 @@ admission, and nothing writes it yet. An attempt is `held`, with a reason,
 when it waits without needing a person, such as for a usage limit to reset,
 or for a place among the agents at work before it starts, when it is
 admitted again once it has one; `waiting_attention` is only for a person.
+`verifying`, for a step checked before it ends, `cancelling`, for a stop
+not yet confirmed, and `uncertain` and `reconciling`, for an effect Althar
+can't confirm, are drawn, and nothing writes them yet.
 
 Stopping a task, unstarting it, removing its project, skipping its review,
 replacing its stopped run with a Ship, and skipping or abandoning a step as
@@ -228,7 +231,8 @@ for. Ended, it stays ended, and what is asked again is a new call, with one
 exception: a stuck step's call whose answer failed to carry on, as a
 hand-over to an agent that couldn't start, is open again, its step waiting
 on it, to be answered anew. The lifecycle is data in `@althar/domain`
-(`attentionRequestLifecycle`).
+(`attentionRequestLifecycle`). `expired` is drawn for a call with a deadline,
+and nothing writes it yet.
 
 ```mermaid
 stateDiagram-v2

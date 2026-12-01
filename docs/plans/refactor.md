@@ -360,9 +360,15 @@ Its first slices start beside Phase 1.
   a race took, one is fixed and the other could never happen. `move` now
   refuses what a lifecycle forbids under the tests, as a defect that names
   the edge and whose move it was (`ForbiddenMove`), so a move nobody drew
-  fails the test that makes it rather than drifting; the catches that keep a
-  failure to where it happened let it through (`refusedOr`), `contained`
-  among them. In a release it is logged as an error and made all the same,
+  fails the test that makes it rather than drifting. However it is caught,
+  and on whatever fiber, `move` tells it to a list the tests' shared setup
+  reads, which fails the test that made one once it ends, naming the edge
+  and whose move it was; a test that refuses one on purpose takes it
+  (`takeRefused`). Where it matters for what runs next, the catches that keep
+  a failure to where it happened let it through too (`refusedOr`):
+  `contained`, FollowUps' reactions, a step's starts, hand-overs and
+  publishing that would ask the person instead, and Reviews' startup. In a
+  release it is logged as an error and made all the same,
   so an edge nobody foresaw never breaks the person's work. The tests'
   shared setup says to refuse (`ALTHAR_REFUSE_FORBIDDEN_MOVES`, read by
   `RefuseForbidden` in `records.ts`); a runtime started as a release
@@ -405,7 +411,9 @@ Its first slices start beside Phase 1.
     git's work (`moveTaskFrom`), so one reopened as a draft meanwhile is left
     a draft, and the next settle, as a run of it ends, reads it again; one
     abandoned meanwhile is done all the same; one settled meanwhile is
-    settled once. `leadTools.test.ts` holds git while the task moves.
+    settled once; and one whose round of work opened meanwhile, read again
+    where it moves, is left for that round to settle. `leadTools.test.ts`
+    holds settle's git while the task moves.
   - **An answered call withdrawn at startup** could never happen: the
     withdrawal in `Permissions.layer` of the calls an earlier launch set
     aside never found one, since Permissions needs Instance, and building
@@ -414,17 +422,28 @@ Its first slices start beside Phase 1.
     nothing answers a call before the layers are built. The block is gone,
     reconcile being the one place that does it, and the restart test covers
     a call set aside too. Nothing a person sees changed.
+  - **On the way**: asking the person about a step moves its attempt only
+    from admitted, running, held or waiting, or reopens one a hand-over
+    ended, and asks nothing where it can't, as where a review's new attempt
+    took over; reopening moves the node back only from failed; and a
+    hand-over's end leaves an attempt a stop cut short as it is. Doc 05 says
+    which drawn states nothing writes yet: `ready`, `verifying`,
+    `cancelling`, `uncertain`, `reconciling` and `superseded` for an
+    attempt, `admitted` for a run, and `expired` for a call.
 
   Run with forbidden moves refused, the 33 files of the runtime's tests that
   move these rows most take no edge beyond these, nor do the apps' tests
   that run a real runtime (the command line's local and workers, the
-  desktop's client and its home's pictures, the host's home and workers);
-  CI's whole run is the rest's check.
+  desktop's client and its home's pictures, the host's home and workers).
+  Once every refusal failed its test however it was caught, 41 files across
+  runs, reviews, helpers, Ship, changes, FollowUps, the coordinator and
+  situations took none either. CI's whole run is the rest's check.
   Left: Plans, Reviews, IssueDrafts and the worker ledger onto `move`; the fact
   in the same statement and rows decoded with schemas; an undone turn's calls,
-  once their revision is to move; and where a task, a run and a call are made,
+  once their revision is to move; where a task, a run and a call are made,
   still in the modules that ask for them, not their own, as `admitAttempt` is
-  for an attempt.
+  for an attempt; and the desktop's end-to-end runs, whose runtime doesn't
+  refuse yet, as their app isn't started with the tests' setup.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
   Landed, its first slice: each kind of thread item keeps what its schema
@@ -912,10 +931,11 @@ work in flight follows, rather than a refactor under it.
   readers by hand the schemas don't reach yet.
 - **2.3** has its third slice (above): each edge a lifecycle forbade is
   decided, the doc following the code for the real flows and the one race
-  that could happen fixed, and what a lifecycle forbids fails the tests,
-  while a release logs it and makes it. Left from it: Plans, Reviews, IssueDrafts and the worker
-  ledger onto `move`, the fact in the same statement, and where each row is
-  made.
+  that could happen fixed, and what a lifecycle forbids fails the test that
+  made it, however it was caught, while a release logs it and makes it.
+  Left from it: Plans, Reviews, IssueDrafts and the worker ledger onto
+  `move`, the fact in the same statement, where each row is made, and the
+  end-to-end runs, which don't refuse yet.
 - **Next:** the rest of 1.5, of 2.2, of 2.3, and 2.4. 1.8 has landed, 1.5's
   first slice, 2.3's tasks, runs and attention requests and its edges, and
   2.2's second slice: a session's end and a call set aside on FollowUps, the
