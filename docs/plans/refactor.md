@@ -583,6 +583,47 @@ process (3.7).
   closed until someone decides what the window draws for one it doesn't know
   (a column for an unknown phase, a mark for an unknown product).
 
+- **3.6 Codes across the wire and words at home (M).** Landed, its first slice: an
+  `ApiError` carries `code` where it has one (`ErrorCode`, in the contract's
+  `errorCodes.ts`), an open union of stable names, each with the facts its words
+  need and never words; a code a newer home adds reads as `Unknown`, and a fact a
+  client doesn't know as `unknown`. The window (`messageOf`) and the command line
+  say an error from its code in their own release's words (`errorWords`), else by
+  the home's message, else that Althar couldn't do it, never as nothing. `message`
+  stays, for clients already released: the runtime and the contract make it of
+  the same words a client says of the code (`codeWords`), so a released client
+  reads word for word what it did, which a test holds for each code, and one
+  sentence is read by it, an agent and the window. 22 codes: the version and home
+  refusals (`ApiVersionMismatch`, `HomeLacks`, the window's `HomeKeeps`), the
+  permission refusals the home makes itself (`PersonRequired`, `Forbidden`), what
+  isn't there any more (`NotFound`, by the interface's word for it), the
+  refusals of a task's presses (`TaskRefused`, `ShipRefused`, `CantMerge`,
+  `NoChangeToOpen`, `ChangedSinceSeen`), of a thread's (`SessionRunning`,
+  `NoSession`, `RetryRefused`, `NothingToClear`, `AlreadyDelivered`), of a call's
+  (`AttentionClosed`, `QuestionUnanswered`, `AlwaysNotOffered`, `NothingToWaitFor`,
+  `NotHeld`) and of the rules (`RulesChanged`). The runtime gives its error its
+  code in `errorCodes.ts`, and a handler refuses with `codedError`; a branch
+  missing on this computer keeps the runtime's words, which name it. Errors the
+  runtime sends with no code are a measure. Along the way, the places in the
+  window that showed a home's words as they were (a code host's refusal, git's, a
+  token refused, a name taken, a folder changed) say an error through `messageOf`
+  too, so each takes the window's words once its error has a code.
+  Left: the other errors. 37 of the reasons words.ts says the person can put
+  right (a folder, a clone or a publish refused, a project's, an image's, a
+  file's and a note's refusals, the issue and review drafts, a code host's
+  sign-in); the runtime's others (a push refused, git's own words, an agent that
+  couldn't start, an account refused); and 65 refusals it makes by hand
+  (`Invalid`, the workers', pairing's, the command receipts'), many with words of
+  their own that want a code of their own. Then a refused pull request's files,
+  which its code carries as the runtime lists them in words, not their paths;
+  the window telling failures apart by `reason` and `why`, where a screen acts on
+  one, rather than by the code; a screen that reads a home's words to decide what
+  to show (`HandedBack` looks for "too large"); the phone, which shows `message`
+  until its pin moves and it words codes itself; and, should a client's words
+  change, whether a released client reads the new ones from its home, or the
+  runtime keeps the old sentence for it, a decision the test that holds each
+  sentence will ask for.
+
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
   tells main, 25 main tells it), is one entry in `apps/desktop/src/channels.ts`
@@ -625,6 +666,7 @@ work in flight follows, rather than a refactor under it.
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Places the fake agent reads Althar's words to know what turn it is | 36 (1 Dec); 21 after 3.4's first slice | `measures.json` |
+| Errors the runtime sends with no code | 124 on 1 Dec (71 it makes, 53 reasons the person can put right); 102 after 3.6's first slice (65 and 37) | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
@@ -681,6 +723,10 @@ work in flight follows, rather than a refactor under it.
   home has, and one of another major says which to update. Left from it: a
   newer client's payload to an older home, the phone's side once its pin
   moves, and the three unions still closed.
+- **3.6** has its first slice (above): an error carries a code, which the window
+  and the command line say in their own words, and a released client reads the
+  same sentence as before. Left from it: the other errors' codes, the window's
+  switches on `reason`, and the phone.
 - **Next:** 2.3's edges decided, so what the lifecycles forbid can be
   refused; then the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
   first slice, 2.3's tasks, runs and attention requests, and 2.2's second
