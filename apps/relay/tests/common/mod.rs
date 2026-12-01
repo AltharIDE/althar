@@ -206,6 +206,13 @@ pub struct World {
 
 impl World {
     pub fn new() -> Self {
+        // RELAY_TEST_LOG=1 shows the nodes' logs, for when a test needs explaining.
+        if std::env::var_os("RELAY_TEST_LOG").is_some() {
+            let _ = tracing_subscriber::fmt()
+                .with_test_writer()
+                .with_max_level(tracing::Level::DEBUG)
+                .try_init();
+        }
         let Ok(folder) = tempfile::tempdir() else {
             panic!("a temporary folder");
         };

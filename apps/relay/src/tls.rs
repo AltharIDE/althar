@@ -252,6 +252,20 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Prefixed<S> {
         Pin::new(&mut self.inner).poll_write(context, buffer)
     }
 
+    // rustls queues a handshake's records as separate chunks and writes them with one vectored write; without
+    // this, only the first would go, and a failed handshake's last-gasp alert, written once, would be lost.
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffers: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write_vectored(context, buffers)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_flush(context)
     }
@@ -275,6 +289,33 @@ mod tests {
         let mut read = String::new();
         assert!(stream.read_to_string(&mut read).await.is_ok());
         assert_eq!(read, "client hello and the rest");
+    }
+
+    #[tokio::test]
+    async fn passes_vectored_writes_through_so_queued_records_go_together() {
+        let Ok(listener) = tokio::net::TcpListener::bind("127.0.0.1:0").await else {
+            panic!("a port");
+        };
+        let Ok(address) = listener.local_addr() else {
+            panic!("an address");
+        };
+        let Ok(socket) = tokio::net::TcpStream::connect(address).await else {
+            panic!("a connection");
+        };
+        let Ok((mut far, _)) = listener.accept().await else {
+            panic!("accepted");
+        };
+        let mut stream = Prefixed::new(Vec::new(), socket);
+        assert!(stream.is_write_vectored());
+        let slices = [
+            io::IoSlice::new(b"server hello, "),
+            io::IoSlice::new(b"then the alert"),
+        ];
+        let written = stream.write_vectored(&slices).await.unwrap_or(0);
+        assert_eq!(written, 28);
+        let mut read = [0u8; 28];
+        assert!(far.read_exact(&mut read).await.is_ok());
+        assert_eq!(&read, b"server hello, then the alert");
     }
 
     #[test]

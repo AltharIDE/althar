@@ -432,8 +432,60 @@ impl End {
     }
 }
 
-/// HTTP/2's connection, polled by its own task until the link closes or `kill` fires.
-type Driver = JoinHandle<Result<(), h2::Error>>;
+/// HTTP/2's connection, polled by a task of its own until it ends or is killed.
+struct Driver {
+    task: Option<JoinHandle<Result<(), h2::Error>>>,
+    kill: CancellationToken,
+}
+
+impl Driver {
+    fn spawn<T>(mut connection: h2::client::Connection<T, Bytes>) -> Self
+    where
+        T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let kill = CancellationToken::new();
+        let task = tokio::spawn({
+            let kill = kill.clone();
+            async move {
+                tokio::select! {
+                    result = &mut connection => result,
+                    () = kill.cancelled() => Ok(()),
+                }
+            }
+        });
+        Self {
+            task: Some(task),
+            kill,
+        }
+    }
+
+    /// Resolves when the connection ends; never, once it has said so.
+    async fn ended(&mut self) -> Result<(), String> {
+        let Some(task) = self.task.as_mut() else {
+            return std::future::pending().await;
+        };
+        let result = task.await;
+        self.task = None;
+        match result {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Lets the connection end on its own for up to `grace`, then drops it.
+    async fn close(mut self, grace: Duration) {
+        if let Some(task) = self.task.as_mut()
+            && tokio::time::timeout(grace, task).await.is_ok()
+        {
+            self.task = None;
+        }
+        self.kill.cancel();
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+    }
+}
 
 async fn run(
     node: Arc<Node>,
@@ -442,7 +494,7 @@ async fn run(
     address: IpAddr,
 ) {
     let started = start_http2(tls, node.config.limits.link_hello).await;
-    let (sender, ping_pong, driver, kill, control) = match started {
+    let (sender, ping_pong, mut driver, control) = match started {
         Ok(started) => started,
         Err(error) => {
             debug!(link = %accepted.id, %error, "the link's HTTP/2 didn't start");
@@ -507,7 +559,6 @@ async fn run(
         draining: false,
     };
     let (messages, reader) = read_control(control_reader);
-    let mut driver = driver;
     let end = supervisor
         .watch(
             messages,
@@ -515,16 +566,7 @@ async fn run(
             &mut driver,
         )
         .await;
-    close(
-        &node,
-        &handle,
-        supervisor.control,
-        end,
-        driver,
-        kill,
-        reader,
-    )
-    .await;
+    close(&node, &handle, supervisor.control, end, driver, reader).await;
     node.metrics.link_closes.get(end.reason()).inc();
     info!(
         home = %handle.home,
@@ -542,16 +584,7 @@ type Control = (H2Reader, SendStream<Bytes>);
 async fn start_http2(
     tls: TlsStream<Prefixed<TcpStream>>,
     within: Duration,
-) -> Result<
-    (
-        SendRequest<Bytes>,
-        PingPong,
-        Driver,
-        CancellationToken,
-        Control,
-    ),
-    OpenError,
-> {
+) -> Result<(SendRequest<Bytes>, PingPong, Driver, Control), OpenError> {
     let handshake = h2::client::Builder::new()
         .initial_window_size(STREAM_WINDOW)
         .initial_connection_window_size(CONNECTION_WINDOW)
@@ -562,16 +595,7 @@ async fn start_http2(
         .await
         .map_err(|_| OpenError::Timeout)??;
     let ping_pong = connection.ping_pong().ok_or(OpenError::Closed)?;
-    let kill = CancellationToken::new();
-    let driver = tokio::spawn({
-        let kill = kill.clone();
-        async move {
-            tokio::select! {
-                result = &mut connection => result,
-                () = kill.cancelled() => Ok(()),
-            }
-        }
-    });
+    let driver = Driver::spawn(connection);
     let control = tokio::time::timeout(within, async {
         let mut ready = sender.clone().ready().await?;
         let request = Request::builder()
@@ -589,9 +613,9 @@ async fn start_http2(
     .await
     .unwrap_or(Err(OpenError::Timeout));
     match control {
-        Ok(control) => Ok((sender, ping_pong, driver, kill, control)),
+        Ok(control) => Ok((sender, ping_pong, driver, control)),
         Err(error) => {
-            kill.cancel();
+            driver.close(Duration::ZERO).await;
             Err(error)
         }
     }
@@ -718,8 +742,8 @@ impl Supervisor {
                         }
                     }
                 }
-                result = &mut *driver => {
-                    if let Ok(Err(error)) = result {
+                result = driver.ended() => {
+                    if let Err(error) = result {
                         debug!(link = %self.handle.id, %error, "the link's connection failed");
                     }
                     return End::Closed;
@@ -818,24 +842,22 @@ async fn close(
     handle: &LinkHandle,
     mut control: SendStream<Bytes>,
     end: End,
-    mut driver: Driver,
-    kill: CancellationToken,
+    driver: Driver,
     reader: JoinHandle<()>,
 ) {
     node.router.unregister(&handle.home, &handle.id);
     lock(&handle.sender).take();
     handle.closed.cancel();
+    let mut driver = driver;
     if let Some(word) = end.last_word() {
         let _ = control.send_data(Bytes::from(word.frame()), true);
-        drop(control);
-        reader.abort();
-        // With every stream and handle gone, HTTP/2 sends what's queued, then GOAWAY, and ends on its own.
-        let _ = tokio::time::timeout(node.config.timings.close_grace, &mut driver).await;
-    } else {
-        reader.abort();
+        // The stream stays open while the frame goes out: h2 ends a connection with no streams left at once,
+        // dropping whatever was still queued. The home closes on hearing it, or the grace runs out.
+        let _ = tokio::time::timeout(node.config.timings.close_grace, driver.ended()).await;
     }
-    kill.cancel();
-    let _ = driver.await;
+    reader.abort();
+    drop(control);
+    driver.close(Duration::ZERO).await;
 }
 
 #[cfg(test)]

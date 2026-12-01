@@ -27,7 +27,7 @@ use crate::{
     node::{Node, Route},
     proxy::{self, Header},
     splice::{Limits, Meters, splice},
-    tls::{NO_APPLICATION_PROTOCOL, UNRECOGNIZED_NAME, alert},
+    tls::{LINK_ALPN, NO_APPLICATION_PROTOCOL, UNRECOGNIZED_NAME, alert},
 };
 
 /// The ALPN protocols a client may offer for passthrough: the home's HTTPS, nothing else.
@@ -122,6 +122,18 @@ async fn handle(node: Arc<Node>, mut socket: TcpStream, peer: IpAddr) {
                 .allow(&client_key(client), Instant::now())
             {
                 node.metrics.connections.get("limited").inc();
+                return;
+            }
+            // A link speaks althar-link/1 or nothing (§3): known from the ClientHello, before any handshake.
+            let offered = hello.alpn.as_ref();
+            if !offered
+                .is_some_and(|protocols| protocols.iter().any(|protocol| protocol == LINK_ALPN))
+            {
+                node.metrics
+                    .connections
+                    .get("no_application_protocol")
+                    .inc();
+                send_alert(&mut socket, NO_APPLICATION_PROTOCOL).await;
                 return;
             }
             node.metrics.connections.get("link").inc();
