@@ -462,15 +462,16 @@ const parsed = (json: string): unknown => {
  * An item's content, read from the store through its kind's schema. A field
  * of another shape reads as absent, and a list without the entries that
  * don't read; each is written back as it was kept, unless its writer changes
- * it (`storedOf`). A card written whole that doesn't read whole is none, as
- * the window leaves it out; any other kind reads as nothing where its JSON
- * isn't an object at all.
+ * it (`storedOf`). Any kind but a card reads as nothing where its JSON isn't
+ * an object at all. A card written whole that doesn't read whole reads as it
+ * was kept, for a writer to write back with what it changes, as cards were
+ * before: the window reads cards whole itself, and leaves such a one out.
  */
 export const contentOf = <K extends ThreadItemKind>(kind: K, json: string): ItemContent<K> | undefined => {
   const codec = codecs[kind] as Schema.Codec<ItemContent<K>>
   const kept = parsed(json)
   const read = Schema.decodeUnknownOption(codec)(kept)
   if (Option.isSome(read)) return carrying(read.value, kept, json)
-  if (WHOLE.has(kind)) return undefined
+  if (WHOLE.has(kind)) return isRecord(kept) ? (kept as ItemContent<K>) : undefined
   return Option.getOrUndefined(Schema.decodeUnknownOption(codec)({}))
 }

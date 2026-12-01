@@ -571,6 +571,21 @@ describe('automations', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('keeps a card that doesn’t read whole where its automation stands, and what it kept as it kept it', () =>
+    Effect.gen(function* () {
+      const automations = yield* Automations
+      const { personId: actorId } = yield* Instance
+      const sql = yield* SqlClient.SqlClient
+      const projectId = yield* opened
+      const threadId = yield* (yield* Coordinator).thread(projectId)
+      const automationId = yield* automations.propose({ projectId, threadId, actorId, definition: NOTES })
+      yield* sql`UPDATE thread_items SET content = json_set(content, '$.ask', 'odd') WHERE thread_id = ${threadId} AND kind = 'automation'`
+      yield* automations.turnOn(automationId, actorId)
+      const [card] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE thread_id = ${threadId} AND kind = 'automation'`
+      assert.deepInclude(JSON.parse(card?.content ?? '{}'), { state: 'on', ask: 'odd' })
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('refuses a run at the open pull request limit and the day’s run limit', () => {
     const clock = clockAt('2026-10-21T10:00:00Z')
     return Effect.gen(function* () {
