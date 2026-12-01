@@ -12,6 +12,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
+import { thisDevice } from '../src/device'
 import { Instance } from '../src/Instance'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
@@ -33,6 +34,12 @@ interface Listed {
   readonly inputSchema: unknown
 }
 
+/**
+ * A description as a computer with Linux reads it: a few name the computer they run on (`thisDevice`), this Mac or this PC
+ * elsewhere, and tools.md is the same on every computer that checks it.
+ */
+const asOnLinux = (description: string) => description.replaceAll(thisDevice(), thisDevice('linux'))
+
 /** Each tool a session is offered, in the order it is offered them. */
 const offered = (access: ToolAccess) =>
   Effect.gen(function* () {
@@ -46,7 +53,7 @@ const offered = (access: ToolAccess) =>
       try {
         return (await client.listTools()).tools.map((tool): Listed => ({
           name: tool.name,
-          description: tool.description ?? '',
+          description: asOnLinux(tool.description ?? ''),
           inputSchema: tool.inputSchema,
         }))
       } finally {
