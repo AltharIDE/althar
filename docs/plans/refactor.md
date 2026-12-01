@@ -452,7 +452,7 @@ Its first slices start beside Phase 1.
   are its call's `thread_id` and `provider_session_id`, read by 14. The
   migration fills them from the JSON, reading only the rows that have one
   (2.8 s on a store of 400,000 items), and the JSON keeps them for a release.
-  `json_extract` in the runtime went from 399 to 364. Tests start from a
+  `json_extract` in the runtime went from 399 to 363. Tests start from a
   store the release before made: by the store's migrations (`schema.test.ts`)
   and through the runtime (`storeBefore.test.ts`). Fixed on the way, as the
   writes were typed: a message whose links Althar unfurled kept only its words
@@ -756,7 +756,7 @@ work in flight follows, rather than a refactor under it.
 | Share of commits touching the contract | 27% | by hand |
 | Edits to add one RPC | 7, five of them mechanical | by hand |
 | Runtime modules on a value import cycle | 45 (cycles of 28, 8, 6 and 3) | `measures.json`, and lint |
-| `json_extract` calls in the runtime | 372; 399 on 1 Dec, 364 after 2.4's first slice | `measures.json` |
+| `json_extract` calls in the runtime | 372; 399 on 1 Dec, 363 after 2.4's first slice | `measures.json` |
 | Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2 | `measures.json`, and lint for code hosts |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
