@@ -32,8 +32,8 @@
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
       "baseline": 180,
       "detail": {
-        "it.live": 3223,
-        "it.effect": 565
+        "it.live": 3229,
+        "it.effect": 574
       }
     },
     "runtime-node-attempt-writers": {
