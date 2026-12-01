@@ -1,29 +1,19 @@
 import { windowFolderOf } from './windowFolder'
 import { readFileSync } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
-
-import { chosenWorktrees, taskRoot as taskRootOf } from '@althar/runtime/locations'
+import { join } from 'node:path'
 
 import { locations as locationsOf } from './locations'
-import { checkPick, earlierWith, makeFolder, stateOf } from './taskFolders'
 import { startHomeConnections } from './homes/main'
 
-import { type AppIcon, DEFAULT_APP_ICON, isAppIcon, readAppIcon, writeAppIcon } from './appIcon'
-import type { TaskFolders } from './appPreferences'
 import { FIRST_CHROME_WAIT } from './desktopChrome'
 import { keepingAwake } from './awake'
 import { openFromEdge } from './bringForward'
-import { attachedOf, clipboardPaths, pastedOf, rawFormat } from './attachments'
-import { tokenIn } from './clipboard'
 import { startDictation } from './dictation'
 import { isEdgePlace } from './edge'
 import { type Edge, startEdge } from './edgeWindows'
-import { loginItemOf, opensAtLogin } from './loginItem'
-import { startedAtLogin, startLaunch } from './launch'
+import { startAtLogin, startedAtLogin, startLaunch } from './launch'
 import { startLogs } from './logs'
-import { isPlace, showPlace } from './storage'
 import { setAppMenu } from './menu'
 import { dockCount, notificationsShown, soundOf, tells } from './notify'
 import { idle, isQuitAnswer, type QuitAnswer, type QuitQuestion, type Work, workIn } from './quitWork'
@@ -45,31 +35,27 @@ import type { Shot } from '@althar/runtime'
 import { pageWindow } from './screenshotWindow'
 import { takeScreenshot } from './screenshots'
 import { startReports } from './report/reports'
-import { clonePlaceFor, findRepositories, foundIds, forWindow, placesFor, shownAt, stillFound } from '@althar/runtime/repositories'
-import { alertSounds, playSound } from './sounds'
 import { checkNow, startUpdates } from './updater'
 import type { UpdateGlance, Updates } from './updates'
 import { startUsage } from './usage'
 import { startCrashReports } from './crashes'
+import { answerFolders } from './folders'
+import { answerPlaces, taskFoldersAtStart } from './places'
+import { answerSeals } from './sealing'
+import { answerSystem } from './system'
+import { workerHome } from './workerHome'
 import { ownersIn, type RuntimeMessage, runtimeProcess } from './runtimeProcess'
 import { outsideOf } from './browser/addresses'
 import { browserAgent } from './browser/devices'
 import { type Bridge, bridgeOf } from './browser/bridge'
 import { handlePages } from './browser/ipc'
 import { ownersOnDisk, partitionsIn, type Pages, startPages } from './browser/pages'
-import { workerPreviews } from './browser/workerPreview'
-import { saveWorkerSnapshot } from './workerSnapshot'
-// Where each editor is, from the runtime's list of them, so its icon can be drawn here.
-import { bundleOf } from '../runtime/editors'
 
 import {
   app,
   BrowserWindow,
-  clipboard,
   crashReporter,
-  dialog,
   Menu,
-  nativeImage,
   globalShortcut,
   Notification,
   powerMonitor,
@@ -84,17 +70,8 @@ import {
 
 import { appMenu } from './windowOptions'
 import { startWindows } from './windows'
-import { answer, answerLocal, hear, hearOnce, stopHearing, tell } from './ipc'
-import {
-  keyringIsSafe,
-  protectConnectionCredential,
-  keyringUnavailable,
-  passwordStore,
-  sealFailure,
-  sealWithPortal,
-  sealsWithPortal,
-  withPortalFeature,
-} from './keyring'
+import { answer, hear, hearOnce, stopHearing, tell } from './ipc'
+import { protectConnectionCredential, passwordStore, sealsWithPortal, withPortalFeature } from './keyring'
 
 /*
  * Electron's main process (docs/architecture/02): windows, the app's
@@ -176,17 +153,8 @@ const usageTarget = fakePostHog === '' ? __ALTHAR_USAGE__ : { key: 'phc_fake', h
 /** The profile and worktrees, as the command-line client has them: a Flatpak's home is a fresh empty one each run, so it keeps worktrees beside its profile (locations.ts). */
 const locations = () => locationsOf(process.env, process.platform, homedir())
 
-/* Where new tasks' folders go (DEV-145, taskFolders.ts): ALTHAR_WORKTREES, else the folder chosen in Settings where it can be used now, else
- * where the platform keeps them. The Flatpak keeps them beside its profile, the only place both sides of it share (ADR-027), and offers no
- * other. Read from the profile as Althar starts, before the runtime does; the runtime is told each time it changes. */
-const sandboxed = process.env.FLATPAK_ID !== undefined
-const envTaskFolders = process.env.ALTHAR_WORKTREES === '' ? undefined : process.env.ALTHAR_WORKTREES
-const defaultTaskFolders = () => locationsOf({ ...process.env, ALTHAR_WORKTREES: '' }, process.platform, homedir()).worktrees
-const taskRoot = taskRootOf(
-  sandboxed ? locations().worktrees : (envTaskFolders ?? defaultTaskFolders()),
-  sandboxed || envTaskFolders !== undefined ? null : chosenWorktrees(locations().profile),
-  () => performance.now(),
-)
+/* Where new tasks' folders go, read from the profile as Althar starts, before the runtime does (places.ts). */
+const taskFolders = taskFoldersAtStart(locations)
 
 // Althar is the name windows, window managers and the desktop see, whichever way the app was started.
 app.setName('Althar')
@@ -337,7 +305,7 @@ const windows = startWindows({
     if (process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
   },
   opened: usage.windowOpened,
-  preview: (window, url) => showWorkerPreview(window, url),
+  preview: (window, url) => worker.preview(window, url),
 })
 let edge: Edge | undefined
 
@@ -364,7 +332,7 @@ const onThisComputer = (id: number) => homes.state(id).current.kind === 'local'
 const runtime = runtimeProcess({
   entry: join(here, '../runtime/runtime.js'),
   profile: () => locations().profile,
-  taskRoot,
+  taskRoot: taskFolders.root,
   logs,
   mark: launch.mark,
   firstScreenDrawn: launch.drawn,
@@ -468,34 +436,6 @@ const nudged = (event: AttentionEvent) => {
   notification.show()
 }
 
-/** Seals a secret for the runtime, or opens one it kept, and answers with the result or why not. */
-const seal = (message: RuntimeMessage, child: UtilityProcess) => {
-  if (message.requestId === undefined || typeof message.value !== 'string') return
-  const { requestId, value } = message
-  if (portal)
-    return void sealWithPortal(message.type === 'seal', value, safeStorage, process.platform).then((reply) =>
-      child.postMessage({ type: 'sealed', requestId, ...reply }),
-    )
-  // On Linux a keyring may be missing: Electron would fall back to plain text (basic_text), which is no seal at all, so it fails like a missing keychain would.
-  const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : 'keychain'
-  if (!safeStorage.isEncryptionAvailable() || !keyringIsSafe(process.platform, backend)) {
-    // Marked: these words are the person's — the window shows them verbatim, and nothing else from here (words.ts).
-    return child.postMessage({ type: 'sealed', requestId, error: keyringUnavailable(process.platform), keyring: true })
-  }
-  try {
-    child.postMessage({
-      type: 'sealed',
-      requestId,
-      value:
-        message.type === 'seal'
-          ? safeStorage.encryptString(value).toString('base64')
-          : safeStorage.decryptString(Buffer.from(value, 'base64')),
-    })
-  } catch (error) {
-    child.postMessage({ type: 'sealed', requestId, ...sealFailure(message.type === 'seal' ? 'seal' : 'open', error) })
-  }
-}
-
 /** Takes a screenshot an agent asked for, offscreen, and answers with it or why not (screenshots.ts). */
 const screenshot = (message: RuntimeMessage, child: UtilityProcess) => {
   const { requestId, shot } = message
@@ -512,8 +452,7 @@ const pageCall = (message: RuntimeMessage, child: UtilityProcess) => {
   if (typeof message.requestId === 'string' && bridge === undefined && message.type === 'page')
     child.postMessage({ type: 'page-done', requestId: message.requestId, error: 'Althar’s pages aren’t ready yet.' })
 }
-runtime.hear('seal', seal)
-runtime.hear('open', seal)
+answerSeals(runtime, portal)
 runtime.hear('screenshot', screenshot)
 runtime.hear('page', pageCall)
 runtime.hear('page-cancel', pageCall)
@@ -541,279 +480,29 @@ if (__ALTHAR_TEST_HOOKS__)
     listenAs: (port: number) => void runtime.listening.add(port),
   })
 
-const workerHomePort = async (window: BrowserWindow, signal: AbortSignal) => {
-  const id = window.webContents.id
-  if (homes.state(id).current.kind !== 'local') return homes.previewPort(id, signal)
-  return runtime.port()
-}
-const showWorkerPreview = workerPreviews(workerHomePort)
-const copyWorkerSnapshot = saveWorkerSnapshot(workerHomePort)
-answer('althar:save-worker-snapshot', async (event, value: unknown) => {
-  if (!windows.mine(event.sender)) throw new Error('Select the task from the Althar window.')
-  const window = BrowserWindow.fromWebContents(event.sender)
-  if (window === null) return
-  await copyWorkerSnapshot(window, value)
+/* A worker's preview and a copy of its files, through the window's home (workerHome.ts). */
+const worker = workerHome({
+  onThisComputer,
+  homePort: (id, signal) => homes.previewPort(id, signal),
+  localPort: runtime.port,
+  mine: windows.mine,
 })
 
-/**
- * Shows the icon on the Dock, where there is one: while Althar runs, the Dock
- * shows this rather than the app's own. A missing picture reads as an empty
- * image, which would blank the Dock, so it fails instead.
- */
-const showIcon = (icon: AppIcon) => {
-  const picture = nativeImage.createFromPath(join(here, '../../resources/icons', `${icon}.png`))
-  if (picture.isEmpty()) throw new Error(`Althar has no picture for the icon ${icon}.`)
-  app.dock?.setIcon(picture)
-}
+/* Folders and files the window hands the runtime, each as a grant (folders.ts). */
+answerFolders({ onThisComputer, allow: runtime.allowFolder })
 
-/** The chosen icon on the Dock at start; where its picture is gone, the default's; where that is too, the app's own. */
-const showChosenIcon = async () => {
-  const chosen = await readAppIcon(locations().profile)
-  for (const icon of [chosen, DEFAULT_APP_ICON]) {
-    try {
-      return showIcon(icon)
-    } catch {
-      // The next one.
-    }
-  }
-}
-
-answerLocal(onThisComputer, 'althar:pick-folder', async (event, purpose: unknown) => {
-  const window = BrowserWindow.fromWebContents(event.sender)
-  // An account's folder is often hidden, as ~/.codex-work is: those show too.
-  const options =
-    purpose === 'account'
-      ? {
-          properties: ['openDirectory' as const, 'showHiddenFiles' as const],
-          message: 'Choose the folder the agent keeps this account’s sign-in in',
-          defaultPath: homedir(),
-        }
-      : { properties: ['openDirectory' as const], message: 'Choose a folder in a git repository' }
-  const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
-  const path = result.canceled ? undefined : result.filePaths[0]
-  return path === undefined ? null : runtime.allowFolder(path)
+/* Where Althar keeps its data, and where new tasks' folders go (places.ts). */
+answerPlaces({
+  profile: () => locations().profile,
+  logs,
+  taskFolders,
+  preferences,
+  told: (chosen) => runtime.post({ type: 'task-root', chosen }),
+  onThisComputer,
 })
 
-// Folders for a new project, several at once: a grant for each, in the order chosen.
-answerLocal(onThisComputer, 'althar:pick-folders', async (event) => {
-  const window = BrowserWindow.fromWebContents(event.sender)
-  const options = { properties: ['openDirectory' as const, 'multiSelections' as const], message: 'Choose the project’s folders' }
-  const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
-  if (result.canceled) return []
-  const grants = await Promise.all(result.filePaths.map(runtime.allowFolder))
-  return grants.filter((grant) => grant !== null)
-})
-
-// Where a new project's new repository goes: the folder it is made in, named after the project, and a grant for that folder.
-answerLocal(onThisComputer, 'althar:pick-place', async (event, name: unknown) => {
-  const window = BrowserWindow.fromWebContents(event.sender)
-  const options = {
-    properties: ['openDirectory' as const, 'createDirectory' as const],
-    title: 'Choose where to make the repository',
-    message: typeof name === 'string' && name !== '' ? `Choose the folder ${name} goes in` : 'Choose the folder the repository goes in',
-    buttonLabel: 'Make it here',
-    defaultPath: homedir(),
-  }
-  const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
-  const path = result.canceled ? undefined : result.filePaths[0]
-  return path === undefined ? null : runtime.allowFolder(path)
-})
-
-// A folder dropped on the window, by the path the preload read from the drop: only a folder on disk gets a grant.
-answerLocal(onThisComputer, 'althar:grant-dropped', async (_event, path: unknown) => {
-  if (typeof path !== 'string' || path === '') return null
-  const found = await stat(path).catch(() => undefined)
-  return found?.isDirectory() === true ? runtime.allowFolder(path) : null
-})
-
-// A file or folder added to a message, by the path the preload read from the drop or the picker: measured, and granted where a message may carry it.
-answerLocal(onThisComputer, 'althar:attach', async (_event, path: unknown) => {
-  if (typeof path !== 'string' || path === '') return null
-  return attachedOf(path, runtime.allowFolder)
-})
-
-// The files copied in the file manager and pasted into a message, as the clipboard names them: each as one dropped.
-answerLocal(onThisComputer, 'althar:attach-pasted', async () => {
-  const paths = await clipboardPaths(async (format, raw) => {
-    const type = raw ? rawFormat(format) : format
-    for (const item of await clipboard.read()) {
-      if (!item.types.includes(type)) continue
-      const got = await item.getType(type)
-      if (got instanceof Blob) return Buffer.from(await got.arrayBuffer())
-    }
-    return null
-  }, process.platform)
-  return Promise.all(paths.map((path) => pastedOf(path, runtime.allowFolder)))
-})
-
-/* The repositories the first screen and a new project offer, by the id the window has for each: only these are granted by id. */
-const foundHere = foundIds()
-
-// The repositories where people keep code on this computer, for the first screen and a new project: each by an id, never by its path.
-answerLocal(onThisComputer, 'althar:find-repositories', async () => {
-  // The end-to-end tests give a home of their own, so what the tester keeps isn't offered.
-  const home = process.env.ALTHAR_CODE_HOME || homedir()
-  const found = await findRepositories(placesFor(home, process.platform))
-  return forWindow(found, home, foundHere.idOf)
-})
-
-// Where the person lets Althar into a folder the system keeps closed, as macOS keeps Documents and Desktop: false off a Mac, where there's no such place.
-answer('althar:open-folder-access', async () => {
-  if (process.platform !== 'darwin') return false
-  await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders').catch(() => undefined)
-  return true
-})
-
-// Where a clone for a new project goes, as the person knows the place, and a grant for it; null where there is nowhere usual, and the person is asked.
-answer('althar:clone-place', async () => {
-  const home = process.env.ALTHAR_CODE_HOME || homedir()
-  const places = placesFor(home, process.platform)
-  const path = await clonePlaceFor(await findRepositories(places), places)
-  const grant = path === null ? null : await runtime.allowFolder(path)
-  // The place is read with its links followed, as the home may not be (a Mac's /var is /private/var): each is shown from ~.
-  const real = await realpath(home).catch(() => home)
-  return path === null || grant === null ? null : { grant, where: shownAt(path, path.startsWith(real) ? real : home) }
-})
-
-// Another place for it, chosen by the person: as above, or null where they cancel.
-answer('althar:pick-clone-place', async (event) => {
-  const window = BrowserWindow.fromWebContents(event.sender)
-  const home = process.env.ALTHAR_CODE_HOME || homedir()
-  const options = {
-    properties: ['openDirectory' as const, 'createDirectory' as const],
-    title: 'Choose where to clone it',
-    message: 'Choose the folder the repository is cloned into',
-    buttonLabel: 'Clone here',
-    defaultPath: home,
-  }
-  const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
-  const path = result.canceled ? undefined : result.filePaths[0]
-  const grant = path === undefined ? null : await runtime.allowFolder(path)
-  return path === undefined || grant === null ? null : { grant, where: shownAt(path, home) }
-})
-
-// A grant for one of them, once the person ticks or adds it: one main found, still where it was found, and nothing else.
-answerLocal(onThisComputer, 'althar:grant-found', async (_event, id: unknown) => {
-  const repository = typeof id === 'string' ? foundHere.found(id) : undefined
-  const path = repository === undefined ? null : await stillFound(repository)
-  return path === null ? null : runtime.allowFolder(path)
-})
-
-// About › Storage (DEV-147): where Althar keeps its data, and the system's file manager opened on one. How big each is, the runtime measures. The window names a place by id, never by path.
-const storagePlaces = () => ({ profile: locations().profile, logs: logs.dir, worktrees: taskRoot.root() })
-answer('althar:storage-places', () => storagePlaces())
-answer('althar:storage-show', async (_event, place: unknown) => {
-  if (!isPlace(place)) throw new Error(`Althar keeps nothing in ${String(place)}.`)
-  await showPlace(storagePlaces(), place, (path) => shell.openPath(path))
-})
-
-/*
- * Where new tasks' folders go (DEV-145): the state as it is now, read each time the window asks (as Settings opens and the window
- * comes back to the front), so a drive taken out or put back shows. Reading changes nothing: the runtime checks the chosen folder
- * itself as it makes each task's folder, and is told only when the person chooses another. Folders already made stay where they are.
- */
-const stateNow = async (): Promise<TaskFolders> => {
-  await preferences.read
-  return stateOf({
-    chosen: taskRoot.chosen,
-    env: envTaskFolders,
-    fallback: taskRoot.fallback,
-    earlier: preferences.now().taskFoldersEarlier,
-    sandboxed,
-    home: homedir(),
-    platform: process.platform,
-  })
-}
-
-/* One change of place at a time, in the order asked: each kept, then told to the runtime, before the next begins. A read waits for
- * the changes asked before it, so it never answers with a place already left. */
-let changing: Promise<unknown> = Promise.resolve()
-const taskFolders = () => changing.then(stateNow)
-
-/** Keeps the person's choice, null for the default, with the place left among the earlier ones; then the state as it now stands. */
-const keepTaskFolders = (chosen: string | null) => {
-  const kept = changing.then(async () => {
-    await preferences.read
-    const earlier = earlierWith(preferences.now().taskFoldersEarlier, taskRoot.root(), chosen ?? taskRoot.fallback)
-    const keptEarlier = await writeAppPreference(locations().profile, 'taskFoldersEarlier', earlier)
-    const keptChosen = await writeAppPreference(locations().profile, 'taskFolders', chosen)
-    preferences.hold({ taskFolders: keptChosen, taskFoldersEarlier: keptEarlier })
-    taskRoot.choose(keptChosen)
-    runtime.post({ type: 'task-root', chosen: keptChosen })
-    logs.info('Task folders chosen', { chosen: keptChosen })
-    return stateNow()
-  })
-  changing = kept.catch(() => undefined)
-  return kept
-}
-
-answer('althar:task-folders', () => taskFolders())
-
-// Another folder, from the system's picker: checked, made with Althar's mark, kept. A refusal says why in a line; a cancel is null.
-answerLocal(onThisComputer, 'althar:choose-task-folders', async (event) => {
-  if (envTaskFolders !== undefined || sandboxed) return { refused: 'Where task folders go is set outside Althar here.' }
-  const window = BrowserWindow.fromWebContents(event.sender)
-  const options = {
-    properties: ['openDirectory' as const, 'createDirectory' as const],
-    title: 'Choose where task folders go',
-    message: 'Althar makes a folder named Althar in the one you choose.',
-    buttonLabel: 'Choose',
-    defaultPath: dirname(taskRoot.root()),
-  }
-  const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
-  const picked = result.canceled ? undefined : result.filePaths[0]
-  if (picked === undefined) return null
-  await preferences.read
-  const { taskFolders: chosen, taskFoldersEarlier } = preferences.now()
-  const known = [taskRoot.fallback, taskRoot.root(), ...taskFoldersEarlier, ...(chosen === null ? [] : [chosen])]
-  const checked = await checkPick(picked, { home: homedir(), profile: locations().profile, known, platform: process.platform })
-  if ('refused' in checked) return checked
-  await makeFolder(checked.folder)
-  return keepTaskFolders(checked.folder)
-})
-
-// Back to where the platform keeps them.
-answer('althar:default-task-folders', () => keepTaskFolders(null))
-
-// Opens the folder in the system's file manager; fails with what the system said, as where a drive isn't connected.
-answer('althar:show-task-folders', async () => {
-  const { folder } = await taskFolders()
-  const failed = await shell.openPath(folder)
-  if (failed !== '') throw new Error(failed)
-})
-
-// The icon the person chose, or null where there is no Dock to show one; and a new one, shown on the Dock, then kept. Anything else fails, and the window says so.
-answer('althar:app-icon', () => (app.dock === undefined ? null : readAppIcon(locations().profile)))
-answer('althar:set-app-icon', async (_event, icon: unknown) => {
-  if (!isAppIcon(icon)) throw new Error(`Althar has no icon ${String(icon)}.`)
-  showIcon(icon)
-  await writeAppIcon(locations().profile, icon)
-})
-
-/*
- * Althar opening at login, in the background, as the person's switch says (loginItem.ts): told to the system as it
- * changes, only from a packaged app, since a development build would open Electron itself at every login.
- */
-const startAtLogin = (on: boolean) => {
-  if (app.isPackaged && opensAtLogin(process.platform)) app.setLoginItemSettings(loginItemOf(on, process.platform))
-}
-
-// An editor's icon, as Finder draws it, by its id; null for one not found. Only editors Althar knows are drawn.
-answerLocal(onThisComputer, 'althar:editor-picture', async (_event, id: unknown) => {
-  const path = typeof id === 'string' ? bundleOf(id) : null
-  if (path === null) return null
-  const picture = await nativeImage
-    .createThumbnailFromPath(path, { width: 128, height: 128 })
-    .catch(() => app.getFileIcon(path, { size: 'normal' }))
-  return picture.isEmpty() ? null : picture.toDataURL()
-})
-
-// The Mac's alert sounds a notification can play, and one played once, as Settings offers them.
-answer('althar:sounds', () => alertSounds())
-answer('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
-
-// A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone.
-answerLocal(onThisComputer, 'althar:clipboard-token', async () => tokenIn(await clipboard.readText()))
+/* What the window asks of the system around it: the Dock's icon, an editor's, alert sounds, a token on the clipboard (system.ts). */
+const system = answerSystem({ here, profile: () => locations().profile, onThisComputer })
 
 // An update ready to install, as a window shows it (null where the app doesn't update, as in development); and restarting into it, at the person's word, only while no work runs.
 answer('althar:update', () => updates?.glance() ?? null)
@@ -940,7 +629,7 @@ void ready.then(() => {
     },
   })
   void preferences.read.then(() => pages?.moment('started')).catch(() => undefined)
-  void showChosenIcon()
+  void system.showChosenIcon()
   // Plugged in or on battery changes whether the Mac is held awake.
   powerMonitor.on('on-battery', awake.powerChanged)
   powerMonitor.on('on-ac', awake.powerChanged)

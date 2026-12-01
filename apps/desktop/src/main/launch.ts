@@ -3,7 +3,7 @@ import { app } from 'electron'
 import { keepCompiledNow } from '../compileCache'
 import { hear } from './ipc'
 import { watchLag } from './lag'
-import { openedAtLogin } from './loginItem'
+import { loginItemOf, openedAtLogin, opensAtLogin } from './loginItem'
 import type { Logs } from './logs'
 
 /*
@@ -11,7 +11,8 @@ import type { Logs } from './logs'
  * each step the window and the runtime reach, from that start, and each few
  * seconds in which this thread ran late. And its first screen, drawn or not
  * to come, which work in the background waits for: the runtime's, the
- * updater's, and keeping what this launch compiled for the next.
+ * updater's, and keeping what this launch compiled for the next. Whether the
+ * system opened it at login, and whether it opens the next at login.
  */
 
 /** How long after the first screen what was compiled is written, so it doesn't compete with the screen's first reads. */
@@ -62,3 +63,11 @@ export const startLaunch = (logs: Pick<Logs, 'info' | 'warn'>, tellRuntime: () =
 export const startedAtLogin = () =>
   app.isPackaged &&
   openedAtLogin(process.platform, process.argv, process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAtLogin)
+
+/*
+ * Althar opening at login, in the background, as the person's switch says (loginItem.ts): told to the system as it
+ * changes, only from a packaged app, since a development build would open Electron itself at every login.
+ */
+export const startAtLogin = (on: boolean) => {
+  if (app.isPackaged && opensAtLogin(process.platform)) app.setLoginItemSettings(loginItemOf(on, process.platform))
+}
