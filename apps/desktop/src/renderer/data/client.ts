@@ -33,7 +33,6 @@ import {
   type CodeFound,
   type CodePlace,
   type CodeText,
-  type DocumentText,
   type DomMessagePort,
   domPort,
   untraced,
@@ -43,13 +42,10 @@ import {
   type FolderHeld,
   type FoldersFreed,
   type FolderWait,
-  type OutputText,
   type PlaceOutcome,
   type TaskPlace,
   type ReviewVerdict,
   type ThreadItem,
-  type ThreadSnapshot,
-  type UndoTurnResult,
   type WatchEvent,
   PictureApi,
   WorkerPreviewApi,
@@ -149,15 +145,6 @@ interface Written {
   readonly connection?: ConnectionInfo
   /** Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last. */
   readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
-  readonly getSearchFiles: (threadId: string) => Promise<{ readonly files: ReadonlyArray<string> }>
-  /** The thread, with the newest `limit` items before `before`. */
-  /** A task's thread; `fresh` reads the files it changed from git, for the person looking at them. */
-  readonly getThread: (
-    threadId: string,
-    page?: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean },
-  ) => Promise<ThreadSnapshot>
-  /** One item of a thread; null for one it keeps for Althar and never shows. */
-  readonly getThreadItem: (threadId: string, itemId: string) => Promise<ThreadItem | null>
   /**
    * Several items of a thread in one call, as `getThreadItem` reads each: by id, null for one it keeps for Althar and
    * never shows, or that has gone. Asked of more than one call takes, it reads in as many.
@@ -169,12 +156,6 @@ interface Written {
    * returns, as it returned it.
    */
   readonly behind: <A>(start: () => A) => A
-  /** What a command in a thread printed, as kept once it ended. */
-  readonly readOutput: (threadId: string, itemId: string) => Promise<OutputText>
-  /** What a command a thread's session left running has printed so far. */
-  readonly readBackgroundOutput: (threadId: string, id: string) => Promise<OutputText>
-  /** A markdown document an agent in a thread wrote, as it is now in the task's worktree. */
-  readonly readDocument: (threadId: string, path: string) => Promise<DocumentText>
   /** One file a task changed, as a diff from its base to its worktree; with `untouched`, one it left as it was, every line unchanged. */
   readonly getFileDiff: (taskId: string, path: string, untouched?: boolean) => Promise<FileDiff>
   /** What the reviews of a task's run found, each where it is in the change now: the run of the review reported in `review`, else the latest. */
@@ -241,19 +222,6 @@ interface Written {
   readonly keepTheModel: (itemId: string) => Promise<void>
   /** Puts the move Auto made again, after Keep. */
   readonly undoTheModelMove: (itemId: string) => Promise<void>
-  readonly interrupt: (threadId: string) => Promise<void>
-  /** Tries the thread's last turn again, where it failed: what the person said in it goes again. */
-  readonly tryAgain: (threadId: string) => Promise<void>
-  /** Asks the thread's agent to compact its context, after what it was told before. */
-  readonly compact: (threadId: string) => Promise<void>
-  /** Clears the view of the coordinator's thread: it starts here, and the coordinator keeps the conversation. */
-  readonly clearView: (threadId: string) => Promise<void>
-  /** Reads the conversation before a cleared view in the thread's place, or puts it away. */
-  readonly showEarlier: (threadId: string, open: boolean) => Promise<void>
-  /** Takes back a cleared view: the whole thread shows again. */
-  readonly undoClearView: (threadId: string) => Promise<void>
-  /** Ends the coordinator's session and deletes its conversation. It can't be undone. */
-  readonly forgetConversation: (threadId: string) => Promise<void>
   /** Stops a task: every agent on it, and the step it was on waits until it is resumed. */
   readonly stopTask: (taskId: string) => Promise<void>
   /** Resolve now: a task's conflict with its default branch asked of its lead, whatever kept it from being asked. */
@@ -272,9 +240,6 @@ interface Written {
   readonly keepTaskForLater: (taskId: string) => Promise<void>
   /** Gives the task another title, in any state; its slug, branch and folder stay. */
   readonly renameTask: (taskId: string, title: string) => Promise<void>
-  /** Takes back a message still waiting its turn, by its item. */
-  readonly takeBack: (itemId: string) => Promise<void>
-  readonly undoTurn: (itemId: string) => Promise<UndoTurnResult>
   /** The person's answer to a permission; with `always`, kept in the project's rules by that scope, one of those offered. */
   readonly answer: (input: {
     readonly attentionId: string
@@ -312,16 +277,10 @@ interface Written {
   /** Posts a review the lead drafted, or one that wasn't posted, again: its card says how it went. */
   readonly postReviewDraft: (draftId: string) => Promise<void>
   readonly discardReviewDraft: (draftId: string) => Promise<void>
-  /** Trusts a bot in a task's project, from the thread where it spoke: its leads hear it from then on (code-hosts § Review and triage bots). */
-  readonly trustBot: (taskId: string, login: string) => Promise<void>
   /** Folders account switchers keep the agent's accounts in, not added yet. */
   readonly findAccounts: (agentId: string) => Promise<ReadonlyArray<FoundAccount>>
   /** What to tell the lead so its branch takes the pull request's commits in by merging; they are fetched to its worktree first. */
   readonly mergeNote: (taskId: string, url?: string) => Promise<string>
-  /** Stops a command the session on a thread left running. */
-  readonly stopBackground: (threadId: string, id: string) => Promise<void>
-  /** Clears one that ended by itself from the list. */
-  readonly clearBackground: (threadId: string, id: string) => Promise<void>
   /** What a terminal prints, from what it printed so far, until it ends or `stop` is called; `onEnd` once the stream ends either way but `stop`. */
   readonly attachTerminal: (id: string, onChunk: (chunk: TerminalChunk) => void, onEnd: (failure?: unknown) => void) => () => void
   /** Asks the coordinator to fix what stops a step's agent on this computer (DEV-285); the call stays open meanwhile. */
@@ -555,9 +514,6 @@ export const connect = async (
         }),
         signal,
       ),
-    getSearchFiles: (threadId) => settle(api.GetSearchFiles({ threadId })),
-    getThread: (threadId, page = {}) => settle(api.GetThread({ threadId, ...page })),
-    getThreadItem: (threadId, itemId) => settle(api.GetThreadItem({ threadId, itemId })),
     getThreadItems: (threadId, itemIds) => {
       const asked = [...new Set(itemIds)]
       const calls = Array.from({ length: Math.ceil(asked.length / THREAD_ITEMS_AT_ONCE) }, (_, at) =>
@@ -577,9 +533,6 @@ export const connect = async (
         behindNow -= 1
       }
     },
-    readOutput: (threadId, itemId) => settle(api.ReadOutput({ threadId, itemId })),
-    readBackgroundOutput: (threadId, id) => settle(api.ReadBackgroundOutput({ threadId, id })),
-    readDocument: (threadId, path) => settle(api.ReadDocument({ threadId, path })),
     getFileDiff: (taskId, path, untouched) => settle(api.GetFileDiff({ taskId, path, ...(untouched === true ? { untouched } : {}) })),
     getTaskFindings: (taskId, review) => settle(api.GetTaskFindings({ taskId, ...(review === undefined ? {} : { review }) })),
     getLineComments: (taskId) => settle(api.GetLineComments({ taskId })),
@@ -619,13 +572,6 @@ export const connect = async (
     moveInLine: (taskId, to) => command((commandId) => api.MoveInLine({ commandId, taskId, to })),
     lineOldestFirst: (projectId) => command((commandId) => api.LineOldestFirst({ commandId, projectId })),
     startAnyway: (taskId) => command((commandId) => api.StartAnyway({ commandId, taskId })),
-    interrupt: (threadId) => command((commandId) => api.Interrupt({ commandId, threadId })),
-    tryAgain: (threadId) => command((commandId) => api.TryAgain({ commandId, threadId })),
-    compact: (threadId) => command((commandId) => api.CompactContext({ commandId, threadId })),
-    clearView: (threadId) => command((commandId) => api.ClearView({ commandId, threadId })),
-    showEarlier: (threadId, open) => command((commandId) => api.ShowEarlier({ commandId, threadId, open })),
-    undoClearView: (threadId) => command((commandId) => api.UndoClearView({ commandId, threadId })),
-    forgetConversation: (threadId) => command((commandId) => api.ForgetConversation({ commandId, threadId })),
     stopTask: (taskId) => command((commandId) => api.StopTask({ commandId, taskId })),
     resolveConflictsNow: (taskId) => command((commandId) => api.ResolveConflictsNow({ commandId, taskId })),
     lookForConflicts: (projectId) => command((commandId) => api.LookForConflicts({ commandId, projectId })),
@@ -635,8 +581,6 @@ export const connect = async (
     markTaskDone: (taskId) => command((commandId) => api.MarkTaskDone({ commandId, taskId })),
     keepTaskForLater: (taskId) => command((commandId) => api.KeepTaskForLater({ commandId, taskId })),
     renameTask: (taskId, title) => command((commandId) => api.RenameTask({ commandId, taskId, title })),
-    takeBack: (itemId) => command((commandId) => api.TakeBack({ commandId, itemId })),
-    undoTurn: (itemId) => command((commandId) => api.UndoTurn({ commandId, itemId })),
     answer: (input) =>
       answerPermission === undefined
         ? command((commandId) => api.Answer({ commandId, ...input }))
@@ -653,12 +597,9 @@ export const connect = async (
     changeReviewDraft: (draftId, edit) => command((commandId) => api.ChangeReviewDraft({ commandId, draftId, ...edit })),
     postReviewDraft: (draftId) => command((commandId) => api.PostReviewDraft({ commandId, draftId })),
     discardReviewDraft: (draftId) => command((commandId) => api.DiscardReviewDraft({ commandId, draftId })),
-    trustBot: (taskId, login) => command((commandId) => api.TrustBot({ commandId, taskId, login })),
     findAccounts: (agentId) => settle(api.FindAccounts({ agentId })).then((list) => list.found),
     mergeNote: (taskId, url) =>
       command((commandId) => api.MergeNote({ commandId, taskId, ...(url === undefined ? {} : { url }) })).then(({ note }) => note),
-    stopBackground: (threadId, id) => command((commandId) => api.StopBackground({ commandId, threadId, id })),
-    clearBackground: (threadId, id) => command((commandId) => api.ClearBackground({ commandId, threadId, id })),
     attachTerminal: (id, onChunk, onEnd) => {
       const fiber = Effect.runFork(
         Stream.runForEach(api.AttachTerminal({ id }), (chunk) => Effect.sync(() => onChunk(chunk))).pipe(

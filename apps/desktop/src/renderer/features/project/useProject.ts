@@ -581,7 +581,7 @@ export const useProject = (projectId: string): ProjectModel => {
       setError(null)
       // Out of the queue from the press until a read of it says so, whatever lands before: the runtime's word of it reads it.
       withdraw(itemId)
-      client.takeBack(itemId).catch((failure: unknown) => {
+      client.takeBack({ itemId }).catch((failure: unknown) => {
         restore(itemId)
         fail(failure)
         refused?.()
@@ -599,7 +599,7 @@ export const useProject = (projectId: string): ProjectModel => {
         'interrupt_and_continue',
         async () => {
           try {
-            await client.takeBack(itemId)
+            await client.takeBack({ itemId })
           } catch (failure) {
             restore(itemId)
             throw failure
@@ -613,17 +613,17 @@ export const useProject = (projectId: string): ProjectModel => {
       })
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    interrupt: () => act(async () => (threadId === null ? undefined : client.interrupt(threadId))),
+    interrupt: () => act(async () => (threadId === null ? undefined : client.interrupt({ threadId }))),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    tryAgain: () => act(async () => (threadId === null ? undefined : client.tryAgain(threadId))),
+    tryAgain: () => act(async () => (threadId === null ? undefined : client.tryAgain({ threadId }))),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    compact: () => act(async () => (threadId === null ? undefined : client.compact(threadId))),
-    clearView: () => rewrite((id) => client.clearView(id), true),
+    compact: () => act(async () => (threadId === null ? undefined : client.compactContext({ threadId }))),
+    clearView: () => rewrite((id) => client.clearView({ threadId: id }), true),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    showEarlier: (open) => rewrite((id) => client.showEarlier(id, open)),
+    showEarlier: (open) => rewrite((id) => client.showEarlier({ threadId: id, open })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    undoClearView: () => rewrite((id) => client.undoClearView(id)),
-    forgetConversation: () => rewrite((id) => client.forgetConversation(id), true),
+    undoClearView: () => rewrite((id) => client.undoClearView({ threadId: id })),
+    forgetConversation: () => rewrite((id) => client.forgetConversation({ threadId: id }), true),
     // oxlint-disable-next-line althar/press-at-once -- Runs shows it starting from the press; this answers whether it went.
     runProject: async (taskId = null, runnableId = null, ref) => {
       let went = true
@@ -735,7 +735,7 @@ export const useProject = (projectId: string): ProjectModel => {
         throw failure
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopBackground: (threadId, id) => act(() => client.stopBackground(threadId, id)),
+    stopBackground: (threadId, id) => act(() => client.stopBackground({ threadId, id })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changePlan: (planId, steps, end, worksIn, toward) =>
       act(() =>

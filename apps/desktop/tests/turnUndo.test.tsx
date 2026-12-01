@@ -40,7 +40,7 @@ describe('undo in the task chat', () => {
     await screen.findByRole('dialog', { name: 'Undo from here?' })
     expect(undoTurn).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Undo from here' }))
-    await waitFor(() => expect(undoTurn).toHaveBeenCalledExactlyOnceWith(target.id))
+    await waitFor(() => expect(undoTurn).toHaveBeenCalledExactlyOnceWith({ itemId: target.id }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.queryByText(answer.kind === 'agent_message' ? answer.content.text : '')).toBeNull()
     expect((composer as HTMLTextAreaElement).value).toBe(`Keep my unsent note.\n\n${target.content.text}`)

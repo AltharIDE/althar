@@ -121,17 +121,17 @@ describe('the client', () => {
     expect((await client.searchTasks({ text: 'goodbye' })).tasks).toEqual([])
     await client.startSession({ threadId: task.threadId, agentId: 'claude-code' })
     await waitFor(
-      () => client.getThread(task.threadId),
+      () => client.getThread({ threadId: task.threadId }),
       (thread) => thread.session?.turnRunning === false && thread.items.length > 0,
     )
     await client.send({ threadId: task.threadId, body: 'hello', disposition: 'after_current' })
     const thread = await waitFor(
-      () => client.getThread(task.threadId),
+      () => client.getThread({ threadId: task.threadId }),
       (snapshot) => snapshot.items.some((item) => 'text' in item.content && item.content.text === 'Hello'),
     )
     expect(thread.session?.agentName).toBe('Claude Code')
     const reply = thread.items.at(-1)
-    expect(await client.getThreadItem(task.threadId, reply?.id ?? '')).toEqual(reply)
+    expect(await client.getThreadItem({ threadId: task.threadId, itemId: reply?.id ?? '' })).toEqual(reply)
     await waitFor(
       async () => events,
       (seen) => seen.some((event) => event._tag === 'Changed' && event.threadId === task.threadId),
@@ -145,17 +145,17 @@ describe('the client', () => {
       (agents) => agents.some((agent) => agent.agentId === 'claude-code' && agent.model === 'large' && agent.effort === 'high'),
     )
     expect(offered.find((agent) => agent.agentId === 'claude-code')).toMatchObject({ model: 'large', effort: 'high' })
-    await client.interrupt(task.threadId)
+    await client.interrupt({ threadId: task.threadId })
     await client.switchAgent({ threadId: task.threadId, agentId: 'codex', model: 'small', effort: 'low' })
     // Stopped as a task: every agent on it stops, and nothing is left to stop.
     await client.stopTask(task.id)
-    expect((await client.getThread(task.threadId, { limit: 0 })).session).toBeNull()
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).session).toBeNull()
     await client.renameTask(task.id, 'A better title')
-    expect((await client.getThread(task.threadId, { limit: 0 })).task.title).toBe('A better title')
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).task.title).toBe('A better title')
     await client.abandonTask(task.id)
-    expect((await client.getThread(task.threadId, { limit: 0 })).task.actions).toEqual(['reopen'])
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).task.actions).toEqual(['reopen'])
     await client.reopenTask(task.id)
-    expect((await client.getThread(task.threadId, { limit: 0 })).task.actions).toEqual(['abandon'])
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).task.actions).toEqual(['abandon'])
     unwatch()
     await client.close()
   })
@@ -194,11 +194,11 @@ describe('the client', () => {
     const planId = card?.kind === 'task' ? (card.content.plan?.id ?? '') : ''
     await client.holdPlan({ planId })
     await client.changePlan({ planId, steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }] })
-    const held = await client.getThreadItem(coordinator.threadId, card?.id ?? '')
+    const held = await client.getThreadItem({ threadId: coordinator.threadId, itemId: card?.id ?? '' })
     expect(held?.kind === 'task' && [held.content.phase, held.content.plan?.steps.map((step) => step.agentId)]).toEqual(['held', ['codex']])
     await client.startPlan({ planId })
     await waitFor(
-      () => client.getThreadItem(coordinator.threadId, card?.id ?? ''),
+      () => client.getThreadItem({ threadId: coordinator.threadId, itemId: card?.id ?? '' }),
       (item) => item?.kind === 'task' && item.content.phase === 'running',
     )
 
@@ -278,7 +278,7 @@ describe('the client', () => {
     expect(await client.startSession({ threadId: 'th1', agentId: 'codex' })).toBe('s1')
     expect(commands).toHaveLength(2)
     expect(commands[0]).toBe(commands[1])
-    await expect(client.interrupt('th1')).rejects.toBeInstanceOf(ApiError)
+    await expect(client.interrupt({ threadId: 'th1' })).rejects.toBeInstanceOf(ApiError)
     expect(commands).toHaveLength(3)
 
     const heard: Array<WatchEvent> = []

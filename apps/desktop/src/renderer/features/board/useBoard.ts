@@ -162,7 +162,7 @@ export const useBoard = (projectId: string): BoardModel => {
       move: (taskId, to) => lined(() => client.moveInLine(taskId, to)),
       oldestFirst: () => void lined(() => client.lineOldestFirst(projectId)).catch(() => undefined),
       // Stopping its lead's turn between turns lets go of the one that waits (`Interrupt`).
-      cancelTurn: (threadId) => void lined(() => client.interrupt(threadId)).catch(() => undefined),
+      cancelTurn: (threadId) => void lined(() => client.interrupt({ threadId })).catch(() => undefined),
       startAnyway: (taskId) => {
         setAnyway((now) => new Set(now).add(taskId))
         void lined(async () => {

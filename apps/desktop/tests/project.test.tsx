@@ -1601,7 +1601,7 @@ describe('the Talk room', () => {
     expect(screen.getByRole('button', { name: /^Working for / })).toBeTruthy()
     expect(screen.getByText('Reading checkout.ts')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /Interrupt/ }))
-    expect(client.interrupt).toHaveBeenCalledWith('thc')
+    expect(client.interrupt).toHaveBeenCalledWith({ threadId: 'thc' })
     await userEvent.type(busy, 'Stop{Meta>}{Enter}{/Meta}')
     await waitFor(() => expect(client.send).toHaveBeenCalledWith({ threadId: 'thc', body: 'Stop', disposition: 'interrupt_and_continue' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Coordinator: Claude Code default Medium' }))
@@ -1625,7 +1625,7 @@ describe('the Talk room', () => {
       getCoordinator: vi.fn(async () =>
         coordinatorSnapshot({ session: { ...session, turnRunning: true }, items: [first, second, items.tool({ status: 'in_progress' })] }),
       ),
-      takeBack: vi.fn(async (itemId: string) =>
+      takeBack: vi.fn(async ({ itemId }: { itemId: string }) =>
         itemId === second.id
           ? Promise.reject(
               new ApiError({ reason: 'AlreadyDelivered', message: "The agent already has that message, so it can't be taken back." }),
@@ -1642,7 +1642,7 @@ describe('the Talk room', () => {
     expect(within(queue).getByText('Rename the flag')).toBeTruthy()
     await userEvent.type(composer, 'Also the docs')
     await userEvent.click(within(queue).getAllByRole('button', { name: 'Edit' })[0] as HTMLElement)
-    expect(client.takeBack).toHaveBeenCalledWith(first.id)
+    expect(client.takeBack).toHaveBeenCalledWith({ itemId: first.id })
     // What was written stays, with the message after it to change.
     await waitFor(() => expect((composer as HTMLTextAreaElement).value).toBe('Also the docs\n\nRename the flag'))
     expect(screen.queryByRole('button', { name: 'Take “Rename the flag” out of the queue' })).toBeNull()
@@ -1659,7 +1659,7 @@ describe('the Talk room', () => {
         getCoordinator: vi.fn(async () =>
           coordinatorSnapshot({ session: { ...session, held: false }, items: [queued, items.card(card(), 'c1')] }),
         ),
-        getThreadItem: vi.fn(async (_threadId: string, itemId: string) =>
+        getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) =>
           itemId === queued.id ? { ...queued, input: { state: 'delivered' as const, interrupting: false } } : items.says('Read again'),
         ),
       })
@@ -1685,7 +1685,7 @@ describe('the Talk room', () => {
         expect(
           vi
             .mocked(client.getThreadItem)
-            .mock.calls.map(([, itemId]) => itemId)
+            .mock.calls.map(([{ itemId }]) => itemId)
             .toSorted(),
         ).toEqual(['c1', 'changed-item', queued.id].toSorted()),
       )
@@ -1819,7 +1819,7 @@ describe('the Talk room', () => {
       expect(screen.queryByText('Queued')).toBeNull()
       act(() => emit(changed('provider_session', 's1', 'thc')))
       await vi.advanceTimersByTimeAsync(50)
-      await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith('thc', sent.id))
+      await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: sent.id }))
       // The head that says so waits for the message read again: it doesn't jump into the composer's queue meanwhile.
       expect(screen.queryByRole('region', { name: 'Queued' })).toBeNull()
       expect(screen.getByText('Why is checkout slow?')).toBeTruthy()

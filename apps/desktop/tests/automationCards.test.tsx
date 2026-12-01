@@ -95,7 +95,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     expect(screen.getByText(/^is on\./)).toBeTruthy()
     // Its card read again before the runtime answers, still proposed: it stays on.
     act(() => emit(changed('thread_item', 'ia1', 'thc')))
-    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith('thc', 'ia1'))
+    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'ia1' }))
     await act(async () => {})
     expect(screen.getByText(/^is on\./)).toBeTruthy()
     // Answered, the card as read after says where it stands.
@@ -245,7 +245,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     withServices(<Project />, client)
     await screen.findByText('Off', { exact: true })
     act(() => emit(changed('automation', 'auto1', null)))
-    await waitFor(() => expect(getThreadItem).toHaveBeenCalledWith('thc', 'ia1'))
+    await waitFor(() => expect(getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'ia1' }))
     expect(await screen.findByText(/^is on\./)).toBeTruthy()
     getThreadItem.mockClear()
     // Another project's automation moves nothing here.

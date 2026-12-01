@@ -766,7 +766,7 @@ describe('the thread, reaching outside', () => {
     // Only the untrusted one offers to trust it.
     expect(screen.getAllByRole('button', { name: /^Trust / })).toHaveLength(1)
     await userEvent.click(screen.getByRole('button', { name: 'Trust Claude' }))
-    expect(trustBot).toHaveBeenCalledWith('t1', 'claude[bot]')
+    expect(trustBot).toHaveBeenCalledWith({ taskId: 't1', login: 'claude[bot]' })
     expect(await screen.findByText('Trusted. The lead hears what Claude says from now on.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Trust Claude' })).toBeNull()
   })
@@ -827,7 +827,7 @@ describe('running what a task built, with no agent', () => {
     const list = within(await screen.findByRole('dialog', { name: 'Behind this task' }))
     expect(list.queryByText('bun run dev')).toBeNull()
     await userEvent.click(list.getByRole('button', { name: 'Stop bun dev' }))
-    expect(client.stopBackground).toHaveBeenCalledWith('th1', 'bg-1')
+    expect(client.stopBackground).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-1' })
   })
 
   it('leaves a card in the thread that follows the run: open where it answers, stop it, run it again once it ended', async () => {
@@ -943,7 +943,7 @@ describe('what keeps the places a task waits for', () => {
     expect(list.getByText('bun dev left running')).toBeTruthy()
     expect(list.getAllByRole('button', { name: /^Stop what/ })).toHaveLength(1)
     await userEvent.click(list.getByRole('button', { name: 'Stop what Prototype the board left running' }))
-    expect(client.stopBackground).toHaveBeenCalledWith('th2', 'bg-1')
+    expect(client.stopBackground).toHaveBeenCalledWith({ threadId: 'th2', id: 'bg-1' })
   })
 })
 
@@ -1011,7 +1011,7 @@ describe('what a task’s lead left running', () => {
     await userEvent.click(list.getByRole('button', { name: 'Open localhost:5173' }))
     expect(open).toHaveBeenCalledWith('http://localhost:5173/', '_blank')
     await userEvent.click(list.getByRole('button', { name: 'Stop bun dev' }))
-    expect(client.stopBackground).toHaveBeenCalledWith('th1', 'bg-1')
+    expect(client.stopBackground).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-1' })
     await userEvent.keyboard('{Escape}')
     // It follows what the runtime says: one that exited by itself says how, and can be cleared.
     act(() =>
@@ -1026,7 +1026,7 @@ describe('what a task’s lead left running', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'Behind this task' })).getByRole('button', { name: 'Clear bun run seed' }),
     )
-    expect(client.clearBackground).toHaveBeenCalledWith('th1', 'bg-2')
+    expect(client.clearBackground).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-2' })
     act(() => emit({ _tag: 'Background', threadId: 'th1', background: [] }))
     await waitFor(() => expect(screen.queryByRole('button', { name: /bun run seed/ })).toBeNull())
     // What finished well isn't named on the chip: with nothing else behind the task, it is a quiet count, and its output still opens.
@@ -1039,7 +1039,7 @@ describe('what a task’s lead left running', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'Behind this task' })).getByRole('button', { name: 'Show the output of bun dev' }),
     )
-    expect(client.readBackgroundOutput).toHaveBeenCalledWith('th1', 'bg-1')
+    expect(client.readBackgroundOutput).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-1' })
     await userEvent.keyboard('{Escape}')
     act(() => emit({ _tag: 'Background', threadId: 'th1', background: [] }))
     await waitFor(() => expect(screen.queryByRole('button', { name: '1 finished' })).toBeNull())
@@ -1076,7 +1076,7 @@ describe('a server a task’s lead left running, as it named it', () => {
     await userEvent.click(list.getByRole('button', { name: 'Show the output of Site dev server' }))
     const output = within(await screen.findByRole('dialog', { name: 'Output of Site dev server' }))
     expect(await output.findByText(/VITE ready in 312 ms/)).toBeTruthy()
-    expect(readBackgroundOutput).toHaveBeenCalledWith('th1', 'bg-1')
+    expect(readBackgroundOutput).toHaveBeenCalledWith({ threadId: 'th1', id: 'bg-1' })
     await userEvent.click(output.getByRole('button', { name: 'Close' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Output of Site dev server' })).toBeNull())
   })

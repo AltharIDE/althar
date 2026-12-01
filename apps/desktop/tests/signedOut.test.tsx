@@ -57,6 +57,6 @@ describe('a signed-out coordinator, in its thread', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Sign in again' }))
     expect(settingsWays.signIn).toHaveBeenCalledWith('claude-code')
     await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
-    expect(client.tryAgain).toHaveBeenCalledWith('thc')
+    expect(client.tryAgain).toHaveBeenCalledWith({ threadId: 'thc' })
   })
 })

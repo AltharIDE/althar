@@ -94,7 +94,7 @@ describe('/clear in the composer', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Clear chat' })
     expect(client.clearView).not.toHaveBeenCalled()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Clear the view' }))
-    await waitFor(() => expect(client.clearView).toHaveBeenCalledExactlyOnceWith('thc'))
+    await waitFor(() => expect(client.clearView).toHaveBeenCalledExactlyOnceWith({ threadId: 'thc' }))
     expect(client.forgetConversation).not.toHaveBeenCalled()
   })
 
@@ -111,7 +111,7 @@ describe('/clear in the composer', () => {
     await userEvent.type(composer, '/clear{Enter}')
     await userEvent.click(within(await screen.findByRole('dialog')).getByRole('radio', { name: /Forget the conversation too/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Clear and forget' }))
-    await waitFor(() => expect(client.forgetConversation).toHaveBeenCalledExactlyOnceWith('thc'))
+    await waitFor(() => expect(client.forgetConversation).toHaveBeenCalledExactlyOnceWith({ threadId: 'thc' }))
     expect(client.clearView).not.toHaveBeenCalled()
   })
 
@@ -171,9 +171,9 @@ describe('the line where the view was cleared', () => {
     const { client } = fakeClient({ getCoordinator: vi.fn(async () => talk({ cleared: true }, { items: [items.you('After')] })) })
     withServices(<Project />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Show earlier' }))
-    await waitFor(() => expect(client.showEarlier).toHaveBeenCalledExactlyOnceWith('thc', true))
+    await waitFor(() => expect(client.showEarlier).toHaveBeenCalledExactlyOnceWith({ threadId: 'thc', open: true }))
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await waitFor(() => expect(client.undoClearView).toHaveBeenCalledExactlyOnceWith('thc'))
+    await waitFor(() => expect(client.undoClearView).toHaveBeenCalledExactlyOnceWith({ threadId: 'thc' }))
   })
 
   it('goes back to now from the earlier conversation', async () => {
@@ -182,7 +182,7 @@ describe('the line where the view was cleared', () => {
     })
     withServices(<Project />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Back to now' }))
-    await waitFor(() => expect(client.showEarlier).toHaveBeenCalledExactlyOnceWith('thc', false))
+    await waitFor(() => expect(client.showEarlier).toHaveBeenCalledExactlyOnceWith({ threadId: 'thc', open: false }))
     expect(screen.queryByRole('button', { name: 'Show earlier' })).toBeNull()
   })
 
@@ -234,10 +234,10 @@ describe('the thread, rewritten under the window', () => {
       await act(async () => act_())
       expect(reads()).toBeGreaterThan(before)
     }
-    expect(client.clearView).toHaveBeenCalledWith('thc')
-    expect(client.showEarlier).toHaveBeenCalledWith('thc', true)
-    expect(client.undoClearView).toHaveBeenCalledWith('thc')
-    expect(client.forgetConversation).toHaveBeenCalledWith('thc')
+    expect(client.clearView).toHaveBeenCalledWith({ threadId: 'thc' })
+    expect(client.showEarlier).toHaveBeenCalledWith({ threadId: 'thc', open: true })
+    expect(client.undoClearView).toHaveBeenCalledWith({ threadId: 'thc' })
+    expect(client.forgetConversation).toHaveBeenCalledWith({ threadId: 'thc' })
   })
 
   it('is read whole again when another window did it, and the thread shows what is left', async () => {
@@ -278,7 +278,7 @@ describe('what the window hears of a thread whose view is cleared', () => {
   it('does not bring back an item from before the clear that its agent goes on writing', async () => {
     const streaming = at(items.says('Half of an answer', 'claude-code', 'live'), 4)
     let now = talk({}, { items: [at(items.you('Why?'), 3), streaming] })
-    const getThreadItem = vi.fn(async (_threadId: string, itemId: string) =>
+    const getThreadItem = vi.fn(async ({ itemId }: { itemId: string }) =>
       itemId === 'live'
         ? at(items.says('Half of an answer, and the rest', 'claude-code', 'live'), 4)
         : at(items.says('After', 'claude-code', 'after'), 101),
@@ -292,7 +292,7 @@ describe('what the window hears of a thread whose view is cleared', () => {
     await waitFor(() => expect(result.current.coordinator?.view.cleared).toBe(true))
     // The agent's next words are of an item before the mark: the view is not theirs. What it says after the mark is.
     act(() => emit(changed('thread_item', 'live', 'thc', 'p1')))
-    await waitFor(() => expect(getThreadItem).toHaveBeenCalledWith('thc', 'live'))
+    await waitFor(() => expect(getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'live' }))
     act(() => emit(changed('thread_item', 'after', 'thc', 'p1')))
     await waitFor(() => expect(result.current.coordinator?.items.map((item) => item.id)).toEqual(['after']))
   })
@@ -300,7 +300,7 @@ describe('what the window hears of a thread whose view is cleared', () => {
   it('keeps the earlier conversation to itself while it is open, but for what it already holds', async () => {
     const held = at(items.says('Before', 'claude-code', 'held'), 5)
     const now = talk({ cleared: true, earlierOpen: true, from: 100, version: 2 }, { items: [at(items.you('Then'), 4), held] })
-    const getThreadItem = vi.fn(async (_threadId: string, itemId: string) =>
+    const getThreadItem = vi.fn(async ({ itemId }: { itemId: string }) =>
       itemId === 'new' ? at(items.says('Just said', 'claude-code', 'new'), 101) : at(items.says('Before, again', 'claude-code', itemId), 5),
     )
     const { client, emit } = fakeClient({ getCoordinator: vi.fn(async () => now), getThreadItem })
@@ -313,7 +313,7 @@ describe('what the window hears of a thread whose view is cleared', () => {
         true,
       ),
     )
-    expect(getThreadItem).toHaveBeenCalledWith('thc', 'new')
+    expect(getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'new' })
     expect(result.current.coordinator?.items.map((item) => item.id)).not.toContain('new')
   })
 
@@ -479,7 +479,7 @@ describe('a message taken back from the coordinator’s queue', () => {
   it('is out of the queue from the press, though a read of it from before lands, and back where the coordinator had it', async () => {
     const { client, emit } = fakeClient({
       getCoordinator: vi.fn(async () => talk({}, { session, items: [items.says('On it.'), queued] })),
-      getThreadItem: vi.fn(async (_threadId: string, itemId: string) => (itemId === 'q1' ? queued : null)),
+      getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => (itemId === 'q1' ? queued : null)),
     })
     let refuse: (failure: unknown) => void = () => undefined
     vi.mocked(client.takeBack).mockImplementation(() => new Promise<void>((_, reject) => (refuse = reject)))
@@ -489,7 +489,7 @@ describe('a message taken back from the coordinator’s queue', () => {
     act(() => void result.current.takeBack('q1', refused))
     expect(stateOf(result.current.coordinator)).toBe('withdrawn')
     act(() => emit(changed('user_input', 'in1', 'thc', 'p1')))
-    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith('thc', 'q1'))
+    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'q1' }))
     await act(async () => {})
     expect(stateOf(result.current.coordinator)).toBe('withdrawn')
     await act(async () => refuse(new ApiError({ reason: 'AlreadyDelivered', message: 'The coordinator has it already.' })))

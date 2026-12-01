@@ -61,7 +61,7 @@ const taskBox = () => screen.findByRole<HTMLTextAreaElement>('textbox', { name: 
 /** Two tasks of the project, each its own thread; the first with its lead on it unless told otherwise. */
 const tasks = (first = snapshot()) =>
   fakeClient({
-    getThread: vi.fn(async (threadId: string) =>
+    getThread: vi.fn(async ({ threadId }: { threadId: string }) =>
       threadId === 'th2' ? snapshot({ threadId: 'th2', task: { ...snapshot().task, id: 't2', title: 'Second' } }) : first,
     ),
   })

@@ -221,7 +221,7 @@ describe('a task', () => {
     )
     expect(await screen.findByText('Said meanwhile')).toBeTruthy()
     // Read again whole as it showed, beside reading what it changed.
-    expect(getThread.mock.calls.filter(([, page]) => page === undefined)).toHaveLength(2)
+    expect(getThread.mock.calls.filter(([read]) => read.limit === undefined)).toHaveLength(2)
   })
 
   it('reads what it changed from git as it opens, and again as its outputs or its changes show', async () => {
@@ -230,7 +230,7 @@ describe('a task', () => {
     const { client } = fakeClient({ getThread: vi.fn(async () => ready) })
     withServices(<Task />, client)
     await screen.findByRole('heading', { name: 'Add a retry', level: 1 })
-    const fresh = () => vi.mocked(client.getThread).mock.calls.filter(([, page]) => page?.fresh === true).length
+    const fresh = () => vi.mocked(client.getThread).mock.calls.filter(([read]) => read.fresh === true).length
     // Ready, it opens on its outputs: one read.
     await waitFor(() => expect(fresh()).toBe(1))
     ;(document.activeElement as HTMLElement | null)?.blur()
@@ -1621,7 +1621,7 @@ describe('a task', () => {
     const busy = await screen.findByRole('textbox', { name: 'Add to the queue, or interrupt the lead' })
     expect(screen.getByText('Working')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /Interrupt the lead/ }))
-    expect(client.interrupt).toHaveBeenCalledWith('th1')
+    expect(client.interrupt).toHaveBeenCalledWith({ threadId: 'th1' })
     await userEvent.type(busy, 'Stop, use the helper{Meta>}{Enter}{/Meta}')
     await waitFor(() =>
       expect(client.send).toHaveBeenCalledWith({ threadId: 'th1', body: 'Stop, use the helper', disposition: 'interrupt_and_continue' }),
@@ -2071,9 +2071,9 @@ describe('a task', () => {
     const busy = await screen.findByRole('textbox', { name: 'Add to the queue, or interrupt the lead' })
     expect(screen.getByRole('region', { name: '2 queued' })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Take “Skip the docs” out of the queue' }))
-    expect(client.takeBack).toHaveBeenCalledWith(dropped.id)
+    expect(client.takeBack).toHaveBeenCalledWith({ itemId: dropped.id })
     await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
-    expect(client.takeBack).toHaveBeenCalledWith(edited.id)
+    expect(client.takeBack).toHaveBeenCalledWith({ itemId: edited.id })
     await waitFor(() => expect((busy as HTMLTextAreaElement).value).toBe('Use the helper'))
     expect(screen.queryByRole('region', { name: /queued/ })).toBeNull()
     expect(screen.queryByText('Skip the docs')).toBeNull()
@@ -2119,7 +2119,7 @@ describe('a task', () => {
     const { client } = fakeClient({ getThread: vi.fn(async () => running({ items: [items.you('Add a retry'), queued] })) })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Send now' }))
-    expect(client.takeBack).toHaveBeenCalledWith(queued.id)
+    expect(client.takeBack).toHaveBeenCalledWith({ itemId: queued.id })
     await waitFor(() =>
       expect(client.send).toHaveBeenCalledWith({
         threadId: 'th1',
@@ -2136,7 +2136,7 @@ describe('a task', () => {
     const { client } = fakeClient({
       getThread: vi.fn(async () => running({ items: [items.you('Add a retry'), queued] })),
       // Read again, it is as the runtime holds it.
-      getThreadItem: vi.fn(async (_threadId: string, itemId: string) => (itemId === queued.id ? queued : null)),
+      getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => (itemId === queued.id ? queued : null)),
     })
     vi.mocked(client.takeBack).mockRejectedValueOnce(new Error('The lead has read it already.'))
     withServices(<Task />, client)
@@ -3730,7 +3730,7 @@ describe('a task', () => {
       act(() => emit({ _tag: 'Context', threadId: 'th1', used: 50_000, size: 200_000 }))
       expect(await screen.findByRole('button', { name: 'Context 25% used' })).toBeTruthy()
 
-      vi.mocked(client.getThreadItem).mockImplementation(async (_threadId, itemId) =>
+      vi.mocked(client.getThreadItem).mockImplementation(async ({ itemId }) =>
         itemId === 'reply'
           ? items.says('Found it, and a second call. Done.', 'claude-code', 'reply')
           : items.says('A new line.', 'codex', itemId),
@@ -3749,9 +3749,9 @@ describe('a task', () => {
       await act(() => vi.advanceTimersByTimeAsync(100))
       await screen.findByText('Found it, and a second call. Done.')
       await screen.findByText('A new line.')
-      expect(vi.mocked(client.getThreadItem).mock.calls.map(([, itemId]) => itemId)).toEqual(['reply', 'fresh'])
+      expect(vi.mocked(client.getThreadItem).mock.calls.map(([{ itemId }]) => itemId)).toEqual(['reply', 'fresh'])
       // The head is read without items, and the items read so far stay.
-      expect(client.getThread).toHaveBeenLastCalledWith('th1', { limit: 0 })
+      expect(client.getThread).toHaveBeenLastCalledWith({ threadId: 'th1', limit: 0 })
       await screen.findByText('Stopped')
       expect(screen.getByText('Carrying on.')).toBeTruthy()
     } finally {
@@ -3845,10 +3845,8 @@ describe('a task', () => {
   it('shows earlier items when asked', async () => {
     const newest = thread({ items: [items.says('The newest.', 'claude-code', 'newest')], earlier: true })
     const { client } = fakeClient({
-      getThread: vi.fn(async (_threadId: string, page?: { before?: number }) =>
-        page?.before === undefined
-          ? newest
-          : { ...newest, items: [items.says('An earlier one.', 'claude-code', 'earlier')], earlier: false },
+      getThread: vi.fn(async ({ before }: { before?: number }) =>
+        before === undefined ? newest : { ...newest, items: [items.says('An earlier one.', 'claude-code', 'earlier')], earlier: false },
       ),
     })
     if (vi.isMockFunction(window.getComputedStyle)) vi.mocked(window.getComputedStyle).mockRestore()
@@ -3865,7 +3863,7 @@ describe('a task', () => {
     await screen.findByText('The newest.')
     scrollEarlier()
     await screen.findByText('An earlier one.')
-    expect(client.getThread).toHaveBeenLastCalledWith('th1', { before: newest.items[0]?.sequence, limit: 100 })
+    expect(client.getThread).toHaveBeenLastCalledWith({ threadId: 'th1', before: newest.items[0]?.sequence, limit: 100 })
     expect(screen.queryByText('Loading…')).toBeNull()
   })
 
@@ -4013,7 +4011,7 @@ describe('a task', () => {
     await waitFor(() => expect(document.querySelector('section[data-arrivals]')).not.toBeNull())
     scrollEarlier()
     // Only the thread, and what it changed as it opened: no page before nothing.
-    expect(vi.mocked(client.getThread).mock.calls.filter(([, page]) => page?.before !== undefined)).toEqual([])
+    expect(vi.mocked(client.getThread).mock.calls.filter(([read]) => read.before !== undefined)).toEqual([])
   })
 
   it('says where it stands', () => {
@@ -4283,12 +4281,12 @@ describe('the face a task opens on', () => {
       </ServicesProvider>
     )
     const view = render(kept('visible'))
-    await waitFor(() => expect(client.getThread).toHaveBeenCalledWith('th1', { limit: 0, fresh: true }))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledWith({ threadId: 'th1', limit: 0, fresh: true }))
     // The person goes elsewhere, commits in its folder by hand, and comes back.
     view.rerender(kept('hidden'))
     vi.mocked(client.getThread).mockClear()
     view.rerender(kept('visible'))
-    await waitFor(() => expect(client.getThread).toHaveBeenCalledWith('th1', { limit: 0, fresh: true }))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledWith({ threadId: 'th1', limit: 0, fresh: true }))
   })
 
   it('never shows what its lead was saying as its screen hid under a message sent a page later (`KeptScreens`)', async () => {

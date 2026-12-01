@@ -152,11 +152,11 @@ export const reads = (client: Client) => ({
     queryOptions({
       queryKey: keys.thread(threadId),
       queryFn: async ({ client: cache }) =>
-        continued(cache.getQueryData<ThreadSnapshot>(keys.thread(threadId)), await client.getThread(threadId)),
+        continued(cache.getQueryData<ThreadSnapshot>(keys.thread(threadId)), await client.getThread({ threadId })),
       gcTime: 10 * 60_000,
     }),
   head: (threadId: string, version: string) =>
-    queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread(threadId, { limit: 0 }), gcTime: 60_000 }),
+    queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread({ threadId, limit: 0 }), gcTime: 60_000 }),
   rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules({ projectId }) }),
   notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes({ projectId }) }),
   // Read once a window, as someone first dictates in the project: the names change slowly, and nothing on the feed says when.
@@ -228,11 +228,11 @@ export const reads = (client: Client) => ({
       gcTime: 30_000,
     }),
   output: (threadId: string, itemId: string) =>
-    queryOptions({ queryKey: keys.output(threadId, itemId), queryFn: () => client.readOutput(threadId, itemId), gcTime: 5 * 60_000 }),
+    queryOptions({ queryKey: keys.output(threadId, itemId), queryFn: () => client.readOutput({ threadId, itemId }), gcTime: 5 * 60_000 }),
   document: (threadId: string, path: string, version: string) =>
     queryOptions({
       queryKey: keys.document(threadId, path, version),
-      queryFn: () => client.readDocument(threadId, path),
+      queryFn: () => client.readDocument({ threadId, path }),
       gcTime: 5 * 60_000,
     }),
   canvases: (projectId: string) => queryOptions({ queryKey: keys.canvases(projectId), queryFn: () => client.listCanvases({ projectId }) }),

@@ -2828,7 +2828,7 @@ describe('a ready task’s head, read ahead', () => {
     const first = board()
     readHeadsAhead(client, cache, first)
     await waitFor(() => expect(getThread).toHaveBeenCalledTimes(1))
-    expect(getThread).toHaveBeenLastCalledWith('th4', { limit: 0 })
+    expect(getThread).toHaveBeenLastCalledWith({ threadId: 'th4', limit: 0 })
     // Another task starts: the board moves on, but the ready task's head is as it was.
     const moved = board({ cursor: 4, tasks: first.tasks.map((one) => (one.taskId === 't1' ? { ...one, phase: 'running' } : one)) })
     readHeadsAhead(client, cache, moved)

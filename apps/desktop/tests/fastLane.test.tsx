@@ -603,15 +603,15 @@ describe('the fast lane on a task’s screen', () => {
       reviewAfter: { state: 'found', findings: 2, at: when, item: 'i-verdict' },
     })
     const later = { ...items.you('Thanks'), sequence: 200 }
-    const getThread = vi.fn(async (_id: string, page?: { before?: number }) =>
-      page?.before === undefined ? snapshot({ items: [card, later], earlier: true }) : snapshot({ items: [report], earlier: false }),
+    const getThread = vi.fn(async ({ before }: { before?: number }) =>
+      before === undefined ? snapshot({ items: [card, later], earlier: true }) : snapshot({ items: [report], earlier: false }),
     )
     const { client } = fakeClient({ getThread })
     const scrolled = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
     withServices(<Task />, client)
     expect(screen.queryByText('Two things in the usage card.')).toBeNull()
     await userEvent.click(await screen.findByRole('button', { name: 'See findings' }))
-    await waitFor(() => expect(getThread).toHaveBeenCalledWith('th1', expect.objectContaining({ before: expect.any(Number) })))
+    await waitFor(() => expect(getThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'th1', before: expect.any(Number) })))
     await waitFor(() => expect(document.querySelector('[data-item="i-verdict"], [data-items~="i-verdict"]')).not.toBeNull())
     await waitFor(() => expect(scrolled).toHaveBeenCalled())
     scrolled.mockRestore()

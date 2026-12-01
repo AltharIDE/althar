@@ -325,7 +325,7 @@ export const useWorkActions = (
       async (task, note, onePress = false) => {
         const from = inNeeds(task.taskId)
         const through = await busy(setSending, task.taskId, async () => {
-          const head = await client.getThread(task.threadId, { limit: 0 })
+          const head = await client.getThread({ threadId: task.threadId, limit: 0 })
           const restarting = head.session === null || !head.session.held
           // The lead as the thread has it now, not as the card was read: it may have changed since.
           const lead = head.task.lead?.agentId ?? null

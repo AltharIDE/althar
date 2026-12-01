@@ -41,8 +41,8 @@ describe('a task before its thread is read', () => {
   it('sends nothing for a task it doesn’t know yet, and says why the thread can’t be read', async () => {
     const { client } = fakeClient({
       // Its thread never comes; its head, asked again after each action, isn't there.
-      getThread: vi.fn((_threadId: string, page?: { readonly limit?: number }) =>
-        page === undefined ? never<ThreadSnapshot>() : Promise.reject(gone()),
+      getThread: vi.fn(({ limit }: { readonly limit?: number }) =>
+        limit === undefined ? never<ThreadSnapshot>() : Promise.reject(gone()),
       ),
     })
     const { result } = hook(client)
@@ -89,29 +89,27 @@ describe('a task before its thread is read', () => {
   it('shows its head where that lands before its thread, without items', async () => {
     const head = snapshot({ items: [] })
     const { client } = fakeClient({
-      getThread: vi.fn((_threadId: string, page?: { readonly limit?: number }) =>
-        page === undefined ? never<ThreadSnapshot>() : Promise.resolve(head),
-      ),
+      getThread: vi.fn(({ limit }: { readonly limit?: number }) => (limit === undefined ? never<ThreadSnapshot>() : Promise.resolve(head))),
     })
     // Its files read from git, as the person looks at them.
     const files = hook(client)
     act(() => files.result.current.readFiles())
     await waitFor(() => expect(files.result.current.snapshot?.task.title).toBe('Add a retry'))
-    expect(client.getThread).toHaveBeenLastCalledWith('th1', { limit: 0, fresh: true })
+    expect(client.getThread).toHaveBeenLastCalledWith({ threadId: 'th1', limit: 0, fresh: true })
     expect(files.result.current.snapshot?.items).toEqual([])
     // Its head read again after an action, on a screen of its own.
     const acted = hook(client)
     await act(() => acted.result.current.interrupt())
-    expect(client.interrupt).toHaveBeenCalledWith('th1')
-    expect(client.getThread).toHaveBeenLastCalledWith('th1', { limit: 0 })
+    expect(client.interrupt).toHaveBeenCalledWith({ threadId: 'th1' })
+    expect(client.getThread).toHaveBeenLastCalledWith({ threadId: 'th1', limit: 0 })
     expect(acted.result.current.snapshot?.task.title).toBe('Add a retry')
   })
 
   it('makes no thread of what it hears before the thread is read', async () => {
     let first: (value: ThreadSnapshot) => void = () => undefined
     const { client, emit } = fakeClient({
-      getThread: vi.fn((_threadId: string, page?: { readonly limit?: number }) =>
-        page === undefined ? new Promise<ThreadSnapshot>((resolve) => (first = resolve)) : Promise.reject(gone()),
+      getThread: vi.fn(({ limit }: { readonly limit?: number }) =>
+        limit === undefined ? new Promise<ThreadSnapshot>((resolve) => (first = resolve)) : Promise.reject(gone()),
       ),
     })
     const { result } = hook(client)
@@ -220,14 +218,14 @@ describe('what a task hears', () => {
     const { result, emit, client } = reading()
     await waitFor(() => expect(result.current.snapshot).not.toBeNull())
     act(() => emit(changed('policy', 'p1', null, 'p1')))
-    await waitFor(() => expect(client.getThread).toHaveBeenCalledWith('th1', { limit: 0 }))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledWith({ threadId: 'th1', limit: 0 }))
     // Another project's rules aren't its own: an item of its own that changed with them is read alone.
     vi.mocked(client.getThread).mockClear()
     act(() => {
       emit(changed('policy', 'p2', null, 'p2'))
       emit(changed('thread_item', 'x1'))
     })
-    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith('th1', 'x1'))
+    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'th1', itemId: 'x1' }))
     expect(client.getThread).not.toHaveBeenCalled()
   })
 
@@ -250,7 +248,7 @@ describe('what a task hears', () => {
     rerender()
     vi.mocked(client.getThread).mockClear()
     act(() => emit(changed('task', 't1')))
-    await waitFor(() => expect(client.getThread).toHaveBeenCalledWith('th1', { limit: 0 }))
+    await waitFor(() => expect(client.getThread).toHaveBeenCalledWith({ threadId: 'th1', limit: 0 }))
   })
 
   it('says nothing of an item its thread keeps for Althar alone, such as what its lead could see: it draws nothing of it', async () => {
@@ -260,7 +258,7 @@ describe('what a task hears', () => {
     vi.mocked(client.getThreadItem).mockResolvedValue(null)
     act(() => emit(changed('thread_item', 'k1')))
     await waitFor(() => expect(result.current.snapshot?.items.map((item) => item.id)).not.toContain('k1'))
-    expect(client.getThreadItem).toHaveBeenCalledWith('th1', 'k1')
+    expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'th1', itemId: 'k1' })
     expect(result.current.error).toBeNull()
   })
 
@@ -269,7 +267,7 @@ describe('what a task hears', () => {
     const { result, emit, client } = reading({ items: [items.says('On it.'), queued] })
     await waitFor(() => expect(result.current.snapshot).not.toBeNull())
     act(() => emit(changed('user_input', 'in1')))
-    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith('th1', 'q1'))
+    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'th1', itemId: 'q1' }))
   })
 })
 
@@ -453,7 +451,7 @@ const runtimeOf = (first: Partial<ThreadSnapshot> = {}) => {
   let held = snapshot(first)
   const fake = fakeClient({
     getThread: vi.fn(async () => structuredClone(held)),
-    getThreadItem: vi.fn(async (_threadId: string, itemId: string) => held.items.find((item) => item.id === itemId) ?? null),
+    getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => held.items.find((item) => item.id === itemId) ?? null),
   })
   const view = hook(fake.client)
   return { ...fake, ...view, now: (change: Partial<ThreadSnapshot>) => (held = { ...held, ...change }), held: () => held }
@@ -463,7 +461,7 @@ const runtimeOf = (first: Partial<ThreadSnapshot> = {}) => {
 const readAgain = async (fake: { emit: (event: ReturnType<typeof changed>) => void; client: Client }) => {
   vi.mocked(fake.client.getThread).mockClear()
   act(() => fake.emit(changed('task', 't1')))
-  await waitFor(() => expect(fake.client.getThread).toHaveBeenCalledWith('th1', { limit: 0 }))
+  await waitFor(() => expect(fake.client.getThread).toHaveBeenCalledWith({ threadId: 'th1', limit: 0 }))
   await act(async () => {})
 }
 
@@ -512,7 +510,7 @@ describe('what a press on a task shows, before the runtime says so', () => {
     // Kept; from the read after it, what shows is the runtime's: here, changed back since by another window.
     vi.mocked(task.client.getThread).mockClear()
     await act(async () => kept.resolve())
-    await waitFor(() => expect(task.client.getThread).toHaveBeenCalledWith('th1', { limit: 0 }))
+    await waitFor(() => expect(task.client.getThread).toHaveBeenCalledWith({ threadId: 'th1', limit: 0 }))
     await waitFor(() => expect(of(task.result.current.snapshot!)).toBe(false))
   })
 
@@ -528,7 +526,7 @@ describe('what a press on a task shows, before the runtime says so', () => {
     task.now({ task: { ...task.held().task, allowEverything: { task: true, project: false } } })
     vi.mocked(task.client.getThread).mockClear()
     await act(async () => first.resolve())
-    await waitFor(() => expect(task.client.getThread).toHaveBeenCalledWith('th1', { limit: 0 }))
+    await waitFor(() => expect(task.client.getThread).toHaveBeenCalledWith({ threadId: 'th1', limit: 0 }))
     await act(async () => {})
     expect(task.result.current.snapshot?.task.allowEverything.task).toBe(false)
     task.now({ task: { ...task.held().task, allowEverything: { task: false, project: false } } })
@@ -549,7 +547,7 @@ describe('what a press on a task shows, before the runtime says so', () => {
     task.now({ task: { ...task.held().task, allowEverything: { task: false, project: false } } })
     vi.mocked(task.client.getThread).mockClear()
     await act(async () => second.resolve())
-    await waitFor(() => expect(task.client.getThread).toHaveBeenCalledWith('th1', { limit: 0 }))
+    await waitFor(() => expect(task.client.getThread).toHaveBeenCalledWith({ threadId: 'th1', limit: 0 }))
     await act(async () => {})
     expect(task.result.current.snapshot?.task.allowEverything.task).toBe(false)
     // The first answers at last: what it showed doesn't come back.
@@ -633,7 +631,7 @@ describe('a message taken back from the queue', () => {
     expect(stateOf(task.result.current.snapshot)).toBe('withdrawn')
     // What still waits is read again, as a message is delivered: the runtime hasn't taken it back yet.
     act(() => task.emit(changed('user_input', 'in1')))
-    await waitFor(() => expect(task.client.getThreadItem).toHaveBeenCalledWith('th1', 'q1'))
+    await waitFor(() => expect(task.client.getThreadItem).toHaveBeenCalledWith({ threadId: 'th1', itemId: 'q1' }))
     await act(async () => {})
     expect(stateOf(task.result.current.snapshot)).toBe('withdrawn')
     // Taken back, and read so: from then on, the read says it.
@@ -643,7 +641,7 @@ describe('a message taken back from the queue', () => {
     await act(async () => taken.resolve())
     vi.mocked(task.client.getThreadItem).mockClear()
     act(() => task.emit(changed('thread_item', 'q1')))
-    await waitFor(() => expect(task.client.getThreadItem).toHaveBeenCalledWith('th1', 'q1'))
+    await waitFor(() => expect(task.client.getThreadItem).toHaveBeenCalledWith({ threadId: 'th1', itemId: 'q1' }))
     await waitFor(() => expect(stateOf(task.result.current.snapshot)).toBe('withdrawn'))
     expect(task.result.current.error).toBeNull()
   })
@@ -693,7 +691,7 @@ describe('a turn undone', () => {
     })
     expect(undone?.prompt).toBe('Try the other way')
     expect(task.result.current.snapshot?.items.map((item) => item.sequence)).toEqual([4])
-    expect(task.client.getThread).toHaveBeenLastCalledWith('th1', { limit: PAGE })
+    expect(task.client.getThread).toHaveBeenLastCalledWith({ threadId: 'th1', limit: PAGE })
     expect(task.result.current.busy.has(presses.undo)).toBe(false)
   })
 })

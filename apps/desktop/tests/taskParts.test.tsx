@@ -279,14 +279,14 @@ describe('a task’s parts', () => {
       threadId: 'thh1',
       items: [items.tool({ title: 'git grep migrate' }), items.says('Split it in two: the schema first, then the data.')],
     })
-    const getThread = vi.fn(async (threadId: string) => (threadId === 'thh1' ? helper : lead))
+    const getThread = vi.fn(async ({ threadId }: { threadId: string }) => (threadId === 'thh1' ? helper : lead))
     const { client } = fakeClient({ getThread })
     withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'See its work' }))
     const work = await screen.findByRole('list', { name: 'Its work' })
     expect(within(work).getByText('Ran git grep migrate')).toBeTruthy()
     expect(within(work).getByText('Split it in two: the schema first, then the data.')).toBeTruthy()
-    expect(getThread).toHaveBeenCalledWith('thh1', expect.objectContaining({ limit: 40 }))
+    expect(getThread).toHaveBeenCalledWith(expect.objectContaining({ threadId: 'thh1', limit: 40 }))
     await userEvent.click(screen.getByRole('button', { name: 'Hide its work' }))
     expect(screen.queryByRole('list', { name: 'Its work' })).toBeNull()
   })
@@ -583,9 +583,9 @@ describe('a task’s parts', () => {
       const { merge, answers } = held()
       let landed = false
       // Only the read that asks whether it landed is fresh: the head shown stays as it was until the press ends.
-      const getThread = vi.fn(async (_threadId: string, page?: { limit?: number }) =>
+      const getThread = vi.fn(async ({ limit }: { limit?: number }) =>
         snapshot({
-          task: { ...base.task, changes: [landed && page?.limit === 0 ? { ...first, state: 'merged' as const } : first, second] },
+          task: { ...base.task, changes: [landed && limit === 0 ? { ...first, state: 'merged' as const } : first, second] },
         }),
       )
       const { client } = fakeClient({ getThread, merge })

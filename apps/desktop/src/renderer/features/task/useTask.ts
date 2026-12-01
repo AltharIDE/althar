@@ -570,12 +570,12 @@ export const useTask = (threadId: string): TaskModel => {
     (also: Iterable<string> = []) =>
       newest(
         'head',
-        client.getThread(threadId, { limit: 0 }).finally(() => readItems(new Set([...also, ...waiting(held())]))),
+        client.getThread({ threadId, limit: 0 }).finally(() => readItems(new Set([...also, ...waiting(held())]))),
         (head) => {
           const current = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))
           if ((head.conversationVersion ?? 1) < (current?.conversationVersion ?? 1)) return
           if (current !== undefined && head.conversationVersion !== current.conversationVersion) {
-            void newest('head', client.getThread(threadId), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
+            void newest('head', client.getThread({ threadId }), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
             return
           }
           cache.setQueryData<ThreadSnapshot>(
@@ -601,7 +601,7 @@ export const useTask = (threadId: string): TaskModel => {
   /** Whether its pull request at `url` has merged, as the runtime has it now. */
   /** Whether its pull request at `url` has merged, as its host reads it now; merged, the task's head shown says so at once. */
   const landed = async (url: string) => {
-    const head = await client.getThread(threadId, { limit: 0 })
+    const head = await client.getThread({ threadId, limit: 0 })
     const merged = head.task.changes.some((change) => change.url === url && change.state === 'merged')
     if (merged)
       cache.setQueryData<ThreadSnapshot>(keys.thread(threadId), (current) =>
@@ -614,7 +614,7 @@ export const useTask = (threadId: string): TaskModel => {
     () =>
       void newest(
         'head',
-        client.getThread(threadId, { limit: 0, fresh: true }),
+        client.getThread({ threadId, limit: 0, fresh: true }),
         (head) =>
           cache.setQueryData<ThreadSnapshot>(keys.thread(threadId), (current) =>
             current === undefined ? head : { ...head, items: current.items, earlier: current.earlier },
@@ -684,7 +684,7 @@ export const useTask = (threadId: string): TaskModel => {
       if (first === undefined || !snapshot?.earlier) return Promise.resolve()
       setLoadingEarlier(true)
       const request = client
-        .getThread(threadId, { before: first.sequence, limit: PAGE })
+        .getThread({ threadId, before: first.sequence, limit: PAGE })
         .then((page) => {
           setSnapshot((current) =>
             current.threadId === page.threadId && current.conversationVersion === page.conversationVersion
@@ -867,7 +867,7 @@ export const useTask = (threadId: string): TaskModel => {
         if (snapshot === null) return
         await (how === 'done' ? client.markTaskDone(snapshot.task.id) : client.keepTaskForLater(snapshot.task.id))
         // Not moved, as an aside's Clear finds: read afresh after the answer, never what the cache holds, and say why.
-        const after = await client.getThread(threadId, { limit: 0 })
+        const after = await client.getThread({ threadId, limit: 0 })
         if (after.task.phase !== (how === 'done' ? 'settled' : 'kept'))
           throw new ApiError({
             reason: 'Unchanged',
@@ -927,7 +927,7 @@ export const useTask = (threadId: string): TaskModel => {
           accepted(start !== undefined || snapshot?.session?.held === true)
           if (start === undefined || snapshot === null) return
           // Reopened, it stands where it was, which only the runtime knows: read again.
-          const actions = reopening ? (await client.getThread(threadId, { limit: 0 })).task.actions : snapshot.task.actions
+          const actions = reopening ? (await client.getThread({ threadId, limit: 0 })).task.actions : snapshot.task.actions
           // Stopped in the middle of its step, the task carries that step on, with what the person said first.
           if (actions.includes('resume'))
             await client.resumeTask({ taskId: snapshot.task.id, agentId: start.agentId, model: start.model, effort: start.effort })
@@ -972,11 +972,11 @@ export const useTask = (threadId: string): TaskModel => {
     undoTurn: async (itemId) => {
       mark(presses.undo, 1)
       try {
-        const result = await client.undoTurn(itemId)
+        const result = await client.undoTurn({ itemId })
         // Undone: the turn and what came after go from the thread at once, and its newest page is read again behind it.
         const from = snapshot?.items.find((item) => item.id === itemId)?.sequence
         if (from !== undefined) setSnapshot((current) => ({ ...current, items: current.items.filter((item) => item.sequence < from) }))
-        void newest('head', client.getThread(threadId, { limit: PAGE }), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
+        void newest('head', client.getThread({ threadId, limit: PAGE }), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
         return result
       } finally {
         mark(presses.undo, -1)
@@ -988,7 +988,7 @@ export const useTask = (threadId: string): TaskModel => {
       setError(null)
       // Out of the queue from the press until a read of it says so, whatever lands before: the runtime's word of it reads it.
       withdraw(itemId)
-      client.takeBack(itemId).catch((failure: unknown) => {
+      client.takeBack({ itemId }).catch((failure: unknown) => {
         restore(itemId)
         fail(failure)
         refused?.()
@@ -1006,7 +1006,7 @@ export const useTask = (threadId: string): TaskModel => {
         'interrupt_and_continue',
         async () => {
           try {
-            await client.takeBack(itemId)
+            await client.takeBack({ itemId })
           } catch (failure) {
             restore(itemId)
             throw failure
@@ -1020,15 +1020,15 @@ export const useTask = (threadId: string): TaskModel => {
       })
     },
     interrupt: () =>
-      act(() => client.interrupt(threadId), presses.act, {
+      act(() => client.interrupt({ threadId }), presses.act, {
         setting: 'goal',
         show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, { action: 'pause' }) }),
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    compact: () => act(() => client.compact(threadId)),
+    compact: () => act(() => client.compactContext({ threadId })),
     // On its way as a send is: what it sends again shows as going at once, not as not sent.
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    tryAgain: () => act(() => client.tryAgain(threadId), presses.send),
+    tryAgain: () => act(() => client.tryAgain({ threadId }), presses.send),
     // oxlint-disable-next-line althar/press-at-once -- The picker shows the pick from the press, held until this answers whether it was taken.
     choose: async (choice) => {
       setError(null)
@@ -1468,9 +1468,9 @@ export const useTask = (threadId: string): TaskModel => {
         },
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopBackground: (id) => act(() => client.stopBackground(threadId, id)),
+    stopBackground: (id) => act(() => client.stopBackground({ threadId, id })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopHolding: (holder, id) => act(() => client.stopBackground(holder, id)),
+    stopHolding: (holder, id) => act(() => client.stopBackground({ threadId: holder, id })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     moveToFront: () => onTask((taskId) => client.moveInLine(taskId, 0)),
     startAnyway: () =>
@@ -1480,7 +1480,7 @@ export const useTask = (threadId: string): TaskModel => {
         (task) => ({ ...task, queued: null }),
       ),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    clearBackground: (id) => act(() => client.clearBackground(threadId, id)),
+    clearBackground: (id) => act(() => client.clearBackground({ threadId, id })),
     // oxlint-disable-next-line althar/press-at-once -- Runs shows it starting from the press; this answers whether it went.
     runProject: async (runnableId = null) => {
       let went = true

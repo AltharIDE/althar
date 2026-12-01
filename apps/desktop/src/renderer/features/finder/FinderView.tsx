@@ -96,7 +96,7 @@ export function FinderView({
   const fileThread = thread ?? projects.find((one) => one.id === projectId)?.coordinatorThreadId ?? null
   const files = useQuery({
     queryKey: ['searchFiles', fileThread],
-    queryFn: () => client.getSearchFiles(fileThread!),
+    queryFn: () => client.getSearchFiles({ threadId: fileThread! }),
     enabled: fileThread !== null,
     staleTime: 30_000,
   })

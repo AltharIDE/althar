@@ -2156,7 +2156,7 @@ export function TaskView({
                               : { onTryAgain: () => void model.tryAgain(), onCompact: () => void model.compact() })}
                             {...(onSignIn === undefined || stuckOpen ? {} : { onSignIn })}
                             onPassOn={(words) => void model.send(words)}
-                            onTrustBot={(login) => client.trustBot(snapshot.task.id, login)}
+                            onTrustBot={(login) => client.trustBot({ taskId: snapshot.task.id, login })}
                             {...(onOpenTask === undefined ? {} : { onOpenTask })}
                             {...(reading === null
                               ? {}
