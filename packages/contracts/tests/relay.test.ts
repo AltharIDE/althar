@@ -15,7 +15,7 @@ import {
   relayNamesOf,
   relayRegionHost,
 } from '../src/relayNames'
-import { canonicalJson, checkRelayPass, relayPassSigningInput } from '../src/relayPass'
+import { canonicalJson, checkRelayPass, readRelayPass, relayPassSigningInput } from '../src/relayPass'
 
 /** The vectors the relay, the home and Althar Cloud are all tested against (apps/relay/PROTOCOL.md). */
 const vectors: unknown = JSON.parse(readFileSync(new URL('../../../apps/relay/testdata/vectors.json', import.meta.url), 'utf8'))
@@ -47,9 +47,9 @@ const Vectors = Schema.Struct({
 const given = Schema.decodeUnknownSync(Vectors)(vectors)
 // The signed pass as the vectors hold it, raw: what a home loads and sends on.
 const signedPass = given.pass.signed
-const pass = Schema.decodeUnknownSync(Schema.Struct({ pass: Schema.Struct({ home: Schema.String, notAfter: Schema.String }) }))(
-  signedPass,
-).pass
+const pass = Schema.decodeUnknownSync(
+  Schema.Struct({ pass: Schema.Struct({ home: Schema.String, issuedAt: Schema.String, notAfter: Schema.String }) }),
+)(signedPass).pass
 const home = pass.home
 const expected = (at: string) => ({ home, key: given.keys.home.publicKey, now: Date.parse(at) })
 
@@ -76,12 +76,15 @@ describe('a home checks its relay pass before linking', () => {
     expect(now.ok).toBe(true)
     expect(now.ok && now.signed.pass.regions).toEqual(['eu', 'na'])
     expect(now.ok && now.notAfter).toBe(Date.parse(pass.notAfter))
+    expect(now.ok && now.issuedAt).toBe(Date.parse(pass.issuedAt))
     expect(checkRelayPass(signedPass, expected(given.pass.notYetValidAt)).ok).toBe(true)
   })
 
-  it('refuses it from the moment it ends', () => {
+  it('refuses it from the moment it ends, though it still reads, as a link waiting for its renewal reads it', () => {
     expect(checkRelayPass(signedPass, expected(given.pass.expiredAt))).toEqual({ ok: false, reason: 'expired' })
     expect(checkRelayPass(signedPass, expected(pass.notAfter))).toEqual({ ok: false, reason: 'expired' })
+    expect(checkRelayPass(signedPass, { ...expected(pass.notAfter), now: Date.parse(pass.notAfter) - 1 }).ok).toBe(true)
+    expect(readRelayPass(signedPass, expected(given.pass.expiredAt)).ok).toBe(true)
   })
 
   it('refuses a pass for another home or another key', () => {

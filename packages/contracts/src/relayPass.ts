@@ -53,30 +53,27 @@ export const SignedRelayPass = Schema.Struct({
 export type SignedRelayPass = typeof SignedRelayPass.Type
 
 /** What the cloud signs: this, then the pass in canonical JSON, as UTF-8. */
+/** A pass lasts 72 hours, and the home asks for a new one every 12 (PROTOCOL.md, section 5). */
+export const RELAY_PASS_RENEWAL = 12 * 60 * 60_000
+
 export const RELAY_PASS_DOMAIN = 'althar.relay-pass.v1\n'
 export const relayPassSigningInput = (pass: unknown): string => RELAY_PASS_DOMAIN + canonicalJson(pass)
 
 export type RelayPassRefusal = 'malformed' | 'other_home' | 'other_key' | 'expired'
 
-export type RelayPassCheck =
+export type RelayPassRead =
   | {
       readonly ok: true
       readonly signed: SignedRelayPass
-      /** When it starts and ends, in ms since the epoch. */
+      /** When it was issued, starts and ends, in ms since the epoch. */
+      readonly issuedAt: number
       readonly notBefore: number
       readonly notAfter: number
     }
-  | { readonly ok: false; readonly reason: RelayPassRefusal }
+  | { readonly ok: false; readonly reason: Exclude<RelayPassRefusal, 'expired'> }
 
-/**
- * What a home checks before it links with a pass: that it reads, is for this
- * home and this key, and hasn't ended. One that hasn't started yet passes:
- * the link waits for it.
- */
-export const checkRelayPass = (
-  input: unknown,
-  expected: { readonly home: string; readonly key: string; readonly now: number },
-): RelayPassCheck => {
+/** A pass read for this home and this key, whenever it is for: what a home loads, and takes as a renewal. */
+export const readRelayPass = (input: unknown, expected: { readonly home: string; readonly key: string }): RelayPassRead => {
   const decoded = Schema.decodeUnknownOption(SignedRelayPass)(input)
   if (decoded._tag === 'None') return { ok: false, reason: 'malformed' }
   const { pass } = decoded.value
@@ -94,6 +91,21 @@ export const checkRelayPass = (
     return { ok: false, reason: 'malformed' }
   if (pass.home !== expected.home) return { ok: false, reason: 'other_home' }
   if (pass.key !== expected.key) return { ok: false, reason: 'other_key' }
-  if (expected.now >= notAfter) return { ok: false, reason: 'expired' }
-  return { ok: true, signed: decoded.value, notBefore, notAfter }
+  return { ok: true, signed: decoded.value, issuedAt, notBefore, notAfter }
+}
+
+export type RelayPassCheck = RelayPassRead | { readonly ok: false; readonly reason: 'expired' }
+
+/**
+ * What a home checks before it links with a pass: that it reads, is for this
+ * home and this key, and hasn't ended. A pass holds while notBefore ≤ now <
+ * notAfter, as the relay holds it; one that hasn't started yet passes here,
+ * and the link waits for it.
+ */
+export const checkRelayPass = (
+  input: unknown,
+  expected: { readonly home: string; readonly key: string; readonly now: number },
+): RelayPassCheck => {
+  const read = readRelayPass(input, expected)
+  return read.ok && expected.now >= read.notAfter ? { ok: false, reason: 'expired' } : read
 }

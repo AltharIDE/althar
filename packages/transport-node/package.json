@@ -2,7 +2,7 @@
   "name": "@althar/transport-node",
   "version": "0.0.0",
   "private": true,
-  "description": "Bounded Node transports and authenticated clients for Althar’s shared API over local sockets and SSH.",
+  "description": "Bounded Node transports and authenticated clients for Althar’s shared API over local sockets and SSH, and a home’s link to its relay.",
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
