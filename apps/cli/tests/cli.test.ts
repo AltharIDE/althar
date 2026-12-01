@@ -405,6 +405,8 @@ describe('the printer', () => {
     out.read(thread({ attention: [ask('first'), ask('third')] }))
     assert.strictEqual(out.waiting, 'third')
     out.answering('third', true)
+    // Answered here, it isn't asked again: /allow now answers the one before it.
+    assert.strictEqual(out.waiting, 'first')
     assert.include(out.read(thread({ attention: [ask('first')] })), 'Check first')
     assert.strictEqual(out.waiting, 'first')
     out.answering('first', true)

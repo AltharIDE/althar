@@ -69,7 +69,7 @@ export const printer = (threadId: string): Printer => {
   const turnsEnded = new Set<string>()
   const speaking = new Set<string>()
   let stopAsked: { readonly item: string | undefined } | undefined
-  // The calls open as the thread was last read, the person's answers here not yet read back, and the permission /allow answers.
+  // The calls open as the thread was last read, the person's answers here not yet read back, and the newest permission.
   const waiting = new Map<string, AttentionRequest>()
   const answers = new Set<string>()
   const currentPermission = () => Array.from(waiting.values()).findLast((request) => request.kind === 'permission')
@@ -304,8 +304,9 @@ export const printer = (threadId: string): Printer => {
       const last = [...speaking].at(-1)
       stopAsked = !asked ? undefined : last !== undefined ? { item: last } : session?.running === true ? { item: undefined } : undefined
     },
+    // The newest permission not answered here already: one answered isn't asked of the person again before the thread is read.
     get waiting() {
-      return currentPermission()?.id
+      return Array.from(waiting.values()).findLast((request) => request.kind === 'permission' && !answers.has(request.id))?.id
     },
   }
 }
