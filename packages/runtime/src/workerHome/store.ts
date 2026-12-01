@@ -325,7 +325,6 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
           throw error
         }
       },
-      busy: ledgerBusy,
     }
     /**
      * What the home keeps of a task's folder open on a worker, by the run that holds it there: what it needs to take the

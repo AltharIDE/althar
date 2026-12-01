@@ -188,8 +188,9 @@ const startListener = async (
       const ip = address.includes(':') ? `[${address}]` : address
       // Each worker's connections kept as they come: the window tells one that never reached this home from one gone offline.
       // Its kept runs are taken up by what the home gives once this listener is its own (`keepRuns`): none reconciled before.
+      // Its streams, as its other listener, take a frame again where the ledger was busy (`ledgerBusy`).
       const agentWorkers = makeAgentWorkerPool(
-        store.agents,
+        { ...store.agents, busy: ledgerBusy },
         (outcome, workerId) => {
           try {
             store.seen(workerId, outcome)
