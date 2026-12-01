@@ -8,7 +8,7 @@ import type { ThreadItem } from '@althar/contracts'
 import { type FakeService, type FakeServiceOptions, makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
-import { type Script, script } from '@althar/provider-adapters/testing'
+import { played, type Script, script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -1285,18 +1285,16 @@ describe('a lead merging its own task’s pull request, on the person’s word i
       yield* sql`UPDATE turn_deliveries SET state = 'completed', ended_at = ${yield* timestamp} WHERE thread_id = ${lead.threadId}`
       yield* sql`UPDATE user_inputs SET state = 'delivered' WHERE thread_id = ${lead.threadId} AND state = 'queued'`
       // A lead started again reads its brief, then the news: it takes the step the news names, as a lead does.
-      agent.lead.push([{ call: 'push_tag', input: { tag: 'v1.0.0', commit: `task:${slug}`, errand: tagging, step: 'tag' } }])
+      // It takes the step as the news says to, with what it says to call it with: the call it is told to make is what this tests.
+      agent.lead.push([
+        {
+          call: 'push_tag',
+          input: (given) => JSON.parse(/Take it now: push_tag with (\{[^\n]*\})\./.exec(given)?.[1] ?? '{}') as Record<string, unknown>,
+        },
+      ])
       yield* sweep(coordinator)
       assert.include((yield* news(lead)).at(-1), `Errand ${tagging}, step tag`)
-      yield* until(
-        Effect.sync(() => did.tagsPushed.map((one) => [one.name, one.commit])),
-        (pushed) => pushed.length > 0,
-      )
-      assert.deepStrictEqual(
-        did.tagsPushed.map((one) => [one.name, one.commit]),
-        [['v1.0.0', `merge-${number}`]],
-      )
-      // Its call answered, as taken.
+      // Its call answered, as taken: the tag pushed on the merge.
       assert.deepStrictEqual(
         yield* until(
           Effect.sync(() => agent.answered.map((one) => [one.call, one.refused])),
@@ -1304,13 +1302,15 @@ describe('a lead merging its own task’s pull request, on the person’s word i
         ),
         [['push_tag', false]],
       )
-      // As the news told it: the step, and the call that takes it.
-      const told = promptsGot
-        .filter((one) => one.agentId === 'tag-lead')
-        .map((one) => one.text)
-        .join('\n')
-      assert.include(told, `Errand ${tagging}, step tag`)
-      assert.include(told, 'Take it now: push_tag with')
+      assert.deepStrictEqual(
+        did.tagsPushed.map((one) => [one.name, one.commit]),
+        [['v1.0.0', `merge-${number}`]],
+      )
+      // As the news told it, in the turn that took it: the step, and the call that takes it.
+      played(agent)
+      const [told] = agent.given
+      assert.include(told?.prompt, `Errand ${tagging}, step tag`)
+      assert.include(told?.prompt, 'Take it now: push_tag with')
       assert.deepStrictEqual(yield* news(coordinator), [])
     }).pipe(Effect.provide(layer(service, ':memory:', undefined, agent)))
   })
