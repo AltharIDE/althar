@@ -1099,6 +1099,11 @@ export class Coordinator extends Context.Service<
           const [again] = yield* sql<{ one: number }>`
             SELECT 1 AS one FROM command_receipts WHERE actor_id = ${instance.coordinatorId} AND command_id = ${commandId}`
           if (again === undefined) yield* fanOut(access)
+          // Drafted in the coordinator's own thread, its card takes its place there with the task, in the transaction that makes
+          // it, where it was drafted, and keeps it: the live draft fills it in, then its plan, or its saying it has none. Posted
+          // only with its plan, or at the turn's end, it came after whatever the person said meanwhile, and a restart between
+          // lost it. An aside's comes with its plan, as ever.
+          const card = !aside && (yield* coordinatorProject(access.threadId)) !== null
           const created = yield* projects
             .createTask({
               envelope: yield* envelope('task.create', { title: title.trim().toLowerCase() }, commandId, instance.coordinatorId),
@@ -1106,6 +1111,7 @@ export class Coordinator extends Context.Service<
               title,
               ...(description === undefined ? {} : { description }),
               draft: true,
+              ...(card ? { card } : {}),
               ...(issue === undefined ? {} : { issueKey: issue.key }),
               ...(repositories === undefined ? {} : { repositories }),
               // Sent with no words, its images and files are still what they asked for.
@@ -1143,11 +1149,6 @@ export class Coordinator extends Context.Service<
             if (one.partOf) yield* issues.setPart(created.taskId, true, attached.ref)
           }
           yield* adopt(access, { taskId: created.taskId, slug: created.slug, title: title.trim() })
-          // Drafted in the coordinator's own thread, its card takes its place there now, where it was drafted, and keeps it: the
-          // live draft fills it in, then its plan, or its saying it has none. Posted only with its plan, or at the turn's end, it
-          // came after whatever the person said meanwhile. An aside's comes with its plan, as ever.
-          if (!aside && (yield* coordinatorProject(access.threadId)) !== null)
-            yield* postCard(access.projectId as ProjectId, created.taskId)
           // The leads already at work on tasks from this message hear of this one: their opening briefs were written before it was made.
           // Althar's words, not the coordinator's, so not passed on as its: the thread would show them as something it relayed.
           if (again === undefined && request !== undefined) {
@@ -1245,8 +1246,9 @@ export class Coordinator extends Context.Service<
           if (event._tag === 'TurnEnded') {
             const drafts = draftsBy.get(event.threadId)
             if (drafts === undefined) return
-            // A draft whose plan never came keeps a card in the thread once its live one goes: it says it has no plan, or
-            // that it was discarded, and offers to plan or discard it. Posted first, so the thread is never without it.
+            // A draft whose plan never came keeps its card in the thread once its live one goes: it says it has no plan, or
+            // that it was discarded, and offers to plan or discard it. Posted with the draft (`card`), so a restart has it too;
+            // read again first here, as what happens now, so the thread is never without it.
             const projectId = yield* coordinatorProject(event.threadId)
             if (projectId !== null)
               for (const draft of drafts.drafts)

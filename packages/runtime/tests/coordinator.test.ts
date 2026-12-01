@@ -1102,6 +1102,53 @@ describe('the coordinator’s edges', () => {
     })
   })
 
+  it.live('posts the card of a draft with the draft, once, so a restart before its turn’s end is followed keeps it', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-unplanned-')), 'althar.sqlite')
+    const launch = () => withQueries(file, undefined, { signedOut: ['claude-code'] })
+    /** The cards in the coordinator's thread for a task, as the store keeps them. */
+    const cardItems = (taskId: string) =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ id: string }>`SELECT i.id FROM thread_items i JOIN threads t ON t.id = i.thread_id
+          WHERE t.kind = 'coordinator' AND i.kind = 'task' AND i.subject_id = ${taskId}`,
+      )
+    return Effect.gen(function* () {
+      // The coordinator drafts a task and never plans it; its turn ends, and Althar stops before what follows from its end.
+      const { projectId, taskId } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const projects = yield* Projects
+        const instance = yield* Instance
+        const followUps = yield* FollowUps
+        const { projectId, threadId } = yield* opened
+        const { access, turn } = yield* turnsFor({ role: 'coordinator', projectId, threadId, sessionId: 'none', taskId: null })
+        yield* turn('Add a retry.')
+        const [delivery] = yield* sql<{ id: string }>`SELECT id FROM turn_deliveries WHERE thread_id = ${threadId} AND state = 'delivered'`
+        const turnId = delivery?.id ?? assert.fail('no turn')
+        yield* callTool(access, 'draft_task', { title: 'Never planned' })
+        const [task] = yield* sql<{ id: string }>`SELECT id FROM tasks WHERE slug = 'never-planned'`
+        const taskId = task?.id ?? assert.fail('no draft')
+        yield* sql`UPDATE turn_deliveries SET state = 'completed', ended_at = ${new Date().toISOString()} WHERE id = ${turnId}`
+        yield* followUps.drop(
+          yield* sql.withTransaction(followUps.owe(projectId as ProjectId, { _tag: 'TurnEnded', threadId, turnId, state: 'completed' })),
+        )
+        // A draft made as the coordinator's is, by a command given twice, has one card: posted with it.
+        const envelope = yield* Runtime.envelope('task.create', {}, undefined, instance.coordinatorId)
+        const twice = { envelope, projectId, title: 'Asked twice', draft: true, card: true } as const
+        const made = yield* projects.createTask(twice)
+        yield* projects.createTask(twice)
+        assert.lengthOf(yield* cardItems(made.taskId), 1)
+        return { projectId, taskId }
+      }).pipe(Effect.provide(launch()))
+      // Started again, the draft's card is in the thread, once, saying it has no plan.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* cardItems(taskId), 1)
+        const card = (yield* cardsOf(projectId)).find((one) => (one as { taskId?: string }).taskId === taskId)
+        assert.isDefined(card)
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
   it.live('tells a lead nothing of a draft it made, though its turn’s end is given again after a restart', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'althar-unplanned-')), 'althar.sqlite')
     const launch = () => withQueries(file, undefined, { signedOut: ['claude-code'] })

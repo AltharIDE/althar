@@ -466,6 +466,12 @@ export class Projects extends Context.Service<
       readonly title: string
       readonly description?: string
       readonly draft?: boolean
+      /**
+       * A draft whose card shows in the coordinator's thread from the transaction that makes it, as the coordinator's own
+       * drafts do there: posted once, with the task, so nothing between the two loses it. A task that isn't a draft has its
+       * card so anyway.
+       */
+      readonly card?: boolean
       /** The key of the issue it comes from, which its branch carries, so the tracker's own Git integration finds it. */
       readonly issueKey?: string
       /**
@@ -914,6 +920,7 @@ export class Projects extends Context.Service<
         readonly title: string
         readonly description?: string
         readonly draft?: boolean
+        readonly card?: boolean
         readonly issueKey?: string
         readonly repositories?: ReadonlyArray<string>
         readonly workerRepositoryLimit?: number
@@ -1091,8 +1098,9 @@ export class Projects extends Context.Service<
                 })
               yield* indexTask(taskId)
               if (input.occurrence !== undefined) yield* linkTask(input.occurrence, taskId, envelope.actorId)
-              // A task started by hand shows in the coordinator's thread as its card; a draft's card comes with its plan.
-              if (input.draft !== true) yield* postCard(first.projectId, taskId)
+              // A task started by hand shows in the coordinator's thread as its card; a draft's card comes with its plan, or
+              // with it, where it is the coordinator's.
+              if (input.draft !== true || input.card === true) yield* postCard(first.projectId, taskId)
               const [made] = workspaces
               return { taskId, slug, threadId, workspaceId: made?.id ?? '', worktree: made?.worktree ?? '', branch: made?.branch ?? '' }
             }),
