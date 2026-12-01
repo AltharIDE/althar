@@ -47,6 +47,7 @@ import {
   signed,
   standing,
 } from './pullRequestWords'
+import { snapshotColumns } from './linkSnapshots'
 import { change, fact, refusedOr, timestamp } from './records'
 import { automationOf, linkTask } from './automated'
 import { copyReviewed, type ReviewOf, reviewOf, type Reviewed, SAID_SHOWN } from './reviewing'
@@ -788,7 +789,7 @@ export class Reviews extends Context.Service<
                   ref: `${place.path.join('/')}${host.words.prefix}${pull.number}`,
                   key: `${host.words.short} ${host.words.prefix}${pull.number}`,
                   url: pull.url,
-                  snapshot: JSON.stringify(reviewed),
+                  ...snapshotColumns(reviewed),
                   createdAt: at,
                   updatedAt: at,
                 })}`
@@ -1785,7 +1786,7 @@ export class Reviews extends Context.Service<
                   ref: `${place.path.join('/')}${host.words.prefix}${pull.number}`,
                   key: `${host.words.short} ${host.words.prefix}${pull.number}`,
                   url: pull.url,
-                  snapshot: JSON.stringify(reviewed),
+                  ...snapshotColumns(reviewed),
                   createdAt: at,
                   updatedAt: at,
                 })}`

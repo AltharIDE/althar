@@ -52,6 +52,10 @@
       "what": "Places in packages/runtime/src that write a run's state, counted as for runtime-node-attempt-writers, of runs. The one left is the runs' own module, runStates.ts, which every other place calls.",
       "baseline": 1
     },
+    "runtime-link-snapshot-writers": {
+      "what": "Places in packages/runtime/src that write what an external link last saw, counted as for runtime-node-attempt-writers, of external_links: a `change('external_links', id, { … })` whose object sets its snapshot or its state, or an UPDATE that sets either. The one left is the links' own module, linkSnapshots.ts, which every other place calls (docs/plans/refactor.md, 2.4); a link is made with its snapshot's columns from there (`snapshotColumns`), which an INSERT isn't counted for.",
+      "baseline": 1
+    },
     "desktop-client-methods": {
       "what": "Methods written by hand in the window's client: the properties of the object `connect` writes (`const written`) in apps/desktop/src/renderer/data/client.ts, one a line as its formatter puts them, comments and strings apart. Every other call of the API the window makes comes from the contract, with nothing written (`Calls`). One written takes its arguments its own way, has another name or does more than pass them on; a call that only passes its payload on, written again, raises it.",
       "baseline": 12

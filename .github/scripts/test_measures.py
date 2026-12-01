@@ -64,6 +64,9 @@ RUNTIME = {
         "yield* sql`UPDATE runs SET parameters = json_set(parameters, '$.ships.at', ${stop}) WHERE id = ${id}`",
         "yield* sql`UPDATE attention_requests SET state = 'withdrawn' WHERE task_id = ${id}`",
         "yield* sql`UPDATE tasks SET seen_at = ${at} WHERE id = ${id} AND state = 'open'`",
+        "yield* change('external_links', id, { ...set, snapshot: JSON.stringify(seen) })",
+        "yield* change('external_links', id, { listening: 0, updatedAt: at })",
+        "yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.title', ${title}) WHERE id = ${id}`",
     ]),
     'packages/runtime/src/store.test.ts': "import { task } from './Tasks'\nimport { query } from './Queries'",
     # Two forks of their own, one passed to pipe; the registry's own, and a loop started through it, don't count.
@@ -164,6 +167,7 @@ class Counts(unittest.TestCase):
             'runtime-attention-writers': 1,
             'runtime-task-writers': 1,
             'runtime-run-writers': 1,
+            'runtime-link-snapshot-writers': 2,
             'desktop-client-methods': 0,
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,

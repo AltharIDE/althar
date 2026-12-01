@@ -88,6 +88,7 @@ import { outward } from './outward'
 import { Policies, ruleSetOf } from './Policies'
 import { describedAs, describedOf, nameOf, queuedNote, sameDescription, signed, titleWords, withDescribed } from './pullRequestWords'
 import { pushDetailOf, pushFailureOf } from './pushFailure'
+import { keepSnapshot } from './linkSnapshots'
 import { change, fact, timestamp } from './records'
 import { guardPush } from './repositoryGuard'
 import type { Sessions } from './Sessions'
@@ -197,6 +198,7 @@ export interface ChangeHostDependencies {
   readonly saveSnapshot: (
     link: LinkRow,
     snapshot: Snapshot,
+    by: string,
     set?: Readonly<Record<string, unknown>>,
   ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict, SqlClient.SqlClient | Ledger>
   readonly sayOn: (
@@ -624,7 +626,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
             WHERE pull_request_url = ${snapshot.url} AND project_id = ${link.projectId}`
       // When it went up, for its checks to show within `checksAppear` of: the record's own time moves with every look.
       yield* dependencies.heard(link, 'pushed', `pushed:${head}`, { sha: head })
-      yield* saveSnapshot(link, { ...snapshot, headSha: head })
+      yield* saveSnapshot(link, { ...snapshot, headSha: head }, 'changeHost.pushedTo')
       // What the lead asked the person to push that went up: its request says so, and the lead hears it.
       yield* pushedAsked(link, snapshot.url, path, [seen, head], by).pipe(
         Effect.catchCause((cause) => Effect.logWarning('Could not tell the lead what was pushed', cause)),
@@ -782,7 +784,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         encode: (answer) => answer,
         decode: (kept) => Option.getOrUndefined(Schema.decodeUnknownOption(ChangeRequest)(kept)),
       })
-      yield* saveSnapshot(link, { ...snapshot, draft: ready.draft, state: ready.state })
+      yield* saveSnapshot(link, { ...snapshot, draft: ready.draft, state: ready.state }, 'changeHost.markReady')
     })
 
   /**
@@ -1067,7 +1069,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
               encode: (answer) => answer,
               decode: (kept) => Option.getOrUndefined(Schema.decodeUnknownOption(ChangeRequest)(kept)),
             })
-            yield* saveSnapshot(on.link, { ...on.snapshot, target: edited.target })
+            yield* saveSnapshot(on.link, { ...on.snapshot, target: edited.target }, 'changeHost.retargetAbove')
             return nameOf(on.snapshot)
           }),
         )
@@ -1100,7 +1102,7 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
         ...(read.queued === true ? { queued: true } : {}),
       }
       const settled = after.state !== 'open'
-      yield* saveSnapshot(link, after, settled ? { listening: 0 } : {})
+      yield* saveSnapshot(link, after, 'changeHost.seenNow', settled ? { listening: 0 } : {})
       if (after.state !== before.state && settled)
         yield* dependencies.arrive(link, { kind: after.state, from: null, where: nameOf(before), url: before.url })
       if (settled) for (const asked of yield* askedOf(link.taskId, before.url)) yield* settleAsked(asked, 'closed')
@@ -1884,9 +1886,10 @@ export const makeChangeHost = (dependencies: ChangeHostDependencies) => {
       const [row] = yield* sql<{ snapshot: string }>`SELECT snapshot FROM external_links WHERE id = ${link.id}`
       const seen = row === undefined ? Option.none() : yield* Effect.option(decodeSnapshot(row.snapshot))
       if (Option.isSome(seen) && seen.value.title !== edited.title)
-        yield* change('external_links', link.id, {
-          snapshot: JSON.stringify({ ...seen.value, title: edited.title }),
-          updatedAt: yield* timestamp,
+        yield* keepSnapshot(link.id, {
+          snapshot: { ...seen.value, title: edited.title },
+          set: { updatedAt: yield* timestamp },
+          by: 'changeHost.edit',
         })
       yield* news(link.taskId)
       yield* touchCard(link.taskId)

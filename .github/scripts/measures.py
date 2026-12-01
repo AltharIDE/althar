@@ -3,7 +3,7 @@
 Each counted measure in .github/measures.json is something a refactor brings down and nothing should bring back up:
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
 that sleep on the real clock, the places that write a node attempt's, an attention request's, a task's or a run's
-state, its forks that don't start by name through its registry of background work, its listeners on Live, the
+state or what an external link last saw, its forks that don't start by name through its registry of background work, its listeners on Live, the
 reads in its queries that run on the store's writer, the errors it sends with no code, the places the fake agent reads
 Althar's own words to know what to do, the desktop client's methods written by hand, the window's features' imports of
 each other, and the window's presses that still wait on an answer (docs/decisions/foundations.md, "What CI gates").
@@ -49,7 +49,11 @@ STATES = {
     'attention_requests': 'runtime-attention-writers',
     'tasks': 'runtime-task-writers',
     'runs': 'runtime-run-writers',
+    'external_links': 'runtime-link-snapshot-writers',
 }
+# What a write sets that is the table's state: an external link's is what it last saw, its snapshot and the state kept
+# beside it (linkSnapshots.ts).
+STATE_KEYS = {'external_links': 'state|snapshot'}
 CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
 # A move of a row's state along its lifecycle (records.ts), which always writes it.
@@ -249,10 +253,10 @@ def state_writers(sources):
         for match in MOVE.finditer(source):
             counts[STATES[match.group(1)]] += 1
         for match in CHANGE.finditer(source):
-            if re.search(r'(?<![\w.])state\s*[:,}]', keys(source, match.end())):
+            if re.search(r'(?<![\w.])(?:%s)\s*[:,}]' % STATE_KEYS.get(match.group(1), 'state'), keys(source, match.end())):
                 counts[STATES[match.group(1)]] += 1
         for match in UPDATE.finditer(source):
-            if re.search(r'\b(?:state|status)\s*=', match.group(2)):
+            if re.search(r'\b(?:%s)\s*=' % STATE_KEYS.get(match.group(1), 'state|status'), match.group(2)):
                 counts[STATES[match.group(1)]] += 1
     return counts
 

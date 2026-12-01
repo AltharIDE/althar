@@ -30,7 +30,8 @@ import { anything, AskedFields, fieldSchema, readFields, type Wanted, wantedFiel
 import { Issues, keyRange } from './Issues'
 import { outward } from './outward'
 import { movesIssues, Policies } from './Policies'
-import { change, fact, type Move, move, timestamp } from './records'
+import { keepSnapshot } from './linkSnapshots'
+import { fact, type Move, move, timestamp } from './records'
 import { Sessions } from './Sessions'
 import { addItem, updateItem } from './threads'
 import { defineTool, POOL } from './toolDefinition'
@@ -687,9 +688,10 @@ export class IssueChanges extends Context.Service<
             WHERE t.id = ${row.threadId} AND x.kind = 'issue' AND x.connection_id = ${entry.connectionId} AND x.ref = ${entry.ref}`
           if (link === undefined) return
           const at = yield* timestamp
-          yield* change('external_links', link.id, {
-            snapshot: JSON.stringify({ ...(JSON.parse(link.snapshot) as Record<string, unknown>), status }),
-            updatedAt: at,
+          yield* keepSnapshot(link.id, {
+            snapshot: { ...(JSON.parse(link.snapshot) as Record<string, unknown>), status },
+            set: { updatedAt: at },
+            by: 'IssueChanges.refreshOwn',
           })
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not show a task’s issue as it now stands', cause)))
 
