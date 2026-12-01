@@ -9,9 +9,11 @@ import { defineRule } from 'vite-plus/lint/plugins'
  * matters and missed where it isn't, and a new agent means finding every place: the runtime did so 64 times. This fails,
  * in the runtime's `src`, on an agent's id as it is written (the registry's, and `claude`, the person's Claude Code), under
  * any cast, compared with `===`, `!==`, `==`, `!=`, `in` or `Object.is`, as a `case`, looked for with `includes`, `indexOf`
- * or a set's `has`, in a list written there or held in a constant and looked in, made into a set or a map, or as a key of
+ * or a set's `has`, held in a constant and compared there, in a list written there or held in a constant and looked in,
+ * made into a set or a map, or as a key of
  * an object, computed or not: a table by agent decides by its id as a comparison does, so an object whose key only
- * happens to be one (`{ codex }`) names the property otherwise. Naming an agent as a value it is given passes, as a
+ * happens to be one (`{ codex }`) names the property otherwise, and one that holds the same for every one of the
+ * person's agents is made for each (`eachSynced`). Naming an agent as a value it is given passes, as a
  * default lead's id does. A regex and a start or end of a string are left alone: a model's name starts with its agent's
  * as often as not (`claude-…`, `codex-mini`), and a program's path names its package. Where an id is no agent's
  * difference, the line says why with `oxlint-disable-next-line althar/no-agent-ids`:
@@ -98,7 +100,7 @@ export const noAgentIds = defineRule({
       named:
         '{{name}} is an agent’s id, decided by here. What differs between agents is said by the agent’s entry: ask its `strategy` (packages/provider-adapters/src/registry.ts), or for the person’s own agents their keeper (`keeperOf`, serverKeepers.ts), never its id (docs/plans/refactor.md, 3.3).',
       keyed:
-        '{{name}} keys this object by an agent’s id: a table by agent decides by its id as a comparison does. What an agent has its own goes in its `strategy` (packages/provider-adapters/src/registry.ts), or its keeper, and is read from the agent; where nothing is decided by it, name the property otherwise (docs/plans/refactor.md, 3.3).',
+        '{{name}} keys this object by an agent’s id: a table by agent decides by its id as a comparison does. What an agent has its own goes in its `strategy` (packages/provider-adapters/src/registry.ts), or its keeper, and is read from the agent; where nothing is decided by it, name the property otherwise, or make it for each agent (`eachSynced`) (docs/plans/refactor.md, 3.3).',
     },
   },
   create(context) {
@@ -106,25 +108,38 @@ export const noAgentIds = defineRule({
     /** Lists of agents' ids held in a constant, by its name, and the calls that look in one, reported once the file is read. */
     const held = new Map()
     const looked = []
+    /** An agent's id held in a constant, by its name, and the comparisons with one, reported once the file is read. */
+    const ids = new Map()
+    const compared = []
+    /** A constant a comparison names, to report once the file is read where it holds an agent's id. */
+    const later = (node, side) => {
+      const value = bare(side)
+      if (value?.type === 'Identifier') compared.push({ node, id: value.name })
+    }
     return {
       BinaryExpression(node) {
         if (!COMPARED.has(node.operator)) return
         // `'codex' in week` asks whether an object has an agent's own key.
         const name = node.operator === 'in' ? agentOf(node.left) : (agentOf(node.left) ?? agentOf(node.right))
         if (name !== undefined) report(node, name)
+        else if (node.operator !== 'in') for (const side of [node.left, node.right]) later(node, side)
       },
       SwitchCase(node) {
         const name = agentOf(node.test)
         if (name !== undefined) report(node, name)
+        else later(node, node.test)
       },
       NewExpression(node) {
         const name = madeOf(node)
         if (name !== undefined) report(node, name)
       },
       VariableDeclarator(node) {
-        // `const LISTING = ['opencode']`, looked in later.
-        const name = node.id.type === 'Identifier' ? listOf(node.init) : undefined
+        if (node.id.type !== 'Identifier') return
+        // `const LISTING = ['opencode']`, looked in later; `const LEAD = 'codex'`, compared later.
+        const name = listOf(node.init)
         if (name !== undefined) held.set(node.id.name, name)
+        const id = agentOf(node.init)
+        if (id !== undefined) ids.set(node.id.name, id)
       },
       CallExpression(node) {
         const callee = node.callee
@@ -153,6 +168,7 @@ export const noAgentIds = defineRule({
       },
       'Program:exit'() {
         for (const { node, list } of looked) if (held.has(list)) report(node, held.get(list))
+        for (const { node, id } of compared) if (ids.has(id)) report(node, ids.get(id))
       },
     }
   },

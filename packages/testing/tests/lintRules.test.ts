@@ -680,8 +680,10 @@ check(ts, 'no-agent-ids', noAgentIds, {
     `if (path.endsWith('/codex')) found()`,
     `const handlers = { OpenCode: open, OpenInEditor: open }`,
     `if (name === 'Codex') say()`,
-    // A list nothing looks in, and lookups that name no agent.
+    // A list nothing looks in, an id held and given as a value, and lookups that name no agent.
     `const LISTED = ['claude', 'codex']\nconst all = [...LISTED, 'aider']`,
+    `const LEAD = 'claude-code'\nconst lead = { agentId: LEAD, model: null }`,
+    `const lead = 'claude-code'\nconst same = agentId === other`,
     `const known = Object.keys(table).includes(key)`,
   ],
   invalid: [
@@ -733,6 +735,12 @@ check(ts, 'no-agent-ids', noAgentIds, {
     },
     // A key that only happens to be one is named otherwise.
     { code: `const week = { codex: onPlan[0], openCode }`, errors: [{ messageId: 'keyed', data: { name: 'codex' } }] },
+    // An id held in a constant, then compared or switched on.
+    { code: `const LEAD = 'claude-code'\nconst leads = agentId === LEAD`, errors: [{ messageId: 'named', data: { name: 'claude-code' } }] },
+    {
+      code: `const shares = (agentId) => {\n  switch (agentId) {\n    case CODEX:\n      return true\n  }\n}\nconst CODEX = 'codex' as const`,
+      errors: [{ messageId: 'named', data: { name: 'codex' } }],
+    },
   ],
 })
 
