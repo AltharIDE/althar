@@ -1,5 +1,4 @@
 import { windowFolderOf } from './windowFolder'
-import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -18,50 +17,23 @@ import { holdPreferences } from './heldPreferences'
 import { followAppearance } from './appearance'
 import { PICTURE_SCHEME } from './pictureAddress'
 import { CANVAS_SCHEME, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
-import { downloadBoard, downloadCanvas } from './canvases/download'
-import { handleCanvases } from './canvases/ipc'
-import { canvasTokens } from './canvases/tokens'
-import { computerChannel, handleComputerWindow } from './computer/ipc'
-import { displayInputProblem } from './computer/display'
-import { computerSessions } from './computer/sessions'
-import { computerWorker } from './computer/worker'
-import { testComputerWorker } from './computer/testNative'
-import { type Canvases, reachesAlthar, startCanvases } from './canvases/views'
-import type { Shot } from '@althar/runtime'
-import { pageWindow } from './screenshotWindow'
-import { takeScreenshot } from './screenshots'
 import { startReports } from './report/reports'
 import { holdUpdates } from './updater'
 import type { UpdateGlance } from './updates'
 import { startUsage } from './usage'
 import { startCrashReports } from './crashes'
 import { startAttention } from './attention'
+import { startBrowser } from './browser/main'
+import { showCanvases } from './canvases/main'
+import { startComputerUse } from './computer/main'
 import { answerFolders } from './folders'
 import { answerPlaces, taskFoldersAtStart } from './places'
 import { answerSeals } from './sealing'
 import { answerSystem } from './system'
 import { workerHome } from './workerHome'
-import { ownersIn, type RuntimeMessage, runtimeProcess } from './runtimeProcess'
-import { outsideOf } from './browser/addresses'
-import { browserAgent } from './browser/devices'
-import { type Bridge, bridgeOf } from './browser/bridge'
-import { handlePages } from './browser/ipc'
-import { ownersOnDisk, partitionsIn, type Pages, startPages } from './browser/pages'
+import { runtimeProcess } from './runtimeProcess'
 
-import {
-  app,
-  BrowserWindow,
-  crashReporter,
-  globalShortcut,
-  Notification,
-  powerMonitor,
-  protocol,
-  safeStorage,
-  screen,
-  shell,
-  systemPreferences,
-  type UtilityProcess,
-} from 'electron'
+import { app, BrowserWindow, crashReporter, Notification, protocol, safeStorage } from 'electron'
 
 import { startWindows } from './windows'
 import { hearOnce, stopHearing, tell } from './ipc'
@@ -268,7 +240,7 @@ const crashes = startCrashReports({
   ready,
   preferences,
   askNames: () => (runtime.current() === undefined ? undefined : runtime.ask('names', null)),
-  isPage: (contents) => pages?.has(contents) === true,
+  isPage: (contents) => browser.has(contents),
   quitting: () => quitting,
 })
 /** Lets crash reports and usage data on their way go, a few seconds at most. */
@@ -284,7 +256,7 @@ const windows = startWindows({
   register: (window, home) => homes.register(window, home),
   readPicture: (homeId, digest) => homes.readPicture(homeId, digest),
   connect: (window) => runtime.connect(window),
-  hidePages: (window) => pages?.hideIn(window),
+  hidePages: (window) => browser.hideIn(window),
   // Off a Mac, closing Althar's last window quits, as it did before the edge kept pages of its own open, unless the person chose to keep working in the background.
   lastClosed: () => {
     if (process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
@@ -292,12 +264,6 @@ const windows = startWindows({
   opened: usage.windowOpened,
   preview: (window, url) => worker.preview(window, url),
 })
-
-/* The pages beside the conversations (browser/pages.ts), once the app is ready. */
-let pages: Pages | undefined
-let canvases: Canvases | undefined
-/* How the runtime's tools reach them (browser/bridge.ts): the runtime's own process alone. */
-let bridge: Bridge | undefined
 
 const homes = startHomeConnections({
   protect: (sealing, value) => protectConnectionCredential(sealing, value, safeStorage, process.platform, portal),
@@ -332,96 +298,13 @@ const runtime = runtimeProcess({
   connectHome: homes.connect,
 })
 
-const computers = computerSessions({
-  worker: () => (__ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_TEST_COMPUTER === '1' ? testComputerWorker() : computerWorker(here)),
-  available: () =>
-    // The tests' stand-in drives no display, so it runs where there is none, as on Linux headless (scripts/display.ts).
-    (__ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_TEST_COMPUTER === '1') ||
-    process.platform === 'darwin' ||
-    process.platform === 'win32' ||
-    (process.platform === 'linux' && Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
-  canAsk: () => !quitting && windows.local().size > 0,
-  // The Linux driver can compose all monitors into one frame. A primary-display grant cannot expose that frame.
-  canShareDisplay: () => process.platform !== 'linux' || screen.getAllDisplays().length === 1,
-  // macOS lets Althar see and use other apps only once the person switches these on for it.
-  ...(process.platform === 'darwin' && !(__ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_TEST_COMPUTER === '1')
-    ? {
-        grants: () => ({
-          screen: systemPreferences.getMediaAccessStatus('screen') === 'granted',
-          access: systemPreferences.isTrustedAccessibilityClient(false),
-        }),
-      }
-    : {}),
-  desktopInputProblem: (action, frame) => {
-    const focused = BrowserWindow.getFocusedWindow()
-    const protectedWindows = BrowserWindow.getAllWindows()
-      .filter((window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized())
-      .map((window) => window.getBounds())
-    const inFront = focused !== null && windows.mine(focused.webContents)
-    const { bounds, workArea } = screen.getPrimaryDisplay()
-    // macOS keeps the menu bar above the work area; elsewhere a top panel there is the system’s too.
-    const menuBar = { x: bounds.x, y: bounds.y, width: bounds.width, height: Math.max(0, workArea.y - bounds.y) }
-    return displayInputProblem(action, frame, bounds, protectedWindows, inFront, menuBar)
-  },
-  changed: (state) => {
-    for (const window of windows.local()) tell(window.webContents, 'althar:computer-state', state)
-    if (state.phase === 'asking') windows.openThread(state.threadId, true)
-  },
-})
-const computerConnection = computerChannel(computers)
-for (const type of ['computer', 'computer-cancel', 'computer-turn-ended'])
-  runtime.hear(type, (message, child) => {
-    if (runtime.current() === child)
-      computerConnection.handle(message, (requestId, done) => {
-        if (runtime.current() === child) child.postMessage({ type: 'computer-done', requestId, ...done })
-      })
-  })
-runtime.gone(() => computerConnection.stop('The task runtime stopped.'))
+/* Computer use, as the runtime's tools ask for it and Althar's window allows it (computer/main.ts). */
+const computers = startComputerUse({ here, runtime, windows, quitting: () => quitting })
 runtime.gone(attention.stopped)
 
-/** Takes a screenshot an agent asked for, offscreen, and answers with it or why not (screenshots.ts). */
-const screenshot = (message: RuntimeMessage, child: UtilityProcess) => {
-  const { requestId, shot } = message
-  if (requestId === undefined || shot === undefined) return
-  void takeScreenshot(shot, pageWindow, undefined, (url) => reachesAlthar(url, runtime.listening)).then(
-    (value) => child.postMessage({ type: 'screenshot-taken', requestId, value }),
-    (error: unknown) =>
-      child.postMessage({ type: 'screenshot-taken', requestId, error: error instanceof Error ? error.message : String(error) }),
-  )
-}
-/** A call from a tool of the runtime's on the page beside a conversation, answered in words (browser/bridge.ts). */
-const pageCall = (message: RuntimeMessage, child: UtilityProcess) => {
-  if (bridge?.handle(child, message) === true) return
-  if (typeof message.requestId === 'string' && bridge === undefined && message.type === 'page')
-    child.postMessage({ type: 'page-done', requestId: message.requestId, error: 'Althar’s pages aren’t ready yet.' })
-}
 answerSeals(runtime, portal)
-runtime.hear('screenshot', screenshot)
-runtime.hear('page', pageCall)
-runtime.hear('page-cancel', pageCall)
-runtime.hear('settled', (message) => {
-  const owners = ownersIn(message.owners)
-  for (const owner of owners) computers.stop(owner, 'The task ended.')
-  void pages?.moment('settled', owners).catch(() => undefined)
-})
-// What pages kept for tasks that were settled while Althar wasn't running goes now, where the person keeps it only that long.
-runtime.hear('runtime-ready', () => {
-  void ownersOnDisk(partitionsIn(app.getPath('userData')))
-    .then((owners) => runtime.settledAmong(owners.map((owner) => owner.id)))
-    .then((settled) => pages?.moment('settled', settled))
-    .catch(() => undefined)
-})
-/* The end-to-end tests drive a page as a tool of the runtime's does, through the same bridge. Packaged builds leave this out. */
-if (__ALTHAR_TEST_HOOKS__)
-  (globalThis as unknown as { drivePage: (owner: string, call: unknown) => Promise<unknown> }).drivePage = (owner, call) =>
-    bridge === undefined ? Promise.resolve({ error: 'Althar’s pages aren’t ready yet.' }) : bridge.request(owner, call)
-/* The end-to-end tests take one as an agent would, straight from the main process (e2e/screenshots.spec.ts). Packaged builds leave this out. */
-if (__ALTHAR_TEST_HOOKS__)
-  Object.assign(globalThis, {
-    takeScreenshot: (shot: Shot) => takeScreenshot(shot, pageWindow, undefined, (url) => reachesAlthar(url, runtime.listening)),
-    // A port Althar's runtime listens on, as it says once ready, for a spec without the runtime (e2e/screenshots.spec.ts).
-    listenAs: (port: number) => void runtime.listening.add(port),
-  })
+/* The pages beside the conversations, and the screenshots agents ask for (browser/main.ts). */
+const browser = startBrowser({ here, runtime, windows, preferences, quitting: () => quitting })
 
 /* A worker's preview and a copy of its files, through the window's home (workerHome.ts). */
 const worker = workerHome({
@@ -471,81 +354,11 @@ void ready.then(() => {
   // The pictures agents handed back, from the artifact store the runtime keeps in the profile, by digest.
   windows.servePictures()
   // The pages beside the conversations, each in its own session (ADR-100); what a quit cut short of clearing goes first.
-  const overlay = readFileSync(join(here, '../overlay/overlay.js'), 'utf8')
-  pages = startPages({
-    overlay: () => overlay,
-    keep: () => preferences.now().browserCookies,
-    partitions: partitionsIn(app.getPath('userData')),
-    // A page's own address goes out as it is, plain http: on another host too, where a link from the window's own page wouldn't.
-    outside: (address) => {
-      const out = outsideOf(address)
-      if (out !== null) void shell.openExternal(out)
-    },
-    tell: (state) => {
-      for (const window of windows.local()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page', state)
-    },
-    pressed: (owner, key) => {
-      for (const window of windows.local()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-key', owner, key)
-    },
-    closed: (owner) => {
-      for (const window of windows.local()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-closed', owner)
-    },
-    chrome: process.versions.chrome,
-    agent: browserAgent(app.userAgentFallback),
-    // A page a lead opened, or woke, with no window showing it: the windows place it beside its conversation.
-    opened: (owner) => {
-      for (const window of windows.local()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-opened', owner)
-    },
-    windows: () => [...windows.all()].filter((window) => !window.isDestroyed()).length,
-    quitting: () => quitting,
-  })
-  handlePages(pages, windows.mineLocal)
-  handleComputerWindow(computers, windows.mineLocal)
-  powerMonitor.on('lock-screen', () => computerConnection.stop('The screen locked.'))
-  powerMonitor.on('suspend', () => computerConnection.stop('The computer went to sleep.'))
-  powerMonitor.on('user-did-resign-active', () => computerConnection.stop('The graphical session changed.'))
-  screen.on('display-added', () => computerConnection.stop('The screen layout changed.'))
-  screen.on('display-removed', () => computerConnection.stop('The screen layout changed.'))
-  screen.on('display-metrics-changed', () => computerConnection.stop('The screen layout changed.'))
-  globalShortcut.register('CommandOrControl+Shift+Escape', () => computerConnection.stop('Computer access stopped by you.'))
+  browser.start()
+  // Computer use answers Althar's window, and stops on what ends it: the screen locked, sleep, a change of screens.
+  computers.ready(windows.mineLocal)
   // The canvases beside the conversations, each in its project's canvas partition (ADR-104).
-  // The ground a canvas of boards is drawn on, read once it is first wanted.
-  let groundScript: string | null = null
-  let chipScript: string | null = null
-  const artifacts = join(locations().profile, 'artifacts')
-  canvases = startCanvases({
-    root: artifacts,
-    tokens: () => canvasTokens(),
-    ground: () => (groundScript ??= readFileSync(join(here, '../overlay/ground.js'), 'utf8')),
-    chip: () => (chipScript ??= readFileSync(join(here, '../overlay/chip.js'), 'utf8')),
-    stills: join(locations().profile, 'canvas-stills'),
-    tell: (window, key, news) => {
-      if (!window.isDestroyed()) tell(window.webContents, 'althar:canvas-ground', key, news)
-    },
-    listening: () => runtime.listening,
-    outside: (address) => {
-      const out = outsideOf(address)
-      if (out !== null) void shell.openExternal(out)
-    },
-    // Drawn with the views' own sessions, once they're made.
-    download: (window, request) =>
-      canvases === undefined
-        ? Promise.resolve({ kind: 'failed', why: 'Couldn’t download this board.' })
-        : downloadBoard(artifacts, canvases)(window, request),
-  })
-  handleCanvases(canvases, windows.mineLocal, downloadCanvas(artifacts, canvases))
-  bridge = bridgeOf({
-    pages,
-    isRuntime: (from) => from !== undefined && from === runtime.current(),
-    reply: (to, requestId, done) => {
-      try {
-        ;(to as UtilityProcess).postMessage({ type: 'page-done', requestId, ...done })
-      } catch {
-        // The runtime went with the question: nothing is left to hear the answer.
-      }
-    },
-  })
-  void preferences.read.then(() => pages?.moment('started')).catch(() => undefined)
+  showCanvases({ here, profile: locations().profile, listening: () => runtime.listening, mineLocal: windows.mineLocal })
   void system.showChosenIcon()
   // Plugged in or on battery changes whether the Mac is held awake.
   attention.followPower()
@@ -611,7 +424,7 @@ app.on('second-instance', () => void ready.then(windows.bringForward))
 
 // Closing the last window isn't quitting on macOS: the runtime and its work carry on.
 app.on('window-all-closed', () => {
-  computerConnection.stop('The Althar window closed.')
+  computers.stop('The Althar window closed.')
   // With no window left to draw, macOS still carries on with its background work.
   launch.firstScreen()
   if (process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
@@ -728,10 +541,10 @@ app.on('before-quit', (event) => {
   }
   event.preventDefault()
   quitting = true
-  computerConnection.stop('Althar is quitting.')
+  computers.stop('Althar is quitting.')
   dictation?.stop()
   // Pages whose cookies are kept only until Althar quits clear them as it goes, a few seconds at most.
-  const cleared = Promise.race([pages?.moment('quit'), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
+  const cleared = Promise.race([browser.quit(), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
   const remoteStopped = homes.stopAll()
   const timer = setTimeout(() => {
     child.kill()
