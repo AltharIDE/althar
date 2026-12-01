@@ -25,7 +25,6 @@ import {
   type BoardTask,
   type OnePressAction,
   type FoundAccount,
-  type ProjectNote,
   type ProjectRulesView,
   type SandboxEdits,
   Api,
@@ -51,21 +50,16 @@ import {
   type FolderHeld,
   type FoldersFreed,
   type FolderWait,
-  type IssueList,
   type ModelRoom,
   type PlanUsage,
   type OutputText,
-  type ProjectInk,
-  type ProjectTracker,
   type PlaceOutcome,
   type ProjectWorker,
   type TaskPlace,
-  type ProjectRepository,
   type ReviewVerdict,
   type PlanStep,
   type Status,
   type TaskEnd,
-  type TaskList,
   type ThreadItem,
   type ThreadSnapshot,
   type UndoTurnResult,
@@ -172,7 +166,6 @@ interface Written {
   /** The runtime's version and the agents on this Mac; `recheck` asks each agent again rather than trust the last minute's answer. */
   readonly status: (options?: { readonly recheck?: boolean }) => Promise<Status>
   readonly listProjectWorkers: (projectId: string) => Promise<ReadonlyArray<ProjectWorker>>
-  readonly listTasks: (projectId: string) => Promise<TaskList>
   /** Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last. */
   readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
   readonly getSearchFiles: (threadId: string) => Promise<{ readonly files: ReadonlyArray<string> }>
@@ -363,32 +356,6 @@ interface Written {
   /** Posts a review the lead drafted, or one that wasn't posted, again: its card says how it went. */
   readonly postReviewDraft: (draftId: string) => Promise<void>
   readonly discardReviewDraft: (draftId: string) => Promise<void>
-  /** A project's rules. */
-  /** Renames a project; its mark and its worktrees' folders stay. */
-  readonly renameProject: (projectId: string, name: string) => Promise<void>
-  /** Draws a project's mark in another ink, wherever it shows. */
-  readonly setProjectInk: (projectId: string, ink: ProjectInk) => Promise<void>
-  /** The tracker a project is bound to (ADR-059), or null where where its issues go is learned. */
-  readonly getProjectTracker: (projectId: string) => Promise<ProjectTracker | null>
-  /** Binds a project to a tracker and where its issues are filed there, or, with null, unbinds it. */
-  readonly setProjectTracker: (projectId: string, tracker: ProjectTracker | null) => Promise<void>
-  /** Removes a project from Althar: its agents stop; its folders, worktrees and branches stay. */
-  readonly removeProject: (projectId: string) => Promise<void>
-  readonly getRepositories: (projectId: string) => Promise<ReadonlyArray<ProjectRepository>>
-  /** Adds the repositories at the folder a grant names. */
-  readonly addRepositories: (projectId: string, grant: string) => Promise<void>
-  readonly leaveOutRepository: (projectId: string, repositoryId: string) => Promise<void>
-  /** Adds the repository a fork was forked from as a remote of its clone, where none of its remotes is that repository. */
-  readonly addParentRemote: (projectId: string, repositoryId: string) => Promise<void>
-  readonly getProjectRules: (projectId: string) => Promise<ProjectRulesView>
-  /** A project's notes, oldest first: the decisions its coordinator keeps. */
-  readonly getProjectNotes: (projectId: string) => Promise<ReadonlyArray<ProjectNote>>
-  /** Drops one of a project's notes: no coordinator session starts with it again. */
-  readonly dropProjectNote: (projectId: string, noteId: string) => Promise<void>
-  /** Says one of its notes in the person's words. */
-  readonly editProjectNote: (projectId: string, noteId: string, body: string) => Promise<void>
-  /** The names a project's code uses that have parts, most used first, for dictation to write as it does. */
-  readonly getVocabulary: (projectId: string) => Promise<ReadonlyArray<string>>
   /** Trusts a bot in a task's project, from the thread where it spoke: its leads hear it from then on (code-hosts § Review and triage bots). */
   readonly trustBot: (taskId: string, login: string) => Promise<void>
   readonly renameAccount: (accountId: string, name: string) => Promise<void>
@@ -410,8 +377,6 @@ interface Written {
   readonly getAccountSignIn: (flowId: string) => Promise<AccountSignInState>
   readonly pasteAccountSignInCode: (flowId: string, code: string) => Promise<void>
   readonly cancelAccountSignIn: (flowId: string) => Promise<void>
-  /** The person's open issues, for a project. */
-  readonly listIssues: (projectId: string) => Promise<IssueList>
   /** Marks a task's draft pull request ready for review: in a task of several repositories, the one at `url`. */
   readonly markReady: (taskId: string, url?: string) => Promise<void>
   /** Opens the pull request of a task whose work ended on its branch: a draft, as the person said. */
@@ -736,7 +701,6 @@ export const connect = async (
     ...(connection === undefined ? {} : { connection }),
     status: (options = {}) => settle(api.Status(options.recheck === undefined ? {} : { recheck: options.recheck })),
     listProjectWorkers: (projectId) => settle(api.ListProjectWorkers({ projectId })),
-    listTasks: (projectId) => settle(api.ListTasks({ projectId })),
     getSearchDocuments: (after, search, signal) =>
       settle(
         api.GetSearchDocuments({
@@ -864,20 +828,6 @@ export const connect = async (
     changeReviewDraft: (draftId, edit) => command((commandId) => api.ChangeReviewDraft({ commandId, draftId, ...edit })),
     postReviewDraft: (draftId) => command((commandId) => api.PostReviewDraft({ commandId, draftId })),
     discardReviewDraft: (draftId) => command((commandId) => api.DiscardReviewDraft({ commandId, draftId })),
-    renameProject: (projectId, name) => command((commandId) => api.RenameProject({ commandId, projectId, name })),
-    setProjectInk: (projectId, ink) => command((commandId) => api.SetProjectInk({ commandId, projectId, ink })),
-    getProjectTracker: (projectId) => settle(api.GetProjectTracker({ projectId })),
-    setProjectTracker: (projectId, tracker) => command((commandId) => api.SetProjectTracker({ commandId, projectId, tracker })),
-    removeProject: (projectId) => command((commandId) => api.RemoveProject({ commandId, projectId })),
-    getRepositories: (projectId) => settle(api.GetRepositories({ projectId })),
-    addRepositories: (projectId, grant) => command((commandId) => api.AddRepositories({ commandId, projectId, grant })),
-    leaveOutRepository: (projectId, repositoryId) => command((commandId) => api.LeaveOutRepository({ commandId, projectId, repositoryId })),
-    addParentRemote: (projectId, repositoryId) => command((commandId) => api.AddParentRemote({ commandId, projectId, repositoryId })),
-    getProjectRules: (projectId) => settle(api.GetProjectRules({ projectId })),
-    getProjectNotes: (projectId) => settle(api.GetProjectNotes({ projectId })),
-    dropProjectNote: (projectId, noteId) => command((commandId) => api.DropProjectNote({ commandId, projectId, noteId })),
-    editProjectNote: (projectId, noteId, body) => command((commandId) => api.EditProjectNote({ commandId, projectId, noteId, body })),
-    getVocabulary: (projectId) => settle(api.GetVocabulary({ projectId })),
     trustBot: (taskId, login) => command((commandId) => api.TrustBot({ commandId, taskId, login })),
     renameAccount: (accountId, name) => command((commandId) => api.RenameAccount({ commandId, accountId, name })),
     removeAccount: (accountId, anyway) =>
@@ -892,7 +842,6 @@ export const connect = async (
     getAccountSignIn: (flowId) => settle(api.GetAccountSignIn({ flowId })),
     pasteAccountSignInCode: (flowId, code) => command((commandId) => api.PasteAccountSignInCode({ commandId, flowId, code })),
     cancelAccountSignIn: (flowId) => command((commandId) => api.CancelAccountSignIn({ commandId, flowId })),
-    listIssues: (projectId) => settle(api.ListIssues({ projectId })),
     markReady: (taskId, url) => command((commandId) => api.MarkReady({ commandId, taskId, ...(url === undefined ? {} : { url }) })),
     openChange: (taskId) => command((commandId) => api.OpenChange({ commandId, taskId })),
     skipReview: (taskId) => command((commandId) => api.SkipReview({ commandId, taskId })),

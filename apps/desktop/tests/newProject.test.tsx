@@ -577,9 +577,12 @@ describe('a new project cloned from its host', () => {
     expect(client.openProject).toHaveBeenCalledWith(
       expect.objectContaining({ grant: 'grant_tidepool', repositories: [{ grant: 'grant_tidepool', path: '/Users/me/code/tidepool' }] }),
     )
-    expect(client.setProjectTracker).toHaveBeenCalledWith(draft.id, {
-      connectionId: 'conn1',
-      container: { id: 'you/tidepool', name: 'you/tidepool' },
+    expect(client.setProjectTracker).toHaveBeenCalledWith({
+      projectId: draft.id,
+      tracker: {
+        connectionId: 'conn1',
+        container: { id: 'you/tidepool', name: 'you/tidepool' },
+      },
     })
     expect(client.prepareFolder).toHaveBeenCalledWith({ grant: 'grant_tidepool', path: '/Users/me/code/tidepool' })
     expect(order).toEqual(['clone', 'prepare', 'open'])

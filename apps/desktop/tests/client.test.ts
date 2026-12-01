@@ -115,7 +115,7 @@ describe('the client', () => {
     const unwatch = client.watch((event) => events.push(event), listed.cursor)
 
     const task = await client.createTask({ projectId: project.id, title: 'Say hello' })
-    expect((await client.listTasks(project.id)).tasks.map((each) => each.title)).toEqual(['Say hello'])
+    expect((await client.listTasks({ projectId: project.id })).tasks.map((each) => each.title)).toEqual(['Say hello'])
     // Found by a word begun, in its project and across every one.
     expect((await client.searchTasks({ projectId: project.id, text: 'hel' })).tasks.map((each) => each.title)).toEqual(['Say hello'])
     expect((await client.searchTasks({ text: 'goodbye' })).tasks).toEqual([])

@@ -1339,7 +1339,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     listContainers: vi.fn(async (): Promise<ReadonlyArray<TrackerContainer>> => []),
     getRepositories: vi.fn(async () => repositories),
     createBranch: vi.fn(async ({ branch }: { readonly branch: string }) => branch.trim()),
-    getProjectRules: vi.fn(async (projectId: string) => ({ ...projectRules, projectId })),
+    getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({ ...projectRules, projectId })),
     getProjectNotes: vi.fn(async (): Promise<ReadonlyArray<ProjectNote>> => []),
     getVocabulary: vi.fn(async () => ['RefundLedger', 'useEffect']),
     setProjectRules: vi.fn(async ({ projectId, ...change }: ProjectRulesChange) => ({

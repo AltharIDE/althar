@@ -748,7 +748,7 @@ describe('the home', () => {
 
     // Removed, it goes at once; it didn't go, so it comes back, and the home says why.
     await userEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove project' }))
-    expect(removeProject).toHaveBeenCalledWith('p2')
+    expect(removeProject).toHaveBeenCalledWith({ projectId: 'p2' })
     expect(await screen.findByText('The project is busy')).toBeTruthy()
     expect(within(list).getByText('halyard')).toBeTruthy()
 

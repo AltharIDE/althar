@@ -659,7 +659,7 @@ export const draftActions = ({ client, host, cache }: { client: Client; host: Ho
         // Where its issues go: the project is made, so a tracker that can't be set is said in its settings, not here.
         if (plan.tracker !== null) {
           step('issues', 'doing')
-          await client.setProjectTracker(made.id, plan.tracker).catch(() => undefined)
+          await client.setProjectTracker({ projectId: made.id, tracker: plan.tracker }).catch(() => undefined)
           step('issues', 'done')
         }
         // The projects read again, so the project is in them as its tab opens.

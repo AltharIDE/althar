@@ -259,7 +259,7 @@ export function HomeView({
     setRemoveFailed(null)
     setRemoved((now) => new Set([...now, projectId]))
     void client
-      .removeProject(projectId)
+      .removeProject({ projectId })
       .then(() =>
         Promise.all([cache.refetchQueries({ queryKey: keys.projects }), cache.refetchQueries({ queryKey: keys.home, exact: true })]),
       )

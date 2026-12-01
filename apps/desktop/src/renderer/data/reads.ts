@@ -157,15 +157,16 @@ export const reads = (client: Client) => ({
     }),
   head: (threadId: string, version: string) =>
     queryOptions({ queryKey: keys.head(threadId, version), queryFn: () => client.getThread(threadId, { limit: 0 }), gcTime: 60_000 }),
-  rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules(projectId) }),
-  notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes(projectId) }),
+  rules: (projectId: string) => queryOptions({ queryKey: keys.rules(projectId), queryFn: () => client.getProjectRules({ projectId }) }),
+  notes: (projectId: string) => queryOptions({ queryKey: keys.notes(projectId), queryFn: () => client.getProjectNotes({ projectId }) }),
   // Read once a window, as someone first dictates in the project: the names change slowly, and nothing on the feed says when.
-  vocabulary: (projectId: string) => queryOptions({ queryKey: keys.vocabulary(projectId), queryFn: () => client.getVocabulary(projectId) }),
+  vocabulary: (projectId: string) =>
+    queryOptions({ queryKey: keys.vocabulary(projectId), queryFn: () => client.getVocabulary({ projectId }) }),
   repositories: (projectId: string) =>
-    queryOptions({ queryKey: keys.repositories(projectId), queryFn: () => client.getRepositories(projectId) }),
+    queryOptions({ queryKey: keys.repositories(projectId), queryFn: () => client.getRepositories({ projectId }) }),
   connections: () => queryOptions({ queryKey: keys.connections, queryFn: () => client.listConnections() }),
   projectTracker: (projectId: string) =>
-    queryOptions({ queryKey: keys.projectTracker(projectId), queryFn: () => client.getProjectTracker(projectId) }),
+    queryOptions({ queryKey: keys.projectTracker(projectId), queryFn: () => client.getProjectTracker({ projectId }) }),
   // Asked of the tracker itself, so kept a while: its teams change slowly.
   containers: (connectionId: string) =>
     queryOptions({ queryKey: keys.containers(connectionId), queryFn: () => client.listContainers({ connectionId }), staleTime: 60_000 }),
