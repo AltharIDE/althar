@@ -25,7 +25,7 @@ import { Runs } from '../src/Runs'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { removeWorktree } from '../src/worktreeRemoval'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from './support'
+import { callTool, fakeConnectors, HOST, hosted, items, runtime, settle, until } from './support'
 
 /*
  * The edges of a task's several changes (a task is a conversation plus
@@ -884,6 +884,74 @@ describe('following what a lead does with git', () => {
       )
       assert.lengthOf(started, 1)
     }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
+  it.live('follows a folder its lead switched once Althar is back, where it stopped before it looked, and only once', () => {
+    const { working, github } = onGitHub()
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-follow-')), 'profile.sqlite')
+    /** A launch on the same profile: one that looks at a lead's folder an hour after its turn, so never does, where it says. */
+    const launch = (reports?: Duration.Duration) =>
+      Queries.layer.pipe(
+        Layer.provideMerge(
+          runtime(
+            file,
+            {},
+            {
+              connectors: fakeConnectors({ github }),
+              listenEvery: Duration.hours(1),
+              ...(reports === undefined ? {} : { idle: { reports } }),
+            },
+          ),
+        ),
+      )
+    const started = (threadId: string) =>
+      Effect.map(items(threadId), (all) =>
+        all.filter((item) => item.kind === 'notice' && (item.content as { step?: { kind?: string } }).step?.kind === 'new_change'),
+      )
+    /** What the lead's turns' ends owe, as the store keeps it. */
+    const owed = (threadId: string) =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ state: string }>`
+          SELECT state FROM work_items WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${threadId}`,
+      )
+    return Effect.gen(function* () {
+      // Its lead's turn ends with its folder on a branch of its own, and Althar stops before it looks.
+      const task = yield* Effect.gen(function* () {
+        const task = yield* opened(working)
+        git(task.path, 'switch', '-q', '-c', 'althar/spike')
+        yield* say(task.threadId, 'How is it going?')
+        assert.lengthOf(yield* workspacesOf(task.taskId), 1)
+        assert.include(
+          (yield* owed(task.threadId)).map((one) => one.state),
+          'claimed',
+        )
+        return task
+      }).pipe(Effect.provide(launch(Duration.hours(1))))
+      // Back, what the turn's end owed is done: the branch is a change of the task's.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* settle()
+        assert.deepStrictEqual(
+          (yield* workspacesOf(task.taskId)).map((one) => [one.branch, one.state]),
+          [
+            ['althar/add-a-retry', 'away'],
+            ['althar/spike', 'ready'],
+          ],
+        )
+        assert.lengthOf(yield* started(task.threadId), 1)
+        assert.deepStrictEqual([...new Set((yield* owed(task.threadId)).map((one) => one.state))], ['done'])
+        // Then it stops as a launch would that followed it and never said so: what the turns' ends owed, owed still.
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${task.threadId}`
+      }).pipe(Effect.provide(launch()))
+      // Given again, it follows nothing more.
+      yield* Effect.gen(function* () {
+        yield* settle()
+        assert.lengthOf(yield* workspacesOf(task.taskId), 2)
+        assert.lengthOf(yield* started(task.threadId), 1)
+      }).pipe(Effect.provide(launch()))
+    })
   })
 
   it.live('starts a branch made in the folder of a change toward a branch only on the remote where that change started', () => {

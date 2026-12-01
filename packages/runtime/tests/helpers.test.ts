@@ -19,7 +19,7 @@ import { Queries } from '../src/Queries'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
 import type { ToolAccess } from '../src/ToolServer'
-import { callTool, fakeConnectors, HOST, hosted, items, launches, runtime, until } from './support'
+import { callTool, fakeConnectors, HOST, hosted, items, launches, runtime, settle, until } from './support'
 
 /*
  * A lead's helpers (ADR-087, as "a task is a conversation plus parts" amends
@@ -338,6 +338,55 @@ describe('a lead’s helpers', () => {
         )
         const [still] = yield* sql<{ state: string }>`SELECT state FROM helpers WHERE thread_id = ${threadId}`
         assert.notStrictEqual(still?.state, 'failed')
+      }).pipe(Effect.provide(launch()))
+    })
+  })
+
+  it.live('bring their result to the lead once, though what their turn’s end owed is given again after a restart', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    const file = join(mkdtempSync(join(tmpdir(), 'althar-helpers-')), 'althar.sqlite')
+    const launch = () =>
+      Queries.layer.pipe(Layer.provideMerge(runtime(file, {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })))
+    const told = (lead: string) =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ body: string }>`SELECT body FROM user_inputs WHERE thread_id = ${lead} AND body LIKE 'Helper "Look"%'`,
+      )
+    /** What its turns' ends owe, as the store keeps it. */
+    const owed = (helper: string) =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (sql) => sql<{ state: string }>`
+          SELECT state FROM work_items WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${helper}`,
+      )
+    return Effect.gen(function* () {
+      // Its result goes to its lead as its turn ends; then Althar stops as a launch would that brought it and never said so.
+      const { lead, helper } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const task = yield* opened(working)
+        yield* callTool(task.access, 'start_helper', { name: 'Look', brief: 'Look at the retry, and say what you found.' })
+        const [row] = yield* until(
+          sql<{ threadId: string; state: string }>`SELECT thread_id, state FROM helpers`,
+          (rows) => rows[0]?.state === 'done',
+        )
+        const helper = row?.threadId ?? ''
+        yield* settle()
+        assert.lengthOf(yield* told(task.threadId), 1)
+        assert.deepStrictEqual([...new Set((yield* owed(helper)).map((one) => one.state))], ['done'])
+        yield* sql`UPDATE work_items SET state = 'claimed', claimed_by_instance_id = ${(yield* Instance).id}, lease_expires_at = updated_at
+          WHERE kind = 'turn_ended' AND json_extract(payload, '$.threadId') = ${helper}`
+        return { lead: task.threadId, helper }
+      }).pipe(Effect.provide(launch()))
+      // Given again after the restart, it brings nothing more: a helper's result goes once, as it stops being at work.
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        yield* settle()
+        assert.lengthOf(yield* told(lead), 1)
+        assert.deepStrictEqual([...new Set((yield* owed(helper)).map((one) => one.state))], ['done'])
+        const [still] = yield* sql<{ state: string }>`SELECT state FROM helpers WHERE thread_id = ${helper}`
+        assert.strictEqual(still?.state, 'done')
       }).pipe(Effect.provide(launch()))
     })
   })
