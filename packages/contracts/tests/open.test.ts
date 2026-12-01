@@ -138,6 +138,14 @@ describe('a client of an older version', () => {
     assert.isFalse(isKnownAttention(attention))
   })
 
+  it('hears a nudge of a kind it doesn’t know as unknown, and the rest of it as said', () => {
+    const nudge = { _tag: 'Nudge', key: 'k1', title: 'Merged', body: 'The change merged.', threadId: 'th1' } as const
+    const heard = Schema.decodeUnknownSync(HeardAttention)({ ...nudge, kind: 'merged' })
+    assert.isTrue(isKnownAttention(heard))
+    assert.deepStrictEqual(heard, { ...nudge, kind: 'unknown' })
+    assert.deepStrictEqual(Schema.decodeUnknownSync(HeardAttention)({ ...nudge, kind: 'ready' }), { ...nudge, kind: 'ready' })
+  })
+
   it.live('hears a newer home’s watch over a port, the events it knows and not the one it doesn’t', () =>
     Effect.scoped(
       Effect.gen(function* () {

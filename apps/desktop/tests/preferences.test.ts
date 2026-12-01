@@ -209,6 +209,8 @@ describe('what the person is told', () => {
     expect(tells('stopped', only('notifyReady'))).toBe(false)
     expect(tells('call', only('notifyCalls'))).toBe(true)
     expect(tells(undefined, only('notifyCalls'))).toBe(true)
+    // A kind a newer home nudges about, which this Althar reads as unknown, it tells as a call.
+    expect(tells('unknown', only('notifyCalls'))).toBe(true)
     expect(tells('call', only('notifyStopped'))).toBe(false)
   })
 

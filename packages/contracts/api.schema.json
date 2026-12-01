@@ -9127,7 +9127,22 @@
               "type": "string"
             },
             "kind": {
-              "$ref": "#/$defs/NudgeKind"
+              "anyOf": [
+                {
+                  "enum": ["call", "stopped", "ready"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["call", "stopped", "ready"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
             },
             "threadId": {
               "type": "string"
@@ -14488,10 +14503,6 @@
       },
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
-    },
-    "NudgeKind": {
-      "enum": ["call", "stopped", "ready"],
-      "type": "string"
     },
     "OfferedPullRequest": {
       "additionalProperties": true,
