@@ -982,29 +982,50 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
     enqueuedAt?: string,
   ) =>
     Effect.gen(function* () {
-      const runs = yield* http.json(
-        Schema.Struct({
-          workflow_runs: Schema.Array(
-            Schema.Struct({
-              head_sha: Schema.String,
-              head_branch: Schema.NullOr(Schema.String),
-              event: Schema.String,
-              created_at: Schema.String,
-            }),
+      const listed = (query: string) =>
+        http.json(
+          Schema.Struct({
+            workflow_runs: Schema.Array(
+              Schema.Struct({
+                head_sha: Schema.String,
+                head_branch: Schema.NullOr(Schema.String),
+                event: Schema.String,
+                created_at: Schema.String,
+              }),
+            ),
+          }),
+          'GET',
+          `${repo(repository)}/actions/runs?event=merge_group&${query}exclude_pull_requests=true`,
+        )
+      const ours = (run: { readonly head_branch: string | null; readonly event: string }) =>
+        run.event === 'merge_group' &&
+        run.head_branch?.replace(/^refs\/heads\//, '').startsWith(`gh-readonly-queue/${target}/pr-${number}-`) === true
+      // The candidate first, by its own commit: a handful of runs. A busy repository's latest 100, each run's whole record, can
+      // take GitHub longer than it is given to answer (#1327's did), and the candidate is the build as a rule. GitHub out of
+      // reach or busy for that question alone, the candidate stands, provisionally: it is never kept as confirmed, so the next
+      // read asks again. Answered without it, it is no build of this pull request's, and only the wider search can name one.
+      if (candidate !== null && candidate !== headSha) {
+        const own = yield* listed(`head_sha=${encodeURIComponent(candidate)}&per_page=20&`).pipe(
+          Effect.map((runs) => (runs.workflow_runs.some(ours) ? ('confirmed' as const) : ('not ours' as const))),
+          Effect.catchIf(
+            (error) => error.reason === 'unreachable' || error.reason === 'rate_limited',
+            () => Effect.succeed('unanswered' as const),
           ),
-        }),
-        'GET',
-        `${repo(repository)}/actions/runs?event=merge_group&per_page=100`,
+        )
+        if (own !== 'not ours') return { sha: candidate, provisional: own === 'unanswered' }
+      }
+      const within = removedAt ?? enqueuedAt
+      const runs = yield* listed(
+        `per_page=100&${within === undefined ? '' : `created=${encodeURIComponent(`${removedAt === undefined ? '>=' : '<='}${within}`)}&`}`,
       )
       const matching = runs.workflow_runs.filter(
         (run) =>
-          run.event === 'merge_group' &&
-          run.head_branch?.replace(/^refs\/heads\//, '').startsWith(`gh-readonly-queue/${target}/pr-${number}-`) &&
+          ours(run) &&
           (removedAt === undefined || run.created_at <= removedAt) &&
           (enqueuedAt === undefined || run.created_at >= enqueuedAt) &&
           run.head_sha !== headSha,
       )
-      if (candidate !== null && matching.some((run) => run.head_sha === candidate)) return candidate
+      if (candidate !== null && matching.some((run) => run.head_sha === candidate)) return { sha: candidate, provisional: false }
       const seen = new Set<string>()
       for (const run of matching.toSorted((a, b) => b.created_at.localeCompare(a.created_at))) {
         if (seen.has(run.head_sha)) continue
@@ -1014,9 +1035,10 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
           'GET',
           `${repo(repository)}/commits/${encodeURIComponent(run.head_sha)}`,
         )
-        if (parents.parents.some((parent) => parent.sha === headSha || parent.sha === candidate)) return run.head_sha
+        if (parents.parents.some((parent) => parent.sha === headSha || parent.sha === candidate))
+          return { sha: run.head_sha, provisional: false }
       }
-      return null as string | null
+      return { sha: null as string | null, provisional: false }
     })
 
   /** Whether a commit is the merge GitHub's update-branch made from `from`: two parents, the first of them `from`, the second `base` where given. */
@@ -1560,9 +1582,9 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
         const knownBuild = queue.isInMergeQueue ? undefined : removedBuilds.get(key)
         const build =
           knownBuild !== undefined
-            ? { queueSha: knownBuild, queueError: null }
+            ? { queueSha: knownBuild, provisional: false, queueError: null }
             : (queue.isInMergeQueue && candidate !== change.headSha) || (!queue.isInMergeQueue && leftQueueOf(removed?.reason) !== 'checks')
-              ? { queueSha: queue.isInMergeQueue ? candidate : null, queueError: null }
+              ? { queueSha: queue.isInMergeQueue ? candidate : null, provisional: false, queueError: null }
               : yield* mergeGroupShaOf(
                   repository,
                   number,
@@ -1572,23 +1594,33 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
                   queue.isInMergeQueue ? undefined : removed?.createdAt,
                   queue.isInMergeQueue ? queue.mergeQueueEntry?.enqueuedAt : undefined,
                 ).pipe(
-                  Effect.map((queueSha) => ({
-                    queueSha,
+                  Effect.map((found) => ({
+                    queueSha: found.sha,
+                    provisional: found.provisional,
                     queueError:
-                      queueSha === null ? 'No matching merge-group build was found among the latest 100 merge-group workflow runs.' : null,
+                      found.sha === null ? 'No matching merge-group build was found among the latest 100 merge-group workflow runs.' : null,
                   })),
                   Effect.catch((error) =>
                     Effect.succeed({
                       queueSha: null,
+                      provisional: false,
                       queueError: `GitHub couldn't identify the merge-group build (${error.reason}${error.status === undefined ? '' : `, ${error.status}`}): ${error.message}`,
                     }),
                   ),
                 )
-        if (!queue.isInMergeQueue && build.queueSha !== null) {
+        // Only a build GitHub confirmed is kept: one taken while it couldn't answer is asked about again on the next read.
+        if (!queue.isInMergeQueue && build.queueSha !== null && !build.provisional) {
           removedBuilds.set(key, build.queueSha)
           if (removedBuilds.size > 100) removedBuilds.delete(removedBuilds.keys().next().value!)
         }
-        return { ...change, queued: queue.isInMergeQueue, leftQueue: leftQueueOf(removed?.reason), ...build }
+        return {
+          ...change,
+          queued: queue.isInMergeQueue,
+          leftQueue: leftQueueOf(removed?.reason),
+          queueSha: build.queueSha,
+          queueError: build.queueError,
+          ...(build.provisional ? { queueUnconfirmed: true } : {}),
+        }
       }),
     listChanges: (repository, query) =>
       Effect.gen(function* () {
@@ -1955,12 +1987,69 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
       if (match === null) return Effect.succeed([])
       return http
         .json(
-          Schema.Array(Schema.Struct({ path: Schema.String, start_line: Schema.Number, message: Schema.String })),
+          Schema.Array(
+            Schema.Struct({
+              path: Schema.String,
+              start_line: Schema.Number,
+              message: Schema.String,
+              title: Schema.optional(Schema.NullOr(Schema.String)),
+              annotation_level: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+          ),
           'GET',
           `${repo(repository)}/check-runs/${match[1]}/annotations?per_page=100`,
         )
-        .pipe(Effect.map((rows) => rows.map((row) => ({ path: row.path, line: row.start_line, message: row.message }))))
+        .pipe(
+          Effect.map((rows) =>
+            rows.map((row) => ({
+              path: row.path,
+              line: row.start_line,
+              message: row.message,
+              ...(row.title == null || row.title === '' ? {} : { title: row.title }),
+              ...(row.annotation_level == null ? {} : { level: row.annotation_level }),
+            })),
+          ),
+        )
     },
+    checkSteps: (repository, check) => {
+      // Only a GitHub Actions job has steps to read; a check run's id is its job's.
+      const match = /^run:(\d+):github-actions$/.exec(check.id)
+      if (match === null) return Effect.succeed(null)
+      return http
+        .json(
+          Schema.Struct({
+            steps: Schema.optional(
+              Schema.NullOr(
+                Schema.Array(Schema.Struct({ name: Schema.String, conclusion: Schema.optional(Schema.NullOr(Schema.String)) })),
+              ),
+            ),
+          }),
+          'GET',
+          `${repo(repository)}/actions/jobs/${match[1]}`,
+        )
+        .pipe(Effect.map((job) => (job.steps ?? []).map((step) => ({ name: step.name, conclusion: step.conclusion ?? null }))))
+    },
+    checkWorkflow: (repository, check) =>
+      Effect.gen(function* () {
+        // A job's workflow file, as it was at the commit the job ran on: its run's own path, read at that commit.
+        const match = /^run:(\d+):github-actions$/.exec(check.id)
+        if (match === null) return null
+        const job = yield* http.json(
+          Schema.Struct({ run_id: Schema.Number, head_sha: Schema.String }),
+          'GET',
+          `${repo(repository)}/actions/jobs/${match[1]}`,
+        )
+        const run = yield* http.json(Schema.Struct({ path: Schema.String }), 'GET', `${repo(repository)}/actions/runs/${job.run_id}`)
+        // A called workflow's run names its caller's file with the ref after it: the file is before the "@".
+        const path = run.path.split('@')[0] ?? run.path
+        const file = yield* http.json(
+          Schema.Struct({ content: Schema.optional(Schema.String), encoding: Schema.optional(Schema.String) }),
+          'GET',
+          `${repo(repository)}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(job.head_sha)}`,
+        )
+        if (file.content === undefined || file.encoding !== 'base64') return null
+        return { path, text: Buffer.from(file.content, 'base64').toString('utf8') }
+      }),
     checkArtifacts: (repository, check) =>
       Effect.gen(function* () {
         const match = /^run:(\d+):github-actions$/.exec(check.id)

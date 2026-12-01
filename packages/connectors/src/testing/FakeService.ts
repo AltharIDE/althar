@@ -290,8 +290,11 @@ export interface FakeControls {
   mergeQueue(): void
   /** Someone puts a change in the merge queue outside Althar, as on the host's site. */
   enqueueByHand(number: number): void
-  /** The merge-group commit the queue built for a change, whose checks the queue judged: read with `queue`. */
-  queueCommit(number: number, sha: string): void
+  /**
+   * The merge-group commit the queue built for a change, whose checks the queue judged: read with `queue`. `unconfirmed`, it
+   * is only the host's word, as GitHub's removal commit is while it doesn't answer the question that would confirm it.
+   */
+  queueCommit(number: number, sha: string, unconfirmed?: boolean): void
   /** The merge queue takes a change out unmerged, saying why. */
   dequeue(number: number, why: NonNullable<ChangeRequest['leftQueue']>): void
   /** Someone else writes to a branch of a repository (its first unless said), outside Althar: its new head. */
@@ -484,6 +487,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const leftQueue = new Map<number, NonNullable<ChangeRequest['leftQueue']>>()
   /** The merge-group commit the queue built for each change, read with `queue`. */
   const queueShas = new Map<number, string>()
+  const unconfirmedQueue = new Set<number>()
   /** Changes set to merge by themselves, as GitLab's and Data Center's auto-merge, until `mergeByHand` lands one. */
   const autoMerging = new Set<number>()
   const autoMerges = options.autoMerge ?? (product === 'gitlab' || product === 'bitbucket_dc')
@@ -753,7 +757,12 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
           ...(options.saysHead === false ? {} : { headRepository: fork === undefined ? null : fork === '' ? [] : fork.split('/') }),
           ...(fork === undefined ? {} : { maintainerEdits: pushable.has(number) }),
           ...(ask?.queue === true && queues && found.state === 'open'
-            ? { queued: inQueue.has(number), leftQueue: leftQueue.get(number) ?? null, queueSha: queueShas.get(number) ?? null }
+            ? {
+                queued: inQueue.has(number),
+                leftQueue: leftQueue.get(number) ?? null,
+                queueSha: queueShas.get(number) ?? null,
+                ...(unconfirmedQueue.has(number) ? { queueUnconfirmed: true } : {}),
+              }
             : {}),
           // GitLab says it on every read, Data Center when asked.
           ...(autoMerges && (product === 'gitlab' || ask?.queue === true) ? { autoMerge: autoMerging.has(number) } : {}),
@@ -1443,7 +1452,11 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       leftQueue.delete(number)
       queueShas.delete(number)
     },
-    queueCommit: (number, sha) => void queueShas.set(number, sha),
+    queueCommit: (number, sha, unconfirmed) => {
+      queueShas.set(number, sha)
+      if (unconfirmed === true) unconfirmedQueue.add(number)
+      else unconfirmedQueue.delete(number)
+    },
     dequeue: (number, why) => {
       inQueue.delete(number)
       autoMerging.delete(number)

@@ -256,6 +256,7 @@ export const layers = {
           'changeSnapshot.ts',
           'readChecks.ts',
           'checkLogs.ts',
+          'queueTests.ts',
           'lineComments.ts',
           'reviewerBots.ts',
           'reviewing.ts',
