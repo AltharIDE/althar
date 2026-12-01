@@ -18,8 +18,7 @@ import { canSetUp } from './homes/setup'
 import { homePartition, localServicesUnavailable, remoteExternalUrl } from './homes/policy'
 
 import { type AppIcon, DEFAULT_APP_ICON, isAppIcon, readAppIcon, writeAppIcon } from './appIcon'
-import { type AppPreferences, DEFAULT_PREFERENCES, doNotTrack, isPreferenceKey, OWN_CONTROL, type TaskFolders } from './appPreferences'
-import { FIRST_SCHEME_WAIT, followDesktopScheme, keptSchemeIn, openingScheme, type Scheme, themeSourceFor } from './colorScheme'
+import type { TaskFolders } from './appPreferences'
 import { CHROME_ARG, decideChrome, type DesktopChrome, parseHexAccent } from './desktop'
 import { chromeOf, FIRST_CHROME_WAIT, type FollowedChrome, followDesktopChrome, systemSources } from './desktopChrome'
 import { keepingAwake } from './awake'
@@ -27,7 +26,6 @@ import { availableWindows, bringForward as raiseWindow, focusedLast, openFromEdg
 import { attachedOf, clipboardPaths, pastedOf, rawFormat } from './attachments'
 import { tokenIn } from './clipboard'
 import { childKind, type CrashReports, crashReports, goneBadly, type HiddenNames, namesLearned, newDumps } from './crashReports'
-import { crashConsent } from './crashConsent'
 import { startDictation } from './dictation'
 import { isEdgePlace } from './edge'
 import { type Edge, startEdge } from './edgeWindows'
@@ -38,8 +36,9 @@ import { isPlace, showPlace } from './storage'
 import { setAppMenu } from './menu'
 import { dockCount, notificationsShown, soundOf, tells } from './notify'
 import { idle, isQuitAnswer, type QuitAnswer, type QuitQuestion, type Work, workIn } from './quitWork'
-import { readAppPreferences, writeAppPreference } from './preferences'
-import { claimOnce } from './claimOnce'
+import { writeAppPreference } from './preferences'
+import { holdPreferences } from './heldPreferences'
+import { followAppearance } from './appearance'
 import { PICTURE_SCHEME } from './pictureAddress'
 import { CANVAS_SCHEME, emitterPort, THREAD_LINK_FEATURE, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
 import { watchRuntimeAttention } from './runtimeAttention'
@@ -334,40 +333,30 @@ let updates: Updates | undefined
 /* How many things wait, as the runtime last said, for the Dock's count as it is turned on and off. */
 let waiting = 0
 
-/*
- * The app's own preferences: where each starts until the file is read, then
- * as kept. A change waits for that read, so the read can't undo it.
- */
-let preferences: AppPreferences = DEFAULT_PREFERENCES
-const crashPolicy = crashConsent(() => preferences.crashReports && !doNotTrack(process.env))
-const usagePolicy = crashConsent(() => preferences.usageData && !doNotTrack(process.env))
-let usageSince = 0
+/* Light, dark or as the system is, and on Linux the desktop's scheme followed for it (appearance.ts). */
+const appearance = followAppearance(
+  () => preferences.now().appearance,
+  () => locations().profile,
+)
 
-/*
- * Light, dark or as the system is (Settings › Appearance): Electron's nativeTheme is told, and every window's page
- * follows the scheme that gives, and its paper with it (paintPaper). On Linux, where Electron has no word of the
- * desktop's own setting, the Settings portal's is followed while Appearance is as the system is (themeSourceFor).
- */
-let linuxScheme: Scheme | undefined
-const applyAppearance = () => {
-  nativeTheme.themeSource = themeSourceFor(preferences.appearance, process.platform, linuxScheme)
-}
-if (process.platform === 'linux') {
-  const stop = followDesktopScheme((scheme) => {
-    linuxScheme = scheme
-    applyAppearance()
-  })
-  // On the process's exit, as the tray's watch: quitting ends in app.exit, which skips will-quit.
-  process.once('exit', stop)
-}
-
-const preferencesRead = readAppPreferences(locations().profile).then((kept) => {
-  preferences = kept
-  keepingOn = kept.keepWorkingOnClose
-  awake.wants(kept)
-  applyAppearance()
-  // A count the runtime gave before the file was read is shown again as the person has it.
-  if (waiting > 0) app.setBadgeCount(dockCount(waiting, kept))
+/* The app's own preferences, read from the profile, and acted on as they are read and as the person changes one (heldPreferences.ts). */
+const preferences = holdPreferences({
+  profile: () => locations().profile,
+  read: (kept) => {
+    keepingOn = kept.keepWorkingOnClose
+    awake.wants(kept)
+    appearance.apply()
+    // A count the runtime gave before the file was read is shown again as the person has it.
+    if (waiting > 0) app.setBadgeCount(dockCount(waiting, kept))
+  },
+  changed: (key, now) => {
+    if (key === 'openAtLogin') startAtLogin(now.openAtLogin)
+    if (key === 'keepWorkingOnClose') keepingOn = now.keepWorkingOnClose
+    awake.wants(now)
+    if (key === 'appearance') appearance.apply()
+    if (key === 'showLoad') meterLoad(runtime)
+    app.setBadgeCount(dockCount(waiting, now))
+  },
 })
 
 /*
@@ -378,14 +367,14 @@ const preferencesRead = readAppPreferences(locations().profile).then((kept) => {
  * on and DO_NOT_TRACK isn't set. Its first events: Althar opened,
  * and an update installed when it opens on another version than last time.
  */
-const install = preferencesRead.then(() => installOf(locations().profile, app.getVersion()))
+const install = preferences.read.then(() => installOf(locations().profile, app.getVersion()))
 const usage = Promise.all([install, ready]).then(([install]) => {
   const sender = usageData({
     ...usageTarget,
     installId: install.id,
     app: { version: app.getVersion(), platform: process.platform, arch: process.arch },
-    allowed: usagePolicy.allowed,
-    generation: usagePolicy.generation,
+    allowed: preferences.usage.allowed,
+    generation: preferences.usage.generation,
     fetch: (url, options) => net.fetch(url, options),
   })
   sender.record({
@@ -396,18 +385,18 @@ const usage = Promise.all([install, ready]).then(([install]) => {
   return sender
 })
 const recordUsage = (said: unknown, at = Date.now()) => {
-  if (!usagePolicy.allowed() || at <= usageSince) return
-  const generation = usagePolicy.generation()
+  if (!preferences.usage.allowed() || at <= preferences.usageSince()) return
+  const generation = preferences.usage.generation()
   void usage.then((sender) => {
-    if (usagePolicy.generation() === generation) sender.record(said, at)
+    if (preferences.usage.generation() === generation) sender.record(said, at)
   })
 }
 
 let lastWindowDay: number | undefined
 const windowOpenedForUsage = () => {
-  if (!usagePolicy.allowed()) return
+  if (!preferences.usage.allowed()) return
   const at = Date.now()
-  if (at <= usageSince) return
+  if (at <= preferences.usageSince()) return
   const day = Math.floor(at / 86_400_000)
   if (day === lastWindowDay) return
   lastWindowDay = day
@@ -463,8 +452,8 @@ const crashes = Promise.all([install, ready]).then(([install]) => {
     ...usageTarget,
     installId: install.id,
     app: { version: app.getVersion(), platform: process.platform, arch: process.arch },
-    allowed: crashPolicy.allowed,
-    generation: crashPolicy.generation,
+    allowed: preferences.crashes.allowed,
+    generation: preferences.crashes.generation,
     fetch: (url, options) => net.fetch(url, options),
     mask: maskHere,
   })
@@ -477,11 +466,11 @@ const crashes = Promise.all([install, ready]).then(([install]) => {
 })
 /** Reports a crash once the sender is there; reporting never fails into what failed. */
 const reportCrash = (report: (sender: CrashReports) => void) => {
-  if (!crashPolicy.allowed()) return
-  const accepted = crashPolicy.generation()
+  if (!preferences.crashes.allowed()) return
+  const accepted = preferences.crashes.generation()
   void crashes
     .then((sender) => {
-      if (crashPolicy.allowed() && crashPolicy.generation() === accepted) report(sender)
+      if (preferences.crashes.allowed() && preferences.crashes.generation() === accepted) report(sender)
     })
     .catch(() => undefined)
 }
@@ -553,7 +542,7 @@ const homes = startHomeConnections({
 const mineLocal = (contents: WebContents) => mine(contents) && homes.state(contents.id).current.kind === 'local'
 const welcomeSeen = new Set<string>()
 hear('althar:welcome-usage', (event, action?: unknown, value?: unknown, outcome?: unknown) => {
-  if (!mineLocal(event.sender) || event.senderFrame !== event.sender.mainFrame || !usagePolicy.allowed()) return
+  if (!mineLocal(event.sender) || event.senderFrame !== event.sender.mainFrame || !preferences.usage.allowed()) return
   if (
     action === 'project' &&
     (value === 'folder' || value === 'clone' || value === 'new') &&
@@ -666,19 +655,19 @@ const nudged = (event: AttentionEvent) => {
   if (event._tag === 'Waiting' && typeof event.count === 'number') {
     waiting = event.count
     edge?.waiting(event.count)
-    return void app.setBadgeCount(dockCount(waiting, preferences))
+    return void app.setBadgeCount(dockCount(waiting, preferences.now()))
   }
   if (event._tag !== 'Nudge' || typeof event.title !== 'string' || typeof event.body !== 'string' || typeof event.threadId !== 'string')
     return
   const focused = BrowserWindow.getFocusedWindow()
   if (
-    !tells(event.kind, preferences) ||
+    !tells(event.kind, preferences.now()) ||
     (focused !== null && homes.state(focused.webContents.id).current.kind === 'local') ||
     !Notification.isSupported()
   )
     return
   const { threadId } = event
-  const notification = new Notification({ title: event.title, body: event.body, ...soundOf(preferences) })
+  const notification = new Notification({ title: event.title, body: event.body, ...soundOf(preferences.now()) })
   notification.on('click', () => {
     shown.drop(threadId, notification)
     openThread(threadId)
@@ -745,7 +734,7 @@ if (__ALTHAR_TEST_HOOKS__)
   })
 
 /** Tells the runtime whether the meter is on (`showLoad`), so it reads the computer in the background for its trace only then. */
-const meterLoad = (child: UtilityProcess | undefined) => child?.postMessage({ type: 'load', on: preferences.showLoad })
+const meterLoad = (child: UtilityProcess | undefined) => child?.postMessage({ type: 'load', on: preferences.now().showLoad })
 
 const startRuntime = () => {
   const { profile } = locations()
@@ -892,7 +881,7 @@ const startRuntime = () => {
   })
   runtime = child
   // Whether to read the computer for the meter's trace while no window asks, once the preferences are known.
-  void preferencesRead.then(() => (runtime === child ? meterLoad(child) : undefined))
+  void preferences.read.then(() => (runtime === child ? meterLoad(child) : undefined))
   if (launch.drawn()) child.postMessage({ type: 'first-screen' })
 }
 
@@ -1281,12 +1270,12 @@ answer('althar:storage-show', async (_event, place: unknown) => {
  * itself as it makes each task's folder, and is told only when the person chooses another. Folders already made stay where they are.
  */
 const stateNow = async (): Promise<TaskFolders> => {
-  await preferencesRead
+  await preferences.read
   return stateOf({
     chosen: taskRoot.chosen,
     env: envTaskFolders,
     fallback: taskRoot.fallback,
-    earlier: preferences.taskFoldersEarlier,
+    earlier: preferences.now().taskFoldersEarlier,
     sandboxed,
     home: homedir(),
     platform: process.platform,
@@ -1301,11 +1290,11 @@ const taskFolders = () => changing.then(stateNow)
 /** Keeps the person's choice, null for the default, with the place left among the earlier ones; then the state as it now stands. */
 const keepTaskFolders = (chosen: string | null) => {
   const kept = changing.then(async () => {
-    await preferencesRead
-    const earlier = earlierWith(preferences.taskFoldersEarlier, taskRoot.root(), chosen ?? taskRoot.fallback)
+    await preferences.read
+    const earlier = earlierWith(preferences.now().taskFoldersEarlier, taskRoot.root(), chosen ?? taskRoot.fallback)
     const keptEarlier = await writeAppPreference(locations().profile, 'taskFoldersEarlier', earlier)
     const keptChosen = await writeAppPreference(locations().profile, 'taskFolders', chosen)
-    preferences = { ...preferences, taskFolders: keptChosen, taskFoldersEarlier: keptEarlier }
+    preferences.hold({ taskFolders: keptChosen, taskFoldersEarlier: keptEarlier })
     taskRoot.choose(keptChosen)
     runtime?.postMessage({ type: 'task-root', chosen: keptChosen })
     logs.info('Task folders chosen', { chosen: keptChosen })
@@ -1331,13 +1320,9 @@ handleLocal('althar:choose-task-folders', async (event) => {
   const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
   const picked = result.canceled ? undefined : result.filePaths[0]
   if (picked === undefined) return null
-  await preferencesRead
-  const known = [
-    taskRoot.fallback,
-    taskRoot.root(),
-    ...preferences.taskFoldersEarlier,
-    ...(preferences.taskFolders === null ? [] : [preferences.taskFolders]),
-  ]
+  await preferences.read
+  const { taskFolders: chosen, taskFoldersEarlier } = preferences.now()
+  const known = [taskRoot.fallback, taskRoot.root(), ...taskFoldersEarlier, ...(chosen === null ? [] : [chosen])]
   const checked = await checkPick(picked, { home: homedir(), profile: locations().profile, known, platform: process.platform })
   if ('refused' in checked) return checked
   await makeFolder(checked.folder)
@@ -1369,51 +1354,6 @@ answer('althar:set-app-icon', async (_event, icon: unknown) => {
 const startAtLogin = (on: boolean) => {
   if (app.isPackaged && opensAtLogin(process.platform)) app.setLoginItemSettings(loginItemOf(on, process.platform))
 }
-
-// The app's own preferences, as kept; and a change to one, kept, then acted on at once. Anything a key can't hold fails, and the window says so.
-// Homes are still experimental: said once for the profile, claimed here so windows asking together never both say it.
-const claimHomesExperimental = claimOnce(
-  async () => {
-    await preferencesRead
-    return preferences.homesExperimentalSaid
-  },
-  async () => {
-    const kept = await writeAppPreference(locations().profile, 'homesExperimentalSaid', true)
-    preferences = { ...preferences, homesExperimentalSaid: kept }
-  },
-)
-answer('althar:claim-homes-experimental', () => claimHomesExperimental())
-answer('althar:preferences', async () => {
-  await preferencesRead
-  return preferences
-})
-answer('althar:set-preference', async (_event, key: unknown, value: unknown) => {
-  if (!isPreferenceKey(key)) throw new Error(`Althar has no preference ${String(key)}.`)
-  if (OWN_CONTROL.includes(key)) throw new Error(`Althar changes ${key} only from its own control.`)
-  // Pause reporting before any asynchronous work, including the preference's disk write.
-  const changingUsage = key === 'usageData' && typeof value === 'boolean'
-  const finish = changingUsage
-    ? usagePolicy.changing()
-    : key === 'crashReports' && typeof value === 'boolean'
-      ? crashPolicy.changing()
-      : undefined
-  try {
-    await preferencesRead
-    // Merged into the preferences as they stand once it is kept, so changes made together each stay.
-    const kept = await writeAppPreference(locations().profile, key, value)
-    preferences = { ...preferences, [key]: kept }
-  } finally {
-    if (changingUsage) usageSince = Date.now()
-    finish?.()
-  }
-  if (key === 'openAtLogin') startAtLogin(preferences.openAtLogin)
-  if (key === 'keepWorkingOnClose') keepingOn = preferences.keepWorkingOnClose
-  awake.wants(preferences)
-  if (key === 'appearance') applyAppearance()
-  if (key === 'showLoad') meterLoad(runtime)
-  app.setBadgeCount(dockCount(waiting, preferences))
-  return preferences
-})
 
 // An editor's icon, as Finder draws it, by its id; null for one not found. Only editors Althar knows are drawn.
 handleLocal('althar:editor-picture', async (_event, id: unknown) => {
@@ -1485,7 +1425,7 @@ void ready.then(() => {
   const overlay = readFileSync(join(here, '../overlay/overlay.js'), 'utf8')
   pages = startPages({
     overlay: () => overlay,
-    keep: () => preferences.browserCookies,
+    keep: () => preferences.now().browserCookies,
     partitions: partitionsIn(app.getPath('userData')),
     // A page's own address goes out as it is, plain http: on another host too, where a link from the window's own page wouldn't.
     outside: (address) => {
@@ -1556,7 +1496,7 @@ void ready.then(() => {
       }
     },
   })
-  void preferencesRead.then(() => pages?.moment('started')).catch(() => undefined)
+  void preferences.read.then(() => pages?.moment('started')).catch(() => undefined)
   void showChosenIcon()
   // Plugged in or on battery changes whether the Mac is held awake.
   powerMonitor.on('on-battery', awake.powerChanged)
@@ -1599,21 +1539,9 @@ void ready.then(() => {
   // launch, since Electron can't tell it. And where the desktop said its window buttons go, last time or now, so they don't
   // move as the window opens. What the desktop says after that, the windows follow.
   const look = startDesktopLook()
-  void preferencesRead
+  void preferences.read
     .catch(() => undefined)
-    .then(() =>
-      Promise.all([
-        process.platform === 'linux' && preferences.appearance === 'system'
-          ? openingScheme(followDesktopScheme, FIRST_SCHEME_WAIT, keptSchemeIn(locations().profile)).then((scheme) => {
-              // What was kept, until the desktop says now.
-              if (linuxScheme !== undefined || scheme === undefined) return
-              linuxScheme = scheme
-              applyAppearance()
-            })
-          : undefined,
-        look.first(FIRST_CHROME_WAIT),
-      ]),
-    )
+    .then(() => Promise.all([appearance.first(), look.first(FIRST_CHROME_WAIT)]))
     .then(() => {
       if (!background && windows.size === 0) openWindow()
     })
@@ -1740,7 +1668,7 @@ const askToQuit = async () => {
       answer = await askInWindow({ work: work ?? NOT_COUNTED, background, update: updates?.glance().ready ?? null }, asked)
     }
     if (answer === 'quit') {
-      preferences = { ...preferences, keepWorkingOnClose: false }
+      preferences.hold({ keepWorkingOnClose: false })
       await writeAppPreference(locations().profile, 'keepWorkingOnClose', false).catch((error: unknown) =>
         logs.error('Could not remember the close choice', { error: String(error) }),
       )
@@ -1748,7 +1676,7 @@ const askToQuit = async () => {
       app.quit()
     } else if (answer === 'background') {
       keepingOn = true
-      preferences = { ...preferences, keepWorkingOnClose: true }
+      preferences.hold({ keepWorkingOnClose: true })
       for (const window of windows) window.close()
       await writeAppPreference(locations().profile, 'keepWorkingOnClose', true).catch((error: unknown) =>
         logs.error('Could not remember the close choice', { error: String(error) }),
