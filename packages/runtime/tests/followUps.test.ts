@@ -201,10 +201,11 @@ describe('what follows a turn’s end', () => {
       const scope = yield* Effect.scope
       const gate = yield* Deferred.make<void>()
       const reacted = yield* Deferred.make<void>()
-      // What it hands on fails once it goes on.
-      const late = Effect.andThen(Deferred.await(gate), Effect.fail(new Error('It failed late.')))
-      yield* followUps.after('Test.handsOn', ['TurnEnded'], () =>
-        Effect.andThen(followUps.later('Test.later', late, scope), Deferred.succeed(reacted, undefined)),
+      // What it hands on goes on once the test lets it: after the first turn's end it goes through, after the second it fails.
+      const late = (turnId: string) =>
+        Effect.andThen(Deferred.await(gate), turnId === 't1' ? Effect.void : Effect.fail(new Error('It failed late.')))
+      yield* followUps.after('Test.handsOn', ['TurnEnded'], (turn) =>
+        Effect.andThen(followUps.later('Test.later', late(turn.turnId), scope), Deferred.succeed(reacted, undefined)),
       )
       yield* followUps.resume
       yield* end(projectId, ended('t1'))
@@ -216,7 +217,16 @@ describe('what follows a turn’s end', () => {
       yield* settle()
       assert.deepStrictEqual(
         (yield* keptAll).map((one) => [one.state, one.lastError]),
-        [['done', 'Test.later: It failed late.']],
+        [['done', null]],
+      )
+      yield* end(projectId, ended('t2'))
+      yield* settle()
+      assert.deepStrictEqual(
+        (yield* keptAll).map((one) => [one.subjectId, one.state, one.lastError]),
+        [
+          ['t1', 'done', null],
+          ['t2', 'done', 'Test.later: It failed late.'],
+        ],
       )
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
