@@ -15,7 +15,7 @@ import { HomeConnections } from './features/homes/HomeConnections'
 import { HomeOpening } from './features/homes/HomeOpening'
 import { HomeReport } from './features/homes/HomeReport'
 import { useHomeState } from './features/homes/useHomes'
-import { openWindow } from './data/open'
+import { failedOpenWords, openWindow } from './data/open'
 import { ServicesProvider, type StoreFailure } from './data/services'
 import { QuitDialog } from './features/quit/QuitDialog'
 import { ReportDialog } from './features/report/ReportDialog'
@@ -97,7 +97,7 @@ function WindowContent() {
         (failure: unknown) =>
           failure instanceof ApiError && failure.reason === API_VERSION_MISMATCH
             ? setMismatch(failure)
-            : setFailed(failure instanceof Error && failure.message !== '' ? failure.message : String(failure)),
+            : setFailed(failedOpenWords(failure)),
       ),
     [],
   )
