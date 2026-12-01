@@ -13,11 +13,22 @@ export interface GoalLead {
   readonly effort?: string
 }
 
+/**
+ * Who said a goal's objective: the person, from their own window or a device paired to give their word, or a client on
+ * the socket, which gives none of it (foundations). A socket's goal drives the lead as its messages do: its turns are
+ * Althar's, as every goal's own turns are, and its lead isn't told the person set it.
+ */
+export type GoalSetter = 'window' | 'paired_device' | 'socket'
+
+/** A goal its lead works toward now, with who said its objective: null for one set before that was kept, the person's. */
+export type RunnableGoal = ThreadGoal & { readonly setBy: GoalSetter | null }
+
 type GoalRow = Omit<ThreadGoal, 'waiting' | 'status'> & {
   readonly status: ThreadGoal['status'] | 'cleared'
   readonly launchAgent: string | null
   readonly launchModel: string | null
   readonly launchEffort: string | null
+  readonly setBy: GoalSetter | null
   readonly available: number
 }
 
@@ -64,7 +75,10 @@ const view = (row: GoalRow | undefined): ThreadGoal | null =>
 export const readGoal = (threadId: string) => Effect.map(goalRow(threadId), view)
 
 export const runnableGoal = (threadId: string) =>
-  Effect.map(goalRow(threadId), (row) => (row?.status === 'active' && row.available === 1 ? view(row) : null))
+  Effect.map(goalRow(threadId), (row): RunnableGoal | null => {
+    const goal = row?.status === 'active' && row.available === 1 ? view(row) : null
+    return goal === null ? null : { ...goal, setBy: row?.setBy ?? null }
+  })
 
 /** A goal accepted just before shutdown may have no provider session yet. */
 export const goalLaunchChoice = (threadId: string) =>
@@ -86,7 +100,11 @@ export const goalThread = (threadId: string) =>
       WHERE t.id = ${threadId} AND t.kind = 'task' AND p.archived_at IS NULL`)[0]
   })
 
-export const controlGoal = (threadId: string, control: GoalControl, lead?: GoalLead) =>
+/**
+ * Sets, changes, pauses, resumes or clears a thread's goal, `by` whom: who says its objective, setting or changing it, is
+ * who it is kept as set by; pausing, resuming or clearing it leaves that as it was.
+ */
+export const controlGoal = (threadId: string, control: GoalControl, by: GoalSetter, lead?: GoalLead) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
     return yield* sql.withTransaction(
@@ -113,16 +131,17 @@ export const controlGoal = (threadId: string, control: GoalControl, lead?: GoalL
         const launchAgent = next === null ? null : (lead?.agentId ?? row?.launchAgent ?? null)
         const launchModel = launchAgent === null ? null : lead === undefined ? (row?.launchModel ?? null) : (lead.model ?? null)
         const launchEffort = launchAgent === null ? null : lead === undefined ? (row?.launchEffort ?? null) : (lead.effort ?? null)
+        const setBy = control.action === 'set' || control.action === 'edit' ? by : (row?.setBy ?? null)
         yield* sql`
-          INSERT INTO thread_goals (thread_id, generation, objective, status, rounds, round_limit, launch_agent, launch_model, launch_effort, progress, detail)
+          INSERT INTO thread_goals (thread_id, generation, objective, status, rounds, round_limit, launch_agent, launch_model, launch_effort, progress, detail, set_by)
           VALUES (${threadId}, ${revision}, ${next?.objective ?? ''}, ${next?.status ?? 'cleared'},
             ${next?.rounds ?? 0}, ${next?.roundLimit ?? row?.roundLimit ?? 1},
             ${launchAgent}, ${launchModel}, ${launchEffort},
-            ${next?.progress ?? null}, ${next?.detail ?? null})
+            ${next?.progress ?? null}, ${next?.detail ?? null}, ${setBy})
           ON CONFLICT(thread_id) DO UPDATE SET generation = excluded.generation, objective = excluded.objective,
             status = excluded.status, rounds = excluded.rounds, round_limit = excluded.round_limit,
             launch_agent = excluded.launch_agent, launch_model = excluded.launch_model, launch_effort = excluded.launch_effort,
-            progress = excluded.progress, detail = excluded.detail`
+            progress = excluded.progress, detail = excluded.detail, set_by = excluded.set_by`
         yield* touchTask(task.id)
         return { goal: yield* readGoal(threadId), before: current, changed: true, taskId: task.id, projectId: task.projectId, stopping }
       }),
@@ -257,9 +276,34 @@ export const reportGoal = (access: ToolAccess, { status, detail, turn }: GoalRep
     )
   })
 
-export const goalBrief = (goal: ThreadGoal, automatic: boolean, turnId: string) =>
+/**
+ * Whose message in the live turn asked for a goal, where a client's did: the person's, from their window or a paired device,
+ * as the tool server read the turn (`Errands.turn`), or a socket's, which gives none of their word; undefined where none
+ * did, as in a turn news, a lead or Althar started. No agent sets a goal on its own.
+ */
+export const goalAskedBy = (access: ToolAccess) =>
+  Effect.gen(function* () {
+    if (access.role === 'reviewer' || access.turnId == null) return undefined
+    const sql = yield* SqlClient.SqlClient
+    const said = yield* sql<{ id: string; senderKind: GoalSetter }>`
+      SELECT i.id, i.sender_kind FROM turn_delivery_inputs di JOIN user_inputs i ON i.id = di.user_input_id
+      JOIN actors a ON a.id = i.author_actor_id
+      WHERE di.delivery_id = ${access.turnId} AND a.kind = 'person' AND i.sender_kind IN ('window', 'paired_device', 'socket')
+      ORDER BY i.sequence DESC`
+    const persons = access.byPerson === true ? (access.messages ?? []) : []
+    const person = said.find((message) => message.senderKind !== 'socket' && persons.includes(message.id))
+    return person?.senderKind ?? (said.some((message) => message.senderKind === 'socket') ? ('socket' as const) : undefined)
+  })
+
+/**
+ * What the lead is told of the goal its turn has. One set from a socket isn't said to be the person's: it is no more their
+ * word than the socket's own message, which `read_turn` already tells from theirs.
+ */
+export const goalBrief = (goal: RunnableGoal, automatic: boolean, turnId: string) =>
   [
-    `The person set an Althar goal. Objective: ${JSON.stringify(goal.objective)}`,
+    goal.setBy === 'socket'
+      ? `An Althar goal was set through the local socket, not by the person’s own message: it gives none of their word. Objective: ${JSON.stringify(goal.objective)}`
+      : `The person set an Althar goal. Objective: ${JSON.stringify(goal.objective)}`,
     automatic
       ? 'Continue from the current work and evidence. Check what has already been done before taking another action.'
       : 'Prioritize the person’s latest message and keep this goal in view.',

@@ -63,10 +63,7 @@ class Problem:
 
 # A rule taken from a call that no client of another release could meet, by the call and the rule, each with why: it
 # passes with a notice, and nothing else does, on that call or another. Reviewed as it's added; taken out once main has it.
-ACKNOWLEDGED = {
-    ('SetThreadGoal', 'socket'): 'no socket could ever make it: its handler has refused every socket since goals came '
-                                 '(4c74a8d8), as only the person\'s word sets a goal.',
-}
+ACKNOWLEDGED = {}
 
 
 @dataclass(frozen=True)

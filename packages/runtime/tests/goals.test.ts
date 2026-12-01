@@ -30,7 +30,7 @@ const newTask = (scratch = false) =>
 
 const objective = 'Verify the migration [lead:slowly]'
 const lead = { agentId: 'codex' }
-const setGoal = (threadId: string) => controlGoal(threadId, { action: 'set', objective }, lead)
+const setGoal = (threadId: string) => controlGoal(threadId, { action: 'set', objective }, 'window', lead)
 
 const liveGoal = (threadId: string, except: string | null = null) =>
   Effect.gen(function* () {
@@ -65,7 +65,7 @@ describe('thread goals', () => {
       assert.strictEqual(round?.sessionId, first?.providerSessionId)
       assert.include(round?.prompt ?? '', objective)
       assert.strictEqual((yield* readGoal(threadId))?.rounds, 1)
-      yield* controlGoal(threadId, { action: 'pause' })
+      yield* controlGoal(threadId, { action: 'pause' }, 'window')
       gate.open('[lead:slowly]')
     }).pipe(Effect.provide(runtime(':memory:', { holds: gate })), Effect.scoped)
   })
@@ -83,7 +83,7 @@ describe('thread goals', () => {
         const turn = yield* liveGoal(threadId)
         assert.include(turn?.prompt ?? '', objective)
         assert.strictEqual((yield* readGoal(threadId))?.rounds, 1)
-        yield* controlGoal(threadId, { action: 'pause' })
+        yield* controlGoal(threadId, { action: 'pause' }, 'window')
         gate.open('[lead:slowly]')
       }).pipe(Effect.provide(runtime(database, { holds: gate })), Effect.scoped)
     })
@@ -137,7 +137,7 @@ describe('thread goals', () => {
       const sessions = yield* Sessions
       yield* sessions.start({ threadId: task.threadId, ...lead })
       const chosen = { ...lead, model: 'small' }
-      const { goal } = yield* controlGoal(task.threadId, { action: 'set', objective }, chosen)
+      const { goal } = yield* controlGoal(task.threadId, { action: 'set', objective }, 'window', chosen)
       yield* sessions.kickGoal(task.threadId, goal?.revision ?? 0, chosen)
       const live = yield* liveGoal(task.threadId)
       assert.include(live?.prompt ?? '', objective)
@@ -174,7 +174,7 @@ describe('thread goals', () => {
       const first = yield* setGoal(task.threadId)
       yield* sessions.kickGoal(task.threadId, first.goal?.revision ?? 0, lead)
       yield* Effect.promise(() => starting)
-      const newer = yield* controlGoal(task.threadId, { action: 'edit', objective: 'Verify production [lead:slowly]' })
+      const newer = yield* controlGoal(task.threadId, { action: 'edit', objective: 'Verify production [lead:slowly]' }, 'window')
       yield* sessions.kickGoal(task.threadId, newer.goal?.revision ?? 0)
       finishStartup()
 
@@ -217,7 +217,7 @@ describe('thread goals', () => {
       connections[0]?.close()
       const blocked = yield* until(readGoal(task.threadId), (goal) => goal?.status === 'blocked')
       assert.include(blocked, { rounds: 1 })
-      const resumed = yield* controlGoal(task.threadId, { action: 'resume' })
+      const resumed = yield* controlGoal(task.threadId, { action: 'resume' }, 'window')
       yield* sessions.kickGoal(task.threadId, resumed.goal?.revision ?? 0)
       const after = yield* liveGoal(task.threadId, before?.sessionId)
       assert.notStrictEqual(before?.sessionId, after?.sessionId)
@@ -240,12 +240,12 @@ describe('thread goals', () => {
       assert.strictEqual(failed?.errorClass, 'transient')
 
       service.down = undefined
-      const resumed = yield* controlGoal(task.threadId, { action: 'resume' })
+      const resumed = yield* controlGoal(task.threadId, { action: 'resume' }, 'window')
       yield* sessions.kickGoal(task.threadId, resumed.goal?.revision ?? 0)
       const live = yield* liveGoal(task.threadId)
       assert.strictEqual(live?.sessionId, failed?.providerSessionId)
       assert.include(yield* readGoal(task.threadId), { status: 'active', rounds: 2 })
-      yield* controlGoal(task.threadId, { action: 'pause' })
+      yield* controlGoal(task.threadId, { action: 'pause' }, 'window')
       gate.open('[lead:slowly]')
     }).pipe(Effect.provide(runtime(':memory:', { holds: gate, connection: () => service.down })), Effect.scoped)
   })
@@ -270,7 +270,7 @@ describe('thread goals', () => {
       assert.include(turn?.prompt ?? '', 'Prioritize the person’s latest message')
       assert.strictEqual((yield* readGoal(task.threadId))?.rounds, 0)
 
-      const updated = yield* controlGoal(task.threadId, { action: 'edit', objective: 'Verify production instead' })
+      const updated = yield* controlGoal(task.threadId, { action: 'edit', objective: 'Verify production instead' }, 'window')
       assert.isUndefined(updated.stopping)
       assert.include(
         yield* callTool(
@@ -287,7 +287,7 @@ describe('thread goals', () => {
         'no longer holds',
       )
       assert.include(yield* readGoal(task.threadId), { objective: 'Verify production instead', status: 'active', rounds: 0, detail: null })
-      yield* controlGoal(task.threadId, { action: 'pause' })
+      yield* controlGoal(task.threadId, { action: 'pause' }, 'window')
       gate.open('[lead:slowly]')
     }).pipe(Effect.provide(runtime(':memory:', { holds: gate })), Effect.scoped)
   })
@@ -309,7 +309,7 @@ describe('thread goals', () => {
       assert.strictEqual(pending?.state, 'pending')
       assert.strictEqual((yield* readGoal(task.threadId))?.rounds, 0)
 
-      const cleared = yield* controlGoal(task.threadId, { action: 'clear' })
+      const cleared = yield* controlGoal(task.threadId, { action: 'clear' }, 'window')
       assert.strictEqual(cleared.stopping, pending?.id)
       const turnId = pending?.id ?? ''
       assert.isNotEmpty(turnId)
@@ -326,14 +326,14 @@ describe('thread goals', () => {
       const task = yield* newTask()
       const sessions = yield* Sessions
       const state = readGoal(task.threadId)
-      const first = yield* controlGoal(task.threadId, { action: 'set', objective })
+      const first = yield* controlGoal(task.threadId, { action: 'set', objective }, 'window')
       yield* sessions.kickGoal(task.threadId, first.goal?.revision ?? 0)
       assert.include(yield* until(state, (goal) => goal?.status === 'blocked'), {
         rounds: 0,
         detail: 'Choose a lead, then resume the goal.',
       })
 
-      const resumed = yield* controlGoal(task.threadId, { action: 'resume' }, lead)
+      const resumed = yield* controlGoal(task.threadId, { action: 'resume' }, 'window', lead)
       yield* sessions.kickGoal(task.threadId, resumed.goal?.revision ?? 0, lead)
       assert.include(yield* until(state, (goal) => goal?.status === 'blocked'), {
         rounds: 0,

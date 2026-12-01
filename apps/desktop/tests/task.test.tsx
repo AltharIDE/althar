@@ -1705,13 +1705,35 @@ describe('a task', () => {
     expect(client.send).not.toHaveBeenCalled()
   })
 
-  it('offers no goal where its home won’t take one from this window, shows the one there is, and says where they’re set', async () => {
-    // A window on another computer, over SSH as its operator: its home lists every call a socket may make, which a goal isn't.
+  it('offers a goal’s controls where its home takes goals from a window on another computer', async () => {
+    // Over SSH as its operator: its home lists every call a socket may make, a goal among them.
+    let now = thread({ task: { ...thread().task, goal: nextGoal(null, { action: 'set', objective: 'Verify staging' }) } })
+    const setThreadGoal = vi.fn<Client['setThreadGoal']>(async ({ control }) => {
+      const goal = nextGoal(now.task.goal ?? null, control)
+      now = { ...now, task: { ...now.task, goal } }
+      return goal
+    })
+    const { client } = fakeClient({ getThread: vi.fn(async () => now), setThreadGoal, connection: remoteConnection(socketCallsOf(true)) })
+    withServices(<Task />, client)
+    const shown = within(await screen.findByRole('region', { name: 'Goal' }))
+    await userEvent.click(shown.getByRole('button', { name: 'Pause' }))
+    expect(shown.getByRole('status').textContent).toBe('Paused')
+    expect(setThreadGoal).toHaveBeenLastCalledWith({ threadId: 'th1', control: { action: 'pause' } })
+    const composer = (await screen.findByRole('textbox', { name: 'Tell Claude Code something' })) as HTMLTextAreaElement
+    await userEvent.type(composer, '/goal resume{Enter}')
+    await waitFor(() => expect(setThreadGoal).toHaveBeenLastCalledWith(expect.objectContaining({ control: { action: 'resume' } })))
+    expect(screen.queryByText('Set goals from Althar’s window on the home itself.')).toBeNull()
+    expect(client.send).not.toHaveBeenCalled()
+  })
+
+  it('offers no goal where its home is too old to take one from this window, shows the one there is, and says where they’re set', async () => {
+    // A window on another computer, over SSH as its operator, on a home of an older release: it lists every call a socket
+    // could make then, which a goal wasn't, and says where goals are set.
     const goal = nextGoal(null, { action: 'set', objective: 'Verify staging' })
     const { client } = fakeClient({
       getThread: vi.fn(async () => thread({ task: { ...thread().task, goal } })),
       setThreadGoal: vi.fn<Client['setThreadGoal']>(async () => goal),
-      connection: remoteConnection(socketCallsOf(true)),
+      connection: remoteConnection(socketCallsOf(true).filter((tag) => tag !== 'SetThreadGoal')),
     })
     withServices(<Task />, client)
     const composer = (await screen.findByRole('textbox', { name: 'Tell Claude Code something' })) as HTMLTextAreaElement

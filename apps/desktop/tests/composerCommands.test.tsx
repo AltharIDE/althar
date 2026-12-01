@@ -151,20 +151,41 @@ describe('the coordinator’s composer', () => {
 })
 
 describe('a composer in a window on another computer', () => {
-  // Over SSH, as its home's operator: every call a socket may make, which a goal, the person's word, isn't.
+  // Over SSH, as its home's operator: every call a socket may make, a goal among them.
   const connection = remoteConnection(socketCallsOf(true))
+  // A home of an older release, which took no goal from a socket, and doesn't list it.
+  const older = remoteConnection(socketCallsOf(true).filter((tag) => tag !== 'SetThreadGoal'))
 
-  it('offers no /goal to a task’s lead', async () => {
-    const { client } = fakeClient({ getThread: vi.fn(async () => snapshot()), connection })
+  it('offers /goal to a task’s lead where its home takes goals from it, and sets it as this computer’s window does', async () => {
+    const { client } = fakeClient({ getThread: vi.fn(async () => snapshot()), setThreadGoal: vi.fn(async () => null), connection })
     withServices(<Task />, client)
+    const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: /Tell .* something/ })
+    await userEvent.type(composer, '/')
+    expect(names()).toContain('/goal')
+    await userEvent.type(composer, 'goal Get the spec passing')
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(client.setThreadGoal).toHaveBeenCalledWith({ threadId: 'th1', control: { action: 'set', objective: 'Get the spec passing' } }),
+    )
+    expect(client.send).not.toHaveBeenCalled()
+  })
+
+  it('offers /goal to the coordinator where its home takes goals from it', async () => {
+    const { client } = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()), connection })
+    withServices(<Project />, client)
+    await userEvent.type(await screen.findByRole('textbox', { name: /Tell the coordinator something/ }), '/')
+    expect(names()).toContain('/goal')
+  })
+
+  it('offers no /goal to a task’s lead or the coordinator where its home is older', async () => {
+    const task = fakeClient({ getThread: vi.fn(async () => snapshot()), connection: older })
+    const { unmount } = withServices(<Task />, task.client)
     await userEvent.type(await screen.findByRole('textbox', { name: /Tell .* something/ }), '/')
     expect(names()).not.toContain('/goal')
     expect(names()).toContain('/model')
-  })
-
-  it('offers no /goal to the coordinator', async () => {
-    const { client } = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()), connection })
-    withServices(<Project />, client)
+    unmount()
+    const coordinator = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()), connection: older })
+    withServices(<Project />, coordinator.client)
     await userEvent.type(await screen.findByRole('textbox', { name: /Tell the coordinator something/ }), '/')
     expect(names()).not.toContain('/goal')
     expect(names()).toContain('/aside')

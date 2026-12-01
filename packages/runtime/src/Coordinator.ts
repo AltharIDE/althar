@@ -114,7 +114,7 @@ import { TITLE_LENGTH } from './taskTitle'
 import { Tasks } from './Tasks'
 import { setToward } from './towards'
 import { addItem, transcript } from './threads'
-import { controlGoal } from './threadGoals'
+import { controlGoal, goalAskedBy } from './threadGoals'
 import { hearsOf, personsWords, quoted, threadsSaying } from './TaskActions'
 import { defineTool, POOL } from './toolDefinition'
 import { ToolServer, type ToolAccess } from './ToolServer'
@@ -280,7 +280,7 @@ const Attaching = Schema.Struct({
   pull_request: Schema.Union([Schema.String, Schema.Number]),
   start_from_head: Schema.optional(Schema.Boolean),
 })
-/* A goal set on a task on the person's word: the objective its lead keeps working toward. */
+/* A goal set on a task where a message asked for one: the objective its lead keeps working toward. */
 const GoalAsked = Schema.Struct({ task: Schema.String, objective: Schema.String })
 const DraftedIssue = Schema.Struct({
   ...AskedFields.fields,
@@ -1561,20 +1561,22 @@ export class Coordinator extends Context.Service<
         })
 
       /**
-       * A goal set on a task, on the person's word in this turn (goals are the person's: no agent sets one on its own). On a
-       * task already at work its lead takes it up now; on one whose plan hasn't started, it waits for the plan, so the
-       * countdown and a hold still stand, and the lead takes it up from its first turn. Said in the task's thread, as Althar's
-       * line, as one the person sets there is.
+       * A goal set on a task, where a message in this turn asked for one: the person's, or a socket's, which it is kept as set
+       * by, as one a socket sets on the task is (no agent sets one on its own). On a task already at work its lead takes it up
+       * now; on one whose plan hasn't started, it waits for the plan, so the countdown and a hold still stand, and the lead
+       * takes it up from its first turn. Said in the task's thread, as Althar's line, as one the person sets there is.
        */
       const setGoalTool = (access: ToolAccess, asked: typeof GoalAsked.Type) =>
         Effect.gen(function* () {
-          if ((yield* personsWords(access)) === undefined)
+          const setter = yield* goalAskedBy(access)
+          if (setter === undefined)
             return yield* new ToolRefused({
-              message: 'A goal is set on the person’s word: call set_goal in a turn their message started, where they asked for it.',
+              message:
+                'A goal is set where the person asks for one: call set_goal in a turn their message started, where they asked for it.',
             })
           const task = yield* taskOf(access, asked.task)
           const control = { action: 'set' as const, objective: asked.objective }
-          const result = yield* controlGoal(task.threadId, control).pipe(
+          const result = yield* controlGoal(task.threadId, control, setter).pipe(
             Effect.catchTag('ApiError', (error) => Effect.fail(new ToolRefused({ message: error.message }))),
           )
           if (!result.changed) return `${task.slug} already works toward that goal.`
@@ -3460,7 +3462,7 @@ export class Coordinator extends Context.Service<
         defineTool({
           name: 'set_goal',
           roles: POOL,
-          description: `Sets a goal on a task, where the person gives one ("set a goal to…", or /goal and an objective): the objective its lead keeps working toward on its own, turn after turn, up to ${GOAL_ROUNDS} turns, until it is done or stuck; the person pauses, edits or clears it from the task. Only on the person's word in this turn. A goal is a task's, never the coordinator's own: for a new objective, draft_task for it, set_goal on the task it drafted, then propose_plan, as you plan any task (its preset, lead and effort); it waits for its plan, so the countdown and a hold still stand. On a task already at work, its lead takes it up now. Setting it again replaces the goal.`,
+          description: `Sets a goal on a task, where the person gives one ("set a goal to…", or /goal and an objective): the objective its lead keeps working toward on its own, turn after turn, up to ${GOAL_ROUNDS} turns, until it is done or stuck; the person pauses, edits or clears it from the task. Only where the person asks for one in this turn. A goal is a task's, never the coordinator's own: for a new objective, draft_task for it, set_goal on the task it drafted, then propose_plan, as you plan any task (its preset, lead and effort); it waits for its plan, so the countdown and a hold still stand. On a task already at work, its lead takes it up now. Setting it again replaces the goal.`,
           input: {
             type: 'object',
             properties: {

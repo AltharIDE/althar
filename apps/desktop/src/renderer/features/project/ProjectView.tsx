@@ -767,7 +767,7 @@ export function ProjectView({
     ) : null
 
   // What a slash in the coordinator's composer offers; a new aside's is only its first words. A goal is said to it, for a task,
-  // on the person's word, which a window on another computer doesn't give: its home takes no goal from it.
+  // where its home takes goals from this window: one of an older release on another computer took none from it.
   const setsGoals = canCall(catalogClient, 'SetThreadGoal')
   const commands =
     talkingTo.kind === 'new'
