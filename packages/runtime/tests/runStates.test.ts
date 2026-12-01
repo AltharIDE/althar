@@ -68,9 +68,10 @@ describe('a run’s state', () => {
   it.effect('takes an edge its lifecycle forbids as it always did, and says so with whose move it was', () => {
     const { lines, layer } = logged()
     return Effect.gen(function* () {
+      // No writer of a run takes one the runtime's tests have seen; this test's own moves stand for one that would.
       const id = yield* made(1, 'suspended')
-      yield* moveRun(id, { to: 'failed', set: { endedAt: '2026-11-30T10:00:00.000Z' }, by: 'Runs.ends' })
-      yield* moveRun(id, { to: 'cancelled', by: 'runShipping.ship' })
+      yield* moveRun(id, { to: 'failed', set: { endedAt: '2026-11-30T10:00:00.000Z' }, by: 'runStates.test' })
+      yield* moveRun(id, { to: 'cancelled', by: 'runStates.test' })
       assert.deepStrictEqual(yield* row(id), {
         state: 'cancelled',
         planId: `plan_${hex(1)}`,
@@ -78,8 +79,8 @@ describe('a run’s state', () => {
         revision: 3,
       })
       assert.deepStrictEqual(lines, [
-        { id, from: 'suspended', to: 'failed', by: 'Runs.ends' },
-        { id, from: 'failed', to: 'cancelled', by: 'runShipping.ship' },
+        { id, from: 'suspended', to: 'failed', by: 'runStates.test' },
+        { id, from: 'failed', to: 'cancelled', by: 'runStates.test' },
       ])
     }).pipe(Effect.provide(store(layer)))
   })

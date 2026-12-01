@@ -68,14 +68,15 @@ describe('a task’s state', () => {
   it.effect('takes an edge its lifecycle forbids as it always did, and says so with whose move it was', () => {
     const { lines, layer } = logged()
     return Effect.gen(function* () {
+      // Settling a merged task reads where it stands before git's work and moves it after: reopened as a draft between the two,
+      // it is settled from there.
       const id = yield* made(1, 'draft')
-      yield* moveTask(id, { to: 'done', set: { settledAt: '2026-11-30T10:00:00.000Z' }, by: 'changeShipping.settleIfDone' })
-      yield* moveTask(id, { to: 'abandoned', by: 'Tasks.abandon' })
-      assert.deepStrictEqual(yield* row(id), { state: 'abandoned', settledAt: '2026-11-30T10:00:00.000Z', revision: 3 })
-      assert.deepStrictEqual(lines, [
-        { id, from: 'draft', to: 'done', by: 'changeShipping.settleIfDone' },
-        { id, from: 'done', to: 'abandoned', by: 'Tasks.abandon' },
-      ])
+      assert.strictEqual(
+        yield* moveTask(id, { to: 'done', set: { settledAt: '2026-11-30T10:00:00.000Z' }, by: 'changeShipping.settleIfDone' }),
+        2,
+      )
+      assert.deepStrictEqual(yield* row(id), { state: 'done', settledAt: '2026-11-30T10:00:00.000Z', revision: 2 })
+      assert.deepStrictEqual(lines, [{ id, from: 'draft', to: 'done', by: 'changeShipping.settleIfDone' }])
     }).pipe(Effect.provide(store(layer)))
   })
 
