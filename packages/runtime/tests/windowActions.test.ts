@@ -86,9 +86,13 @@ describe('one tool set', () => {
 
 /**
  * The calls each action the person does themselves makes, by the contract's name: those of their own window alone
- * (`person`), and those of any client of theirs (`theirs`). An action added to either without its calls here fails.
+ * (`person`), those that can't be undone, which an agent does only on their message in its turn (`word`), and those of
+ * any client of theirs (`theirs`). An action added to any of them without its calls here fails.
  */
 const CALLS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  mergeHere: ['MergeHere'],
+  pushHere: ['PushHere'],
+  accept: ['Merge'],
   setGoal: ['SetThreadGoal'],
   takeBack: ['TakeBack'],
   sendQueuedNow: ['TakeBack', 'Send'],
@@ -112,9 +116,9 @@ const CALLS: Readonly<Record<string, ReadonlyArray<string>>> = {
 }
 
 describe('what the person does themselves', () => {
-  it('is no call a socket may make where it is their own window’s alone, and one it may where it is any client’s of theirs', () => {
+  it('is no call a socket may make where it is their own window’s alone or their word, and one it may where it is any client’s of theirs', () => {
     const theirs = Object.entries(WINDOW_ACTIONS).flatMap(([name, action]: [string, WindowAction]) =>
-      'person' in action || 'theirs' in action ? [name] : [],
+      'person' in action || 'word' in action || 'theirs' in action ? [name] : [],
     )
     assert.sameMembers(Object.keys(CALLS), theirs)
     assert.deepStrictEqual(
@@ -125,7 +129,7 @@ describe('what the person does themselves', () => {
     )
     const drifted = Object.entries(WINDOW_ACTIONS).flatMap(([name, action]: [string, WindowAction]) =>
       (CALLS[name] ?? []).flatMap((tag) =>
-        'person' in action && socketCanCall(tag)
+        ('person' in action || 'word' in action) && socketCanCall(tag)
           ? [`${name}: ${tag} is the person's own window's alone, and socket: true`]
           : 'theirs' in action && !socketCanCall(tag)
             ? [`${name}: ${tag} is any client's of theirs, and not socket: true`]

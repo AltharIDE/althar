@@ -11,7 +11,8 @@
  * own task. The desktop app's test checks this list against the task model,
  * so a button added there without a line here fails; the runtime's checks
  * each tool named is one both roles have, and that what is the person's
- * alone is no call a socket may make (the contract's `socket`).
+ * alone, or their word, is no call a socket may make (the contract's
+ * `socket`).
  */
 
 export type WindowAction =
