@@ -302,7 +302,10 @@ const linked = (relay: Relay) =>
     return { homeId: instance.homeId, name: relayHomeName(instance.homeId, REGION, DOMAIN), dial, events }
   })
 
-/** Whether a TLS handshake for `name` through the relay gets as far as the home. */
+/** The home's certificate, which a phone pins: a handshake that ends in it reached this home. */
+const homeCertificate = new X509Certificate(certificate).raw
+
+/** Whether a TLS handshake for `name` through the relay reaches the home, by the certificate its phones pin. */
 const handshake = (relay: Relay, name: string) =>
   Effect.promise(
     () =>
@@ -312,7 +315,8 @@ const handshake = (relay: Relay, name: string) =>
           port: relay.port,
           servername: name,
           ALPNProtocols: ['http/1.1'],
-          rejectUnauthorized: false,
+          ca: certificate,
+          checkServerIdentity: (_name, peer) => (peer.raw.equals(homeCertificate) ? undefined : new Error('Not the home’s certificate')),
         })
         socket.once('secureConnect', () => {
           resolve(true)
