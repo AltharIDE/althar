@@ -357,6 +357,27 @@ fake reading the briefs (3.4); compatibility beyond the snapshot, with
 (3.5); codes across the wire and words at home (3.6); typed IPC and a split main
 process (3.7).
 
+- **3.7 Typed IPC and a split main process (M).** Landed: every channel between
+  the window and the main process, 147 of them (102 the window asks main, 20 it
+  tells main, 25 main tells it), is one entry in `apps/desktop/src/channels.ts`
+  with what it carries and what it answers. Main's end of them and the
+  preload's are the only code that touches Electron's IPC; a handler reads
+  what it is sent as `unknown`, as main did, and must answer its channel's
+  shape; the preload's bridge satisfies the window's `Host`; and
+  `tests/channels.test.ts` refuses a channel either side uses that isn't
+  named, or one named that isn't used on both. No channel's name, arguments
+  or answer changed. `main.ts` went from 1,831 lines to 457 that put the
+  parts together in the order they started before, each part a module that
+  holds its own and takes what it uses (seventeen new, and the holders of
+  updates and the edge beside what they hold); what the runtime says reaches
+  the part it is for by its type. Left: the messages between main and its
+  utility processes (the runtime's parent port, the speech process, a home's
+  connection) are still loose shapes read by hand; the arguments main checks
+  by hand could be the channels' own schemas, once a schema can stay out of
+  the preload's bundle; and what main answers the window is typed in two
+  places for some channels, the window's `Host` (`FoundRepositories`,
+  `DictationState`) and the module that answers.
+
 Deferred on purpose: steps as a registry (3.8), until the next step type is
 planned; one port for where work runs (3.9), as a short design note the worker
 work in flight follows, rather than a refactor under it.
@@ -413,6 +434,10 @@ work in flight follows, rather than a refactor under it.
   session's state, the option a permission was answered with, how a closed
   permission request went, an agent resuming after a refusal, and whether a
   turn the person stopped from the CLI was cut short (apps/cli/ARCHITECTURE.md).
+- **3.7** has landed (above), ahead of the rest of Phase 3: the window's
+  channels to main are typed in one module, and `main.ts` only puts the main
+  process's parts together. Left from it: the utility processes' messages,
+  and schemas for what main is sent.
 - **Next:** 2.3's edges decided, so what the lifecycles forbid can be
   refused; then 1.5, the rest of 2.2 and 2.4. 1.8 has landed, and 2.3's
   tasks, runs and attention requests (above).
