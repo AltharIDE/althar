@@ -157,19 +157,19 @@ export type AppSettings = typeof AppSettings.Type
  * The setting changes an agent asks for or made, answered and undone.
  */
 export const SettingsApi = RpcGroup.make(
-  call('GetSettings', {}, AppSettings),
+  call('GetSettings', {}, AppSettings, { socket: true }),
   /** The presets the person has, in a project where one is named: built in, then their own. */
-  call('ListPresets', { projectId: Schema.optional(Schema.String) }, Schema.Array(Preset)),
+  call('ListPresets', { projectId: Schema.optional(Schema.String) }, Schema.Array(Preset), { socket: true }),
   /** Turns Althar's co-authoring of commits and pull requests on or off; the agents' own credit lines go either way. */
-  command('SetCoAuthor', { on: Schema.Boolean }, Schema.Void),
+  command('SetCoAuthor', { on: Schema.Boolean }, Schema.Void, { socket: true }),
   /** Whether a review of the person's team's pull request posts itself once drafted; an outside one always waits. */
-  command('SetPostTeamReviews', { on: Schema.Boolean }, Schema.Void),
+  command('SetPostTeamReviews', { on: Schema.Boolean }, Schema.Void, { socket: true }),
   /** What "Run it" on code from outside the team does without asking: ask each time, run safely, or trust it fully. */
   command('SetRunOutside', { to: Schema.Literals(['ask', 'safe', 'full']) }, Schema.Void),
   /** What sending a message does while an agent is mid-turn: queue it, or steer the agent with it at once. */
-  command('SetSendMidTurn', { to: Schema.Literals(['queue', 'steer']) }, Schema.Void),
+  command('SetSendMidTurn', { to: Schema.Literals(['queue', 'steer']) }, Schema.Void, { socket: true }),
   /** Makes a route the person's default for every Ship, as Make this my default does; null goes back to each task's own. */
-  command('SetShipRoute', { route: Schema.NullOr(ShipRoute) }, Schema.Void),
+  command('SetShipRoute', { route: Schema.NullOr(ShipRoute) }, Schema.Void, { socket: true }),
   /**
    * Saves a preset: a task's parts, team and first lines of its brief (Save as preset), or the parts the coordinator offered;
    * kept to the task's project with `projectOnly`. Its name, as kept.
@@ -195,23 +195,24 @@ export const SettingsApi = RpcGroup.make(
     'EditPreset',
     { id: Schema.String, name: Schema.String, parts: PresetParts, projectOnly: Schema.optional(Schema.Boolean) },
     Schema.Void,
+    { socket: true },
   ),
   /**
    * Tunes a built-in preset as the person's own, from Settings: its lead and reviewer, their efforts, and its brief. The
    * built-in itself names no model; nothing differing from it, it is back to its default.
    */
-  command('TunePreset', { id: Schema.String, tuning: PresetTuning }, Schema.Void),
+  command('TunePreset', { id: Schema.String, tuning: PresetTuning }, Schema.Void, { socket: true }),
   /** Takes a built-in preset back to its default, the person's tuning gone. */
-  command('ResetPreset', { id: Schema.String }, Schema.Void),
+  command('ResetPreset', { id: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Picks another preset for a plan before it starts (a task is a conversation plus parts, "How a task starts"), by its id or
    * name: the plan's parts change to match. The preset's name.
    */
   command('ApplyPreset', { planId: Schema.String, preset: Schema.String }, Schema.String),
   /** Whether a pull request Althar opens says how its change was reviewed: the seal and the folded review. */
-  command('SetReviewSeal', { on: Schema.Boolean }, Schema.Void),
+  command('SetReviewSeal', { on: Schema.Boolean }, Schema.Void, { socket: true }),
   /** How the review seal looks. */
-  command('SetReviewSealStyle', { style: SealStyle }, Schema.Void),
+  command('SetReviewSealStyle', { style: SealStyle }, Schema.Void, { socket: true }),
   /** The person answers an agent's card asking to change a setting that loosens what asks: yes makes it, as their own change. */
   command('AnswerSettingChange', { itemId: Schema.String, yes: Schema.Boolean }, Schema.Void),
   /** Puts back what an agent changed a setting from, as its line shows it: the person's press, so it goes at once. */
@@ -226,7 +227,7 @@ export const SettingsApi = RpcGroup.make(
    * the person's number, or, null, the default again. What waits starts if
    * there is room now.
    */
-  command('SetAgentsAtOnce', { count: Schema.NullOr(AtOnceCount) }, Schema.Void),
+  command('SetAgentsAtOnce', { count: Schema.NullOr(AtOnceCount) }, Schema.Void, { socket: true }),
   /** Changes how plans start and how long review goes on, from the next plan or round; what isn't given stays. */
   command(
     'SetPlansAndReviews',
@@ -236,6 +237,7 @@ export const SettingsApi = RpcGroup.make(
       roundsOut: Schema.optional(PlansAndReviews.fields.roundsOut),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** Changes what the rules of projects made from now on start with; a project made earlier keeps its own. What isn't given stays. */
   command(
@@ -252,5 +254,6 @@ export const SettingsApi = RpcGroup.make(
       afterMergeReview: Schema.optional(NewProjectDefaults.fields.afterMergeReview),
     },
     Schema.Void,
+    { socket: true },
   ),
 ).middleware(ClientAuthority)

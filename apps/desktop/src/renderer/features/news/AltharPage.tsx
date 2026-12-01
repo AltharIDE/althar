@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 
-import { Heading, Logo, TaskHeader, TaskStatus, TitleBar } from '@althar/ui'
+import { TaskHeader, TitleBar } from '@althar/ui/chrome'
+import { Logo, TaskStatus } from '@althar/ui/foundations'
+import { Heading } from '@althar/ui/primitives'
 import { ComingNext, WhatsNew, type WhatsNewFeature, YourWorkers } from '@althar/ui/screens'
 
 import { CHANGELOG, COMMUNITY, ISSUES } from '../../shared/links'

@@ -2,28 +2,19 @@ import type { ChangeSummary, ChangedFile, TaskRepositoryMerged, ThreadSnapshot }
 import { doing, type Doing } from './actions'
 import { Failure } from './Failure'
 import type { ErrorMore } from './useTask'
+import { BrandMark, type Brand, ChangeState, CheckState, modKey } from '@althar/ui/foundations'
 import {
-  BrandMark,
-  type Brand,
-  Button,
   ChangeSet,
-  ChangeState,
   ChangeTrack,
-  CheckState,
   type ChangeReview,
   Diverged,
-  Menu,
-  MenuItem,
-  MergeButton,
-  mergeButtonText,
   type PullRequest,
-  SplitButton,
   type TrackStanding,
   type TrackStop,
   UsageCard,
   WhatItMade,
-  modKey,
-} from '@althar/ui'
+} from '@althar/ui/outputs'
+import { Button, Menu, MenuItem, MergeButton, mergeButtonText, SplitButton } from '@althar/ui/primitives'
 import type { ReactNode } from 'react'
 
 import { type NameModel, useModelNames, useProviderNames } from '../../shared/modelNames'

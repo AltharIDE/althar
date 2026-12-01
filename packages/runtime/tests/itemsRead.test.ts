@@ -2,7 +2,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 
 import { NotFound } from '../src/errors'
-import { itemOf, Queries, stuckOf } from '../src/Queries'
+import { Queries } from '../src/Queries'
+import { stuckOf } from '../src/queries/calls'
+import { itemOf } from '../src/queries/items'
 import { runtime } from './support'
 
 /*

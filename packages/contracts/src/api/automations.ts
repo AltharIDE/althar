@@ -33,5 +33,5 @@ export const AutomationsApi = RpcGroup.make(
   /** Whether an automation's reviews post themselves once drafted, as the person said on its first; an outside pull request's still waits. */
   command('SetAutomationPostsReviews', { automationId: Schema.String, on: Schema.Boolean }, Schema.Void),
   /** Pauses every automation, or lets them run again. Runs under way finish. */
-  command('SetAutomationsPaused', { paused: Schema.Boolean }, Schema.Void),
+  command('SetAutomationsPaused', { paused: Schema.Boolean }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)

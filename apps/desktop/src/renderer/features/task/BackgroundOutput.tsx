@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { ActionButton, Dialog, Terminal } from '@althar/ui'
+import { ActionButton, Dialog } from '@althar/ui/primitives'
+import { Terminal } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'

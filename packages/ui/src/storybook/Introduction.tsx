@@ -233,7 +233,7 @@ export function Notes() {
       <section className={s.note}>
         <h2 className={s.noteTitle}>Using it</h2>
         <pre className={s.code}>
-          <code>{`import '@althar/ui/styles.css'\nimport { Composer } from '@althar/ui'\n\n<div className="ch-root">…</div>`}</code>
+          <code>{`import '@althar/ui/styles.css'\nimport { Composer } from '@althar/ui/composer'\n\n<div className="ch-root">…</div>`}</code>
         </pre>
         <p className={s.noteText}>
           Components take their words through a <code>text</code> prop with English defaults, and their data already resolved: a model, not

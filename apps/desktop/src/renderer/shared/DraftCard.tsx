@@ -1,7 +1,9 @@
 import { useState } from 'react'
 
 import type { IssueChangeLine, IssuePriority, IssueDraftState as State } from '@althar/contracts'
-import { IssueDraft, IssueDraftState, Markdown } from '@althar/ui'
+import { IssueDraft } from '@althar/ui/coordinator'
+import { IssueDraftState } from '@althar/ui/foundations'
+import { Markdown } from '@althar/ui/thread'
 
 import { productBrand } from './products'
 import type { IssueDraftContent } from './thread'

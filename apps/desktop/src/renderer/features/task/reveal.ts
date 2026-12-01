@@ -9,7 +9,7 @@
  * stands for that round's report too, and opens as it is brought into view.
  */
 
-import { bringItemIntoView } from '@althar/ui'
+import { bringItemIntoView } from '@althar/ui/lib'
 
 /** How many earlier pages it reads, at most, looking for an item: a hundred items each. */
 const PAGES = 10

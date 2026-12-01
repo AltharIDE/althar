@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import type { AttentionRequest } from '@althar/contracts'
-import { LinkButton, Permission, type PermissionFocus, Permissions } from '@althar/ui'
+import { LinkButton } from '@althar/ui/primitives'
+import { Permission, type PermissionFocus, Permissions } from '@althar/ui/thread'
 
 import { permissionOf, type Reply, replyOf, waitedWords } from '../../shared/permissions'
 

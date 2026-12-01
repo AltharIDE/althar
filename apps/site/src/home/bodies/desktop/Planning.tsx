@@ -1,4 +1,7 @@
-import { AsideTabs, HalftoneMark, type LaunchPhase, type LaunchStep, type ModelInfo, TaskCard, type TaskStatus, Turn } from '@althar/ui'
+import { type LaunchPhase, type LaunchStep, TaskCard } from '@althar/ui/coordinator'
+import { HalftoneMark, type TaskStatus } from '@althar/ui/foundations'
+import { type ModelInfo } from '@althar/ui/primitives'
+import { AsideTabs, Turn } from '@althar/ui/thread'
 import { Fragment, useRef, useState } from 'react'
 
 import { Launch } from '../kit/app'

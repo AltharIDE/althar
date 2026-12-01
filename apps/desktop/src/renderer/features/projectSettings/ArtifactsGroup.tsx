@@ -1,7 +1,8 @@
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import type { ArtifactsHome, ArtifactsHow, ArtifactsPlace } from '@althar/contracts'
-import { Select, SettingGroup, SettingList, SettingRow, SettingSwitch } from '@althar/ui'
+import { Select } from '@althar/ui/primitives'
+import { SettingGroup, SettingList, SettingRow, SettingSwitch } from '@althar/ui/setup'
 
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'

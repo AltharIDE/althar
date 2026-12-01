@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { LOGO_BORE, LOGO_SECTION } from '@althar/ui'
+import { LOGO_BORE, LOGO_SECTION } from '@althar/ui/foundations'
 
 import { BORE, SECTION } from '../scripts/trayPictures'
 import { readAppIcon, writeAppIcon } from '../src/main/appIcon'

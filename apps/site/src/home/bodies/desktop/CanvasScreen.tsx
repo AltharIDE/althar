@@ -1,22 +1,8 @@
-import {
-  BackCrumb,
-  CanvasLine,
-  CanvasPanel,
-  ChromeButton,
-  Composer,
-  Prose,
-  TaskFace,
-  TaskHeader,
-  TaskMenu,
-  TaskParts,
-  TaskStatus,
-  Thread,
-  ThreadShellProvider,
-  TitleBar,
-  trackOf,
-  Turn,
-  You,
-} from '@althar/ui'
+import { BackCrumb, ChromeButton, TaskHeader, TaskMenu, TaskParts, TitleBar } from '@althar/ui/chrome'
+import { Composer } from '@althar/ui/composer'
+import { TaskStatus } from '@althar/ui/foundations'
+import { trackOf } from '@althar/ui/primitives'
+import { CanvasLine, CanvasPanel, Prose, TaskFace, Thread, ThreadShellProvider, Turn, You } from '@althar/ui/thread'
 
 import { SignInPage } from '../kit/CanvasAtWork'
 import { Shot } from '../kit/Shot'

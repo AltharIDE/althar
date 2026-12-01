@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { createContext, type KeyboardEvent, type ReactNode, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { CodePlace, DiffLine as ApiDiffLine } from '@althar/contracts'
+import { DiffLineKind } from '@althar/ui/foundations'
+import { Menu, MenuItem, SplitButton, Button } from '@althar/ui/primitives'
 import {
   codeKey,
   type CodeMode,
@@ -10,7 +12,6 @@ import {
   type CodeShell,
   type CodeWhere,
   type DiffLine,
-  DiffLineKind,
   firstMode,
   modesOf,
   nextWay,
@@ -18,12 +19,8 @@ import {
   isMarkdown,
   lineToOpen,
   markOf,
-  Menu,
-  MenuItem,
   panelMode,
-  SplitButton,
-  Button,
-} from '@althar/ui'
+} from '@althar/ui/thread'
 
 import { useServices } from '../../data/services'
 import { text as openInText, useEditorList } from '../OpenIn'

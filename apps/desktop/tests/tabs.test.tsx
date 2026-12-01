@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { HomeCall, HomeSnapshot, HomeTask, ProjectSummary } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { draftsOf } from '../src/renderer/features/newProject/draft'
 import { TabsFrame, useLastRoom, useNewTab, useVisit } from '../src/renderer/features/tabs/TabsFrame'

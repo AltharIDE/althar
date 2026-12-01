@@ -1,7 +1,7 @@
 import { useNavigate } from '@tanstack/react-router'
 import { memo, useCallback } from 'react'
 
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { useBoard } from '../board/useBoard'
 import { useLastRoom } from '../tabs/TabsFrame'

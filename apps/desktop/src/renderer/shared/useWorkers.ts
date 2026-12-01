@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
-import type { BoardRunsOn, ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
+import type { BoardRunsOn } from '@althar/ui/board'
+import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
+import type { ComputerWorker, WorkerSignInView } from '@althar/ui/setup'
 
 import type { WorkerReachFound, WorkerSignInEvent } from '../../workers'
 
@@ -299,7 +301,7 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
         next.delete(workerId)
         return next
       })
-      client.setWorkerAgentsAtOnce(workerId, count).then(
+      client.setWorkerAgentsAtOnce({ workerId, count }).then(
         // Kept: read afresh. Reads on their way are called off as it starts, so any that lands from now on was made after
         // it was kept, and settles it.
         () => {

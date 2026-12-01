@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { CodeFound } from '@althar/contracts'
-import { DocPanel, Markdown, ThreadShellProvider } from '@althar/ui'
+import { DocPanel, Markdown, ThreadShellProvider } from '@althar/ui/thread'
 
 import { TaskView } from '../src/renderer/features/task/TaskView'
 import { useTask } from '../src/renderer/features/task/useTask'

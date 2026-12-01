@@ -41,7 +41,7 @@ import type { LoadOptions } from '../src/MachineLoad'
 import { WORK } from '../src/machine'
 import type { PlanUsageOptions } from '../src/PlanUsage'
 import type { ModelFactsOptions } from '../src/ModelFacts'
-import { KEPT_FOR } from '../src/Queries'
+import { KEPT_FOR } from '../src/queries/cards'
 
 /** The repository every test starts from, made once per worker: copying it is much quicker than running git anew. */
 let template: string | undefined

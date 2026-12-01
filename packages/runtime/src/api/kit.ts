@@ -85,12 +85,6 @@ export const apiKit = Effect.gen(function* () {
     deviceId: instance.deviceId,
     role: sender.kind,
   }
-  const connectionAdmin = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    identity.actorId === instance.personId && (identity.role !== 'socket' || identity.deviceId === instance.deviceId)
-      ? effect
-      : Effect.fail(
-          new ApiError({ reason: 'Forbidden', message: 'Pair and remove devices from a window over SSH, or on the home itself.' }),
-        )
   const actorId = yield* Effect.orDie(Schema.decodeUnknownEffect(ActorId)(identity.actorId))
   const sql = yield* SqlClient.SqlClient
   const ledger = yield* Ledger
@@ -281,7 +275,6 @@ export const apiKit = Effect.gen(function* () {
     actorId,
     api,
     envelope,
-    connectionAdmin,
     holdingFolder,
     personHome,
     cursorNow,

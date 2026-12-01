@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { useNavigate } from '@tanstack/react-router'
-import { Button, ChromeButton, chord, keys, Menu, MenuGroup, MenuItem, MenuSeparator, Spinner, Icon } from '@althar/ui'
+import { ChromeButton } from '@althar/ui/chrome'
+import { chord, keys, Icon } from '@althar/ui/foundations'
+import { Button, Menu, MenuGroup, MenuItem, MenuSeparator, Spinner } from '@althar/ui/primitives'
 
 import type { HomeState, HomesHost, HomesOverview, RemoteHome } from '../../../homes'
 import type { Host } from '../../data/services'

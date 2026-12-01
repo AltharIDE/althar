@@ -25346,6 +25346,7 @@
   "apiVersion": 1,
   "rpcs": {
     "AbandonTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25370,6 +25371,7 @@
       }
     },
     "AddAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25407,6 +25409,7 @@
       }
     },
     "AddParentRemote": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25434,6 +25437,7 @@
       }
     },
     "AddRepositories": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25461,6 +25465,7 @@
       }
     },
     "AddServer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25491,6 +25496,7 @@
       }
     },
     "AddWorker": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25531,6 +25537,7 @@
       }
     },
     "Answer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25579,6 +25586,7 @@
       }
     },
     "AnswerCheckout": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25606,6 +25614,7 @@
       }
     },
     "AnswerQuestion": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25636,6 +25645,7 @@
       }
     },
     "AnswerSettingChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25663,6 +25673,7 @@
       }
     },
     "AnswerStuck": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25771,6 +25782,7 @@
       }
     },
     "AnswerTaskAsk": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25798,6 +25810,7 @@
       }
     },
     "ApplyIssueChanges": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25822,6 +25835,7 @@
       }
     },
     "ApplyPreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25849,6 +25863,7 @@
       }
     },
     "ApproveSkill": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25898,6 +25913,7 @@
       }
     },
     "AttachPullRequest": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25935,6 +25951,7 @@
       }
     },
     "AttachTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25956,6 +25973,7 @@
       }
     },
     "BringIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26004,6 +26022,7 @@
       }
     },
     "CancelAccountSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26028,6 +26047,7 @@
       }
     },
     "CancelSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26052,6 +26072,7 @@
       }
     },
     "CancelWorkerUpdate": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26077,6 +26098,7 @@
       }
     },
     "ChangeAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26104,6 +26126,7 @@
       }
     },
     "ChangeIssueDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26153,6 +26176,7 @@
       }
     },
     "ChangePlan": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26219,6 +26243,7 @@
       }
     },
     "ChangeReviewDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26303,6 +26328,7 @@
       }
     },
     "ChangeTeam": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26333,6 +26359,7 @@
       }
     },
     "CheckAcpConnection": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26365,6 +26392,7 @@
       }
     },
     "CheckConnection": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26396,6 +26424,7 @@
       }
     },
     "CheckServers": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26417,6 +26446,7 @@
       }
     },
     "CheckSkillUpdates": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26436,6 +26466,7 @@
       }
     },
     "CleanUpFolders": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26457,6 +26488,7 @@
       }
     },
     "ClearBackground": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26484,6 +26516,7 @@
       }
     },
     "ClearLaunch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26508,6 +26541,7 @@
       }
     },
     "ClearView": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26532,6 +26566,7 @@
       }
     },
     "CloneRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26596,6 +26631,7 @@
       }
     },
     "CloseLaunchPreviewSocket": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26617,6 +26653,7 @@
       }
     },
     "ClosePullRequest": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26661,6 +26698,7 @@
       }
     },
     "CloseTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26685,6 +26723,7 @@
       }
     },
     "CompactContext": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26709,6 +26748,7 @@
       }
     },
     "ConnectCli": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26746,6 +26786,7 @@
       }
     },
     "ConnectToken": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26813,6 +26854,7 @@
       }
     },
     "CreateBranch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26843,6 +26885,7 @@
       }
     },
     "CreatePairingCode": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26859,6 +26902,7 @@
       }
     },
     "CreateTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26932,6 +26976,7 @@
       }
     },
     "CreateWorkerCode": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26975,6 +27020,7 @@
       }
     },
     "DeclinePresetOffer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26999,6 +27045,7 @@
       }
     },
     "DeclineReview": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27023,6 +27070,7 @@
       }
     },
     "DeleteAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27047,6 +27095,7 @@
       }
     },
     "DeleteCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27071,6 +27120,7 @@
       }
     },
     "DiscardIssueChanges": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27095,6 +27145,7 @@
       }
     },
     "DiscardIssueDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27119,6 +27170,7 @@
       }
     },
     "DiscardReviewDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27143,6 +27195,7 @@
       }
     },
     "Disconnect": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27167,6 +27220,7 @@
       }
     },
     "DismissSignInEnding": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27198,6 +27252,7 @@
       }
     },
     "DropChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27225,6 +27280,7 @@
       }
     },
     "DropMove": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27249,6 +27305,7 @@
       }
     },
     "DropProjectNote": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27276,6 +27333,7 @@
       }
     },
     "DropRunnable": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27303,6 +27361,7 @@
       }
     },
     "EditPreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27343,6 +27402,7 @@
       }
     },
     "EditProjectNote": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27373,6 +27433,7 @@
       }
     },
     "FileIssueDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27397,6 +27458,7 @@
       }
     },
     "FindAccounts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27428,6 +27490,7 @@
       }
     },
     "FindCode": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27501,6 +27564,7 @@
       }
     },
     "FindHomeFolders": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27517,6 +27581,7 @@
       }
     },
     "FindServer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27541,6 +27606,7 @@
       }
     },
     "FindSkills": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27572,6 +27638,7 @@
       }
     },
     "FixAfterMerge": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27606,6 +27673,7 @@
       }
     },
     "FixWithCoordinator": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27630,6 +27698,7 @@
       }
     },
     "ForgetConversation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27654,6 +27723,7 @@
       }
     },
     "GetAccountSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27675,6 +27745,7 @@
       }
     },
     "GetAgentCatalog": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27702,6 +27773,7 @@
       }
     },
     "GetAgentTools": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27730,6 +27802,7 @@
       }
     },
     "GetArtifactsPlace": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27751,6 +27824,7 @@
       }
     },
     "GetAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27772,6 +27846,7 @@
       }
     },
     "GetAutomations": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27793,6 +27868,7 @@
       }
     },
     "GetBoard": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27824,6 +27900,7 @@
       }
     },
     "GetCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27845,6 +27922,7 @@
       }
     },
     "GetConnectGuide": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27866,6 +27944,7 @@
       }
     },
     "GetConnectionInfo": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27882,6 +27961,7 @@
       }
     },
     "GetCoordinator": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27927,6 +28007,7 @@
       }
     },
     "GetFileDiff": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27961,6 +28042,7 @@
       }
     },
     "GetHome": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27998,6 +28080,7 @@
       }
     },
     "GetLineComments": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28019,6 +28102,7 @@
       }
     },
     "GetLoad": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28035,6 +28119,7 @@
       }
     },
     "GetMachine": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28051,6 +28136,7 @@
       }
     },
     "GetMissedReports": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28070,6 +28156,7 @@
       }
     },
     "GetModelRooms": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28100,6 +28187,7 @@
       }
     },
     "GetModels": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28119,6 +28207,7 @@
       }
     },
     "GetOlderSettled": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28156,6 +28245,7 @@
       }
     },
     "GetPairingStatus": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28177,6 +28267,7 @@
       }
     },
     "GetPhoneAccess": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28193,6 +28284,7 @@
       }
     },
     "GetPlaces": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28209,6 +28301,7 @@
       }
     },
     "GetPlanUsage": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28236,6 +28329,7 @@
       }
     },
     "GetProjectNotes": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28260,6 +28354,7 @@
       }
     },
     "GetProjectRules": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28281,6 +28376,7 @@
       }
     },
     "GetProjectTracker": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28309,6 +28405,7 @@
       }
     },
     "GetRepositories": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28333,6 +28430,7 @@
       }
     },
     "GetRepositoryScripts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28357,6 +28455,7 @@
       }
     },
     "GetRunnableRefs": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28391,6 +28490,7 @@
       }
     },
     "GetSearchDocuments": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28428,6 +28528,7 @@
       }
     },
     "GetSearchFiles": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28459,6 +28560,7 @@
       }
     },
     "GetServerDetail": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28490,6 +28592,7 @@
       }
     },
     "GetSettingChanges": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28521,6 +28624,7 @@
       }
     },
     "GetSettings": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28537,6 +28641,7 @@
       }
     },
     "GetSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28558,6 +28663,7 @@
       }
     },
     "GetStorageSize": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28582,6 +28688,7 @@
       }
     },
     "GetTaskFindings": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28613,6 +28720,7 @@
       }
     },
     "GetTaskFolders": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28629,6 +28737,7 @@
       }
     },
     "GetThread": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28684,6 +28793,7 @@
       }
     },
     "GetThreadItem": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28827,6 +28937,7 @@
       }
     },
     "GetThreadItems": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28974,6 +29085,7 @@
       }
     },
     "GetVocabulary": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28998,6 +29110,7 @@
       }
     },
     "GetWorkers": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29014,6 +29127,7 @@
       }
     },
     "HandOverHeld": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29061,6 +29175,7 @@
       }
     },
     "HoldDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29088,6 +29203,7 @@
       }
     },
     "HoldPlan": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29112,6 +29228,7 @@
       }
     },
     "InstallAgent": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29136,6 +29253,7 @@
       }
     },
     "Interrupt": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29160,6 +29278,7 @@
       }
     },
     "IssueDevicePairing": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29184,6 +29303,7 @@
       }
     },
     "JoinChanges": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29221,6 +29341,7 @@
       }
     },
     "KeepRunnable": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29292,6 +29413,7 @@
       }
     },
     "KeepTaskForLater": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29316,6 +29438,7 @@
       }
     },
     "KeepTheModel": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29340,6 +29463,7 @@
       }
     },
     "LeaveAfterMerge": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29374,6 +29498,7 @@
       }
     },
     "LeaveMergeLine": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29404,6 +29529,7 @@
       }
     },
     "LeaveOutCommits": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29428,6 +29554,7 @@
       }
     },
     "LeaveOutRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29455,6 +29582,7 @@
       }
     },
     "LeftHome": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29476,6 +29604,7 @@
       }
     },
     "LineOldestFirst": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29500,6 +29629,7 @@
       }
     },
     "ListArtifactsDrawing": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29524,6 +29654,7 @@
       }
     },
     "ListCanvases": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29558,6 +29689,7 @@
       }
     },
     "ListClientDevices": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29597,6 +29729,7 @@
       }
     },
     "ListConnections": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29611,6 +29744,7 @@
       }
     },
     "ListContainers": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29635,6 +29769,7 @@
       }
     },
     "ListEditors": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29664,6 +29799,7 @@
       }
     },
     "ListHostRepositories": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29688,6 +29824,7 @@
       }
     },
     "ListIssues": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29709,6 +29846,7 @@
       }
     },
     "ListLaunches": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29733,6 +29871,7 @@
       }
     },
     "ListPresets": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29763,6 +29902,7 @@
       }
     },
     "ListProjectWorkers": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29787,6 +29927,7 @@
       }
     },
     "ListProjects": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29801,6 +29942,7 @@
       }
     },
     "ListRepositoryFolders": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29825,6 +29967,7 @@
       }
     },
     "ListRepositoryOwners": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29849,6 +29992,7 @@
       }
     },
     "ListSkills": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29865,6 +30009,7 @@
       }
     },
     "ListTasks": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29886,6 +30031,7 @@
       }
     },
     "ListTerminals": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29910,6 +30056,7 @@
       }
     },
     "LookElsewhere": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29947,6 +30094,7 @@
       }
     },
     "LookForConflicts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29971,6 +30119,7 @@
       }
     },
     "MakeAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30015,6 +30164,7 @@
       }
     },
     "MakeItAFullTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30039,6 +30189,7 @@
       }
     },
     "MakeRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30063,6 +30214,7 @@
       }
     },
     "MarkReady": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30097,6 +30249,7 @@
       }
     },
     "MarkTaskDone": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30121,6 +30274,7 @@
       }
     },
     "Merge": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30179,6 +30333,7 @@
       }
     },
     "MergeHere": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30219,6 +30374,7 @@
       }
     },
     "MergeNote": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30260,6 +30416,7 @@
       }
     },
     "MergeWhenGreen": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30293,6 +30450,7 @@
       }
     },
     "MoveInLine": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30322,6 +30480,7 @@
       }
     },
     "MoveTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30389,6 +30548,7 @@
       }
     },
     "MoveTaskTo": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30459,6 +30619,7 @@
       }
     },
     "OpenChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30483,6 +30644,7 @@
       }
     },
     "OpenCode": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30525,6 +30687,7 @@
       }
     },
     "OpenInEditor": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30576,6 +30739,7 @@
       }
     },
     "OpenLaunchPreviewSocket": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30600,6 +30764,7 @@
       }
     },
     "OpenProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30677,6 +30842,7 @@
       }
     },
     "OpenTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30734,6 +30900,7 @@
       }
     },
     "OrderAccounts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30764,6 +30931,7 @@
       }
     },
     "OrderRunnables": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30794,6 +30962,7 @@
       }
     },
     "PasteAccountSignInCode": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30821,6 +30990,7 @@
       }
     },
     "PauseAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30845,6 +31015,7 @@
       }
     },
     "PickToolWay": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30877,6 +31048,7 @@
       }
     },
     "PlacePlan": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30925,6 +31097,7 @@
       }
     },
     "PlaceRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30949,6 +31122,7 @@
       }
     },
     "PostReviewDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30973,6 +31147,7 @@
       }
     },
     "PostScreenshots": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31006,6 +31181,7 @@
       }
     },
     "PreferIssueCards": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31033,6 +31209,7 @@
       }
     },
     "PrepareFolder": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31067,6 +31244,7 @@
       }
     },
     "PrepareWorkerSnapshot": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31097,6 +31275,7 @@
       }
     },
     "PublishRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31167,6 +31346,7 @@
       }
     },
     "Push": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31204,6 +31384,7 @@
       }
     },
     "PushBranch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31244,6 +31425,7 @@
       }
     },
     "PushHere": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31268,6 +31450,7 @@
       }
     },
     "ReadBackgroundOutput": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31292,6 +31475,7 @@
       }
     },
     "ReadCanvasText": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31324,6 +31508,7 @@
       }
     },
     "ReadCode": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31380,6 +31565,7 @@
       }
     },
     "ReadDocument": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31404,6 +31590,7 @@
       }
     },
     "ReadFolder": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31425,6 +31612,7 @@
       }
     },
     "ReadHostReach": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31446,6 +31634,7 @@
       }
     },
     "ReadLaunchOutput": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31467,6 +31656,7 @@
       }
     },
     "ReadLaunchPreview": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31499,6 +31689,7 @@
       }
     },
     "ReadLaunchPreviewSocket": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31520,6 +31711,7 @@
       }
     },
     "ReadOutput": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31544,6 +31736,7 @@
       }
     },
     "ReadPicture": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31565,6 +31758,7 @@
       }
     },
     "ReadWorkerFile": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31606,6 +31800,7 @@
       }
     },
     "ReadWorkerSnapshotChunk": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31635,6 +31830,7 @@
       }
     },
     "RefreshTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31659,6 +31855,7 @@
       }
     },
     "RegisterClientDevice": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31690,6 +31887,7 @@
       }
     },
     "ReleaseWorkerSnapshot": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31711,6 +31909,7 @@
       }
     },
     "RemoveAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31745,6 +31944,7 @@
       }
     },
     "RemoveAcpConnection": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31777,6 +31977,7 @@
       }
     },
     "RemovePreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31801,6 +32002,7 @@
       }
     },
     "RemoveProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31825,6 +32027,7 @@
       }
     },
     "RemoveServer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31849,6 +32052,7 @@
       }
     },
     "RemoveTaskFolder": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31883,6 +32087,7 @@
       }
     },
     "RemoveWorker": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31908,6 +32113,7 @@
       }
     },
     "RenameAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31935,6 +32141,7 @@
       }
     },
     "RenameProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31962,6 +32169,7 @@
       }
     },
     "RenameTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31989,6 +32197,7 @@
       }
     },
     "ReopenTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32013,6 +32222,7 @@
       }
     },
     "ReplacePullRequest": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32053,6 +32263,7 @@
       }
     },
     "ResetPreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32077,6 +32288,7 @@
       }
     },
     "ResizeTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32108,6 +32320,7 @@
       }
     },
     "ResolveConflictsNow": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32132,6 +32345,7 @@
       }
     },
     "ResumeTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32192,6 +32406,7 @@
       }
     },
     "RevokeClientDevice": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32216,6 +32431,7 @@
       }
     },
     "RevokeConnectionDevice": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32240,6 +32456,7 @@
       }
     },
     "RollBackSkill": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32264,6 +32481,7 @@
       }
     },
     "RouteShip": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32291,6 +32509,7 @@
       }
     },
     "RunAutomationNow": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32325,6 +32544,7 @@
       }
     },
     "RunIt": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32390,6 +32610,7 @@
       }
     },
     "RunProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32474,6 +32695,7 @@
       }
     },
     "SaveAcpConnection": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32506,6 +32728,7 @@
       }
     },
     "SaveCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32552,6 +32775,7 @@
       }
     },
     "SavePreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32623,6 +32847,7 @@
       }
     },
     "SearchTasks": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32667,6 +32892,7 @@
       }
     },
     "SeeCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32702,6 +32928,7 @@
       }
     },
     "SeeTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32726,6 +32953,7 @@
       }
     },
     "Send": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32810,6 +33038,7 @@
       }
     },
     "SetAgent": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32837,6 +33066,7 @@
       }
     },
     "SetAgentsAtOnce": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32868,6 +33098,7 @@
       }
     },
     "SetArtifactsHome": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32918,6 +33149,7 @@
       }
     },
     "SetAutomationPostsReviews": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32945,6 +33177,7 @@
       }
     },
     "SetAutomationsPaused": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32969,6 +33202,7 @@
       }
     },
     "SetCoAuthor": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32993,6 +33227,7 @@
       }
     },
     "SetDefaultEffort": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33023,6 +33258,7 @@
       }
     },
     "SetEffort": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33060,6 +33296,7 @@
       }
     },
     "SetFolderWait": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33084,6 +33321,7 @@
       }
     },
     "SetModel": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33121,6 +33359,7 @@
       }
     },
     "SetModelBlocked": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33151,6 +33390,7 @@
       }
     },
     "SetNewProjectDefaults": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33264,6 +33504,7 @@
       }
     },
     "SetPhoneAccess": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33288,6 +33529,7 @@
       }
     },
     "SetPlansAndReviews": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33342,6 +33584,7 @@
       }
     },
     "SetPostTeamReviews": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33366,6 +33609,7 @@
       }
     },
     "SetProjectAccounts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33409,6 +33653,7 @@
       }
     },
     "SetProjectInk": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33436,6 +33681,7 @@
       }
     },
     "SetProjectRules": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33772,6 +34018,7 @@
       }
     },
     "SetProjectTracker": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33806,6 +34053,7 @@
       }
     },
     "SetRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33889,6 +34137,7 @@
       }
     },
     "SetReviewAfterMerge": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33924,6 +34173,7 @@
       }
     },
     "SetReviewSeal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33948,6 +34198,7 @@
       }
     },
     "SetReviewSealStyle": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33972,6 +34223,7 @@
       }
     },
     "SetRunOutside": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33997,6 +34249,7 @@
       }
     },
     "SetSendMidTurn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34022,6 +34275,7 @@
       }
     },
     "SetShipRoute": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34053,6 +34307,7 @@
       }
     },
     "SetTaskAllowEverything": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34080,6 +34335,7 @@
       }
     },
     "SetTaskIssuePart": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34117,6 +34373,7 @@
       }
     },
     "SetTaskResolveConflicts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34151,6 +34408,7 @@
       }
     },
     "SetThreadGoal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34222,6 +34480,7 @@
       }
     },
     "SetToolInProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34256,6 +34515,7 @@
       }
     },
     "SetToolKeptOut": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34290,6 +34550,7 @@
       }
     },
     "SetToolRoles": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34347,6 +34608,7 @@
       }
     },
     "SetToolSync": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34378,6 +34640,7 @@
       }
     },
     "SetUsageLimit": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34405,6 +34668,7 @@
       }
     },
     "SetWorkerAgentsAtOnce": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34440,6 +34704,7 @@
       }
     },
     "SetWorkerProjects": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34472,6 +34737,7 @@
       }
     },
     "SettledWithOnePress": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34516,6 +34782,7 @@
       }
     },
     "ShapeTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34543,6 +34810,7 @@
       }
     },
     "ShelveTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34578,6 +34846,7 @@
       }
     },
     "Ship": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34622,6 +34891,7 @@
       }
     },
     "ShowEarlier": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34649,6 +34919,7 @@
       }
     },
     "SignInAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34693,6 +34964,7 @@
       }
     },
     "SignInToolServer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34720,6 +34992,7 @@
       }
     },
     "SignOutAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34744,6 +35017,7 @@
       }
     },
     "SkipReview": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34768,6 +35042,7 @@
       }
     },
     "StageSkill": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34795,6 +35070,7 @@
       }
     },
     "StartAccountSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34843,6 +35119,7 @@
       }
     },
     "StartAnyway": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34867,6 +35144,7 @@
       }
     },
     "StartPlan": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34904,6 +35182,7 @@
       }
     },
     "StartSession": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34951,6 +35230,7 @@
       }
     },
     "StartSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34995,6 +35275,7 @@
       }
     },
     "StartTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35141,6 +35422,7 @@
       }
     },
     "Status": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35168,6 +35450,7 @@
       }
     },
     "StopBackground": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35195,6 +35478,7 @@
       }
     },
     "StopHelper": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35222,6 +35506,7 @@
       }
     },
     "StopLaunch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35246,6 +35531,7 @@
       }
     },
     "StopListening": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35273,6 +35559,7 @@
       }
     },
     "StopRunning": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35297,6 +35584,7 @@
       }
     },
     "StopSavingCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35321,6 +35609,7 @@
       }
     },
     "StopSession": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35345,6 +35634,7 @@
       }
     },
     "StopTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35369,6 +35659,7 @@
       }
     },
     "StopWaiting": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35396,6 +35687,7 @@
       }
     },
     "SwitchAgent": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35493,6 +35785,7 @@
       }
     },
     "TakeBack": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35517,6 +35810,7 @@
       }
     },
     "TrustBot": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35544,6 +35838,7 @@
       }
     },
     "TryAgain": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35568,6 +35863,7 @@
       }
     },
     "TunePreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35595,6 +35891,7 @@
       }
     },
     "TurnOnAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35629,6 +35926,7 @@
       }
     },
     "UndoAutomationChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35653,6 +35951,7 @@
       }
     },
     "UndoClearView": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35677,6 +35976,7 @@
       }
     },
     "UndoSettingChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35701,6 +36001,7 @@
       }
     },
     "UndoTheModelMove": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35725,6 +36026,7 @@
       }
     },
     "UndoToolSync": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35749,6 +36051,7 @@
       }
     },
     "UndoTurn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35773,6 +36076,7 @@
       }
     },
     "UninstallSkill": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35797,6 +36101,7 @@
       }
     },
     "UpdateWorker": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35822,6 +36127,7 @@
       }
     },
     "Watch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35859,6 +36165,7 @@
       }
     },
     "WatchAttention": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35875,6 +36182,7 @@
       }
     },
     "WatchFrom": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35896,6 +36204,7 @@
       }
     },
     "WorkToward": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35933,6 +36242,7 @@
       }
     },
     "WriteLaunchPreviewSocket": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35957,6 +36267,7 @@
       }
     },
     "WriteTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },

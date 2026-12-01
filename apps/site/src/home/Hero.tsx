@@ -1,4 +1,4 @@
-import { CopyButton } from '@althar/ui'
+import { CopyButton } from '@althar/ui/primitives'
 import { type ReactNode, useRef } from 'react'
 
 import { INSTALL, LINKS } from '../content/facts'

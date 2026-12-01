@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { ApiError } from '@althar/contracts'
-import { RunCard, type RunOutput } from '@althar/ui'
+import { RunCard, type RunOutput } from '@althar/ui/thread'
 
 import { messageOf, type RunRef } from '../data/client'
 import { useServices } from '../data/services'

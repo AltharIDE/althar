@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import { EdgeSheet, Island, ISLAND_HOVER, type NotchSize } from '@althar/ui'
+import { EdgeSheet, Island, ISLAND_HOVER, type NotchSize } from '@althar/ui/home'
 
 import { useServices } from '../../data/services'
 import { homeGlanceOf } from '../home/glance'

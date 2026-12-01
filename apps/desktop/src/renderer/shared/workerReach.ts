@@ -1,5 +1,5 @@
 import type { HomeWorker } from '@althar/contracts'
-import type { WorkerReachTried, WorkerReachView, WorkerReachWay } from '@althar/ui'
+import type { WorkerReachTried, WorkerReachView, WorkerReachWay } from '@althar/ui/setup'
 
 import type { WorkerReach, WorkerReachFound, WorkerReachResult } from '../../workers'
 import { clock } from './time'

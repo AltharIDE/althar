@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { Button, Code, CopyButton, Dialog, Field, Problem, Spinner } from '@althar/ui'
+import { Button, Code, CopyButton, Dialog, Field, Problem, Spinner } from '@althar/ui/primitives'
 
 import type { CheckedHome, HomesHost, SshHomeTarget } from '../../../homes'
 import { device } from '../../shared/device'

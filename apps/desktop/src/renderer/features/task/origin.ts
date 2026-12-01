@@ -1,7 +1,7 @@
 import type { AnyRouter } from '@tanstack/react-router'
 import { useEffect, useSyncExternalStore } from 'react'
 
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import type { Client } from '../../data/client'
 import { useServices } from '../../data/services'

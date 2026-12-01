@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { CheckoutWait } from '@althar/contracts'
-import { ProjectInk as KitInk } from '@althar/ui'
+import { ProjectInk as KitInk } from '@althar/ui/foundations'
 
 import { chooseFace, chosenFaces, forgetChosenFaces } from '../src/renderer/features/task/chosenFaces'
 import { forgetHiddenUpdates, hideUpdate, useHiddenUpdates } from '../src/renderer/features/updates/hidden'

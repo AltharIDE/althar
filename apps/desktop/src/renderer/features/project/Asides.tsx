@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom'
 import type { QueryClient } from '@tanstack/react-query'
 
 import type { BoardSnapshot, BoardTask, PlanStep, SearchDocument, ThreadItem, ThreadSnapshot } from '@althar/contracts'
-import { type Aside, AsideMoves, AsideTabs, Button, Icon, IconButton, LinkButton, Problem } from '@althar/ui'
+import { Icon } from '@althar/ui/foundations'
+import { Button, IconButton, LinkButton, Problem } from '@althar/ui/primitives'
+import { type Aside, AsideMoves, AsideTabs } from '@althar/ui/thread'
 
 import { type Client, messageOf, newTaskId } from '../../data/client'
 import { useAgentRenames } from '../../data/agentRenames'

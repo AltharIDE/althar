@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { AttentionRequest, GraphRound, GraphStep, TaskFinding, ThreadItem, ThreadSnapshot } from '@althar/contracts'
-import { GraphNodeState, type ModelInfo } from '@althar/ui'
+import { GraphNodeState } from '@althar/ui/foundations'
+import { type ModelInfo } from '@althar/ui/primitives'
 
 import { REQUEST, taskGraphOf } from '../src/renderer/features/task/graph'
 import { TaskView } from '../src/renderer/features/task/TaskView'

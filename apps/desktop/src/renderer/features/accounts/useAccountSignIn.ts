@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 
 import type { AccountSignInState, AccountStatus, AgentStatus, FoundAccount } from '@althar/contracts'
 import { signInHost } from '@althar/contracts'
-import { type AccountSignInStep, accountsText, SignInWay } from '@althar/ui'
+import { SignInWay } from '@althar/ui/foundations'
+import { type AccountSignInStep, accountsText } from '@althar/ui/setup'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'

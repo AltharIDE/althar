@@ -1,21 +1,10 @@
 import { useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep, Product, ProjectWorker, TaskEnd as End, WorksIn as Where } from '@althar/contracts'
-import {
-  AsideCard,
-  AsideState,
-  device,
-  type IssueRefProps,
-  type LaunchStep,
-  LinkButton,
-  PresetOffer,
-  TaskCard,
-  TaskEnd,
-  TaskLaunch,
-  TaskStatus,
-  taskStatusText,
-  WorksIn,
-} from '@althar/ui'
+import { AsideCard, AsideState, type IssueRefProps, type LaunchStep, PresetOffer, TaskCard, TaskLaunch } from '@althar/ui/coordinator'
+import { device } from '@althar/ui/device'
+import { TaskEnd, TaskStatus, taskStatusText, WorksIn } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { useServices } from '../../data/services'

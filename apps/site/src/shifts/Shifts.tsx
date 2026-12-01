@@ -1,4 +1,4 @@
-import { Brand, BrandMark } from '@althar/ui'
+import { Brand, BrandMark } from '@althar/ui/foundations'
 import type { CSSProperties } from 'react'
 import { useEffect, useState } from 'react'
 

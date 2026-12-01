@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { BroughtIn, Elsewhere } from '../elsewhere'
 import { FeedPosition } from '../identities'
-import { call, ClientAuthority, command, SocketAllowed } from './rpc'
+import { call, ClientAuthority, command, ruled } from './rpc'
 import {
   AccountStrategy,
   AfterMergeRule,
@@ -464,23 +464,23 @@ export type ProjectNote = typeof ProjectNote.Type
  * Its rules, notes and vocabulary; what other tools left there; the code host's repositories and owners to clone or publish.
  */
 export const ProjectsApi = RpcGroup.make(
-  Rpc.make('ListProjects', { success: ProjectList, error: ApiError }).annotate(SocketAllowed, true),
+  ruled(Rpc.make('ListProjects', { success: ProjectList, error: ApiError }), { socket: true, lane: 'background' }),
   /** Reads a folder the person chose, by its grant, for what opening it would make. */
-  call('ReadFolder', { grant: Schema.String }, FolderReading),
+  call('ReadFolder', { grant: Schema.String }, FolderReading, { socket: true }),
   /** Where on the home a new project's code can come from and go: what it finds where people keep code, and where a new one goes. */
-  call('FindHomeFolders', {}, HomeFolders),
+  call('FindHomeFolders', {}, HomeFolders, { socket: true }),
   /**
    * Where a new repository named after `name` would go, in the folder the
    * person chose by `grant`, read without making anything: refused where a
    * folder of its name has something in it already.
    */
-  call('PlaceRepository', { grant: Schema.String, name: Schema.String }, PlacedRepository),
+  call('PlaceRepository', { grant: Schema.String, name: Schema.String }, PlacedRepository, { socket: true }),
   /**
    * Makes that repository: its folder, `git init` on main, and a first
    * commit with nothing in it, so a task has a commit to branch from. Its
    * grant comes back, for OpenProject.
    */
-  call('MakeRepository', { grant: Schema.String, name: Schema.String }, MadeRepository),
+  call('MakeRepository', { grant: Schema.String, name: Schema.String }, MadeRepository, { socket: true }),
   /**
    * Makes the folder the person chose ready to be a project's repository, as
    * the project is made: git on main, with what is in it as its first
@@ -490,7 +490,7 @@ export const ProjectsApi = RpcGroup.make(
    * What this made is taken away where it fails. `path` is a repository's
    * root inside the folder chosen, where it is one of several found there.
    */
-  command('PrepareFolder', { grant: Schema.String, path: Schema.optional(Schema.String) }, PreparedFolder),
+  command('PrepareFolder', { grant: Schema.String, path: Schema.optional(Schema.String) }, PreparedFolder, { socket: true }),
   /**
    * What other tools left for a project's repositories on this computer
    * (docs/decisions/workspaces-and-runs.md, "Bringing in other tools' work"):
@@ -521,9 +521,9 @@ export const ProjectsApi = RpcGroup.make(
     BroughtIn,
   ),
   /** Every repository a code host's connection reaches, last pushed to first. */
-  call('ListHostRepositories', { connectionId: Schema.String }, Schema.Array(HostRepository)),
+  call('ListHostRepositories', { connectionId: Schema.String }, Schema.Array(HostRepository), { socket: true }),
   /** Whether that list is every repository the account has, or fewer, as the connection was let reach them. */
-  call('ReadHostReach', { connectionId: Schema.String }, HostReach),
+  call('ReadHostReach', { connectionId: Schema.String }, HostReach, { socket: true }),
   /** Where a code host's connection can make a repository: its account first, then its organizations, groups or workspaces. */
   call('ListRepositoryOwners', { connectionId: Schema.String }, Schema.Array(RepositoryOwner)),
   /**
@@ -546,6 +546,7 @@ export const ProjectsApi = RpcGroup.make(
       folder: Schema.optional(Schema.String),
     },
     ClonedRepository,
+    { socket: true },
   ),
   /**
    * Puts a repository only on this computer on a code host: a project's, or
@@ -590,6 +591,7 @@ export const ProjectsApi = RpcGroup.make(
       ink: Schema.optional(ProjectInk),
     },
     ProjectSummary,
+    { socket: true },
   ),
   /** Renames a project. Its mark, and the folders its tasks' worktrees are in, stay as they are. */
   command('RenameProject', { projectId: Schema.String, name: Schema.String }, Schema.Void),
@@ -607,7 +609,7 @@ export const ProjectsApi = RpcGroup.make(
    */
   command('RemoveProject', { projectId: Schema.String }, Schema.Void),
   /** A project's repositories, as this Mac has them. */
-  call('GetRepositories', { projectId: Schema.String }, Schema.Array(ProjectRepository)),
+  call('GetRepositories', { projectId: Schema.String }, Schema.Array(ProjectRepository), { socket: true }),
   /** Adds the repositories at a folder the person chose, by its grant: the one it is or is in, or those directly inside it. */
   command('AddRepositories', { projectId: Schema.String, grant: Schema.String }, Schema.Void),
   /** Leaves a repository out of the project: new tasks can't change it; tasks made with it keep it. */

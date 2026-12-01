@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
-import { ModelMove, Problem } from '@althar/ui'
+import { Problem } from '@althar/ui/primitives'
+import { ModelMove } from '@althar/ui/thread'
 
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'

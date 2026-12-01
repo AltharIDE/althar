@@ -46,6 +46,7 @@ export const PlansApi = RpcGroup.make(
       artifact: Schema.optional(Schema.Struct({ canvasId: Schema.NullOr(Schema.String) })),
     },
     TaskSummary,
+    { socket: true },
   ),
   /** Starts a planned task now, rather than when its time runs out. */
   command(
@@ -56,9 +57,10 @@ export const PlansApi = RpcGroup.make(
       workerId: Schema.optional(Schema.NullOr(WorkerSelection)),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** Holds a planned task: it waits until you start it. Whether it was held: false where it had begun already, and its team changes as a running task's does. */
-  command('HoldPlan', { planId: Schema.String }, Schema.Boolean),
+  command('HoldPlan', { planId: Schema.String }, Schema.Boolean, { socket: true }),
   /**
    * Where a planned task runs once it starts (ADR-103), chosen as it counts down or is held: a worker, any free worker, or null
    * for the home. Its countdown starts it there. Whether it was held: one counting down that the place can't take now is.
@@ -72,6 +74,7 @@ export const PlansApi = RpcGroup.make(
       chosenAt: Schema.optional(Schema.Number),
     },
     Schema.Boolean,
+    { socket: true },
   ),
   /** Holds a task the coordinator is drafting, by its draft's key: its plan comes held, even one that would start at once. */
   command('HoldDraft', { threadId: Schema.String, key: Schema.String }, Schema.Void),

@@ -12,19 +12,9 @@ import {
   type SandboxEdits,
   type TallyKind,
 } from '@althar/contracts'
-import {
-  CommandMatch,
-  LimitPolicy,
-  PermissionPolicy,
-  RuleKind,
-  RulePlace,
-  SettingGroup,
-  SettingList,
-  SettingSwitch,
-  TaskEnd,
-  unreachable,
-  Problem,
-} from '@althar/ui'
+import { CommandMatch, LimitPolicy, PermissionPolicy, RuleKind, RulePlace, TaskEnd, unreachable } from '@althar/ui/foundations'
+import { Problem } from '@althar/ui/primitives'
+import { SettingGroup, SettingList, SettingSwitch } from '@althar/ui/setup'
 import {
   type CommandPlace,
   type AskKind,

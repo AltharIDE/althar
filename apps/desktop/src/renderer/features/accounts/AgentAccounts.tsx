@@ -1,5 +1,5 @@
 import type { AccountStatus, AgentStatus } from '@althar/contracts'
-import { type AccountEntry, Accounts, AccountSignIn } from '@althar/ui'
+import { type AccountEntry, Accounts, AccountSignIn } from '@althar/ui/setup'
 
 import { signInCautionOf, signInWordsOf, waysFrom } from '../../shared/agents'
 import { shortFolder } from '../../shared/folders'

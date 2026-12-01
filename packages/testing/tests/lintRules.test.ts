@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
 import { describe, expect, it } from 'vite-plus/test'
 
@@ -25,7 +27,9 @@ const specTime = await rule('budget.js', 'specTime')
 const systemKeys = await rule('keys.js', 'systemKeys')
 const noFutureDates = await rule('dates.js', 'noFutureDates')
 const callsInAreas = await rule('areas.js', 'callsInAreas')
+const callRules = await rule('areas.js', 'callRules')
 const statusWords = await rule('words.js', 'statusWords')
+const layers = await rule('layers.js', 'layers')
 
 const tsx = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'tsx' } } })
 const ts = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } })
@@ -33,8 +37,12 @@ const ts = new RuleTester({ languageOptions: { sourceType: 'module', parserOptio
 type Cases = Parameters<RuleTester['run']>[2]
 type Case = Cases['valid'][number] | Cases['invalid'][number]
 
-/** A case's code, as its test is named. */
-const codeOf = (test: Case) => (typeof test === 'string' ? test : test.code)
+/** A file a case names, from the repository's root. */
+const fromRoot = (filename: string) => filename.replaceAll('\\', '/').replace(/^.*?\/(?=packages\/)/, '')
+
+/** A case's code, and the file it is in where it names one, as its test is named. */
+const codeOf = (test: Case) =>
+  typeof test === 'string' ? test : test.filename === undefined ? test.code : `${fromRoot(test.filename)}: ${test.code}`
 
 /**
  * Each case a test of its own, read by a run of RuleTester's own: within a run it refuses a case it has read, so a test
@@ -268,6 +276,46 @@ check(ts, 'calls-in-areas', callsInAreas, {
   ],
 })
 
+check(ts, 'call-rules', callRules, {
+  valid: [
+    // A call says its rules as it is made, and says none where a socket may not make it.
+    `export const ThingsApi = RpcGroup.make(call('GetThing', {}, Thing, { socket: true }), command('SetThing', { on: Schema.Boolean }, Thing))`,
+    `const streamed = stream('WatchThings', {}, Thing, { socket: true })`,
+    // What call, command and stream can't make is given to ruled as it is made.
+    `const listed = ruled(Rpc.make('ListThings', { success: Things, error: ApiError }), { socket: true, lane: 'background' })`,
+    // An annotation that is no rule is the RPC's own.
+    `const traced = call('GetThing', {}, Thing).annotate(Traced, true)`,
+  ],
+  invalid: [
+    { code: `const bare = Rpc.make('ListThings', { success: Things, error: ApiError })`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const late = ruled(Schema.Void, Rpc.make('ListThings', { success: Things, error: ApiError }))`,
+      errors: [{ messageId: 'unruled' }, { messageId: 'unruled' }],
+    },
+    { code: `const opened = call('GetThing', {}, Thing).annotate(SocketAllowed, true)`, errors: [{ messageId: 'annotated' }] },
+    // Nor merged on, nor on every call of a group at once.
+    {
+      code: `const merged = call('GetThing', {}, Thing).annotateMerge(Context.make(Open, true))`,
+      errors: [{ messageId: 'annotated' }],
+    },
+    { code: `const all = RpcGroup.make(call('GetThing', {}, Thing)).annotateRpcs(Traced, true)`, errors: [{ messageId: 'annotated' }] },
+    // A rule's annotation by another name, or read from where it is kept.
+    { code: `import { SocketAllowed as Open } from './rpc'`, errors: [{ messageId: 'annotated' }] },
+    { code: `const opened = call('GetThing', {}, Thing).annotate(rpc.SocketAllowed, true)`, errors: [{ messageId: 'annotated' }] },
+    // Effect's RPC by another name, an RPC made another way, and one already ruled given to ruled again.
+    { code: `import { Rpc as R } from 'effect/rpc'`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const custom = ruled(Rpc.custom('GetThing'), { socket: true })`,
+      errors: [{ messageId: 'unruled' }, { messageId: 'unruled' }],
+    },
+    { code: `const again = ruled(call('GetThing', {}, Thing, { admin: true }), { socket: true })`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const both = Rpc.make('WatchThings', { success: Thing, error: ApiError, stream: true }).annotate(Lane, 'background')`,
+      errors: [{ messageId: 'annotated' }, { messageId: 'unruled' }],
+    },
+  ],
+})
+
 check(ts, 'status-words', statusWords, {
   valid: [
     // The kit's words, and a word one place says differently, by its name.
@@ -297,5 +345,97 @@ check(ts, 'status-words', statusWords, {
     { code: `const status = { ...taskStatusText, [TaskStatus.Done]: 'Ready' }`, errors: [{ messageId: 'word' }] },
     { code: `const status = { [TaskStatus.Stopped]: \`Stopped by you\` }`, errors: [{ messageId: 'word' }] },
     { code: `const status = { [TaskStatus.Queued]: 'Waiting' as const }`, errors: [{ messageId: 'word' }] },
+  ],
+})
+
+/** A module of the kit, by its path under src/: the file itself, so the rule finds a part's `.tsx` and its styles. */
+const kit = (path: string) => join(import.meta.dirname, '../../ui/src', path)
+
+/** What the rule says of an import across the kit's parts. */
+const beside = (path: string, target: string) => ({
+  messageId: 'beside',
+  data: { path, from: path.split('/')[0], target, to: target.split('/')[0], layer: 'parts' },
+})
+
+check(tsx, 'layers, in the kit', layers, {
+  valid: [
+    // Down the layers: a part takes primitives, a primitive foundations, foundations the helpers.
+    { filename: kit('thread/Step/Step.tsx'), code: `import { Button } from '../../primitives/Button/Button'` },
+    { filename: kit('foundations/Icon/Icon.tsx'), code: `import { cx } from '../../lib/cx'` },
+    { filename: kit('seal/seal.ts'), code: `import { LOGO_BORE } from '../foundations/Logo/Logo.paths'` },
+    // Within an area, and its own styles.
+    { filename: kit('thread/Review/Review.tsx'), code: `import { Step } from '../Step/Step'\nimport s from './Review.module.css'` },
+    // A screen is made of any area's parts; the opening takes the launch's timeline.
+    {
+      filename: kit('screens/Home/Home.tsx'),
+      code: `import { ProjectList } from '../../home/ProjectList/ProjectList'\nimport { Composer } from '../../composer/Composer/Composer'`,
+    },
+    { filename: kit('opening.ts'), code: `export * from './screens/Launch/timeline'` },
+    // A story shows any part, with the demo world.
+    {
+      filename: kit('thread/Turn/Turn.stories.tsx'),
+      code: `import { Composer } from '../../composer/Composer/Composer'\nimport { STAGES } from '../../fixtures/coordinator'\nimport { States } from '../../storybook/States'`,
+    },
+    // A type loads nothing.
+    { filename: kit('outputs/LineComments/LineComments.tsx'), code: `import type { DiffLine } from '../../thread/Diff/Diff'` },
+    // An import the table lists, with why.
+    { filename: kit('thread/CheckoutAsk/CheckoutAsk.tsx'), code: `import { FileChips } from '../../board/BoardCard/Chips'` },
+  ],
+  invalid: [
+    // Across the parts' areas, which take a slot instead.
+    {
+      filename: kit('setup/ProjectNotes/ProjectNotes.tsx'),
+      code: `import { Diff } from '../../thread/Diff/Diff'`,
+      errors: [beside('setup/ProjectNotes/ProjectNotes.tsx', 'thread/Diff/Diff.tsx')],
+    },
+    {
+      filename: kit('outputs/LineComments/LineComments.tsx'),
+      code: `import { type DiffLine } from '../../thread/Diff/Diff'`,
+      errors: [beside('outputs/LineComments/LineComments.tsx', 'thread/Diff/Diff.tsx')],
+    },
+    {
+      filename: kit('setup/Accounts/Accounts.tsx'),
+      code: `import peek from '../../chrome/LoadMeter/LoadPeek.module.css'`,
+      errors: [beside('setup/Accounts/Accounts.tsx', 'chrome/LoadMeter/LoadPeek.module.css')],
+    },
+    // Up: a primitive takes a part, a part a screen or the demo world, the helpers a foundation.
+    {
+      filename: kit('primitives/Button/Button.tsx'),
+      code: `import { Thread } from '../../thread/Thread/Thread'`,
+      errors: [
+        {
+          messageId: 'upward',
+          data: { path: 'primitives/Button/Button.tsx', from: 'primitives', target: 'thread/Thread/Thread.tsx', to: 'parts' },
+        },
+      ],
+    },
+    {
+      filename: kit('home/ProjectList/ProjectList.tsx'),
+      code: `import { Home } from '../../screens/Home/Home'`,
+      errors: [
+        {
+          messageId: 'upward',
+          data: { path: 'home/ProjectList/ProjectList.tsx', from: 'parts', target: 'screens/Home/Home.tsx', to: 'screens' },
+        },
+      ],
+    },
+    {
+      filename: kit('thread/Turn/Turn.tsx'),
+      code: `import { STAGES } from '../../fixtures/coordinator'`,
+      errors: [
+        { messageId: 'upward', data: { path: 'thread/Turn/Turn.tsx', from: 'parts', target: 'fixtures/coordinator.ts', to: 'stories' } },
+      ],
+    },
+    {
+      filename: kit('lib/cx.ts'),
+      code: `export { Icon } from '../foundations/Icon/Icon'`,
+      errors: [{ messageId: 'upward', data: { path: 'lib/cx.ts', from: 'lib', target: 'foundations/Icon/Icon.tsx', to: 'foundations' } }],
+    },
+    // A module the table doesn't place: a new area picks its layer.
+    {
+      filename: kit('widgets/Gadget/Gadget.tsx'),
+      code: `export const n = 1`,
+      errors: [{ messageId: 'unplaced', data: { path: 'widgets/Gadget/Gadget.tsx', table: 'packages/ui/layers.js' } }],
+    },
   ],
 })

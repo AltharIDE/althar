@@ -2,18 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
 import { MOST_AT_ONCE } from '@althar/contracts'
-import {
-  AddWorkerByHandDialog,
-  AddWorkerDialog,
-  AgentsAtOnce,
-  Button,
-  Computers,
-  fewerOf,
-  PhoneList,
-  Problem,
-  SettingGroup,
-  SettingList,
-} from '@althar/ui'
+import { fewerOf } from '@althar/ui/chrome'
+import { Button, Problem } from '@althar/ui/primitives'
+import { AddWorkerByHandDialog, AddWorkerDialog, AgentsAtOnce, Computers, PhoneList, SettingGroup, SettingList } from '@althar/ui/setup'
 
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/services'

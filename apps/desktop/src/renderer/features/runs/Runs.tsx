@@ -1,21 +1,18 @@
 import type { Launch, OfferedRefs, ProjectRepository, RepositoryScript, Runnable } from '@althar/contracts'
 import {
-  AddRunnable,
   type AddWay,
   type BranchChoice,
   choiceKey,
-  EditRunnable,
-  type ListedRunnable,
-  Room,
   RunButton,
   runButtonText,
-  Runnables,
   type RunPlace,
   RunPlacePicker,
   type RunRepository,
   type RunTarget,
   type RunTargetRun,
-} from '@althar/ui'
+} from '@althar/ui/chrome'
+import { Room } from '@althar/ui/foundations'
+import { AddRunnable, EditRunnable, type ListedRunnable, Runnables } from '@althar/ui/setup'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'

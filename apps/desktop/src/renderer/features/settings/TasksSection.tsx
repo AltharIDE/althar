@@ -1,3 +1,5 @@
+import { Icon } from '@althar/ui/foundations'
+import { Segmented, Problem } from '@althar/ui/primitives'
 import {
   newProjectDefaultsText,
   NewProjectDefaults,
@@ -5,12 +7,9 @@ import {
   SettingGroup,
   SettingList,
   SettingRow,
-  Segmented,
-  Icon,
   DiffersLine,
-  Problem,
-} from '@althar/ui'
-import type { NewProjectDefaultsValue } from '@althar/ui'
+} from '@althar/ui/setup'
+import type { NewProjectDefaultsValue } from '@althar/ui/setup'
 
 import { type DefaultKey, useDifferingProjects } from './useDifferingProjects'
 import { useNewProjectDefaults } from './useNewProjectDefaults'

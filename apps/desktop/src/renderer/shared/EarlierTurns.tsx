@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ThreadDivider } from '@althar/ui'
+import { ThreadDivider } from '@althar/ui/thread'
 import { messageOf } from '../data/client'
 import s from './EarlierTurns.module.css'
 

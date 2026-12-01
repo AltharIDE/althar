@@ -1,6 +1,8 @@
 import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
-import { Icon, Kbd, SearchDialog } from '@althar/ui'
+import { SearchDialog } from '@althar/ui/chrome'
+import { Icon } from '@althar/ui/foundations'
+import { Kbd } from '@althar/ui/primitives'
 
 import type { Entry, Found } from './model'
 import { titleParts } from './model'

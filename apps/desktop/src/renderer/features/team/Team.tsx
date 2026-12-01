@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentStatus, BoardTask, PlanStep, TaskEnd as End } from '@althar/contracts'
-import { IconButton, Menu, MenuItem, MenuSeparator, TeamDialog } from '@althar/ui'
+import { TeamDialog } from '@althar/ui/coordinator'
+import { IconButton, Menu, MenuItem, MenuSeparator } from '@althar/ui/primitives'
 
 import { messageOf } from '../../data/client'
 import { keys, reads } from '../../data/reads'

@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
-import { itemOf } from '../src/Queries'
+import { itemOf } from '../src/queries/items'
 
 const saved = (kind: string, content: unknown) =>
   itemOf({

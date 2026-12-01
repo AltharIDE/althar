@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
 import type { AcpCatalog, AcpSavedConnection } from '@althar/contracts'
-import { AgentCatalog, type AcpConnectionDraft } from '@althar/ui'
+import { AgentCatalog, type AcpConnectionDraft } from '@althar/ui/setup'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'

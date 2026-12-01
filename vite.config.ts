@@ -73,12 +73,26 @@ export default defineConfig({
         },
       },
       /*
+       * The kit's modules import down its layers, and its areas of parts don't import each other (packages/ui/ARCHITECTURE.md,
+       * "Layers"; lint/layers.js, packages/ui/layers.js).
+       */
+      {
+        files: ['packages/ui/src/**'],
+        rules: { 'althar/layers': 'error' },
+      },
+      /*
        * A call is made in its area, and each package's Api.ts only puts the areas together (lint/areas.js; AGENTS.md,
        * "Where a change goes").
        */
       {
         files: ['packages/contracts/src/Api.ts', 'packages/runtime/src/Api.ts'],
         rules: { 'althar/calls-in-areas': 'error' },
+      },
+      /* Each call says its rules as it is made, never annotated on after (lint/areas.js; packages/contracts/src/api/rpc.ts). */
+      {
+        files: ['packages/contracts/src/api/**/*.ts'],
+        excludeFiles: ['packages/contracts/src/api/rpc.ts'],
+        rules: { 'althar/call-rules': 'error' },
       },
       /* A press in the window or the kit shows its result at once, never after a call answers (lint/press.js). */
       {

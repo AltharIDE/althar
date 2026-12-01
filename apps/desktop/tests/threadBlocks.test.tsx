@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ThreadItem } from '@althar/contracts'
-import { logLines } from '@althar/ui'
+import { logLines } from '@althar/ui/thread'
 import { turnsById } from '../src/renderer/shared/turnTime'
 
 import { heardVerb, ThreadBlocks } from '../src/renderer/shared/ThreadBlocks'
