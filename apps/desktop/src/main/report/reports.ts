@@ -2,11 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { homedir, hostname, release, userInfo } from 'node:os'
 import { join } from 'node:path'
 
-import { app, BrowserWindow, ipcMain, net, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, net, shell, type WebContents } from 'electron'
 
 import { tail } from '@althar/runtime/logFile'
 
 import { masker } from '../../logs/mask'
+import { answer, hear } from '../ipc'
 import { readPreferences, writePreference } from '../preferences'
 import { assemble, type Gathered, type Opened, type Picture, preview, type ReportChoices, type ReportContext, type Sent } from './bundle'
 import { mailto, NotDelivered, post, reportAddress, save } from './deliver'
@@ -186,7 +187,7 @@ export const startReports = (options: ReportsOptions) => {
     }
   }
 
-  ipcMain.handle('althar:report-open', async (event, context: unknown): Promise<Opened> => {
+  answer('althar:report-open', async (event, context: unknown): Promise<Opened> => {
     if (!options.mine(event.sender)) throw new Error('Only Althar’s own windows report a problem.')
     // The window as it is now, before the dialog draws over it.
     const window = BrowserWindow.fromWebContents(event.sender)
@@ -225,13 +226,13 @@ export const startReports = (options: ReportsOptions) => {
     }
   })
 
-  ipcMain.handle('althar:report-preview', async (_event, reportId: unknown) => {
+  answer('althar:report-preview', async (_event, reportId: unknown) => {
     const gathering = typeof reportId === 'string' ? open.get(reportId)?.gathering : undefined
     if (gathering === undefined) throw new Error('That report isn’t open.')
     return preview(await gathering)
   })
 
-  ipcMain.handle('althar:report-send', async (_event, reportId: unknown, given: unknown): Promise<Sent> => {
+  answer('althar:report-send', async (_event, reportId: unknown, given: unknown): Promise<Sent> => {
     const gathering = typeof reportId === 'string' ? open.get(reportId)?.gathering : undefined
     if (gathering === undefined) return { kind: 'failed', reason: 'That report isn’t open any more.' }
     const choices = choicesIn(given)
@@ -256,7 +257,7 @@ export const startReports = (options: ReportsOptions) => {
     }
   })
 
-  ipcMain.on('althar:report-close', (_event, reportId: unknown) => {
+  hear('althar:report-close', (_event, reportId: unknown) => {
     if (typeof reportId === 'string') open.delete(reportId)
   })
 }

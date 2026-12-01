@@ -2,11 +2,12 @@ import type { PlaceTo, TaskPlaced } from './taskPlaces'
 import { readGoal } from './threadGoals'
 import { createHash } from 'node:crypto'
 import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRoute } from '@althar/contracts'
-import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId, taskLifecycle, transition } from '@althar/domain'
+import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
 import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { moveAttention } from './attentionRequests'
 import { Background } from './Background'
 import { Busy, type Order } from './Busy'
 import { touchCard } from './cards'
@@ -83,11 +84,13 @@ import {
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from './planParameters'
 import { type Placed, makeRunRecovery } from './runRecovery'
 import { makeRunShipping } from './runShipping'
+import { moveRun } from './runStates'
 import { makeRunTools } from './runTools'
 import { Sessions } from './Sessions'
 import { type GiveUp, watchStalls } from './Stalls'
 import { codexHomeOf, diagnose } from './startCause'
 import { type StandIn, standInOf } from './standIn'
+import { moveTask } from './taskStates'
 import { addItem } from './threads'
 import { ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
@@ -694,7 +697,7 @@ export class Runs extends Context.Service<
           const at = yield* timestamp
           yield* change('run_attempts', run.runAttemptId, { state, endedAt: at })
           yield* change('workflow_executions', run.executionId, { state, endedAt: at })
-          const revision = yield* change('runs', run.runId, { state, endedAt: at })
+          const revision = yield* moveRun(run.runId, { to: state, set: { endedAt: at }, by: 'Runs.ends' })
           yield* fact({
             projectId: run.projectId,
             aggregateType: 'run',
@@ -825,10 +828,7 @@ export class Runs extends Context.Service<
                 Effect.gen(function* () {
                   const [now] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${taskId}`
                   if (now?.state !== 'done') return
-                  const revision = yield* change('tasks', taskId, {
-                    state: yield* transition(taskLifecycle, 'done', 'open'),
-                    settledAt: null,
-                  })
+                  const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null }, by: 'Runs.publish' })
                   yield* fact({
                     projectId: task.projectId,
                     aggregateType: 'task',
@@ -1249,7 +1249,7 @@ export class Runs extends Context.Service<
           const open = yield* sql<{ id: string }>`
             SELECT id FROM attention_requests WHERE task_id = ${run.taskId} AND kind = 'stuck' AND state = 'open'`
           for (const call of open) {
-            const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+            const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Runs.unstuck' })
             yield* fact({
               projectId: run.projectId,
               aggregateType: 'attention_request',
@@ -1305,7 +1305,7 @@ export class Runs extends Context.Service<
               AND json_extract(payload, '$.why') = 'waiting_on_person'`
           for (const call of open) {
             const at = yield* timestamp
-            const revision = yield* change('attention_requests', call.id, { state: 'answered', answeredAt: at })
+            const revision = yield* moveAttention(call.id, { to: 'answered', set: { answeredAt: at }, by: 'Runs.answerWaiting' })
             yield* fact({
               projectId: call.projectId,
               aggregateType: 'attention_request',
@@ -2710,7 +2710,7 @@ export class Runs extends Context.Service<
               const [still] = yield* sql<{ state: string }>`SELECT state FROM task_plans WHERE id = ${planId}`
               if (still?.state !== 'accepted') return
               if (task?.state === 'draft') {
-                const revision = yield* change('tasks', plan.taskId, { state: 'open' })
+                const revision = yield* moveTask(plan.taskId, { to: 'open', by: 'Runs.run' })
                 yield* fact({
                   projectId: plan.projectId,
                   aggregateType: 'task',
@@ -3455,7 +3455,7 @@ export class Runs extends Context.Service<
               const open = yield* sql<{ id: string }>`
                 SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind = 'checkout' AND state = 'open'`
               for (const call of open) {
-                const withdrawn = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const withdrawn = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Runs.changeWaiting' })
                 yield* fact({
                   projectId: current.projectId,
                   aggregateType: 'attention_request',
@@ -3506,7 +3506,7 @@ export class Runs extends Context.Service<
             const calls = yield* sql<{ id: string }>`
               SELECT id FROM attention_requests WHERE task_id = ${taskId} AND kind IN ('checkout', 'stuck') AND state = 'open'`
             for (const call of calls) {
-              const withdrawn = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+              const withdrawn = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Runs.unstart' })
               yield* fact({
                 projectId: current.projectId,
                 aggregateType: 'attention_request',
@@ -3519,7 +3519,7 @@ export class Runs extends Context.Service<
             yield* change('run_attempts', current.runAttemptId, { state: 'interrupted', endedAt: at })
             yield* change('workflow_executions', current.executionId, { state: 'cancelled', endedAt: at })
             // Detached from its plan, which waits to be started: a start makes its run anew.
-            const revision = yield* change('runs', current.runId, { state: 'cancelled', endedAt: at, planId: null })
+            const revision = yield* moveRun(current.runId, { to: 'cancelled', set: { endedAt: at, planId: null }, by: 'Runs.unstart' })
             yield* fact({
               projectId: current.projectId,
               aggregateType: 'run',

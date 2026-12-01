@@ -2,9 +2,9 @@
 
 Each counted measure in .github/measures.json is something a refactor brings down and nothing should bring back up:
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
-that sleep on the real clock, the places that write a node attempt's, an attention request's or a task's state, its
-forks that don't start by name through its registry of background work, the desktop client's methods written by hand,
-the window's features' imports of each other, and the window's presses that still wait on an answer
+that sleep on the real clock, the places that write a node attempt's, an attention request's, a task's or a run's
+state, its forks that don't start by name through its registry of background work, the desktop client's methods
+written by hand, the window's features' imports of each other, and the window's presses that still wait on an answer
 (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue group
 as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may lower a
 baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the tree
@@ -42,7 +42,12 @@ CODE_HOSTS = ('github', 'gitlab', 'bitbucket')
 AGENTS = ('claude-code', 'claude', 'codex', 'opencode', 'copilot', 'junie', 'grok', 'kimi', 'mistral-vibe', 'qwen-code', 'antigravity')
 TEST = re.compile(r'\bit\.(live|effect)(?:\.\w+(?:\([^)]*\))?)?\(')
 SLEEPS = re.compile(r'Effect\.sleep\(|\bsleep\(|setTimeout\(')
-STATES = {'node_attempts': 'runtime-node-attempt-writers', 'attention_requests': 'runtime-attention-writers', 'tasks': 'runtime-task-writers'}
+STATES = {
+    'node_attempts': 'runtime-node-attempt-writers',
+    'attention_requests': 'runtime-attention-writers',
+    'tasks': 'runtime-task-writers',
+    'runs': 'runtime-run-writers',
+}
 CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
 # A move of a row's state along its lifecycle (records.ts), which always writes it.

@@ -38,6 +38,7 @@ import { commitsWord, nameOf } from './pullRequestWords'
 import { change, fact, timestamp } from './records'
 import type { Sessions } from './Sessions'
 import { noteUnsure, nowFor, there, unnoted } from './standsOn'
+import { moveTask } from './taskStates'
 import { addItem } from './threads'
 import { ToolRefused } from './toolErrors'
 import { words } from './words'
@@ -596,7 +597,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
           sql.withTransaction(
             Effect.gen(function* () {
               const at = yield* timestamp
-              const revision = yield* change('tasks', taskId, { state: 'done', settledAt: at })
+              const revision = yield* moveTask(taskId, { to: 'done', set: { settledAt: at }, by: 'changeShipping.settleIfDone' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',

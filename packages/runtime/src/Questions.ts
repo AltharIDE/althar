@@ -12,6 +12,7 @@ import {
 import { Cause, Context, type Crypto, Deferred, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { AttentionClosed, NotFound, QuestionUnanswered } from './errors'
 import { Instance } from './Instance'
 import { Live } from './Live'
@@ -214,9 +215,10 @@ export class Questions extends Context.Service<
                 SELECT state, payload FROM attention_requests WHERE id = ${attentionId}`
               if (row?.state !== 'open') return false
               const payload = JSON.parse(row.payload) as QuestionPayload
-              const revision = yield* change('attention_requests', attentionId, {
-                state: 'withdrawn',
-                payload: JSON.stringify({ ...payload, withdrawn: 'turn' } satisfies QuestionPayload),
+              const revision = yield* moveAttention(attentionId, {
+                to: 'withdrawn',
+                set: { payload: JSON.stringify({ ...payload, withdrawn: 'turn' } satisfies QuestionPayload) },
+                by: 'Questions.withdraw',
               })
               yield* fact({
                 projectId: waiter.context.projectId,
@@ -339,14 +341,17 @@ export class Questions extends Context.Service<
               const [now] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${input.attentionId}`
               if (now?.state !== 'open') return yield* new AttentionClosed({ attentionId: input.attentionId })
               const at = yield* timestamp
-              const revision = yield* change('attention_requests', input.attentionId, {
-                state: 'answered',
-                answeredAt: at,
-                payload: JSON.stringify({
-                  ...payload,
-                  answers,
-                  ...(input.keep === true ? { waitsForPlace: at } : {}),
-                } satisfies QuestionPayload),
+              const revision = yield* moveAttention(input.attentionId, {
+                to: 'answered',
+                set: {
+                  answeredAt: at,
+                  payload: JSON.stringify({
+                    ...payload,
+                    answers,
+                    ...(input.keep === true ? { waitsForPlace: at } : {}),
+                  } satisfies QuestionPayload),
+                },
+                by: 'Questions.answer',
               })
               yield* fact({
                 projectId: row.projectId,

@@ -50,6 +50,7 @@ import { automationOf, linkTask } from './automated'
 import { copyReviewed, type ReviewOf, reviewOf, type Reviewed, SAID_SHOWN } from './reviewing'
 import { indexTask } from './searchRows'
 import { Sessions } from './Sessions'
+import { moveTask } from './taskStates'
 import { Launches } from './Launches'
 import { LeftBehind } from './LeftBehind'
 import { notInstalled } from './lockOutside'
@@ -996,7 +997,7 @@ export class Reviews extends Context.Service<
             SELECT count(*) AS n FROM workspaces WHERE task_id = ${row.taskId} AND access = 'write' AND state <> 'cleaned'`
           if ((own?.n ?? 0) > 0) return
           const at = yield* timestamp
-          const revision = yield* change('tasks', row.taskId, { state: 'done', settledAt: at })
+          const revision = yield* moveTask(row.taskId, { to: 'done', set: { settledAt: at }, by: 'Reviews.settle' })
           yield* fact({
             projectId: row.projectId,
             aggregateType: 'task',

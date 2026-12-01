@@ -16,6 +16,7 @@ import { answerFor, type PermissionDecision, type PermissionMeanings, type Permi
 import { Cause, Context, type Crypto, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { AlwaysNotOffered, AttentionClosed, NotFound } from './errors'
 import { currentBranch } from './git'
 import { Instance } from './Instance'
@@ -352,7 +353,7 @@ export class Permissions extends Context.Service<
             Effect.gen(function* () {
               const [attention] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${attentionId}`
               if (attention?.state !== 'open') return false
-              const attentionRevision = yield* change('attention_requests', attentionId, { state: 'withdrawn' })
+              const attentionRevision = yield* moveAttention(attentionId, { to: 'withdrawn', by: 'Permissions.withdraw' })
               yield* fact({
                 projectId: waiter.context.projectId,
                 aggregateType: 'attention_request',
@@ -461,7 +462,11 @@ export class Permissions extends Context.Service<
             Effect.gen(function* () {
               const [attention] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${attentionId}`
               if (attention?.state !== 'open') return false
-              const revision = yield* change('attention_requests', attentionId, { state: 'answered', answeredAt: yield* timestamp })
+              const revision = yield* moveAttention(attentionId, {
+                to: 'answered',
+                set: { answeredAt: yield* timestamp },
+                by: 'Permissions.settle',
+              })
               yield* fact({
                 projectId: waiter.context.projectId,
                 aggregateType: 'attention_request',
@@ -841,7 +846,7 @@ export class Permissions extends Context.Service<
           for (const row of left) {
             yield* sql.withTransaction(
               Effect.gen(function* () {
-                const revision = yield* change('attention_requests', row.id, { state: 'withdrawn' })
+                const revision = yield* moveAttention(row.id, { to: 'withdrawn', by: 'Permissions.layer' })
                 yield* fact({
                   projectId: row.projectId,
                   aggregateType: 'attention_request',
@@ -933,7 +938,11 @@ export class Permissions extends Context.Service<
                     if (!holds(waiter.request, { ...keep.context, project: now }, keep.rule))
                       return yield* new AlwaysNotOffered({ attentionId, scope: keep.scope })
                   }
-                  const revision = yield* change('attention_requests', attentionId, { state: 'answered', answeredAt: yield* timestamp })
+                  const revision = yield* moveAttention(attentionId, {
+                    to: 'answered',
+                    set: { answeredAt: yield* timestamp },
+                    by: 'Permissions.answer',
+                  })
                   yield* fact({
                     projectId: waiter.context.projectId,
                     aggregateType: 'attention_request',

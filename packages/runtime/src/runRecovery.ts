@@ -1,20 +1,11 @@
 import { ConnectorFailed } from '@althar/connectors'
 import type { MessageSender } from '@althar/contracts'
-import {
-  type CommandEnvelope,
-  Ids,
-  type InvalidTransition,
-  type NodeAttemptId,
-  type ProjectId,
-  type RunState,
-  newId,
-  runLifecycle,
-  transition,
-} from '@althar/domain'
+import { type CommandEnvelope, Ids, type InvalidTransition, type NodeAttemptId, type ProjectId, type RunState, newId } from '@althar/domain'
 import type { CommandIdReused, Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, Clock, type Crypto, Duration, Effect, Option, Queue, type Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
+import { moveAttention } from './attentionRequests'
 import type { Busy, Order } from './Busy'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
@@ -60,6 +51,7 @@ import {
   type StuckWhy,
   decodeHold,
 } from './runRecords'
+import { moveRun } from './runStates'
 import type { Sessions } from './Sessions'
 import { standInOf, whenBack } from './standIn'
 import { addItem } from './threads'
@@ -335,7 +327,11 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               if (owner?.agentId !== answer.agentId) return yield* new NotFound({ kind: 'account', id: answer.accountId })
             }
             const at = yield* timestamp
-            const revision = yield* change('attention_requests', input.attentionId, { state: 'answered', answeredAt: at })
+            const revision = yield* moveAttention(input.attentionId, {
+              to: 'answered',
+              set: { answeredAt: at },
+              by: 'runRecovery.answerStuck',
+            })
             yield* fact({
               projectId: row.projectId,
               aggregateType: 'attention_request',
@@ -429,7 +425,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
                 })
               } else if (attempt.state !== 'waiting_attention') return false
             }
-            const revision = yield* change('attention_requests', attentionId, { state: 'open', answeredAt: null })
+            const revision = yield* moveAttention(attentionId, { to: 'open', set: { answeredAt: null }, by: 'runRecovery.reopenStuck' })
             yield* fact({
               projectId: run.projectId,
               aggregateType: 'attention_request',
@@ -917,7 +913,6 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             // Read where it is written: a task abandoned meanwhile stays as it is.
             const [task] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${input.taskId}`
             if (task?.state !== 'open' && task?.state !== 'draft') return false
-            const state = yield* transition(runLifecycle, last.state, 'running')
             const at = yield* timestamp
             const [attempts] = yield* sql<{ n: number }>`SELECT max(attempt_number) AS n FROM run_attempts WHERE run_id = ${last.id}`
             // A new attempt at the run: the one stopping interrupted stays as it ended.
@@ -932,7 +927,7 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
               state: 'active',
               startedAt: at,
             })}`
-            const revision = yield* change('runs', last.id, { state })
+            const revision = yield* moveRun(last.id, { to: 'running', by: 'runRecovery.resume' })
             yield* fact({
               projectId: last.projectId,
               aggregateType: 'run',

@@ -4,6 +4,7 @@ import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-
 import { Cause, type Crypto, Deferred, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
+import { moveAttention } from './attentionRequests'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
 import type { Agents } from './Config'
@@ -644,9 +645,10 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
                 WHERE a.task_id = ${input.taskId} AND a.kind = 'question' AND a.state = 'open' AND t.kind = 'step' AND t.node_key = 'review'`
           for (const question of asked) {
             // Said as the agent going on without an answer: the task goes on.
-            const revision = yield* change('attention_requests', question.id, {
-              state: 'withdrawn',
-              payload: JSON.stringify({ ...(JSON.parse(question.payload) as object), withdrawn: 'turn' }),
+            const revision = yield* moveAttention(question.id, {
+              to: 'withdrawn',
+              set: { payload: JSON.stringify({ ...(JSON.parse(question.payload) as object), withdrawn: 'turn' }) },
+              by: 'runPlanChanges.skipReview',
             })
             yield* fact({
               projectId: current.projectId,

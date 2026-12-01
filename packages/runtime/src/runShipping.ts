@@ -1,19 +1,11 @@
 import { namedByFindings } from './findingPaths'
 import type { ShipRoute } from '@althar/contracts'
-import {
-  type ActorId,
-  type CommandEnvelope,
-  Ids,
-  type NodeAttemptId,
-  type ProjectId,
-  newId,
-  taskLifecycle,
-  transition,
-} from '@althar/domain'
+import { type ActorId, type CommandEnvelope, Ids, type NodeAttemptId, type ProjectId, newId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, type Crypto, Deferred, Duration, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 import type { Artifacts } from './Artifacts'
+import { moveAttention } from './attentionRequests'
 import type { Order } from './Busy'
 import { touchCard } from './cards'
 import type { Changes } from './Changes'
@@ -54,8 +46,10 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from './planParameters'
+import { moveRun } from './runStates'
 import type { Sessions } from './Sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
+import { moveTask } from './taskStates'
 import { addItem } from './threads'
 import { ToolRefused } from './toolErrors'
 import { summarize, words } from './words'
@@ -651,8 +645,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
             if (still?.id !== last.id || now?.state !== was) return false
             const at = yield* timestamp
             if (was === 'done') {
-              const state = yield* transition(taskLifecycle, 'done', 'open')
-              const revision = yield* change('tasks', taskId, { state, settledAt: null })
+              const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null }, by: 'runShipping.openRound' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'task',
@@ -926,7 +919,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                     AND state = 'open' AND node_attempt_id IN (SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id
                       JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ${last.id})`
               for (const call of calls) {
-                const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'runShipping.ship' })
                 yield* fact({
                   projectId: task.projectId,
                   aggregateType: 'attention_request',
@@ -941,7 +934,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               for (const attempt of active) yield* change('run_attempts', attempt.id, { state: 'interrupted', endedAt: at })
               const executions = yield* sql<{ id: string }>`SELECT id FROM workflow_executions WHERE run_id = ${last.id}`
               for (const execution of executions) yield* change('workflow_executions', execution.id, { state: 'cancelled', endedAt: at })
-              const revision = yield* change('runs', last.id, { state: 'cancelled', endedAt: at })
+              const revision = yield* moveRun(last.id, { to: 'cancelled', set: { endedAt: at }, by: 'runShipping.ship' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'run',
@@ -1497,7 +1490,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         Effect.gen(function* () {
           const [now] = yield* sql<{ state: string }>`SELECT state FROM tasks WHERE id = ${taskId}`
           if (now?.state !== 'done') return
-          const revision = yield* change('tasks', taskId, { state: yield* transition(taskLifecycle, 'done', 'open'), settledAt: null })
+          const revision = yield* moveTask(taskId, { to: 'open', set: { settledAt: null }, by: 'runShipping.reopened' })
           yield* fact({
             projectId,
             aggregateType: 'task',
@@ -1537,8 +1530,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
       if (back.state !== 'done' || task?.state !== 'open' || committed) return
       // Only the person settles a task that isn't a change: written to after it settled, its round ends in Needs you.
       if (task.change === 0) return
-      const state = yield* transition(taskLifecycle, 'open', 'done')
-      const revision = yield* change('tasks', run.taskId, { state, settledAt: back.settledAt })
+      const revision = yield* moveTask(run.taskId, { to: 'done', set: { settledAt: back.settledAt }, by: 'runShipping.backWhereItWas' })
       yield* fact({
         projectId: run.projectId,
         aggregateType: 'task',
