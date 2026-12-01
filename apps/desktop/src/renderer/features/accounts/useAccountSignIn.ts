@@ -412,6 +412,7 @@ export const useAccountSignIn = (start: StartModel): AccountSignInModel => {
       setFlow({ ...flow, step: { kind: 'checking' } })
       void signInBy(flow.agentId, 'terminal', grant, place.name, token.current)
     },
+    // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once.
     chooseFolder: () => {
       if (flow === null) return
       const mine = token.current

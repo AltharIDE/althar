@@ -146,6 +146,7 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
     unchecked: (updates ?? []).flatMap((update) => (update.state === 'failed' ? [{ id: update.id, error: update.error }] : [])),
     busy,
     error,
+    // oxlint-disable-next-line althar/press-at-once -- A search of GitHub, busy from the press: what it finds is only the answer's to show.
     find: (source) =>
       run(
         () => client.findSkills({ source }),
@@ -182,8 +183,11 @@ export const useSkills = (options: { readonly check?: boolean } = {}): SkillsMod
       setError(null)
     },
     added: addedCount,
+    // oxlint-disable-next-line althar/press-at-once -- A read of GitHub, busy from the press: which are ready is only the answer's to show.
     checkUpdates: () => run(() => client.checkSkillUpdates(), setUpdates),
+    /* oxlint-disable althar/press-at-once -- Not instant yet: busy from the press, the skill changes once the runtime has it. */
     rollBack: (id) => run(() => client.rollBackSkill(id), kept),
     remove: (id) => run(() => client.uninstallSkill(id), reread),
+    /* oxlint-enable althar/press-at-once */
   }
 }

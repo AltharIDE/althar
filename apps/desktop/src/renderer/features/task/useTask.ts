@@ -1026,6 +1026,7 @@ export const useTask = (threadId: string): TaskModel => {
     compact: () => act(() => client.compact(threadId)),
     // On its way as a send is: what it sends again shows as going at once, not as not sent.
     tryAgain: () => act(() => client.tryAgain(threadId), presses.send),
+    // oxlint-disable-next-line althar/press-at-once -- The picker shows the pick from the press, held until this answers whether it was taken.
     choose: async (choice) => {
       setError(null)
       let taken = true

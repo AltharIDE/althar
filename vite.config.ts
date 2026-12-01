@@ -94,9 +94,9 @@ export default defineConfig({
         excludeFiles: ['packages/contracts/src/api/rpc.ts'],
         rules: { 'althar/call-rules': 'error' },
       },
-      /* A press in the window or the kit shows its result at once, never after a call answers (lint/press.js). */
+      /* A press in the window or the kit shows its result at once, never after a call answers, and so does a view model's intent (lint/press.js). */
       {
-        files: ['apps/desktop/src/renderer/**/*.tsx', 'packages/ui/src/**/*.tsx'],
+        files: ['apps/desktop/src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.tsx'],
         rules: { 'althar/press-at-once': 'error' },
       },
       /* A test takes its size's time, never one of its own (lint/budget.js). */

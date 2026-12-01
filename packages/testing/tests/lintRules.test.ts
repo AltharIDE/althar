@@ -81,6 +81,14 @@ check(tsx, 'press-at-once', pressAtOnce, {
     component(`<Button onClick={(id) => void go(id)} />`, `  function go(id) { model.hide(id); void model.save(id) }`),
     // One passed down, from another file, is review's to read.
     component(`<Button onClick={onSave} />`),
+    // A wait on a press of the file's own, which changes what shows first, comes after that change.
+    component(`<Button onClick={async () => { await go(); close() }} />`, `  const go = () => { model.hide(); return model.save() }`),
+    component(
+      `<Button onClick={() => void go().then(close)} />`,
+      `  const go = useCallback(() => { model.hide(); return model.save() }, [model])`,
+    ),
+    // A `.then` that only gives the answer back as a value leaves it, as `() => undefined` does.
+    component(`<Button onClick={() => { setBusy(true); void model.save().then(() => null, (failure) => setError(failure)) }} />`),
   ],
   invalid: [
     { code: component(`<Button onClick={() => void model.markDone().then(close)} />`), errors: [{ messageId: 'waits' }] },
@@ -122,6 +130,90 @@ check(tsx, 'press-at-once', pressAtOnce, {
         `  const make = () => void model.make().then(open)\n  const go = () => { setBusy(true); make() }`,
       ),
       errors: [{ messageId: 'named', data: { name: 'onClick', handler: 'go', how: '.then' } }],
+    },
+    // Kept across renders, it is read all the same.
+    {
+      code: component(`<Button onClick={save} />`, `  const save = useCallback(async () => { await model.save(); close() }, [model])`),
+      errors: [{ messageId: 'named', data: { name: 'onClick', handler: 'save', how: 'await' } }],
+    },
+    // A wait on one passed down isn't on a press of the file's own: what it shows is nothing the file can see.
+    {
+      code: component(`<Button onClick={async () => { await close(); model.hide() }} />`),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // Nor on one of the file's own that waits first itself.
+    {
+      code: component(
+        `<Button onClick={async () => { await go(); close() }} />`,
+        `  const go = async () => { await model.save(); model.hide() }`,
+      ),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // One that changes first, given what a call answers, changes only once that answer is in.
+    {
+      code: component(
+        `<Button onClick={async () => { await go(await model.pick()) }} />`,
+        `  const go = (picked) => { model.hide(picked); return model.save(picked) }`,
+      ),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+  ],
+})
+
+/** A view model, which reads what it needs and returns `model`. */
+const viewModel = (model: string, before = '') =>
+  `export const useThing = (id) => {\n  const { client, cache } = useServices()\n${before}\n  return ${model}\n}`
+
+check(ts, 'press-at-once in a view model', pressAtOnce, {
+  valid: [
+    // Its intents change what shows first, then send the call.
+    viewModel(`{ set: (on) => { cache.setQueryData(key, on); void client.set(on) } }`),
+    viewModel(
+      `read === undefined ? null : { on: read.on, set }`,
+      `  const set = useCallback((on) => { setShown(on); void client.set(on).catch(() => setShown(null)) }, [client])`,
+    ),
+    // Through a press of the file's own, which shows first, awaited to say whether it went through.
+    viewModel(
+      `{ answer: async (callId) => { let through = true; await act(() => client.answer(callId).catch(() => { through = false })); return through } }`,
+      `  const act = useCallback(async (action) => { setShows((now) => [...now, action]); await action() }, [])`,
+    ),
+    viewModel(`{ set: (on) => change(on, () => client.set(on)) }`, `  const { change } = useSetting()`),
+    // The window's one way to show a press at once: its `show` runs before its call goes.
+    viewModel(
+      `{ remove: async () => { const kept = await press({ show: () => hide(id), send: () => client.remove(id), back: () => restore(id) }); return kept } }`,
+      `  const press = usePress()`,
+    ),
+    // A form's answer given back as words, for its field: nothing waits but the form.
+    viewModel(`{ answerQuestion: (callId) => client.answerQuestion(callId).then(() => null, (failure) => messageOf(failure)) }`),
+    // What a function that isn't a hook returns is no view model's.
+    `export const actions = (client) => ({ remove: async (id) => { await client.remove(id); refresh() } })`,
+  ],
+  invalid: [
+    {
+      code: viewModel(`{ remove: async () => { await client.remove(id); cache.invalidateQueries({ queryKey: key }) } }`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'await' } }],
+    },
+    // Busy alone isn't its result.
+    {
+      code: viewModel(`{ remove }`, `  const remove = useCallback(() => { setBusy(true); client.remove(id).then(read) }, [client])`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: '.then' } }],
+    },
+    // Through one it only calls, read where it is declared.
+    {
+      code: viewModel(
+        `{ cleanUp: () => removing(() => client.cleanUp()) }`,
+        `  const removing = useCallback((run) => { setBusy(true); setError(null); run().then(read, fail) }, [])`,
+      ),
+      errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'cleanUp', handler: 'removing', how: '.then' } }],
+    },
+    // Behind null until it is read, and in a part spread in where the home allows it.
+    {
+      code: viewModel(`read === undefined ? null : { ...(allowed ? { pause: () => client.pause(id).finally(read) } : {}) }`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'pause', how: '.finally' } }],
+    },
+    {
+      code: `export function useThing(client) {\n  return { start: async () => { const made = await client.start(); open(made) } }\n}`,
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'start', how: 'await' } }],
     },
   ],
 })

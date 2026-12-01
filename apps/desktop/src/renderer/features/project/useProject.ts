@@ -633,6 +633,7 @@ export const useProject = (projectId: string): ProjectModel => {
       })
       return went
     },
+    // oxlint-disable-next-line althar/press-at-once -- Runs shows it fetching from the press; this answers once the runtime has it, or why not.
     runRef: async (runnableId, ref) => {
       try {
         await client.runProject(projectId, null, threadId, runnableId, ref)
@@ -642,6 +643,7 @@ export const useProject = (projectId: string): ProjectModel => {
     },
     stopLaunch: (id) => act(() => client.stopLaunch(id)),
     clearLaunch: (id) => act(() => client.clearLaunch(id)),
+    // oxlint-disable-next-line althar/press-at-once -- The picker shows the pick from the press, held until this answers whether it was taken.
     choose: async (choice) => {
       setError(null)
       let taken = true
