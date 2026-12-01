@@ -489,6 +489,58 @@ process (3.7).
     call still takes the task's issue where it names none; whether a lead
     should read its own is a decision.
 
+- **3.4 The fake agent split, with no fake reading the briefs (M).** Landed, its
+  first slice: a runtime test says what the fake agent does, turn by turn, in
+  a script (`packages/provider-adapters/src/testing/script.ts`): each role's
+  turns in order, each what the agent does whatever its prompt says (says
+  this, uses a tool of its own, calls one of Althar's tools with this input,
+  commits a file, does something in its folder, ends the turn so, fails so),
+  with what Althar answered each call kept for the test. The app's specs,
+  which can't reach the fake in its process, still say it in the person's
+  words: a scenario's name, or a role's markers. A session's role is the tools
+  Althar offers it, and a judge is a session its definition starts with no
+  tools, where the fake read the coordinator's, a helper's and a judge's
+  briefs. The tests that relied on the fake reading a nudge, news or a brief
+  say what the agent does outright: the lead that points back at its
+  proposal, an errand's step taken, a send-back's update_branch, a comment
+  answered in its thread, a review's draft, and fourteen tests of a pull
+  request's checks (a fix pushed, out of tries, failing on main too, an agent
+  that goes). Where the words were what a test was about, it asserts them
+  itself: the `git diff` a review's lead is told, the evidence files a
+  reviewer's brief names, the thread a comment's news names. A lead that
+  settles without saying what it built, or leaves a scratch file about, goes
+  on once its report is refused, whatever the refusal says. The fake read
+  Althar's words in 36 places, and reads them in 21, a count that only falls.
+  Left, each still read, and relied on by the tests named:
+  - **The review cycle**: a lead settling findings ("Settle each") and a
+    reviewer's later round ("A check of the fixes", "More to review"), in the
+    22 runtime test files with `[review:findings]` or `[review:always]` and
+    three specs (`app`, `graph`, `afterMergeQuiet`).
+  - **A branch brought up to date**: "Bring the branch up to date: merge … into
+    it" and "resolved but not committed", in 13 runtime test files and
+    `conflicts.spec.ts`; and the checks that fail after it (`[lead:fix]`,
+    `[lead:fix-more]`, `[lead:fix-hold]`, `[lead:fix-late]`), which read "Checks
+    failed", in five of them and `changes.test.ts`.
+  - **A pull request's description**: finish_step's ask for one, with the
+    template it quotes and the repositories it names, for every task that ends
+    in a pull request, in the runtime's tests and the app's; and the
+    coordinator told which repositories a draft changes ("as repositories:"),
+    and its slug ("Drafted …", a word alone, which the count doesn't see).
+  - **Told to carry on** after a stall, a loop or a step taken over ("Carry on
+    with the task", "Your last turn", "You ran"), for `[lead:finish]`.
+  - **The person's words among Althar's**: the reminder to report, the time
+    told again and a settled task's brief set before them ("This task is
+    settled:", kept in a constant the count doesn't see), so a scenario's name
+    reads as the person said it; and an answer told after a restart ("The
+    person answered"), which `questions.spec.ts` shows.
+  - **The adapter's own words** after a refusal: its resume, and the note it
+    carries with the next prompt, which the adapter's contract tests check the
+    fake hears.
+
+  Each goes as these did: the runtime's tests script their agents, and the
+  app's fake plays named scenarios that sequence a role's turns rather than
+  read what each is. At none, a lint can refuse a read.
+
 - **3.5 Compatibility beyond the snapshot (M).** Landed: `API_VERSION` is the
   wire's major version. A client and a home of one work together, whichever is
   the newer; of another, each says which to update. The wire check
@@ -571,6 +623,7 @@ work in flight follows, rather than a refactor under it.
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
+| Places the fake agent reads Althar's words to know what turn it is | 36 (1 Dec); 21 after 3.4's first slice | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
@@ -613,6 +666,11 @@ work in flight follows, rather than a refactor under it.
 - **3.1** has landed (above): every tool is one definition, and `tools.md`
   holds what agents are offered. Left from it: the canvas tools and a lead's
   `push_tag` read their input as they go, and two decisions, above.
+- **3.4** has its first slice (above): the runtime's tests script the fake
+  agent's turns, and it knows its role by its tools. Left from it: the review
+  cycle, a branch brought up to date, a pull request's description, being told
+  to carry on, the person's words among Althar's and the adapter's own, which
+  the app's specs rely on too, through named scenarios.
 - **3.7** has landed (above), ahead of the rest of Phase 3: the window's
   channels to main are typed in one module, and `main.ts` only puts the main
   process's parts together. Left from it: the utility processes' messages,
