@@ -2,7 +2,7 @@ import { existsSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
 import { makeFakeService } from '@althar/connectors/testing'
-import { BUILT, BUILT_SETTLED, DESCRIBED } from '@althar/provider-adapters/testing'
+import { BUILT, BUILT_SETTLED, DESCRIBED, script } from '@althar/provider-adapters/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Option } from 'effect'
@@ -382,6 +382,8 @@ describe('a task that ends in a pull request', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
     github.addRepository(['meridian', 'api'])
+    // Nothing scripted: it keeps what Althar answered the lead's calls.
+    const agent = script()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
       const projectId = yield* ask(
@@ -390,13 +392,15 @@ describe('a task that ends in a pull request', () => {
       )
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       // Told its scratch file wasn't committed, the lead deleted it; what was pushed is what it committed, and nothing was left out.
+      const [told] = agent.answered.filter((one) => one.call === 'finish_step' && one.refused)
+      assert.include(told?.answer, "These aren't committed: `scratch.log`.")
       const published = (yield* items(ready?.threadId ?? '')).find((item) => item.kind === 'step_result' && item.content.step === 'publish')
       assert.strictEqual(published?.content.summary, 'Opened draft pull request #1.')
       const sql = yield* SqlClient.SqlClient
       const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces`
       assert.isFalse(existsSync(join(workspace?.path ?? '', 'scratch.log')))
       assert.deepStrictEqual(git(bare, 'ls-tree', '--name-only', workspace?.branch ?? '').split('\n'), ['README.md', 'change.txt'])
-    }).pipe(Effect.provide(runtimeWith({ github })))
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('keeps the evidence the lead hands, its screenshot uncommitted, and describes it in the pull request', () => {
@@ -482,6 +486,8 @@ describe('a task that ends in a pull request', () => {
       const { working, bare } = hosted()
       const github = makeFakeService({ pushUrl: () => bare })
       github.addRepository(['meridian', 'api'])
+      // Nothing scripted: it keeps what Althar answered the lead's calls.
+      const agent = script()
       return Effect.gen(function* () {
         yield* connect('github', HOST)
         // Settling commits a fix but leaves what it built unsaid, until Althar asks for it again.
@@ -501,12 +507,15 @@ describe('a task that ends in a pull request', () => {
             ['publish', null],
           ],
         )
+        // Asked for it again as its settling changed the work.
+        const settled = agent.answered.filter((one) => one.call === 'finish_step' && one.refused).map((one) => one.answer)
+        assert.isTrue(settled.some((answer) => answer.startsWith('Settling changed the work, so say again what the task has built')))
         // That is the person's; the pull request has the description the lead wrote for its reviewer.
         const body = withoutReview(github.changes[0]?.body ?? '')
         assert.isTrue(body.startsWith(DESCRIBED))
         assert.notInclude(body, BUILT_SETTLED)
         assert.notInclude(body, BUILT)
-      }).pipe(Effect.provide(runtimeWith({ github })))
+      }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
     },
   )
 
