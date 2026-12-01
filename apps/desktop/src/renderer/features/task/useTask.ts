@@ -34,6 +34,7 @@ import {
   usePressedMerges,
   useTakenOut,
 } from '../../data/merges'
+import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
 import { canPick } from '../../shared/agents'
 import { isSending, mergeItems, newestReads, queueShown, releasedReadings, sending, takenBack, unsent, waiting } from '../../shared/items'
@@ -453,7 +454,8 @@ export const useTask = (threadId: string): TaskModel => {
   // What is on its way to the runtime, by each press's key, so a press marks only its own control busy: how many of each.
   const [under, setUnder] = useState<ReadonlyMap<string, number>>(new Map())
   const busyNow = useMemo<ReadonlySet<string>>(() => new Set(under.keys()), [under])
-  const pressedCount = useRef(0)
+  // The task's presses, each its own: what fails is taken back whichever it was, an older one too.
+  const pressed = usePress()
   // Ship's route as the person chose it for the next Ship, and as pressed or changed under way, held until a read has it.
   // The choice is kept with the task it was made on, so another task's never shows on this one.
   const [choice, setChoice] = useState<{ readonly taskId: string; readonly route: ShipRoute | null } | null>(null)
@@ -743,46 +745,46 @@ export const useTask = (threadId: string): TaskModel => {
   )
 
   /**
-   * Runs an action, says what went wrong if it did, and reads the thread's
-   * head again. It is under way by its own key (`which`), so nothing else
-   * shows as busy for it, until a head read begun after its answer is shown,
-   * so what it changed shows as it ends: a Push never shows its count from
-   * before it went. A read begun since, as the runtime's word of it arrives,
-   * is newer, and shows in its place; one landing out of turn never ends it.
-   * What it `shows` of the task is there from the press, over whatever is
-   * read, until that read is shown; what fails takes it back, and the line
-   * says why.
+   * Runs an action as a press (data/press.ts), says what went wrong if it
+   * did, and reads the thread's head again. It is under way by its own key
+   * (`which`), so nothing else shows as busy for it, until a head read begun
+   * after its answer is shown, so what it changed shows as it ends: a Push
+   * never shows its count from before it went. A read begun since, as the
+   * runtime's word of it arrives, is newer, and shows in its place; one
+   * landing out of turn never ends it. What it `shows` of the task is there
+   * from the press, over whatever is read, until that read is shown; what
+   * fails takes it back, whichever press it was, and the line says why.
    */
   const act = useCallback(
     async (action: () => Promise<unknown>, which: string = presses.act, shows?: Shown | Showing) => {
-      setError(null)
-      mark(which, 1)
-      const press = ++pressedCount.current
       const showing = typeof shows === 'function' ? { show: shows } : shows
-      const unshow = () => setShows((now) => (now.has(press) ? new Map([...now].filter(([one]) => one !== press)) : now))
-      if (showing !== undefined) setShows((now) => new Map([...now, [press, showing]]))
-      let failed = false
-      try {
-        await action()
-      } catch (failure) {
-        failed = true
-        unshow()
-        fail(failure)
-      } finally {
-        // What it shows holds until the task is read again from here: the runtime's word from then on.
-        const was = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))?.task
-        void readHead()
-        await shownSince(was)
-        // Confirmed, it supersedes every earlier press of its setting still waiting: those show no more, whenever they answer.
-        const setting = failed ? undefined : showing?.setting
-        setShows((now) => {
-          const left = [...now].filter(([one, it]) => one !== press && (setting === undefined || one > press || it.setting !== setting))
-          return left.length === now.size ? now : new Map(left)
-        })
-        mark(which, -1)
-      }
+      let press = 0
+      const kept = await pressed({
+        show: (at) => {
+          setError(null)
+          mark(which, 1)
+          press = at
+          if (showing !== undefined) setShows((now) => new Map([...now, [at, showing]]))
+        },
+        send: action,
+        back: (failure, at) => {
+          setShows((now) => (now.has(at) ? new Map([...now].filter(([one]) => one !== at)) : now))
+          fail(failure)
+        },
+      })
+      // What it shows holds until the task is read again from here: the runtime's word from then on.
+      const was = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))?.task
+      void readHead()
+      await shownSince(was)
+      // Confirmed, it supersedes every earlier press of its setting still waiting: those show no more, whenever they answer.
+      const setting = kept ? showing?.setting : undefined
+      setShows((now) => {
+        const left = [...now].filter(([one, it]) => one !== press && (setting === undefined || one > press || it.setting !== setting))
+        return left.length === now.size ? now : new Map(left)
+      })
+      mark(which, -1)
     },
-    [readHead, shownSince, fail, mark, cache, threadId, setShows],
+    [pressed, readHead, shownSince, fail, mark, cache, threadId, setShows],
   )
 
   /** A press here is over: the window's record of each merge, by its address, says where it stands from here. */
