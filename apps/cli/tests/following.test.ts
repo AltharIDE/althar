@@ -139,7 +139,11 @@ describe('following the thread', () => {
           return runs[since.length - 1] ?? Stream.never
         }
         yield* Effect.forkScoped(
-          watching(watch, 3, 't', (step) => steps.push(step), messageOf, { first: Duration.millis(1), most: Duration.millis(2) }),
+          watching(watch, 3, 't', (step) => steps.push(step), messageOf, {
+            first: Duration.millis(1),
+            most: Duration.millis(2),
+            steady: Duration.seconds(30),
+          }),
         )
         yield* until(
           Effect.sync(() => steps.length),
@@ -150,8 +154,9 @@ describe('following the thread', () => {
         assert.deepStrictEqual(steps, [
           { _tag: 'Changed' },
           { _tag: 'Said', text: '! The watch of the thread stopped (ConnectionClosed: The home went.); watching it again.' },
-          { _tag: 'Said', text: '● Watching the thread again.' },
+          // Back once it hears a change.
           { _tag: 'Heard', event: streaming('m', 'Hi') },
+          { _tag: 'Said', text: '● Watching the thread again.' },
           { _tag: 'Changed' },
         ])
       }),
@@ -168,7 +173,11 @@ describe('following the thread', () => {
           return Stream.fail(gone)
         }
         yield* Effect.forkScoped(
-          watching(watch, 0, 't', () => undefined, messageOf, { first: Duration.seconds(1), most: Duration.seconds(4) }),
+          watching(watch, 0, 't', () => undefined, messageOf, {
+            first: Duration.seconds(1),
+            most: Duration.seconds(4),
+            steady: Duration.seconds(30),
+          }),
         )
         // Watched at once, then after 1, 2, 4 and 4 seconds.
         const after: Array<number> = []
@@ -179,6 +188,63 @@ describe('following the thread', () => {
         assert.deepStrictEqual(after, [1, 2, 3, 4, 5])
         yield* TestClock.adjust(Duration.millis(3_999))
         assert.strictEqual(watched, 5)
+      }),
+    ),
+  )
+
+  it.effect('takes a watch that hears only what is being drafted, and breaks again, to be still broken', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let watched = 0
+        const steps: Array<Step> = []
+        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The changes went.' })
+        // Each watch replays what an agent is drafting as it starts, then breaks.
+        const drafting = { _tag: 'Drafting', threadId: 'c', drafts: [] } as unknown as HeardEvent
+        const watch = () => {
+          watched += 1
+          return Stream.concat(Stream.make(drafting), Stream.fail(gone))
+        }
+        yield* Effect.forkScoped(
+          watching(watch, 0, 't', (step) => steps.push(step), messageOf, {
+            first: Duration.seconds(1),
+            most: Duration.seconds(4),
+            steady: Duration.seconds(30),
+          }),
+        )
+        // The pause goes on doubling, and the person hears once that it broke, and nothing of its coming back.
+        for (const seconds of [0, 1, 2, 4]) yield* TestClock.adjust(Duration.seconds(seconds))
+        assert.strictEqual(watched, 4)
+        yield* TestClock.adjust(Duration.millis(3_999))
+        assert.strictEqual(watched, 4)
+        const lines = steps.flatMap((step) => (step._tag === 'Said' ? [step.text] : []))
+        assert.deepStrictEqual(lines, ['! The watch of the thread stopped (ConnectionClosed: The changes went.); watching it again.'])
+      }),
+    ),
+  )
+
+  it.effect('takes a watch that stays up a while to be back, though it hears nothing', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let watched = 0
+        const steps: Array<Step> = []
+        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The home went.' })
+        const watch = () => {
+          watched += 1
+          return watched === 1 ? Stream.fail(gone) : Stream.never
+        }
+        yield* Effect.forkScoped(
+          watching(watch, 0, 't', (step) => steps.push(step), messageOf, {
+            first: Duration.seconds(1),
+            most: Duration.seconds(4),
+            steady: Duration.seconds(30),
+          }),
+        )
+        yield* TestClock.adjust(Duration.seconds(1))
+        assert.strictEqual(watched, 2)
+        yield* TestClock.adjust(Duration.millis(29_999))
+        assert.lengthOf(steps, 1)
+        yield* TestClock.adjust(Duration.millis(1))
+        assert.deepStrictEqual(steps.at(-1), { _tag: 'Said', text: '● Watching the thread again.' })
       }),
     ),
   )

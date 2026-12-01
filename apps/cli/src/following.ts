@@ -1,5 +1,5 @@
 import { type HeardEvent, isKnownEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
-import { Cause, Deferred, Duration, Effect, Exit, Queue, Stream } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Queue, Stream } from 'effect'
 
 import type { Printer } from './printer'
 
@@ -90,13 +90,17 @@ export const inOrder = (
     return (step: Step) => void Queue.offerUnsafe(steps, step)
   })
 
-/** How long before a watch that broke is watched again: at first, and at most, as the pause doubles while it keeps breaking. */
-export const REWATCH = { first: Duration.seconds(1), most: Duration.seconds(30) }
+/**
+ * How long before a watch that broke is watched again: at first, and at most, as the pause doubles while it keeps
+ * breaking; and how long one stays up before it is taken to be back without hearing a change.
+ */
+export const REWATCH = { first: Duration.seconds(1), most: Duration.seconds(30), steady: Duration.seconds(30) }
 
 /**
  * The thread watched from `since`, told step by step: a change to it as a change, the rest as heard. A watch that breaks,
  * or ends, is watched again from the last change it heard, so nothing in between is missed, after a pause that doubles
- * while it keeps breaking. The person is told once that it broke, and once it hears again.
+ * while it keeps breaking. It is back once it hears a change, or stays up a while: a watch replays what is being drafted as
+ * it starts, which says nothing of whether the changes come. The person is told once that it broke, and once it is back.
  */
 export const watching = (
   watch: (since: number) => Stream.Stream<HeardEvent, unknown>,
@@ -104,25 +108,29 @@ export const watching = (
   threadId: string,
   tell: (step: Step) => void,
   failed: (cause: Cause.Cause<unknown>) => string,
-  pauses: { readonly first: Duration.Duration; readonly most: Duration.Duration } = REWATCH,
+  pauses: { readonly first: Duration.Duration; readonly most: Duration.Duration; readonly steady: Duration.Duration } = REWATCH,
 ) =>
   Effect.gen(function* () {
     let cursor = since
     let pause = pauses.first
     let broken = false
+    /** The watch is back: the next break waits the least again, and the person hears it, if they heard it broke. */
+    const back = () => {
+      pause = pauses.first
+      if (!broken) return
+      broken = false
+      tell({ _tag: 'Said', text: '● Watching the thread again.' })
+    }
     for (;;) {
+      const steady = yield* Effect.forkChild(Effect.delay(Effect.sync(back), pauses.steady))
       const exit = yield* Effect.exit(
         watch(cursor).pipe(
           Stream.filter(isKnownEvent),
           Stream.runForEach((event) =>
             Effect.sync(() => {
-              if (broken) {
-                broken = false
-                pause = pauses.first
-                tell({ _tag: 'Said', text: '● Watching the thread again.' })
-              }
               if (event._tag !== 'Changed') tell({ _tag: 'Heard', event })
               else {
+                back()
                 cursor = event.cursor
                 if (event.threadId === threadId) tell({ _tag: 'Changed' })
               }
@@ -130,6 +138,7 @@ export const watching = (
           ),
         ),
       )
+      yield* Fiber.interrupt(steady)
       if (!broken) {
         broken = true
         const why = Exit.isFailure(exit) ? failed(exit.cause) : 'it ended'
