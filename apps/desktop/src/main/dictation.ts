@@ -62,7 +62,7 @@ const SETTINGS: Partial<Record<NodeJS.Platform, Record<SettingsPane, string>>> =
 }
 
 /* What the speech process says: an answer by id, or how a download goes. */
-interface SpeechMessage {
+export interface SpeechMessage {
   readonly type?: string
   readonly id?: string
   readonly value?: unknown
