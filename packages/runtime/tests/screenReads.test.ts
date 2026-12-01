@@ -8,7 +8,7 @@ import type { ProjectId } from '@althar/domain'
 import { Database } from '@althar/persistence-sqlite'
 import { removeTreeSync } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber, Layer } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Tracer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
@@ -31,6 +31,25 @@ import { fakeAgents, fakeConnectors, repository, ROOMY, runtime, settle, until }
  * still reads through other services, which read on the writer (docs/plans/refactor.md, 1.5).
  */
 
+/** How many cards were worked out since it was last asked, as their spans say: none, where every card read was kept. */
+const workedOut = () => {
+  let cards = 0
+  const tracer = Tracer.make({
+    span(options) {
+      if (options.name === 'Queries.card') cards += 1
+      return new Tracer.NativeSpan(options)
+    },
+  })
+  return {
+    layer: Layer.succeed(Tracer.Tracer, tracer),
+    since: () => {
+      const worked = cards
+      cards = 0
+      return worked
+    },
+  }
+}
+
 /** A folder of the test's own, removed after. */
 const inFolder = <A, E, R>(within: (folder: string) => Effect.Effect<A, E, R>) => {
   const folder = mkdtempSync(join(tmpdir(), 'althar-screen-reads-'))
@@ -38,8 +57,10 @@ const inFolder = <A, E, R>(within: (folder: string) => Effect.Effect<A, E, R>) =
 }
 
 /** The runtime over a store on disk, which has readers, keeping cards as Althar does, for as long as a test lasts. */
-const onDisk = <A, E>(use: Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerIn>>>) =>
-  inFolder((folder) => use.pipe(Effect.provide(layerIn(folder))))
+const onDisk = <A, E>(use: (cards: ReturnType<typeof workedOut>) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerIn>>>) => {
+  const cards = workedOut()
+  return inFolder((folder) => use(cards).pipe(Effect.provide(layerIn(folder)), Effect.provide(cards.layer)))
+}
 const layerIn = (folder: string) =>
   Queries.layer.pipe(Layer.provideMerge(runtime(join(folder, 'profile.sqlite'), {}, { keptFor: Duration.hours(1) })))
 
@@ -58,16 +79,31 @@ const tasks = (...titles: ReadonlyArray<string>) =>
     return { projectId, made }
   })
 
-/** Once each of these tasks' cards is kept for the board's cached read, with nothing left to work out. */
-const kept = (taskIds: ReadonlyArray<string>) =>
+/**
+ * Once each of a project's tasks' cards is kept, between reads and for the board's cached read: nothing moves them any
+ * more, so a read of its board and the home works none out, as one with the writer held couldn't, through what a card
+ * reads of other services.
+ */
+const kept = (projectId: string, taskIds: ReadonlyArray<string>, cards: ReturnType<typeof workedOut>) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient
+    const queries = yield* Queries
     yield* until(
       sql<{ kept: number }>`SELECT count(*) AS kept FROM board_card_views WHERE ${sql.in('task_id', taskIds)}`,
       ([row]) => row?.kept === taskIds.length,
       'the cards to be kept for the board',
     )
-    yield* settle()
+    yield* until(
+      Effect.gen(function* () {
+        yield* settle()
+        cards.since()
+        yield* queries.board(projectId)
+        yield* queries.home()
+        return cards.since()
+      }),
+      (worked) => worked === 0,
+      'the cards to be kept between reads',
+    )
   })
 
 /** `read`, while a transaction on the writer has renamed the task `Held` and not committed; it commits once `read` is done. */
@@ -93,7 +129,7 @@ const whileHeld = <A, E, R>(taskId: string, read: Effect.Effect<A, E, R>) =>
 
 describe('a screen’s reads', () => {
   it.live('answer while the writer is held, with what was committed, and have what a command did once it is', () =>
-    onDisk(
+    onDisk(() =>
       Effect.gen(function* () {
         const queries = yield* Queries
         // Made by a command, a task is on the list read straight after.
@@ -117,7 +153,7 @@ describe('a screen’s reads', () => {
   )
 
   it.live('each run on the readers, and answer while the writer is held where they need nothing of its', () =>
-    onDisk(
+    onDisk((cards) =>
       Effect.gen(function* () {
         const queries = yield* Queries
         const { projectId, made } = yield* tasks('Before', 'Quiet')
@@ -134,9 +170,11 @@ describe('a screen’s reads', () => {
         // writer: they run on the readers, and are read here with the writer free.
         assert.strictEqual((yield* queries.thread(threadId)).task.title, 'Before')
         assert.strictEqual((yield* queries.coordinator(projectId)).project.id, projectId)
-        yield* queries.board(projectId)
-        yield* queries.home()
-        yield* kept(made.map((one) => one.taskId))
+        yield* kept(
+          projectId,
+          made.map((one) => one.taskId),
+          cards,
+        )
         const read = yield* whileHeld(
           taskId,
           Effect.gen(function* () {
@@ -211,13 +249,15 @@ describe('a screen’s reads', () => {
   )
 
   it.live('are each answered while the writer is held, however many the window asks for at once', () =>
-    onDisk(
+    onDisk((cards) =>
       Effect.gen(function* () {
         const queries = yield* Queries
         const { projectId, made } = yield* tasks('One', 'Two', 'Three', 'Four')
-        yield* queries.board(projectId)
-        yield* queries.home()
-        yield* kept(made.map((one) => one.taskId))
+        yield* kept(
+          projectId,
+          made.map((one) => one.taskId),
+          cards,
+        )
         // Each read eight times over: far more statements at once than a reader holds, every one of them the window's.
         const reads = Array.from({ length: 8 }, () => [
           ...made.map((one) => Effect.map(queries.card(one.taskId), (card) => card.title)),
@@ -239,8 +279,9 @@ describe('a screen’s reads', () => {
 })
 
 describe('a screen’s reads, through the API', () => {
-  it.live('answer while the writer is held, where they stand in the feed checked on the readers too', () =>
-    inFolder((folder) =>
+  it.live('answer while the writer is held, where they stand in the feed checked on the readers too', () => {
+    const cards = workedOut()
+    return inFolder((folder) =>
       Effect.scoped(
         Effect.gen(function* () {
           const channel = new MessageChannel()
@@ -274,9 +315,7 @@ describe('a screen’s reads, through the API', () => {
           const store = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideContext(context as never))
           const { projectId, made } = yield* store(tasks('Before'))
           const { taskId } = made[0]!
-          yield* client.GetBoard({ projectId })
-          yield* client.GetHome({})
-          yield* store(kept([taskId]))
+          yield* store(kept(projectId, [taskId], cards))
           const read = yield* store(
             whileHeld(
               taskId,
@@ -301,6 +340,6 @@ describe('a screen’s reads, through the API', () => {
           for (const answer of read) assert.match(answer.position?.checkpoint ?? '', /^[0-9a-f]{32}$/)
         }),
       ),
-    ),
-  )
+    ).pipe(Effect.provide(cards.layer))
+  })
 })
