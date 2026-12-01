@@ -20,8 +20,8 @@ import {
   serverProtocol,
   type WatchEvent,
 } from '@althar/contracts'
-import { connection, Folders, services } from '@althar/runtime'
-import { Context, Effect, Exit, Layer, Scope, Stream } from 'effect'
+import { startHost } from '@althar/runtime/host'
+import { Effect, Exit, Layer, Scope, Stream } from 'effect'
 import { RpcServer } from 'effect/rpc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@althar/testing'
@@ -73,9 +73,9 @@ const connected = async () => {
   const channel = new MessageChannel()
   const scope = await Effect.runPromise(Scope.make())
   scopes.push(scope)
-  const context = await Effect.runPromise(
-    Layer.buildWithScope(
-      services({
+  const host = await Effect.runPromise(
+    Scope.provide(
+      startHost({
         database: ':memory:',
         worktreeRoot: mkdtempSync(join(tmpdir(), 'althar-worktrees-')),
         appVersion: '0.0.0-test',
@@ -85,15 +85,18 @@ const connected = async () => {
       scope,
     ),
   )
-  await serving(
-    connection(
-      emitterPort(channel.port1 as never, (data) => data),
-      { kind: 'window' },
-    ).pipe(Layer.provide(Layer.succeedContext(context))),
+  await Effect.runPromise(
+    Effect.forkIn(
+      host.serve(
+        emitterPort(channel.port1 as never, (data) => data),
+        'window',
+      ),
+      scope,
+    ),
   )
   const client = await connect(channel.port2 as unknown as DomMessagePort)
   /** A folder the person chose, as the main process allows it. */
-  const grant = (path: string) => Effect.runPromise(Context.get(context, Folders).allow(path))
+  const grant = (path: string) => Effect.runPromise(host.allowFolder(path))
   return { client, grant }
 }
 
