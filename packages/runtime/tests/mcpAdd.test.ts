@@ -160,6 +160,52 @@ describe('the lines each agent keeps', () => {
       url: 'https://me:hunter2@docs.example/mcp?apiKey=written&team=web&access_token=${DOCS_TOKEN}',
     })
     assert.strictEqual(address.url, 'https://••••@docs.example/mcp?apiKey=••••&team=web&access_token=${DOCS_TOKEN}')
+    // A database's address given as an argument, and each flag that names a secret, given after it or with `=`.
+    const database = mask({
+      name: 'db',
+      transport: 'stdio',
+      command: 'npx',
+      args: [
+        'postgresql://admin:S3cretPw@db/app',
+        'mongodb+srv://u:pw-in-mongo@cluster.example/x',
+        'postgresql://admin:${DB_PASSWORD}@db/app',
+        '--auth',
+        'auth-written',
+        '--key=key-written',
+        '--pat',
+        'pat-written',
+        '--password',
+        'password-written',
+        '--secret=secret-written',
+        '--path',
+        '/srv/data',
+        '--author',
+        'ada',
+        'https://api.example/x?auth=a1&key=k1&token=t1&secret=s1&password=p1&team=web',
+      ],
+    })
+    assert.deepStrictEqual(database.args, [
+      'postgresql://••••@db/app',
+      'mongodb+srv://••••@cluster.example/x',
+      'postgresql://admin:${DB_PASSWORD}@db/app',
+      '--auth',
+      '••••',
+      '--key=••••',
+      '--pat',
+      '••••',
+      '--password',
+      '••••',
+      '--secret=••••',
+      '--path',
+      '/srv/data',
+      '--author',
+      'ada',
+      'https://api.example/x?auth=••••&key=••••&token=••••&secret=••••&password=••••&team=web',
+    ])
+    assert.strictEqual(
+      mask({ name: 'q', transport: 'http', url: 'https://q.example/mcp?auth=a1&key=k1&token=t1&secret=s1&password=p1' }).url,
+      'https://q.example/mcp?auth=••••&key=••••&token=••••&secret=••••&password=••••',
+    )
     for (const lines of [claudeLines(command), codexLines(command), openCodeLines(command), claudeLines(address)])
       for (const written of ['pk_live_written', 'written-token', 'sk-abcdefghijkl', 'hunter2', 'apiKey=written'])
         assert.notInclude(lines.join('\n'), written)
