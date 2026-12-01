@@ -411,6 +411,18 @@ CREATE TRIGGER change_log_checkpoint AFTER INSERT ON change_log WHEN NEW.checkpo
 
 CREATE UNIQUE INDEX change_log_checkpoints ON change_log(checkpoint);
 
+CREATE TABLE change_log_history (
+  -- Changes before this one have no row of what they are of yet.
+  unfilled_before INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE change_log_of (
+  cursor INTEGER PRIMARY KEY REFERENCES change_log (cursor),
+  -- The task it may move the card of, and the thread a window reads again for it: none where it is of none.
+  task_id TEXT,
+  thread_id TEXT
+) STRICT;
+
 CREATE TABLE "change_sets" (
   id TEXT PRIMARY KEY NOT NULL CHECK (substr(id, 1, 4) = 'chg_' AND length(id) = 36 AND substr(id, 5) NOT GLOB '*[^0-9a-f]*'),
   project_id TEXT NOT NULL REFERENCES projects (id),

@@ -36,7 +36,7 @@ export const layers = {
       ],
     },
     {
-      /* What screens show, read from the store: Queries, each screen's reads a module of queries/, with the one watcher that writes the board's cards there as they change (queries/cardWatcher.ts); the home's and the board's cards, the finder, the meter, what usage data says, and what a host reads for itself. */
+      /* What screens show, read from the store: Queries, each screen's reads a module of queries/, with the one watcher that writes the board's cards there as they change (queries/cardWatcher.ts); the home's and the board's cards, the finder, the feed's history filled in, the meter, what usage data says, and what a host reads for itself. */
       name: 'read',
       modules: [
         'Queries.ts',
@@ -44,8 +44,8 @@ export const layers = {
         'boardProjections.ts',
         'readHomeCards.ts',
         'graph.ts',
-        'taskOf.ts',
         'finderIndex.ts',
+        'feedHistory.ts',
         'searchDocuments.ts',
         'searchFiles.ts',
         'Nudges.ts',

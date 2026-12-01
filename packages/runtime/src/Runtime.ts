@@ -51,6 +51,7 @@ import { Reviews } from './Reviews'
 import { Runs } from './Runs'
 import { PullRequestScreenshots } from './PullRequestScreenshots'
 import { fillIndex } from './searchRows'
+import { fillFeedHistory } from './feedHistory'
 import { finderIndex } from './finderIndex'
 import { FolderCleanup } from './FolderCleanup'
 import { Tasks } from './Tasks'
@@ -277,6 +278,8 @@ export const layer = (options: RuntimeLayerOptions) => {
         Situations.layer,
         startupLayer('search-index', fillIndex),
         finderIndex,
+        // The feed's history from before each change carried its task and thread, filled in the background (0112).
+        fillFeedHistory,
         // The skills an older Althar shipped come out of the person's store on the first start after it stopped.
         startupLayer('skills', shippedSkillsLayer),
       ).pipe(Layer.provideMerge(automating)),

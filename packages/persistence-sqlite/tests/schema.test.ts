@@ -674,6 +674,37 @@ describe('schema', () => {
       ),
   )
 
+  it.effect('opens a store from before the feed kept each change’s task and thread with its history left to fill', () =>
+    withFile((filename) =>
+      Effect.gen(function* () {
+        const before = migrations.findIndex((migration) => migration.key === '0112_changes_of')
+        const made = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const { projectId, createdAt } = yield* seed
+          for (const revision of [1, 2, 3])
+            yield* sql`INSERT INTO change_log ${sql.insert({ projectId, aggregateType: 'project', aggregateId: projectId, aggregateRevision: revision, changedAt: createdAt })}`
+        }).pipe(Effect.provide(WebCrypto))
+        yield* Effect.provide(made, Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })))
+        const read = Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const changes = yield* sql<{ cursor: number }>`SELECT cursor FROM change_log ORDER BY cursor`
+          const kept = yield* sql`SELECT * FROM change_log_of`
+          const history = yield* sql<{ unfilledBefore: number }>`SELECT unfilled_before FROM change_log_history`
+          return { changes, kept, history }
+        })
+        const { changes, kept, history } = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
+        // Nothing kept of what they are of, nor read to work it out: the runtime fills them in the background, below the
+        // first the ledger keeps.
+        assert.deepStrictEqual(changes, [{ cursor: 1 }, { cursor: 2 }, { cursor: 3 }])
+        assert.deepStrictEqual(kept, [])
+        assert.deepStrictEqual(history, [{ unfilledBefore: 4 }])
+        // A store with no changes has no history to fill.
+        const empty = yield* Effect.provide(read, InMemory)
+        assert.deepStrictEqual(empty, { changes: [], kept: [], history: [] })
+      }),
+    ),
+  )
+
   it.effect('refuses to open a database whose rows point at nothing', () =>
     withFile((filename) =>
       Effect.gen(function* () {

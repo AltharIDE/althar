@@ -1,10 +1,12 @@
+import { AggregateType, Ids, newId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Context, Deferred, Effect, Exit, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
+import { TASK_OF, THREAD_OF, taskOfChange, threadOfChange } from '../src/changeOf'
 import { Ledger } from '../src/Ledger'
-import { seed } from './fixtures'
+import { seed, seedRun } from './fixtures'
 import { InMemory, WebCrypto } from './support'
 
 const Env = Ledger.layer.pipe(Layer.provideMerge(Layer.mergeAll(InMemory, WebCrypto)))
@@ -239,4 +241,105 @@ describe('Ledger', () => {
       assert.strictEqual(stored?.payload, '{}')
     }).pipe(Effect.provide(Env)),
   )
+
+  it.effect('keeps the task and thread each change is of as it adds it, and none for what is no task’s or of no project', () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger
+      const sql = yield* SqlClient.SqlClient
+      const { actorId, projectId, taskId, threadId, runId } = yield* seedRun
+      const coordinator = yield* newId(Ids.thread)
+      yield* sql`INSERT INTO threads ${sql.insert({ id: coordinator, projectId, kind: 'coordinator', ownerActorId: actorId, createdAt: '2026-12-01T10:00:00.000Z' })}`
+      const item = (thread: string, sequence: number, kind: string, subjectId: string | null) =>
+        Effect.gen(function* () {
+          const id = yield* newId(Ids.threadItem)
+          yield* sql`INSERT INTO thread_items ${sql.insert({ id, projectId, threadId: thread, sequence, kind, content: '{}', subjectId, createdAt: '2026-12-01T10:00:00.000Z' })}`
+          return id
+        })
+      const said = yield* item(threadId, 1, 'agent_message', null)
+      const card = yield* item(coordinator, 1, 'task', taskId)
+      const changes = [
+        ['thread_item', said],
+        // A task's card in its coordinator's thread is of the task, in the coordinator's thread.
+        ['thread_item', card],
+        ['task', taskId],
+        ['run', runId],
+        ['project', projectId],
+      ] as const
+      for (const [aggregateType, aggregateId] of changes)
+        yield* ledger.notify({ projectId, aggregateType, aggregateId, aggregateRevision: 1 })
+      // A change of no project is of no task, whatever it names.
+      yield* ledger.notify({ aggregateType: 'task', aggregateId: taskId, aggregateRevision: 2 })
+      const written = yield* sql<{
+        taskId: string | null
+        threadId: string | null
+      }>`SELECT o.task_id, o.thread_id FROM change_log c JOIN change_log_of o ON o.cursor = c.cursor ORDER BY c.cursor`
+      assert.deepStrictEqual(written, [
+        { taskId, threadId },
+        { taskId, threadId: coordinator },
+        { taskId, threadId },
+        { taskId, threadId },
+        { taskId: null, threadId: null },
+        { taskId: null, threadId },
+      ])
+    }).pipe(Effect.provide(Env)),
+  )
+
+  it.effect('fills the task and thread of the feed’s history a batch at a time, newest first, reading it the same throughout', () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger
+      const sql = yield* SqlClient.SqlClient
+      const { projectId, taskId, threadId, runId, nodeId } = yield* seedRun
+      for (const [aggregateType, aggregateId] of [
+        ['task', taskId],
+        ['thread', threadId],
+        ['node', nodeId],
+        ['run', runId],
+        ['project', projectId],
+      ] as const)
+        yield* ledger.notify({ projectId, aggregateType, aggregateId, aggregateRevision: 1 })
+      // As 0112 leaves a store's history: the changes it had with nothing kept of them, and where the ledger's keeping began.
+      yield* sql`DELETE FROM change_log_of`
+      yield* sql`INSERT INTO change_log_history (unfilled_before) SELECT max(cursor) + 1 FROM change_log`
+      const read = sql<{ taskId: string | null; threadId: string | null }>`
+        SELECT ${sql.unsafe(taskOfChange)} AS task_id, ${sql.unsafe(threadOfChange)} AS thread_id FROM change_log c ORDER BY c.cursor`
+      const filled = sql<{
+        filled: number
+      }>`SELECT c.cursor IN (SELECT cursor FROM change_log_of) AS filled FROM change_log c ORDER BY c.cursor`
+      const expected = [
+        { taskId, threadId },
+        { taskId, threadId },
+        // A node's thread isn't read again for it, but its task's card is.
+        { taskId, threadId: null },
+        { taskId, threadId },
+        { taskId: null, threadId: null },
+      ]
+      assert.deepStrictEqual(yield* read, expected)
+      // A change the ledger adds after it is written as it is added.
+      yield* ledger.notify({ projectId, aggregateType: 'task', aggregateId: taskId, aggregateRevision: 2 })
+      assert.deepStrictEqual(yield* read, [...expected, { taskId, threadId }])
+      assert.isTrue(yield* ledger.fillHistory(2))
+      assert.deepStrictEqual(
+        (yield* filled).map((row) => row.filled),
+        [0, 0, 0, 1, 1, 1],
+      )
+      assert.deepStrictEqual(yield* read, [...expected, { taskId, threadId }])
+      assert.isTrue(yield* ledger.fillHistory(2))
+      assert.isFalse(yield* ledger.fillHistory(2))
+      assert.deepStrictEqual(
+        (yield* filled).map((row) => row.filled),
+        [1, 1, 1, 1, 1, 1],
+      )
+      assert.deepStrictEqual(yield* sql`SELECT * FROM change_log_history`, [])
+      assert.deepStrictEqual(yield* read, [...expected, { taskId, threadId }])
+      // Nothing left, nothing to do.
+      assert.isFalse(yield* ledger.fillHistory(2))
+    }).pipe(Effect.provide(Env)),
+  )
+
+  it('says the task and thread of every kind of change the feed names', () => {
+    // A kind added to the feed says the task and thread it is of, or that it is none's: the records are typed so, and
+    // this reads them.
+    assert.deepStrictEqual(Object.keys(TASK_OF).toSorted(), [...AggregateType.literals].toSorted())
+    assert.deepStrictEqual(Object.keys(THREAD_OF).toSorted(), [...AggregateType.literals].toSorted())
+  })
 })

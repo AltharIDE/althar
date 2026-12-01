@@ -1,14 +1,13 @@
 import type { BoardSnapshot, ChangeSummary, HomeSnapshot, IssueSummary, ScreenshotsOnChange, WorkPlaces } from '@althar/contracts'
 import { Cause, Context, Deferred, Effect, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
-import { Database, type Ledger } from '@althar/persistence-sqlite'
+import { Database, type Ledger, taskOfChange } from '@althar/persistence-sqlite'
 
 import type { Limits } from '../Limits'
 import { whenGreenOf } from '../whenGreen'
 import { boardProjections } from '../boardProjections'
 import { there } from '../standsOn'
 import { Busy, type Line } from '../Busy'
-import { taskOfChange } from '../taskOf'
 import { openItem } from '../chatView'
 import type { ModelFacts } from '../ModelFacts'
 import type { PlanUsage } from '../PlanUsage'
@@ -208,9 +207,9 @@ export const queriesKit = Effect.gen(function* () {
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             while (feed.readTo < to) {
-              // A change of no project is of no task: its task isn't looked for, as a store's history is mostly such.
+              // Each change with its task, as the ledger wrote it, or worked out where the feed's history isn't filled yet.
               const rows = yield* sql<{ cursor: number; projectId: string | null; taskId: string | null }>`
-                SELECT c.cursor, c.project_id, CASE WHEN c.project_id IS NULL THEN NULL ELSE ${sql.unsafe(taskOfChange)} END AS task_id
+                SELECT c.cursor, c.project_id, ${sql.unsafe(taskOfChange)} AS task_id
                 FROM change_log c
                 WHERE c.cursor > ${feed.readTo} AND c.cursor <= ${to} AND c.aggregate_type <> 'card' ORDER BY c.cursor LIMIT ${CARD_CHANGES}`
               const moved = new Map<string, number>()
