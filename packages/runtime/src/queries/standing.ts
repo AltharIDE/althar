@@ -510,7 +510,10 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       // has worked on it, whatever its kind, it is in its project's line. Where it stands there, and who holds the places,
       // move with the other tasks and the agents at work, which no change of its says: a card that waits so isn't kept.
       if (queued && task.state !== 'abandoned') yield* noteUnsure('its turn')
-      const line = queued && task.state !== 'abandoned' ? yield* placeOf(taskId) : null
+      // What it waits for, read before where it stands in the line: one of its agents at work (Busy has it at once) means it
+      // waits for none, and the line read from the store may not have caught up yet, so it isn't in the line either.
+      const waiting = queued && task.state !== 'abandoned' ? yield* queuedNow(taskId) : null
+      const line = waiting === null ? null : yield* placeOf(taskId)
       // Local, its first step held for its checkout: what it waits for, where it isn't the person's answer (ADR-091).
       const waitsForCheckout = task.heldFor === 'checkout' ? checkoutWaitOf(task.held) : null
       const externalWait = task.heldFor === 'external' ? externalWaitOf(task.held) : undefined
@@ -980,7 +983,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         ...(shallow || task.runState !== null || task.state === 'done' || task.state === 'abandoned' ? {} : yield* blockersFor(taskId)),
         ...(shallow ? {} : yield* waitersOf(taskId)),
         // A merged task whose lead goes back to work waits its turn too (ADR-034).
-        queued: queued && task.state !== 'abandoned' ? yield* queuedNow(taskId) : null,
+        queued: waiting,
         // Its plan's first step waits for a place, or Local for its checkout, nothing of it begun: its plan can still change.
         ...((queued || waitsForCheckout !== null) && (yield* planWaits(taskId)) ? { planWaits: true } : {}),
         // And it can be held, out of the line, until the person starts it: nothing of it begun.
