@@ -38,6 +38,8 @@ export const SessionsApi = RpcGroup.make(
   /**
    * Tries the thread's last turn again, where it failed, as on the
    * connection: what the person said in it goes to its agent again (ADR-060).
+   * As that counts as their word, a socket tries again only the latest turn,
+   * which failed, with nothing said on the thread since.
    */
   command('TryAgain', { threadId: Schema.String }, Schema.Void, { socket: true }),
   /**

@@ -1,22 +1,15 @@
-import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { MessageChannel } from 'node:worker_threads'
 
-import { Api, ApiError, clientProtocol, emitterPort } from '@althar/contracts'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Schema } from 'effect'
-import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
-import { Behind, connection } from '../src/Api'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
-import { Folders } from '../src/Folders'
 import { Instance } from '../src/Instance'
 import { Models } from '../src/Models'
-import { Nudges } from '../src/Nudges'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import { partsOfTask, savePreset } from '../src/presets'
@@ -26,7 +19,7 @@ import { PlanParameters } from '../src/planParameters'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
 import type { ToolAccess } from '../src/ToolServer'
-import { UsageData } from '../src/UsageData'
+import { commandId, refusal, served, socketClient as socket } from './socket'
 import { callTool, fakeConnectors, HOST, hosted, items, notices, runtime, until } from './support'
 import { identify } from '@althar/testing'
 
@@ -37,10 +30,11 @@ import { identify } from '@althar/testing'
  * staying open as it is, nothing more going to it until it is a change again; the ending, the reviewer and the lead change on the lead's own task, with nothing refused.
  */
 
+const bareWith = (github: FakeService, fake: Parameters<typeof runtime>[1] = {}) =>
+  runtime(':memory:', fake, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })
+
 const runtimeWith = (github: FakeService, fake: Parameters<typeof runtime>[1] = {}) =>
-  Queries.layer.pipe(
-    Layer.provideMerge(runtime(':memory:', fake, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })),
-  )
+  Queries.layer.pipe(Layer.provideMerge(bareWith(github, fake)))
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
 
@@ -459,36 +453,6 @@ describe('a task’s parts, both ways, on its lead’s word', () => {
   })
 })
 
-/** The runtime with what the API serves its clients by, as `services` gives a host. */
-const servedWith = (github: FakeService) =>
-  Layer.mergeAll(Nudges.layer, UsageData.layer, Folders.layer, Behind.layer).pipe(Layer.provideMerge(runtimeWith(github)))
-
-/** A socket's client of the home, as a window on another computer or a phone is: it gives none of the person's word. */
-const socket = Effect.gen(function* () {
-  const channel = new MessageChannel()
-  yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
-  yield* Effect.forkScoped(
-    Layer.launch(
-      connection(
-        emitterPort(channel.port1, (data) => data),
-        { kind: 'socket' },
-      ),
-    ),
-  )
-  const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))
-  return yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
-})
-
-const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
-
-/** What a socket's ShapeTask was refused with, or undefined where it went. */
-const refusal = (shaped: Effect.Effect<void, unknown>) =>
-  Effect.map(Effect.exit(shaped), (exit) => {
-    if (exit._tag === 'Success') return undefined
-    const error = exit.cause.reasons.find((reason) => reason._tag === 'Fail')?.error
-    return error instanceof ApiError ? error.reason : String(error)
-  })
-
 describe('a task’s shape from a socket, which gives none of the person’s word', () => {
   it.live('is refused where it would mark an open draft pull request ready, and nothing of it changes', () => {
     const { working, github } = onGitHub()
@@ -512,7 +476,7 @@ describe('a task’s shape from a socket, which gives none of the person’s wor
         assert.isTrue(github.changes[0]?.draft)
         assert.strictEqual((yield* planOf(task.taskId)).end, 'draft')
       }),
-    ).pipe(Effect.provide(servedWith(github)))
+    ).pipe(Effect.provide(served(bareWith(github))))
   })
 
   it.live('is refused where it would stop the review under way', () => {
@@ -528,7 +492,7 @@ describe('a task’s shape from a socket, which gives none of the person’s wor
         assert.strictEqual(yield* reviewOf(task.taskId), 'running')
         assert.isTrue((yield* planOf(task.taskId)).steps.some((step) => step.key === 'review' && !step.skipped))
       }),
-    ).pipe(Effect.provide(servedWith(github)))
+    ).pipe(Effect.provide(served(bareWith(github))))
   })
 
   it.live('is refused where it would drop the review after the merge, and goes where it takes no word of theirs', () => {
@@ -551,7 +515,7 @@ describe('a task’s shape from a socket, which gives none of the person’s wor
         )
         assert.isTrue((yield* planOf(task.taskId)).reviewAfterMerge)
       }),
-    ).pipe(Effect.provide(servedWith(github)))
+    ).pipe(Effect.provide(served(bareWith(github))))
   })
 
   it.live('is a team changed, but never a review under way taken off, nor one skipped', () => {
@@ -580,7 +544,7 @@ describe('a task’s shape from a socket, which gives none of the person’s wor
           ),
         )
       }),
-    ).pipe(Effect.provide(servedWith(github)))
+    ).pipe(Effect.provide(served(bareWith(github))))
   })
 
   it.live('is a team changed, but never the review after the merge dropped', () => {
@@ -603,6 +567,6 @@ describe('a task’s shape from a socket, which gives none of the person’s wor
         )
         assert.isTrue((yield* planOf(task.taskId)).steps.some((one) => one.key === 'review' && !one.skipped))
       }),
-    ).pipe(Effect.provide(servedWith(github)))
+    ).pipe(Effect.provide(served(bareWith(github))))
   })
 })
