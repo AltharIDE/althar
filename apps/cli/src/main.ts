@@ -5,10 +5,10 @@ import { createInterface } from 'node:readline'
 
 import { agents, signInStatus } from '@althar/provider-adapters'
 import { backupsIn, databaseIn } from '@althar/runtime/locations'
-import { Cause, Effect, Exit, Queue, References } from 'effect'
+import { Cause, Effect, Exit, Logger, Queue, References } from 'effect'
 
 import { defaultProfile, parseOptions, taskFoldersFor, USAGE } from './options'
-import { localSession, messageOf, startLocal } from './local'
+import { localSession, messageOf, startLocal, terminalLogger } from './local'
 import { attachmentFailure, runAttachment } from './attachment'
 import { ATTACH_USAGE, parseAttachmentOptions } from './attachmentOptions'
 import { terminalWrite } from './terminalWrite'
@@ -138,6 +138,7 @@ const exit = await Effect.runPromiseExit(
   ).pipe(
     // The runtime notes each turn's start and end for the app's log; the terminal shows the thread, and only warnings beside it.
     Effect.provideService(References.MinimumLogLevel, 'Warn'),
+    Effect.provide(Logger.layer([terminalLogger])),
   ),
   { signal: stop.signal },
 )

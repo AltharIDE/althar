@@ -5,13 +5,14 @@ import { join } from 'node:path'
 
 import { agents, type AgentDefinition } from '@althar/provider-adapters'
 import { codexLikeMeanings, fakeAgent } from '@althar/provider-adapters/testing'
-import { Agents } from '@althar/runtime'
+import { Agents, CALL_FAILED } from '@althar/runtime'
 import { removeTreeSync } from '@althar/testing'
 import { until } from '@althar/testing/effect'
 import { assert, it } from '@effect/vitest'
-import { Effect, Fiber, Layer, Queue } from 'effect'
+import { Effect, Fiber, Layer, Logger, Queue } from 'effect'
+import { vi } from 'vitest'
 
-import { localSession, startLocal } from '../src/local'
+import { localSession, startLocal, terminalLogger } from '../src/local'
 
 /** Claude Code's entry, signed in, led by the scripted fake agent in this process, with no sandbox or service of its own to look for. */
 const claude = (home: string): AgentDefinition => {
@@ -106,3 +107,19 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
     }),
   ),
 )
+
+it('leaves the runtime’s line about a call that failed off the terminal, and writes the rest as before', () => {
+  const written: Array<unknown> = []
+  const spies = (['log', 'warn', 'error'] as const).map((method) =>
+    vi.spyOn(console, method).mockImplementation((...args) => void written.push(args)),
+  )
+  try {
+    const logged = (log: Effect.Effect<void>) => Effect.runSync(log.pipe(Effect.provide(Logger.layer([terminalLogger]))))
+    logged(Effect.logWarning(CALL_FAILED, 'its whole cause'))
+    assert.lengthOf(written, 0)
+    logged(Effect.logWarning('Event loop ran late'))
+    assert.lengthOf(written, 1)
+  } finally {
+    for (const spy of spies) spy.mockRestore()
+  }
+})

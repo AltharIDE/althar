@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto'
 import { MessageChannel } from 'node:worker_threads'
 
 import { Api, ApiError, clientProtocol, emitterPort } from '@althar/contracts'
+import { CALL_FAILED } from '@althar/runtime'
 import { type Host, type HostOptions, startHost } from '@althar/runtime/host'
-import { Cause, Effect, Exit, Layer, Queue } from 'effect'
+import { Cause, Effect, Exit, Layer, Logger, Queue } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
 import type { AttachedApi } from './attachment'
@@ -33,6 +34,15 @@ export const messageOf = (cause: Cause.Cause<unknown>) => {
   }
   return String(error)
 }
+
+/**
+ * The runtime's lines on the terminal, as Effect's own logger writes them, but for its line about a call of the CLI's that
+ * failed: the CLI says that failure itself, as the call's answer (`! reason: words`), and the line would only say it again
+ * with its whole cause.
+ */
+export const terminalLogger = Logger.make((options) => {
+  if (!(Array.isArray(options.message) && options.message[0] === CALL_FAILED)) Logger.defaultLogger.log(options)
+})
 
 /** The runtime started for this process, and the API served to it over a port, as a window has it. */
 export const startLocal = (options: HostOptions) =>
