@@ -34,8 +34,6 @@ import {
   type FolderHeld,
   type FoldersFreed,
   type FolderWait,
-  type PlaceOutcome,
-  type TaskPlace,
   type ReviewVerdict,
   type ThreadItem,
   type WatchEvent,
@@ -156,53 +154,12 @@ interface Written {
   readonly getStorageSize: (place: PlaceId, refresh: boolean, signal?: AbortSignal) => Promise<StorageSize>
   /** Removes one finished task's folder by hand, though something holds it: refused where more would be lost than `seen`, what the person was told holds it. */
   readonly removeTaskFolder: (taskId: string, seen: FolderHeld | null) => Promise<FoldersFreed>
-  /** Puts a task on Scratch, or on the board with null. */
-  readonly shelveTask: (taskId: string, shelf: 'scratch' | null) => Promise<void>
-  /** Stops a helper the task's lead started. */
-  readonly stopHelper: (taskId: string, helper: string) => Promise<void>
-  /** Keep them together: one change's commits onto another of the task's, before either ships. */
-  readonly joinChanges: (taskId: string, change: string, into?: string) => Promise<void>
-  /** Drop it: a change's folder goes, its branch stays. */
-  readonly dropChange: (taskId: string, change: string) => Promise<void>
-  /** "Run it" on the pull request a review task reviews, as far as `how` trusts it; `asks` where nothing says how far. */
-  readonly runIt: (
-    taskId: string,
-    how?: 'safe' | 'full',
-  ) => Promise<{ readonly kind: 'ran'; readonly trust: 'safe' | 'full'; readonly said: string } | { readonly kind: 'asks' }>
-  /** Stop running it: its copy read only again, and its lead a reader. What it did, in words. */
-  readonly stopRunning: (taskId: string) => Promise<string>
   /** Makes an automation in a project, on this Mac: proposed, waiting for the person to turn it on, unless `on`. Its id. */
   readonly makeAutomation: (input: {
     readonly projectId: string
     readonly definition: AutomationDefinition
     readonly on?: boolean
   }) => Promise<string>
-  /** Answers the coordinator's card asking to stop, hold, restart or settle a task: yes does it. */
-  readonly answerTaskAsk: (itemId: string, yes: boolean) => Promise<void>
-  /** Makes a small change a full task: its change is reviewed before it merges, by the reviewer its plan named. */
-  readonly makeItAFullTask: (taskId: string) => Promise<void>
-  /** Keeps the heavier model for this task, as the line Auto moved the lead with offers. */
-  readonly keepTheModel: (itemId: string) => Promise<void>
-  /** Puts the move Auto made again, after Keep. */
-  readonly undoTheModelMove: (itemId: string) => Promise<void>
-  /** Stops a task: every agent on it, and the step it was on waits until it is resumed. */
-  readonly stopTask: (taskId: string) => Promise<void>
-  /** Resolve now: a task's conflict with its default branch asked of its lead, whatever kept it from being asked. */
-  readonly resolveConflictsNow: (taskId: string) => Promise<void>
-  /** Each open task of a project looked at now for a conflict with its default branch, under the project's rules. */
-  readonly lookForConflicts: (projectId: string) => Promise<void>
-  /** Leaves out the commits after a task's last pull request that are in none yet: it settles without them, and they stay on its branch. */
-  readonly leaveOutCommits: (taskId: string) => Promise<void>
-  /** Settles a task without its change; its worktree and branch stay. */
-  readonly abandonTask: (taskId: string) => Promise<void>
-  /** Opens an abandoned task again, on its worktree and branch. */
-  readonly reopenTask: (taskId: string) => Promise<void>
-  /** Settles a finished task that isn't a change as Done, stopping what it left running, such as a page. */
-  readonly markTaskDone: (taskId: string) => Promise<void>
-  /** Takes a finished task that isn't a change out of Needs you as it is, kept for later. */
-  readonly keepTaskForLater: (taskId: string) => Promise<void>
-  /** Gives the task another title, in any state; its slug, branch and folder stay. */
-  readonly renameTask: (taskId: string, title: string) => Promise<void>
   /** The person's answer to a permission; with `always`, kept in the project's rules by that scope, one of those offered. */
   readonly answer: (input: {
     readonly attentionId: string
@@ -210,8 +167,6 @@ interface Written {
     readonly reason?: string
     readonly always?: AlwaysScope
   }) => Promise<void>
-  /** Turns down the review a change was offered as its work turned real: it isn't offered again. */
-  readonly declineReview: (taskId: string) => Promise<void>
   /** Changes what an issue the coordinator drafted says, before it is filed. */
   readonly changeIssueDraft: (
     draftId: string,
@@ -225,9 +180,6 @@ interface Written {
   readonly discardIssueChanges: (changesId: string) => Promise<void>
   /** Says to the coordinator, as the person, that issues are filed and changed at once from now on, or wait on a card first: from an issue card in a thread. */
   readonly preferIssueCards: (threadId: string, atOnce: boolean) => Promise<void>
-  /** Whether a task does only part of its issue, so its merge comments on it and leaves it open. */
-  /** Whether a task does only part of an issue it came from: the one named by its ref, or its first. */
-  readonly setTaskIssuePart: (taskId: string, partOf: boolean, issue?: string) => Promise<void>
   /** Changes a review the lead drafted, before it is posted: its verdict, its summary, which comments are kept and what they say. */
   readonly changeReviewDraft: (
     draftId: string,
@@ -246,18 +198,6 @@ interface Written {
   readonly mergeNote: (taskId: string, url?: string) => Promise<string>
   /** What a terminal prints, from what it printed so far, until it ends or `stop` is called; `onEnd` once the stream ends either way but `stop`. */
   readonly attachTerminal: (id: string, onChunk: (chunk: TerminalChunk) => void, onEnd: (failure?: unknown) => void) => () => void
-  /** Asks the coordinator to fix what stops a step's agent on this computer (DEV-285); the call stays open meanwhile. */
-  readonly fixWithCoordinator: (attentionId: string) => Promise<void>
-  /** Calls off a move that waits. */
-  readonly dropMove: (taskId: string) => Promise<void>
-  /** Moves a running task between the home and its workers (ADR-103): moved, waiting for its lead's turn, or already there. */
-  readonly moveTaskTo: (
-    taskId: string,
-    to: TaskPlace,
-    lead?: { readonly model?: string; readonly effort?: string },
-  ) => Promise<PlaceOutcome>
-  /** Points a running task at another branch to work toward, or its default with null: what it did, in words. */
-  readonly workToward: (taskId: string, toward: string | null) => Promise<ReadonlyArray<string>>
   /**
    * Calls `listener` with each change after `since` (or from now) until the
    * returned function is called; and `onWatching` each time it starts
@@ -497,46 +437,23 @@ export const connect = async (
       }
     },
     getOlderSettled: (projectId, before, taskId) => settle(api.GetOlderSettled({ projectId, before, taskId })).then((older) => older.tasks),
-    shelveTask: (taskId, shelf) => command((commandId) => api.ShelveTask({ commandId, taskId, shelf })),
-    stopHelper: (taskId, helper) => command((commandId) => api.StopHelper({ commandId, taskId, helper })),
-    joinChanges: (taskId, change, into) =>
-      command((commandId) => api.JoinChanges({ commandId, taskId, change, ...(into === undefined ? {} : { into }) })),
-    dropChange: (taskId, change) => command((commandId) => api.DropChange({ commandId, taskId, change })),
-    runIt: (taskId, how) => command((commandId) => api.RunIt({ commandId, taskId, ...(how === undefined ? {} : { how }) })),
-    stopRunning: (taskId) => command((commandId) => api.StopRunning({ commandId, taskId })),
     makeAutomation: ({ projectId, definition, on }) =>
       command((commandId) => api.MakeAutomation({ commandId, projectId, definition, ...(on === undefined ? {} : { on }) })).then(
         (made) => made.automationId,
       ),
-    answerTaskAsk: (itemId, yes) => command((commandId) => api.AnswerTaskAsk({ commandId, itemId, yes })),
-    makeItAFullTask: (taskId) => command((commandId) => api.MakeItAFullTask({ commandId, taskId })),
-    keepTheModel: (itemId) => command((commandId) => api.KeepTheModel({ commandId, itemId })),
-    undoTheModelMove: (itemId) => command((commandId) => api.UndoTheModelMove({ commandId, itemId })),
     setFolderWait: (wait) => command((commandId) => api.SetFolderWait({ commandId, wait })),
     getStorageSize: (place, refresh, signal) => settle(api.GetStorageSize({ place, refresh }), signal),
     removeTaskFolder: (taskId, seen) => command((commandId) => api.RemoveTaskFolder({ commandId, taskId, seen })),
-    stopTask: (taskId) => command((commandId) => api.StopTask({ commandId, taskId })),
-    resolveConflictsNow: (taskId) => command((commandId) => api.ResolveConflictsNow({ commandId, taskId })),
-    lookForConflicts: (projectId) => command((commandId) => api.LookForConflicts({ commandId, projectId })),
-    leaveOutCommits: (taskId) => command((commandId) => api.LeaveOutCommits({ commandId, taskId })),
-    abandonTask: (taskId) => command((commandId) => api.AbandonTask({ commandId, taskId })),
-    reopenTask: (taskId) => command((commandId) => api.ReopenTask({ commandId, taskId })),
-    markTaskDone: (taskId) => command((commandId) => api.MarkTaskDone({ commandId, taskId })),
-    keepTaskForLater: (taskId) => command((commandId) => api.KeepTaskForLater({ commandId, taskId })),
-    renameTask: (taskId, title) => command((commandId) => api.RenameTask({ commandId, taskId, title })),
     answer: (input) =>
       answerPermission === undefined
         ? command((commandId) => api.Answer({ commandId, ...input }))
         : answerPermission({ commandId: newCommandId(), ...input }),
-    declineReview: (taskId) => command((commandId) => api.DeclineReview({ commandId, taskId })),
     changeIssueDraft: (draftId, edit) => command((commandId) => api.ChangeIssueDraft({ commandId, draftId, ...edit })),
     fileIssueDraft: (draftId) => command((commandId) => api.FileIssueDraft({ commandId, draftId })),
     discardIssueDraft: (draftId) => command((commandId) => api.DiscardIssueDraft({ commandId, draftId })),
     applyIssueChanges: (changesId) => command((commandId) => api.ApplyIssueChanges({ commandId, changesId })),
     discardIssueChanges: (changesId) => command((commandId) => api.DiscardIssueChanges({ commandId, changesId })),
     preferIssueCards: (threadId, atOnce) => command((commandId) => api.PreferIssueCards({ commandId, threadId, atOnce })),
-    setTaskIssuePart: (taskId, partOf, issue) =>
-      command((commandId) => api.SetTaskIssuePart({ commandId, taskId, partOf, ...(issue === undefined ? {} : { issue }) })),
     changeReviewDraft: (draftId, edit) => command((commandId) => api.ChangeReviewDraft({ commandId, draftId, ...edit })),
     postReviewDraft: (draftId) => command((commandId) => api.PostReviewDraft({ commandId, draftId })),
     discardReviewDraft: (draftId) => command((commandId) => api.DiscardReviewDraft({ commandId, draftId })),
@@ -556,11 +473,6 @@ export const connect = async (
       )
       return () => void Effect.runFork(Fiber.interrupt(fiber))
     },
-    fixWithCoordinator: (attentionId) => command((commandId) => api.FixWithCoordinator({ commandId, attentionId })),
-    dropMove: (taskId) => command((commandId) => api.DropMove({ commandId, taskId })),
-    moveTaskTo: (taskId, to, lead) =>
-      command((commandId) => api.MoveTaskTo({ commandId, taskId, to, ...(lead === undefined ? {} : { lead }) })),
-    workToward: (taskId, toward) => command((commandId) => api.WorkToward({ commandId, taskId, toward })),
     watch: (listener, since, onWatching, onReset) => {
       if (expected !== undefined) {
         const position = checkedPosition(since, expected.homeId)

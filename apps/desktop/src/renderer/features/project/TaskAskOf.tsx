@@ -38,7 +38,7 @@ export function TaskAskOf({
   const answer = (yes: boolean) => {
     setError(null)
     setBusy(ask)
-    client.answerTaskAsk(itemId, yes).then(
+    client.answerTaskAsk({ itemId, yes }).then(
       () => undefined,
       (failure: unknown) => {
         setBusy(null)

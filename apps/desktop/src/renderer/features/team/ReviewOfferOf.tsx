@@ -59,7 +59,7 @@ export function ReviewOfferOf({ offer, ask }: { offer: Extract<Offer, { kind: 'r
       {...(ask === undefined ? {} : { ask })}
       error={error}
       onAdd={() => act(named(standing.agentId, standing.model).name, () => client.changeTeam({ taskId: work.taskId, steps }))}
-      onDecline={() => act(null, () => client.declineReview(work.taskId))}
+      onDecline={() => act(null, () => client.declineReview({ taskId: work.taskId }))}
     />
   )
 }

@@ -403,7 +403,7 @@ describe('the fast lane on a task’s screen', () => {
     // Before it merges makes it a full task.
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /Before it merges/ }))
-    await waitFor(() => expect(client.makeItAFullTask).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.makeItAFullTask).toHaveBeenCalledWith({ taskId: 't1' }))
     expect(screen.getByText('Before merge')).toBeTruthy()
   })
 
@@ -542,7 +542,7 @@ describe('the fast lane on a task’s screen', () => {
     withServices(<Task onOpenTask={onOpenTask} />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Review' }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /Before it merges/ }))
-    await waitFor(() => expect(client.makeItAFullTask).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.makeItAFullTask).toHaveBeenCalledWith({ taskId: 't1' }))
     // Chosen, before the card is read again: Merge waits.
     expect(screen.queryByRole('button', { name: 'Merge' })).toBeNull()
     const refresh = async (next: ThreadItem) => {
@@ -682,7 +682,7 @@ describe('the fast lane on a task’s screen', () => {
     withServices(<Task />, client)
     expect(await screen.findByText(/Moved to Claude Sonnet/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Keep Claude Opus' }))
-    await waitFor(() => expect(client.keepTheModel).toHaveBeenCalledWith('i-move'))
+    await waitFor(() => expect(client.keepTheModel).toHaveBeenCalledWith({ itemId: 'i-move' }))
   })
 
   it('puts a kept move again from Undo', async () => {
@@ -690,7 +690,7 @@ describe('the fast lane on a task’s screen', () => {
     withServices(<Task />, client)
     expect(await screen.findByText(/Claude Opus from the next turn/)).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await waitFor(() => expect(client.undoTheModelMove).toHaveBeenCalledWith('i-move'))
+    await waitFor(() => expect(client.undoTheModelMove).toHaveBeenCalledWith({ itemId: 'i-move' }))
   })
 })
 

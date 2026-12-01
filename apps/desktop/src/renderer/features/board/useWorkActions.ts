@@ -243,22 +243,25 @@ export const useWorkActions = (
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: its card busy from the press, it shows once the runtime has it and the board is read again.
     resolveNow: useCallback(
       async (taskId) =>
-        pressed(inNeeds(taskId), await busy(setResolving, taskId, () => client.resolveConflictsNow(taskId)), { taskId, action: 'resolve' }),
+        pressed(inNeeds(taskId), await busy(setResolving, taskId, () => client.resolveConflictsNow({ taskId })), {
+          taskId,
+          action: 'resolve',
+        }),
       [busy, client, pressed, inNeeds],
     ),
     markDone: useCallback(
       async (taskId) => {
         const from = inNeeds(taskId)
-        return pressed(from, await settle(taskId, 'settled', () => client.markTaskDone(taskId)), { taskId, action: 'done' })
+        return pressed(from, await settle(taskId, 'settled', () => client.markTaskDone({ taskId })), { taskId, action: 'done' })
       },
       [settle, client, pressed, inNeeds],
     ),
     // Asked first by the caller, it moves at once; not a card of Needs you, so not a press kept as one.
-    abandon: useCallback((taskId) => settle(taskId, 'settled', () => client.abandonTask(taskId), 'abandoned'), [settle, client]),
+    abandon: useCallback((taskId) => settle(taskId, 'settled', () => client.abandonTask({ taskId }), 'abandoned'), [settle, client]),
     keep: useCallback(
       async (taskId) => {
         const from = inNeeds(taskId)
-        return pressed(from, await settle(taskId, 'kept', () => client.keepTaskForLater(taskId)), { taskId, action: 'keep' })
+        return pressed(from, await settle(taskId, 'kept', () => client.keepTaskForLater({ taskId })), { taskId, action: 'keep' })
       },
       [settle, client, pressed, inNeeds],
     ),
@@ -378,7 +381,7 @@ export const useWorkActions = (
     answerStuck: useCallback((attentionId, answer) => client.answerStuck({ attentionId, answer }).catch(fail), [client, fail]),
     fixWithCoordinator: useCallback(
       (attentionId) =>
-        client.fixWithCoordinator(attentionId).then(
+        client.fixWithCoordinator({ attentionId }).then(
           () => true,
           (failure: unknown) => {
             fail(failure)

@@ -216,7 +216,7 @@ export function SmallChangeOf({
     setChosen(next)
     const done =
       next === 'before'
-        ? client.makeItAFullTask(card.taskId)
+        ? client.makeItAFullTask({ taskId: card.taskId })
         : client.setReviewAfterMerge({
             taskId: card.taskId,
             review: next === 'none' ? 'none' : card.afterMerge?.project === 'none' ? 'review' : null,

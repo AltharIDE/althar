@@ -118,9 +118,9 @@ describe('a task', () => {
     await waitFor(() => expect(client.seeTask).toHaveBeenCalled())
     expect(client.markTaskDone).not.toHaveBeenCalled()
     await userEvent.click(within(header).getByRole('button', { name: 'Keep for later' }))
-    expect(client.keepTaskForLater).toHaveBeenCalledWith(snapshot().task.id)
+    expect(client.keepTaskForLater).toHaveBeenCalledWith({ taskId: snapshot().task.id })
     await userEvent.click(within(header).getByRole('button', { name: 'Done' }))
-    expect(client.markTaskDone).toHaveBeenCalledWith(snapshot().task.id)
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: snapshot().task.id })
     // The composer suggests what it is most likely told: Tab takes it, and nothing goes until Enter.
     const field = screen.getByRole('textbox', { name: /./ })
     expect(field.getAttribute('placeholder')).toBe('Mark this as done')
@@ -160,7 +160,7 @@ describe('a task', () => {
     const header = await screen.findByRole('banner', { name: thread().task.title })
     expect(within(header).getByText('Finished')).toBeTruthy()
     await userEvent.click(within(header).getByRole('button', { name: 'Done' }))
-    expect(client.markTaskDone).toHaveBeenCalledWith(snapshot().task.id)
+    expect(client.markTaskDone).toHaveBeenCalledWith({ taskId: snapshot().task.id })
     expect(within(header).getByRole('button', { name: 'Keep for later' })).toBeTruthy()
     expect(screen.getByRole('textbox', { name: /./ }).getAttribute('placeholder')).toBe('Mark this as done')
   })
@@ -188,7 +188,7 @@ describe('a task', () => {
     withServices(<Task />, client)
     const header = await screen.findByRole('banner', { name: thread().task.title })
     await userEvent.click(within(header).getByRole('button', { name: 'Keep for later' }))
-    expect(client.keepTaskForLater).toHaveBeenCalledWith(snapshot().task.id)
+    expect(client.keepTaskForLater).toHaveBeenCalledWith({ taskId: snapshot().task.id })
     expect(within(header).queryByRole('button', { name: 'Done' })).toBeNull()
   })
 
@@ -518,7 +518,7 @@ describe('a task', () => {
     expect(screen.getByRole('radio', { name: 'Closes it' }).getAttribute('aria-checked')).toBe('true')
     const part = screen.getByRole('radio', { name: 'Part of it' })
     await userEvent.click(part)
-    await waitFor(() => expect(client.setTaskIssuePart).toHaveBeenCalledWith(base.task.id, true, 'MER-231'))
+    await waitFor(() => expect(client.setTaskIssuePart).toHaveBeenCalledWith({ taskId: base.task.id, partOf: true, issue: 'MER-231' }))
   })
 
   it('heads its thread with each issue it came from, on any tracker, each with its own switch, shown at once', async () => {
@@ -556,7 +556,7 @@ describe('a task', () => {
     // Shown at once, before Althar answers; for that one issue alone, by its ref.
     expect(first.getAttribute('aria-checked')).toBe('true')
     expect(second.getAttribute('aria-checked')).toBe('true')
-    expect(client.setTaskIssuePart).toHaveBeenCalledWith(base.task.id, true, 'DEV-211')
+    expect(client.setTaskIssuePart).toHaveBeenCalledWith({ taskId: base.task.id, partOf: true, issue: 'DEV-211' })
     answer()
   })
 
@@ -593,7 +593,7 @@ describe('a task', () => {
     await userEvent.click(jira as HTMLElement)
     expect(jira?.getAttribute('aria-checked')).toBe('true')
     expect(linear?.getAttribute('aria-checked')).toBe('false')
-    expect(client.setTaskIssuePart).toHaveBeenCalledWith(base.task.id, true, 'xlink_jira')
+    expect(client.setTaskIssuePart).toHaveBeenCalledWith({ taskId: base.task.id, partOf: true, issue: 'xlink_jira' })
   })
 
   it('says nothing of its issue’s merge where it ends with no pull request', async () => {
@@ -2186,7 +2186,7 @@ describe('a task', () => {
     expect(screen.queryByText(/takes over from/)).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'More for this task' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: /Stop the task/ }))
-    expect(client.stopTask).toHaveBeenCalledWith('t1')
+    expect(client.stopTask).toHaveBeenCalledWith({ taskId: 't1' })
   })
 
   it('says first in its menu the branch its work goes into, where it isn’t the default, and not in its bar (ADR-093)', async () => {
@@ -2244,7 +2244,7 @@ describe('a task', () => {
     // It starts on the model runner-1 offers, which the person may change.
     expect(within(asking).getByRole('button', { name: /^Lead: Claude Sonnet/u })).toBeTruthy()
     await userEvent.click(within(asking).getByRole('button', { name: 'Move' }))
-    await waitFor(() => expect(client.moveTaskTo).toHaveBeenCalledWith('t1', runner.workerId, { model: 'sonnet' }))
+    await waitFor(() => expect(client.moveTaskTo).toHaveBeenCalledWith({ taskId: 't1', to: runner.workerId, lead: { model: 'sonnet' } }))
   })
 
   it('moves a worker’s task home where this home offers its lead’s model, with no question (ADR-103)', async () => {
@@ -2275,7 +2275,7 @@ describe('a task', () => {
     expect(there.getAttribute('aria-disabled')).not.toBe('true')
     // This home offers the lead's Claude Opus: it moves with no question.
     await userEvent.click(within(menu).getByRole('menuitemradio', { name: /This Mac/ }))
-    await waitFor(() => expect(client.moveTaskTo).toHaveBeenCalledWith('t1', 'home', undefined))
+    await waitFor(() => expect(client.moveTaskTo).toHaveBeenCalledWith({ taskId: 't1', to: 'home' }))
     expect(screen.queryByRole('dialog', { name: /^Move to/u })).toBeNull()
   })
 
@@ -2304,7 +2304,7 @@ describe('a task', () => {
     const { client, offered } = await taskMenu({})
     expect(offered).toEqual(['Open in Zed', 'Attach a pull request…', 'Save as preset', 'Stop the task', 'Abandon'])
     await userEvent.click(screen.getByRole('menuitem', { name: /Stop the task/ }))
-    await waitFor(() => expect(client.stopTask).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.stopTask).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
   it('offers resuming a task stopped in the middle of its step', async () => {
@@ -2321,7 +2321,7 @@ describe('a task', () => {
     withServices(<Task />, client)
     expect(await screen.findByText(`Conflicts with its default branch. ${why}`, { exact: false })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Resolve now' }))
-    await waitFor(() => expect(client.resolveConflictsNow).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.resolveConflictsNow).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
   it('offers Resolve now where its lead couldn’t resolve its conflict, and Look again where Althar couldn’t look', async () => {
@@ -2330,14 +2330,14 @@ describe('a task', () => {
     const view = withServices(<Task />, first.client)
     expect(await screen.findByText(handed, { exact: false })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Resolve now' }))
-    await waitFor(() => expect(first.client.resolveConflictsNow).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(first.client.resolveConflictsNow).toHaveBeenCalledWith({ taskId: 't1' }))
     view.unmount()
     const why = 'Althar couldn’t fetch main to merge it with the branch here.'
     const second = fakeClient({ getThread: vi.fn(async () => thread({ task: { ...thread().task, conflictUnchecked: why } })) })
     withServices(<Task />, second.client)
     expect(await screen.findByText(`Couldn’t check for a conflict with its default branch. ${why}`, { exact: false })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Look again' }))
-    await waitFor(() => expect(second.client.resolveConflictsNow).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(second.client.resolveConflictsNow).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
   it('offers how its conflicts go, as its project says or otherwise, and nothing on the menu’s button while it goes by the project', async () => {
@@ -2578,7 +2578,7 @@ describe('a task', () => {
     expect(abandoned.offered).toEqual(['Reopen', 'Open in Zed', 'Save as preset'])
     expect(screen.getByText('Abandoned')).toBeTruthy()
     await userEvent.click(screen.getByRole('menuitem', { name: /Reopen/ }))
-    await waitFor(() => expect(abandoned.client.reopenTask).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(abandoned.client.reopenTask).toHaveBeenCalledWith({ taskId: 't1' }))
     abandoned.view.unmount()
     // Merged, it is done for good.
     expect((await taskMenu({ phase: 'settled', state: 'done', actions: [] }, null)).offered).toEqual(['Open in Zed', 'Save as preset'])
@@ -2604,7 +2604,7 @@ describe('a task', () => {
     expect(dialog.textContent).toContain('The commit after it goes in no pull request.')
     expect(dialog.textContent).not.toContain('reopen')
     await userEvent.click(within(dialog).getByRole('button', { name: 'Abandon task' }))
-    await waitFor(() => expect(after.client.leaveOutCommits).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(after.client.leaveOutCommits).toHaveBeenCalledWith({ taskId: 't1' }))
     expect(after.client.abandonTask).not.toHaveBeenCalled()
   })
 
@@ -2633,7 +2633,7 @@ describe('a task', () => {
     await userEvent.clear(screen.getByRole('textbox', { name: 'Rename' }))
     await userEvent.type(screen.getByRole('textbox', { name: 'Rename' }), '  Retry the checkout {Enter}')
     await waitFor(() => expect(client.renameTask).toHaveBeenCalledTimes(1))
-    expect(client.renameTask).toHaveBeenCalledWith('t1', 'Retry the checkout')
+    expect(client.renameTask).toHaveBeenCalledWith({ taskId: 't1', title: 'Retry the checkout' })
     expect(screen.queryByRole('textbox', { name: 'Rename' })).toBeNull()
     // From the menu too.
     await userEvent.click(await screen.findByRole('button', { name: 'More for this task' }))
@@ -2707,7 +2707,7 @@ describe('a task', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Abandon task' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(client.abandonTask).toHaveBeenCalledTimes(2)
-    expect(client.abandonTask).toHaveBeenLastCalledWith('t1')
+    expect(client.abandonTask).toHaveBeenLastCalledWith({ taskId: 't1' })
     // Abandoned, its pull request is closed on its host, as the person left it on: only then.
     expect(client.closePullRequest).toHaveBeenCalledTimes(1)
     expect(client.closePullRequest).toHaveBeenCalledWith({ taskId: 't1', url: pr.url, deleteBranch: false })
@@ -2731,7 +2731,7 @@ describe('a task', () => {
     expect(within(dialog).queryByRole('checkbox', { name: 'Delete its branch on GitHub' })).toBeNull()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Abandon task' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    expect(client.abandonTask).toHaveBeenCalledWith('t1')
+    expect(client.abandonTask).toHaveBeenCalledWith({ taskId: 't1' })
     expect(client.closePullRequest).not.toHaveBeenCalled()
   })
 
@@ -2798,7 +2798,7 @@ describe('a task', () => {
       await userEvent.type(await screen.findByRole('textbox', { name: /^Tell .* something$/ }), 'Carry on{Enter}')
       await waitFor(() => expect(client.send).toHaveBeenCalledWith({ threadId: 'th1', body: 'Carry on', disposition: 'after_current' }))
       // Reopened first, as its menu would: the message goes to an open task.
-      expect(client.reopenTask).toHaveBeenCalledWith('t1')
+      expect(client.reopenTask).toHaveBeenCalledWith({ taskId: 't1' })
       expect(vi.mocked(client.reopenTask).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(client.send).mock.invocationCallOrder[0] ?? 0)
       return { client, view }
     }

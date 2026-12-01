@@ -711,9 +711,9 @@ export const useProject = (projectId: string): ProjectModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     stopWaiting: (taskId, on) => act(() => client.stopWaiting({ taskId, on })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    reopenTask: (taskId) => act(() => client.reopenTask(taskId)),
+    reopenTask: (taskId) => act(() => client.reopenTask({ taskId })),
     discardTask: (taskId) =>
-      client.abandonTask(taskId).catch((failure: unknown) => {
+      client.abandonTask({ taskId }).catch((failure: unknown) => {
         fail(failure)
         throw failure
       }),

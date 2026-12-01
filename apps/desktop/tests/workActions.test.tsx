@@ -139,7 +139,7 @@ describe('Done and Keep for later, from a card', () => {
     vi.mocked(view.client.abandonTask).mockReturnValue(answer.promise)
     let went: Promise<boolean> = Promise.resolve(true)
     act(() => void (went = view.result.current.abandon('t1')))
-    expect(view.client.abandonTask).toHaveBeenCalledWith('t1')
+    expect(view.client.abandonTask).toHaveBeenCalledWith({ taskId: 't1' })
     expect(view.result.current.over([planned])[0]).toMatchObject({ phase: 'settled', state: 'abandoned' })
     await act(async () => answer.reject(new ApiError({ reason: 'NotFound', message: 'Gone.' })))
     expect(await went).toBe(false)

@@ -2375,9 +2375,11 @@ describe('a ready card’s next step, done from the card', () => {
       }),
     ]
     // Each kept as the runtime keeps it: the board read after says so.
-    const moved = (phase: BoardTask['phase']) => async (taskId: string) => {
-      tasks = tasks.map((one) => (one.taskId === taskId ? { ...one, phase } : one))
-    }
+    const moved =
+      (phase: BoardTask['phase']) =>
+      async ({ taskId }: { taskId: string }) => {
+        tasks = tasks.map((one) => (one.taskId === taskId ? { ...one, phase } : one))
+      }
     const markTaskDone = vi.fn(moved('settled'))
     const keepTaskForLater = vi.fn(moved('kept'))
     const settledWithOnePress = vi.fn(async () => {})
@@ -2393,7 +2395,7 @@ describe('a ready card’s next step, done from the card', () => {
     const lane = within(screen.getByRole('region', { name: /^Settled/ }))
     await userEvent.click(lane.getByRole('button', { name: /^Kept/, pressed: false }))
     await userEvent.click((await cardOf('Spike the limits')).getByRole('button', { name: 'Done' }))
-    await waitFor(() => expect(markTaskDone).toHaveBeenCalledWith('p2'))
+    await waitFor(() => expect(markTaskDone).toHaveBeenCalledWith({ taskId: 'p2' }))
     await new Promise((resolve) => setTimeout(resolve, 50))
     expect(settledWithOnePress).toHaveBeenCalledOnce()
     expect(onOpen).not.toHaveBeenCalled()

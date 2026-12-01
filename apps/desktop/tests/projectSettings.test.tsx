@@ -411,7 +411,7 @@ describe('a project’s settings', () => {
     await waitFor(() => expect(client.setProjectRules).toHaveBeenCalledWith({ projectId: 'p1', resolveConflicts: true }))
     // On, every open task can be looked at now, rather than as each default branch moves.
     await userEvent.click(tasks.getByRole('button', { name: 'Look for conflicts now' }))
-    expect(client.lookForConflicts).toHaveBeenCalledWith('p1')
+    expect(client.lookForConflicts).toHaveBeenCalledWith({ projectId: 'p1' })
     expect(descriptionOf(conflicts)).toContain('Looking…')
     await userEvent.click(conflicts)
     await waitFor(() => expect(client.setProjectRules).toHaveBeenLastCalledWith({ projectId: 'p1', resolveConflicts: false }))

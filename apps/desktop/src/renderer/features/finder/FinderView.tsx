@@ -250,7 +250,7 @@ export function FinderView({
           else newTab.start()
         } else if (go.command === 'usage') onUsage?.()
         else if (go.command === 'dictate') pressDictationShortcut()
-        else if (go.command === 'stop' && go.taskId !== undefined) await client.stopTask(go.taskId)
+        else if (go.command === 'stop' && go.taskId !== undefined) await client.stopTask({ taskId: go.taskId })
         else if (go.command === 'resume' && go.taskId !== undefined) await client.resumeTask({ taskId: go.taskId })
     }
   }

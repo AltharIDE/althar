@@ -79,7 +79,7 @@ describe('a task’s composer', () => {
     const client = mount()
     const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Tell Claude Code something' })
     await userEvent.type(composer, '/rename Retry the refund call{Enter}')
-    await waitFor(() => expect(client.renameTask).toHaveBeenCalledWith('t1', 'Retry the refund call'))
+    await waitFor(() => expect(client.renameTask).toHaveBeenCalledWith({ taskId: 't1', title: 'Retry the refund call' }))
     expect(client.send).not.toHaveBeenCalled()
   })
 

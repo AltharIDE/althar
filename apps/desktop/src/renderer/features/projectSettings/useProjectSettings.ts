@@ -216,7 +216,7 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
   const [looked, setLooked] = useState<ProjectSettingsModel['looked']>(null)
   const lookForConflicts = useCallback(() => {
     setLooked('asked')
-    client.lookForConflicts(projectId).catch((failure: unknown) => setLooked({ failed: messageOf(failure) }))
+    client.lookForConflicts({ projectId }).catch((failure: unknown) => setLooked({ failed: messageOf(failure) }))
   }, [client, projectId])
   const setPushCommits = useCallback((on: boolean) => setRule('pushCommits', on), [setRule])
   const setPostScreenshots = useCallback((on: boolean) => setRule('postScreenshots', on), [setRule])
