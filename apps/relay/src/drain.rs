@@ -100,7 +100,10 @@ pub async fn run(node: Arc<Node>) {
     }
     let deadline = Instant::now() + settings.timeout;
     while !node.stop.is_cancelled() && Instant::now() < deadline {
-        if node.metrics.links.get() == 0 && node.metrics.streams.get() == 0 {
+        // A link welcomed before the node began leaving may still be starting: it holds its place until it is up,
+        // and is told `draining` then.
+        let places = node.router.held_and_reserved();
+        if node.metrics.links.get() == 0 && places == 0 && node.metrics.streams.get() == 0 {
             break;
         }
         let rest = deadline.saturating_duration_since(Instant::now());

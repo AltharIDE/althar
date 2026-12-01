@@ -1,5 +1,5 @@
 //! A home's link through its life: refused with the reason that applies, renewed past its first pass's end, closed
-//! when its pass ends, displaced by a newer link, and found dead when PINGs go unanswered.
+//! when its pass ends, displaced by a newer link whichever comes up first, and found dead when PINGs go unanswered.
 
 mod common;
 
@@ -19,10 +19,30 @@ use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
+    sync::Notify,
 };
 
 fn bundle() -> Option<Vec<u8>> {
     Some(signed_bundle(|_| {}))
+}
+
+/// A home that is welcomed, then holds off answering until `answer` is told: its link is up only after that.
+fn held_back(answer: &Arc<Notify>) -> HomeOptions {
+    HomeOptions {
+        answer_after: Some(answer.clone()),
+        ..HomeOptions::default()
+    }
+}
+
+async fn welcomed(world: &World, node: &TestNode, options: HomeOptions) -> Home {
+    match link(world, node.public, options).await {
+        Ok(linked) => linked.home(),
+        Err(error) => panic!("the link answers: {error}"),
+    }
+}
+
+fn link_id(home: &Home) -> String {
+    home.welcome["link"].as_str().unwrap_or_default().to_owned()
 }
 
 async fn refused(world: &World, node: &TestNode, options: HomeOptions) -> String {
@@ -180,8 +200,25 @@ async fn a_full_node_refuses_links_as_busy() {
     let mut options = NodeOptions::named("eu-1");
     options.limits = "max_links = 1".into();
     let node = world.start(options, bind(false).await, bundle());
-    let _first = linked(&world, &node, HomeOptions::default()).await;
+    // A link holds its place from its welcome, before it is up: two hellos at once can't both take the last one.
+    let answer = Arc::new(Notify::new());
+    let first = welcomed(&world, &node, held_back(&answer)).await;
     let other = signed_pass(|pass| pass["home"] = json!(format!("home_{}", "cd".repeat(16))));
+    assert_eq!(
+        refused(&world, &node, HomeOptions::with_pass(other.clone())).await,
+        "busy"
+    );
+    answer.notify_one();
+    let first_id = link_id(&first);
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            node.node
+                .router
+                .local(&home_id())
+                .is_some_and(|link| link.id == first_id)
+        })
+        .await
+    );
     assert_eq!(
         refused(&world, &node, HomeOptions::with_pass(other)).await,
         "busy"
@@ -298,6 +335,7 @@ async fn a_newer_link_displaces_the_older_one() {
     let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
     let mut first = linked(&world, &node, HomeOptions::default()).await;
     let mut second = linked(&world, &node, HomeOptions::default()).await;
+    let second_id = link_id(&second);
     let Some(displaced) = first.next_control(Duration::from_secs(5)).await else {
         panic!("the first link is told");
     };
@@ -326,6 +364,77 @@ async fn a_newer_link_displaces_the_older_one() {
         })
         .await
     );
+    // The newer link keeps the home and is told nothing.
+    assert!(
+        node.node
+            .router
+            .local(&home_id())
+            .is_some_and(|link| link.id == second_id)
+    );
+    assert_eq!(second.next_control(Duration::from_millis(300)).await, None);
+}
+
+#[tokio::test]
+async fn an_older_link_that_comes_up_last_is_displaced_and_never_routed_to() {
+    let world = World::new();
+    let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
+    // The older link is welcomed first, and its control stream opens only after the newer link is up.
+    let answer = Arc::new(Notify::new());
+    let mut older = welcomed(&world, &node, held_back(&answer)).await;
+    let mut newer = linked(&world, &node, HomeOptions::default()).await;
+    let newer_id = link_id(&newer);
+    answer.notify_one();
+    let told = older.next_control(Duration::from_secs(5)).await;
+    assert_eq!(
+        told.as_ref().map(|frame| frame["type"].clone()),
+        Some(json!("displaced"))
+    );
+    assert!(older.ends_within(Duration::from_secs(5)).await);
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            node.metric("althar_relay_link_closes_total{reason=\"displaced\"}")
+                .await
+                == Some(1.0)
+                && node.metric("althar_relay_links").await == Some(1.0)
+        })
+        .await
+    );
+    // The newer link holds the home throughout, counted once, and hears nothing of the older.
+    assert!(
+        node.node
+            .router
+            .local(&home_id())
+            .is_some_and(|link| link.id == newer_id)
+    );
+    assert_eq!(node.node.router.held_and_reserved(), 1);
+    assert_eq!(newer.next_control(Duration::from_millis(300)).await, None);
+    assert!(reaches_home(&world, node.public, "eu").await);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), newer.clients.recv())
+            .await
+            .ok()
+            .flatten()
+            .is_some()
+    );
+    assert!(older.clients.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_link_told_why_it_ends_is_let_go_once_its_home_ends_the_control_stream() {
+    let world = World::new();
+    let mut options = NodeOptions::named("eu-1");
+    options.close_grace = Duration::from_secs(10);
+    let node = world.start(options, bind(false).await, bundle());
+    let mut first = linked(&world, &node, HomeOptions::default()).await;
+    let _second = linked(&world, &node, HomeOptions::default()).await;
+    let told = first.next_control(Duration::from_secs(5)).await;
+    assert_eq!(
+        told.as_ref().map(|frame| frame["type"].clone()),
+        Some(json!("displaced"))
+    );
+    // The home has heard: the node closes the link then, not at the end of its grace.
+    first.end_control();
+    assert!(first.ends_within(Duration::from_secs(3)).await);
 }
 
 /// A TCP pipe that can stop carrying bytes without closing, as a dead network does.

@@ -8,7 +8,10 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -53,13 +56,18 @@ pub enum Known {
     Unknown,
 }
 
-/// What registering a link found.
-#[derive(Debug, Default)]
-pub struct Registered {
-    /// This node's older link for the home, which the new one displaces.
-    pub displaced: Option<Arc<LinkHandle>>,
-    /// A newer link for the home that a peer already announced, which displaces the new one.
-    pub superseded_by: Option<Holder>,
+/// What registering a link came to.
+#[derive(Debug)]
+pub enum Registration {
+    /// It holds the home here now; this node's older link for the home, if any, is out of the routes and is the
+    /// caller's to displace.
+    Registered {
+        /// The older link.
+        displaced: Option<Arc<LinkHandle>>,
+    },
+    /// A newer link for the home already holds it, here or on a peer: this one was not registered, and is the
+    /// caller's to tell `displaced` and close.
+    Superseded(Holder),
 }
 
 #[derive(Debug)]
@@ -68,13 +76,56 @@ struct Answer {
     at: Instant,
 }
 
+/// A peer's claim to a home, and the connection it came on.
+#[derive(Debug)]
+struct Claim {
+    holder: Holder,
+    connection: u64,
+}
+
+/// This node's links and its peers' claims, under one lock so a link and a claim are always weighed against each
+/// other at once.
+#[derive(Debug, Default)]
+struct Homes {
+    own: HashMap<HomeId, Arc<LinkHandle>>,
+    announced: HashMap<HomeId, Claim>,
+    /// Links that were welcomed and haven't registered yet, each holding a place under `max_links`.
+    reserved: usize,
+}
+
+/// A link's place under `max_links`, taken at its hello and given back if it never registers.
+#[derive(Debug)]
+pub struct Slot {
+    homes: Arc<Mutex<Homes>>,
+    counted: bool,
+}
+
+impl Slot {
+    /// Gives the place back, inside a lock already held.
+    fn release(&mut self, homes: &mut Homes) {
+        if self.counted {
+            self.counted = false;
+            homes.reserved = homes.reserved.saturating_sub(1);
+        }
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if self.counted {
+            let homes = self.homes.clone();
+            self.release(&mut lock(&homes));
+        }
+    }
+}
+
 /// The node's map of homes to links.
 #[derive(Debug)]
 pub struct Router {
-    own: Mutex<HashMap<HomeId, Arc<LinkHandle>>>,
-    announced: Mutex<HashMap<HomeId, Holder>>,
+    homes: Arc<Mutex<Homes>>,
     answers: Mutex<HashMap<HomeId, Answer>>,
     last_epoch: Mutex<i64>,
+    connections: AtomicU64,
     node: String,
     answers_last: Duration,
 }
@@ -88,10 +139,10 @@ impl Router {
     /// An empty router for the node called `node`, whose look-up answers last `answers_last`.
     pub fn new(node: &str, answers_last: Duration) -> Self {
         Self {
-            own: Mutex::new(HashMap::new()),
-            announced: Mutex::new(HashMap::new()),
+            homes: Arc::new(Mutex::new(Homes::default())),
             answers: Mutex::new(HashMap::new()),
             last_epoch: Mutex::new(i64::MIN),
+            connections: AtomicU64::new(0),
             answers_last,
             node: node.to_owned(),
         }
@@ -105,90 +156,125 @@ impl Router {
         *last
     }
 
-    /// Records a link that authenticated here.
-    pub fn register(&self, link: Arc<LinkHandle>) -> Registered {
-        let mut registered = Registered::default();
-        if let Some(holder) = lock(&self.announced).get(&link.home)
-            && holder.newer_than(link.epoch, &link.id)
-        {
-            registered.superseded_by = Some(holder.clone());
-        }
-        lock(&self.answers).remove(&link.home);
-        let mut own = lock(&self.own);
-        let current = own.get(&link.home).cloned();
-        match current {
-            Some(current)
-                if (current.epoch, current.id.as_str()) > (link.epoch, link.id.as_str()) =>
-            {
-                // Two links for one home whose handshakes finished out of order: the later epoch stays.
-                registered.superseded_by = Some(current.holder(&self.node));
+    /// Takes a place for a link to `home` at its hello, unless `max_links` are held or promised. A home that has a
+    /// link here already gets one free: its new link takes the old one's place.
+    pub fn reserve(&self, home: &HomeId, max_links: usize) -> Option<Slot> {
+        let mut homes = lock(&self.homes);
+        let counted = !homes.own.contains_key(home);
+        if counted {
+            if homes.own.len() + homes.reserved >= max_links {
+                return None;
             }
-            _ => {
-                registered.displaced = own.insert(link.home, link);
-            }
+            homes.reserved += 1;
         }
-        registered
+        Some(Slot {
+            homes: self.homes.clone(),
+            counted,
+        })
+    }
+
+    /// Records a link that authenticated here, in its reserved place, unless a newer link for its home already
+    /// holds it here or on a peer. Decided under one lock, so no claim can arrive between the weighing and the
+    /// recording.
+    pub fn register(&self, link: Arc<LinkHandle>, mut slot: Slot) -> Registration {
+        let registration = {
+            let mut homes = lock(&self.homes);
+            slot.release(&mut homes);
+            let claimed = homes
+                .announced
+                .get(&link.home)
+                .filter(|claim| claim.holder.newer_than(link.epoch, &link.id))
+                .map(|claim| claim.holder.clone());
+            let newer_here = homes
+                .own
+                .get(&link.home)
+                .filter(|current| {
+                    (current.epoch, current.id.as_str()) > (link.epoch, link.id.as_str())
+                })
+                .map(|current| current.holder(&self.node));
+            match claimed.or(newer_here) {
+                Some(newer) => Registration::Superseded(newer),
+                None => Registration::Registered {
+                    displaced: homes.own.insert(link.home, link.clone()),
+                },
+            }
+        };
+        if matches!(registration, Registration::Registered { .. }) {
+            lock(&self.answers).remove(&link.home);
+        }
+        registration
     }
 
     /// Forgets a link that closed, unless a newer one for its home has taken its place.
     pub fn unregister(&self, home: &HomeId, link: &str) {
-        let mut own = lock(&self.own);
-        if own.get(home).is_some_and(|held| held.id == link) {
-            own.remove(home);
+        let mut homes = lock(&self.homes);
+        if homes.own.get(home).is_some_and(|held| held.id == link) {
+            homes.own.remove(home);
         }
     }
 
-    /// Records a peer's announcement. Returns this node's link for the home if the announced one is newer, which
-    /// it no longer routes to and which the caller displaces.
-    pub fn announced(&self, home: HomeId, holder: Holder) -> Option<Arc<LinkHandle>> {
+    /// A number for a peer's connection, which what it announces is kept under.
+    pub fn next_connection(&self) -> u64 {
+        self.connections.fetch_add(1, Ordering::Relaxed)
+    }
+
+    /// Records a peer's announcement, made on its connection `connection`. A link announced again, as a peer does
+    /// when its connection comes back, is kept under the newer connection. Returns this node's link for the home
+    /// if the announced one is newer, which it no longer routes to and which the caller displaces.
+    pub fn announced(
+        &self,
+        home: HomeId,
+        holder: Holder,
+        connection: u64,
+    ) -> Option<Arc<LinkHandle>> {
         lock(&self.answers).remove(&home);
-        let displaced = {
-            let mut own = lock(&self.own);
-            match own.get(&home) {
-                Some(link) if holder.newer_than(link.epoch, &link.id) => own.remove(&home),
-                _ => None,
-            }
+        let mut homes = lock(&self.homes);
+        let displaced = match homes.own.get(&home) {
+            Some(link) if holder.newer_than(link.epoch, &link.id) => homes.own.remove(&home),
+            _ => None,
         };
-        let mut announced = lock(&self.announced);
-        let newer = announced
-            .get(&home)
-            .is_none_or(|known| holder.newer_than(known.epoch, &known.link));
-        if newer && (announced.len() < MAX_ANNOUNCED || announced.contains_key(&home)) {
-            announced.insert(home, holder);
+        let newer = homes.announced.get(&home).is_none_or(|known| {
+            known.holder == holder || holder.newer_than(known.holder.epoch, &known.holder.link)
+        });
+        if newer && (homes.announced.len() < MAX_ANNOUNCED || homes.announced.contains_key(&home)) {
+            homes.announced.insert(home, Claim { holder, connection });
         }
         displaced
     }
 
-    /// Forgets what `node` announced, when the connection it announced on is gone.
-    pub fn forget_node(&self, node: &str) {
-        lock(&self.announced).retain(|_, holder| holder.node != node);
-        lock(&self.answers).retain(|_, answer| {
-            answer
-                .holder
-                .as_ref()
-                .is_none_or(|holder| holder.node != node)
-        });
+    /// Forgets what was announced on `connection`, when that connection is gone. Claims a peer made on another of
+    /// its connections stand.
+    pub fn forget_connection(&self, connection: u64) {
+        lock(&self.homes)
+            .announced
+            .retain(|_, claim| claim.connection != connection);
     }
 
     /// Forgets that `node` holds `home`, when it said it doesn't.
     pub fn forget(&self, home: &HomeId, node: &str) {
-        let mut announced = lock(&self.announced);
-        if announced
-            .get(home)
-            .is_some_and(|holder| holder.node == node)
         {
-            announced.remove(home);
+            let mut homes = lock(&self.homes);
+            if homes
+                .announced
+                .get(home)
+                .is_some_and(|claim| claim.holder.node == node)
+            {
+                homes.announced.remove(home);
+            }
         }
         lock(&self.answers).remove(home);
     }
 
     /// Where `home` can be reached, from what this node knows.
     pub fn find(&self, home: &HomeId, now: Instant) -> Known {
-        if let Some(link) = lock(&self.own).get(home) {
-            return Known::Here(link.clone());
-        }
-        if let Some(holder) = lock(&self.announced).get(home) {
-            return Known::At(holder.clone());
+        {
+            let homes = lock(&self.homes);
+            if let Some(link) = homes.own.get(home) {
+                return Known::Here(link.clone());
+            }
+            if let Some(claim) = homes.announced.get(home) {
+                return Known::At(claim.holder.clone());
+            }
         }
         let mut answers = lock(&self.answers);
         match answers.get(home) {
@@ -222,22 +308,29 @@ impl Router {
 
     /// This node's link for `home`.
     pub fn local(&self, home: &HomeId) -> Option<Arc<LinkHandle>> {
-        lock(&self.own).get(home).cloned()
+        lock(&self.homes).own.get(home).cloned()
     }
 
     /// Every link held here.
     pub fn links(&self) -> Vec<Arc<LinkHandle>> {
-        lock(&self.own).values().cloned().collect()
+        lock(&self.homes).own.values().cloned().collect()
     }
 
     /// How many links are held here.
     pub fn count(&self) -> usize {
-        lock(&self.own).len()
+        lock(&self.homes).own.len()
+    }
+
+    /// How many links are held here or promised a place.
+    pub fn held_and_reserved(&self) -> usize {
+        let homes = lock(&self.homes);
+        homes.own.len() + homes.reserved
     }
 
     /// How many announcements and answers are kept, for metrics.
     pub fn sizes(&self) -> (usize, usize) {
-        (lock(&self.announced).len(), lock(&self.answers).len())
+        let announced = lock(&self.homes).announced.len();
+        (announced, lock(&self.answers).len())
     }
 }
 
@@ -258,6 +351,21 @@ mod tests {
         }
     }
 
+    /// Registers `link` in a place reserved for it, as a link that was welcomed does.
+    fn register(router: &Router, link: Arc<LinkHandle>) -> Registration {
+        let Some(slot) = router.reserve(&link.home, usize::MAX) else {
+            panic!("a place");
+        };
+        router.register(link, slot)
+    }
+
+    fn displaced(registration: Registration) -> Option<Arc<LinkHandle>> {
+        match registration {
+            Registration::Registered { displaced } => displaced,
+            Registration::Superseded(newer) => panic!("superseded by {newer:?}"),
+        }
+    }
+
     #[test]
     fn epochs_only_go_forward() {
         let router = Router::new("eu-2", Duration::from_secs(10));
@@ -272,9 +380,9 @@ mod tests {
         let router = Router::new("eu-2", Duration::from_secs(10));
         let first = handle(home(1), "lnk_a", 1000);
         let second = handle(home(1), "lnk_b", 2000);
-        assert!(router.register(first.clone()).displaced.is_none());
-        let registered = router.register(second.clone());
-        assert!(registered.displaced.is_some_and(|old| old.id == "lnk_a"));
+        assert!(displaced(register(&router, first.clone())).is_none());
+        let older = displaced(register(&router, second.clone()));
+        assert!(older.is_some_and(|old| old.id == "lnk_a"));
         assert!(
             router
                 .local(&home(1))
@@ -288,13 +396,35 @@ mod tests {
     }
 
     #[test]
+    fn an_older_link_finishing_last_is_not_registered_over_the_newer() {
+        // Two hellos for one home, the earlier one's control stream opening last: it must not take the home, nor
+        // linger unrouted beside it.
+        let router = Router::new("eu-2", Duration::from_secs(10));
+        let newer = handle(home(1), "lnk_b", 2000);
+        let older = handle(home(1), "lnk_a", 1000);
+        assert!(displaced(register(&router, newer)).is_none());
+        let registration = register(&router, older);
+        assert!(
+            matches!(&registration, Registration::Superseded(by) if by.link == "lnk_b" && by.node == "eu-2" && by.epoch == 2000),
+            "{registration:?}"
+        );
+        assert!(
+            router
+                .local(&home(1))
+                .is_some_and(|link| link.id == "lnk_b")
+        );
+        assert_eq!(router.count(), 1);
+        assert_eq!(router.held_and_reserved(), 1);
+    }
+
+    #[test]
     fn a_newer_announcement_displaces_the_local_link_and_an_older_one_does_not() {
         let router = Router::new("eu-2", Duration::from_secs(10));
         let link = handle(home(2), "lnk_m", 5000);
-        router.register(link);
+        displaced(register(&router, link));
         assert!(
             router
-                .announced(home(2), holder("eu-1", "lnk_a", 4000))
+                .announced(home(2), holder("eu-1", "lnk_a", 4000), 1)
                 .is_none()
         );
         assert!(matches!(
@@ -302,26 +432,94 @@ mod tests {
             Known::Here(_)
         ));
         // Same epoch: the greater link id wins.
-        let displaced = router.announced(home(2), holder("eu-1", "lnk_z", 5000));
-        assert!(displaced.is_some_and(|old| old.id == "lnk_m"));
+        let older = router.announced(home(2), holder("eu-1", "lnk_z", 5000), 1);
+        assert!(older.is_some_and(|old| old.id == "lnk_m"));
         let found = router.find(&home(2), Instant::now());
         assert!(
             matches!(found, Known::At(ref at) if at.node == "eu-1"),
             "{found:?}"
         );
         // An older announcement doesn't replace a newer one.
-        router.announced(home(2), holder("eu-3", "lnk_q", 4500));
+        router.announced(home(2), holder("eu-3", "lnk_q", 4500), 2);
         assert!(
             matches!(router.find(&home(2), Instant::now()), Known::At(at) if at.node == "eu-1")
         );
-        // A link registering here after a newer one was announced elsewhere loses to it.
+        // A link registering here after a newer one was announced elsewhere loses to it, and isn't routed to.
         let late = handle(home(2), "lnk_c", 4999);
-        assert!(router.register(late).superseded_by.is_some());
-        router.forget_node("eu-1");
+        let registration = register(&router, late);
+        assert!(
+            matches!(&registration, Registration::Superseded(by) if by.link == "lnk_z" && by.node == "eu-1"),
+            "{registration:?}"
+        );
+        assert!(router.local(&home(2)).is_none());
+        assert!(
+            matches!(router.find(&home(2), Instant::now()), Known::At(at) if at.link == "lnk_z")
+        );
+        assert_eq!(router.count(), 0);
+    }
+
+    #[test]
+    fn a_peers_claims_last_as_long_as_the_connection_they_came_on() {
+        let router = Router::new("eu-2", Duration::from_secs(10));
+        let (old, live) = (router.next_connection(), router.next_connection());
+        assert_ne!(old, live);
+        router.announced(home(1), holder("eu-1", "lnk_a", 10), live);
+        router.announced(home(2), holder("eu-1", "lnk_b", 10), old);
+        router.announced(home(3), holder("eu-1", "lnk_c", 10), old);
+        // Announced again when eu-1 caught this node up on its new connection.
+        router.announced(home(3), holder("eu-1", "lnk_c", 10), live);
+        // eu-1's stale connection closing doesn't take what it announced on its live one.
+        router.forget_connection(old);
+        assert!(matches!(
+            router.find(&home(1), Instant::now()),
+            Known::At(_)
+        ));
         assert!(matches!(
             router.find(&home(2), Instant::now()),
-            Known::Here(_)
+            Known::Unknown
         ));
+        assert!(matches!(
+            router.find(&home(3), Instant::now()),
+            Known::At(_)
+        ));
+        router.forget_connection(live);
+        assert!(matches!(
+            router.find(&home(1), Instant::now()),
+            Known::Unknown
+        ));
+    }
+
+    #[test]
+    fn places_are_held_from_the_hello_until_registered_or_given_up() {
+        let router = Router::new("eu-2", Duration::from_secs(10));
+        let first = router.reserve(&home(1), 2);
+        let second = router.reserve(&home(2), 2);
+        assert!(first.is_some() && second.is_some());
+        // Two hellos welcomed and not yet registered fill a node of two.
+        assert!(router.reserve(&home(3), 2).is_none());
+        drop(second);
+        let Some(third) = router.reserve(&home(3), 2) else {
+            panic!("a place given back is taken again");
+        };
+        let Some(first) = first else {
+            panic!("a place");
+        };
+        displaced(router.register(handle(home(1), "lnk_a", 1), first));
+        assert_eq!(router.held_and_reserved(), 2);
+        // A home with a link here gets a place for its next link free: it replaces the old.
+        assert!(router.reserve(&home(1), 2).is_some());
+        assert!(router.reserve(&home(4), 2).is_none());
+        drop(third);
+        assert_eq!(router.held_and_reserved(), 1);
+        // A link that is superseded gives its place back too.
+        let Some(slot) = router.reserve(&home(1), 2) else {
+            panic!("a place");
+        };
+        assert!(matches!(
+            router.register(handle(home(1), "lnk_0", 0), slot),
+            Registration::Superseded(_)
+        ));
+        assert_eq!(router.held_and_reserved(), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -344,7 +542,7 @@ mod tests {
         assert!(matches!(router.find(&home(4), start), Known::Unknown));
         // An announcement replaces a "nowhere" answer at once.
         router.remember(home(5), None, start);
-        router.announced(home(5), holder("eu-2", "lnk_b", 2));
+        router.announced(home(5), holder("eu-2", "lnk_b", 2), 0);
         assert!(matches!(router.find(&home(5), start), Known::At(_)));
         assert_eq!(router.sizes(), (1, 0));
     }

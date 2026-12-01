@@ -1,15 +1,15 @@
 //! A node going away (PROTOCOL.md §3.9): readiness fails at once, connections are still taken for the grace period,
-//! then links are told `draining` and the listener closes; what's in flight carries on until nothing is left or
-//! the timeout cuts it.
+//! then links are told `draining` and the listener closes; what's in flight carries on, each link closing once its
+//! streams have, until nothing is left or the timeout cuts it.
 
 mod common;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
-use althar_relay::config::DrainSettings;
+use althar_relay::{config::DrainSettings, drain::Phase};
 use common::*;
 use serde_json::json;
-use tokio::{io::AsyncReadExt, net::TcpStream, time::Instant};
+use tokio::{io::AsyncReadExt, net::TcpStream, sync::Notify, time::Instant};
 
 fn bundle() -> Option<Vec<u8>> {
     Some(signed_bundle(|_| {}))
@@ -63,13 +63,70 @@ async fn a_draining_node_fails_readiness_tells_its_links_and_stops_once_nothing_
     assert_eq!(node.metric("althar_relay_draining").await, Some(1.0));
     // What's in flight carries on.
     assert!(echo_round(&mut stream, b"during").await);
-    // The client finishes and the home links elsewhere: nothing is left, so the node stops well before its timeout.
+    // The client finishes: the link has no streams left, so the node closes it, and with nothing left it stops
+    // well before its timeout.
     drop(stream);
-    drop(home);
+    assert!(home.ends_within(Duration::from_secs(5)).await);
+    // Read from the node itself: its admin port goes once it stops.
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            node.node.metrics.link_closes.get("drained").get() == 1
+        })
+        .await
+    );
     let started = Instant::now();
     let stopped = tokio::time::timeout(Duration::from_secs(5), running.stopped()).await;
     assert!(stopped.is_ok(), "the node stops once nothing is left");
     assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn a_link_that_comes_up_while_the_node_drains_is_told_at_once() {
+    let world = World::new();
+    let mut node = world.start(
+        draining(Duration::from_millis(100), Duration::from_secs(10)),
+        bind(false).await,
+        bundle(),
+    );
+    // Welcomed while the node serves; its control stream opens only once the node has told its links to go.
+    let answer = Arc::new(Notify::new());
+    let options = HomeOptions {
+        answer_after: Some(answer.clone()),
+        ..HomeOptions::default()
+    };
+    let mut home = match link(&world, node.public, options).await {
+        Ok(linked) => linked.home(),
+        Err(error) => panic!("the home links: {error}"),
+    };
+    let Some(running) = node.running.take() else {
+        panic!("a running node");
+    };
+    running.drain();
+    let reached = tokio::time::timeout(
+        Duration::from_secs(5),
+        node.node.lifecycle.reached(Phase::Draining),
+    )
+    .await;
+    assert!(reached.is_ok());
+    // It holds no link yet, and nothing is flowing, but it waits for the one still starting.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(node.node.lifecycle.phase(), Phase::Draining);
+    answer.notify_one();
+    assert_eq!(
+        home.next_control(Duration::from_secs(5)).await,
+        Some(json!({"type": "draining"}))
+    );
+    // It has no streams: it closes once its home has had a moment to hear, and the node stops.
+    assert!(home.ends_within(Duration::from_secs(5)).await);
+    // Read from the node itself: its admin port goes once it stops.
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            node.node.metrics.link_closes.get("drained").get() == 1
+        })
+        .await
+    );
+    let stopped = tokio::time::timeout(Duration::from_secs(5), running.stopped()).await;
+    assert!(stopped.is_ok(), "the node stops once nothing is left");
 }
 
 #[tokio::test]

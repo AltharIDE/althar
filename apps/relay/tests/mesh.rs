@@ -1,10 +1,15 @@
 //! Two nodes of a region: a client reaching a home linked to the other node, found by announcement or by asking,
-//! a newer link on one node displacing the older on the other, and the mesh port refusing what isn't a peer.
+//! a newer link on one node displacing the older on the other whichever comes up first, and the mesh port refusing
+//! what isn't a peer.
 
 mod common;
 
 use std::{sync::Arc, time::Duration};
 
+use althar_relay::{
+    router::Known,
+    time::{Clock, Timestamp},
+};
 use bytes::Bytes;
 use common::*;
 use http::{Method, Request, StatusCode};
@@ -12,11 +17,22 @@ use rustls::{
     ClientConfig,
     pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject},
 };
-use tokio::{io::AsyncReadExt, net::TcpStream};
+use tokio::{io::AsyncReadExt, net::TcpStream, time::Instant};
 use tokio_rustls::TlsConnector;
 
 fn bundle() -> Option<Vec<u8>> {
     Some(signed_bundle(|_| {}))
+}
+
+/// What a peer posts to announce a link for `home` that authenticated on `node` at `epoch`.
+fn announcement(home: &str, node: &str, epoch: i64) -> String {
+    serde_json::json!({
+        "home": home,
+        "link": format!("lnk_{}", "ab".repeat(16)),
+        "node": node,
+        "epoch": epoch,
+    })
+    .to_string()
 }
 
 /// Nodes eu-1 and eu-2, each the other's peer, connected.
@@ -114,7 +130,7 @@ async fn a_node_that_missed_the_announcement_asks_its_peers_and_keeps_the_answer
         })
         .await
     );
-    a.node.router.forget_node("eu-2");
+    a.node.router.forget(&home_id(), "eu-2");
     assert!(reaches_home(&world, a.public, "eu").await);
     assert_eq!(
         a.metric("althar_relay_peer_lookups_total{result=\"found\"}")
@@ -192,6 +208,10 @@ async fn a_newer_link_on_one_node_displaces_the_older_on_the_other() {
     let (a, b) = two_nodes(&world).await;
     let mut older = linked(&world, &a, HomeOptions::default()).await;
     let mut newer = linked(&world, &b, HomeOptions::default()).await;
+    let newer_id = newer.welcome["link"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
     let told = older.next_control(Duration::from_secs(5)).await;
     assert_eq!(
         told.as_ref().map(|frame| frame["type"].clone()),
@@ -218,6 +238,66 @@ async fn a_newer_link_on_one_node_displaces_the_older_on_the_other() {
             .await,
         Some(1.0)
     );
+    // eu-2's link keeps the home and is told nothing, though eu-1 announced its older one.
+    assert!(
+        b.node
+            .router
+            .local(&home_id())
+            .is_some_and(|link| link.id == newer_id)
+    );
+    assert_eq!(newer.next_control(Duration::from_millis(300)).await, None);
+}
+
+#[tokio::test]
+async fn a_link_older_than_a_peers_claim_is_told_displaced_and_never_routed_to() {
+    let world = World::new();
+    let (a, _b) = two_nodes(&world).await;
+    let Some(mesh) = a.mesh else {
+        panic!("a mesh port");
+    };
+    let peer = mesh_client(&world, mesh, Some(world.mesh.issue(&["eu-2"]))).await;
+    let Ok(peer) = peer else {
+        panic!("a peer connects: {:?}", peer.err());
+    };
+    // eu-2 holds a link for the home that authenticated later than any link to eu-1 now can.
+    let later = world.clock.now().millis() + 3_600_000;
+    assert_eq!(
+        post_link(
+            peer.clone(),
+            announcement(&home_id().to_string(), "eu-2", later)
+        )
+        .await,
+        Ok(StatusCode::NO_CONTENT)
+    );
+    let mut home = match link(&world, a.public, HomeOptions::default()).await {
+        Ok(linked) => linked.home(),
+        Err(error) => panic!("the home links: {error}"),
+    };
+    let told = home.next_control(Duration::from_secs(5)).await;
+    assert_eq!(
+        told,
+        Some(serde_json::json!({
+            "type": "displaced",
+            "at": Timestamp::from_millis(later).to_string(),
+        }))
+    );
+    assert!(home.ends_within(Duration::from_secs(5)).await);
+    assert!(a.node.router.local(&home_id()).is_none());
+    assert_eq!(a.node.router.held_and_reserved(), 0);
+    assert!(matches!(
+        a.node.router.find(&home_id(), Instant::now()),
+        Known::At(holder) if holder.node == "eu-2"
+    ));
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            a.metric("althar_relay_link_closes_total{reason=\"displaced\"}")
+                .await
+                == Some(1.0)
+                && a.metric("althar_relay_links").await == Some(0.0)
+        })
+        .await
+    );
+    drop(peer);
 }
 
 #[tokio::test]
@@ -339,15 +419,7 @@ async fn the_mesh_port_answers_only_configured_peers() {
     };
     assert_eq!(look_up(peer.clone()).await, Ok(StatusCode::NOT_FOUND));
     // A peer announces only its own links.
-    let announce = |node: &str| {
-        serde_json::json!({
-            "home": home_id().to_string(),
-            "link": format!("lnk_{}", "ab".repeat(16)),
-            "node": node,
-            "epoch": 1,
-        })
-        .to_string()
-    };
+    let announce = |node: &str| announcement(&home_id().to_string(), node, 1);
     assert_eq!(
         post_link(peer.clone(), announce("eu-3")).await,
         Ok(StatusCode::FORBIDDEN)
@@ -365,8 +437,35 @@ async fn the_mesh_port_answers_only_configured_peers() {
             .await,
         Some(1.0)
     );
-    // What a peer announced lasts as long as the connection it announced on.
+    // What a peer announced lasts as long as the connection it announced on. A peer whose connection is replaced
+    // announces again on the new one, and that outlasts the old.
+    let other_home = format!("home_{}", "cd".repeat(16));
+    assert_eq!(
+        post_link(peer.clone(), announcement(&other_home, "eu-2", 1)).await,
+        Ok(StatusCode::NO_CONTENT)
+    );
+    let again = mesh_client(&world, mesh, Some(world.mesh.issue(&["eu-2"]))).await;
+    let Ok(again) = again else {
+        panic!("the peer connects again: {:?}", again.err());
+    };
+    assert_eq!(
+        post_link(again.clone(), announce("eu-2")).await,
+        Ok(StatusCode::NO_CONTENT)
+    );
     drop(peer);
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            a.metric("althar_relay_table_entries{table=\"announcements\"}")
+                .await
+                == Some(1.0)
+        })
+        .await
+    );
+    assert!(matches!(
+        a.node.router.find(&home_id(), Instant::now()),
+        Known::At(holder) if holder.node == "eu-2"
+    ));
+    drop(again);
     assert!(
         eventually(Duration::from_secs(5), || async {
             a.metric("althar_relay_table_entries{table=\"announcements\"}")

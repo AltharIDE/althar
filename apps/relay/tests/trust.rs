@@ -1,5 +1,6 @@
 //! Trust as a node lives it: bundles fetched over HTTPS and kept on disk across a restart, an older one refused, a
-//! revocation closing a live link, and a lapsed bundle stopping new links while the ones up stay.
+//! revocation closing a live link, a bundle taken while a link starts checked against it, and a lapsed bundle
+//! stopping new links while the ones up stay.
 
 mod common;
 
@@ -22,7 +23,7 @@ use rustls::{
     pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject},
 };
 use serde_json::json;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Notify};
 use tokio_rustls::TlsAcceptor;
 
 /// An HTTPS server for `localhost` that serves whatever `served` holds (503 while it's empty), and the URL and CA
@@ -222,4 +223,40 @@ async fn a_lapsed_bundle_refuses_new_links_and_keeps_those_up() {
     let refused = link(&world, node.public, HomeOptions::with_pass(pass)).await;
     assert_eq!(refused.map(Linked::refusal).ok().as_deref(), Some("trust"));
     assert!(reaches_home(&world, node.public, "eu").await);
+}
+
+#[tokio::test]
+async fn a_bundle_taken_while_a_link_starts_is_checked_against_that_link() {
+    let world = World::new();
+    let node = world.start(
+        NodeOptions::named("eu-1"),
+        bind(false).await,
+        Some(signed_bundle(|_| {})),
+    );
+    // Welcomed under seq 7; its control stream opens only once seq 8 is held.
+    let answer = Arc::new(Notify::new());
+    let options = HomeOptions {
+        answer_after: Some(answer.clone()),
+        ..HomeOptions::default()
+    };
+    let mut home = match link(&world, node.public, options).await {
+        Ok(linked) => linked.home(),
+        Err(error) => panic!("the home links: {error}"),
+    };
+    // Seq 8 keeps the pass's signing key, but only for passes issued before this one was.
+    let narrowed = signed_bundle(|bundle| {
+        bundle["seq"] = json!(8);
+        bundle["keys"][0]["until"] = json!("2026-11-30T14:00:00.000Z");
+    });
+    let offered = node.node.trust.offer(narrowed, world.clock.now()).await;
+    assert!(offered.is_ok(), "{offered:?}");
+    answer.notify_one();
+    let told = home.next_control(Duration::from_secs(5)).await;
+    assert_eq!(told, Some(json!({"type": "refused", "reason": "pass"})));
+    assert!(home.ends_within(Duration::from_secs(5)).await);
+    assert_eq!(
+        node.metric("althar_relay_link_closes_total{reason=\"pass\"}")
+            .await,
+        Some(1.0)
+    );
 }
