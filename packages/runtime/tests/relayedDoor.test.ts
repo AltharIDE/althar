@@ -292,11 +292,20 @@ describe('the relayed door', () => {
               }),
           )
         }
-        const stranger = yield* named(relayHomeName(`home_${'0'.repeat(32)}`, 'eu', DOMAIN))
-        yield* until(
-          () => stranger.destroyed || stranger.readableEnded,
-          (gone) => gone,
+        const strangerName = relayHomeName(`home_${'0'.repeat(32)}`, 'eu', DOMAIN)
+        const stranger = yield* named(strangerName)
+        // What it asks is never answered: the door has let it go already.
+        const answered = yield* Effect.promise(
+          () =>
+            new Promise<string | null>((resolve) => {
+              stranger.once('data', (data: Buffer) => resolve(data.toString()))
+              stranger.once('close', () => resolve(null))
+              stranger.write(
+                `POST /v1/connections/challenge HTTP/1.1\r\nhost: ${strangerName}\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}`,
+              )
+            }),
         )
+        assert.isNull(answered)
         // One for this home that never gets through to the API is let go after 20 seconds.
         const idle = yield* named(name.toUpperCase())
         yield* TestClock.adjust('15 seconds')

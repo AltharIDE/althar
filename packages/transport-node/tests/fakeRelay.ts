@@ -12,7 +12,6 @@ import { createServer as createTls, type TLSSocket } from 'node:tls'
 import { readRelayName, relayHomeName, relayLinkName, relayPassSigningInput, SignedRelayPass } from '@althar/contracts'
 import { Schema } from 'effect'
 
-import { RELAY_EXPORTER_LABEL, RELAY_LINK_ALPN, RELAY_PREAMBLE, RELAY_PROOF_DOMAIN, relayFrame, relayFrameReader } from '../src/relayFrames'
 import { issueCertificate, newKey } from '../src/selfSigned'
 
 /*
@@ -25,6 +24,37 @@ import { issueCertificate, newKey } from '../src/selfSigned'
  * the control stream, and a CONNECT stream for each phone that connects to
  * its client port, routed by the server name in the phone's ClientHello.
  */
+
+// The protocol's words, as PROTOCOL.md writes them: this relay takes none from the code it tests.
+const PREAMBLE = Buffer.from('ALTHAR-LINK/1\n', 'ascii')
+const ALPN = 'althar-link/1'
+const EXPORTER = 'EXPORTER-althar-relay-link'
+const PROOF = 'althar.relay-link.v1\n'
+
+/** A frame: four bytes of big-endian length, then that much JSON. */
+const frame = (message: Readonly<Record<string, unknown>>) => {
+  const body = Buffer.from(JSON.stringify(message), 'utf8')
+  const header = Buffer.alloc(4)
+  header.writeUInt32BE(body.length)
+  return Buffer.concat([header, body])
+}
+/** Frames from a stream's chunks, however they're split. */
+const frames = () => {
+  let held = Buffer.alloc(0)
+  return (chunk: Buffer): Array<Record<string, unknown>> => {
+    held = Buffer.concat([held, chunk])
+    const read: Array<Record<string, unknown>> = []
+    while (held.length >= 4 && held.length >= 4 + held.readUInt32BE(0)) {
+      const length = held.readUInt32BE(0)
+      const message = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(
+        JSON.parse(held.subarray(4, 4 + length).toString('utf8')),
+      )
+      read.push(message)
+      held = held.subarray(4 + length)
+    }
+    return read
+  }
+}
 
 export interface Authority {
   readonly certificate: string
@@ -225,9 +255,9 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
     if (!pass.regions.includes(options.region)) return { reason: 'region' }
     // With no context, as the relay exports it (Node takes undefined as none, though its types want a buffer): the home
     // passes an empty one, which TLS 1.3 makes the same, and this is where that is shown.
-    const exporter = socket.exportKeyingMaterial(32, RELAY_EXPORTER_LABEL, undefined as unknown as Buffer)
+    const exporter = socket.exportKeyingMaterial(32, EXPORTER, undefined as unknown as Buffer)
     const homeKey = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: pass.key }, format: 'jwk' })
-    const signedInput = Buffer.concat([Buffer.from(RELAY_PROOF_DOMAIN, 'utf8'), exporter])
+    const signedInput = Buffer.concat([Buffer.from(PROOF, 'utf8'), exporter])
     if (!verify(null, signedInput, homeKey, Buffer.from(hello.value.proof, 'base64url'))) return { reason: 'proof' }
     return { home: pass.home, serial: pass.serial }
   }
@@ -240,7 +270,7 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
     const control: ClientHttp2Stream | undefined =
       options.withholdControl === true ? undefined : session.request({ ':method': 'CONNECT', ':authority': 'control.althar-link:0' })
     control?.on('error', () => control.destroy())
-    const read = relayFrameReader()
+    const read = frames()
     control?.on('data', (chunk: Buffer) => {
       for (const message of read(chunk)) received.push(message)
     })
@@ -251,10 +281,10 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
       received,
       pings: 0,
       send: (message) => {
-        control?.write(relayFrame(message))
+        control?.write(frame(message))
       },
       drain: () => {
-        control?.write(relayFrame({ type: 'draining' }))
+        control?.write(frame({ type: 'draining' }))
         session.goaway(http2.NGHTTP2_NO_ERROR)
       },
       close: () => {
@@ -272,17 +302,17 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
     links.push(link)
   }
 
-  const linkServer = createTls({ cert: certificate, key, ALPNProtocols: [RELAY_LINK_ALPN], minVersion: 'TLSv1.3' }, (socket) => {
+  const linkServer = createTls({ cert: certificate, key, ALPNProtocols: [ALPN], minVersion: 'TLSv1.3' }, (socket) => {
     sockets.add(socket)
     socket.once('close', () => sockets.delete(socket))
     socket.on('error', () => socket.destroy())
     let held = Buffer.alloc(0)
     const onData = (chunk: Buffer) => {
       held = Buffer.concat([held, chunk])
-      const preamble = RELAY_PREAMBLE.length
+      const preamble = PREAMBLE.length
       if (held.length > preamble + 4 + 65_536) return void socket.destroy()
       if (held.length < preamble + 4) return
-      if (!held.subarray(0, preamble).equals(RELAY_PREAMBLE)) return void socket.destroy()
+      if (!held.subarray(0, preamble).equals(PREAMBLE)) return void socket.destroy()
       const length = held.readUInt32BE(preamble)
       if (held.length < preamble + 4 + length) return
       socket.off('data', onData)
@@ -304,8 +334,7 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
         answer: reason ?? 'welcome',
       })
       if (reason === 'silence') return
-      if (reason !== undefined || !('home' in checked))
-        return void socket.end(relayFrame({ type: 'refused', reason: reason ?? 'protocol' }))
+      if (reason !== undefined || !('home' in checked)) return void socket.end(frame({ type: 'refused', reason: reason ?? 'protocol' }))
       const answer = {
         type: 'welcome',
         protocol: 1,
@@ -316,7 +345,7 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
         region: options.region,
       }
       // HTTP/2 only once the welcome is out of the TLS layer, as the home does with its hello.
-      socket.write(relayFrame(answer), () => welcome(socket, checked.home, checked.serial))
+      socket.write(frame(answer), () => welcome(socket, checked.home, checked.serial))
     }
     socket.on('data', onData)
   })

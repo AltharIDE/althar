@@ -418,7 +418,6 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         const end = (ending: Ending) => {
           Deferred.doneUnsafe(ended, Effect.succeed(ending))
         }
-        let drained = false
         let controlOpen = false
         const server = createHttp2({
           settings: { enablePush: false, maxConcurrentStreams: 256, initialWindowSize: STREAM_WINDOW, maxHeaderListSize: 16 * 1024 },
@@ -465,12 +464,10 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
             }
             case 'draining':
               Schema.decodeUnknownSync(RelayDraining)(message)
-              drained = true
               return end({ kind: 'draining' })
             case 'displaced': {
+              // A link's first ending stands: displaced after draining is the home's own new link elsewhere, no copied key.
               const { at } = Schema.decodeUnknownSync(RelayDisplaced)(message)
-              // Displaced by the link the home made itself on leaving a draining node: that is no copied key.
-              if (drained) return
               return end({ kind: 'displaced', ...(at === undefined ? {} : { at }) })
             }
             case 'refused': {
