@@ -151,6 +151,30 @@ describe('following the thread', () => {
     ),
   )
 
+  it.effect('reads a turn’s end that waits again a time on where that read failed, though nothing else changes', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const out = printer('t')
+        let said = ''
+        let reads = 0
+        const done = { id: 'a', kind: 'agent_message', turn: 'u1', sequence: 1, content: { text: 'Done' } }
+        // Read, then failing once as its time is up, then read again.
+        const read = Effect.suspend(() =>
+          (reads += 1) === 2
+            ? Effect.fail(new ApiError({ reason: 'RequestFailed', message: 'Althar could not complete this action.' }))
+            : Effect.succeed(thread({ items: [done], turns: [{ id: 'u1' }] })),
+        )
+        const tell = yield* inOrder(out, read, (text) => (said += text), messageOf, Duration.seconds(1))
+        tell({ _tag: 'Changed' })
+        yield* TestClock.adjust(Duration.seconds(1))
+        assert.strictEqual(said, 'Done\n! RequestFailed: Althar could not complete this action.\n')
+        yield* TestClock.adjust(Duration.seconds(1))
+        assert.strictEqual(reads, 3)
+        assert.strictEqual(said, 'Done\n! RequestFailed: Althar could not complete this action.\n— completed\n')
+      }),
+    ),
+  )
+
   it.live('watches again from the last change it heard, saying once that it stopped and once that it is back', () =>
     Effect.scoped(
       Effect.gen(function* () {

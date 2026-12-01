@@ -65,7 +65,8 @@ export interface LocalIO {
 /**
  * Opens the folder as a project, starts the task and its agent, and talks to
  * it until the person quits. `signedIn` checks an agent's own sign-in before
- * the task is handed to it.
+ * the task is handed to it. Ended, by /quit, the terminal closing or Ctrl-C,
+ * it writes what it was told first.
  */
 export const localSession = (
   { host, api }: { readonly host: Host; readonly api: AttachedApi },
@@ -98,6 +99,15 @@ export const localSession = (
     // the first time a watch hears it.
     const tell = yield* inOrder(out, api.GetThread({ threadId, limit: 100 }), write, messageOf)
     yield* Effect.forkScoped(watching((since) => api.Watch({ since, deltas: true }), first.cursor, threadId, tell, messageOf))
+    // As the session ends, however it ends, what was said before is written first, as lines piped in end with the last one's
+    // answer, and a turn's end that waits is said as the thread tells it then.
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        const done = yield* Deferred.make<void>()
+        tell({ _tag: 'Settled', done })
+        yield* Effect.ignore(Effect.timeout(Deferred.await(done), Duration.seconds(5)))
+      }),
+    )
     // The CLI's own lines from here on take their place after what was heard before them, on a line of their own.
     const say = (text: string) => tell({ _tag: 'Said', text })
     say(HELP)
@@ -200,11 +210,6 @@ export const localSession = (
     for (;;) {
       const outcome = yield* Effect.exit(handle(parseLine(yield* Queue.take(io.lines))))
       if (Exit.isFailure(outcome)) say(`! ${messageOf(outcome.cause)}`)
-      else if (outcome.value === 'quit') {
-        // What was said before the person left is printed first, as lines piped in end with the last one's answer.
-        const done = yield* Deferred.make<void>()
-        tell({ _tag: 'Settled', done })
-        return yield* Effect.ignore(Effect.timeout(Deferred.await(done), Duration.seconds(5)))
-      }
+      else if (outcome.value === 'quit') return
     }
-  })
+  }).pipe(Effect.scoped)

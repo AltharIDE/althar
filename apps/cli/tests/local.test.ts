@@ -120,6 +120,49 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
   ),
 )
 
+it.live('says a turn’s end that waits as the session is stopped from outside, as Ctrl-C does', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // A thread whose turn has ended, with nothing yet to say how it went: its end waits.
+      const snapshot = {
+        threadId: 't',
+        cursor: 0,
+        task: { worktree: '/tmp/w', branch: 'b' },
+        session: null,
+        attention: [],
+        items: [{ id: 'm', kind: 'agent_message', turn: 'u1', sequence: 1, content: { text: 'All done.' } }],
+        turns: [{ id: 'u1' }],
+      }
+      const api = {
+        OpenProject: () => Effect.succeed({ id: 'p', name: 'meridian', repository: '/tmp/meridian' }),
+        CreateTask: () => Effect.succeed({ threadId: 't' }),
+        GetThread: () => Effect.succeed(snapshot),
+        StartSession: () => Effect.succeed('s'),
+        Watch: () => Stream.never,
+      } as unknown as AttachedApi
+      const host = { allowFolder: () => Effect.succeed('grant') } as unknown as Host
+      const lines = yield* Queue.unbounded<string>()
+      let said = ''
+      const session = yield* Effect.forkScoped(
+        localSession(
+          { host, api },
+          { folder: '/tmp/meridian', task: 'Deploy', agent: 'codex' },
+          { lines, write: (text) => void (said += text) },
+          () => Effect.void,
+        ),
+      )
+      yield* until(
+        Effect.sync(() => said),
+        (text) => text.includes('/quit'),
+        'the session to start',
+      )
+      assert.notInclude(said, '— completed')
+      yield* Fiber.interrupt(session)
+      assert.include(said, '— completed\n')
+    }),
+  ),
+)
+
 it.live('says an answer to a permission as it goes, and takes it back where it didn’t go through', () =>
   Effect.scoped(
     Effect.gen(function* () {

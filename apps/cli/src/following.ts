@@ -79,10 +79,11 @@ export const inOrder = (
               for (const turnId of step.settle ?? []) settling.delete(turnId)
               settle = [...settle, ...(step.settle ?? [])]
               if (taken[at + 1]?._tag === 'Changed') continue
-              const wasRead = yield* printed(settle)
+              yield* printed(settle)
               settle = []
-              // Each turn whose end it holds now, read again to settle it once its time is up.
-              const fresh = wasRead ? out.holding.filter((turnId) => !settling.has(turnId)) : []
+              // Each turn whose end it holds, read again to settle it once its time is up: after a read that failed too, a
+              // time on, so a turn's end isn't left for the next change to say.
+              const fresh = out.holding.filter((turnId) => !settling.has(turnId))
               for (const turnId of fresh) settling.add(turnId)
               if (fresh.length > 0)
                 yield* Effect.forkChild(
