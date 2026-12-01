@@ -19,6 +19,7 @@ import { Queries } from '../src/Queries'
 import * as Runtime from '../src/Runtime'
 import { Secrets } from '../src/Secrets'
 import { Setups } from '../src/Setups'
+import { retitleTask } from '../src/taskTitle'
 import { addItem } from '../src/threads'
 import { fakeAgents, fakeConnectors, repository, ROOMY, runtime, settle, until } from './support'
 
@@ -31,24 +32,52 @@ import { fakeAgents, fakeConnectors, repository, ROOMY, runtime, settle, until }
  * still reads through other services, which read on the writer (docs/plans/refactor.md, 1.5).
  */
 
-/** How many cards were worked out since it was last asked, as their spans say: none, where every card read was kept. */
+/** The statement a board reads its tasks with, once a read. */
+const BOARD_ROWS = 'SELECT k.id, k.state, k.created_at, k.settled_at, k.kept_at, w.path AS worktree'
+
+/**
+ * How many cards were worked out since it was last asked, as their spans say: none, where every card read was kept; how
+ * many boards were read; and how many times a lane said where the store stands.
+ */
 const workedOut = () => {
   let cards = 0
+  let boards = 0
+  let versions = 0
   const tracer = Tracer.make({
     span(options) {
       if (options.name === 'Queries.card') cards += 1
-      return new Tracer.NativeSpan(options)
+      const span = new Tracer.NativeSpan(options)
+      const end = span.end.bind(span)
+      span.end = (endTime, exit) => {
+        end(endTime, exit)
+        const text = span.attributes.get('db.query.text')
+        if (typeof text === 'string' && text.includes(BOARD_ROWS)) boards += 1
+        if (span.name === 'ReadLane.version') versions += 1
+      }
+      return span
     },
   })
+  const taken = (read: () => number, reset: () => void) => () => {
+    const counted = read()
+    reset()
+    return counted
+  }
   return {
     layer: Layer.succeed(Tracer.Tracer, tracer),
-    since: () => {
-      const worked = cards
-      cards = 0
-      return worked
-    },
+    since: taken(
+      () => cards,
+      () => (cards = 0),
+    ),
+    boards: taken(
+      () => boards,
+      () => (boards = 0),
+    ),
+    versions: () => versions,
   }
 }
+
+/** A picture, as an agent's screenshot names it. */
+const PICTURE = { sha256: 'a'.repeat(64), mediaType: 'image/png', bytes: 1, width: 1, height: 1, name: 'view.png' }
 
 /** A folder of the test's own, removed after. */
 const inFolder = <A, E, R>(within: (folder: string) => Effect.Effect<A, E, R>) => {
@@ -253,6 +282,24 @@ describe('a screen’s reads', () => {
       Effect.gen(function* () {
         const queries = yield* Queries
         const { projectId, made } = yield* tasks('One', 'Two', 'Three', 'Four')
+        // Each thread with a report whose screenshot its gallery hasn't kept, read eight times at once: each read finds its
+        // gallery behind and keeps it on the writer, one after another, while the rest read on the readers.
+        for (const one of made)
+          yield* addItem({ projectId: projectId as ProjectId, threadId: one.threadId }, 'step_result', {
+            step: 'implement',
+            gallery: { mode: 'patch' },
+            evidence: [{ kind: 'screenshot', view: one.threadId, caption: 'A view', picture: PICTURE }],
+          })
+        const threads = yield* Effect.all(Array.from({ length: 8 }, () => made.map((one) => queries.thread(one.threadId))).flat(), {
+          concurrency: 'unbounded',
+        }).pipe(Effect.provideService(Database.ReadPriority, 'interactive'))
+        for (const thread of threads) {
+          assert.deepEqual(
+            thread.gallery?.shots.map((shot) => shot.key),
+            [thread.threadId],
+          )
+          assert.strictEqual(thread.gallery?.revision, thread.reports.at(-1)?.sequence)
+        }
         yield* kept(
           projectId,
           made.map((one) => one.taskId),
@@ -273,6 +320,51 @@ describe('a screen’s reads', () => {
         )
         assert.deepEqual(answers.slice(0, 9), ['One', 'Two', 'Three', 'Four', 4, 4, 1, 1, 4])
         assert.lengthOf(answers, 72)
+      }),
+    ),
+  )
+
+  it.live('share a board read under way where the readers say nothing was committed since it began, and only then', () =>
+    onDisk((traced) =>
+      Effect.gen(function* () {
+        const queries = yield* Queries
+        const sql = yield* SqlClient.SqlClient
+        const { read } = yield* Database.ReadLane
+        const { projectId, made } = yield* tasks('Shared')
+        yield* kept(
+          projectId,
+          made.map((one) => one.taskId),
+          traced,
+        )
+        const interactive = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideService(effect, Database.ReadPriority, 'interactive')
+        // Three windows read it on the same change: it is read once, and each has it.
+        traced.boards()
+        const boards = yield* interactive(
+          Effect.all([queries.board(projectId), queries.board(projectId), queries.board(projectId)], { concurrency: 'unbounded' }),
+        )
+        assert.strictEqual(traced.boards(), 1)
+        assert.deepStrictEqual(boards[1], boards[0])
+        assert.deepStrictEqual(boards[2], boards[0])
+        // One held up on its lane, behind a slow statement, after it said where the store stood: a write committed then
+        // makes the next read its own, which has the write.
+        const slow = sql`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3000000) SELECT count(*) AS n FROM c`
+        const before = yield* interactive(Effect.forkChild(read(slow)))
+        yield* Effect.yieldNow
+        const said = traced.versions()
+        const first = yield* interactive(Effect.forkChild(queries.board(projectId)))
+        yield* Effect.yieldNow
+        const holding = yield* interactive(Effect.forkChild(read(slow)))
+        yield* until(Effect.sync(traced.versions), (versions) => versions > said, 'the first read to say where the store stood')
+        yield* retitleTask({ envelope: yield* Runtime.envelope('task.retitle', {}), taskId: made[0]!.taskId, title: 'Shared, renamed' })
+        const second = yield* interactive(queries.board(projectId))
+        assert.deepEqual(
+          second.tasks.map((task) => task.title),
+          ['Shared, renamed'],
+        )
+        yield* Fiber.join(first)
+        yield* Fiber.join(before)
+        yield* Fiber.join(holding)
+        assert.strictEqual(traced.boards(), 2)
       }),
     ),
   )
