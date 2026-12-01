@@ -21,7 +21,9 @@ import type { useAgentTools } from './useAgentTools'
  * agents' own settings as this computer's agents keep it, which main adds
  * once the person says so in a dialog of the system's (main/homes/servers.ts),
  * saying which variables the home needs set too; a skill added here from
- * GitHub, at the very commit the person approved here. Added, the home's
+ * GitHub, staged there at the commit the person approved here and approved
+ * only where its files are the very ones approved here (their tree's hash),
+ * so a commit GitHub now gives otherwise isn't. Added, the home's
  * list has them and the line goes. Nothing shows in this computer's own
  * window, or where nothing's missing.
  */
@@ -39,7 +41,7 @@ export const fromThisComputerText = {
     ].join(' '),
   skills: (count: number) => `${count === 1 ? 'From' : 'Each from'} GitHub, at the version you approved here.`,
   add: (count: number, home: string) => (count === 1 ? `Add it to ${home}` : `Add them to ${home}`),
-  /** A skill whose commit GitHub no longer gives as it was approved here. */
+  /** A skill whose commit GitHub no longer gives with the files approved here. */
   changed: (name: string) => `${name} isn’t on GitHub as you approved it here, so it wasn’t added.`,
 }
 
@@ -208,9 +210,10 @@ export function SkillsFromThisComputer({
           missing.filter((one) => names.includes(one.name)),
           async (skill): Promise<string | null> => {
             try {
-              // At the commit approved here, which the home's card must be of before it is approved there.
+              // At the commit approved here, whose files on the home's card must be the very ones approved here before it is approved there.
               const card = await client.stageSkill({ repo: skill.repo, ref: skill.sha, subpath: skill.subpath })
-              if (card.source.sha !== skill.sha || !card.installable) return fromThisComputerText.changed(skill.name)
+              if (card.source.sha !== skill.sha || card.treeHash !== skill.treeHash || !card.installable)
+                return fromThisComputerText.changed(skill.name)
               const { repo, ref, sha, subpath } = card.source
               await client.approveSkill({ id: card.id, repo, ref, sha, subpath, treeHash: card.treeHash, replace: false })
               return null

@@ -802,10 +802,10 @@ describe('the skills the window lists', () => {
 })
 
 describe('the skills this computer offers a home', () => {
-  it.live('are those added from GitHub and kept on, each at the commit approved here', () => {
+  it.live('are those added from GitHub and kept on, each at the commit and with the files approved here', () => {
     const root = mkdtempSync(join(tmpdir(), 'althar-skills-own-'))
     return Effect.gen(function* () {
-      yield* Effect.promise(async () => {
+      const hash = yield* Effect.promise(async () => {
         await install(root, 'own-folder', skill('own-folder'))
         const hash = await run(putObject(root, tree(skill('frontend-design'))))
         const fromGitHub = (id: string, active: boolean) => ({
@@ -823,9 +823,11 @@ describe('the skills this computer offers a home', () => {
         installs = withInstall(installs, fromGitHub('frontend-design', true))
         installs = withInstall(installs, fromGitHub('turned-off', false))
         await run(writeInstalls(root, installs))
+        return hash
       })
+      // With the hash of its files as approved here, which the home's must match before it is approved there.
       assert.deepStrictEqual(yield* ownSkills, [
-        { name: 'frontend-design', repo: 'anthropics/skills', subpath: 'skills/frontend-design', sha: 'a'.repeat(40) },
+        { name: 'frontend-design', repo: 'anthropics/skills', subpath: 'skills/frontend-design', sha: 'a'.repeat(40), treeHash: hash },
       ])
     }).pipe(Effect.provide(runtime(':memory:', {}, { skills: { root } })))
   })

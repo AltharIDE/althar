@@ -181,17 +181,18 @@ export const ownServers = Effect.gen(function* () {
   return [...found.values()]
 })
 
-/** A skill the person added here from GitHub: by its name, where it came from, and the commit they approved. */
+/** A skill the person added here from GitHub: by its name, where it came from, the commit they approved, and its files' hash then. */
 export interface OwnSkill {
   readonly name: string
   readonly repo: string
   readonly subpath: string
   readonly sha: string
+  readonly treeHash: string
 }
 
 /**
- * The skills the person added here from GitHub and keeps on, each by its name, where it came from and the commit they
- * approved: what a window on another computer's home offers to add there, at that commit. None where this runtime keeps
+ * The skills the person added here from GitHub and keeps on, each by its name, where it came from, the commit they
+ * approved and the hash of its files then: what a window on another computer's home offers to add there, as it was. None where this runtime keeps
  * no store or can't read it; one whose files can't be read isn't offered.
  */
 export const ownSkills = Effect.gen(function* () {
@@ -201,7 +202,7 @@ export const ownSkills = Effect.gen(function* () {
   // One added from where it can be fetched again is the one with where it came from and its commit.
   return skills.flatMap((skill): ReadonlyArray<OwnSkill> =>
     skill.active && !('problem' in skill) && skill.repo !== null && skill.subpath !== null && skill.sha !== null
-      ? [{ name: skill.id, repo: skill.repo, subpath: skill.subpath, sha: skill.sha }]
+      ? [{ name: skill.id, repo: skill.repo, subpath: skill.subpath, sha: skill.sha, treeHash: skill.treeHash }]
       : [],
   )
 })

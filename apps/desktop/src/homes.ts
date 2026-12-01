@@ -35,12 +35,13 @@ export interface ServerHere {
   readonly name: string
   readonly reads: ReadonlyArray<string>
 }
-/** A skill the person added on this computer from GitHub: by its name, where it came from, and the commit they approved. */
+/** A skill the person added on this computer from GitHub: by its name, where it came from, the commit they approved, and its files' hash then. */
 export interface OwnSkill {
   readonly name: string
   readonly repo: string
   readonly subpath: string
   readonly sha: string
+  readonly treeHash: string
 }
 /** A project on a home, as a window on that home last read it: what Manage homes draws it by. */
 export interface HomeProject {

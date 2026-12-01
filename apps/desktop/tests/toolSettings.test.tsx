@@ -361,15 +361,16 @@ describe('Settings › Skills', () => {
       stageSkill: vi.fn(async ({ repo, ref, subpath }: { repo: string; ref: string; subpath: string }) => ({
         ...skillCard,
         id: subpath.split('/').at(-1) ?? '',
-        // GitHub gives the commit asked for, but for one whose history was rewritten since.
-        source: { ...skillCard.source, repo, ref, subpath, sha: subpath.endsWith('rewritten') ? 'b'.repeat(40) : ref },
+        // GitHub gives the commit asked for by its id, but for one whose files there aren't those approved here.
+        source: { ...skillCard.source, repo, ref, subpath, sha: ref },
+        treeHash: subpath.endsWith('rewritten') ? 'e'.repeat(64) : skillCard.treeHash,
       })),
       approveSkill: vi.fn(async () => installedSkill),
     })
     const own = [
-      { name: 'pdf', repo: 'anthropics/skills', subpath: 'skills/pdf', sha: approved },
-      { name: 'release-notes', repo: 'acme/agent-skills', subpath: 'skills/release-notes', sha: approved },
-      { name: 'rewritten', repo: 'acme/agent-skills', subpath: 'skills/rewritten', sha: approved },
+      { name: 'pdf', repo: 'anthropics/skills', subpath: 'skills/pdf', sha: approved, treeHash: skillCard.treeHash },
+      { name: 'release-notes', repo: 'acme/agent-skills', subpath: 'skills/release-notes', sha: approved, treeHash: skillCard.treeHash },
+      { name: 'rewritten', repo: 'acme/agent-skills', subpath: 'skills/rewritten', sha: approved, treeHash: skillCard.treeHash },
     ]
     withServices(<Settings at="skills" />, client, {
       ...fakeHost(),
@@ -378,7 +379,7 @@ describe('Settings › Skills', () => {
     const line = await main().findByRole('note')
     expect(line.textContent).toContain('not on studio: release-notes and rewritten')
     await userEvent.click(within(line).getByRole('button', { name: 'Add them to studio' }))
-    // Each staged on the home at the commit approved here; only the one GitHub still gives as it was is approved there.
+    // Each staged on the home at the commit approved here; only the one whose files are those approved here is approved there.
     await waitFor(() => expect(main().getByRole('note').textContent).toContain('rewritten isn’t on GitHub as you approved it here'))
     expect(client.stageSkill).toHaveBeenCalledWith({ repo: 'acme/agent-skills', ref: approved, subpath: 'skills/release-notes' })
     expect(client.approveSkill).toHaveBeenCalledOnce()
