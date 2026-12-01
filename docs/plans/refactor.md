@@ -508,7 +508,8 @@ process (3.7).
   taken to have every call, as before. Wherever a client meets its home's
   version (a local endpoint, an HTTPS challenge, an SSH host, which now says
   the version it serves, a pairing code, the desktop's check of an SSH home,
-  `GetConnectionInfo`), another one says This home runs a newer (or older)
+  the runtime's refusal of a client's first call), another one says This home
+  runs a newer (or older)
   Althar than this one, and which to update, where it said the home couldn't be
   trusted, the code was invalid, or to update both; a home's window says it
   under the home's name, not on the page for its own runtime. A nudge's kind

@@ -9,6 +9,7 @@ import {
   type MessageSender,
   Api,
   API_CALLS,
+  API_VERSION,
   ApiError,
   GOAL_LENGTH,
   GOAL_ROUNDS,
@@ -584,6 +585,40 @@ describe('the API', () => {
           (yield* Effect.flip(client.ReadDocument({ threadId: coordinator.threadId, path: 'docs/notes.md' }))).reason,
           'NotFound',
         )
+      }),
+    ),
+  )
+
+  it.live('refuses a client of another major version before any call, saying which of the two to update', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { context } = yield* connected()
+        for (const [version, words] of [
+          [API_VERSION + 1, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
+          [API_VERSION - 1, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
+        ] as const) {
+          // Through the runtime's own middleware, as a window or a phone of that version meets it.
+          const channel = new MessageChannel()
+          yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+          yield* Effect.forkScoped(
+            Layer.launch(
+              connection(
+                emitterPort(channel.port1, (data) => data),
+                { kind: 'window' },
+              ),
+            ).pipe(Effect.provideContext(context)),
+          )
+          const protocol = yield* Layer.build(
+            clientProtocol(
+              emitterPort(channel.port2, (data) => data),
+              version,
+            ),
+          )
+          const other = yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
+          const refused = yield* Effect.flip(other.GetConnectionInfo({}))
+          assert.instanceOf(refused, ApiError)
+          assert.deepInclude(refused, { reason: 'ApiVersionMismatch', message: words, clientVersion: version, runtimeVersion: API_VERSION })
+        }
       }),
     ),
   )

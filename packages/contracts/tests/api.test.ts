@@ -745,7 +745,8 @@ describe('the API', () => {
         assert.strictEqual(refused.reason, API_VERSION_MISMATCH)
         assert.strictEqual(refused.clientVersion, API_VERSION + 1)
         assert.strictEqual(refused.runtimeVersion, API_VERSION)
-        assert.include(refused.message, `version ${API_VERSION + 1}`)
+        // In the words a client says of a home of another version: the client's is the newer.
+        assert.strictEqual(refused.message, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.')
 
         // Not saying is refused too, and the same for every call.
         assert.strictEqual(apiVersionRefusal({})?.reason, API_VERSION_MISMATCH)
