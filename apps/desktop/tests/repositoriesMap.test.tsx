@@ -206,7 +206,7 @@ describe('a repository cloned into a project that has some', () => {
     // Put away while GitHub is still being asked; then GitHub answers.
     await userEvent.click(toggle)
     started({ flowId: 'flow_late', kind: 'browser', url: 'https://github.com/login/oauth/authorize' })
-    await waitFor(() => expect(client.cancelSignIn).toHaveBeenCalledWith('flow_late'))
+    await waitFor(() => expect(client.cancelSignIn).toHaveBeenCalledWith({ flowId: 'flow_late' }))
     expect(open).not.toHaveBeenCalled()
     // Opened again, it starts afresh: no walk left from before.
     await userEvent.click(toggle)

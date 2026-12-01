@@ -916,7 +916,7 @@ describe('a project’s trackers, in its settings', () => {
       setProjectTracker: vi.fn(async (_projectId: string, next: ProjectTracker | null) => {
         bound = next
       }),
-      listContainers: vi.fn(async (connectionId: string) =>
+      listContainers: vi.fn(async ({ connectionId }: { connectionId: string }) =>
         connectionId === 'conn_fnt' ? [{ id: 'team-f', key: 'FNT', name: 'Fintech' }] : [],
       ),
     })
@@ -1266,7 +1266,7 @@ const gitlabToo: Parameters<typeof fakeClient>[0] = {
       },
     ],
   })),
-  getConnectGuide: vi.fn(async (service: Service) => ({
+  getConnectGuide: vi.fn(async ({ service }: { service: Service }) => ({
     service,
     places: [],
     clis: [{ product: 'gitlab' as const, webUrl: 'https://gitlab.com', tool: 'glab' as const, account: 'you', scopes: ['api'] }],
@@ -1370,7 +1370,7 @@ describe('a project’s repositories, in its settings', () => {
     const connect = screen.getByRole('button', { name: 'Connect GitLab' })
     await userEvent.click(connect)
     const dialog = within(await screen.findByRole('dialog', { name: 'GitLab' }))
-    expect(client.getConnectGuide).toHaveBeenCalledWith('gitlab')
+    expect(client.getConnectGuide).toHaveBeenCalledWith({ service: 'gitlab' })
     const ways = await dialog.findByRole('group', { name: 'Ways to connect GitLab' })
     expect(within(ways).getByRole('button', { name: /Use glab’s sign-in/ })).toBeTruthy()
     // A step in and back, then Escape at its ways closes it.

@@ -1327,7 +1327,12 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getSignIn: vi.fn(async () => ({ state: 'waiting' as const })),
     connectToken: vi.fn(async () => connectionList.connections[0] ?? githubConnection),
     getConnectGuide: vi.fn(async () => githubGuide),
-    findServer: vi.fn(async (_service, webUrl: string) => ({ product: null, webUrl, reason: 'unreachable' as const, tokenPage: null })),
+    findServer: vi.fn(async ({ webUrl }: { webUrl: string }) => ({
+      product: null,
+      webUrl,
+      reason: 'unreachable' as const,
+      tokenPage: null,
+    })),
     connectCli: vi.fn(async () => githubConnection),
     checkConnection: vi.fn(async () => githubCheck),
     getProjectTracker: vi.fn(async (): Promise<ProjectTracker | null> => null),

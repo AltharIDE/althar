@@ -61,7 +61,7 @@ describe('connections', () => {
     await connect(0)
     // gh is signed in on this Mac, so its sign-in is a way in, beside a token.
     const ways = await screen.findByRole('group', { name: 'Ways to connect GitHub' })
-    expect(client.getConnectGuide).toHaveBeenCalledWith('github')
+    expect(client.getConnectGuide).toHaveBeenCalledWith({ service: 'github' })
     expect(within(ways).getByRole('button', { name: /Use gh’s sign-in\s*Signed in as you on this Mac/ })).toBeTruthy()
     expect(within(ways).getByRole('button', { name: /Make a token\s*On GitHub’s token page, opened filled in/ })).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Connect GitHub' })).toBeTruthy()
@@ -76,7 +76,7 @@ describe('connections', () => {
     expect(await screen.findByText('Signed in as you')).toBeTruthy()
     vi.mocked(client.listConnections).mockResolvedValue(connectionList)
     await userEvent.click(screen.getByRole('button', { name: 'Disconnect GitHub' }))
-    expect(client.disconnect).toHaveBeenCalledWith('conn1')
+    expect(client.disconnect).toHaveBeenCalledWith({ connectionId: 'conn1' })
     await waitFor(() => expect(screen.queryByText('Signed in as you')).toBeNull())
   })
 
@@ -107,7 +107,7 @@ describe('connections', () => {
 
     // What it can do, as GitHub says.
     expect(await screen.findByRole('heading', { name: 'Connected as you' })).toBeTruthy()
-    expect(client.checkConnection).toHaveBeenCalledWith('conn1')
+    expect(client.checkConnection).toHaveBeenCalledWith({ connectionId: 'conn1' })
     const can = screen.getByRole('list', { name: 'What GitHub lets Althar do' })
     // Named by its owner and name, so the owner isn't a fact beside it.
     expect(within(can).getByText('Reaches northwind/meridian-api')).toBeTruthy()
@@ -193,7 +193,7 @@ describe('connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Use this sign-in' }))
     expect(await screen.findByText('gh isn’t signed in to github.com on this Mac.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Use this sign-in' }))
-    expect(client.connectCli).toHaveBeenLastCalledWith('github', 'https://github.com', undefined)
+    expect(client.connectCli).toHaveBeenLastCalledWith({ product: 'github', webUrl: 'https://github.com' })
     expect(await screen.findByRole('heading', { name: 'Connected as you' })).toBeTruthy()
     expect(screen.getByText('gh’s token; it runs out when gh’s does.')).toBeTruthy()
     // Another way goes back to the ways.
@@ -255,7 +255,7 @@ describe('connections', () => {
   it('connects a company’s own server by its address, asking what answers there', async () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     const { client } = fakeClient({
-      findServer: vi.fn(async (_service, webUrl: string) =>
+      findServer: vi.fn(async ({ webUrl }: { webUrl: string }) =>
         webUrl.includes('meridian')
           ? {
               product: 'github' as const,
@@ -423,7 +423,7 @@ describe('connections', () => {
     await userEvent.click(
       await screen.findByRole('button', { name: /Continue with GitHub\s*Approve in your browser, then let Althar into northwind/ }),
     )
-    expect(client.startSignIn).toHaveBeenCalledWith('github', 'https://github.com', undefined)
+    expect(client.startSignIn).toHaveBeenCalledWith({ product: 'github', webUrl: 'https://github.com' })
     expect(await screen.findByText('ABCD-1234')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Type this code on GitHub' })).toBeTruthy()
     expect(open).toHaveBeenCalledWith('https://github.com/login/device', '_blank')
@@ -455,7 +455,7 @@ describe('connections', () => {
     expect(client.startSignIn).toHaveBeenCalledTimes(2)
     await userEvent.click(screen.getByRole('button', { name: 'Another way' }))
     expect(await screen.findByRole('group', { name: 'Ways to connect GitHub' })).toBeTruthy()
-    expect(client.cancelSignIn).toHaveBeenCalledWith('flow1')
+    expect(client.cancelSignIn).toHaveBeenCalledWith({ flowId: 'flow1' })
     open.mockRestore()
   })
 
@@ -530,7 +530,7 @@ describe('connections', () => {
       expiresAt: '2026-10-11T10:00:00.000Z',
     }
     await act(async () => started.answer(0, { ...device, flowId: 'first' }))
-    expect(client.cancelSignIn).toHaveBeenCalledWith('first')
+    expect(client.cancelSignIn).toHaveBeenCalledWith({ flowId: 'first' })
     await act(async () => started.answer(1, { ...device, flowId: 'second', userCode: 'WXYZ-0000' }))
     expect(await within(panel).findByText('WXYZ-0000')).toBeTruthy()
 
@@ -603,7 +603,7 @@ describe('connections', () => {
     expect(screen.getAllByText('mate.kokai99')).toHaveLength(2)
     // Each disconnects on its own, its Disconnect named for it.
     await userEvent.click(screen.getByRole('button', { name: 'Disconnect FNT' }))
-    await waitFor(() => expect(client.disconnect).toHaveBeenCalledWith('conn6'))
+    await waitFor(() => expect(client.disconnect).toHaveBeenCalledWith({ connectionId: 'conn6' }))
     // Another workspace is the first one's walk in again, not a server's.
     expect(screen.queryByRole('button', { name: 'Add a server' })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Add a workspace' }))
@@ -1523,7 +1523,7 @@ describe('a project, reaching outside', () => {
       ),
       listConnections: vi.fn(async () => ({ ...connectionList, connections: [githubConnection] })),
       // Linear's walk starts from nothing of GitHub's.
-      getConnectGuide: vi.fn(async (service: Service) =>
+      getConnectGuide: vi.fn(async ({ service }: { service: Service }) =>
         service === 'github' ? githubGuide : { service, places: [], clis: [], email: null, tokenPages: [] },
       ),
     })

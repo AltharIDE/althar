@@ -168,7 +168,7 @@ export const reads = (client: Client) => ({
     queryOptions({ queryKey: keys.projectTracker(projectId), queryFn: () => client.getProjectTracker(projectId) }),
   // Asked of the tracker itself, so kept a while: its teams change slowly.
   containers: (connectionId: string) =>
-    queryOptions({ queryKey: keys.containers(connectionId), queryFn: () => client.listContainers(connectionId), staleTime: 60_000 }),
+    queryOptions({ queryKey: keys.containers(connectionId), queryFn: () => client.listContainers({ connectionId }), staleTime: 60_000 }),
   hostRepositories: (connectionId: string) =>
     queryOptions({
       queryKey: keys.hostRepositories(connectionId),

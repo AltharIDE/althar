@@ -223,23 +223,23 @@ describe('the client', () => {
 
   it('asks what connecting starts from, and is told what it can’t do, in words', async () => {
     const { client } = await connected()
-    const guide = await client.getConnectGuide('linear')
+    const guide = await client.getConnectGuide({ service: 'linear' })
     expect([guide.places, guide.clis, guide.tokenPages.map((page) => page.product)]).toEqual([[], [], ['linear']])
-    expect(await client.findServer('jira', 'not a host')).toMatchObject({ product: null, reason: 'invalid' })
+    expect(await client.findServer({ service: 'jira', webUrl: 'not a host' })).toMatchObject({ product: null, reason: 'invalid' })
     // gh's sign-in goes nowhere but over HTTPS to an instance Althar knows.
-    expect(messageOf(await client.connectCli('github', 'http://github.com').catch((error: unknown) => error))).toBe(
+    expect(messageOf(await client.connectCli({ product: 'github', webUrl: 'http://github.com' }).catch((error: unknown) => error))).toBe(
       "Althar only gives gh's sign-in to a server it knows, over HTTPS. http://github.com isn't one.",
     )
     // A connection to sign in again, or to check, that isn't there.
     await Promise.all(
       [
-        client.connectCli('github', 'https://github.com', 'conn_gone'),
-        client.startSignIn('github', 'https://github.com', 'conn_gone'),
-        client.checkConnection('conn_gone'),
+        client.connectCli({ product: 'github', webUrl: 'https://github.com', connectionId: 'conn_gone' }),
+        client.startSignIn({ product: 'github', webUrl: 'https://github.com', connectionId: 'conn_gone' }),
+        client.checkConnection({ connectionId: 'conn_gone' }),
         client.connectToken({ product: 'linear', token: 'lin_api_x', connectionId: 'conn_gone' }),
       ].map((call) => expect(call).rejects.toBeInstanceOf(ApiError)),
     )
-    await expect(client.startSignIn('trello')).rejects.toBeInstanceOf(ApiError)
+    await expect(client.startSignIn({ product: 'trello' })).rejects.toBeInstanceOf(ApiError)
     await client.close()
   })
 

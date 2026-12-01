@@ -37,10 +37,6 @@ import {
   clientProtocol,
   LANE_HEADER,
   THREAD_ITEMS_AT_ONCE,
-  type ConnectGuide,
-  type ConnectionCheck,
-  type ConnectionSummary,
-  type FoundServer,
   type CoordinatorSnapshot,
   type CodeFound,
   type CodePlace,
@@ -59,7 +55,6 @@ import {
   type ModelRoom,
   type PlanUsage,
   type OutputText,
-  type Product,
   type ProjectInk,
   type ProjectTracker,
   type PlaceOutcome,
@@ -68,16 +63,12 @@ import {
   type ProjectRepository,
   type ReviewVerdict,
   type PlanStep,
-  type Service,
-  type SignInStart,
-  type SignInState,
   type Status,
   type TaskEnd,
   type TaskList,
   type ThreadItem,
   type ThreadSnapshot,
   type UndoTurnResult,
-  type TrackerContainer,
   type WatchEvent,
   type Launch,
   type OfferedRefs,
@@ -372,20 +363,6 @@ interface Written {
   /** Posts a review the lead drafted, or one that wasn't posted, again: its card says how it went. */
   readonly postReviewDraft: (draftId: string) => Promise<void>
   readonly discardReviewDraft: (draftId: string) => Promise<void>
-  /** Starts a service's own sign-in. */
-  readonly startSignIn: (product: Product, webUrl?: string, connectionId?: string) => Promise<SignInStart>
-  readonly getSignIn: (flowId: string) => Promise<SignInState>
-  readonly cancelSignIn: (flowId: string) => Promise<void>
-  /** What connecting a service starts from. */
-  readonly getConnectGuide: (service: Service) => Promise<ConnectGuide>
-  /** Which of a service's products answers at an address. */
-  readonly findServer: (service: Service, webUrl: string) => Promise<FoundServer>
-  /** Connects with gh's or glab's sign-in on this device. */
-  readonly connectCli: (product: Product, webUrl: string, connectionId?: string) => Promise<ConnectionSummary>
-  /** What a connection can do, as its service says. */
-  /** A connection's check; for one project, by its name, only where that project's work goes. */
-  readonly checkConnection: (connectionId: string, project?: string) => Promise<ConnectionCheck>
-  readonly disconnect: (connectionId: string) => Promise<void>
   /** A project's rules. */
   /** Renames a project; its mark and its worktrees' folders stay. */
   readonly renameProject: (projectId: string, name: string) => Promise<void>
@@ -395,8 +372,6 @@ interface Written {
   readonly getProjectTracker: (projectId: string) => Promise<ProjectTracker | null>
   /** Binds a project to a tracker and where its issues are filed there, or, with null, unbinds it. */
   readonly setProjectTracker: (projectId: string, tracker: ProjectTracker | null) => Promise<void>
-  /** Where issues can be filed on a connected tracker: its teams, projects or lists. */
-  readonly listContainers: (connectionId: string) => Promise<ReadonlyArray<TrackerContainer>>
   /** Removes a project from Althar: its agents stop; its folders, worktrees and branches stay. */
   readonly removeProject: (projectId: string) => Promise<void>
   readonly getRepositories: (projectId: string) => Promise<ReadonlyArray<ProjectRepository>>
@@ -889,29 +864,10 @@ export const connect = async (
     changeReviewDraft: (draftId, edit) => command((commandId) => api.ChangeReviewDraft({ commandId, draftId, ...edit })),
     postReviewDraft: (draftId) => command((commandId) => api.PostReviewDraft({ commandId, draftId })),
     discardReviewDraft: (draftId) => command((commandId) => api.DiscardReviewDraft({ commandId, draftId })),
-    startSignIn: (product, webUrl, connectionId) =>
-      command((commandId) =>
-        api.StartSignIn({
-          commandId,
-          product,
-          ...(webUrl === undefined ? {} : { webUrl }),
-          ...(connectionId === undefined ? {} : { connectionId }),
-        }),
-      ),
-    getSignIn: (flowId) => settle(api.GetSignIn({ flowId })),
-    cancelSignIn: (flowId) => command((commandId) => api.CancelSignIn({ commandId, flowId })),
-    getConnectGuide: (service) => settle(api.GetConnectGuide({ service })),
-    findServer: (service, webUrl) => settle(api.FindServer({ service, webUrl })),
-    connectCli: (product, webUrl, connectionId) =>
-      command((commandId) => api.ConnectCli({ commandId, product, webUrl, ...(connectionId === undefined ? {} : { connectionId }) })),
-    checkConnection: (connectionId, project) =>
-      settle(api.CheckConnection({ connectionId, ...(project === undefined ? {} : { project }) })),
-    disconnect: (connectionId) => command((commandId) => api.Disconnect({ commandId, connectionId })),
     renameProject: (projectId, name) => command((commandId) => api.RenameProject({ commandId, projectId, name })),
     setProjectInk: (projectId, ink) => command((commandId) => api.SetProjectInk({ commandId, projectId, ink })),
     getProjectTracker: (projectId) => settle(api.GetProjectTracker({ projectId })),
     setProjectTracker: (projectId, tracker) => command((commandId) => api.SetProjectTracker({ commandId, projectId, tracker })),
-    listContainers: (connectionId) => settle(api.ListContainers({ connectionId })),
     removeProject: (projectId) => command((commandId) => api.RemoveProject({ commandId, projectId })),
     getRepositories: (projectId) => settle(api.GetRepositories({ projectId })),
     addRepositories: (projectId, grant) => command((commandId) => api.AddRepositories({ commandId, projectId, grant })),
