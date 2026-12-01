@@ -14,7 +14,7 @@ import { answer, handPort, hear, tell } from '../ipc'
 import { homeController, type HomeUsageEvent } from './controller'
 import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
-import { ADD, addTo, askDialog, ownSkillsIn, shownOf } from './servers'
+import { ADD, addTo, askDialog, ownSkillsIn, PRESSED_AGAIN, shownOf } from './servers'
 import { homePictures } from './pictures'
 import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
 import { homePartition, homeWindowAllows } from './policy'
@@ -531,9 +531,10 @@ export const startHomeConnections = ({
       ),
     )
     if (response !== ADD) return { cancelled: true, failed: [] }
-    // Within a limit, and given up as the window or its connection goes: the window then says the home didn't answer.
+    // Within a limit, and given up as the window or its connection goes: the window then says the home didn't answer. Pressed
+    // again meanwhile, the first add is given up quietly: the new one says what came of it.
     const caller = event.sender.id
-    adding.get(caller)?.abort()
+    adding.get(caller)?.abort(PRESSED_AGAIN)
     const abort = new AbortController()
     adding.set(caller, abort)
     try {

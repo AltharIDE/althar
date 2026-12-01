@@ -81,8 +81,18 @@ const OwnSkillSaid = Schema.Struct({
 export const ownSkillsIn = (said: unknown): ReadonlyArray<OwnSkill> | null =>
   Schema.decodeUnknownOption(Schema.Array(OwnSkillSaid))(said).pipe(Option.getOrNull)
 
-/** What the window is told where the home didn't answer in time, or its window or connection went meanwhile. */
-export const HOME_SILENT = 'The home didn’t answer, so nothing more was added. Try again once it’s connected.'
+/** What the window is told where the home didn't open a connection in time, or its window or connection went meanwhile: nothing was sent. */
+export const HOME_SILENT = 'The home didn’t answer, so nothing was added. Try again once it’s connected.'
+
+/**
+ * What the window is told where the home took a server but didn't answer in time: it may have been added there all the
+ * same, as the home may still be at it; nothing after it was sent.
+ */
+export const homeSilentOn = (name: string) =>
+  `The home didn’t answer about ${name}: it may have been added or not, and nothing after it was sent. Look at the home’s list before you add it again.`
+
+/** Why an add was given up where the person pressed Add again: the new press says what came of it, the first nothing more. */
+export const PRESSED_AGAIN = Symbol('pressed again')
 
 /**
  * How long a home has to open a connection for the servers, and to take each of them: each of its agents' own
@@ -110,7 +120,8 @@ const abortedBy = (signal: AbortSignal) =>
 /**
  * Adds each server to the home in turn, through the port given, to the agents given: what went wrong with any, in words.
  * One the home doesn't answer within `each` milliseconds, or answers after `signal` is aborted, ends it: the rest aren't
- * sent, and it says the home didn't answer.
+ * sent, and it says the home didn't answer about that one, which may have been added all the same; unless the person
+ * pressed Add again (`PRESSED_AGAIN`), whose press says what came of it.
  */
 export const addThrough = (
   port: Electron.MessagePortMain,
@@ -136,7 +147,7 @@ export const addThrough = (
             ),
           )
           if (Exit.isFailure(added)) failed.push(said(added.cause))
-          else if (Option.isNone(added.value)) return [...failed, HOME_SILENT]
+          else if (Option.isNone(added.value)) return signal.reason === PRESSED_AGAIN ? failed : [...failed, homeSilentOn(server.name)]
         }
         return failed
       }),
@@ -175,7 +186,7 @@ export const addTo = async (
       (late) => late.close(),
       () => undefined,
     )
-    return [HOME_SILENT]
+    return signal.reason === PRESSED_AGAIN ? [] : [HOME_SILENT]
   } finally {
     clearTimeout(timer)
     signal.removeEventListener('abort', giveUp)

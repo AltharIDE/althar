@@ -6,7 +6,19 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Layer } from 'effect'
 import { RpcServer } from 'effect/rpc'
 
-import { ADD, addThrough, addTo, askDialog, askText, HOME_SILENT, ownSkillsIn, shownOf, variablesOf } from '../src/main/homes/servers'
+import {
+  ADD,
+  addThrough,
+  addTo,
+  askDialog,
+  askText,
+  HOME_SILENT,
+  homeSilentOn,
+  ownSkillsIn,
+  PRESSED_AGAIN,
+  shownOf,
+  variablesOf,
+} from '../src/main/homes/servers'
 
 /*
  * This computer's MCP servers, added to a home by main itself: a window is
@@ -106,16 +118,35 @@ describe('this computer’s servers, added to a home by main', () => {
     ),
   )
 
-  it.live('gives up on a home that never answers, says so, and sends it nothing more', () =>
+  it.live('gives up on a home that never answers, says the one it was at may have been added, and sends it nothing more', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const there = yield* home([], true)
         const failed = yield* Effect.promise(() => addThrough(there.port, [github, docs], ['claude'], new AbortController().signal, 50))
-        assert.deepStrictEqual(failed, [HOME_SILENT])
+        assert.deepStrictEqual(failed, [homeSilentOn('github')])
+        assert.include(failed[0], 'may have been added or not')
         assert.deepStrictEqual(
           there.added.map((one) => one.server.name),
           ['github'],
         )
+      }),
+    ),
+  )
+
+  it.live('gives up quietly where the person pressed Add again: the new press says what came of it', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const there = yield* home([], true)
+        const first = new AbortController()
+        const adding = addThrough(there.port, [github, docs], ['claude'], first.signal, 60_000)
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+        first.abort(PRESSED_AGAIN)
+        assert.deepStrictEqual(yield* Effect.promise(() => adding), [])
+        const never = () => new Promise<Electron.MessagePortMain>(() => {})
+        const opening = new AbortController()
+        const opened = addTo(never, [github], ['claude'], opening.signal, { open: 60_000, each: 60_000 })
+        opening.abort(PRESSED_AGAIN)
+        assert.deepStrictEqual(yield* Effect.promise(() => opened), [])
       }),
     ),
   )
