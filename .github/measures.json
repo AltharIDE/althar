@@ -73,8 +73,8 @@
       "baseline": 7
     },
     "runtime-writer-reads": {
-      "what": "Reads in packages/runtime/src/queries that run on the store's writer: a `run(…)` not given `onReaders(…)` at once (queries/kit.ts), in code and comments alike. A screen's read runs on the store's readers, off the thread that answers the person (docs/plans/refactor.md, 1.5); one on the writer says why on its line: what the ledger wakes inside the transaction that wrote (the change feed, the card watcher, what Nudges counts), what a command reads, and what no screen reads. A new read written on the writer raises it.",
-      "baseline": 7
+      "what": "Reads in packages/runtime/src/queries that run on the store's writer: a `run(…)` not given `onReaders(…)` at once (queries/kit.ts), in code and comments alike. A screen's read runs on the store's readers, off the thread that answers the person (docs/plans/refactor.md, 1.5); one on the writer says why on its line: the change feed and what Nudges counts, which have nothing new until a write commits, and what a command reads. A new read written on the writer raises it.",
+      "baseline": 4
     }
   },
   "tracked": {

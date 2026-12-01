@@ -201,7 +201,7 @@ export const homeReads = (
     projects: run(onReaders(projects)),
     home: (since, deviceId, cached = false) =>
       run(onReaders(homes(`${since ?? ''} ${deviceId ?? ''} ${cached}`, home(since, deviceId, cached)))),
-    // Read by Nudges as the ledger wakes it, which may be inside the transaction that wrote: only the writer waits for its commit.
+    // Read by Nudges as the feed grows, not by a screen: like the feed, it has nothing new until a write commits.
     waiting: run(waiting),
   } satisfies Partial<Queries['Service']>
 }
