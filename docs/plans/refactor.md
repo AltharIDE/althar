@@ -132,31 +132,52 @@ Guard the wire and remove the busywork that made every later step expensive.
   statement in it, to the writer. The screens' reads take it: a task's thread
   and the coordinator's, their items, output and documents, the board and its
   older settled cards, the home and the projects, the tasks, a card, and the
-  code a thread names, its diffs, findings and line comments. A full lane no
-  longer refuses a statement as busy: past 32 it waits for room, in order, and
-  never runs on the writer. A store in memory has no readers, so its reads run
-  on the writer with `query_only` on, and every test that reads a screen fails
-  one that writes. The timing: a read after a command sees what it did, as a
+  code a thread names, its diffs, findings and line comments; and so does the
+  card watcher, whose cards they wait for. A full lane no longer refuses a
+  statement as busy: past 32 it waits for room, in order, and never runs on
+  the writer. A store in memory has no readers, so its reads run on the
+  writer with `query_only` on, and every test that reads a screen fails one
+  that writes. The timing: a read after a command sees what it did, as a
   command answers once committed; a read during a write sees what was
   committed before it, where it used to wait for the write, and the feed says
-  to read again. On a small store, idle, a board read took 107 ms on the
-  readers against 78 on the writer, and a thread 17 against 10, but the
-  runtime's thread was free throughout, where the writer held it throughout.
-  On the writer stay, each saying why: the change feed, the card watcher and
-  what Nudges counts, which the ledger wakes inside the transaction that
-  wrote, and the line comments a message keeps as it is sent; their count is
-  a measure. Left: a screen's read still makes a few statements on the
-  writer, which wait for a write under way: what it reads through another
-  service (Changes, Busy, Sessions, Limits), as each holds its own client,
-  the part of it in a transaction (a thread's gallery, kept as it is read),
-  the count the board and the home share a read under way by, and the feed
-  position the API checks after it; the feed and the watcher can move once the
-  ledger wakes them after the commit (`afterCommit`); each statement is a
-  round trip through the runtime's thread, so a read of many small statements
-  takes longer while that thread is busy, which the by-hand responsiveness run
-  should time on a store of the person's size, and the lane could send the
-  worker a few at once; and the coordinator's `list_tasks` and `read_task`
-  read pull requests on the writer.
+  to read again, now only once a write is committed (`Ledger.listen` wakes
+  after the commit, never for one rolled back). A read under way is shared
+  by where the readers see the store stand (`ReadLane.version`), on its own
+  lane, and an answer's feed position is checked on the readers, so neither
+  waits for a write; a thread's gallery is kept on the writer only where it
+  is behind its reports. On the writer stay, each saying why: the change feed
+  and what Nudges counts, which have nothing new until a write commits, and
+  the line comments a message keeps as it is sent; their count is a measure.
+  Improved on the way: a lane sends its worker up to eight statements at
+  once, which it reads one after another without waiting for the runtime's
+  thread between them; a reader keeps 2,000 prepared statements, the one used
+  longest ago going first, where it kept 64, the oldest made going first; it
+  waits for a lock as long as the writer, where it gave up at 100 ms; the
+  readers close after the writer again; and the log says when a read waited
+  a quarter of a second or more for room, and when a worker stopped under its
+  reads. On a store of 30 tasks, its cards worked out on every read, a board
+  read took 78 ms (128 sending one at a time, 85 keeping 64 statements, 88 on
+  the writer) and a thread 18 (12 on the writer); with the runtime's thread
+  kept 80% busy, a board took 177 ms (750 one at a time, 96 on the writer,
+  which held the thread throughout) and a thread 95 (14). Left: what a
+  screen's read reads through another service runs on the writer, as each
+  service holds its own client, and waits for a write under way: a card
+  worked out afresh reads through Changes (conflicts, fixes, what is in the
+  person's hands) and Busy, and a thread and the coordinator's through
+  Sessions (`placement`, `retryable`), Coordinator and Changes; a kept card
+  doesn't. Moving them needs each method checked for what it writes outside a
+  transaction, and several swallow a failure (`orElseSucceed`), so one missed
+  would show a wrong card rather than fail; a service's own run helpers
+  provide the writer again under any one moved. A read that is mostly one
+  statement after another (a thread) takes a turn of the runtime's thread for
+  each, so it is slower while that thread is busy, where the writer answered
+  it at once but held the thread: fewer, larger statements would help. A
+  statement whose reader gave up still runs once sent, and a slow one holds
+  its lane, though only its lane, where on the writer it held every call;
+  stopping a worker whose running statement's reader gave up, with others
+  behind it, would free it. The by-hand responsiveness run should time it all
+  on a store of the person's size. The coordinator's `list_tasks` and
+  `read_task` still read pull requests on the writer.
 - **1.6 A desktop client derived from the RPC groups (M).** Hand-written code
   stays for the half-dozen calls that combine others; one feature at a time.
   Landed: the client makes a method of every call from the contract, and every
@@ -507,7 +528,7 @@ work in flight follows, rather than a refactor under it.
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
 | Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
-| Screens' reads on the writer | 27 on 1 Dec, 7 after 1.5's first slice | `measures.json` |
+| Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
