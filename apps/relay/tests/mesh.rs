@@ -147,6 +147,46 @@ async fn a_node_that_missed_the_announcement_asks_its_peers_and_keeps_the_answer
 }
 
 #[tokio::test]
+async fn a_stale_announcement_is_forgotten_and_answered_as_an_absent_home() {
+    let world = World::new();
+    let (a, b) = two_nodes(&world).await;
+    let home = linked(&world, &b, HomeOptions::default()).await;
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            a.metric("althar_relay_table_entries{table=\"announcements\"}")
+                .await
+                == Some(1.0)
+        })
+        .await
+    );
+    // The home goes; nothing tells eu-1, which still thinks eu-2 holds it.
+    drop(home);
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            b.node.router.count() == 0
+        })
+        .await
+    );
+    let error = client(&world, a.public, &home_name("eu"), &[b"h2"], None)
+        .await
+        .err();
+    assert_eq!(
+        error.as_ref().and_then(alert_of),
+        Some(rustls::AlertDescription::UnrecognisedName)
+    );
+    assert_eq!(
+        a.metric("althar_relay_table_entries{table=\"announcements\"}")
+            .await,
+        Some(0.0)
+    );
+    assert_eq!(
+        a.metric("althar_relay_streams_opened_total{result=\"refused\"}")
+            .await,
+        Some(1.0)
+    );
+}
+
+#[tokio::test]
 async fn a_newer_link_on_one_node_displaces_the_older_on_the_other() {
     let world = World::new();
     let (a, b) = two_nodes(&world).await;

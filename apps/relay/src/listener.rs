@@ -235,13 +235,15 @@ async fn passthrough(
                 _ => "failed",
             };
             node.metrics.streams_opened.get(result).inc();
+            debug!(%home, %error, client = %node.shown(client), "couldn't open the client's stream");
             if let (Route::At(holder), OpenError::Refused(http::StatusCode::NOT_FOUND)) =
                 (&route, &error)
             {
-                // The peer no longer holds the home: forget it, so the next client asks again.
+                // The peer no longer holds the home, which nothing has told the client yet: forget the peer's
+                // claim, so the next client asks again, and answer as for any home that isn't linked.
                 node.router.forget(&home, &holder.node);
+                return unrecognized(&node, socket, client).await;
             }
-            debug!(%home, %error, client = %node.shown(client), "couldn't open the client's stream");
             return;
         }
     };

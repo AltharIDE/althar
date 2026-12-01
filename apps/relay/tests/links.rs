@@ -186,6 +186,9 @@ async fn a_full_node_refuses_links_as_busy() {
         refused(&world, &node, HomeOptions::with_pass(other)).await,
         "busy"
     );
+    // The home itself linking again takes no more room: its new link replaces the old.
+    let _again = linked(&world, &node, HomeOptions::default()).await;
+    assert_eq!(node.node.router.count(), 1);
 }
 
 #[tokio::test]

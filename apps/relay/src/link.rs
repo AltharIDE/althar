@@ -350,7 +350,10 @@ fn check(
     if !keys::verify(&pass.pass.key, &message, &proof) {
         return Err((Refusal::Proof, "proof doesn't verify"));
     }
-    if node.router.count() >= node.config.limits.max_links {
+    // A home linking again replaces its own link, so it takes no more room.
+    if node.router.count() >= node.config.limits.max_links
+        && node.router.local(&pass.pass.home).is_none()
+    {
         return Err((Refusal::Busy, "at max_links"));
     }
     Ok(pass)
