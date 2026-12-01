@@ -42,7 +42,7 @@ describe('following the thread', () => {
         tell({ _tag: 'Changed' })
         tell({ _tag: 'Changed' })
         tell({ _tag: 'Answered', decision: 'allow' })
-        tell({ _tag: 'Heard', event: streaming('m2', 'After') })
+        tell({ _tag: 'Heard', event: streaming('m2', 'After', { sequence: 3 }) })
         tell({ _tag: 'Said', text: '● Watching the thread again.' })
         yield* until(
           Effect.sync(() => reads),
@@ -57,8 +57,9 @@ describe('following the thread', () => {
           (text) => text.endsWith('again.\n'),
           'the rest',
         )
-        assert.strictEqual(said, 'Before\n→ ls\n  ✓ ls\n— completed\n  allowed\nAfter\n● Watching the thread again.\n')
-        assert.strictEqual(reads, 1)
+        // The turn's end waits for the thread to say how it went, until the next turn's message: read again first, it says it.
+        assert.strictEqual(said, 'Before\n→ ls\n  ✓ ls\n  allowed\n— completed\nAfter\n● Watching the thread again.\n')
+        assert.strictEqual(reads, 2)
       }),
     ),
   )
@@ -84,6 +85,39 @@ describe('following the thread', () => {
           'the second read',
         )
         assert.strictEqual(said, '! RequestFailed: Althar could not complete this action.\nHeard\nBack')
+      }),
+    ),
+  )
+
+  it.effect('reads a turn’s end that waits again once its time is up, and says it as the thread tells it then', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const out = printer('t')
+        let said = ''
+        let reads = 0
+        const done = { id: 'a', kind: 'agent_message', turn: 'u1', sequence: 1, content: { text: 'Done' } }
+        const failed = {
+          id: 'f',
+          kind: 'notice',
+          turn: 'u1',
+          sequence: 2,
+          content: { source: 'agent', severity: 'error', title: 'It failed', description: null, failure: 'transient' },
+        }
+        // Read first before the notice that says the turn failed is kept, then with it.
+        const read = Effect.sync(() => {
+          reads += 1
+          return thread({ items: reads === 1 ? [done] : [done, failed], turns: [{ id: 'u1' }] })
+        })
+        const tell = yield* inOrder(out, read, (text) => (said += text), messageOf, Duration.seconds(1))
+        tell({ _tag: 'Changed' })
+        yield* TestClock.adjust(Duration.millis(999))
+        assert.strictEqual(said, 'Done')
+        yield* TestClock.adjust(Duration.millis(1))
+        assert.strictEqual(said, 'Done\n! It failed\n— failed (transient)\n')
+        assert.strictEqual(reads, 2)
+        // Said, it isn't read again for it.
+        yield* TestClock.adjust(Duration.seconds(5))
+        assert.strictEqual(reads, 2)
       }),
     ),
   )

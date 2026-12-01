@@ -15,42 +15,74 @@ import type { Printer } from './printer'
  */
 export type Step =
   | { readonly _tag: 'Heard'; readonly event: WatchEvent }
-  | { readonly _tag: 'Changed' }
+  /** To `settle` the end of these turns, which waited for the thread to say how they went, as it tells it now. */
+  | { readonly _tag: 'Changed'; readonly settle?: ReadonlyArray<string> }
   | { readonly _tag: 'Answered'; readonly decision: 'allow' | 'reject' }
   /** A line of the CLI's own, without its line break. */
   | { readonly _tag: 'Said'; readonly text: string }
   /** Everything told before it printed, as the person leaves. */
   | { readonly _tag: 'Settled'; readonly done: Deferred.Deferred<void> }
 
+/** How long a turn's end waits for the thread to say how it went, at most, before it is said as the thread tells it then. */
+export const HOLD = Duration.seconds(1)
+
 /**
  * Prints each step in the order it came: what the watch heard as it is, and a change as the thread reads again in its
  * place, so nothing heard after a change comes out before what the change brought, however long the read takes. Changes
- * in a row are read once. A read that fails says so, and the next change reads again.
+ * in a row are read once. A read that fails says so, and the next change reads again. A turn's end the printer holds
+ * (`holding`) is read again, to settle, `hold` after; and before what a later turn says, or the person leaving.
  */
 export const inOrder = (
   out: Printer,
   read: Effect.Effect<ThreadSnapshot, unknown>,
   write: (text: string) => void,
   failed: (cause: Cause.Cause<unknown>) => string,
+  hold: Duration.Duration = HOLD,
 ) =>
   Effect.gen(function* () {
     const steps = yield* Queue.unbounded<Step>()
+    /** The thread read and printed, or what went wrong; whether it was read. */
+    const printed = (settle: boolean | ReadonlyArray<string>) =>
+      read.pipe(
+        Effect.map((thread) => {
+          write(out.read(thread, settle))
+          return true
+        }),
+        Effect.catch((error) => Effect.sync(() => write(out.said(`! ${failed(Cause.fail(error))}`))).pipe(Effect.as(false))),
+      )
+    // The turns whose end a read to settle is on its way for.
+    const settling = new Set<string>()
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.gen(function* () {
           const taken = yield* Queue.takeAll(steps)
+          let settle: Array<string> = []
           for (const [at, step] of taken.entries()) {
-            if (step._tag === 'Heard') write(out.heard(step.event))
-            else if (step._tag === 'Said') write(out.said(step.text))
+            if (step._tag === 'Heard') {
+              if (out.holds(step.event)) yield* printed(true)
+              write(out.heard(step.event))
+            } else if (step._tag === 'Said') write(out.said(step.text))
             else if (step._tag === 'Answered') write(out.answered(step.decision))
-            else if (step._tag === 'Settled') yield* Deferred.succeed(step.done, undefined)
-            else if (taken[at + 1]?._tag !== 'Changed')
-              write(
-                yield* read.pipe(
-                  Effect.map((thread) => out.read(thread)),
-                  Effect.catch((error) => Effect.succeed(out.said(`! ${failed(Cause.fail(error))}`))),
-                ),
-              )
+            else if (step._tag === 'Settled') {
+              if (out.holding.length > 0) yield* printed(true)
+              yield* Deferred.succeed(step.done, undefined)
+            } else {
+              for (const turnId of step.settle ?? []) settling.delete(turnId)
+              settle = [...settle, ...(step.settle ?? [])]
+              if (taken[at + 1]?._tag === 'Changed') continue
+              const wasRead = yield* printed(settle)
+              settle = []
+              // Each turn whose end it holds now, read again to settle it once its time is up.
+              const fresh = wasRead ? out.holding.filter((turnId) => !settling.has(turnId)) : []
+              for (const turnId of fresh) settling.add(turnId)
+              if (fresh.length > 0)
+                yield* Effect.forkChild(
+                  Effect.delay(
+                    Effect.sync(() => Queue.offerUnsafe(steps, { _tag: 'Changed', settle: fresh })),
+                    hold,
+                  ),
+                )
+            }
           }
         }),
       ),

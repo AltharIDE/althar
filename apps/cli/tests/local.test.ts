@@ -93,16 +93,17 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
       assert.include(said, 'There is no /dance.')
       assert.include(said, 'No permission is waiting.')
 
-      // A turn stopped here ends interrupted, whether a message stops it or the session is stopped.
+      // A turn stopped here ended, whether a message stops it or the session is stopped: the runtime says it stopped it on no
+      // item, so it isn't said to be interrupted.
       Queue.offerUnsafe(lines, 'slow')
       yield* until(saying, (text) => text.includes('Starting'), 'the slow turn to start')
       Queue.offerUnsafe(lines, '/interrupt go on')
-      yield* until(saying, (text) => text.includes('— interrupted\n'), 'the turn to be stopped')
+      yield* until(saying, (text) => text.includes('— ended\n'), 'the turn to be stopped')
       Queue.offerUnsafe(lines, 'slow')
       yield* until(saying, (text) => count(text, 'Starting') === 2, 'the slow turn to start again')
       Queue.offerUnsafe(lines, '/stop')
       yield* until(saying, (text) => text.includes('● The session ended: completed.\n'), 'the session to end')
-      assert.strictEqual(count(said, '— interrupted\n'), 2)
+      assert.strictEqual(count(said, '— ended\n'), 2)
       Queue.offerUnsafe(lines, '/interrupt anyone there?')
       yield* until(saying, (text) => text.includes('No agent is running; your message waits for one.'), 'the message to wait')
       // Another agent, or the same one again, takes the task and reads what waits.

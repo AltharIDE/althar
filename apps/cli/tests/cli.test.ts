@@ -236,11 +236,13 @@ describe('the printer', () => {
   it('says how each turn ended, once, oldest first, as far as the thread tells it', () => {
     const out = printer('t')
     out.read(thread({ session: session() }))
-    const said = (given: Parameters<typeof thread>[0]) => out.read(thread({ session: session(), ...given }))
+    const said = (given: Parameters<typeof thread>[0], settle?: boolean) => out.read(thread({ session: session(), ...given }), settle)
     // Two turns ended since the thread was last read: the one whose items came first ended first, before the next said more.
+    // The next waits for the thread to say how it went, until it is read to settle it.
     const first = [message('a', 'One'), message('b', 'Two')].map((one, at) => ({ ...one, sequence: at, turn: at === 0 ? 'u1' : 'u2' }))
-    assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }), 'One\n— completed\nTwo\n— completed\n')
-    assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }), '')
+    assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }), 'One\n— completed\nTwo')
+    assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }, true), '\n— completed\n')
+    assert.strictEqual(said({ items: first, turns: turns('u2', 'u1') }, true), '')
     // Stopped by the person in the window, its notice says so; a failure says why.
     const stoppedByYou = {
       ...notice('i', 'Interrupted by you.', 'runtime', 'info', { turn: 'u3' }),
@@ -249,17 +251,18 @@ describe('the printer', () => {
     assert.strictEqual(said({ items: [stoppedByYou], turns: turns('u3') }), '● Interrupted by you.\n— interrupted\n')
     assert.strictEqual(said({ items: [failing('f', 'auth_required', 'u4')], turns: turns('u4') }), '! f failed\n— failed (auth_required)\n')
     // The last turn could be tried again, on the agent still on the thread: it failed, though no notice says why.
-    assert.strictEqual(said({ turns: turns('u5'), retryable: true }), '— failed\n')
-    // Stopped here, while a turn ran: its end says so. Asked with none running, or where the ask failed, it says nothing.
+    assert.strictEqual(said({ turns: turns('u5'), retryable: true }, true), '— failed\n')
+    // Asked here to stop, while a turn ran, its end says only that it ended, as no notice says the runtime stopped it: it may
+    // have ended by itself as the person asked. Asked with none running, or where the ask failed, it says nothing.
     out.read(thread({ session: session({ turnRunning: true }) }))
     out.stopping(true)
-    assert.strictEqual(said({ turns: turns('u6') }), '— interrupted\n')
+    assert.strictEqual(said({ turns: turns('u6') }, true), '— ended\n')
     out.stopping(true)
     out.stopping(false)
     out.read(thread({ session: session({ turnRunning: true }) }))
-    assert.strictEqual(said({ turns: turns('u7') }), '— completed\n')
+    assert.strictEqual(said({ turns: turns('u7') }, true), '— completed\n')
     out.stopping(true)
-    assert.strictEqual(said({ turns: turns('u8') }), '— completed\n')
+    assert.strictEqual(said({ turns: turns('u8') }, true), '— completed\n')
     // The agent saying something is a turn running, read or not: the turn that holds what it said last was stopped, whichever
     // turn's end is read first.
     out.heard(streaming('m9', 'Done'))
@@ -270,7 +273,7 @@ describe('the printer', () => {
       { ...message('m10', 'Working'), sequence: 10, turn: 'u10' },
     ]
     assert.strictEqual(said({ items: both, turns: turns('u9') }), '\n— completed\n')
-    assert.strictEqual(said({ items: both, turns: turns('u9', 'u10') }), '— interrupted\n')
+    assert.strictEqual(said({ items: both, turns: turns('u9', 'u10') }, true), '— ended\n')
     out.heard(streaming('m11', 'More'))
     out.heard(streaming('m12', 'Again'))
     out.stopping(true)
@@ -278,7 +281,32 @@ describe('the printer', () => {
       { ...message('m11', 'More'), sequence: 11, turn: 'u11' },
       { ...message('m12', 'Again'), sequence: 12, turn: 'u12' },
     ]
-    assert.strictEqual(said({ items: after, turns: turns('u12', 'u11') }), '\n— completed\n— interrupted\n')
+    assert.strictEqual(said({ items: after, turns: turns('u12', 'u11') }), '\n— completed\n')
+    assert.strictEqual(said({ items: after, turns: turns('u12', 'u11') }, true), '— ended\n')
+  })
+
+  it('holds a turn’s end until the thread says how it went, or it is read to settle it', () => {
+    const out = printer('t')
+    out.read(thread({ session: session() }))
+    const said = (given: Parameters<typeof thread>[0], settle?: ReadonlyArray<string>) =>
+      out.read(thread({ session: session(), ...given }), settle)
+    // The runtime keeps a turn's end a moment before the notice that says it failed: read in between, the end waits for it.
+    const done = { ...message('a', 'Done'), sequence: 1, turn: 'u1' }
+    assert.strictEqual(said({ items: [done], turns: turns('u1') }), 'Done')
+    assert.deepStrictEqual(out.holding, ['u1'])
+    const failed = { ...failing('f', 'usage_limit', 'u1'), sequence: 2 }
+    assert.strictEqual(said({ items: [done, failed], turns: turns('u1') }), '\n! f failed\n— failed (usage_limit)\n')
+    assert.deepStrictEqual(out.holding, [])
+    // With nothing more to say of it, a read to settle it says it as the thread tells it then.
+    const more = { ...message('b', 'More'), sequence: 3, turn: 'u2' }
+    assert.strictEqual(said({ items: [more], turns: turns('u2') }), 'More')
+    assert.strictEqual(said({ items: [more], turns: turns('u2') }, ['u2']), '\n— completed\n')
+    // What a later turn says waits for a read that settles the end before it; the turn's own words don't.
+    const next = { ...message('c', 'Next'), sequence: 4, turn: 'u3' }
+    assert.strictEqual(said({ items: [next], turns: turns('u3') }), 'Next')
+    assert.isTrue(out.holds(streaming('d', 'After', { sequence: 5 })))
+    assert.isFalse(out.holds(streaming('c', 'Next', { sequence: 4 })))
+    assert.isFalse(out.holds(streaming('d', 'Elsewhere', { sequence: 5, threadId: 'other' })))
   })
 
   it('says a turn’s end before the next turn’s message, read in the same page as it', () => {
@@ -317,7 +345,7 @@ describe('the printer', () => {
     out.stopping(true)
     assert.strictEqual(out.read(thread()), '● The session ended: completed.\n')
     assert.strictEqual(
-      out.read(thread({ session: session({ id: 'fourth' }), turns: turns('u2') })),
+      out.read(thread({ session: session({ id: 'fourth' }), turns: turns('u2') }), true),
       '● codex (gpt-6-sol) started.\n— completed\n',
     )
   })
