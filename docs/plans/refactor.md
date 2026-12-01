@@ -153,7 +153,23 @@ Guard the wire and remove the busywork that made every later step expensive.
   interface per area of the layer table, each with the options its modules
   read; modules still read it whole.
 - **1.8 One conversation model in the window (M).** The task, the coordinator
-  and the artifact room share one view model, so a fix lands once.
+  and the artifact room share one view model, so a fix lands once. Landed:
+  `apps/desktop/src/renderer/shared/conversation/`, which a task's thread (and
+  so an aside's and an artifact's chat) and the coordinator's stand on:
+  `useConversation` reads the thread and makes what the person does in it,
+  sending, the queue, interrupting, trying again, compacting, moving the lead
+  and handing it over, and the cards an agent leaves in its thread;
+  `useLead` keeps who leads, as the picker says it, the switch's race
+  (`cb1d6b08`) among it; `useComposer` sends what a composer holds and gives
+  back what Althar doesn't take, an artifact's first words too. Each screen
+  gives it what differs (where its thread is kept, what a rewrite does, what
+  it hears of its own) and keeps its own presses, on `usePress` with the
+  conversation's parts. Where the copies had drifted, the fixed one was
+  taken: the coordinator now spends a stale pick, holds a pick until the
+  newest read of its thread lands, shows Try again on its way, and its
+  presses stay under way until a read after them shows; an artifact's first
+  words carry the pictures of the parts pointed at. Eleven presses that
+  waited, written twice, are written once.
 - **1.9 One way to show a press at once (S).** `useTask.act` as one primitive;
   one hook for the 14 setting hooks; `althar/press-at-once` over `.ts` hooks.
 - **1.10 Boundaries in the window and the kit (S).** A boundary lint for
@@ -315,7 +331,7 @@ work in flight follows, rather than a refactor under it.
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
 | Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
-| Presses in the window that wait on their answer | 151 (1 Dec), some on purpose | `measures.json` |
+| Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
 | Lines with no coverage gate | about 43k | by hand |
@@ -355,4 +371,5 @@ work in flight follows, rather than a refactor under it.
   permission request went, an agent resuming after a refusal, and whether a
   turn the person stopped from the CLI was cut short (apps/cli/ARCHITECTURE.md).
 - **Next:** 2.3's next aggregates (tasks, runs, attention requests) once its
-  edges are decided; then 1.5, the rest of 2.2 and 2.4.
+  edges are decided; then 1.5, the rest of 2.2 and 2.4. 1.8 has landed
+  (above).
