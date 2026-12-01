@@ -12,7 +12,7 @@ import { testing } from '@althar/testing/vitest'
 export default defineConfig({ test: { ...testing('medium'), include: ['tests/*.test.ts'] } })
 ```
 
-That is `testTimeout` and `hookTimeout` from `budget` (`src/budget.ts`: small 10 s, medium 60 s, large 180 s, times `scale`, which is 4 on Windows in CI and `ALTHAR_TEST_SCALE` where set), and `setupFiles: ['@althar/testing/setup']`, which notes each test's time as it starts, and sets `ALTHAR_REFUSE_FORBIDDEN_MOVES`, so the runtime refuses a move of a row's state its lifecycle doesn't draw, which a release only logs (`move`, in its `records.ts`). A package with setup files of its own lists them after that one. A test that needs more than its package's size takes `budget.large` as its time.
+That is `testTimeout` and `hookTimeout` from `budget` (`src/budget.ts`: small 10 s, medium 60 s, large 180 s, times `scale`, which is 4 on Windows in CI and `ALTHAR_TEST_SCALE` where set), and `setupFiles: ['@althar/testing/setup']`, which notes each test's time as it starts, and sets `ALTHAR_REFUSE_FORBIDDEN_MOVES`, so the runtime refuses a move of a row's state its lifecycle doesn't draw, which a release only logs (`move`, in its `records.ts`); a test that made one fails once it ends, however the refusal was caught and on whatever fiber, unless it takes it as one it meant (`takeRefused`). A package with setup files of its own lists them after that one. A test that needs more than its package's size takes `budget.large` as its time.
 
 Tests wait with `until` from `@althar/testing/effect`, or `waitFor` from `@althar/testing` with promises: each reads again every 20 ms until its check passes, and gives up only with a tenth of its test's time left (`src/deadline.ts`), saying what it last read.
 

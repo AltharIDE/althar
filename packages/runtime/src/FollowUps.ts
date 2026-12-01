@@ -7,7 +7,7 @@ import { Background } from './Background'
 import { redact } from './diagnostics'
 import { Instance } from './Instance'
 import type { LiveEvent } from './Live'
-import { change, timestamp } from './records'
+import { change, refusedOr, timestamp } from './records'
 
 /*
  * What follows from a change, owed in the transaction that makes it and done by name (docs/plans/refactor.md, 2.2; the
@@ -376,7 +376,10 @@ export class FollowUps extends Context.Service<
             yield* itCame
             yield* reaction.react(end, { afterRestart }).pipe(
               Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : failed(left, reaction.name, end, afterRestart, cause),
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.failCause(cause)
+                  : // A move refused under the tests isn't a reaction's failure to keep: it fails the test.
+                    refusedOr(cause, failed(left, reaction.name, end, afterRestart, cause)),
               ),
               Effect.provideService(Following, { left, end, afterRestart }),
             )

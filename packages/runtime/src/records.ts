@@ -60,6 +60,21 @@ export const RefuseForbidden = Context.Reference<boolean>('@althar/runtime/recor
 export class ForbiddenMove extends Error {}
 
 /**
+ * Where the tests' setup hears each move refused, however it was caught and on whatever fiber, and fails the test that
+ * made one (`@althar/testing`'s setup.ts): a list it puts on the global under this name. Nothing else keeps one.
+ */
+const HEARD = Symbol.for('althar.refusedMoves')
+
+/** Tells the tests' setup of a move refused, where it listens. */
+const heard = (refused: ForbiddenMove) => {
+  const listening = (globalThis as { [HEARD]?: Array<string> })[HEARD]
+  listening?.push(refused.message)
+}
+
+/** Dies again with a move refused under the tests the cause holds, so a catch lets it through; else nothing. */
+export const letRefusalThrough = (cause: Cause.Cause<unknown>): Effect.Effect<void> => refusedOr(cause, Effect.void)
+
+/**
  * `otherwise`, where a catch keeps a failure to itself, unless the cause
  * holds a move `move` refused under the tests: that dies again, so the test
  * fails where the move was made rather than with a warning and a rollback a
@@ -118,12 +133,13 @@ export const move = <S extends string>(
         if (drawn(row.state)) return revision
         const a = /^[aeiou]/.test(lifecycle.name) ? 'An' : 'A'
         // Refused, the transaction takes the move back.
-        if (yield* RefuseForbidden)
-          return yield* Effect.die(
-            new ForbiddenMove(
-              `${a} ${lifecycle.name} may not move from ${row.state} to ${edge.to}, which its lifecycle doesn't draw: by ${edge.by} (${id})`,
-            ),
+        if (yield* RefuseForbidden) {
+          const refused = new ForbiddenMove(
+            `${a} ${lifecycle.name} may not move from ${row.state} to ${edge.to}, which its lifecycle doesn't draw: by ${edge.by} (${id})`,
           )
+          yield* Effect.sync(() => heard(refused))
+          return yield* Effect.die(refused)
+        }
         yield* Effect.logError(`${a} ${lifecycle.name} moved along an edge its lifecycle forbids`).pipe(
           Effect.annotateLogs({ id, from: row.state, to: edge.to, by: edge.by }),
         )

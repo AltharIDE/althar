@@ -43,7 +43,7 @@ import { roundsNow } from './plansAndReviews'
 import { Policies, usageLimitOf } from './Policies'
 import { filesLine } from './pullRequestWords'
 import { type Answered, Questions } from './Questions'
-import { change, fact, timestamp } from './records'
+import { change, fact, letRefusalThrough, timestamp } from './records'
 import { evidenceFolderOf, reviewCopyOf, snapshotForReview } from './reviewCopy'
 import { type LimitedStep, type RunCapacityDependencies, makeRunCapacity } from './runCapacity'
 import { makeRunCheckouts } from './runCheckouts'
@@ -1007,6 +1007,7 @@ export class Runs extends Context.Service<
               : false
           const published = again ? yield* publishing : first
           if (published._tag === 'Failure') {
+            yield* letRefusalThrough(published.cause)
             const error = Cause.findErrorOption(published.cause)
             const notConnected = Option.isSome(error) && error.value instanceof NotConnected
             // The host refused the connection's sign-in for the push: said by whose and where, and put right in Settings.
@@ -1740,10 +1741,13 @@ export class Runs extends Context.Service<
             ),
           )
           if (carried._tag === 'Failure')
-            yield* stuck(
-              on.run,
-              { id: on.attemptId },
-              { ...asked, why: 'failed_to_start', agentId: next.agentId, detail: summarize(carried.cause) || null },
+            yield* Effect.andThen(
+              letRefusalThrough(carried.cause),
+              stuck(
+                on.run,
+                { id: on.attemptId },
+                { ...asked, why: 'failed_to_start', agentId: next.agentId, detail: summarize(carried.cause) || null },
+              ),
             )
         })
 
@@ -2163,17 +2167,20 @@ export class Runs extends Context.Service<
           }
           const begun = yield* Effect.exit(reviewRound(run, round, settled, step, attemptId, accountId))
           if (begun._tag === 'Failure')
-            yield* stuck(
-              run,
-              { id: attemptId },
-              {
-                step: 'review',
-                why: 'failed_to_start',
-                detail: summarize(begun.cause) || null,
-                agentId: step.agentId,
-                round,
-                open: 0,
-              },
+            yield* Effect.andThen(
+              letRefusalThrough(begun.cause),
+              stuck(
+                run,
+                { id: attemptId },
+                {
+                  step: 'review',
+                  why: 'failed_to_start',
+                  detail: summarize(begun.cause) || null,
+                  agentId: step.agentId,
+                  round,
+                  open: 0,
+                },
+              ),
             )
         })
 
@@ -2445,17 +2452,20 @@ export class Runs extends Context.Service<
             }),
           )
           if (begun._tag === 'Failure')
-            yield* stuck(
-              run,
-              { id: attemptId },
-              {
-                step: 'settle',
-                why: 'failed_to_start',
-                detail: summarize(begun.cause) || null,
-                agentId: implement?.agentId ?? null,
-                round,
-                open: findings.length,
-              },
+            yield* Effect.andThen(
+              letRefusalThrough(begun.cause),
+              stuck(
+                run,
+                { id: attemptId },
+                {
+                  step: 'settle',
+                  why: 'failed_to_start',
+                  detail: summarize(begun.cause) || null,
+                  agentId: implement?.agentId ?? null,
+                  round,
+                  open: findings.length,
+                },
+              ),
             )
           yield* touchCard(run.taskId)
         })
@@ -2812,6 +2822,7 @@ export class Runs extends Context.Service<
           if (lead !== undefined && (yield* heldLow(current, 'implement', attemptId, 0, lead))) return true
           const begun = yield* Effect.exit(leadOn(current))
           if (begun._tag === 'Failure') {
+            yield* letRefusalThrough(begun.cause)
             const { implement } = yield* stepsOf(current)
             yield* stuck(
               current,
@@ -3080,10 +3091,13 @@ export class Runs extends Context.Service<
                 ),
               )
               if (carried._tag === 'Failure')
-                yield* stuck(
-                  current,
-                  { id: row.attemptId },
-                  { ...place.info, why: 'failed_to_start', detail: summarize(carried.cause) || null },
+                yield* Effect.andThen(
+                  letRefusalThrough(carried.cause),
+                  stuck(
+                    current,
+                    { id: row.attemptId },
+                    { ...place.info, why: 'failed_to_start', detail: summarize(carried.cause) || null },
+                  ),
                 )
               return
             }

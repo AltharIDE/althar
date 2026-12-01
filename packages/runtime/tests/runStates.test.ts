@@ -1,4 +1,5 @@
 import { Database, RowNotFound } from '@althar/persistence-sqlite'
+import { takeRefused } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Cause, Effect, Exit, Layer, Logger, References } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -74,6 +75,7 @@ describe('a run’s state', () => {
       const failed = moveRun(id, { to: 'failed', set: { endedAt: '2026-11-30T10:00:00.000Z' }, by: 'runStates.test' })
       const refused = yield* Effect.exit(failed)
       assert.isTrue(Exit.isFailure(refused) && Cause.hasDies(refused.cause))
+      assert.lengthOf(takeRefused(), 1)
       assert.deepStrictEqual(yield* row(id), { state: 'suspended', planId: `plan_${hex(1)}`, endedAt: null, revision: 1 })
       yield* Effect.provideService(failed, RefuseForbidden, false)
       assert.deepStrictEqual(yield* row(id), {

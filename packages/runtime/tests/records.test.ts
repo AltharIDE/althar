@@ -1,5 +1,6 @@
 import { nodeAttemptLifecycle } from '@althar/domain'
 import { Database } from '@althar/persistence-sqlite'
+import { takeRefused } from '@althar/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Cause, Effect, Exit, Layer, Logger, References } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -117,6 +118,8 @@ describe('a move of a row’s state', () => {
       assert.include(said, 'by Runs.started')
       assert.deepInclude(yield* row(id), { state: 'succeeded', revision: 1 })
       assert.lengthOf(lines, 0)
+      // Told to the tests' setup too, which fails a test that made one unless, as here, it takes it.
+      assert.deepStrictEqual(takeRefused(), [said.replace(/^ForbiddenMove: /, '').replace(/^Error: /, '')])
     }).pipe(Effect.provide(store(layer)))
   })
 
@@ -128,6 +131,7 @@ describe('a move of a row’s state', () => {
       const exit = yield* Effect.exit(forbidden.pipe(contained('records.test', () => 'kept')))
       assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ForbiddenMove)
       assert.deepInclude(yield* row(id), { state: 'succeeded', revision: 1 })
+      assert.lengthOf(takeRefused(), 1)
       // Any other failure is kept to where it failed, as before.
       assert.strictEqual(yield* Effect.fail('gone').pipe(contained('records.test', () => 'kept')), 'kept')
       assert.strictEqual(yield* Effect.die(new Error('gone')).pipe(contained('records.test', () => 'kept')), 'kept')
@@ -226,6 +230,7 @@ describe('a runtime started as a release', () => {
       const { task: created } = yield* task()
       const exit = yield* Effect.exit(moveTask(created.taskId, { to: 'draft', by: 'records.test' }))
       assert.isTrue(Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof ForbiddenMove)
+      assert.lengthOf(takeRefused(), 1)
     }).pipe(Effect.provide(runtime())),
   )
 })
