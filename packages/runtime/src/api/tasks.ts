@@ -25,7 +25,7 @@ import { issuesOf, requestOf, type ApiKit } from './kit'
  * A task as a whole: listing and making them, the board and its pages, and its lifecycle (stop, resume, abandon, done, reopen, rename, shelve).
  * Where it stands in line and where it works (Up next, start anyway, worktree or Local), and its shape.
  */
-export const tasksHandlers = ({ actorId, api, envelope, issueFor }: ApiKit) =>
+export const tasksHandlers = ({ actorId, api, envelope, identity, issueFor }: ApiKit) =>
   Effect.gen(function* () {
     const projects = yield* Projects
     const permissions = yield* Permissions
@@ -163,6 +163,7 @@ export const tasksHandlers = ({ actorId, api, envelope, issueFor }: ApiKit) =>
         ),
       DropMove: ({ commandId, taskId }) =>
         api(Effect.flatMap(envelope('task.drop_move', { taskId }, commandId), (said) => runs.dropMove({ envelope: said, taskId }))),
-      ShapeTask: ({ taskId, preset }) => api(taskActions.shape(taskId, preset, actorId)),
+      // A socket may shape a task, but not where a part would give the person's word: marking a pull request ready, or stopping or dropping a review.
+      ShapeTask: ({ taskId, preset }) => api(taskActions.shape(taskId, preset, actorId, identity.role !== 'socket')),
     } satisfies Partial<ApiHandlers>
   })

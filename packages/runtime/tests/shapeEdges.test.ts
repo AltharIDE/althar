@@ -285,11 +285,11 @@ describe('a task’s shape, at its edges', () => {
       const lines = Effect.map(items(task.threadId), (all) =>
         all.flatMap((item) => (item.kind === 'notice' && String(item.content.title).startsWith('You made it') ? [item.content.title] : [])),
       )
-      yield* actions.shape(task.taskId, 'Change', personId)
+      yield* actions.shape(task.taskId, 'Change', personId, true)
       assert.lengthOf(yield* lines, 1)
       assert.match(String((yield* lines)[0]), /^You made it a Change: reviewer set to .+, ending in a draft pull request/)
       // The same again changes nothing, and says nothing.
-      yield* actions.shape(task.taskId, 'Change', personId)
+      yield* actions.shape(task.taskId, 'Change', personId, true)
       assert.lengthOf(yield* lines, 1)
       yield* savePreset({
         name: 'Over the wire',
@@ -298,10 +298,10 @@ describe('a task’s shape, at its edges', () => {
         fromTaskId: null,
         actorId: personId,
       })
-      yield* actions.shape(task.taskId, 'Over the wire', personId)
+      yield* actions.shape(task.taskId, 'Over the wire', personId, true)
       assert.match(String((yield* lines)[1]), /^You made it an Over the wire: no review, ending with its branch/)
       assert.strictEqual(
-        ((yield* Effect.flip(actions.shape('task_nothing', 'Change', personId))) as { message: string }).message,
+        ((yield* Effect.flip(actions.shape('task_nothing', 'Change', personId, true))) as { message: string }).message,
         'That task isn’t here any more.',
       )
     }).pipe(Effect.provide(runtimeWith(github)))

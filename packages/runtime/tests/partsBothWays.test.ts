@@ -1,15 +1,22 @@
+import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { MessageChannel } from 'node:worker_threads'
 
+import { Api, ApiError, clientProtocol, emitterPort } from '@althar/contracts'
 import { type FakeService, makeFakeService } from '@althar/connectors/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer, Schema } from 'effect'
+import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
+import { Behind, connection } from '../src/Api'
 import { Connections } from '../src/Connections'
 import { Coordinator } from '../src/Coordinator'
+import { Folders } from '../src/Folders'
 import { Instance } from '../src/Instance'
 import { Models } from '../src/Models'
+import { Nudges } from '../src/Nudges'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
 import { partsOfTask, savePreset } from '../src/presets'
@@ -19,6 +26,7 @@ import { PlanParameters } from '../src/planParameters'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
 import type { ToolAccess } from '../src/ToolServer'
+import { UsageData } from '../src/UsageData'
 import { callTool, fakeConnectors, HOST, hosted, items, notices, runtime, until } from './support'
 import { identify } from '@althar/testing'
 
@@ -448,5 +456,101 @@ describe('a task’s parts, both ways, on its lead’s word', () => {
       )
       assert.isTrue((yield* planOf(card?.taskId ?? '')).steps.some((step) => step.key === 'review' && !step.skipped))
     }).pipe(Effect.provide(runtimeWith(github)))
+  })
+})
+
+/** The runtime with what the API serves its clients by, as `services` gives a host. */
+const servedWith = (github: FakeService) =>
+  Layer.mergeAll(Nudges.layer, UsageData.layer, Folders.layer, Behind.layer).pipe(Layer.provideMerge(runtimeWith(github)))
+
+/** A socket's client of the home, as a window on another computer or a phone is: it gives none of the person's word. */
+const socket = Effect.gen(function* () {
+  const channel = new MessageChannel()
+  yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+  yield* Effect.forkScoped(
+    Layer.launch(
+      connection(
+        emitterPort(channel.port1, (data) => data),
+        { kind: 'socket' },
+      ),
+    ),
+  )
+  const protocol = yield* Layer.build(clientProtocol(emitterPort(channel.port2, (data) => data)))
+  return yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
+})
+
+const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
+
+/** What a socket's ShapeTask was refused with, or undefined where it went. */
+const refusal = (shaped: Effect.Effect<void, unknown>) =>
+  Effect.map(Effect.exit(shaped), (exit) => {
+    if (exit._tag === 'Success') return undefined
+    const error = exit.cause.reasons.find((reason) => reason._tag === 'Fail')?.error
+    return error instanceof ApiError ? error.reason : String(error)
+  })
+
+describe('a task’s shape from a socket, which gives none of the person’s word', () => {
+  it.live('is refused where it would mark an open draft pull request ready, and nothing of it changes', () => {
+    const { working, github } = onGitHub()
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const task = yield* finished(working, false)
+        yield* until(cards(task.projectId), (all) => all[0]?.change?.state === 'open')
+        // A preset that ends ready, as a socket may save one.
+        yield* savePreset({
+          name: 'Straight to review',
+          parts: { workspace: 'worktree', checked: 'before', end: 'ready', shelf: 'scratch', lead: null, reviewer: null, brief: '' },
+          projectId: null,
+          fromTaskId: null,
+          actorId: (yield* Instance).personId,
+        })
+        const client = yield* socket
+        assert.strictEqual(
+          yield* refusal(client.ShapeTask({ commandId: commandId(), taskId: task.taskId, preset: 'Straight to review' })),
+          'PersonRequired',
+        )
+        assert.isTrue(github.changes[0]?.draft)
+        assert.strictEqual((yield* planOf(task.taskId)).end, 'draft')
+      }),
+    ).pipe(Effect.provide(servedWith(github)))
+  })
+
+  it.live('is refused where it would stop the review under way', () => {
+    const { working, github } = onGitHub()
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const task = yield* finished(working, false, true)
+        const client = yield* socket
+        assert.strictEqual(
+          yield* refusal(client.ShapeTask({ commandId: commandId(), taskId: task.taskId, preset: 'Chat' })),
+          'PersonRequired',
+        )
+        assert.strictEqual(yield* reviewOf(task.taskId), 'running')
+        assert.isTrue((yield* planOf(task.taskId)).steps.some((step) => step.key === 'review' && !step.skipped))
+      }),
+    ).pipe(Effect.provide(servedWith(github)))
+  })
+
+  it.live('is refused where it would drop the review after the merge, and goes where it takes no word of theirs', () => {
+    const { working, github } = onGitHub()
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const task = yield* finished(working, true)
+        const client = yield* socket
+        // A prototype becomes a chat from a socket: no pull request marked ready, no review stopped or dropped.
+        assert.isUndefined(yield* refusal(client.ShapeTask({ commandId: commandId(), taskId: task.taskId, preset: 'Chat' })))
+        assert.isTrue((yield* planOf(task.taskId)).here)
+        yield* (yield* Runs).reshape({
+          taskId: task.taskId,
+          afterMerge: { key: 'review', agentId: 'codex', model: null, skipped: true },
+          actorId: (yield* Instance).personId,
+        })
+        assert.strictEqual(
+          yield* refusal(client.ShapeTask({ commandId: commandId(), taskId: task.taskId, preset: 'Prototype' })),
+          'PersonRequired',
+        )
+        assert.isTrue((yield* planOf(task.taskId)).reviewAfterMerge)
+      }),
+    ).pipe(Effect.provide(servedWith(github)))
   })
 })

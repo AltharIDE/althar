@@ -1,4 +1,4 @@
-import { ApiError, shipsToOpen, workerName } from '@althar/contracts'
+import { ApiError, codedError, shipsToOpen, workerName } from '@althar/contracts'
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, type Crypto, Duration, Effect, Layer, Option, Schema } from 'effect'
@@ -14,7 +14,7 @@ import type { Models } from './Models'
 import type { SignIns } from './SignIns'
 import { StepPick, stepOf } from './stepPick'
 import { modelNamer, withEffort } from './coordinatorNews'
-import { presetsIn } from './presets'
+import { type Preset, presetsIn } from './presets'
 import { TITLES_FOLLOW_WORK } from './presetBrief'
 import { type Agents, RuntimeConfig } from './Config'
 import { envelope } from './envelope'
@@ -290,7 +290,7 @@ export class TaskActions extends Context.Service<
      * The person gives a task another preset's parts from its menu, as change_part's preset does (Make it a change): its
      * review, ending, worktree and shelf at once, said in its thread as theirs.
      */
-    shape(taskId: string, preset: string, actorId: ActorId): Effect.Effect<void, unknown>
+    shape(taskId: string, preset: string, actorId: ActorId, word: boolean): Effect.Effect<void, unknown>
   }
 >()('@althar/runtime/TaskActions') {
   static readonly layer: Layer.Layer<TaskActions, never, Store | ToolServer | Agents | RuntimeConfig> = Layer.effect(
@@ -1363,12 +1363,45 @@ export class TaskActions extends Context.Service<
         })
 
       /**
+       * How a task ends with a preset's parts: a copy's work stays here; a built-in preset's pull request is as the project
+       * says, as a plan made from it ends: on its branch, with nothing going up, where no host Althar knows has it. The preset's
+       * own ending is chosen (`follows` false), so a preset saved from the task keeps it; the project's is followed.
+       */
+      const presetEnd = (task: Task, preset: Preset) =>
+        Effect.gen(function* () {
+          const own = preset.parts.end as TaskEnd | undefined
+          const follows = own === undefined || (preset.builtin && own !== 'none')
+          const end: TaskEnding | null =
+            preset.parts.workspace === 'copy' && (own ?? 'none') === 'none'
+              ? 'here'
+              : follows
+                ? yield* changes.endFor(task.projectId, task.id)
+                : own
+          return { end, follows }
+        })
+
+      /**
+       * Whether a preset's parts would do to a task what only the person's word does, as their own window gives it and a socket
+       * never does (MarkReady and SetReviewAfterMerge are theirs alone): mark an open draft pull request of its ready, stop the
+       * review its run has before it ships, or drop the review it has after the merge.
+       */
+      const takesPersonsWord = (task: Task, preset: Preset, end: TaskEnding | null) =>
+        Effect.gen(function* () {
+          const open = (yield* changes.ofTask(task.id).pipe(Effect.orElseSucceed(() => []))).filter((one) => one.state === 'open')
+          if (end === 'ready' && open.some((one) => one.draft)) return true
+          const { plan, review } = yield* teamOf(task)
+          if (preset.parts.checked === 'none' && plan.parameters.reviewAfterMerge === true) return true
+          return preset.parts.checked !== 'before' && plan.state === 'accepted' && review !== undefined && !review.skipped
+        })
+
+      /**
        * Another preset's parts, at once: where it works (a worktree with its branch where it works in a copy; Local or a
        * worktree as the preset says; one that works in a copy keeps the worktree it has, with its work), Checked by and when,
        * its ending (a built-in preset's pull request as the project's "How a task ends" says), and where it sits. Its lead
-       * stays, and its brief: it is under way. What changed, in a few words each.
+       * stays, and its brief: it is under way. What changed, in a few words each. Without the person's `word` (a socket's
+       * ShapeTask), refused, before anything changes, where it would do what only their word does (`takesPersonsWord`).
        */
-      const presetTo = (actorId: ActorId, task: Task, asked: string, reviewOverride?: typeof StepPick.Type | null) =>
+      const presetTo = (actorId: ActorId, task: Task, asked: string, reviewOverride?: typeof StepPick.Type | null, word = true) =>
         Effect.gen(function* () {
           const preset = (yield* presetsIn(task.projectId)).find(
             (one) => one.id === asked || one.name.toLowerCase() === asked.trim().toLowerCase(),
@@ -1385,6 +1418,9 @@ export class TaskActions extends Context.Service<
             })
           // A named reviewer is resolved before changing the task: an invalid pick must not leave half a preset applied.
           if (reviewOverride != null) yield* stepOf(task.projectId, reviewOverride, 'the review')
+          // Asked by a socket, nothing changes where any of its parts would take the person's word.
+          const { end, follows } = yield* presetEnd(task, preset)
+          if (!word && (yield* takesPersonsWord(task, preset, end))) return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
           const said: Array<string> = []
           if (preset.parts.workspace !== 'copy') {
             const made = yield* changes.exclusive(task.id, branchOnFirstWrite(task.id, [], true))
@@ -1414,19 +1450,9 @@ export class TaskActions extends Context.Service<
               )
             }
           }
-          // A copy's work stays here; a built-in preset's pull request is as the project says, as a plan made from it ends: on
-          // its branch, with nothing going up, where no host Althar knows has it. The preset's own ending is chosen, so a preset
-          // saved from the task keeps it; the project's is followed. Set before its review changes: a review stopped ends its
-          // run, which sends the work up as the task ends then, and never as it did.
-          const own = preset.parts.end as TaskEnd | undefined
-          const follows = own === undefined || (preset.builtin && own !== 'none')
-          const end: TaskEnding | null =
-            preset.parts.workspace === 'copy' && (own ?? 'none') === 'none'
-              ? 'here'
-              : follows
-                ? yield* changes.endFor(task.projectId, task.id)
-                : own
           yield* plainly(runs.reshape({ taskId: task.id, smallChange: preset.id === 'builtin:small-change', actorId }), task.slug)
+          // Its ending set before its review changes: a review stopped ends its run, which sends the work up as the task ends then,
+          // and never as it did.
           const ends = yield* endTo(actorId, task, end, !follows)
           const checked =
             reviewOverride === undefined
@@ -2560,14 +2586,14 @@ export class TaskActions extends Context.Service<
 
       return TaskActions.of({
         answer: (itemId, yes, actorId) => provide(answer(itemId, yes, actorId)),
-        shape: (taskId, preset, actorId) =>
+        shape: (taskId, preset, actorId, word) =>
           provide(
             Effect.gen(function* () {
               const sql = yield* SqlClient.SqlClient
               const [row] = yield* sql<{ projectId: string }>`SELECT project_id FROM tasks WHERE id = ${taskId}`
               if (row === undefined) return yield* new ToolRefused({ message: 'That task isn’t here any more.' })
               const task = yield* taskOf(row.projectId, taskId)
-              const { name, said } = yield* presetTo(actorId, task, preset)
+              const { name, said } = yield* presetTo(actorId, task, preset, undefined, word)
               if (said.length > 0)
                 yield* line(task.projectId, task.threadId, `You made it ${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}: ${said.join(', ')}`)
             }),
