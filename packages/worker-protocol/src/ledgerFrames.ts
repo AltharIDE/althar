@@ -17,26 +17,62 @@ const TAKEN_AGAIN = new Error('The frame is taken again once the ledger answers.
 
 /**
  * Asks the ledger before a stream takes any frame, such as whose certificate it is: a busy ledger is asked again 25 ms
- * on, off the event loop, for up to two seconds, and the stream's frames wait unread meanwhile.
+ * on, off the event loop, for up to two seconds, and the stream's frames wait unread meanwhile. What it returns stops
+ * asking, as the stream is cancelled.
  */
 export const askWhenFree = <A>(
   ask: () => A,
   answered: (answer: A) => void,
   failed: (error: unknown) => void,
   busy: (error: unknown) => boolean = () => false,
-): void => {
+): (() => void) => {
   const since = performance.now()
+  let retry: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
   const attempt = (): void => {
+    retry = undefined
+    if (stopped) return
     let answer: A
     try {
       answer = ask()
     } catch (error) {
-      if (busy(error) && performance.now() - since < WAIT_MS) return void setTimeout(attempt, AGAIN_MS)
+      if (busy(error) && performance.now() - since < WAIT_MS) {
+        retry = setTimeout(attempt, AGAIN_MS)
+        return
+      }
       return failed(error)
     }
     answered(answer)
   }
   attempt()
+  return () => {
+    stopped = true
+    clearTimeout(retry)
+  }
+}
+
+/** How long something the home must record waits to be tried again once the ledger has been busy past two seconds. */
+const LATER_MS = 1_000
+
+/**
+ * Records what the home must record whatever becomes of a stream, such as a kept run lost as its stream ends, from a
+ * listener, a timer or a promise's handler, where nothing may throw: a busy ledger is asked again as a frame is, then
+ * each second until it answers. Anything else goes to `failed`.
+ */
+export const recordWhenFree = (
+  record: () => void,
+  busy: (error: unknown) => boolean,
+  failed: (error: unknown) => void = () => undefined,
+): void => {
+  askWhenFree(
+    record,
+    () => undefined,
+    (error) => {
+      if (!busy(error)) return failed(error)
+      setTimeout(() => recordWhenFree(record, busy, failed), LATER_MS).unref()
+    },
+    busy,
+  )
 }
 
 /**

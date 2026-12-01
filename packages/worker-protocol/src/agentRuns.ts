@@ -56,7 +56,7 @@ import {
 import { makePreviewTunnels } from './agentPreviews.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { deferred, type Deferred } from './deferred.ts'
-import { framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
+import { framesInOrder, LEDGER_BUSY, recordWhenFree } from './ledgerFrames.ts'
 
 export {
   MAX_WORKER_FILE_BYTES,
@@ -598,8 +598,14 @@ export const makeAgentWorkerPool = (
     // Each takes itself out of the set as it is told: a set goes on past what is taken out of it.
     for (const waiter of waiters.get(workerId) ?? []) waiter()
   }
+  const busy = (error: unknown): boolean => ledger.busy?.(error) === true
   /** What takes up the runs workers kept going after their streams ended. */
   let kept: AgentKeptRuns | undefined
+  /**
+   * Tells what takes up kept runs that one was lost, which it records in the ledger, from the listener, timer or promise's
+   * handler that finds it so: a busy ledger waits as a frame does, then each second, and nothing is thrown.
+   */
+  const lose = (workerId: string, runId: string): void => recordWhenFree(() => kept?.lost(workerId, runId), busy)
   /**
    * The commits each worker took into its copy of each project's history since its streams last said so: a stream that
    * waits beside one at work said its history before that one's send, so the next send leaves out what that one sent too.
@@ -641,7 +647,7 @@ export const makeAgentWorkerPool = (
         if (keepsMore.has(workerId)) continue
         // Not before the home can say what its copy lacks of it, where it kept anything of it: then said, as it stops.
         if (kept?.wants(workerId, owed) === 'wait') continue
-        kept?.lost(workerId, owed.runId)
+        lose(workerId, owed.runId)
       }
       waiting.reconcile(owed)
       theirs.add(owed.runId)
@@ -673,7 +679,6 @@ export const makeAgentWorkerPool = (
         .find((one) => one.idle())
         ?.update()
   }
-  const busy = (error: unknown): boolean => ledger.busy?.(error) === true
   const previews = makePreviewTunnels(busy)
   const reportConnection = (outcome: AgentWorkerConnection, workerId: string): void => {
     try {
@@ -740,7 +745,7 @@ export const makeAgentWorkerPool = (
         }
       }
       if (resuming !== undefined && slot !== undefined && run?.resumed === true && run.phase === 'starting')
-        kept?.lost(slot.workerId, resuming.runId)
+        lose(slot.workerId, resuming.runId)
       if (run !== undefined) {
         clearTimeout(run.starting)
         clearTimeout(run.stopping)
@@ -1079,8 +1084,14 @@ export const makeAgentWorkerPool = (
       run = current
       const workerId = slot.workerId
       void current.ready.promise.then(
-        (process) => kept?.taken(workerId, assignment, process),
-        () => kept?.lost(workerId, assignment.runId),
+        // One the home can't take up, for anything but a busy ledger, is stopped: nothing here holds it.
+        (process) =>
+          recordWhenFree(
+            () => kept?.taken(workerId, assignment, process),
+            busy,
+            () => void process.stop().catch(() => undefined),
+          ),
+        () => lose(workerId, assignment.runId),
       )
       sendControl({ case: 'resume', value: create(AgentRunResumeSchema, { runId: assignment.runId }) })
     }
