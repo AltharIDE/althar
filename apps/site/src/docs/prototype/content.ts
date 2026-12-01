@@ -1,162 +1,11 @@
 /*
- * What every direction shows, so they differ only in how a reader learns
- * from it: the docs' parts and chapters, and one chapter written out in
+ * The blocks a docs page is made of, and the longest page written out in
  * full, How a task runs, from the glossary and the workflow engine's
  * architecture (docs/glossary.md, docs/architecture/05-workflow-engine.md,
- * docs/decisions/tasks.md).
+ * docs/decisions/tasks.md). The other pages are in library.ts.
  *
- * A prototype: delete it once a direction is picked (DESIGN.md, Designing).
+ * A prototype: delete it once the docs are built (DESIGN.md, Designing).
  */
-
-export interface Chapter {
-  no: number
-  slug: string
-  name: string
-  /** One line: what it covers. */
-  note: string
-  sections: readonly string[]
-}
-
-export interface Part {
-  no: string
-  name: string
-  chapters: readonly Chapter[]
-}
-
-export const PARTS: readonly Part[] = [
-  {
-    no: 'I',
-    name: 'Foundations',
-    chapters: [
-      {
-        no: 1,
-        slug: 'projects',
-        name: 'Projects',
-        note: 'What a project holds, and its rules',
-        sections: ['What a project holds', 'Repositories and their roles', 'Project rules', 'Removing a project'],
-      },
-      {
-        no: 2,
-        slug: 'agents',
-        name: 'Agents and accounts',
-        note: 'The agents you sign in, and their usage',
-        sections: ['Signing in', 'More than one account', 'Out of usage', 'Which agent does what'],
-      },
-    ],
-  },
-  {
-    no: 'II',
-    name: 'How work runs',
-    chapters: [
-      {
-        no: 3,
-        slug: 'coordinator',
-        name: 'The coordinator',
-        note: 'From a request to a plan',
-        sections: ['What it does, and doesn’t', 'From a request to a plan', 'Directing leads'],
-      },
-      {
-        no: 4,
-        slug: 'tasks',
-        name: 'How a task runs',
-        note: 'From its plan to settled, and what you can do on the way',
-        sections: [
-          'What a task is',
-          'The plan',
-          'Waiting for an agent',
-          'While it runs',
-          'When something goes wrong',
-          'Needs you, and settling',
-          'Changing course',
-        ],
-      },
-      {
-        no: 5,
-        slug: 'steps',
-        name: 'Steps and review',
-        note: 'Implement, Review, Verify, and who does each',
-        sections: ['Implement, Review, Verify', 'Review by another lab', 'Changing the team'],
-      },
-      {
-        no: 6,
-        slug: 'workspaces',
-        name: 'Workspaces and branches',
-        note: 'Where a task works, and where its work goes',
-        sections: ['Local and Worktree', 'Work toward', 'Folders after a task'],
-      },
-    ],
-  },
-  {
-    no: 'III',
-    name: 'You and the work',
-    chapters: [
-      {
-        no: 7,
-        slug: 'needs-you',
-        name: 'Needs you',
-        note: 'Calls only you can answer',
-        sections: ['Calls', 'Permissions', 'Questions', 'Stuck'],
-      },
-      {
-        no: 8,
-        slug: 'reviews',
-        name: 'Reviewing pull requests',
-        note: 'Reviews of other people’s work',
-        sections: ['Starting a review', 'The review draft', 'Posting'],
-      },
-      {
-        no: 9,
-        slug: 'accepting',
-        name: 'Accepting and merging',
-        note: 'Taking the change, and after',
-        sections: ['Ready to accept', 'Merging', 'Follow-ups'],
-      },
-    ],
-  },
-  {
-    no: 'IV',
-    name: 'At scale',
-    chapters: [
-      {
-        no: 10,
-        slug: 'scheduling',
-        name: 'Scheduling',
-        note: 'How many agents work at once',
-        sections: ['Agents at once', 'Held back', 'Start anyway'],
-      },
-      { no: 11, slug: 'workers', name: 'Workers', note: 'Tasks on another computer', sections: ['Adding a computer', 'Runs on'] },
-      {
-        no: 12,
-        slug: 'automations',
-        name: 'Automations',
-        note: 'Work that starts on a schedule',
-        sections: ['Schedules', 'Turning one on', 'When one pauses itself'],
-      },
-    ],
-  },
-  {
-    no: 'V',
-    name: 'Reference',
-    chapters: [
-      { no: 13, slug: 'states', name: 'Task states and actions', note: 'Every state, and what moves a task on', sections: [] },
-      { no: 14, slug: 'settings', name: 'Settings', note: 'Every setting, where it is, what it changes', sections: [] },
-      { no: 15, slug: 'words', name: 'Words', note: 'The words on Althar’s screens', sections: [] },
-    ],
-  },
-  {
-    no: 'VI',
-    name: 'When something goes wrong',
-    chapters: [
-      { no: 16, slug: 'stuck', name: 'Stuck tasks', note: 'Getting a task going again', sections: [] },
-      { no: 17, slug: 'updates', name: 'Updates and your data', note: 'The copy kept before an update', sections: [] },
-      { no: 18, slug: 'report', name: 'Reporting a problem', note: 'What a report sends, and hides', sections: [] },
-    ],
-  },
-]
-
-export const CHAPTERS: readonly Chapter[] = PARTS.flatMap((p) => p.chapters)
-export const chapter = (slug: string): Chapter => CHAPTERS.find((c) => c.slug === slug)!
-export const partOf = (slug: string): Part => PARTS.find((p) => p.chapters.some((c) => c.slug === slug))!
 
 /* ---- The chapter written out -------------------------------------------- */
 
@@ -172,6 +21,8 @@ export type Block =
   | { steps: readonly string[] }
   | { table: Table }
   | { figure: 'lifecycle' | 'board'; caption: string }
+  | { code: string }
+  | { agents: true }
 
 export interface Section {
   id: string
@@ -235,7 +86,6 @@ export const TASKS = {
   slug: 'tasks',
   title: 'How a task runs',
   lede: 'A task is one piece of work with an outcome, usually one change. This chapter follows a task from its plan to the moment it’s settled, and what you can do at each point on the way.',
-  before: 'coordinator',
   sections: [
     {
       id: 'what',
@@ -381,50 +231,4 @@ export const RULES: readonly string[] = [
   'A task becomes a change only when you ask for one, and never goes back.',
   'Abandoning keeps the worktree and branch. A merged task can’t be reopened.',
   'Each action applies only where it can. Two presses count as one.',
-]
-
-/** The model's own two lifecycles, for the model-first direction. */
-export const LIFECYCLES = [
-  {
-    name: 'The task',
-    states: ['draft', 'open', 'done', 'abandoned'],
-    note: 'What you see as the task. A done task opens again when its lead goes back to work on it.',
-  },
-  {
-    name: 'Its run',
-    states: ['admitted', 'running', 'suspended', 'succeeded', 'failed', 'cancelled'],
-    note: 'One execution of its plan. A failed run doesn’t fail the task: the task waits on you as Stuck.',
-  },
-] as const
-
-/* ---- The model, for the direction that maps it --------------------------- */
-
-export interface Node {
-  slug: string
-  name: string
-  x: number
-  y: number
-  w: number
-}
-
-export const NODES: readonly Node[] = [
-  { slug: 'projects', name: 'Project', x: 405, y: 16, w: 150 },
-  { slug: 'projects', name: 'Repositories', x: 110, y: 104, w: 150 },
-  { slug: 'projects', name: 'Rules', x: 290, y: 104, w: 120 },
-  { slug: 'coordinator', name: 'Coordinator', x: 505, y: 104, w: 150 },
-  { slug: 'agents', name: 'Agents and accounts', x: 730, y: 104, w: 200 },
-  { slug: 'needs-you', name: 'Needs you', x: 265, y: 192, w: 150 },
-  { slug: 'tasks', name: 'Task', x: 505, y: 192, w: 150 },
-  { slug: 'steps', name: 'Lead', x: 250, y: 280, w: 120 },
-  { slug: 'steps', name: 'Steps', x: 400, y: 280, w: 120 },
-  { slug: 'workspaces', name: 'Workspace', x: 550, y: 280, w: 140 },
-  { slug: 'accepting', name: 'Pull request', x: 720, y: 280, w: 150 },
-]
-
-/** The order to learn the model in: each level builds on the one before. */
-export const LEVELS: readonly { name: string; slugs: readonly string[] }[] = [
-  { name: 'What Althar works with', slugs: ['projects', 'agents'] },
-  { name: 'How work is planned and done', slugs: ['coordinator', 'tasks', 'steps', 'workspaces'] },
-  { name: 'Where you come in', slugs: ['needs-you', 'reviews', 'accepting'] },
-  { name: 'Running more at once', slugs: ['scheduling', 'workers', 'automations'] },
 ]

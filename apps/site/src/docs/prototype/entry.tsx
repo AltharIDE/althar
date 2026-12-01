@@ -8,10 +8,10 @@ import { createRoot } from 'react-dom/client'
 
 import { SITE } from '../../content/facts'
 import { Pathname } from '../../lib/pathname'
-import { Directions } from './Directions'
+import { Docs } from './Docs'
 
 /*
- * The directions on their own, built to share as a static page
+ * The docs prototype on its own, built to share as a static page
  * (vite.config.ts beside this): light only, as prototypes are, and the
  * site's own links sent to the live site, since only this page is here.
  */
@@ -37,7 +37,7 @@ createRoot(document.getElementById('app')!).render(
       <a className="skip" href="#main">
         Skip to content
       </a>
-      <Directions />
+      <Docs />
     </Pathname>
   </StrictMode>,
 )

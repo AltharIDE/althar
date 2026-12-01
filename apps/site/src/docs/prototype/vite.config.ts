@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
-/* Builds the directions as one static page to share: vp build -c src/docs/directions/vite.config.ts --outDir <somewhere>. */
+/* Builds the docs prototype as one static page to share: vp build -c src/docs/prototype/vite.config.ts --outDir <somewhere>. */
 export default defineConfig({
   root: resolve(import.meta.dirname, '../../..'),
   base: './',
