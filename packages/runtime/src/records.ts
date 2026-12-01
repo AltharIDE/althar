@@ -1,6 +1,6 @@
 import { type ActorId, type AggregateType, canTransition, type CommandId, type Lifecycle, now, type ProjectId } from '@althar/domain'
 import { Ledger, type RevisionConflict, type RevisionedTable, RowNotFound } from '@althar/persistence-sqlite'
-import { Effect } from 'effect'
+import { Context, Effect } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 /*
@@ -45,6 +45,17 @@ export interface Move<S extends string> {
 }
 
 /**
+ * Whether `move` refuses an edge its lifecycle forbids: under the tests, as
+ * their setup says (`ALTHAR_REFUSE_FORBIDDEN_MOVES`), so a move nobody drew
+ * fails the test that makes it rather than drifting from the lifecycle;
+ * never in a release, where it is said in the log and made all the same, so
+ * an edge nobody foresaw never breaks the person's work.
+ */
+export const RefuseForbidden = Context.Reference<boolean>('@althar/runtime/records/RefuseForbidden', {
+  defaultValue: () => process.env.ALTHAR_REFUSE_FORBIDDEN_MOVES === '1',
+})
+
+/**
  * Moves a row's state from where `from` says to `to`, with what else `set`
  * changes and its next revision, in one statement: nothing comes between
  * where it stood and its move, so of two moves from one state only one is
@@ -52,11 +63,12 @@ export interface Move<S extends string> {
  * ledger's fenced compare-and-set each do their own way, and IssueChanges'
  * through this.
  * Each edge is checked against the row's lifecycle, from `@althar/domain`;
- * staying where it stands is none. One the lifecycle forbids is said in the
- * log, with where the row stood and whose move it was, and made all the
- * same: for a release, before such moves are refused (docs/plans/refactor.md,
- * 2.3). Only that costs a read, in a transaction with the move. Its new
- * revision, or none where the row stood elsewhere or isn't there.
+ * staying where it stands is none. One the lifecycle forbids fails as a
+ * defect under the tests, and nothing moves (`RefuseForbidden`); in a
+ * release it is said in the log as an error, with where the row stood and
+ * whose move it was, and made all the same (docs/plans/refactor.md, 2.3).
+ * Only that costs a read, in a transaction with the move. Its new revision,
+ * or none where the row stood elsewhere or isn't there.
  */
 export const move = <S extends string>(
   lifecycle: Lifecycle<S>,
@@ -88,10 +100,18 @@ export const move = <S extends string>(
         if (row === undefined || (named !== undefined && !named.includes(row.state))) return undefined
         const revision = yield* write([row.state])
         // Said once it is made: a move the store refuses (a check, say) fails as it did, and says nothing of an edge.
-        if (!drawn(row.state))
-          yield* Effect.logWarning(`A ${lifecycle.name} moved along an edge its lifecycle forbids`).pipe(
-            Effect.annotateLogs({ id, from: row.state, to: edge.to, by: edge.by }),
+        if (drawn(row.state)) return revision
+        const a = /^[aeiou]/.test(lifecycle.name) ? 'An' : 'A'
+        // Refused, the transaction takes the move back.
+        if (yield* RefuseForbidden)
+          return yield* Effect.die(
+            new Error(
+              `${a} ${lifecycle.name} may not move from ${row.state} to ${edge.to}, which its lifecycle doesn't draw: by ${edge.by} (${id})`,
+            ),
           )
+        yield* Effect.logError(`${a} ${lifecycle.name} moved along an edge its lifecycle forbids`).pipe(
+          Effect.annotateLogs({ id, from: row.state, to: edge.to, by: edge.by }),
+        )
         return revision
       }),
     )

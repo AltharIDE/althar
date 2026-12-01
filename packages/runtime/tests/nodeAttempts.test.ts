@@ -1,16 +1,17 @@
 import type { ProjectId } from '@althar/domain'
 import { Database, RowNotFound } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Logger, References } from 'effect'
+import { Cause, Effect, Exit, Layer, Logger, References } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { admitAttempt, moveAttempt } from '../src/nodeAttempts'
+import { RefuseForbidden } from '../src/records'
 
 /*
  * A node attempt's state is written by nodeAttempts.ts alone: from wherever
- * the attempt stands, checked against its lifecycle, an edge the lifecycle
- * forbids said in the log and taken all the same, as every writer took it
- * before (docs/plans/refactor.md, 2.3).
+ * the attempt stands, checked against its lifecycle. An edge the lifecycle
+ * forbids fails under the tests; a release takes it all the same and says
+ * so (docs/plans/refactor.md, 2.3).
  */
 
 const hex = (n: number) => n.toString(16).padStart(32, '0')
@@ -71,17 +72,30 @@ describe('a node attempt’s state', () => {
     }).pipe(Effect.provide(store(layer)))
   })
 
-  it.effect('takes an edge its lifecycle forbids as it always did, and says so with whose move it was', () => {
+  it.effect('waits for its place before it starts, and is admitted again once it has one, along edges its lifecycle draws', () => {
     const { lines, layer } = logged()
     return Effect.gen(function* () {
       const id = yield* admitted(1)
       yield* moveAttempt(id, { to: 'held', set: { holdReason: 'machine_busy' }, by: 'Runs.waitForPlace' })
       yield* moveAttempt(id, { to: 'admitted', set: { holdReason: null }, by: 'Runs.startPlaced' })
       assert.deepStrictEqual(yield* row(id), { state: 'admitted', holdReason: null, revision: 3 })
-      assert.deepStrictEqual(lines, [
-        { id, from: 'admitted', to: 'held', by: 'Runs.waitForPlace' },
-        { id, from: 'held', to: 'admitted', by: 'Runs.startPlaced' },
-      ])
+      assert.lengthOf(lines, 0)
+    }).pipe(Effect.provide(store(layer)))
+  })
+
+  it.effect('refuses an edge its lifecycle forbids under the tests, which a release takes and says with whose move it was', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      // No writer takes one; this test's own move stands for one that would.
+      const id = yield* admitted(1)
+      yield* moveAttempt(id, { to: 'succeeded', by: 'Runs.ended' })
+      const running = moveAttempt(id, { to: 'running', by: 'nodeAttempts.test' })
+      const refused = yield* Effect.exit(running)
+      assert.isTrue(Exit.isFailure(refused) && Cause.hasDies(refused.cause))
+      assert.deepStrictEqual(yield* row(id), { state: 'succeeded', holdReason: null, revision: 2 })
+      yield* Effect.provideService(running, RefuseForbidden, false)
+      assert.deepStrictEqual(yield* row(id), { state: 'running', holdReason: null, revision: 3 })
+      assert.deepStrictEqual(lines, [{ id, from: 'succeeded', to: 'running', by: 'nodeAttempts.test' }])
     }).pipe(Effect.provide(store(layer)))
   })
 

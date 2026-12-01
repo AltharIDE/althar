@@ -6,13 +6,12 @@ import { type Move, move } from './records'
 
 /*
  * A task's state is written here and nowhere else (docs/plans/refactor.md,
- * 2.3): each move goes from where the task stands, through `move`, checked
- * against its lifecycle in `@althar/domain` (docs/architecture/05, "Task and
- * run lifecycle"). One the lifecycle forbids is said in the log, with whose
- * move it was, and made all the same, for a release before it is refused;
- * those the code makes are listed in the plan, each a decision to take. A
- * command the lifecycle refuses, as abandoning a merged task, still refuses
- * before it moves anything (`transition`).
+ * 2.3): each move goes through `move`, checked against its lifecycle in
+ * `@althar/domain` (docs/architecture/05, "Task and run lifecycle"). One the
+ * lifecycle forbids fails under the tests, and in a release is said in the
+ * log, with whose move it was, and made all the same. A command the
+ * lifecycle refuses, as abandoning a merged task, still refuses before it
+ * moves anything (`transition`).
  */
 
 /**

@@ -8,6 +8,12 @@ import { held, lapsedOf } from './quarantine'
 /* A test's git never looks for a repository above the temporary folder, so it can't write into a task's (git.ts). */
 isolateGit()
 
+/*
+ * A row's state moved along an edge its lifecycle doesn't draw fails the test that moves it, where a release says it in
+ * its log and moves it all the same (the runtime's records.ts, `move`).
+ */
+process.env.ALTHAR_REFUSE_FORBIDDEN_MOVES = '1'
+
 /* What this job read of the quarantine as it started (quarantine.ts): none on a computer, or at night. */
 const quarantine = held()
 

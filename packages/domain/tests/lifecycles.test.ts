@@ -38,10 +38,11 @@ describe('lifecycles', () => {
         }
       })
 
-      it('can reach every state from its first', () => {
-        const [first] = states
-        const seen = new Set([first])
-        const queue = [first]
+      it('starts in states it knows, and can reach every state from where it starts', () => {
+        assert.isNotEmpty(lifecycle.starts)
+        for (const start of lifecycle.starts) assert.include(states, start)
+        const seen = new Set(lifecycle.starts)
+        const queue = [...lifecycle.starts]
         while (queue.length > 0) {
           const state = queue.shift() as string
           for (const next of lifecycle.edges[state] ?? []) {
@@ -77,6 +78,25 @@ describe('lifecycles', () => {
     assert.isFalse(canTransition(nodeAttemptLifecycle, 'held', 'succeeded'))
   })
 
+  it('makes an attempt admitted, and holds one before it starts until it is given its place', () => {
+    assert.include(nodeAttemptLifecycle.starts, 'admitted')
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'admitted', 'held'))
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'held', 'admitted'))
+    // One that can't start asks the person, and one the person answered may wait for a place.
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'admitted', 'waiting_attention'))
+    assert.isTrue(canTransition(nodeAttemptLifecycle, 'waiting_attention', 'held'))
+  })
+
+  it('ends an attempt at once where its task stops, and failed where it is handed over, which may wait on the person again', () => {
+    for (const from of ['running', 'waiting_attention', 'held'] as const)
+      assert.isTrue(canTransition(nodeAttemptLifecycle, from, 'cancelled'))
+    for (const from of ['admitted', 'waiting_attention', 'held'] as const)
+      assert.isTrue(canTransition(nodeAttemptLifecycle, from, 'failed'))
+    assert.deepStrictEqual(nodeAttemptLifecycle.edges.failed, ['waiting_attention'])
+    // Nothing else leaves an end.
+    for (const end of ['succeeded', 'cancelled', 'superseded'] as const) assert.isTrue(isTerminal(nodeAttemptLifecycle, end))
+  })
+
   it('reopens an abandoned task, and a merged one only for more work, never as a draft', () => {
     assert.isTrue(canTransition(taskLifecycle, 'open', 'abandoned'))
     assert.isTrue(canTransition(taskLifecycle, 'abandoned', 'open'))
@@ -104,12 +124,18 @@ describe('lifecycles', () => {
     assert.isTrue(isTerminal(issueChangeLifecycle, 'discarded'))
   })
 
-  it('ends a call answered, expired or withdrawn, and never opens it again', () => {
-    for (const end of ['answered', 'expired', 'withdrawn'] as const) {
-      assert.isTrue(canTransition(attentionRequestLifecycle, 'open', end))
-      assert.isTrue(isTerminal(attentionRequestLifecycle, end))
-    }
-    assert.isFalse(canTransition(attentionRequestLifecycle, 'answered', 'open'))
+  it('ends a call answered, expired or withdrawn, and opens again only one answered, whose answer failed to carry on', () => {
+    for (const end of ['answered', 'expired', 'withdrawn'] as const) assert.isTrue(canTransition(attentionRequestLifecycle, 'open', end))
+    assert.isTrue(isTerminal(attentionRequestLifecycle, 'expired'))
+    assert.isTrue(isTerminal(attentionRequestLifecycle, 'withdrawn'))
+    assert.deepStrictEqual(attentionRequestLifecycle.edges.answered, ['open'])
+    assert.isFalse(canTransition(attentionRequestLifecycle, 'answered', 'withdrawn'))
+  })
+
+  it('makes a task a draft or open, and a run admitted or running', () => {
+    assert.deepStrictEqual(taskLifecycle.starts, ['draft', 'open'])
+    assert.deepStrictEqual(runLifecycle.starts, ['admitted', 'running'])
+    assert.isFalse(canTransition(taskLifecycle, 'draft', 'done'))
   })
 
   it('reconciles an uncertain attempt before deciding its outcome', () => {

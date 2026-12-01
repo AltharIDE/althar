@@ -7,9 +7,8 @@ import { moveTask } from '../src/taskStates'
 
 /*
  * A task's state is written by taskStates.ts alone: from wherever the task
- * stands, checked against its lifecycle, an edge the lifecycle forbids said
- * in the log and taken all the same, as every writer took it before
- * (docs/plans/refactor.md, 2.3).
+ * stands, checked against its lifecycle; an edge the lifecycle forbids fails
+ * under the tests (docs/plans/refactor.md, 2.3).
  */
 
 const hex = (n: number) => n.toString(16).padStart(32, '0')
@@ -62,21 +61,6 @@ describe('a task’s state', () => {
         4,
       )
       assert.lengthOf(lines, 0)
-    }).pipe(Effect.provide(store(layer)))
-  })
-
-  it.effect('takes an edge its lifecycle forbids as it always did, and says so with whose move it was', () => {
-    const { lines, layer } = logged()
-    return Effect.gen(function* () {
-      // Settling a merged task reads where it stands before git's work and moves it after: reopened as a draft between the two,
-      // it is settled from there.
-      const id = yield* made(1, 'draft')
-      assert.strictEqual(
-        yield* moveTask(id, { to: 'done', set: { settledAt: '2026-11-30T10:00:00.000Z' }, by: 'changeShipping.settleIfDone' }),
-        2,
-      )
-      assert.deepStrictEqual(yield* row(id), { state: 'done', settledAt: '2026-11-30T10:00:00.000Z', revision: 2 })
-      assert.deepStrictEqual(lines, [{ id, from: 'draft', to: 'done', by: 'changeShipping.settleIfDone' }])
     }).pipe(Effect.provide(store(layer)))
   })
 
