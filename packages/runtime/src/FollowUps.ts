@@ -175,7 +175,7 @@ interface Reaction {
   readonly name: string
   /** The ends it takes, by their tag: it is given those, and its module's loop hears the rest. */
   readonly of: ReadonlySet<string>
-  readonly react: (end: End, given: Given) => Effect.Effect<void>
+  readonly react: (end: End, given: Given) => Effect.Effect<void, unknown>
   /** Its module's: what it is given stops with it. */
   readonly scope: Scope.Scope
   /**
@@ -214,8 +214,9 @@ export class FollowUps extends Context.Service<
     readonly unowed: (end: End) => Effect.Effect<void>
     /**
      * A reaction to every end of the kinds it takes (`of`), given each as work of its own by name (`fork`), in its module's
-     * scope, one at a time. One that fails is logged, and the end is done with it as with one that went through; one
-     * stopped, as the runtime closes, leaves it owed. Given `among`, what its module still hears on Live, FollowUps runs that
+     * scope, one at a time. One that fails is logged with the follow-up and kept on its work item, so it is left to fail
+     * here rather than caught; the end is done with it as with one that went through. One stopped, as the runtime closes,
+     * leaves it owed. Given `among`, what its module still hears on Live, FollowUps runs that
      * loop by its name, and an end of this launch runs as the loop hears it, the loop waiting for it before what it hears
      * next: the two keep the order things happened in. Should the loop end, what waits for its place goes on in the order it
      * was given, and so does all given after. Without `among`, in the order given. What an earlier launch owed, given again
@@ -225,7 +226,7 @@ export class FollowUps extends Context.Service<
     readonly after: <const Of extends ReadonlyArray<End['_tag']>>(
       name: string,
       of: Of,
-      react: (end: Extract<End, { readonly _tag: Of[number] }>, given: Given) => Effect.Effect<void>,
+      react: (end: Extract<End, { readonly _tag: Of[number] }>, given: Given) => Effect.Effect<void, unknown>,
       options?: { readonly among?: Among },
     ) => Effect.Effect<void, never, Scope.Scope>
     /**
@@ -440,7 +441,7 @@ export class FollowUps extends Context.Service<
               name,
               of: new Set(of),
               // What it is given is always of the kinds it takes.
-              react: react as (end: End, given: Given) => Effect.Effect<void>,
+              react: react as (end: End, given: Given) => Effect.Effect<void, unknown>,
               scope: yield* Scope.Scope,
               last: nothing(),
               lastAgain: nothing(),
@@ -565,8 +566,12 @@ const countedOf = (ends: ReadonlyArray<End>) => {
   return said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`
 }
 
-/** What a cause says went wrong, in a line: its error's message. */
+/** What a cause says went wrong, in a line: its error's message, else its tag and what it holds, as the runtime's own say it. */
 const messageOf = (cause: Cause.Cause<unknown>) => {
   const error = Cause.squash(cause)
-  return error instanceof Error ? error.message : String(error)
+  if (!(error instanceof Error)) return String(error)
+  if (error.message !== '') return error.message
+  const held = Object.fromEntries(Object.entries(error).filter(([key]) => key !== '_tag'))
+  const tag = (error as { readonly _tag?: unknown })._tag
+  return `${typeof tag === 'string' ? tag : error.name} ${JSON.stringify(held)}`
 }

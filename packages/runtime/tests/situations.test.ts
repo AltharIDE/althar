@@ -297,6 +297,28 @@ describe('An ask that waits while the person is away', () => {
     }).pipe(Effect.provide(withQueries())),
   )
 
+  it.live('keeps why it couldn’t tell a lead the answer with what followed, where the lead’s thread is gone', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const followUps = yield* FollowUps
+      const { project } = yield* task()
+      const owed = yield* sql.withTransaction(
+        followUps.owe(project.projectId as ProjectId, {
+          _tag: 'AttentionClosed',
+          threadId: 'thr_gone',
+          attentionId: 'att_gone',
+          outcome: 'answered',
+          setAside: { title: 'Run git status', decision: 'allow' },
+        }),
+      )
+      yield* followUps.release(owed)
+      yield* settle()
+      assert.deepStrictEqual(yield* sql`SELECT state, last_error FROM work_items WHERE subject_id = 'att_gone'`, [
+        { state: 'done', lastError: 'Situations.answered: NotFound {"kind":"thread","id":"thr_gone"}' },
+      ])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
   it.live('tells its lead the answer once, though Althar stopped before it did, and though it is given again after', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'althar-situations-')), 'althar.sqlite')
     const launch = () => Queries.layer.pipe(Layer.provideMerge(runtime(file)))

@@ -588,7 +588,7 @@ export class Helpers extends Context.Service<
 
       // A helper's turn's end, and its session's, as what follows from them (FollowUps.ts), in the order they came.
       yield* followUps.after('Helpers.afterEnd', ['TurnEnded', 'SessionEnded'], (ended, { afterRestart }) =>
-        provide(heard(ended, afterRestart)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause))),
+        provide(heard(ended, afterRestart)),
       )
 
       // A helper reads and works in its folder; it ships nothing, asks nothing and starts no helpers: it may call only what is

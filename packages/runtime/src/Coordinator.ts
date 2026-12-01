@@ -1200,9 +1200,9 @@ export class Coordinator extends Context.Service<
             quiet: true,
           } as const
           yield* afterRestart ? sessions.send(news) : say(news)
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell the coordinator its draft has no plan', cause)))
+        })
       const background = yield* Background
-      // As what follows from a turn's end (FollowUps.ts), after a restart too.
+      // As what follows from a turn's end (FollowUps.ts), after a restart too: one that fails is said and kept there.
       yield* (yield* FollowUps).after('Coordinator.unplanned', ['TurnEnded'], (turn, { afterRestart }) =>
         provide(unplannedNews(turn, afterRestart)),
       )

@@ -251,11 +251,13 @@ Its first slices start beside Phase 1.
   read, made while it ran), the news queued rather than starting its agent,
   and keyed by the turn. What is done is swept a week after
   (`FollowUps.sweep`). On the way: a reaction that failed, or the work it
-  handed on, is kept on its work item (`last_error`) and logged with the
-  follow-up and its thread; a restart says in one line what it gave again,
-  and warns of each it couldn't read; and three loops that woke for every
-  event on Live, each message's every streamed growth among them, are gone:
-  Live's listeners went from 10 to 7, a count that only falls. Left: what
+  handed on, failing to FollowUps rather than caught where it was, as all
+  but Changes' parts now do, is kept on its work item (`last_error`) and
+  logged with the follow-up and its thread; a restart says in one line
+  what it gave again, and warns of each it couldn't read; and three loops
+  that woke for every event on Live, each message's every streamed growth
+  among them, are gone: Live's listeners went from 10 to 7, a count that
+  only falls. Left: what
   follows the person's words, a turn's start, the connection and a fresh
   reading of an account's plan, which only Runs still takes from Live, so
   its `among` stays (the person's words close a waiting lead's card and

@@ -233,10 +233,11 @@ export class Situations extends Context.Service<
           if (!afterRestart && on?.kind === 'task' && on.state === 'open' && Option.isNone(yield* sessions.running(event.threadId)))
             return yield* runs.answered({ envelope: said, threadId: event.threadId, body })
           yield* sessions.send({ envelope: said, threadId: event.threadId, body, disposition: 'after_current', quiet: true })
-        }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell a lead what the person answered', cause)))
+        })
 
       const background = yield* Background
       yield* background.every('Situations.look', LOOK_EVERY, look, { first: 'now' })
+      // One that fails is said, and kept with what followed (FollowUps.ts).
       yield* (yield* FollowUps).after('Situations.answered', ['AttentionClosed'], (closed, { afterRestart }) =>
         provide(answered(closed, afterRestart)),
       )

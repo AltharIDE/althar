@@ -2953,7 +2953,8 @@ export class Runs extends Context.Service<
       yield* (yield* FollowUps).after(
         'Runs.afterEnd',
         ['TurnEnded', 'SessionEnded'],
-        (ended, { afterRestart }) => checked(afterRestart ? firstWriteOn(ended.threadId) : watch(ended)),
+        // Left to fail there, where what failed is kept with what followed.
+        (ended, { afterRestart }) => provide(afterRestart ? firstWriteOn(ended.threadId) : watch(ended)),
         { among: { name: 'Runs.watch', events: yield* live.subscribe, heard: (event) => checked(watch(event)) } },
       )
 
