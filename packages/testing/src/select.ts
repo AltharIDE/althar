@@ -6,7 +6,8 @@
  * - The unit tests whose imports reach a changed file, in whichever package they are, and the checks of the packages
  *   it changes and of those that build on them. A file no test or the app reaches (a script run by its path, a file
  *   deleted) stands for its whole package, and so does a package's own config, test setup or fixtures. A change any
- *   test may rest on (the lockfile, the root's config, the lint rules, @althar/testing, the workflows) runs everything.
+ *   test may rest on (the lockfile, the root's config, the lint rules, the root's scripts, @althar/testing, the
+ *   workflows) runs everything.
  * - The app's end-to-end run when the change reaches the app. A change to specs alone is stress.yml's, which runs
  *   those specs over.
  * - Windows' smoke test when what reaches the app is code that behaves differently there: the runtime and the packages
@@ -126,9 +127,12 @@ const LAYOUT: Record<Workflow, { readonly jobs: ReadonlyArray<Group>; readonly e
 /** A machine's worth of the runtime's tests, a few minutes. More take more machines, up to the group's shards. */
 const PER_SHARD = 50
 
-/** What every test may rest on: the lockfile, the root's config, lint rules and patches, @althar/testing, the workflows. */
+/**
+ * What every test may rest on: the lockfile, the root's config, lint rules and patches, the root's scripts (whose tests
+ * are @althar/testing's), @althar/testing, the workflows.
+ */
 const EVERYTHING =
-  /^(?:\*$|package\.json$|bun\.lock$|vite\.config\.ts$|\.bun-version$|\.node-version$|\.gitattributes$|lint\/|patches\/|packages\/testing\/|\.github\/(?:workflows|actions)\/)/
+  /^(?:\*$|package\.json$|bun\.lock$|vite\.config\.ts$|\.bun-version$|\.node-version$|\.gitattributes$|lint\/|patches\/|scripts\/|packages\/testing\/|\.github\/(?:workflows|actions)\/)/
 /** What all of a package's tests rest on, from its folder: its config, test setup and fixtures. */
 const PACKAGE_WIDE = /^(?:package\.json|[^/]*\.config\.[cm]?ts|tsconfig[^/]*\.json|tests\/setup\.tsx?|(?:.*\/)?fixtures(?:\/|\.tsx?$))/
 /** Read by no tool that checks or tests, unless a test reads it by its path. */
