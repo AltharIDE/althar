@@ -454,13 +454,14 @@ Its first slices start beside Phase 1.
   (2.8 s on a store of 400,000 items), and the JSON keeps them for a release.
   `json_extract` in the runtime went from 399 to 364. Tests start from a
   store the release before made: by the store's migrations (`schema.test.ts`)
-  and through the runtime (`storeBefore.test.ts`). Found on the way, a
-  decision: the search reads a tool call's kind by the window's name for it
-  (`toolKind`) and a refusal its item never keeps (`declined`), so no task is
-  found by the files its lead edited; its test writes the window's shape.
-  Fixed on the way, as the writes were typed: a message whose links Althar
-  unfurled kept only its words and the links, losing who sent it and the
-  pictures, files and line comments it went with (`Issues.unfurlInput`).
+  and through the runtime (`storeBefore.test.ts`). Fixed on the way, as the
+  writes were typed: a message whose links Althar unfurled kept only its words
+  and the links, losing who sent it and the pictures, files and line comments
+  it went with (`Issues.unfurlInput`); and the search read a tool call's kind
+  by the window's name for it (`toolKind`) and a refusal its item never keeps
+  (`declined`), so no task was found by the files its lead edited, its test
+  writing the window's shape: it reads the kind the recorder keeps, and a
+  refusal from the call's last answer (`searchRows.ts`).
   Left: the change feed carrying the task and thread of each change, which
   its read and the card watcher work out by SQL for every change
   (`taskOf.ts`, `queries/feed.ts`): the feed is never trimmed, so filling
