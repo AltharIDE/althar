@@ -38,8 +38,9 @@ export interface Host {
   /** The port Althar's tools are served to agents on, which no canvas may reach (ADR-104). */
   readonly toolPort: number
   /**
-   * The API over one client's port, until the port closes: a window's, with
-   * the person's word, or the app's main process's own (`internal`).
+   * The API over one client's port, until the port closes: a window's, or the
+   * command line's own as a window's, with the person's word; or the app's
+   * main process's own (`internal`).
    */
   readonly serve: (port: PortLike, role: 'window' | 'internal') => Effect.Effect<never>
   /** The private local API, on the profile's socket, for clients on this computer with the socket's restricted role. */
