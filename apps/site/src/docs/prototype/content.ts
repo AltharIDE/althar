@@ -9,6 +9,8 @@
 
 /* ---- The chapter written out -------------------------------------------- */
 
+import type { Drawing } from './Drawings'
+
 /** The brand pack's framed screens (brand/export/screenshots/framed), as pictures/<name>.webp. */
 export type Shot =
   | 'first-run'
@@ -41,6 +43,7 @@ export type Block =
   | { code: string }
   | { agents: true }
   | { download: true }
+  | { drawing: Drawing; caption: string }
 
 export interface Section {
   id: string

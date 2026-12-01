@@ -8,6 +8,7 @@ import { AgentMark } from '../../shared/AgentMark'
 import { OS_NAME, OsMark, type Os } from '../../shared/OsMark'
 import { LINKS } from '../../content/facts'
 import type { Block, Shot, Table } from './content'
+import { DrawingOf } from './Drawings'
 import { Lifecycle } from './Lifecycle'
 import s from './bits.module.css'
 
@@ -129,7 +130,7 @@ export function numbering(blocks: readonly Block[]) {
   let figures = 0
   for (const block of blocks) {
     if ('table' in block) labels.set(block, `Table ${++tables}`)
-    if ('figure' in block || 'shot' in block) labels.set(block, `Figure ${++figures}`)
+    if ('figure' in block || 'shot' in block || 'drawing' in block) labels.set(block, `Figure ${++figures}`)
   }
   return labels
 }
@@ -277,6 +278,16 @@ export function Blocks({ blocks, labels }: { blocks: readonly Block[]; labels?: 
           )
         if ('agents' in block) return <AgentList key={i} />
         if ('download' in block) return <Downloads key={i} />
+        if ('drawing' in block)
+          return (
+            <figure key={i} className={s.figure}>
+              <DrawingOf name={block.drawing} />
+              <figcaption>
+                {labels?.get(block) && <span className={s.label}>{labels.get(block)}</span>}
+                {block.caption}
+              </figcaption>
+            </figure>
+          )
         if ('table' in block) return <DataTable key={i} table={block.table} label={labels?.get(block)} />
         if ('figure' in block)
           return (

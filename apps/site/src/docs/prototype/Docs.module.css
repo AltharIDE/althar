@@ -35,6 +35,8 @@
 .item:hover { background: var(--n-4); color: var(--t-1); }
 .item[aria-current] { background: var(--live-dim); color: var(--live); font-weight: 600; }
 .item :global(svg) { color: var(--t-4); }
+.soon { margin-left: auto; font: 500 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--t-4); }
+.later { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; font: 500 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--live); }
 
 /* The page's sections, under it in the tree, only where the right column has no room. */
 .nested { display: none !important; margin: 2px 0 6px 10px !important; padding-left: 10px !important; border-left: 1px solid var(--line-2); }

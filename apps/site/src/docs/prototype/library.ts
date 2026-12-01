@@ -22,6 +22,8 @@ export interface Page {
   sections: readonly Section[]
   /** A framed screen of what the page is about, at its head. */
   shot?: { name: Shot; alt: string }
+  /** Not out yet: said over its title and beside it in the tree. */
+  later?: string
 }
 
 export interface Group {
@@ -685,36 +687,284 @@ const automations: Page = {
   ],
 }
 
+/* ---- Where Althar runs ---------------------------------------------------- */
+
+const pieces: Page = {
+  slug: 'pieces',
+  title: 'How the pieces fit',
+  lede: 'Althar is three parts: where you look, the home that keeps your projects, and where the work runs. Out of the box all three are on your computer; each can move to a machine of its own.',
+  sections: [
+    {
+      id: 'parts',
+      title: 'Three parts',
+      blocks: [
+        { drawing: 'pieces', caption: 'Where you look, the home, and where work runs.' },
+        {
+          table: {
+            caption: 'Each part, and what it holds',
+            head: ['Part', 'Holds', 'Runs on'],
+            rows: [
+              [
+                'The home',
+                'Projects, their tasks, conversations and history; the coordinator, always on; scheduling; what needs you.',
+                'This computer, or a Linux machine of yours.',
+              ],
+              [
+                'Where work runs',
+                'A task’s agents, its worktree, its commands, builds and dev servers.',
+                'This computer, and Linux workers of yours.',
+              ],
+              [
+                'Where you look',
+                'The window: the board, the conversations, your editor and the built-in browser.',
+                'The desktop app; a phone app is being built.',
+              ],
+            ],
+          },
+        },
+      ],
+    },
+    {
+      id: 'one-computer',
+      title: 'Out of the box',
+      blocks: [
+        {
+          p: 'When you install Althar, all three are on your computer: the window, the home in a process of its own beside it, and the agents, each task in a worktree of its own. Nothing needs an account, a relay or another machine.',
+        },
+        { drawing: 'one-computer', caption: 'All three parts on one computer.' },
+      ],
+    },
+    {
+      id: 'spread-out',
+      title: 'Spread out',
+      blocks: [
+        {
+          p: 'A home can live on a Linux machine of yours, so work goes on while your laptop sleeps; your window connects to it and catches up when you open it. [Homes](#homes) covers that.',
+        },
+        {
+          p: 'Work can run on Linux workers, so builds and agents don’t compete with what you’re doing. The home hands each worker a task, and the commits come back. [Workers](#workers) covers that.',
+        },
+      ],
+    },
+    {
+      id: 'what-lives-where',
+      title: 'What lives where',
+      blocks: [
+        {
+          table: {
+            caption: 'Where each thing is kept',
+            head: ['What', 'Where it’s kept'],
+            rows: [
+              ['Projects, tasks, conversations', 'The home, in its own database.'],
+              ['Worktrees, builds, dev servers', 'Wherever the task runs.'],
+              ['An agent’s sign-in', 'The machine the agent runs on, in the agent’s own files.'],
+              ['Connector secrets', 'The home, encrypted, with the key kept apart.'],
+            ],
+          },
+        },
+        { note: 'The home is the only one that writes its projects’ records. Windows and workers ask it; they never open its database.' },
+      ],
+    },
+  ],
+}
+
+const homes: Page = {
+  slug: 'homes',
+  title: 'Homes',
+  lede: 'A home is where your projects, task history and running sessions live. Your computer is one. Put a home on a Linux machine if you want your work to keep going when you close the window.',
+  sections: [
+    {
+      id: 'what',
+      title: 'What a home keeps',
+      blocks: [
+        {
+          p: 'A home holds its projects and everything about them: tasks, conversations, history and artifacts. Its coordinator is always on there, it decides what runs when, and what needs you waits there until you answer.',
+        },
+        {
+          p: 'On your computer, the home runs in a process of its own beside the window. Elsewhere it’s `althar-host`, a service on a Linux machine.',
+        },
+      ],
+    },
+    {
+      id: 'away',
+      title: 'When your laptop sleeps',
+      blocks: [
+        { drawing: 'away', caption: 'A home on a server keeps working while your laptop sleeps.' },
+        {
+          p: 'A home on your laptop works while it’s awake and Althar is running. A home on a server carries on while your laptop sleeps, quits or updates. When you come back, the window catches up, and what waits on you is still in **Needs you**.',
+        },
+      ],
+    },
+    {
+      id: 'set-up',
+      title: 'Setting one up',
+      blocks: [
+        {
+          p: 'On the Linux machine, register a checkout that’s already there, then start the home as a service that restarts if it stops:',
+        },
+        { code: 'althar-host init --project /absolute/path/to/repository' },
+        { code: 'althar-host install-service --start' },
+        {
+          p: 'You can leave out `--project` and make projects from the desktop once it’s connected: a home with none opens on its welcome, where its agents sign in and its code hosts connect.',
+        },
+      ],
+    },
+    {
+      id: 'connect',
+      title: 'Connecting to a home',
+      blocks: [
+        {
+          p: 'The Computers menu, from the chip at the end of the window’s bar or **File › Computers…**, lists this computer and each home to open, with **Connect a home…** and **Manage homes…**. A window on another home goes by that home’s name, not This Mac.',
+        },
+        { note: 'Homes are still experimental. The menu says so the first time.' },
+      ],
+    },
+    {
+      id: 'files',
+      title: 'Where a home keeps its files',
+      blocks: [
+        {
+          table: {
+            caption: 'A Linux home’s files',
+            head: ['What', 'Where'],
+            rows: [
+              ['Its profile', 'Database, artifacts, encrypted secrets and backups, in `~/.local/share/althar-host`.'],
+              ['Task worktrees', 'The profile’s `worktrees` folder.'],
+              ['The secrets’ key', '`~/.config/althar-host/master-key`, apart from the profile.'],
+            ],
+          },
+        },
+        {
+          note: 'Keep the key out of the profile, its backups and your checkouts, and back it up on its own. The home checks it each time it starts.',
+          tone: 'you',
+        },
+      ],
+    },
+  ],
+}
+
 const workers: Page = {
   slug: 'workers',
   title: 'Workers',
-  lede: 'A worker is a Linux computer of yours that runs tasks’ agents instead of this one, with their setup, tests and dev servers. Workers are in early access.',
+  lede: 'A worker is a Linux machine that runs a home’s tasks, one at a time, with their setup, tests and dev servers. The home keeps the conversation and answers permissions. Workers are in early access.',
   sections: [
     {
-      id: 'add',
-      title: 'Your computers',
+      id: 'trip',
+      title: 'A task’s trip to a worker',
+      blocks: [
+        { drawing: 'worker', caption: 'The home hands out the task; the commits come back.' },
+        { p: 'A worker runs a task’s setup and its lead. The review runs at the home.' },
+      ],
+    },
+    {
+      id: 'needs',
+      title: 'What a worker needs',
       blocks: [
         {
-          p: 'Workers are listed in **Settings › Computers**, beside this computer, each with how it stands. A worker runs one task at a time.',
+          p: 'Any 64-bit Linux machine, x64 or arm64, with systemd 254 or later and a user service manager. Git helps with projects’ setup.',
+        },
+      ],
+    },
+    {
+      id: 'ssh',
+      title: 'Adding one over SSH',
+      blocks: [
+        {
+          p: 'Open **Settings › Computers › Add a worker**, type the machine’s SSH address as you would after `ssh`, and choose **Add worker**. Althar uses your own OpenSSH and its keys, and asks you to trust the machine the first time. Then:',
+        },
+        {
+          steps: [
+            'It looks the machine over. Logged in as root, it makes a user of its own, `althar`.',
+            'It installs the worker’s signed release, checking the signature before anything runs.',
+            'The worker makes its own key, and the home enrolls it by that key.',
+            'It starts the worker as a service that restarts if it stops, and a timer that keeps it updated.',
+          ],
+        },
+        {
+          p: 'It shows in **Settings › Computers** once it connects. Pick the projects it works on there, and sign its agents in. A worker takes no task until it has a project.',
+        },
+      ],
+    },
+    {
+      id: 'code',
+      title: 'Adding one with a code',
+      blocks: [
+        {
+          p: 'For a machine you can’t reach over SSH, choose **With a code** and run the line it shows on the machine. The code works once, for ten minutes, or until the home restarts. Sign its agents in on the machine itself.',
         },
       ],
     },
     {
       id: 'runs-on',
-      title: 'Runs on',
+      title: 'Choosing where a task runs',
       blocks: [
         {
-          p: 'A plan’s **Runs on**, beside Works in on its card, says where it runs: this computer, any free worker, or one worker by name. Each shows how it stands, such as **12 GB free**, **At work** or **Full**. The setup and the lead run on the worker; the review runs on this computer.',
+          p: 'A plan’s **Runs on**, beside Works in on its card, says where the task runs: this computer, any free worker, or one worker by name, each with how it stands, such as 12 GB free, At work or Full. **Copy to this Mac…**, in the task’s Worktree part, copies its files from the worker into a folder you pick.',
         },
       ],
     },
     {
-      id: 'back',
-      title: 'Getting the work back',
+      id: 'trust',
+      title: 'How a worker and its home trust each other',
       blocks: [
         {
-          p: 'A worker’s work comes back as commits. **Copy to this Mac…**, in the task’s Worktree part, copies its files as they are on the worker into a folder you pick.',
+          list: [
+            'The home is its own authority: it makes its own certificates, and nobody copies them around.',
+            'A worker is its key: the home signs it, and refuses any connection without it.',
+            'Removing a worker refuses its key, and the worker takes itself off its machine.',
+          ],
         },
+      ],
+    },
+  ],
+}
+
+const cloud: Page = {
+  slug: 'cloud',
+  later: 'Coming later',
+  title: 'Althar Cloud',
+  lede: 'Teams, in the cloud: shared projects, and work that runs on machines Althar runs, for a team on the same code. Althar on your own computer stays as it is, with no account.',
+  sections: [
+    {
+      id: 'where',
+      title: 'Where each part can run',
+      blocks: [{ drawing: 'cloud', caption: 'What you can use today, what’s being built, and what Althar Cloud adds later.' }],
+    },
+    {
+      id: 'planned',
+      title: 'What’s planned',
+      blocks: [
+        {
+          list: [
+            '**Homes Althar hosts**, so a team’s shared projects live in one place that’s always on.',
+            '**Workers on Althar’s machines**, beside your own, with each task placed where there’s room.',
+            '**Organizations and teams**: people, roles and invitations, and who may work on which project.',
+            '**An audit log** of every change, refused attempts included, that can only be added to.',
+          ],
+        },
+      ],
+    },
+    {
+      id: 'open-rules',
+      title: 'Open rules',
+      blocks: [
+        {
+          p: 'Who may do what is decided by open code in Althar’s own repository, the same rules a home of your own runs. The cloud issues a signed list of who may do what, and each home enforces it, so you can read the code that enforces access.',
+        },
+      ],
+    },
+    {
+      id: 'stays',
+      title: 'What stays the same',
+      blocks: [
+        {
+          list: [
+            'Althar runs on your own computer with no account, relay or other machine.',
+            'Your own homes and workers stay yours, beside anything in the cloud.',
+            'A project moves between homes as a stopped export and import, never a silent sync.',
+          ],
+        },
+        { note: 'Nothing here has a date yet. Tell us in Issues what your team would need.', tone: 'you' },
       ],
     },
   ],
@@ -920,7 +1170,8 @@ export const GROUPS: readonly Group[] = [
   { name: 'Get started', icon: 'goal', pages: [install, agents, project] },
   { name: 'How work runs', icon: 'work', pages: [coordinator, tasks, steps, workspaces] },
   { name: 'You and the work', icon: 'hand', pages: [needsYou, reviews, run, canvases] },
-  { name: 'At scale', icon: 'worker', pages: [scheduling, automations, workers] },
+  { name: 'At scale', icon: 'automation', pages: [scheduling, automations] },
+  { name: 'Where Althar runs', icon: 'home', pages: [pieces, homes, workers, cloud] },
   { name: 'Reference', icon: 'knowledge', pages: [states, words] },
   { name: 'When something goes wrong', icon: 'problem', pages: [stuck, updates, report] },
   {

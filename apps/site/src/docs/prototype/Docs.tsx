@@ -160,6 +160,7 @@ function Tree({ here, page, shortcut, onSearch }: { here: Here; page?: Page; sho
               <li key={p.slug}>
                 <a href={`#${p.slug}`} className={s.item} aria-current={p.slug === here.slug ? 'page' : undefined}>
                   {p.title}
+                  {p.later && <span className={s.soon}>Later</span>}
                 </a>
                 {p.slug === page?.slug && (
                   <ul className={s.nested}>
@@ -201,6 +202,12 @@ function Article({ page }: { page: Page }) {
           {groupOf(page.slug).name}
         </span>
       </p>
+      {page.later && (
+        <p className={s.later}>
+          <Icon name="cloud" size={14} />
+          {page.later}
+        </p>
+      )}
       <h1 className={s.title}>{page.title}</h1>
       <p className={s.lede}>
         <Inline text={page.lede} />
