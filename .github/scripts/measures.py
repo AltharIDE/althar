@@ -3,8 +3,9 @@
 Each counted measure in .github/measures.json is something a refactor brings down and nothing should bring back up:
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
 that sleep on the real clock, the places that write a node attempt's, an attention request's, a task's or a run's
-state, its forks that don't start by name through its registry of background work, the desktop client's methods
-written by hand, the window's features' imports of each other, and the window's presses that still wait on an answer
+state, its forks that don't start by name through its registry of background work, its listeners on Live, the
+desktop client's methods written by hand, the window's features' imports of each other, and the window's presses that
+still wait on an answer
 (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue group
 as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may lower a
 baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the tree
@@ -63,6 +64,9 @@ PROPERTY = re.compile(r'^\s*[A-Za-z_$][\w$]*\s*:', re.M)
 # A fork of the runtime's own, called or passed to pipe; those in the registry that starts background work by name don't count.
 FORK = re.compile(r'\bEffect\.(?:fork(?:Scoped|In|Child|Detach)|runFork(?:With)?)\b')
 REGISTRY = 'Background.ts'
+# A listener on what happens now, in the runtime: Live's own file apart, which makes it.
+LISTENS = re.compile(r'\b[lL]ive\)?\.(?:subscribe|events)\b')
+LIVE = 'Live.ts'
 
 
 def compared(names):
@@ -234,6 +238,7 @@ def count(tree):
         'runtime-agent-ids': (sum(len(agents.findall(source)) for source in runtime.values()), {}),
         'runtime-live-sleeps': (sleeping, {'it.live': live, 'it.effect': effect}),
         'runtime-unnamed-forks': (sum(len(FORK.findall(source)) for path, source in runtime.items() if path != REGISTRY), {}),
+        'runtime-live-listeners': (sum(len(LISTENS.findall(source)) for path, source in runtime.items() if path != LIVE), {}),
     }
     found.update({name: (value, {}) for name, value in state_writers(runtime).items()})
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})

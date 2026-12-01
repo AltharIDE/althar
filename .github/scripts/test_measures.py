@@ -73,6 +73,13 @@ RUNTIME = {
         "yield* background.every('Sweep', every, sweep)",
     ]),
     'packages/runtime/src/Background.ts': "return Effect.forkIn(work(loop), scope)",
+    # Two listen on Live, one through the service itself; Live's own file, and a module that only says, don't count.
+    'packages/runtime/src/heard.ts': "\n".join([
+        "const events = yield* live.subscribe",
+        "yield* Stream.runForEach((yield* Live).events, heard)",
+        "yield* live.publish({ _tag: 'Connection', online })",
+    ]),
+    'packages/runtime/src/Live.ts': "subscribe: Effect.map(PubSub.subscribe(pubsub), Stream.fromSubscription),\nevents: live.events",
     'packages/runtime/tests/clock.test.ts': "\n".join([
         "it.live('waits a moment', () => Effect.gen(function* () { yield* Effect.sleep('10 millis') }))",
         "it.live.skipIf(windows)('runs git', () => run('git status'))",
@@ -138,6 +145,7 @@ class Counts(unittest.TestCase):
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,
             'runtime-unnamed-forks': 2,
+            'runtime-live-listeners': 2,
         })
 
     def test_counts_an_import_of_another_feature_that_goes_out_of_the_features_and_back(self):
