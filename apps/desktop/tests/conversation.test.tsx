@@ -3,10 +3,11 @@ import userEvent from '@testing-library/user-event'
 import { Activity, type ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { CanvasSummary, CoordinatorSnapshot, SessionSummary, ThreadGoal, ThreadSnapshot } from '@althar/contracts'
+import type { CanvasSummary, CoordinatorSnapshot, SessionSummary, ThreadGoal, ThreadItem, ThreadSnapshot } from '@althar/contracts'
 import { Room } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
+import { keys } from '../src/renderer/data/reads'
 import { ServicesProvider } from '../src/renderer/data/services'
 import { useBoard } from '../src/renderer/features/board/useBoard'
 import { ArtifactRoom } from '../src/renderer/features/canvases/ArtifactRoom'
@@ -328,6 +329,75 @@ describe('a task’s own presses beside its conversation’s', () => {
     // The interrupt is confirmed by a read that has the goal paused: the resume, made after it, still shows.
     await act(async () => heads[0]?.({ ...read, task: { ...read.task, goal: goal('paused') } }))
     expect(result.current.snapshot?.task.goal?.status).toBe('active')
+  })
+})
+
+/**
+ * A task's model whose screen goes to another thread in place, as no screen does today (each is made for its thread): its
+ * threads read whole at once, their heads answered when the test says (`heads`).
+ */
+const movingTask = (threads: Readonly<Record<string, ThreadSnapshot>>, overrides: Parameters<typeof fakeClient>[0] = {}) => {
+  const heads: Array<{ readonly threadId: string; readonly give: (snapshot: ThreadSnapshot) => void }> = []
+  const fake = fakeClient({
+    getThread: vi.fn(({ threadId, limit }: { readonly threadId: string; readonly limit?: number }) =>
+      limit === 0
+        ? new Promise<ThreadSnapshot>((give) => heads.push({ threadId, give }))
+        : Promise.resolve(threads[threadId] ?? snapshot({ threadId })),
+    ),
+    ...overrides,
+  })
+  const services = servicesFor(fake.client)
+  const wrapper = ({ children }: { children: ReactNode }) => <ServicesProvider value={services}>{children}</ServicesProvider>
+  const view = renderHook(({ threadId }: { threadId: string }) => useTask(threadId), { wrapper, initialProps: { threadId: 'th1' } })
+  const held = (threadId: string) => services.cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))
+  return { ...fake, ...view, heads, held }
+}
+
+describe('a conversation whose screen goes to another thread while its reads are out', () => {
+  const first = snapshot()
+  const second = snapshot({ threadId: 'th2', task: { ...snapshot().task, id: 't2', title: 'Another' } })
+  const threads = { th1: first, th2: second }
+  const elsewhere = async (view: ReturnType<typeof movingTask>) => {
+    view.rerender({ threadId: 'th2' })
+    await waitFor(() => expect(view.result.current.snapshot?.threadId).toBe('th2'))
+  }
+
+  it('puts an item read for the thread it left in that thread, not the one it shows', async () => {
+    const read = deferred<ReadonlyMap<string, ThreadItem | null>>()
+    const view = movingTask(threads, { getThreadItems: vi.fn(() => read.promise) })
+    await waitFor(() => expect(view.result.current.snapshot).not.toBeNull())
+    act(() => view.emit(changed('thread_item', 'i9', 'th1')))
+    await waitFor(() => expect(view.client.getThreadItems).toHaveBeenCalledWith('th1', ['i9']))
+    await elsewhere(view)
+    await act(async () => read.give(new Map([['i9', { ...items.says('Done.'), id: 'i9' }]])))
+    expect(view.held('th1')?.items.map((item) => item.id)).toContain('i9')
+    expect(view.held('th2')?.items.map((item) => item.id)).not.toContain('i9')
+  })
+
+  it('reads no head of the thread it shows for a press made on the one it left, answered after', async () => {
+    const answer = deferred<void>()
+    const view = movingTask(threads, { compactContext: vi.fn(() => answer.promise) })
+    await waitFor(() => expect(view.result.current.snapshot).not.toBeNull())
+    act(() => void view.result.current.compact())
+    await elsewhere(view)
+    await act(async () => answer.give())
+    await act(async () => {
+      for (const head of view.heads) head.give(threads[head.threadId as keyof typeof threads])
+    })
+    expect(view.heads.map((head) => head.threadId)).not.toContain('th2')
+    expect(view.held('th1')?.task.id).toBe('t1')
+  })
+
+  it('reads the thread it left whole into nothing of the one it shows, where a head of it says it was rewritten', async () => {
+    const view = movingTask(threads)
+    await waitFor(() => expect(view.result.current.snapshot).not.toBeNull())
+    act(() => view.emit(changed('task', 't1', 'th1')))
+    await waitFor(() => expect(view.heads).toHaveLength(1))
+    await elsewhere(view)
+    // An undo rewrote the thread it left: its head says so as it lands, now that the screen shows another.
+    await act(async () => view.heads[0]?.give({ ...first, conversationVersion: 2 }))
+    expect(view.held('th1')?.threadId).toBe('th1')
+    expect(vi.mocked(view.client.getThread).mock.calls.filter(([asked]) => asked.threadId === 'th2')).toHaveLength(1)
   })
 })
 

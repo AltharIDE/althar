@@ -257,6 +257,9 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
   /** The thread as the window holds it now, for what lands later. */
   const held = useCallback(() => cache.getQueryData<S>(key), [cache, key])
 
+  /** The screen shows another thread now than the one this was made for: what is read of the screen's is not this one's. */
+  const elsewhere = useCallback(() => hashKey(given.current.key) !== hashKey(key), [key])
+
   const setSnapshot = useCallback(
     (change: (current: S) => S) => cache.setQueryData<S>(key, (current) => (current === undefined ? current : change(current))),
     [cache, key],
@@ -318,7 +321,7 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
   const readHead = useCallback(
     (also: Iterable<string> = []) =>
       // Asked of a thread the screen no longer shows, as by a press made before it went to another: nothing to read.
-      hashKey(given.current.key) !== hashKey(key)
+      elsewhere()
         ? Promise.resolve()
         : newest(
             'head',
@@ -328,14 +331,15 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
               const shown = over(head, cache.getQueryData<S>(key))
               if (shown === null) return
               if (shown === 'whole') {
-                if (whole !== undefined) void newest('head', whole(), (fresh) => cache.setQueryData(key, fresh), fail)
+                // Read whole as the thread it is: not where the screen has gone to another since this was begun.
+                if (whole !== undefined && !elsewhere()) void newest('head', whole(), (fresh) => cache.setQueryData(key, fresh), fail)
                 return
               }
               cache.setQueryData<S>(key, shown)
             },
             fail,
           ),
-    [cache, key, newest, readItems, held, fail],
+    [cache, key, newest, readItems, held, fail, elsewhere],
   )
 
   const releaseUnstarted = useCallback(
