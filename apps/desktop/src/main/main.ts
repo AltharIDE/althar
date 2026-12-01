@@ -449,6 +449,8 @@ const windowOpenedForUsage = () => {
 const names = factsAsker('names')
 /* What Quit would stop, asked of the runtime as the person quits. */
 const works = factsAsker('work')
+/* The person's own MCP servers here, asked of the runtime for a window on another home to add there. */
+const ownServers = factsAsker('own-servers')
 let namesKnown: HiddenNames = { projects: [], repositories: [] }
 const namesNow = async () => {
   let read: Pick<RuntimeFacts, 'projects' | 'repositories'> | null = null
@@ -899,6 +901,7 @@ const startRuntime = () => {
     if (message.type === 'facts') return facts.answer(message)
     if (message.type === 'names') return names.answer(message)
     if (message.type === 'work') return works.answer(message)
+    if (message.type === 'own-servers') return ownServers.answer(message)
     if (message.type === 'usage') {
       const at = message.usageAt
       if (typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= Date.now()) recordUsage(message.usage, at)
@@ -933,6 +936,7 @@ const startRuntime = () => {
     facts.gone()
     names.gone()
     works.gone()
+    ownServers.gone()
     updates?.working(false)
     for (const [requestId, settle] of granting) {
       settle(null)
@@ -1498,6 +1502,14 @@ handleLocal('althar:editor-picture', async (_event, id: unknown) => {
 // The Mac's alert sounds a notification can play, and one played once, as Settings offers them.
 ipcMain.handle('althar:sounds', () => alertSounds())
 ipcMain.handle('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
+
+// This computer's own MCP servers, for a window on another computer's home, which offers to add those it hasn't there: the
+// person's own, as their agents keep them here, and only to Althar's own windows on a home.
+ipcMain.handle('althar:homes-this-computer-servers', async (event) => {
+  if (!mine(event.sender) || homes.state(event.sender.id).current.kind === 'local') return []
+  const value = await ownServers.ask(runtime, null)
+  return Array.isArray(value) ? value : []
+})
 
 // A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone. A home's
 // window asks too, as it connects that home's code host: the token goes where the person is connecting it.

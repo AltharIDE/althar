@@ -1,5 +1,5 @@
 import type { HttpsHomeTarget } from '@althar/transport-node'
-import type { ClientIdentity, PermissionApproval } from '@althar/contracts'
+import type { ClientIdentity, NewServer, PermissionApproval } from '@althar/contracts'
 
 /** Connection settings only. Credentials stay with system OpenSSH; these are never person-authority device keys. */
 export interface SshHomeTarget {
@@ -238,6 +238,11 @@ export interface HomesHost {
   readonly reconnect: () => Promise<void>
   /** The projects this window reads on its home, for every window's Manage homes. */
   readonly report: (projects: ReadonlyArray<HomeProject>) => void
+  /**
+   * This computer's own MCP servers, as its agents keep them, for a window on another computer's home to add there; none
+   * in this computer's own window, or where this computer's runtime can't say.
+   */
+  readonly thisComputerServers?: () => Promise<ReadonlyArray<NewServer>>
   readonly onState: (listener: (state: HomeState) => void) => () => void
   readonly onOverview: (listener: (overview: HomesOverview) => void) => () => void
   readonly onOpen: (listener: () => void) => () => void

@@ -6,9 +6,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { ApiError, type AgentTools, type ToolRow } from '@althar/contracts'
 
 import type { Section } from '../src/renderer/features/settings/sections'
+import { addedTo, missingOn } from '../src/renderer/features/settings/FromThisComputer'
 import { SettingsPage } from '../src/renderer/features/settings/SettingsPage'
 import { useStart } from '../src/renderer/features/start/useStart'
-import { agentTools, fakeClient, installedSkill, remoteConnection, skillCard } from './fixtures'
+import { agentTools, fakeClient, fakeHost, installedSkill, onLinuxHome, remoteConnection, skillCard } from './fixtures'
 import { withServices } from './render'
 
 /*
@@ -149,6 +150,65 @@ describe('Settings › MCP servers', () => {
     await userEvent.click(await main().findByRole('button', { name: /^linear/ }))
     expect(await main().findByText('~/.claude.json')).toBeTruthy()
     expect(main().queryByRole('button', { name: /^Sign in/ })).toBeNull()
+  })
+
+  it('on a home, names this computer’s servers its agents don’t have, and adds them there in one press', async () => {
+    const studio = onLinuxHome()
+    let there = [row('linear', { about: 'https://mcp.linear.app/mcp', way: 'address' })]
+    // The home takes the first while the test looks at what the line says meanwhile.
+    let taken = () => {}
+    const held = new Promise<void>((resolve) => (taken = resolve))
+    const { client } = fakeClient({
+      connection: studio.connection,
+      getAgentTools: vi.fn(async () => tools({ servers: there })),
+      addServer: vi.fn(async (server: { readonly name: string }) => {
+        await held
+        there = [...there, row(server.name)]
+      }),
+    })
+    const servers = [
+      { name: 'linear', url: 'https://mcp.linear.app/mcp' },
+      { name: 'github', command: 'npx', args: ['-y', '@github/github-mcp-server'], env: { GITHUB_TOKEN: '${GITHUB_TOKEN}' } },
+      { name: 'sentry', command: 'uvx', args: ['mcp-server-sentry'] },
+    ]
+    const homes = { ...studio.homes, thisComputerServers: vi.fn(async () => servers) }
+    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes })
+    // Those the home has aren't named; those it hasn't are, with where they are.
+    const line = await main().findByRole('note')
+    expect(line.textContent).toContain('not on studio: github and sentry')
+    await userEvent.click(within(line).getByRole('button', { name: 'Add them to studio' }))
+    // Said at once, and each added into the home's agents' own settings as this computer's keep it, one after another.
+    expect(main().getByRole('note').textContent).toContain('Adding github and sentry to studio')
+    expect(within(main().getByRole('note')).queryByRole('button')).toBeNull()
+    taken()
+    await waitFor(() => expect(client.addServer).toHaveBeenCalledTimes(2))
+    // Into the agents signed in on the home, which run it there.
+    expect(client.addServer).toHaveBeenNthCalledWith(1, servers[1], ['claude'])
+    expect(client.addServer).toHaveBeenNthCalledWith(2, servers[2], ['claude'])
+    // Added, the home's list has them and the line goes.
+    await waitFor(() => expect(main().queryByRole('note')).toBeNull())
+    expect(await main().findByRole('button', { name: /^sentry/ })).toBeTruthy()
+  })
+
+  it('adds a server to the home’s agents signed in there, else to OpenCode’s settings, which need no program to write', () => {
+    expect(
+      addedTo([
+        { id: 'claude', signedIn: true },
+        { id: 'codex', signedIn: false },
+        { id: 'opencode', signedIn: true },
+      ]),
+    ).toEqual(['claude', 'opencode'])
+    expect(addedTo([{ id: 'claude', signedIn: false }])).toEqual(['opencode'])
+    expect(missingOn([{ name: 'a' }, { name: 'b' }], [{ name: 'b' }])).toEqual([{ name: 'a' }])
+  })
+
+  it('names none of this computer’s servers in its own window', async () => {
+    const thisComputerServers = vi.fn(async () => [{ name: 'github', command: 'npx' }])
+    const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ servers: [row('linear')] })) })
+    withServices(<Settings at="mcp-servers" />, client, { ...fakeHost(), homes: { ...onLinuxHome().homes, thisComputerServers } })
+    await main().findByRole('button', { name: /^linear/ })
+    expect(main().queryByRole('note')).toBeNull()
+    expect(thisComputerServers).not.toHaveBeenCalled()
   })
 
   it('says in words where an opened server’s files couldn’t be read, and reads them again on request', async () => {

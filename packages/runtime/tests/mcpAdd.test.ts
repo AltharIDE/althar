@@ -5,7 +5,7 @@ import { agentServers } from '@althar/provider-adapters'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
-import { addServer, removeServer, serverDetail } from '../src/mcpAdd'
+import { addServer, ownServers, removeServer, serverDetail } from '../src/mcpAdd'
 import { setToolRoles } from '../src/agentTools'
 import { asCodexWrites, claudeLines, codexLines, mask, openCodeLines } from '../src/mcpLines'
 import { keepOut, readRecord, reconcile, syncState, turnOn, writeRecord } from '../src/mcpSync'
@@ -222,6 +222,39 @@ describe('a server opened out', () => {
       )
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
   })
+
+  it.live('gives this computer’s own servers once each, as a window on another home adds them there', () => {
+    const home = homeWith({
+      claude: {
+        mcpServers: {
+          gh: { type: 'stdio', command: 'npx', args: ['-y', '@github/github-mcp-server'], env: { GITHUB_TOKEN: '${GITHUB_TOKEN}' } },
+          linear: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: { 'X-Team': 'core' } },
+          old: { type: 'sse', url: 'https://old.example.com/sse' },
+        },
+      },
+      codex: {
+        mcp_servers: {
+          gh: { command: 'other' },
+          docs: { url: 'https://docs.example.com/mcp', bearer_token_env_var: 'DOCS_TOKEN' },
+          quiet: { command: 'q', enabled: false },
+        },
+      },
+    })
+    const { io } = fakeAgents(home)
+    return Effect.gen(function* () {
+      assert.deepStrictEqual(yield* ownServers, [
+        { name: 'gh', command: 'npx', args: ['-y', '@github/github-mcp-server'], env: { GITHUB_TOKEN: '${GITHUB_TOKEN}' } },
+        { name: 'linear', url: 'https://mcp.linear.app/mcp', headers: { 'X-Team': 'core' } },
+        { name: 'docs', url: 'https://docs.example.com/mcp', headers: { Authorization: 'Bearer ${DOCS_TOKEN}' } },
+      ])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
+  })
+
+  it.live('gives no servers where this Althar reads no agents’ settings', () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* ownServers, [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, {}))),
+  )
 
   it.live('says it reads none of the agents’ settings where this Althar has no way to', () =>
     Effect.gen(function* () {

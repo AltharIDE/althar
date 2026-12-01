@@ -205,6 +205,43 @@ const notChanged = (failures: ReadonlyArray<{ readonly agent: SyncedAgent; reado
 const read = (io: mcp.SyncIo) => SYNCED_AGENTS.map((agent) => agentServers(agent, io.home))
 
 /**
+ * A server as it is added, from how an agent's file keeps it: what's needed to add it again elsewhere. A token Codex
+ * reads from a variable goes as the header it makes of it.
+ */
+export const newServerOf = (spec: ServerSpec): NewServer => {
+  const has = (values: Readonly<Record<string, string>> | undefined): values is Readonly<Record<string, string>> =>
+    values !== undefined && Object.keys(values).length > 0
+  if (spec.url !== undefined) {
+    const headers = {
+      ...spec.headers,
+      ...(spec.tokenVariable === undefined ? {} : { Authorization: `Bearer \${${spec.tokenVariable}}` }),
+    }
+    return { name: spec.name, url: spec.url, ...(has(headers) ? { headers } : {}) }
+  }
+  return {
+    name: spec.name,
+    command: spec.command ?? '',
+    ...(spec.args === undefined || spec.args.length === 0 ? {} : { args: [...spec.args] }),
+    ...(has(spec.env) ? { env: { ...spec.env } } : {}),
+  }
+}
+
+/**
+ * The person's own servers here, each once by its name as the first of their agents keeps it, in the shape a server is
+ * added in: what a window on another computer's home offers to add there, so a task on it has what one here has. One
+ * the person turned off isn't offered, nor one over SSE, which a server is never added as.
+ */
+export const ownServers = Effect.gen(function* () {
+  const io = yield* syncIo
+  if (io === undefined) return []
+  const found = new Map<string, NewServer>()
+  for (const { servers } of read(io))
+    for (const spec of servers)
+      if (!found.has(spec.name) && spec.off !== true && spec.transport !== 'sse') found.set(spec.name, newServerOf(spec))
+  return [...found.values()]
+})
+
+/**
  * Adds a server to each agent listed, in its own file, as the person's own: never over one of the same name there.
  * Sync's record sees it as already seen, so a switch that is on doesn't take it for one the person added by hand.
  */

@@ -18,6 +18,7 @@ import {
   Instance,
   MachineLoad,
   listenLocalApi,
+  ownServers,
   Secrets,
   ToolServer,
   services,
@@ -470,6 +471,21 @@ const tellNames = (requestId: string) => {
     )
 }
 
+/**
+ * The person's own MCP servers on this computer, for a window on another computer's home to offer adding there
+ * (`ownServers`); none, at once, while the store isn't open.
+ */
+const tellOwnServers = (requestId: string) => {
+  if (!readyNow) return parent.postMessage({ type: 'own-servers', requestId, value: [] })
+  void ready
+    .then((context) => Effect.runPromise(ownServers.pipe(Effect.provideContext(context))))
+    .then(
+      (value) => parent.postMessage({ type: 'own-servers', requestId, value }),
+      (error: unknown) =>
+        parent.postMessage({ type: 'own-servers', requestId, error: error instanceof Error ? error.message : String(error) }),
+    )
+}
+
 /** What Quit would stop (atWork.ts), for the main process to ask the person about; an error answer while the store isn't open, which main takes as nothing to ask. */
 const tellWork = (requestId: string) => {
   if (!readyNow) return parent.postMessage({ type: 'work', requestId, error: 'The store isn’t open.' })
@@ -535,6 +551,7 @@ parent.on('message', (message) => {
   if (data?.type === 'allow-folder' && data.requestId !== undefined && data.path !== undefined) allowFolder(data.requestId, data.path)
   if (data?.type === 'facts' && data.requestId !== undefined) tellFacts(data.requestId, data.threadId ?? null)
   if (data?.type === 'names' && data.requestId !== undefined) tellNames(data.requestId)
+  if (data?.type === 'own-servers' && data.requestId !== undefined) tellOwnServers(data.requestId)
   if (data?.type === 'work' && data.requestId !== undefined) tellWork(data.requestId)
   if (data?.type === 'settled-among' && data.requestId !== undefined && Array.isArray(data.owners))
     tellSettled(

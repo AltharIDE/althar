@@ -22,6 +22,7 @@ import type { StartModel } from '../start/useStart'
 import s from './Settings.module.css'
 import { text } from './text'
 import { agentsOf, filesOf, projectsOf, serverTileOf, skillTileOf, syncOf, toolId } from './tools'
+import { FromThisComputer } from './FromThisComputer'
 import { useAgentTools } from './useAgentTools'
 import { useSkills } from './useSkills'
 
@@ -116,6 +117,7 @@ export function ServersSection({ start, whose = 'Your agents’' }: { start: Sta
           {model.error}
         </Problem>
       )}
+      <FromThisComputer model={model} agents={people.agents} />
       <ServerTiles
         servers={servers}
         agents={people.agents}

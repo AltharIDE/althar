@@ -239,6 +239,7 @@ contextBridge.exposeInMainWorld('althar', {
     forget: (id: string) => ipcRenderer.invoke('althar:homes-forget', id),
     restore: (id: string) => ipcRenderer.invoke('althar:homes-restore', id),
     report: (projects: ReadonlyArray<HomeProject>): void => ipcRenderer.send('althar:homes-report', projects),
+    thisComputerServers: () => ipcRenderer.invoke('althar:homes-this-computer-servers'),
     cancelCheck: () => ipcRenderer.invoke('althar:homes-cancel'),
     setup: () => ipcRenderer.invoke('althar:homes-setup'),
     // Not where this build can't set a home up (the Flatpak): the dialog offers setting it up by hand instead.
