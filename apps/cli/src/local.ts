@@ -115,18 +115,27 @@ export const localSession = (
     const send = (body: string, disposition: 'after_current' | 'interrupt_and_continue') =>
       api.Send({ commandId: newCommand(), threadId, body, disposition })
 
-    /** Stops the turn running, as the printer is told first, so the turn's end says it was stopped; not, where the ask failed. */
+    /** Stops the turn running, as the printer is told first, so the turn's end says it ended; not, where the ask failed. */
     const stopping = <A, E>(stop: Effect.Effect<A, E>) =>
       Effect.andThen(
         Effect.sync(() => out.stopping(true)),
         Effect.tapError(stop, () => Effect.sync(() => out.stopping(false))),
       )
 
-    /** The person's answer to the permission waiting, as the printer is told first, so its read doesn't say it was withdrawn. */
-    const answering = <A, E>(attentionId: string, answer: Effect.Effect<A, E>) =>
+    /**
+     * The person's answer to the permission waiting, said at once, before anything it brings, and as the printer is told, so
+     * its read doesn't say the permission was withdrawn; taken back, with a line, where it didn't go through.
+     */
+    const answering = <A, E>(attentionId: string, decision: 'allow' | 'reject', answer: Effect.Effect<A, E>) =>
       Effect.andThen(
-        Effect.sync(() => out.answering(attentionId, true)),
-        Effect.tapError(answer, () => Effect.sync(() => out.answering(attentionId, false))),
+        Effect.sync(() => {
+          out.answering(attentionId, true)
+          tell({ _tag: 'Answered', decision })
+        }),
+        answer.pipe(
+          Effect.onError(() => Effect.sync(() => out.answering(attentionId, false))),
+          Effect.catch((error) => Effect.sync(() => say(`! The answer didn’t go through: ${messageOf(Cause.fail(error))}`))),
+        ),
       )
 
     /** A message sent with no agent running waits in the queue; say so, rather than leave it silent. */
@@ -165,19 +174,19 @@ export const localSession = (
               Effect.sync(() => say('No permission is waiting.')),
               undefined,
             )
-          return Effect.gen(function* () {
-            yield* answering(
+          return Effect.as(
+            answering(
               attentionId,
+              action.decision,
               api.Answer({
                 commandId: newCommand(),
                 attentionId,
                 decision: action.decision,
                 ...(action.reason === undefined ? {} : { reason: action.reason }),
               }),
-            )
-            tell({ _tag: 'Answered', decision: action.decision })
-            return undefined
-          })
+            ),
+            undefined,
+          )
         }
         case 'Stop':
           return Effect.as(stopping(api.StopSession({ commandId: newCommand(), threadId })), undefined)

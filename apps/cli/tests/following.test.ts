@@ -39,9 +39,10 @@ describe('following the thread', () => {
         )
         const tell = yield* inOrder(out, read, (text) => (said += text), messageOf)
         tell({ _tag: 'Heard', event: streaming('m1', 'Before') })
-        tell({ _tag: 'Changed' })
-        tell({ _tag: 'Changed' })
+        // The person's answer is told as it goes, before the change it brings.
         tell({ _tag: 'Answered', decision: 'allow' })
+        tell({ _tag: 'Changed' })
+        tell({ _tag: 'Changed' })
         tell({ _tag: 'Heard', event: streaming('m2', 'After', { sequence: 3 }) })
         tell({ _tag: 'Said', text: '● Watching the thread again.' })
         yield* until(
@@ -49,8 +50,8 @@ describe('following the thread', () => {
           (count) => count === 1,
           'the read',
         )
-        // Held behind the read, the answer and the message after the change wait for it.
-        assert.strictEqual(said, 'Before')
+        // Held behind the read, the message after the change waits for it.
+        assert.strictEqual(said, 'Before\n  allowed\n')
         yield* Deferred.succeed(gate, undefined)
         yield* until(
           Effect.sync(() => said),
@@ -58,7 +59,7 @@ describe('following the thread', () => {
           'the rest',
         )
         // The turn's end waits for the thread to say how it went, until the next turn's message: read again first, it says it.
-        assert.strictEqual(said, 'Before\n→ ls\n  ✓ ls\n  allowed\n— completed\nAfter\n● Watching the thread again.\n')
+        assert.strictEqual(said, 'Before\n  allowed\n→ ls\n  ✓ ls\n— completed\nAfter\n● Watching the thread again.\n')
         assert.strictEqual(reads, 2)
       }),
     ),

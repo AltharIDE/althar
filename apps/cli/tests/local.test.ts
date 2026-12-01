@@ -3,15 +3,18 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { ApiError } from '@althar/contracts'
 import { agents, type AgentDefinition } from '@althar/provider-adapters'
 import { codexLikeMeanings, fakeAgent } from '@althar/provider-adapters/testing'
 import { Agents, CALL_FAILED } from '@althar/runtime'
+import type { Host } from '@althar/runtime/host'
 import { removeTreeSync } from '@althar/testing'
 import { until } from '@althar/testing/effect'
 import { assert, it } from '@effect/vitest'
-import { Effect, Fiber, Layer, Logger, Queue } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Logger, Queue, Stream } from 'effect'
 import { vi } from 'vitest'
 
+import type { AttachedApi } from '../src/attachment'
 import { localSession, startLocal, terminalLogger } from '../src/local'
 
 /** Claude Code's entry, signed in, led by the scripted fake agent in this process, with no sandbox or service of its own to look for. */
@@ -114,6 +117,75 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
       Queue.offerUnsafe(lines, '/quit')
       yield* Fiber.join(session)
       assert.include(said, 'There is no /later.')
+    }),
+  ),
+)
+
+it.live('says an answer to a permission as it goes, and takes it back where it didn’t go through', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // A runtime that asks two permissions and answers the first answer when the test says, and refuses the second.
+      const first = yield* Deferred.make<void>()
+      let answers = 0
+      const ask = (id: string) => ({ id, kind: 'permission', title: `Run ${id}`, reason: 'It always asks.', stuck: null })
+      const snapshot = {
+        threadId: 't',
+        cursor: 0,
+        task: { worktree: '/tmp/w', branch: 'b' },
+        session: null,
+        attention: [ask('a0'), ask('a1')],
+        items: [],
+      }
+      const api = {
+        OpenProject: () => Effect.succeed({ id: 'p', name: 'meridian', repository: '/tmp/meridian' }),
+        CreateTask: () => Effect.succeed({ threadId: 't' }),
+        GetThread: () => Effect.succeed(snapshot),
+        StartSession: () => Effect.succeed('s'),
+        Watch: () => Stream.never,
+        Answer: () =>
+          (answers += 1) === 1
+            ? Deferred.await(first)
+            : Effect.fail(new ApiError({ reason: 'AttentionClosed', message: 'It was answered meanwhile.' })),
+      } as unknown as AttachedApi
+      const host = { allowFolder: () => Effect.succeed('grant') } as unknown as Host
+      const lines = yield* Queue.unbounded<string>()
+      let said = ''
+      const saying = Effect.sync(() => said)
+      const session = yield* Effect.forkScoped(
+        localSession(
+          { host, api },
+          { folder: '/tmp/meridian', task: 'Deploy', agent: 'codex' },
+          { lines, write: (text) => void (said += text) },
+          () => Effect.void,
+        ),
+      )
+      yield* until(saying, (text) => text.includes('? Run a1'), 'the permissions')
+      // Said as it goes, before the runtime has answered it.
+      Queue.offerUnsafe(lines, '/allow')
+      yield* until(
+        Effect.sync(() => answers),
+        (count) => count === 1,
+        'the answer to go',
+      )
+      yield* Effect.sleep('50 millis')
+      assert.include(said, '  allowed\n')
+      yield* Deferred.succeed(first, undefined)
+      // The next answers the one before it, which the runtime refuses: taken back, and it waits for /allow again.
+      Queue.offerUnsafe(lines, '/allow')
+      yield* until(
+        saying,
+        (text) => text.includes('! The answer didn’t go through: AttentionClosed: It was answered meanwhile.\n'),
+        'it taken back',
+      )
+      assert.strictEqual(said.split('  allowed\n').length - 1, 2)
+      Queue.offerUnsafe(lines, '/allow')
+      yield* until(
+        Effect.sync(() => answers),
+        (count) => count === 3,
+        'the answer to go again',
+      )
+      Queue.offerUnsafe(lines, '/quit')
+      yield* Fiber.join(session)
     }),
   ),
 )
