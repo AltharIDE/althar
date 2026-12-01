@@ -190,7 +190,9 @@ export const lane = (name: string, readers: Readers, clock: Clock.Clock, start: 
      * Where the store stands as this lane's connection sees it: SQLite's count of what other connections committed, as
      * this one saw it, with which of the lane's workers it is, since a new one counts afresh.
      */
-    version: Effect.map(ask('PRAGMA data_version', []), ({ rows, worker }) => `${worker} ${String(rows[0]?.['data_version'])}`),
+    version: Effect.map(ask('PRAGMA data_version', []), ({ rows, worker }) => `${worker} ${String(rows[0]?.['data_version'])}`).pipe(
+      Effect.withSpan('ReadLane.version', { attributes: { lane: name } }),
+    ),
     close: () => {
       closed = true
       return failed(worker, new Error('The database reader closed.'))
