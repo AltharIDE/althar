@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
 
+import { waitFor } from '@althar/testing'
 import { API_VERSION, canonicalJson, type PairingCode, relayHomeName, relayLinkName } from '@althar/contracts'
 import {
   apiClient,
@@ -199,17 +200,20 @@ const aRelay = Effect.acquireRelease(
     child.stderr?.on('data', (chunk: Buffer) => (log += chunk.toString('utf8')))
     child.once('exit', () => server.close())
     // Ready once it answers its readiness check: listening, with a bundle in force.
-    const ready = Date.now() + 30_000
-    for (;;) {
-      if (child.exitCode !== null) throw new Error(`The relay stopped at once:\n${log}`)
-      const status = await fetch(`http://127.0.0.1:${admin}/readyz`).then(
-        (response) => response.status,
-        () => 0,
-      )
-      if (status === 200) break
-      if (Date.now() > ready) throw new Error(`The relay wasn't ready in 30 seconds:\n${log}`)
-      await new Promise((resolve) => setTimeout(resolve, 50))
-    }
+    const status = await waitFor(
+      () =>
+        child.exitCode !== null
+          ? -1
+          : fetch(`http://127.0.0.1:${admin}/readyz`).then(
+              (response) => response.status,
+              () => 0,
+            ),
+      (answer) => answer === 200 || answer === -1,
+      'the relay to answer its readiness check',
+    ).catch((error: unknown) => {
+      throw new Error(`${String(error)}\nThe relay logged:\n${log}`)
+    })
+    if (status === -1) throw new Error(`The relay stopped at once:\n${log}`)
     return {
       host: '127.0.0.1',
       port,
@@ -238,15 +242,13 @@ const aRelay = Effect.acquireRelease(
     ),
 )
 
-/** Polls until `check` holds, or fails with what the relay logged. */
-const until = (relay: Relay, what: string, check: () => boolean) =>
-  Effect.promise(async () => {
-    const limit = Date.now() + 20_000
-    while (!check()) {
-      if (Date.now() > limit) throw new Error(`Waited 20 seconds for ${what}. The relay logged:\n${relay.log()}`)
-      await new Promise((resolve) => setTimeout(resolve, 25))
-    }
-  })
+/** A wait in the test, which, if it gives up, says what the relay logged too. */
+const awaited = <A>(relay: Relay, wait: Promise<A>) =>
+  Effect.promise(() =>
+    wait.catch((error: unknown) => {
+      throw new Error(`${String(error)}\nThe relay logged:\n${relay.log()}`)
+    }),
+  )
 
 /** A phone paired on the home's own network, as on its Wi-Fi. */
 const paired = (scope: Scope.Scope) =>
@@ -292,7 +294,10 @@ const linked = (relay: Relay) =>
       nodes: () => Effect.succeed([{ address: relay.host, port: relay.port }]),
       report: (event) => Effect.sync(() => void events.push(event)),
     })
-    yield* until(relay, 'the home to link', () => events.some((event) => event.type === 'linked'))
+    yield* awaited(
+      relay,
+      waitFor(() => events.some((event) => event.type === 'linked'), Boolean, 'the home to link'),
+    )
     const dial: HomeDial = { host: relay.host, port: relay.port }
     return { homeId: instance.homeId, name: relayHomeName(instance.homeId, REGION, DOMAIN), dial, events }
   })
@@ -366,13 +371,23 @@ describe('the home and the relay together', () => {
         const { homeId, name, events } = yield* linked(relay)
         assert.isTrue(yield* handshake(relay, name))
         relay.publish({ homes: [homeId] })
-        yield* until(relay, 'the home to hear its pass was revoked', () =>
-          events.some((event) => event.type === 'refused' && event.reason === 'revoked'),
+        yield* awaited(
+          relay,
+          waitFor(
+            () => events.some((event) => event.type === 'refused' && event.reason === 'revoked'),
+            Boolean,
+            'the home to hear its pass was revoked',
+          ),
         )
         assert.isTrue(events.some((event) => event.type === 'needs-pass' && event.why === 'revoked'))
         // It doesn't link again with that pass: when its backoff is up, it waits for a new one.
-        yield* until(relay, 'the home to wait for a new pass', () =>
-          events.some((event) => event.type === 'waiting' && event.why === 'revoked'),
+        yield* awaited(
+          relay,
+          waitFor(
+            () => events.some((event) => event.type === 'waiting' && event.why === 'revoked'),
+            Boolean,
+            'the home to wait for a new pass',
+          ),
         )
         assert.strictEqual(events.filter((event) => event.type === 'linked').length, 1)
         assert.isFalse(yield* handshake(relay, name))
@@ -386,8 +401,13 @@ describe('the home and the relay together', () => {
         const relay = yield* aRelay
         const { events } = yield* linked(relay)
         relay.process.kill('SIGTERM')
-        yield* until(relay, 'the home to hear the node is draining', () =>
-          events.some((event) => event.type === 'draining' && event.node === 'eu-1'),
+        yield* awaited(
+          relay,
+          waitFor(
+            () => events.some((event) => event.type === 'draining' && event.node === 'eu-1'),
+            Boolean,
+            'the home to hear the node is draining',
+          ),
         )
         // The reason came before the link ended: draining, never a bare loss.
         const ending = events.findIndex((event) => event.type === 'draining' || event.type === 'lost')
