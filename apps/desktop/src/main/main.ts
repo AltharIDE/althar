@@ -6,20 +6,15 @@ import { dirname, join } from 'node:path'
 
 import { chosenWorktrees, taskRoot as taskRootOf } from '@althar/runtime/locations'
 
-import { outsideAddress, threadLinkAddress } from './externalLink'
 import { locations as locationsOf } from './locations'
 import { checkPick, earlierWith, makeFolder, stateOf } from './taskFolders'
-import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowHome } from '../homes'
 import { startHomeConnections } from './homes/main'
-import { canSetUp } from './homes/setup'
-import { homePartition, remoteExternalUrl } from './homes/policy'
 
 import { type AppIcon, DEFAULT_APP_ICON, isAppIcon, readAppIcon, writeAppIcon } from './appIcon'
 import type { TaskFolders } from './appPreferences'
-import { CHROME_ARG, decideChrome, type DesktopChrome, parseHexAccent } from './desktop'
-import { chromeOf, FIRST_CHROME_WAIT, type FollowedChrome, followDesktopChrome, systemSources } from './desktopChrome'
+import { FIRST_CHROME_WAIT } from './desktopChrome'
 import { keepingAwake } from './awake'
-import { availableWindows, bringForward as raiseWindow, focusedLast, openFromEdge } from './bringForward'
+import { openFromEdge } from './bringForward'
 import { attachedOf, clipboardPaths, pastedOf, rawFormat } from './attachments'
 import { tokenIn } from './clipboard'
 import { startDictation } from './dictation'
@@ -36,7 +31,7 @@ import { writeAppPreference } from './preferences'
 import { holdPreferences } from './heldPreferences'
 import { followAppearance } from './appearance'
 import { PICTURE_SCHEME } from './pictureAddress'
-import { CANVAS_SCHEME, THREAD_LINK_FEATURE, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
+import { CANVAS_SCHEME, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
 import { downloadBoard, downloadCanvas } from './canvases/download'
 import { handleCanvases } from './canvases/ipc'
 import { canvasTokens } from './canvases/tokens'
@@ -46,7 +41,6 @@ import { computerSessions } from './computer/sessions'
 import { computerWorker } from './computer/worker'
 import { testComputerWorker } from './computer/testNative'
 import { type Canvases, reachesAlthar, startCanvases } from './canvases/views'
-import { type Resize, servePicture } from './pictures'
 import type { Shot } from '@althar/runtime'
 import { pageWindow } from './screenshotWindow'
 import { takeScreenshot } from './screenshots'
@@ -77,7 +71,6 @@ import {
   Menu,
   nativeImage,
   globalShortcut,
-  nativeTheme,
   Notification,
   powerMonitor,
   powerSaveBlocker,
@@ -87,10 +80,10 @@ import {
   shell,
   systemPreferences,
   type UtilityProcess,
-  type WebContents,
 } from 'electron'
 
-import { appMenu, PAGE, windowOptions } from './windowOptions'
+import { appMenu } from './windowOptions'
+import { startWindows } from './windows'
 import { answer, answerLocal, hear, hearOnce, stopHearing, tell } from './ipc'
 import {
   keyringIsSafe,
@@ -263,14 +256,6 @@ protocol.registerSchemesAsPrivileged([
   { scheme: WORKER_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ])
 
-/** A smaller copy of a picture, drawn by Chromium's own decoder: a JPEG stays one, anything else becomes a PNG, keeping its transparency. */
-const resize: Resize = (bytes, type, width) => {
-  const picture = nativeImage.createFromBuffer(bytes)
-  if (picture.isEmpty() || picture.getSize().width <= width) return null
-  const smaller = picture.resize({ width, quality: 'good' })
-  return type === 'image/jpeg' ? { bytes: smaller.toJPEG(85), type } : { bytes: smaller.toPNG(), type: 'image/png' }
-}
-
 /* Notifications the person may still click: kept, so they aren't collected before then. */
 const shown = notificationsShown<Notification>()
 
@@ -319,7 +304,7 @@ const usage = startUsage({
   profile: () => locations().profile,
   ready,
   preferences,
-  mineLocal: (contents) => mineLocal(contents),
+  mineLocal: (contents) => windows.mineLocal(contents),
 })
 
 /* Crash reports from this launch, while their own switch is on (crashes.ts). */
@@ -337,9 +322,23 @@ const crashes = startCrashReports({
 const sendersStopped = () =>
   Promise.race([Promise.all([usage.stop(), crashes.stop()]), new Promise((resolve) => setTimeout(resolve, 4_000))]).catch(() => undefined)
 
-/* Althar's own windows, apart from the edge's pages. */
-const windows = new Set<BrowserWindow>()
-const closingWindows = new WeakSet<BrowserWindow>()
+/* Althar's own windows, apart from the edge's pages (windows.ts). */
+const windows = startWindows({
+  here,
+  quiet,
+  profile: () => locations().profile,
+  homeOf: (id) => homes.state(id).current,
+  register: (window, home) => homes.register(window, home),
+  readPicture: (homeId, digest) => homes.readPicture(homeId, digest),
+  connect: (window) => runtime.connect(window),
+  hidePages: (window) => pages?.hideIn(window),
+  // Off a Mac, closing Althar's last window quits, as it did before the edge kept pages of its own open, unless the person chose to keep working in the background.
+  lastClosed: () => {
+    if (process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
+  },
+  opened: usage.windowOpened,
+  preview: (window, url) => showWorkerPreview(window, url),
+})
 let edge: Edge | undefined
 
 /* The pages beside the conversations (browser/pages.ts), once the app is ready. */
@@ -347,47 +346,19 @@ let pages: Pages | undefined
 let canvases: Canvases | undefined
 /* How the runtime's tools reach them (browser/bridge.ts): the runtime's own process alone. */
 let bridge: Bridge | undefined
-/** Whether web contents are one of Althar's own windows: only they reach its bridge's calls. */
-const mine = (contents: WebContents) => [...windows].some((window) => !window.isDestroyed() && window.webContents === contents)
 
 const homes = startHomeConnections({
   protect: (sealing, value) => protectConnectionCredential(sealing, value, safeStorage, process.platform, portal),
   profile: locations().profile,
   entry: join(here, '../connection/connection.js'),
-  mine,
-  open: (home, projectId, fresh) => {
-    const existing = [...windows].find((window) => {
-      if (window.isDestroyed()) return false
-      const current = homes.state(window.webContents.id).current
-      return home.kind === 'local' ? current.kind === 'local' : current.kind !== 'local' && current.home.id === home.home.id
-    })
-    if (existing !== undefined) {
-      existing.show()
-      if (!quiet) existing.focus()
-      if (projectId !== undefined) tell(existing.webContents, 'althar:homes-project', projectId)
-      if (fresh === true) tell(existing.webContents, 'althar:homes-new-project')
-      return
-    }
-    const opened = openWindow(home)
-    // Its preload holds the project, or New project, until the page listens, once the window has drawn its first projects.
-    if (projectId !== undefined)
-      opened.webContents.once('did-finish-load', () => tell(opened.webContents, 'althar:homes-project', projectId))
-    if (fresh === true) opened.webContents.once('did-finish-load', () => tell(opened.webContents, 'althar:homes-new-project'))
-  },
+  mine: windows.mine,
+  open: windows.openHome,
   log: (message) => logs.error(message),
   logs,
   usage: usage.record,
 })
-const mineLocal = (contents: WebContents) => mine(contents) && homes.state(contents.id).current.kind === 'local'
-const localWindows = () =>
-  new Set([...windows].filter((window) => !window.isDestroyed() && homes.state(window.webContents.id).current.kind === 'local'))
 /** Whether a window's home, by its web contents' id, is this computer's. */
 const onThisComputer = (id: number) => homes.state(id).current.kind === 'local'
-const showHomes = () => {
-  const focused = BrowserWindow.getFocusedWindow()
-  const window = focused !== null && mine(focused.webContents) ? focused : bringForward().window
-  tell(window.webContents, 'althar:homes-open')
-}
 
 /* The runtime's utility process, and each window's port to it (runtimeProcess.ts). */
 const runtime = runtimeProcess({
@@ -403,27 +374,11 @@ const runtime = runtimeProcess({
   crashed: crashes.report,
   sendersStopped: () => sendersStopped(),
   quitting: () => quitting,
-  windows: () => windows,
-  mineLocal,
+  windows: windows.all,
+  mineLocal: windows.mineLocal,
   onThisComputer,
   connectHome: homes.connect,
 })
-
-/** Brings Althar's window forward, a window there is or a new one, from wherever the person is. */
-const bringForward = () => {
-  return raiseWindow(availableWindows(localWindows(), closingWindows), openWindow, () => app.focus({ steal: true }), quiet)
-}
-
-/**
- * Brings the window forward on a thread, as a notification or the edge asks. `asked` is a prompt the thread raised itself: the
- * window comes forward, but stays where it was where the thread is an aside, whose prompt shows in place.
- */
-const openThread = (threadId: string, asked = false) => {
-  const { window, fresh } = bringForward()
-  const send = () => tell(window.webContents, 'althar:open', threadId, asked)
-  if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
-  else send()
-}
 
 const computers = computerSessions({
   worker: () => (__ALTHAR_TEST_HOOKS__ && process.env.ALTHAR_TEST_COMPUTER === '1' ? testComputerWorker() : computerWorker(here)),
@@ -433,7 +388,7 @@ const computers = computerSessions({
     process.platform === 'darwin' ||
     process.platform === 'win32' ||
     (process.platform === 'linux' && Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)),
-  canAsk: () => !quitting && localWindows().size > 0,
+  canAsk: () => !quitting && windows.local().size > 0,
   // The Linux driver can compose all monitors into one frame. A primary-display grant cannot expose that frame.
   canShareDisplay: () => process.platform !== 'linux' || screen.getAllDisplays().length === 1,
   // macOS lets Althar see and use other apps only once the person switches these on for it.
@@ -450,15 +405,15 @@ const computers = computerSessions({
     const protectedWindows = BrowserWindow.getAllWindows()
       .filter((window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized())
       .map((window) => window.getBounds())
-    const inFront = focused !== null && mine(focused.webContents)
+    const inFront = focused !== null && windows.mine(focused.webContents)
     const { bounds, workArea } = screen.getPrimaryDisplay()
     // macOS keeps the menu bar above the work area; elsewhere a top panel there is the system’s too.
     const menuBar = { x: bounds.x, y: bounds.y, width: bounds.width, height: Math.max(0, workArea.y - bounds.y) }
     return displayInputProblem(action, frame, bounds, protectedWindows, inFront, menuBar)
   },
   changed: (state) => {
-    for (const window of localWindows()) tell(window.webContents, 'althar:computer-state', state)
-    if (state.phase === 'asking') openThread(state.threadId, true)
+    for (const window of windows.local()) tell(window.webContents, 'althar:computer-state', state)
+    if (state.phase === 'asking') windows.openThread(state.threadId, true)
   },
 })
 const computerConnection = computerChannel(computers)
@@ -506,7 +461,7 @@ const nudged = (event: AttentionEvent) => {
   const notification = new Notification({ title: event.title, body: event.body, ...soundOf(preferences.now()) })
   notification.on('click', () => {
     shown.drop(threadId, notification)
-    openThread(threadId)
+    windows.openThread(threadId)
   })
   notification.on('close', () => shown.drop(threadId, notification))
   shown.add(threadId, notification)
@@ -594,7 +549,7 @@ const workerHomePort = async (window: BrowserWindow, signal: AbortSignal) => {
 const showWorkerPreview = workerPreviews(workerHomePort)
 const copyWorkerSnapshot = saveWorkerSnapshot(workerHomePort)
 answer('althar:save-worker-snapshot', async (event, value: unknown) => {
-  if (!mine(event.sender)) throw new Error('Select the task from the Althar window.')
+  if (!windows.mine(event.sender)) throw new Error('Select the task from the Althar window.')
   const window = BrowserWindow.fromWebContents(event.sender)
   if (window === null) return
   await copyWorkerSnapshot(window, value)
@@ -623,163 +578,6 @@ const showChosenIcon = async () => {
   }
 }
 
-/** Opens a link from the window in the person's browser: web pages only, never a file or another app's scheme. */
-const openOutside = (url: string, address = outsideAddress(url)) => {
-  if (address !== null) void shell.openExternal(address)
-}
-
-/** Althar's picture for the window's icon on Linux, at the size X11 takes: the full-size file would silently overflow the property and leave the window iconless. */
-const windowIcon = () => nativeImage.createFromPath(join(here, '../../resources/icons/cobalt.png')).resize({ width: 128, height: 128 })
-
-/** The paper under every window's page, in the scheme's shade: what shows as it resizes, or before the page draws. */
-const paintPaper = () => {
-  const paper = nativeTheme.shouldUseDarkColors ? PAGE.dark : PAGE.light
-  for (const window of windows) if (!window.isDestroyed()) window.setBackgroundColor(paper)
-}
-nativeTheme.on('updated', paintPaper)
-
-/*
- * The desktop the windows sit on, and how they are dressed for it (desktopChrome.ts, ADR-098): read once the app is ready, handed
- * to each window as it opens so its first frame draws its buttons where they go, and sent to every window as the desktop changes.
- * On Linux every window is frameless with Althar's own bar, but where an X11 window manager can't move a frameless one (desktop.ts):
- * that is decided as the first window opens, from what is known then, since a window's frame can't change once it is open, and
- * every window of a run has the same.
- */
-let desktopLook: FollowedChrome | undefined
-let framed: boolean | undefined
-const chromeNow = (): DesktopChrome | undefined =>
-  desktopLook === undefined ? undefined : chromeOf(desktopLook.current(), framed === true)
-const accentOffLinux = () => ({
-  systemAccent: () => parseHexAccent(systemPreferences.getAccentColor()),
-  onSystemAccent: (listener: () => void) => {
-    if (process.platform === 'darwin') {
-      const id = systemPreferences.subscribeNotification('AppleColorPreferencesChangedNotification', listener)
-      return () => systemPreferences.unsubscribeNotification(id)
-    }
-    systemPreferences.on('accent-color-changed', listener)
-    return () => void systemPreferences.off('accent-color-changed', listener)
-  },
-})
-const startDesktopLook = () => {
-  desktopLook ??= followDesktopChrome(
-    systemSources({
-      platform: process.platform,
-      env: process.env,
-      home: homedir(),
-      profile: locations().profile,
-      ...(process.platform === 'linux' ? {} : accentOffLinux()),
-    }),
-  )
-  desktopLook.follow(() => {
-    const chrome = chromeNow()
-    for (const window of windows) if (!window.isDestroyed()) tell(window.webContents, 'althar:chrome', chrome)
-  })
-  process.once('exit', () => desktopLook?.stop())
-  return desktopLook
-}
-
-/** Whether the windows of this run have the window manager's frame: decided once, as the first opens. */
-const framedNow = () => {
-  framed ??= process.platform === 'linux' && desktopLook !== undefined && decideChrome(desktopLook.current().facts).kind === 'frame'
-  return framed
-}
-
-const chromeArgs = () => {
-  const chrome = chromeNow()
-  return [
-    ...(chrome === undefined ? [] : [CHROME_ARG + JSON.stringify(chrome)]),
-    ...(canSetUp() ? [] : [NO_SETUP_ARG]),
-    APP_VERSION_ARG + app.getVersion(),
-  ]
-}
-
-/* The home sessions that serve pictures already: a scheme is handled once in a session. */
-const pictureSessions = new Set<string>()
-
-/**
- * A window on a home draws the pictures its threads show by the same address a local one does; its session answers them
- * from a store of that home's own here, fetching what it doesn't hold from the home (homes/pictures.ts).
- */
-const servePicturesOf = (window: BrowserWindow, home: WindowHome) => {
-  const partition = homePartition(home)
-  if (partition === undefined || home.kind === 'local' || pictureSessions.has(partition)) return
-  pictureSessions.add(partition)
-  const homeId = home.home.homeId
-  window.webContents.session.protocol.handle(
-    PICTURE_SCHEME,
-    servePicture(join(locations().profile, 'home-pictures', homeId), resize, (digest) => homes.readPicture(homeId, digest)),
-  )
-}
-
-const openWindow = (home: WindowHome = { kind: 'local' }) => {
-  const partition = homePartition(home)
-  const window = new BrowserWindow({
-    width: 1280,
-    height: 840,
-    minWidth: 880,
-    minHeight: 600,
-    show: false,
-    // Off a Mac the window is frameless, its own strip is the chrome (windowOptions.ts), but where an X11 window manager couldn't
-    // move it so (desktop.ts); there the system's frame carries Althar's icon.
-    ...windowOptions(process.platform, windowIcon(), nativeTheme.shouldUseDarkColors, framedNow()),
-    webPreferences: {
-      preload: join(here, '../preload/preload.cjs'),
-      ...(partition === undefined ? {} : { partition }),
-      // What the desktop says of the window's buttons, for its first frame (desktop.ts); changes come as althar:chrome.
-      additionalArguments: chromeArgs(),
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      // Drawn clear, it would otherwise count as hidden and be slowed down.
-      backgroundThrottling: !quiet,
-    },
-  })
-  if (quiet) {
-    window.setOpacity(0)
-    window.setIgnoreMouseEvents(true)
-  }
-  windows.add(window)
-  homes.register(window, home)
-  servePicturesOf(window, home)
-  window.on('focus', () => focusedLast(windows, window))
-  window.on('close', () => closingWindows.add(window))
-  // The window's own buttons say maximize or restore by what the window is (windowOptions.ts).
-  window.on('maximize', () => tell(window.webContents, 'althar:maximized', true))
-  window.on('unmaximize', () => tell(window.webContents, 'althar:maximized', false))
-  window.on('closed', () => {
-    windows.delete(window)
-    // The pages it showed stay, hidden, for a window opened after to show again.
-    pages?.hideIn(window)
-    // Off a Mac, closing Althar's last window quits, as it did before the edge kept pages of its own open, unless the person chose to keep working in the background.
-    if (windows.size === 0 && process.platform !== 'darwin' && !keepingOn) quitWhenNoneLeft()
-  })
-  // As its document is parsed, its scripts run and listening for the port (main.tsx), not once its fonts and pictures are in too.
-  window.webContents.on('dom-ready', () => runtime.connect(window))
-  // A document of the window's gone, as it reloads when the runtime restarts, takes with it what said where its pages show: they hide until the new one says.
-  window.webContents.on('did-navigate', () => pages?.hideIn(window))
-  window.once('ready-to-show', () => (quiet ? window.showInactive() : window.show()))
-  window.on('show', usage.windowOpened)
-  window.on('focus', usage.windowOpened)
-  // The window shows Althar and nothing else: links open in the browser, and the window never goes anywhere.
-  window.webContents.setWindowOpenHandler(({ url, features }) => {
-    if (showWorkerPreview(window, url)) return { action: 'deny' }
-    const remote = homes.state(window.webContents.id).current.kind !== 'local'
-    const allowed = remote ? remoteExternalUrl(url) : url
-    // Only a thread's link, which Settings › Browser sends out, may be plain http to the web; every other caller keeps the narrower rule.
-    const thread = !remote && features.split(',').includes(THREAD_LINK_FEATURE)
-    if (allowed !== null) openOutside(allowed, thread ? threadLinkAddress(allowed) : outsideAddress(allowed))
-    return { action: 'deny' }
-  })
-  window.webContents.on('will-navigate', (event, url) => {
-    event.preventDefault()
-    const remote = homes.state(window.webContents.id).current.kind !== 'local'
-    const allowed = remote ? remoteExternalUrl(url) : url
-    if (allowed !== null) openOutside(allowed)
-  })
-  void window.loadFile(join(here, '../renderer/index.html'))
-  return window
-}
-
 answerLocal(onThisComputer, 'althar:pick-folder', async (event, purpose: unknown) => {
   const window = BrowserWindow.fromWebContents(event.sender)
   // An account's folder is often hidden, as ~/.codex-work is: those show too.
@@ -794,25 +592,6 @@ answerLocal(onThisComputer, 'althar:pick-folder', async (event, purpose: unknown
   const result = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
   const path = result.canceled ? undefined : result.filePaths[0]
   return path === undefined ? null : runtime.allowFolder(path)
-})
-
-// Whether the window is maximized, as its own buttons ask.
-answer('althar:maximized', (event) => BrowserWindow.fromWebContents(event.sender)?.isMaximized() ?? false)
-// A terminal's paste key (Ctrl+V on Windows, Ctrl+Shift+V on Linux): the clipboard pasted where the window's focus is, as the Edit menu's Paste does.
-hear('althar:paste', (event) => {
-  if (mine(event.sender)) event.sender.paste()
-})
-
-// The window's own buttons, from its strip: close, minimize, or maximize and back (windowOptions.ts names the chrome).
-hear('althar:window', (event, action: unknown) => {
-  const window = BrowserWindow.fromWebContents(event.sender)
-  if (window === null) return
-  if (action === 'close') window.close()
-  else if (action === 'minimize') window.minimize()
-  else if (action === 'toggle-maximize') {
-    if (window.isMaximized()) window.unmaximize()
-    else window.maximize()
-  }
 })
 
 // Folders for a new project, several at once: a grant for each, in the order chosen.
@@ -1065,8 +844,8 @@ hear('althar:edge-size', (event, height: unknown) => {
 hear('althar:edge-open', (_event, threadId: unknown) => {
   openFromEdge(
     () => {
-      if (typeof threadId === 'string' && threadId !== '') openThread(threadId)
-      else bringForward()
+      if (typeof threadId === 'string' && threadId !== '') windows.openThread(threadId)
+      else windows.bringForward()
     },
     () => edge?.settle(),
   )
@@ -1079,12 +858,12 @@ void ready.then(() => {
   dictation = startDictation({
     script: join(here, '../speech/speech.js'),
     models: () => join(locations().profile, 'speech'),
-    mine,
+    mine: windows.mine,
     fakeModel: fakeSpeech,
     fakeMicrophone,
   })
   // The pictures agents handed back, from the artifact store the runtime keeps in the profile, by digest.
-  protocol.handle(PICTURE_SCHEME, servePicture(join(locations().profile, 'artifacts'), resize))
+  windows.servePictures()
   // The pages beside the conversations, each in its own session (ADR-100); what a quit cut short of clearing goes first.
   const overlay = readFileSync(join(here, '../overlay/overlay.js'), 'utf8')
   pages = startPages({
@@ -1097,25 +876,25 @@ void ready.then(() => {
       if (out !== null) void shell.openExternal(out)
     },
     tell: (state) => {
-      for (const window of localWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page', state)
+      for (const window of windows.local()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page', state)
     },
     pressed: (owner, key) => {
-      for (const window of localWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-key', owner, key)
+      for (const window of windows.local()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-key', owner, key)
     },
     closed: (owner) => {
-      for (const window of localWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-closed', owner)
+      for (const window of windows.local()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-closed', owner)
     },
     chrome: process.versions.chrome,
     agent: browserAgent(app.userAgentFallback),
     // A page a lead opened, or woke, with no window showing it: the windows place it beside its conversation.
     opened: (owner) => {
-      for (const window of localWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-opened', owner)
+      for (const window of windows.local()) if (!window.isDestroyed()) tell(window.webContents, 'althar:page-opened', owner)
     },
-    windows: () => [...windows].filter((window) => !window.isDestroyed()).length,
+    windows: () => [...windows.all()].filter((window) => !window.isDestroyed()).length,
     quitting: () => quitting,
   })
-  handlePages(pages, mineLocal)
-  handleComputerWindow(computers, mineLocal)
+  handlePages(pages, windows.mineLocal)
+  handleComputerWindow(computers, windows.mineLocal)
   powerMonitor.on('lock-screen', () => computerConnection.stop('The screen locked.'))
   powerMonitor.on('suspend', () => computerConnection.stop('The computer went to sleep.'))
   powerMonitor.on('user-did-resign-active', () => computerConnection.stop('The graphical session changed.'))
@@ -1148,7 +927,7 @@ void ready.then(() => {
         ? Promise.resolve({ kind: 'failed', why: 'Couldn’t download this board.' })
         : downloadBoard(artifacts, canvases)(window, request),
   })
-  handleCanvases(canvases, mineLocal, downloadCanvas(artifacts, canvases))
+  handleCanvases(canvases, windows.mineLocal, downloadCanvas(artifacts, canvases))
   bridge = bridgeOf({
     pages,
     isRuntime: (from) => from !== undefined && from === runtime.current(),
@@ -1188,11 +967,11 @@ void ready.then(() => {
     setAppMenu({
       name: app.name,
       ...(checking === undefined ? {} : { checkForUpdates: () => void checkNow(checking) }),
-      report: () => tell(bringForward().window.webContents, 'althar:report'),
-      homes: showHomes,
+      report: () => tell(windows.bringForward().window.webContents, 'althar:report'),
+      homes: windows.showHomes,
     })
   } else {
-    const menu = appMenu(process.platform, !app.isPackaged, showHomes)
+    const menu = appMenu(process.platform, !app.isPackaged, windows.showHomes)
     if (menu !== null) Menu.setApplicationMenu(Menu.buildFromTemplate(menu))
   }
   // Opened at login, it starts in the background, with no window: the runtime and its automations run, and a window opens as the person asks.
@@ -1202,12 +981,12 @@ void ready.then(() => {
   // on Linux, matching the desktop, in the scheme it said last time, or once it has said it (a moment at most) on a first
   // launch, since Electron can't tell it. And where the desktop said its window buttons go, last time or now, so they don't
   // move as the window opens. What the desktop says after that, the windows follow.
-  const look = startDesktopLook()
+  const look = windows.followDesktop()
   void preferences.read
     .catch(() => undefined)
     .then(() => Promise.all([appearance.first(), look.first(FIRST_CHROME_WAIT)]))
     .then(() => {
-      if (!background && windows.size === 0) openWindow()
+      if (!background && windows.count() === 0) windows.open()
     })
   startReports({
     profile: () => locations().profile,
@@ -1215,7 +994,7 @@ void ready.then(() => {
     installId: () => usage.install.then((kept) => kept.id),
     logs: logs.dir,
     askRuntime: (threadId) => runtime.ask('facts', threadId),
-    mine: mineLocal,
+    mine: windows.mineLocal,
     address: process.env.ALTHAR_REPORT_URL ?? __ALTHAR_REPORT_URL__,
     email: process.env.ALTHAR_REPORT_EMAIL ?? __ALTHAR_REPORT_EMAIL__,
     sent: () => usage.record({ name: 'problem_reported' }),
@@ -1223,7 +1002,7 @@ void ready.then(() => {
   edge = startEdge({
     profile: () => locations().profile,
     connect: runtime.connect,
-    open: () => void bringForward(),
+    open: () => void windows.bringForward(),
     quit: () => app.quit(),
     preload: join(here, '../preload/preload.cjs'),
     page: join(here, '../renderer/edge.html'),
@@ -1237,20 +1016,19 @@ void ready.then(() => {
   const focusChanged = () => {
     clearTimeout(focusing)
     focusing = setTimeout(() => {
-      const focused = BrowserWindow.getFocusedWindow()
-      edge?.front(focused !== null && windows.has(focused))
+      edge?.front(windows.inFront())
     }, FOCUS_SETTLE)
   }
   app.on('browser-window-focus', focusChanged)
   app.on('browser-window-blur', focusChanged)
   focusChanged()
   app.on('activate', () => {
-    if (availableWindows(windows, closingWindows).size === 0) openWindow()
+    if (windows.available().size === 0) windows.open()
   })
 })
 
 // A second launch of Althar on this profile: the first one comes forward.
-app.on('second-instance', () => void ready.then(bringForward))
+app.on('second-instance', () => void ready.then(windows.bringForward))
 
 // Closing the last window isn't quitting on macOS: the runtime and its work carry on.
 app.on('window-all-closed', () => {
@@ -1290,7 +1068,7 @@ function quitWhenNoneLeft() {
 
 /** Asks in the window, and waits for the answer: the window closing is a Cancel. */
 const askInWindow = (question: QuitQuestion, settle: Promise<QuitAnswer>) => {
-  const { window, fresh } = bringForward()
+  const { window, fresh } = windows.bringForward()
   const send = () => tell(window.webContents, 'althar:quit-ask', question)
   if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
   else send()
@@ -1341,13 +1119,13 @@ const askToQuit = async () => {
     } else if (answer === 'background') {
       keepingOn = true
       preferences.hold({ keepWorkingOnClose: true })
-      for (const window of windows) window.close()
+      for (const window of windows.all()) window.close()
       await writeAppPreference(locations().profile, 'keepWorkingOnClose', true).catch((error: unknown) =>
         logs.error('Could not remember the close choice', { error: String(error) }),
       )
-    } else if (windows.size === 0 && process.platform !== 'darwin') {
+    } else if (windows.count() === 0 && process.platform !== 'darwin') {
       // The window that asked was closed, which is a Cancel; with no edge page either, Althar would be left with nothing to see.
-      bringForward()
+      windows.bringForward()
     }
   } finally {
     quitAsking = undefined
