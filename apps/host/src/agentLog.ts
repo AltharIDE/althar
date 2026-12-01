@@ -26,7 +26,10 @@ import { type AgentStderr, redact } from '@althar/runtime'
 /** The most agents' processes whose half-written line is held at once; the oldest is written out to make room. */
 const HELD = 64
 
-/** A line longer than this is written in pieces, so one process can't hold the journal's line. */
+/**
+ * A line longer than this is written as it stands, in pieces, so one process can't hold the journal's line: redacted as
+ * one, so no piece's end cuts what `redact` would take out in two.
+ */
 const LONGEST = 8 * 1024
 
 /** The journal's window for the unit (service.ts), and how many lines agents together, and each, may write in it. */
@@ -76,8 +79,10 @@ export const journalStderr = (options: JournalOptions = {}): AgentStderr & { rea
     })
   const held = new Map<number, { readonly agent: string; text: string }>()
 
-  // This window's lines, of all agents and of each, and what each had dropped.
+  // This window's lines, of all agents and of each, and what each had dropped; and which window it is (`round`), so the
+  // line that says what was dropped ends only the window it was due for.
   let started = -Infinity
+  let round = 0
   let all = 0
   const each = new Map<string, { lines: number; dropped: number }>()
   let telling = false
@@ -118,6 +123,7 @@ export const journalStderr = (options: JournalOptions = {}): AgentStderr & { rea
     each.clear()
     all = 0
     started = now()
+    round++
   }
 
   const out = (agent: string, pid: number, text: string) => {
@@ -129,13 +135,18 @@ export const journalStderr = (options: JournalOptions = {}): AgentStderr & { rea
       counted.dropped++
       if (!telling) {
         telling = true
-        later(Math.max(0, started + WINDOW - now()), roll)
+        // Over already by then, as a line after the window's end rolls it, the window is never ended twice.
+        const due = round
+        later(Math.max(0, started + WINDOW - now()), () => {
+          if (round === due) roll()
+        })
       }
       return
     }
-    all++
-    counted.lines++
-    queue(linesOf({ level: 'INFO', message: 'agent stderr', agent, pid }, redact(text)))
+    const lines = linesOf({ level: 'INFO', message: 'agent stderr', agent, pid }, redact(text))
+    all += lines.length
+    counted.lines += lines.length
+    queue(lines)
   }
 
   const stderr: AgentStderr = (agent, chunk, pid, ended) => {
@@ -147,13 +158,9 @@ export const journalStderr = (options: JournalOptions = {}): AgentStderr & { rea
       text = text.slice(end + 1)
       end = text.indexOf('\n')
     }
-    while (text.length > LONGEST) {
-      out(agent, pid, text.slice(0, LONGEST))
-      text = text.slice(LONGEST)
-    }
     held.delete(pid)
-    // Its stderr over: its last words go now, newline or not.
-    if (ended === true) return out(agent, pid, text)
+    // Its stderr over, its last words go now, newline or not; and a line too long to hold goes as it stands.
+    if (ended === true || text.length > LONGEST) return out(agent, pid, text)
     if (text === '') return
     held.set(pid, { agent, text })
     if (held.size > HELD) {

@@ -658,7 +658,8 @@ export class Tasks extends Context.Service<
             return true
           }
           const ready = yield* doneable(input.taskId)
-          // Only the person's own press clears an aside as it stands: an agent's Done waits for what waits on the person.
+          // Only a press of Done clears an aside as it stands, from the person's window or any client of theirs (MarkTaskDone): an
+          // agent's Done waits for what waits on the person.
           if (ready === undefined) return input.clear === true ? yield* clearing(input) : false
           const at = yield* timestamp
           const settled = yield* sql.withTransaction(
