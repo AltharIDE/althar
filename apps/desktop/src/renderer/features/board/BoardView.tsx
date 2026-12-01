@@ -100,6 +100,7 @@ import { type Lanes, movesInLine, type RunningOrder, type Waiting, yoursOf } fro
 import { useRunningOrder } from './runningOrder'
 import type { LineActions } from './useBoard'
 import type { WorkActions } from './useWorkActions'
+import { useWindowHome } from '../homes/windowHome'
 
 /*
  * The project's work, as the kit's board lays it out: up next, running,
@@ -1457,6 +1458,8 @@ export function BoardView({
     }
   }
 
+  // Who holds work back, by the window's name for it: This Mac, or the home's.
+  const { name: home } = useWindowHome()
   return (
     <Workers.Provider value={workers}>
       <Board
@@ -1537,7 +1540,7 @@ export function BoardView({
                 )
               }
             >
-              <span className={s.held} title={heldWhyWords(heldBy)}>
+              <span className={s.held} title={heldWhyWords(heldBy, home)}>
                 {heldBackWords(heldBy.held)}
               </span>
             </BoardDivider>

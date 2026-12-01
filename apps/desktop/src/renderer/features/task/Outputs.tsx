@@ -36,7 +36,7 @@ import { productBrand, productName } from '../../shared/products'
 import { mergesWhenGreen, personPushes } from '../../shared/standing'
 import { commitsToShip } from '../../shared/shipping'
 import s from './Task.module.css'
-import { device } from '../../shared/device'
+import { useHomeName } from '../homes/useHomes'
 import { ScreenshotsOnPullRequest, screenshotsTarget } from './ScreenshotsOnPullRequest'
 import { type ShipModel, ShipControl } from './ShipControl'
 
@@ -107,25 +107,25 @@ export const text = {
   pushBranch: (remote: string) => `Push to ${remote}`,
   openOn: (host: string) => `Open on ${host}`,
   conflicts: (into: string, files: string) => `It conflicts with ${into} in ${fewOf(files.split(', '))}.`,
-  /** Merging here stays on this computer: the button says so, under what isn't pushed. */
-  mergeHere: (label: string) => `${label} on ${device.this}`,
+  /** Merging here stays on the computer the task is on (this Mac, or its home): the button says so, under what isn't pushed. */
+  mergeHere: (label: string, where: string) => `${label} on ${where}`,
   /** Merged and pushed, with nothing left between it and its base: said in a line. */
-  mergedAll: (merged: ReadonlyArray<TaskRepositoryMerged>) => {
+  mergedAll: (merged: ReadonlyArray<TaskRepositoryMerged>, where: string) => {
     const into = [...new Set(merged.map((one) => one.branch))].join(' and ')
     const remotes = [...new Set(merged.flatMap((one) => (one.remote === null ? [] : [one.remote.slice(0, one.remote.indexOf('/'))])))].join(
       ' and ',
     )
-    return remotes === '' ? `Merged into ${into} on ${device.this}.` : `Merged into ${into}, and pushed to ${remotes}.`
+    return remotes === '' ? `Merged into ${into} on ${where}.` : `Merged into ${into}, and pushed to ${remotes}.`
   },
   /** Merged here: whether its remote has it yet. */
-  merged: (merged: ReadonlyArray<TaskRepositoryMerged>) => {
+  merged: (merged: ReadonlyArray<TaskRepositoryMerged>, where: string) => {
     const into = [...new Set(merged.map((one) => one.branch))].join(' and ')
     const names = [...new Set(merged.flatMap((one) => (one.remote === null ? [] : [one.remote.slice(0, one.remote.indexOf('/'))])))]
     const remotes = names.join(' and ')
     if (merged.some((one) => one.ahead > 0))
-      return `Into ${into} on ${device.this}. ${remotes} ${names.length > 1 ? 'don’t' : 'doesn’t'} have it yet.`
+      return `Into ${into} on ${where}. ${remotes} ${names.length > 1 ? 'don’t' : 'doesn’t'} have it yet.`
     // Only on this computer, as the project is: merged is all there is to say.
-    if (merged.every((one) => one.remote === null)) return `Into ${into} on ${device.this}.`
+    if (merged.every((one) => one.remote === null)) return `Into ${into} on ${where}.`
     return `Into ${into}, and pushed to ${remotes}.`
   },
   pushHere: (merged: ReadonlyArray<TaskRepositoryMerged>) => {
@@ -316,6 +316,8 @@ export function Outputs({
   const { task } = snapshot
   const named = useModelNames()
   const nameProvider = useProviderNames()
+  // Where a merge here lands: this Mac, or the home the window is on.
+  const { name: where } = useHomeName()
   // What it used of each account its agents ran on, closed until the person opens it, then open on every task (ADR-084).
   const usage = usageLines(snapshot.usage, named, nameProvider)
   const [usageOpen, setUsageOpen] = useUsageOpen()
@@ -711,7 +713,7 @@ export function Outputs({
     settledHere && !done ? (
       <ChangeSet
         state={ChangeState.Merged}
-        note={text.merged(task.merged)}
+        note={text.merged(task.merged, where)}
         prs={task.merged.map((repo) => ({ repo: repo.name, files: filesIn(task.files, repo.repository, several) }))}
         {...(review === undefined ? {} : { review })}
         {...files}
@@ -800,7 +802,7 @@ export function Outputs({
             ...(merging
               ? [
                   <Button key="here" variant={led ? 'default' : 'signal'} {...pressed(doing.mergeHere)} onClick={onMergeHere}>
-                    {text.mergeHere(mergeHereLabel(task.here, first !== undefined))}
+                    {text.mergeHere(mergeHereLabel(task.here, first !== undefined), where)}
                   </Button>,
                 ]
               : []),
@@ -880,7 +882,7 @@ export function Outputs({
         />
       ))}
       {local}
-      {done && <p className={s.quiet}>{text.mergedAll(task.merged)}</p>}
+      {done && <p className={s.quiet}>{text.mergedAll(task.merged, where)}</p>}
       {here}
       {closed.map((one) => (
         <p key={one.url} className={s.quiet}>

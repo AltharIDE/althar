@@ -12,6 +12,7 @@ import { device } from '../../shared/device'
 import { clock } from '../../shared/time'
 import { saysMore } from '../../shared/WayOut'
 import { LimitCall, limitText } from './LimitCall'
+import { useHomeName } from '../homes/useHomes'
 
 /*
  * A step of the task's plan that needs the person (docs/architecture/05):
@@ -96,7 +97,8 @@ export const waysFor = (stuck: StuckStep): Ways =>
 
 export const text = {
   step: { implement: 'Implement', review: 'Review', settle: 'Settle', publish: 'Pull request' } satisfies Record<StuckStep['step'], string>,
-  what: (stuck: StuckStep, agent: string): string => {
+  /** `where` is the computer the agent runs on, by the window's name for it: this Mac, or the home's. */
+  what: (stuck: StuckStep, agent: string, where: string = device.this): string => {
     // What went wrong, in a few words: the buttons under it are the ways on.
     switch (stuck.why) {
       case 'no_report':
@@ -129,7 +131,7 @@ export const text = {
       case 'sign_in_ended':
         return `${agent}'s sign-in has ended.`
       case 'not_installed':
-        return `${agent} isn't installed, or isn't on ${device.this}'s PATH.`
+        return `${agent} isn't installed, or isn't on ${where}'s PATH.`
       case 'waiting_on_person':
         return stuck.detail ?? 'It needs your answer before it can go on.'
       case 'local_cause':
@@ -322,6 +324,7 @@ function StuckCard({
   const [asking, setAsking] = useState(false)
   const asked = asking || stuck.cause?.askedAt !== undefined
   const providerName = useProviderNames()
+  const { name: where } = useHomeName()
   const agent = agentName(stuck.agentId) || 'The agent'
   // A provider within the agent refused it: said by its name and the model's, and signed in to by its name.
   const provider =
@@ -398,7 +401,7 @@ function StuckCard({
     return (
       <Stuck
         step={text.step.publish}
-        what={stuck.why === 'not_connected' ? text.what(stuck, agent) : text.publishing(stuck)}
+        what={stuck.why === 'not_connected' ? text.what(stuck, agent, where) : text.publishing(stuck)}
         tried={[]}
         onAgain={() => onAnswer(request.id, { kind: 'retry', agentId: 'althar' })}
         primary={primary}
@@ -435,7 +438,7 @@ function StuckCard({
           stuck.why === 'local_cause'
             ? text.local(stuck, agent)
             : provider === undefined || stuck.model === undefined
-              ? text.what(stuck, agent)
+              ? text.what(stuck, agent, where)
               : text.refused(provider, named(stuck.agentId, stuck.model).name)
         }
         {...(said === undefined ? {} : { said })}
