@@ -50,7 +50,7 @@
     },
     "desktop-client-methods": {
       "what": "Methods written by hand in the window's client: the properties of the object `connect` writes (`const written`) in apps/desktop/src/renderer/data/client.ts, one a line as its formatter puts them, comments and strings apart. Every other call of the API the window makes comes from the contract, with nothing written (`Calls`). One written takes its arguments its own way, has another name or does more than pass them on; a call that only passes its payload on, written again, raises it.",
-      "baseline": 233
+      "baseline": 228
     },
     "desktop-cross-feature-imports": {
       "what": "Imports in a feature of the window, apps/desktop/src/renderer/features/<feature>, of a module of another feature: `import … from '../<other>/…'`, types too, `export … from` and `import('…')`, tests and stories apart. Each ties one feature to another's insides, so a change to one meets the other; what two features share belongs in shared/ or the kit. Rough: a path built at run time isn't seen.",

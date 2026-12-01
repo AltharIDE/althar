@@ -701,8 +701,8 @@ describe('the Settings tab', () => {
     }
     let clients = [phone]
     const { client } = fakeClient({
-      pairedDevices: vi.fn(async () => ({ clients, next: null })),
-      removePairedDevice: vi.fn(async () => {
+      listClientDevices: vi.fn(async () => ({ clients, next: null })),
+      revokeConnectionDevice: vi.fn(async () => {
         clients = []
       }),
     })
@@ -715,7 +715,7 @@ describe('the Settings tab', () => {
     // Taken off once the person says so, and gone from the list.
     await userEvent.click(within(phones).getByRole('button', { name: 'Remove' }))
     await userEvent.click(within(screen.getByRole('dialog', { name: 'Remove Balázs’s iPhone?' })).getByRole('button', { name: 'Remove' }))
-    expect(client.removePairedDevice).toHaveBeenCalledWith(phone.deviceId)
+    expect(client.revokeConnectionDevice).toHaveBeenCalledWith({ deviceId: phone.deviceId })
     expect(await within(phones).findByText('No phones paired with This Mac yet.')).toBeTruthy()
 
     await userEvent.click(within(phones).getByRole('button', { name: 'Pair a phone…' }))
@@ -724,7 +724,7 @@ describe('the Settings tab', () => {
 
   it('says so where the home’s phones can’t be read, rather than showing none', async () => {
     const { client } = fakeClient({
-      pairedDevices: vi.fn(async () => {
+      listClientDevices: vi.fn(async () => {
         throw new ApiError({ reason: 'Forbidden', message: 'This connection can’t list devices.' })
       }),
     })
