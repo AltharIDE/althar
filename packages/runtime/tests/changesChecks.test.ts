@@ -11,7 +11,7 @@ import { FIX_ROUNDS } from '../src/changeRecords'
 import { Queries } from '../src/Queries'
 import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
-import { callTool, fakeConnectors, HOST, hosted, items, runtime, until } from './support'
+import { callTool, fakeConnectors, HOST, hosted, items, promptsGot, runtime, until } from './support'
 
 import { refused, runtimeWith, connect, ask, cards, tipOf, git, arrivals, pushByHand } from './changesSupport'
 
@@ -231,6 +231,8 @@ describe('a change whose checks Althar sees through', () => {
       yield* connect('github', HOST)
       const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready' && fixesOn(bare).length === 1)
+      // Its lead was told what failed, and fixed it.
+      assert.isTrue(promptsGot.some((got) => got.text.includes('Checks failed on PR #1: test.')))
       // The fix went up without the person: nothing asked of them, and their card comes once the checks pass.
       assert.lengthOf(yield* pushRequests(ready?.threadId ?? ''), 0)
       assert.strictEqual(ready?.change?.unpushed ?? 0, 0)

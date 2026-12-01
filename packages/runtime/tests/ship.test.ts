@@ -20,7 +20,7 @@ import { Runs } from '../src/Runs'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
-import { callTool, callToolWhole, fakeConnectors, HOST, hosted, items, runtime, until } from './support'
+import { callTool, callToolWhole, fakeConnectors, HOST, hosted, items, promptsGot, runtime, until } from './support'
 import { identify } from '@althar/testing'
 import { type Holds, type Script, script } from '@althar/provider-adapters/testing'
 
@@ -1365,6 +1365,10 @@ describe('a merge of main into the task’s branch after its pull request opened
       assert.deepStrictEqual(
         agent.answered.map((one) => [one.call, one.refused]),
         [['update_branch', false]],
+      )
+      // As it was told: out of the queue for its checks, and an update from main is update_branch's.
+      assert.isTrue(
+        promptsGot.some((got) => got.text.includes('The merge queue took PR #1 out') && got.text.includes('call update_branch')),
       )
       assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), pushed)
       assert.isNull(yield* heldAt(task.taskId))

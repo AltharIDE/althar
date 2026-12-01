@@ -1296,17 +1296,21 @@ describe('a lead merging its own task’s pull request, on the person’s word i
         did.tagsPushed.map((one) => [one.name, one.commit]),
         [['v1.0.0', `merge-${number}`]],
       )
+      // Its call answered, as taken.
       assert.deepStrictEqual(
-        agent.answered.map((one) => [one.call, one.refused]),
+        yield* until(
+          Effect.sync(() => agent.answered.map((one) => [one.call, one.refused])),
+          (calls) => calls.length > 0,
+        ),
         [['push_tag', false]],
       )
-      assert.include(
-        promptsGot
-          .filter((one) => one.agentId === 'tag-lead')
-          .map((one) => one.text)
-          .join('\n'),
-        `Errand ${tagging}, step tag`,
-      )
+      // As the news told it: the step, and the call that takes it.
+      const told = promptsGot
+        .filter((one) => one.agentId === 'tag-lead')
+        .map((one) => one.text)
+        .join('\n')
+      assert.include(told, `Errand ${tagging}, step tag`)
+      assert.include(told, 'Take it now: push_tag with')
       assert.deepStrictEqual(yield* news(coordinator), [])
     }).pipe(Effect.provide(layer(service, ':memory:', undefined, agent)))
   })
