@@ -6,7 +6,7 @@ import { SqlClient } from 'effect/sql'
 
 import { envelope } from './envelope'
 import { Instance } from './Instance'
-import type { ItemContent } from './itemContent'
+import { contentOf } from './itemContent'
 import { MergeReviews } from './MergeReviews'
 import { ReviewRefused, Reviews } from './Reviews'
 import { Sessions } from './Sessions'
@@ -31,14 +31,10 @@ export class FastLaneRefused extends Schema.TaggedError<FastLaneRefused>()('Fast
 
 type Store = SqlClient.SqlClient | Instance | Reviews | Sessions | MergeReviews | Ledger | SecureRandom.SecureRandom
 
-/** The item a card is, as the store keeps it. */
-interface Card {
-  readonly id: string
-  readonly projectId: ProjectId
-  readonly content: Readonly<Record<string, unknown>>
-}
-
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null
+
+/** Text a card keeps, or none: one an older release wrote may not be whole, and is read as far as it goes. */
+const textIn = (value: unknown) => (typeof value === 'string' ? value : '')
 
 export class FastLane extends Context.Service<
   FastLane,
@@ -76,13 +72,13 @@ export class FastLane extends Context.Service<
       const context = yield* Effect.context<Store>()
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
 
-      const card = (itemId: string, kind: 'small_change' | 'model_move') =>
+      /** A line of a model move, as its kind reads: whole, or as it was kept where it isn't, which is read as far as it goes. */
+      const moveLine = (itemId: string) =>
         Effect.gen(function* () {
           const [row] = yield* sql<{ id: string; projectId: ProjectId; content: string }>`
-            SELECT id, project_id AS projectId, content FROM thread_items WHERE id = ${itemId} AND kind = ${kind}`
-          if (row === undefined) return undefined
-          const content = JSON.parse(row.content) as unknown
-          return isRecord(content) ? ({ ...row, content } satisfies Card) : undefined
+            SELECT id, project_id AS projectId, content FROM thread_items WHERE id = ${itemId} AND kind = 'model_move'`
+          const content = row === undefined ? undefined : contentOf('model_move', row.content)
+          return row === undefined || content === undefined ? undefined : { id: row.id, projectId: row.projectId, content }
         })
 
       /** The reviewer a small change's plan names, and the plan's change URL, read from the task as it stands. */
@@ -96,18 +92,11 @@ export class FastLane extends Context.Service<
       /** Where a task's open or merged change is: its URL, and whether it merged. */
       const changeOf = (taskId: string) =>
         Effect.gen(function* () {
-          const [link] = yield* sql<{ url: string; snapshot: string }>`
-            SELECT url, snapshot FROM external_links WHERE task_id = ${taskId} AND kind = 'change'
+          const [link] = yield* sql<{ url: string; state: string | null }>`
+            SELECT url, state FROM external_links WHERE task_id = ${taskId} AND kind = 'change'
             ORDER BY created_at DESC, rowid DESC LIMIT 1`
-          if (link === undefined) return undefined
-          let state = 'open'
-          try {
-            const kept = JSON.parse(link.snapshot) as unknown
-            if (isRecord(kept) && typeof kept.state === 'string') state = kept.state
-          } catch {
-            // A snapshot Althar can't read is taken as an open change.
-          }
-          return { url: link.url, state }
+          // One whose host said no state is taken as an open change.
+          return link === undefined ? undefined : { url: link.url, state: link.state ?? 'open' }
         })
 
       /** Whether a review task of that change exists, still open or over. */
@@ -182,12 +171,12 @@ export class FastLane extends Context.Service<
 
       const keepTheModel = (itemId: string) =>
         Effect.gen(function* () {
-          const found = yield* card(itemId, 'model_move')
+          const found = yield* moveLine(itemId)
           if (found === undefined) return yield* new FastLaneRefused({ message: 'That line isn’t here any more.' })
-          const taskId = typeof found.content.taskId === 'string' ? found.content.taskId : ''
-          const from = isRecord(found.content.from) ? found.content.from : {}
-          const agentId = typeof from.agentId === 'string' ? from.agentId : ''
-          const model = typeof from.model === 'string' ? from.model : ''
+          const taskId = textIn(found.content.taskId)
+          const from: unknown = found.content.from
+          const agentId = isRecord(from) ? textIn(from.agentId) : ''
+          const model = isRecord(from) ? textIn(from.model) : ''
           if (taskId === '' || agentId === '' || model === '')
             return yield* new FastLaneRefused({ message: 'That line names no model to keep.' })
           yield* sql`
@@ -202,17 +191,17 @@ export class FastLane extends Context.Service<
               yield* sessions.chooseLead({ threadId, model }).pipe(Effect.catchTag('NoSession', () => Effect.void))
             else yield* sessions.changeLead({ threadId, agentId, model })
           }
-          yield* updateItem(found.projectId, itemId, 'model_move', { ...found.content, kept: true } as ItemContent<'model_move'>)
+          yield* updateItem(found.projectId, itemId, 'model_move', { ...found.content, kept: true })
         })
 
       const undoTheModelMove = (itemId: string) =>
         Effect.gen(function* () {
-          const found = yield* card(itemId, 'model_move')
+          const found = yield* moveLine(itemId)
           if (found === undefined) return yield* new FastLaneRefused({ message: 'That line isn’t here any more.' })
-          const taskId = typeof found.content.taskId === 'string' ? found.content.taskId : ''
+          const taskId = textIn(found.content.taskId)
           if (taskId !== '') yield* sql`DELETE FROM task_model_keeps WHERE task_id = ${taskId}`
           // Written back as it was read, whatever its shape, with the keep let go.
-          yield* updateItem(found.projectId, itemId, 'model_move', { ...found.content, kept: false } as ItemContent<'model_move'>)
+          yield* updateItem(found.projectId, itemId, 'model_move', { ...found.content, kept: false })
         })
 
       /**

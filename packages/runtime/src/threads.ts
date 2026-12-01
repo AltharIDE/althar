@@ -1156,6 +1156,12 @@ interface Saying {
   readonly waiting?: boolean
 }
 
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** Text a card kept, or none where it kept none or something else. */
+const textIn = (value: unknown) => (typeof value === 'string' ? value : '')
+
 /** The thread's lines as text, oldest first, each with the kind of item it says: what `transcript` keeps a part of. */
 export const transcriptLines = (threadId: string, options: Saying = {}) =>
   Effect.gen(function* () {
@@ -1187,56 +1193,66 @@ export const transcriptLines = (threadId: string, options: Saying = {}) =>
           ? sql` AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id AND u.state IN ('queued', 'noted'))`
           : sql``
       } ORDER BY i.sequence`
+    // Each item is read through its kind's schema (itemContent.ts): a field of another shape reads as absent, as it
+    // reads nothing here. A card Althar writes whole that doesn't read whole reads as it was kept, so what it says is
+    // read as far as it goes.
     const said = (item: (typeof items)[number]): ReadonlyArray<string> => {
-      const content = JSON.parse(item.content) as Record<string, unknown>
-      const text = (key: string) => (typeof content[key] === 'string' ? (content[key] as string) : '')
       // A message brought in from another tool (Elsewhere.ts) was said by the agent there, in no session of Althar's.
-      const agent = broughtTool(content['brought'])?.agentId ?? options.agent ?? item.agentId ?? 'agent'
+      const agentOf = (brought: unknown) => broughtTool(brought)?.agentId ?? options.agent ?? item.agentId ?? 'agent'
       switch (item.kind) {
         case 'user_message': {
+          const content = contentOf('user_message', item.content)
           // Images the person sent are said, though only the agent they went to saw them.
-          const pictures = Array.isArray(content['pictures']) ? content['pictures'].length : 0
+          const pictures = content?.pictures?.length ?? 0
           const sent = pictures === 0 ? '' : ` [sent ${pictures === 1 ? 'an image' : `${pictures} images`}]`
           // Files they sent are said by where their copies are, so an agent taking over can open them too.
-          const files = (Array.isArray(content['files']) ? (content['files'] as ReadonlyArray<unknown>) : []).flatMap((file) =>
-            typeof file === 'object' && file !== null && typeof (file as { path?: unknown }).path === 'string'
-              ? [(file as { path: string }).path]
-              : [],
-          )
+          const files = (content?.files ?? []).flatMap((file) => (isRecord(file) && typeof file.path === 'string' ? [file.path] : []))
           const filed = files.length === 0 ? '' : ` [sent ${files.length === 1 ? 'a file' : `${files.length} files`}: ${files.join(', ')}]`
-          return [`[person] ${text('text')}${sent}${filed}`]
+          return [`[person] ${content?.text ?? ''}${sent}${filed}`]
         }
-        case 'agent_message':
-          return [`[${agent}] ${text('text')}`]
+        case 'agent_message': {
+          const content = contentOf('agent_message', item.content)
+          return [`[${agentOf(content?.brought)}] ${content?.text ?? ''}`]
+        }
         case 'tool_call': {
+          const content = contentOf('tool_call', item.content)
           // What a failed command printed, in short: what the tool reported, not why it failed.
-          const printed = diagnosticIn(content['diagnostic'])
-          return [`[tool] ${text('title')} (${text('status')})${printed === null ? '' : `\n[it printed] ${printed.text}`}`]
+          const printed = diagnosticIn(content?.diagnostic)
+          return [`[tool] ${content?.title ?? ''} (${content?.status ?? ''})${printed === null ? '' : `\n[it printed] ${printed.text}`}`]
         }
-        case 'notice':
+        case 'notice': {
+          const content = contentOf('notice', item.content)
           // What an agent could see is the person's to read: its own agent finds what it finds.
-          if (text('role') === 'skills') return []
-          return [`[note] ${text('title')}${text('description') === '' ? '' : `: ${text('description')}`}`]
+          if (content?.role === 'skills') return []
+          const description = content?.description ?? ''
+          return [`[note] ${content?.title ?? ''}${description === '' ? '' : `: ${description}`}`]
+        }
         // What the lead showed the person, by its captions: an agent that takes the thread over knows what they have seen.
         case 'pictures': {
-          const captions = (Array.isArray(content['pictures']) ? (content['pictures'] as ReadonlyArray<unknown>) : []).flatMap((piece) =>
-            typeof piece === 'object' && piece !== null && typeof (piece as { caption?: unknown }).caption === 'string'
-              ? [(piece as { caption: string }).caption]
-              : [],
+          const content = contentOf('pictures', item.content)
+          const captions = (content?.pictures ?? []).flatMap((piece) =>
+            isRecord(piece) && typeof piece.caption === 'string' ? [piece.caption] : [],
           )
-          return [`[${agent} showed the person] ${captions.join(' / ')}`]
+          return [`[${agentOf(content === undefined ? undefined : asKept(content, 'brought'))} showed the person] ${captions.join(' / ')}`]
         }
-        case 'step_result':
-          return [`[${text('step')}${text('verdict') === '' ? '' : `, ${text('verdict')}`}] ${text('summary')}`]
+        case 'step_result': {
+          const content = contentOf('step_result', item.content)
+          const verdict = content?.verdict ?? ''
+          return [`[${content?.step ?? ''}${verdict === '' ? '' : `, ${verdict}`}] ${content?.summary ?? ''}`]
+        }
         case 'task':
           return item.task === null ? [] : [`[task] ${item.task}`]
         case 'issue_draft':
           return item.draft === null ? [] : [`[issue draft] ${item.draft}`]
         // Changes to issues, and where they stand: an agent that takes the thread over doesn't propose again what was applied.
         case 'issue_changes': {
-          const said = Array.isArray(content['issues'])
-            ? (content['issues'] as ReadonlyArray<{ readonly key?: unknown; readonly changes?: unknown }>)
-                .map((issue) => `${typeof issue.key === 'string' ? issue.key : ''}: ${changeLinesWords(issue.changes)}`)
+          const issues: unknown = contentOf('issue_changes', item.content)?.issues
+          const said = Array.isArray(issues)
+            ? issues
+                .map(
+                  (issue) =>
+                    `${isRecord(issue) ? textIn(issue.key) : ''}: ${changeLinesWords(isRecord(issue) ? issue.changes : undefined)}`,
+                )
                 .join('; ')
             : ''
           return item.changes === null ? [] : [`[issue changes] ${said} (${item.changes})`]
@@ -1245,10 +1261,12 @@ export const transcriptLines = (threadId: string, options: Saying = {}) =>
         case 'review_draft':
           return item.review === null ? [] : [`[review draft] ${item.review}`]
         case 'question': {
+          const content = contentOf('question', item.content)
           // What was asked of the person, and what they answered: an agent that takes the thread over knows both.
-          const fields = Array.isArray(content['fields']) ? (content['fields'] as ReadonlyArray<QuestionField>) : []
+          const fields = (content?.fields ?? []) as ReadonlyArray<QuestionField>
           const asked = fields.map((field) => field.question).filter((question) => question !== '')
-          const line = `[${agent} asked the person] ${asked.length > 0 ? asked.join(' / ') : text('message')}`
+          const line = `[${agentOf(content === undefined ? undefined : asKept(content, 'brought'))} asked the person] ${asked.length > 0 ? asked.join(' / ') : (content?.message ?? '')}`
+          // The call's payload, which keeps the answers: not an item's.
           const answers =
             item.asked === null ? undefined : (JSON.parse(item.asked) as { answers?: Readonly<Record<string, FieldAnswer>> }).answers
           if (item.askedState === 'answered' && answers !== undefined)
@@ -1256,8 +1274,9 @@ export const transcriptLines = (threadId: string, options: Saying = {}) =>
           return item.askedState === 'withdrawn' ? [line, '[not answered]'] : [line]
         }
         case 'push_request': {
+          const content = contentOf('push_request', item.content)
           // What the lead asked the person to push, and how it stands: an agent that takes the thread over doesn't ask again for what went.
-          const count = typeof content['count'] === 'number' ? content['count'] : 0
+          const count: unknown = content?.count
           const states: Readonly<Record<string, string>> = {
             pushed: 'pushed',
             replaced: 'asked again later',
@@ -1268,15 +1287,19 @@ export const transcriptLines = (threadId: string, options: Saying = {}) =>
             behind: "not pushed yet: the pull request has commits the branch doesn't",
             unknown: "not pushed yet: Althar can't tell what the pull request has",
           }
-          const how = states[text('state')] ?? blocked[text('blocked')]
+          const how = states[textIn(content?.state)] ?? blocked[textIn(content?.blocked)]
+          const commits = typeof count === 'number' ? count : 0
           return [
-            `[the lead asked the person to push] ${count === 1 ? '1 commit' : `${count} commits`} to ${text('where')}: ${how ?? 'not pushed yet'}`,
+            `[the lead asked the person to push] ${commits === 1 ? '1 commit' : `${commits} commits`} to ${textIn(content?.where)}: ${how ?? 'not pushed yet'}`,
           ]
         }
         case 'task_ask': {
+          const content = contentOf('task_ask', item.content)
           // What the coordinator asked the person to do to a task, and how they answered: one taking over doesn't ask again.
           const states: Readonly<Record<string, string>> = { open: 'not answered yet', done: 'done', declined: 'they said not now' }
-          return [`[asked the person] ${text('move').replaceAll('_', ' ')} ${text('slug')}: ${states[text('state')] ?? text('said')}`]
+          return [
+            `[asked the person] ${textIn(content?.move).replaceAll('_', ' ')} ${textIn(content?.slug)}: ${states[textIn(content?.state)] ?? textIn(content?.said)}`,
+          ]
         }
         default:
           return []

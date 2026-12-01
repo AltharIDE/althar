@@ -2,6 +2,7 @@ import type { Handed, ReviewBrief, TaskKind } from '@althar/contracts'
 
 import { evidenceOf } from './evidence'
 import { filesOf } from './handed'
+import type { ItemContent } from './itemContent'
 
 /*
  * What a task makes, read from what it has and never stored (DEV-96, the
@@ -18,10 +19,6 @@ import { filesOf } from './handed'
  * with a pull request; a task with no `here` is never a quick one, as a quick
  * task started before Althar wrote it was a change once it had a branch.
  */
-
-/** A field of something parsed from the store, if it is an object with one. */
-const field = (value: unknown, key: string): unknown =>
-  typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Readonly<Record<string, unknown>>)[key] : undefined
 
 /** What a task's kind is read from. */
 export interface KindFacts {
@@ -121,11 +118,14 @@ export const issueChangesWaiting = (task: string) =>
  * the order it named them. Neither is read from git, so no file says how
  * many lines it added. Null with neither.
  */
-export const handedOf = (report: unknown, messages: ReadonlyArray<unknown>): Handed | null => {
-  const pictures = evidenceOf(field(report, 'evidence')).flatMap((piece) =>
+export const handedOf = (
+  report: ItemContent<'step_result'> | undefined,
+  messages: ReadonlyArray<ItemContent<'agent_message'>>,
+): Handed | null => {
+  const pictures = evidenceOf(report?.evidence).flatMap((piece) =>
     piece.picture !== null && piece.picture.digest !== null ? [piece.picture] : [],
   )
-  const paths = [...new Set(messages.flatMap((message) => filesOf(field(message, 'files')).map((file) => file.path)))]
+  const paths = [...new Set(messages.flatMap((message) => filesOf(message.files).map((file) => file.path)))]
   if (pictures.length === 0 && paths.length === 0) return null
   return { pictures, files: paths.map((path) => ({ path, add: null })) }
 }

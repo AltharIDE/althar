@@ -163,8 +163,8 @@ describe("a task's kind", () => {
         { kind: 'test_run', caption: 'Tests', command: 'bun test', exit: 0 },
       ],
     }
-    const file = (path: string) => ({ path, how: 'wrote', mediaType: 'text/markdown', bytes: 10, title: null })
-    const handed = handedOf(report, [{ files: [file('/tmp/notes.md'), file('/tmp/a.csv')] }, { files: [file('/tmp/notes.md')] }, 'nothing'])
+    const file = (path: string) => ({ path, how: 'wrote' as const, mediaType: 'text/markdown', bytes: 10, title: null })
+    const handed = handedOf(report, [{ files: [file('/tmp/notes.md'), file('/tmp/a.csv')] }, { files: [file('/tmp/notes.md')] }, {}])
     assert.deepStrictEqual(
       handed?.pictures.map((one) => one.name),
       ['page.png'],
@@ -173,7 +173,7 @@ describe("a task's kind", () => {
       { path: '/tmp/notes.md', add: null },
       { path: '/tmp/a.csv', add: null },
     ])
-    assert.isNull(handedOf(null, []))
+    assert.isNull(handedOf(undefined, []))
     assert.isNull(handedOf({ evidence: [] }, [{ files: [] }]))
   })
 
