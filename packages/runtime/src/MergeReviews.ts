@@ -658,19 +658,24 @@ export class MergeReviews extends Context.Service<
             }),
           )
           if (begun._tag === 'Success') return yield* touchTask(row.taskId)
-          // Kept owed, with why, said once in the task's thread and tried again.
+          // Kept owed, with why, said once in the task's thread and tried again: the try counted and its line in one
+          // transaction, so nothing reads the one without the other, and a stop between them loses neither.
           const message = summarize(begun.cause) || 'It couldn’t start.'
-          yield* sql`
-            UPDATE merge_reviews SET state = 'owed', attempts = attempts + 1, message = ${message}, updated_at = ${yield* timestamp}
-            WHERE url = ${url}`
-          const threadId = yield* taskThreadOf(row.taskId)
-          if (threadId !== undefined && row.attempts === 0)
-            yield* addItem({ projectId: row.projectId, threadId }, 'notice', {
-              source: 'runtime',
-              severity: 'warning',
-              title: `The review after ${wordsOf(row)} merged didn’t start: ${message} Althar tries again.`,
-              description: null,
-            })
+          yield* sql.withTransaction(
+            Effect.gen(function* () {
+              yield* sql`
+                UPDATE merge_reviews SET state = 'owed', attempts = attempts + 1, message = ${message}, updated_at = ${yield* timestamp}
+                WHERE url = ${url}`
+              const threadId = yield* taskThreadOf(row.taskId)
+              if (threadId !== undefined && row.attempts === 0)
+                yield* addItem({ projectId: row.projectId, threadId }, 'notice', {
+                  source: 'runtime',
+                  severity: 'warning',
+                  title: `The review after ${wordsOf(row)} merged didn’t start: ${message} Althar tries again.`,
+                  description: null,
+                })
+            }),
+          )
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not start a review after a merge', cause)))
 
       const retry = Effect.gen(function* () {
