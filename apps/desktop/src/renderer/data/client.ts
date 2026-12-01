@@ -48,8 +48,8 @@ import { type Rpc, RpcClient, type RpcGroup, RpcSchema } from 'effect/rpc'
  * Every call of the API the window makes is a method here, made from the
  * contract (`Calls`): named as its tag is with a small first letter, and given
  * its payload as the contract has it, a command's without its id. A new call
- * needs nothing written here. What is written by hand (`Written`) is a call
- * that takes its arguments its own way, or does more than pass them on.
+ * needs nothing written here. What is written by hand (`Written`) does more
+ * than pass a payload on, or isn't a call.
  *
  * Every command gets an id here. On a local connection, when its answer doesn't come back
  * (the runtime didn't answer, rather than said no), it is tried once more
@@ -124,12 +124,16 @@ export type Calls = {
 export type Client = Written & Omit<Calls, keyof Written>
 
 /**
- * What the client says its own way: a call that takes its arguments otherwise than as its payload, has another name,
- * or does more than pass them on; and what isn't a call.
+ * What the client says its own way: a call that does more than pass its payload on (reads in batches, gives up on a
+ * signal, answers with part of what the runtime does, goes through main) or streams; and what isn't a call.
  */
 interface Written {
+  /** What a connection to another computer's home is, read once by `connect` before anything else. */
   readonly connection?: ConnectionInfo
-  /** Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last. */
+  /**
+   * Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last.
+   * `signal` gives up on it, for a search no one waits on any more.
+   */
   readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
   /**
    * Several items of a thread in one call, as `getThreadItem` reads each: by id, null for one it keeps for Althar and
@@ -142,26 +146,29 @@ interface Written {
    * returns, as it returned it.
    */
   readonly behind: <A>(start: () => A) => A
-  /** The next page of a project's settled tasks, older than the one settled at `before` (`taskId` breaking a tie). */
+  /** The next page of a project's settled tasks, older than the one settled at `before` (`taskId` breaking a tie): its tasks. */
   readonly getOlderSettled: (projectId: string, before: string, taskId: string) => Promise<ReadonlyArray<BoardTask>>
   /** What a place Althar keeps data in takes on disk (About › Storage), kept for the session by the runtime, or measured again on a refresh; `signal` gives up on it, which stops the walk when no one else waits. */
   readonly getStorageSize: (place: PlaceId, refresh: boolean, signal?: AbortSignal) => Promise<StorageSize>
-  /** Makes an automation in a project, on this Mac: proposed, waiting for the person to turn it on, unless `on`. Its id. */
+  /** Makes an automation in a project, on this Mac: proposed, waiting for the person to turn it on, unless `on`. Its id, of what the runtime answers. */
   readonly makeAutomation: (input: {
     readonly projectId: string
     readonly definition: AutomationDefinition
     readonly on?: boolean
   }) => Promise<string>
-  /** The person's answer to a permission; with `always`, kept in the project's rules by that scope, one of those offered. */
+  /**
+   * The person's answer to a permission; with `always`, kept in the project's rules by that scope, one of those offered.
+   * Where main answers permissions for this window (`connect`'s `answerPermission`), it goes through main.
+   */
   readonly answer: (input: {
     readonly attentionId: string
     readonly decision: 'allow' | 'reject'
     readonly reason?: string
     readonly always?: AlwaysScope
   }) => Promise<void>
-  /** Folders account switchers keep the agent's accounts in, not added yet. */
+  /** Folders account switchers keep the agent's accounts in, not added yet: the list, of what the runtime answers. */
   readonly findAccounts: (agentId: string) => Promise<ReadonlyArray<FoundAccount>>
-  /** What to tell the lead so its branch takes the pull request's commits in by merging; they are fetched to its worktree first. */
+  /** What to tell the lead so its branch takes the pull request's commits in by merging, the note alone; they are fetched to its worktree first. */
   readonly mergeNote: (taskId: string, url?: string) => Promise<string>
   /** What a terminal prints, from what it printed so far, until it ends or `stop` is called; `onEnd` once the stream ends either way but `stop`. */
   readonly attachTerminal: (id: string, onChunk: (chunk: TerminalChunk) => void, onEnd: (failure?: unknown) => void) => () => void
@@ -177,6 +184,7 @@ interface Written {
     onWatching?: () => void,
     onReset?: () => void,
   ) => () => void
+  /** Closes the connection. */
   readonly close: () => Promise<void>
 }
 

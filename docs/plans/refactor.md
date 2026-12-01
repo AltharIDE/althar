@@ -127,6 +127,16 @@ Guard the wire and remove the busywork that made every later step expensive.
   with an eye on their 32-job queue. Its own item, because it changes timing.
 - **1.6 A desktop client derived from the RPC groups (M).** Hand-written code
   stays for the half-dozen calls that combine others; one feature at a time.
+  Landed: the client makes a method of every call from the contract, and every
+  feature calls the made methods with the contract's payload, a default the
+  contract leaves optional said at the call (the board's and the home's
+  `cached`). Twelve stay written by hand, each doing more than pass its payload
+  on: reading a thread's items in batches, two reads a signal gives up on
+  (search, and what a place takes on disk), four that answer with part of what
+  the runtime does (making an automation, older settled tasks, an agent's
+  accounts found, the note to merge a pull request in), a permission's answer,
+  which goes through main where main answers them, the change feed's and a
+  terminal's streams, and what isn't a call (`behind`, `close`).
 - **1.7 Config by area, and a Host port (M).** The desktop's runtime host gets a
   small facade instead of reading internal services, and the CLI moves onto the
   API. Landed: `@althar/runtime/host` (`startHost` and its `Host`) is how the
@@ -306,5 +316,5 @@ work in flight follows, rather than a refactor under it.
   session's state, the option a permission was answered with, how a closed
   permission request went, an agent resuming after a refusal, and whether a
   turn the person stopped from the CLI was cut short (apps/cli/ARCHITECTURE.md).
-- **Next:** the rest of 1.6, one feature at a time; 2.3, node attempts first;
-  then 1.5, 1.8, 2.2 and 2.4.
+- **Next:** 2.3's next aggregates (tasks, runs, attention requests) once its
+  edges are decided; 2.2, the turn's end first; then 1.5, 1.8 and 2.4.
