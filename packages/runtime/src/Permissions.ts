@@ -930,13 +930,7 @@ export class Permissions extends Context.Service<
               }
               const answered: PermissionDecision = { decision, ...(reason === undefined ? {} : { reason }) }
               // The call closed, as Live says it: where its agent went on without it, with what its lead is to be told.
-              const closed: CallClosed = {
-                _tag: 'AttentionClosed',
-                threadId: waiter.context.threadId,
-                attentionId,
-                outcome: 'answered',
-                ...(aside.has(attentionId) ? { setAside: { title: plainTitle(waiter.request.title), decision } } : {}),
-              }
+              let closed: CallClosed = { _tag: 'AttentionClosed', threadId: waiter.context.threadId, attentionId, outcome: 'answered' }
               yield* commands.execute({
                 envelope,
                 projectId: waiter.context.projectId,
@@ -977,7 +971,11 @@ export class Permissions extends Context.Service<
                   yield* release(waiter.context.sessionId)
                   // The rule goes in with the answer, as a revision of the project's rules recorded as the person's.
                   if (keep !== undefined) yield* policies.remember(waiter.context.projectId, keep.rule, envelope.actorId)
-                  if (closed.setAside !== undefined) owed = yield* followUps.owe(waiter.context.projectId, closed)
+                  // Set aside by now, as the answer is kept: what follows, its lead told it, is owed with it.
+                  if (aside.has(attentionId)) {
+                    closed = { ...closed, setAside: { title: plainTitle(waiter.request.title), decision } }
+                    owed = yield* followUps.owe(waiter.context.projectId, closed)
+                  }
                 }),
               })
               waiting.delete(attentionId)
