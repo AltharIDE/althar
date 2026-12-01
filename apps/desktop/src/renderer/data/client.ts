@@ -31,9 +31,6 @@ import {
   type DomMessagePort,
   domPort,
   untraced,
-  type FolderHeld,
-  type FoldersFreed,
-  type FolderWait,
   type ThreadItem,
   type WatchEvent,
   PictureApi,
@@ -147,12 +144,8 @@ interface Written {
   readonly behind: <A>(start: () => A) => A
   /** The next page of a project's settled tasks, older than the one settled at `before` (`taskId` breaking a tie). */
   readonly getOlderSettled: (projectId: string, before: string, taskId: string) => Promise<ReadonlyArray<BoardTask>>
-  /** When finished tasks' folders go from now on (ADR-056). */
-  readonly setFolderWait: (wait: FolderWait) => Promise<void>
   /** What a place Althar keeps data in takes on disk (About › Storage), kept for the session by the runtime, or measured again on a refresh; `signal` gives up on it, which stops the walk when no one else waits. */
   readonly getStorageSize: (place: PlaceId, refresh: boolean, signal?: AbortSignal) => Promise<StorageSize>
-  /** Removes one finished task's folder by hand, though something holds it: refused where more would be lost than `seen`, what the person was told holds it. */
-  readonly removeTaskFolder: (taskId: string, seen: FolderHeld | null) => Promise<FoldersFreed>
   /** Makes an automation in a project, on this Mac: proposed, waiting for the person to turn it on, unless `on`. Its id. */
   readonly makeAutomation: (input: {
     readonly projectId: string
@@ -415,9 +408,7 @@ export const connect = async (
       command((commandId) => api.MakeAutomation({ commandId, projectId, definition, ...(on === undefined ? {} : { on }) })).then(
         (made) => made.automationId,
       ),
-    setFolderWait: (wait) => command((commandId) => api.SetFolderWait({ commandId, wait })),
     getStorageSize: (place, refresh, signal) => settle(api.GetStorageSize({ place, refresh }), signal),
-    removeTaskFolder: (taskId, seen) => command((commandId) => api.RemoveTaskFolder({ commandId, taskId, seen })),
     answer: (input) =>
       answerPermission === undefined
         ? command((commandId) => api.Answer({ commandId, ...input }))

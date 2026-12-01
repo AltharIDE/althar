@@ -1354,7 +1354,7 @@ export function TaskView({
           },
         }),
     ...(snapshot.task.phase === 'settled' && snapshot.task.worktree !== null
-      ? { removeFolder: () => void client.removeTaskFolder(snapshot.task.id, null) }
+      ? { removeFolder: () => void client.removeTaskFolder({ taskId: snapshot.task.id, seen: null }) }
       : {}),
     // A running task moves between a worktree and Local, between its lead's turns.
     ...(snapshot.task.phase !== 'settled' && snapshot.task.worktree !== null && snapshot.task.branch !== null
