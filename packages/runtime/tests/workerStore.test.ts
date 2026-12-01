@@ -217,6 +217,60 @@ describe('the private worker ledger', () => {
     }
   })
 
+  it('says a write that returns a row was busy while another connection reads, rather than return a row it took back', async () => {
+    const profile = temporary()
+    const store = await openWorkerStore(profile, homeId)
+    const reader = new DatabaseSync(join(profile, 'workers', 'ledger.sqlite'))
+    // As `worker-result` and `worker-log` hold the ledger while they read it: the home's write can't commit meanwhile.
+    const reading = <A>(write: () => A): A => {
+      reader.exec('BEGIN')
+      reader.prepare('SELECT count(*) FROM worker_enrollment').get()
+      try {
+        return write()
+      } finally {
+        reader.exec('COMMIT')
+      }
+    }
+    const busy = { errcode: 5, message: 'database is locked' }
+    const run = {
+      runId: `war_${'3'.repeat(32)}`,
+      projectId: `proj_${'4'.repeat(32)}`,
+      workspaceId: `ws_${'5'.repeat(32)}`,
+      providerId: 'codex',
+    }
+    const journal = `wjn_${'6'.repeat(32)}`
+    const command = { projectId: run.projectId, commandName: 'check' }
+    try {
+      const worker = store.enroll(fingerprint, run.projectId)
+      expect(() => reading(() => store.agents.bind(worker, journal))).toThrow(expect.objectContaining(busy))
+      expect(store.agents.begin(worker, run)).toBe(false)
+      expect(store.agents.bind(worker, journal)).toBe(true)
+      expect(() => reading(() => store.agents.begin(worker, run))).toThrow(expect.objectContaining(busy))
+      expect(store.agents.outstanding(worker)).toEqual([])
+      expect(store.agents.begin(worker, run)).toBe(true)
+      const exited = { $typeName: 'althar.worker.v1.AgentRunExit', problem: '', workerBusy: false, runId: run.runId, exitCode: 0 } as const
+      expect(store.agents.finish(worker, { ...exited, outcome: AgentRunOutcome.EXITED })).toBe(true)
+
+      expect(() => reading(() => store.enqueue(worker, command))).toThrow(expect.objectContaining(busy))
+      expect(store.next(worker, true)).toBeUndefined()
+      const attempt = store.enqueue(worker, command)
+      expect(() => reading(() => store.next(worker, true))).toThrow(expect.objectContaining(busy))
+      expect(store.result(attempt).state).toBe('queued')
+      const { fence } = store.next(worker, true)!
+      expect(() => reading(() => store.claim(worker, attempt, fence, 2000))).toThrow(expect.objectContaining(busy))
+      expect(store.result(attempt).state).toBe('offered')
+      expect(store.claim(worker, attempt, fence, 2000)).toBeGreaterThan(0)
+      expect(() => reading(() => store.renew(worker, attempt, fence, 2000))).toThrow(expect.objectContaining(busy))
+      expect(store.renew(worker, attempt, fence, 2000)).toBeGreaterThan(0)
+      expect(() => reading(() => store.cancel(attempt))).toThrow(expect.objectContaining(busy))
+      expect(store.cancellationRequested(worker, attempt, fence)).toBe(false)
+      expect(store.cancel(attempt)).toMatchObject({ state: 'claimed', cancellationRequested: true })
+    } finally {
+      reader.close()
+      store.close()
+    }
+  })
+
   it('reconciles expired offers and closes outstanding records on revocation', async () => {
     const profile = temporary()
     let clock = 1000
