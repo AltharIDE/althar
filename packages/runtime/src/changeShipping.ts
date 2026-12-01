@@ -1280,11 +1280,14 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
   const saidOf = new Set<string>()
 
   /**
-   * A line about a change's folder or a pull request from its branch, said once: once a launch (`saidOf`), and not where its
-   * thread has it already, as what follows a turn's end an earlier launch said may be given again after a restart.
+   * A line about a change's folder or a pull request from its branch, said once: once a launch (`saidOf`), and not where the
+   * last line its thread has of the same kind (`kind`, how its title begins), of what isn't undone, says it already, as
+   * what follows a turn's end an earlier launch said may be given again after a restart. A line of the kind said between
+   * the two lets it be said again: a folder off its branch again, after it was somewhere else, is told again.
    */
   const sayOnce = (
     key: string,
+    kind: string,
     place: { readonly projectId: ProjectId; readonly threadId: string },
     notice: { readonly source: 'runtime'; readonly severity: 'warning' | 'info'; readonly title: string; readonly description: null },
   ) =>
@@ -1292,10 +1295,13 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
       if (saidOf.has(key)) return
       saidOf.add(key)
       const sql = yield* SqlClient.SqlClient
-      const content = JSON.stringify(notice)
-      const [said] = yield* sql<{ id: string }>`
-            SELECT id FROM thread_items WHERE thread_id = ${place.threadId} AND kind = 'notice' AND content = ${content} LIMIT 1`
-      if (said === undefined) yield* addItem(place, 'notice', notice)
+      // The kind as its title begins in a notice as it is written, read whole rather than into.
+      const begins = `"title":${JSON.stringify(kind).slice(0, -1)}`
+      const [last] = yield* sql<{ content: string }>`
+            SELECT content FROM thread_items WHERE thread_id = ${place.threadId} AND kind = 'notice' AND undone_at IS NULL
+              AND instr(content, ${begins}) > 0
+            ORDER BY sequence DESC LIMIT 1`
+      if (last?.content !== JSON.stringify(notice)) yield* addItem(place, 'notice', notice)
     })
 
   const followTurns = (event: LiveEvent): Effect.Effect<void, unknown, Store> =>
@@ -1353,6 +1359,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if (now === '' || now === row.target) {
           yield* sayOnce(
             `${row.id}:${now}`,
+            `The folder of ${changeName} is on `,
             { projectId: row.projectId, threadId: row.threadId },
             {
               source: 'runtime',
@@ -1480,6 +1487,7 @@ export const makeChangeShipping = (dependencies: ChangeShippingDependencies) => 
         if ((pull.target ?? row.target) !== row.target) {
           yield* sayOnce(
             `${pull.url}:other`,
+            `${found.host.words.short} ${found.host.words.prefix}${pull.number}, from `,
             { projectId: row.projectId, threadId: row.threadId },
             {
               source: 'runtime',
