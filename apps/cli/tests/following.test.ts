@@ -2,6 +2,7 @@ import { ApiError, type HeardEvent, type ThreadSnapshot, type WatchEvent } from 
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Stream } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { inOrder, type Step, watching } from '../src/following'
 import { messageOf } from '../src/local'
@@ -119,6 +120,31 @@ describe('following the thread', () => {
           { _tag: 'Heard', event: streaming('m', 'Hi') },
           { _tag: 'Changed' },
         ])
+      }),
+    ),
+  )
+
+  it.effect('waits twice as long each time the watch breaks again, up to its most', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let watched = 0
+        const gone = new ApiError({ reason: 'ConnectionClosed', message: 'The home went.' })
+        const watch = () => {
+          watched += 1
+          return Stream.fail(gone)
+        }
+        yield* Effect.forkScoped(
+          watching(watch, 0, 't', () => undefined, messageOf, { first: Duration.seconds(1), most: Duration.seconds(4) }),
+        )
+        // Watched at once, then after 1, 2, 4 and 4 seconds.
+        const after: Array<number> = []
+        for (const seconds of [0, 1, 2, 4, 4]) {
+          yield* TestClock.adjust(Duration.seconds(seconds))
+          after.push(watched)
+        }
+        assert.deepStrictEqual(after, [1, 2, 3, 4, 5])
+        yield* TestClock.adjust(Duration.millis(3_999))
+        assert.strictEqual(watched, 5)
       }),
     ),
   )
