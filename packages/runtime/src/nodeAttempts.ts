@@ -3,7 +3,7 @@ import { RowNotFound } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { type Move, move } from './records'
+import { change, type Move, move } from './records'
 
 /*
  * A node attempt's state is written here and nowhere else (docs/plans/refactor.md,
@@ -47,3 +47,24 @@ export const moveAttempt = (attemptId: string, attempt: Omit<Move<NodeAttemptSta
   Effect.flatMap(move(nodeAttemptLifecycle, 'node_attempts', attemptId, attempt), (revision) =>
     revision === undefined ? Effect.fail(new RowNotFound({ table: 'node_attempts', id: attemptId })) : Effect.succeed(revision),
   )
+
+/**
+ * An attempt a hand-over ended `failed` waits on the person again, as the
+ * hand-over failed to carry on: its end is taken back, and its node runs
+ * again, unless another attempt of its node took its place. Its new
+ * revision, or none where it stands elsewhere or was taken over. Inside the
+ * caller's transaction, which read it failed.
+ */
+export const reopenAttempt = (attemptId: string, by: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [attempt] = yield* sql<{ nodeId: string; state: string }>`SELECT node_id, state FROM node_attempts WHERE id = ${attemptId}`
+    if (attempt?.state !== 'failed') return undefined
+    const [other] = yield* sql<{ id: string }>`
+      SELECT id FROM node_attempts WHERE node_id = ${attempt.nodeId} AND id != ${attemptId}
+        AND state NOT IN ('failed', 'cancelled', 'succeeded') LIMIT 1`
+    if (other !== undefined) return undefined
+    const revision = yield* moveAttempt(attemptId, { to: 'waiting_attention', set: { holdReason: null, endedAt: null }, by })
+    yield* change('nodes', attempt.nodeId, { state: 'running' })
+    return revision
+  })

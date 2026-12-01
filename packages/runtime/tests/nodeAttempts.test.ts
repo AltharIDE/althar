@@ -4,7 +4,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Cause, Effect, Exit, Layer, Logger, References } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { admitAttempt, moveAttempt } from '../src/nodeAttempts'
+import { admitAttempt, moveAttempt, reopenAttempt } from '../src/nodeAttempts'
 import { RefuseForbidden } from '../src/records'
 
 /*
@@ -82,6 +82,57 @@ describe('a node attempt’s state', () => {
       assert.lengthOf(lines, 0)
     }).pipe(Effect.provide(store(layer)))
   })
+
+  it.effect(
+    'waits on the person again where a hand-over ended it failed, its end and its node’s taken back, unless it was taken over',
+    () => {
+      const { lines, layer } = logged()
+      return Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const ended = (id: string) =>
+          Effect.gen(function* () {
+            const [node] = yield* sql<{ nodeId: string }>`SELECT node_id FROM node_attempts WHERE id = ${id}`
+            yield* sql`INSERT INTO nodes ${sql.insert({
+              id: node?.nodeId ?? '',
+              projectId: `proj_${hex(1)}`,
+              executionId: `wexe_${id.slice(-32)}`,
+              nodeKey: 'review',
+              type: 'review',
+              addedInRevision: 1,
+              state: 'failed',
+              createdAt: '2026-11-30T09:00:00.000Z',
+            })}`
+            yield* moveAttempt(id, { to: 'held', set: { holdReason: 'usage_limit' }, by: 'runCapacity.holdForLimit' })
+            yield* moveAttempt(id, {
+              to: 'failed',
+              set: { holdReason: null, endedAt: '2026-11-30T10:00:00.000Z' },
+              by: 'runRecovery.carryOn',
+            })
+            return node?.nodeId ?? ''
+          })
+        const nodeOf = (id: string) => Effect.map(sql<{ state: string }>`SELECT state FROM nodes WHERE id = ${id}`, ([node]) => node?.state)
+        const endOf = (id: string) =>
+          Effect.map(sql<{ endedAt: string | null }>`SELECT ended_at FROM node_attempts WHERE id = ${id}`, ([one]) => one?.endedAt)
+        const id = yield* admitted(1)
+        const node = yield* ended(id)
+        assert.strictEqual(yield* reopenAttempt(id, 'Runs.stuckAsked'), 4)
+        assert.deepStrictEqual(yield* row(id), { state: 'waiting_attention', holdReason: null, revision: 4 })
+        assert.isNull(yield* endOf(id))
+        assert.strictEqual(yield* nodeOf(node), 'running')
+        // Waiting already, it is no hand-over's to open: left as it is.
+        assert.isUndefined(yield* reopenAttempt(id, 'runRecovery.reopenStuck'))
+        // Another attempt of its node took its place: it stays ended.
+        const taken = yield* admitted(2)
+        const its = yield* ended(taken)
+        yield* sql`UPDATE node_attempts SET node_id = ${its}, attempt_number = 2 WHERE id = ${yield* admitted(3)}`
+        assert.isUndefined(yield* reopenAttempt(taken, 'Runs.stuckAsked'))
+        assert.deepStrictEqual(yield* row(taken), { state: 'failed', holdReason: null, revision: 3 })
+        assert.strictEqual(yield* endOf(taken), '2026-11-30T10:00:00.000Z')
+        assert.strictEqual(yield* nodeOf(its), 'failed')
+        assert.lengthOf(lines, 0)
+      }).pipe(Effect.provide(store(layer)))
+    },
+  )
 
   it.effect('refuses an edge its lifecycle forbids under the tests, which a release takes and says with whose move it was', () => {
     const { lines, layer } = logged()

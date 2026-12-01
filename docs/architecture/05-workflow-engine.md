@@ -196,10 +196,13 @@ session. A review handed to another agent, and publishing tried again, end
 their attempt `failed`, not `superseded`: the attempt's end is its node's
 too, and a node has no `superseded`; a new attempt of the same node takes
 over, and the failed one says whom it was handed to (`handedTo`), or that it
-goes again. Where the hand-over then fails to carry on, the call that asked
-for it opens again and the attempt it ended waits on the person again, the
-only move out of an end. Nothing writes `superseded` yet: it is drawn for a
-switch that hands a node to another agent mid-attempt.
+goes again. Where the hand-over then fails to carry on, the attempt it ended
+waits on the person again, one way whoever asks: the call that asked for it
+opens again, or, for a hand-over Althar made itself, a new one asks. Its end
+and its node's are taken back, unless another attempt of its node took its
+place (`reopenAttempt`); it is the only move out of an end. Nothing writes
+`superseded` yet: it is drawn for a switch that hands a node to another
+agent mid-attempt.
 
 A retry creates a new `NodeAttempt`. It never erases the failed attempt.
 

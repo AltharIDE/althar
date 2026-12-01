@@ -29,7 +29,7 @@ import { type ExternalWait, type Observation, externalWaitOf, observeExternal, w
 import { backoff, contained } from './Failures'
 import type { Instance, InstanceInfo } from './Instance'
 import { type Limits, type Out, capitalized, outStep, whenWords } from './Limits'
-import { moveAttempt } from './nodeAttempts'
+import { moveAttempt, reopenAttempt } from './nodeAttempts'
 import type { PlanParameters, PlanStep, TaskEnd } from './planParameters'
 import type { Questions } from './Questions'
 import { change, fact, timestamp } from './records'
@@ -400,21 +400,12 @@ export const makeRunRecovery = (dependencies: RunRecoveryDependencies) =>
             const [call] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${attentionId}`
             if (call?.state !== 'answered') return false
             if (attemptId !== null) {
-              const [attempt] = yield* sql<{ nodeId: string; state: string }>`
-                  SELECT node_id, state FROM node_attempts WHERE id = ${attemptId}`
+              const [attempt] = yield* sql<{ state: string }>`SELECT state FROM node_attempts WHERE id = ${attemptId}`
               if (attempt === undefined) return false
               if (attempt.state === 'failed') {
-                // Ended by the hand-over; no other attempt of its step took its place.
-                const [other] = yield* sql<{ id: string }>`
-                    SELECT id FROM node_attempts WHERE node_id = ${attempt.nodeId} AND id != ${attemptId}
-                      AND state NOT IN ('failed', 'cancelled', 'succeeded') LIMIT 1`
-                if (other !== undefined) return false
-                const revision = yield* moveAttempt(attemptId, {
-                  to: 'waiting_attention',
-                  set: { holdReason: null, endedAt: null },
-                  by: 'runRecovery.reopenStuck',
-                })
-                yield* change('nodes', attempt.nodeId, { state: 'running' })
+                // Ended by the hand-over: open again, unless another attempt of its step took its place.
+                const revision = yield* reopenAttempt(attemptId, 'runRecovery.reopenStuck')
+                if (revision === undefined) return false
                 yield* fact({
                   projectId: run.projectId,
                   aggregateType: 'node_attempt',

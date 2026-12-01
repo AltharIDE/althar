@@ -38,7 +38,7 @@ import { carryOnLost } from './lostLead'
 import { type AfterMergeChoice, MergeReviews } from './MergeReviews'
 import { NO_REPORT } from './missedReports'
 import { AutoModels } from './modelMoves'
-import { admitAttempt, moveAttempt } from './nodeAttempts'
+import { admitAttempt, moveAttempt, reopenAttempt } from './nodeAttempts'
 import { roundsNow } from './plansAndReviews'
 import { Policies, usageLimitOf } from './Policies'
 import { filesLine } from './pullRequestWords'
@@ -1110,21 +1110,22 @@ export class Runs extends Context.Service<
               // held on another task's call, or asked about, already.
               if (info.why === 'local_cause' && attempt !== null && now?.attempt !== 'running') return false
               if (attempt !== null) {
-                // One held for a limit, whose handover didn't go through, waits on the person instead.
-                const revision = yield* moveAttempt(attempt.id, {
-                  to: 'waiting_attention',
-                  set: { holdReason: null },
-                  by: 'Runs.stuckAsked',
-                })
-                yield* fact({
-                  projectId: run.projectId,
-                  aggregateType: 'node_attempt',
-                  aggregateId: attempt.id,
-                  revision,
-                  type: 'node_attempt.waiting_attention',
-                  payload: info,
-                  actorId: instance.systemId,
-                })
+                // One held for a limit, whose handover didn't go through, waits on the person instead; one the hand-over
+                // ended, as a review's or publishing's, waits again as when the person's answer fails to carry on.
+                const revision =
+                  now?.attempt === 'failed'
+                    ? yield* reopenAttempt(attempt.id, 'Runs.stuckAsked')
+                    : yield* moveAttempt(attempt.id, { to: 'waiting_attention', set: { holdReason: null }, by: 'Runs.stuckAsked' })
+                if (revision !== undefined)
+                  yield* fact({
+                    projectId: run.projectId,
+                    aggregateType: 'node_attempt',
+                    aggregateId: attempt.id,
+                    revision,
+                    type: 'node_attempt.waiting_attention',
+                    payload: info,
+                    actorId: instance.systemId,
+                  })
               }
               const id = yield* newId(Ids.attentionRequest)
               yield* sql`INSERT INTO attention_requests ${sql.insert({
