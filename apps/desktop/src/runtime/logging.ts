@@ -26,7 +26,13 @@ export const agentsLog = (dir: string | undefined): { readonly file: LogFile; re
   const streams = new Map<number, ReturnType<LogFile['stream']>>()
   return {
     file,
-    stderr: (agentId, chunk, pid) => {
+    stderr: (agentId, chunk, pid, ended) => {
+      // Its stderr over: what it held of a line goes, and it holds nothing more.
+      if (ended === true) {
+        streams.get(pid)?.end()
+        streams.delete(pid)
+        return
+      }
       let stream = streams.get(pid)
       if (stream === undefined) {
         stream = file.stream(`${agentId}[${pid}]`)

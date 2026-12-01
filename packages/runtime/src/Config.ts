@@ -424,8 +424,8 @@ export interface SetupOptions {
   readonly shell?: string
 }
 
-/** Called with what an agent's process writes to stderr. */
-export type AgentStderr = (agentId: string, chunk: string, pid: number) => void
+/** Called with what an agent's process writes to stderr; and once more, with nothing, as its stderr ends (`ended`). */
+export type AgentStderr = (agentId: string, chunk: string, pid: number, ended?: boolean) => void
 
 /** Each is the default unless a test says otherwise. */
 export interface StallOptions {
@@ -564,7 +564,9 @@ export class Agents extends Context.Service<
               },
             },
             cwd,
-            ...(stderr === undefined ? {} : { stderr: (chunk: string, pid: number) => stderr(definition.id, chunk, pid) }),
+            ...(stderr === undefined
+              ? {}
+              : { stderr: (chunk: string, pid: number, ended?: boolean) => stderr(definition.id, chunk, pid, ended) }),
           }
         },
       })),
