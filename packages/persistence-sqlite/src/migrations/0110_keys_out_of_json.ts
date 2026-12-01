@@ -12,7 +12,7 @@
  * Each is filled here from the JSON as it stands, reading only the kinds that have one, and written beside the JSON from
  * here on. The JSON keeps them too, for a release: what still reads them there reads them as before, and a later
  * migration drops them once nothing does. A build from before this never opens the store after it
- * (`DatabaseSchemaTooNew`): it opens the copy made before this ran (README, Updates).
+ * (`DatabaseSchemaTooNew`): it opens the copy made before this ran (this package's ARCHITECTURE.md, Updates).
  */
 
 /** The field of an item's content that names what it stands for, by its kind. */
