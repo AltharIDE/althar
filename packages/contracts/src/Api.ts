@@ -15,7 +15,7 @@ import { AcpApi, ModelsApi } from './api/models'
 import { PlansApi } from './api/plans'
 import { ProjectsApi } from './api/projects'
 import { ReviewsApi } from './api/reviews'
-import { SocketAllowed } from './api/rpc'
+import { AdminOnly, SocketAllowed } from './api/rpc'
 import { SearchApi } from './api/search'
 import { SessionsApi } from './api/sessions'
 import { SettingsApi } from './api/settings'
@@ -55,28 +55,11 @@ export const API_VERSION_HEADER = 'x-althar-api-version'
  * The header a read carries when nobody waits on it: one the change feed
  * started, to keep what a screen holds current (`BACKGROUND`). The runtime
  * runs those a few at a time, behind everything else, so a burst of them
- * never holds up a press. Without it, a call is answered as it comes.
+ * never holds up a press, where the call's rules put it in that lane
+ * (`lane: 'background'`). Without it, a call is answered as it comes.
  */
 export const LANE_HEADER = 'x-althar-lane'
 export const BACKGROUND = 'background'
-
-/**
- * The reads a runtime puts behind when their request says `BACKGROUND`: the
- * store's large ones, which the window's feed reads again on almost every
- * change and which hold the runtime's thread while they run. A read that waits
- * on a process or the network holds nothing meanwhile, so it would only keep a
- * place in the lane from the reads that need it: it is answered as it comes,
- * marked or not, and so is any other call.
- */
-export const BEHIND_CALLS: ReadonlySet<string> = new Set([
-  'ListProjects',
-  'GetHome',
-  'GetBoard',
-  'GetCoordinator',
-  'GetThread',
-  'GetThreadItem',
-  'GetThreadItems',
-])
 
 /** The reason of the error a runtime answers a client of another API version with. */
 export const API_VERSION_MISMATCH = 'ApiVersionMismatch'
@@ -185,6 +168,15 @@ export type Api = typeof Api
 export const SOCKET_CALLS: ReadonlyArray<string> = [...Api.requests.values()]
   .filter((rpc) => Context.get(rpc.annotations, SocketAllowed))
   .map((rpc) => rpc._tag)
+const socketCalls: ReadonlySet<string> = new Set(SOCKET_CALLS)
+/** Whether a socket may make a call, by each call's rules (`SocketAllowed`): for a client of a home that doesn't say. */
+export const socketCanCall = (tag: string): boolean => socketCalls.has(tag)
+const adminCalls: ReadonlySet<string> = new Set(
+  [...Api.requests.values()].filter((rpc) => Context.get(rpc.annotations, AdminOnly)).map((rpc) => rpc._tag),
+)
+/** The calls one socket may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of them. */
+export const socketCallsOf = (admin: boolean): ReadonlyArray<string> =>
+  admin ? SOCKET_CALLS : SOCKET_CALLS.filter((tag) => !adminCalls.has(tag))
 /** Closed handlers capture their services when built; callers cannot accidentally require another client's context. */
 export type ApiHandlers = { readonly [R in RpcGroup.Rpcs<Api> as R['_tag']]: Rpc.ToHandlerFn<R, never> }
 

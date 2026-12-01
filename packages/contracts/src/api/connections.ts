@@ -2,7 +2,7 @@ import { Schema } from 'effect'
 import { Rpc, RpcGroup } from 'effect/rpc'
 import { FeedPosition } from '../identities'
 import { KnownArray } from '../open'
-import { call, ClientAuthority, command, SocketAllowed, socketCanCall } from './rpc'
+import { call, ClientAuthority, command, ruled } from './rpc'
 import { ApiError, Cursor, Product } from './shared'
 
 /* ---- Code hosts and trackers (docs/architecture/06) ---- */
@@ -227,17 +227,18 @@ export const SOCKET_CODE_SERVICES: ReadonlySet<string> = new Set<Service>(['gith
  */
 export const ConnectionsApi = RpcGroup.make(
   /** The connections on the home, and the code hosts and trackers a person can connect. */
-  Rpc.make('ListConnections', { success: ConnectionList, error: ApiError }).annotate(SocketAllowed, socketCanCall('ListConnections')),
+  ruled(Rpc.make('ListConnections', { success: ConnectionList, error: ApiError }), { socket: true }),
   /** Starts the service's own sign-in: a code to type on its page, or a page to approve in the browser. */
   command(
     'StartSignIn',
     // With a connection, the sign-in is to sign that one in again, and is taken only for its account.
     { product: Product, webUrl: Schema.optional(Schema.String), connectionId: Schema.optional(Schema.String) },
     SignInStart,
+    { socket: true },
   ),
   /** How a sign-in stands. */
-  call('GetSignIn', { flowId: Schema.String }, SignInState),
-  command('CancelSignIn', { flowId: Schema.String }, Schema.Void),
+  call('GetSignIn', { flowId: Schema.String }, SignInState, { socket: true }),
+  command('CancelSignIn', { flowId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Connects with a token the person pasted, and what goes with it, all of
    * which goes to the keychain. With a connection, it signs that one in again
@@ -255,15 +256,18 @@ export const ConnectionsApi = RpcGroup.make(
       connectionId: Schema.optional(Schema.String),
     },
     ConnectionSummary,
+    { socket: true },
   ),
   /** What connecting a service starts from: where its code is, gh's or glab's sign-in, the email to go with a token, and the token pages. */
-  call('GetConnectGuide', { service: Service }, ConnectGuide),
+  call('GetConnectGuide', { service: Service }, ConnectGuide, { socket: true }),
   /** Which of a service's products answers at an address, asked without signing in. */
-  call('FindServer', { service: Service, webUrl: Schema.String }, FoundServer),
+  call('FindServer', { service: Service, webUrl: Schema.String }, FoundServer, { socket: true }),
   /** Connects with gh's or glab's sign-in on this device: Althar keeps its own copy of the token, which agents never see. */
-  command('ConnectCli', { product: Product, webUrl: Schema.String, connectionId: Schema.optional(Schema.String) }, ConnectionSummary),
+  command('ConnectCli', { product: Product, webUrl: Schema.String, connectionId: Schema.optional(Schema.String) }, ConnectionSummary, {
+    socket: true,
+  }),
   /** Asks the service what a connection can do. */
   /** A connection's check; for one project, by its name, only that project's repositories, and where its work is pushed. */
-  call('CheckConnection', { connectionId: Schema.String, project: Schema.optional(Schema.String) }, ConnectionCheck),
-  command('Disconnect', { connectionId: Schema.String }, Schema.Void),
+  call('CheckConnection', { connectionId: Schema.String, project: Schema.optional(Schema.String) }, ConnectionCheck, { socket: true }),
+  command('Disconnect', { connectionId: Schema.String }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)

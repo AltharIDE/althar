@@ -42,19 +42,21 @@ export const AccountsApi = RpcGroup.make(
    * Adds an account to an agent: the folder a grant names, as another tool
    * made it, or, without one, a folder Althar makes, to sign in to.
    */
-  command('AddAccount', { agentId: Schema.String, name: Schema.String, grant: Schema.optional(Schema.String) }, AccountStatus),
-  command('RenameAccount', { accountId: Schema.String, name: Schema.String }, Schema.Void),
+  command('AddAccount', { agentId: Schema.String, name: Schema.String, grant: Schema.optional(Schema.String) }, AccountStatus, {
+    socket: true,
+  }),
+  command('RenameAccount', { accountId: Schema.String, name: Schema.String }, Schema.Void, { socket: true }),
   /** Stops using an account; its folder, with its sign-in, stays. Not the agent's usual one. */
-  command('RemoveAccount', { accountId: Schema.String, anyway: Schema.optional(Schema.Boolean) }, Schema.Void),
+  command('RemoveAccount', { accountId: Schema.String, anyway: Schema.optional(Schema.Boolean) }, Schema.Void, { socket: true }),
   /**
    * Signs an account out with its agent's own tool, and keeps it, to sign in again: the usual folder's too, which signs the
    * agent's own command out with it. Not for an agent without a command that signs out (AgentStatus' `signsOut`).
    */
-  command('SignOutAccount', { accountId: Schema.String }, Schema.Void),
+  command('SignOutAccount', { accountId: Schema.String }, Schema.Void, { socket: true }),
   /** Puts an agent's accounts in the person's order: the first that can runs work first. */
-  command('OrderAccounts', { agentId: Schema.String, accountIds: Schema.Array(Schema.String) }, Schema.Void),
+  command('OrderAccounts', { agentId: Schema.String, accountIds: Schema.Array(Schema.String) }, Schema.Void, { socket: true }),
   /** Folders account switchers keep the agent's accounts in, not added yet. */
-  call('FindAccounts', { agentId: Schema.String }, Schema.Struct({ found: Schema.Array(FoundAccount) })),
+  call('FindAccounts', { agentId: Schema.String }, Schema.Struct({ found: Schema.Array(FoundAccount) }), { socket: true }),
   /**
    * Opens the agent's own sign-in for the account, in Terminal, where the
    * person signs in: the line it runs, and whether it could open it.
@@ -64,17 +66,19 @@ export const AccountsApi = RpcGroup.make(
     'SignInAccount',
     { accountId: Schema.String, host: Schema.optional(Schema.String) },
     Schema.Struct({ line: Schema.String, opened: Schema.Boolean }),
+    { socket: true },
   ),
   /** Signs an account in inside Althar, this way: its id, to ask how it stands. */
   command(
     'StartAccountSignIn',
     { accountId: Schema.String, way: Schema.Literals(['browser', 'device']), host: Schema.optional(Schema.String) },
     Schema.Struct({ flowId: Schema.String, state: AccountSignInState }),
+    { socket: true },
   ),
-  call('GetAccountSignIn', { flowId: Schema.String }, AccountSignInState),
+  call('GetAccountSignIn', { flowId: Schema.String }, AccountSignInState, { socket: true }),
   /** A code the browser's page showed, for the agent. */
-  command('PasteAccountSignInCode', { flowId: Schema.String, code: Schema.String }, Schema.Void),
-  command('CancelAccountSignIn', { flowId: Schema.String }, Schema.Void),
+  command('PasteAccountSignInCode', { flowId: Schema.String, code: Schema.String }, Schema.Void, { socket: true }),
+  command('CancelAccountSignIn', { flowId: Schema.String }, Schema.Void, { socket: true }),
   /** Whether work moves on to an agent's next account in the project, and which accounts each agent may use there (null: every one). */
   command(
     'SetProjectAccounts',
@@ -88,7 +92,7 @@ export const AccountsApi = RpcGroup.make(
   /** What the project does when an agent reaches its usage limit. */
   command('SetUsageLimit', { projectId: Schema.String, policy: UsageLimit }, Schema.Void),
   /** Every account's plan usage: read again first where `refresh`, else as kept (at most a minute old). */
-  call('GetPlanUsage', { refresh: Schema.optional(Schema.Boolean) }, PlanUsage),
+  call('GetPlanUsage', { refresh: Schema.optional(Schema.Boolean) }, PlanUsage, { socket: true }),
   /** Puts aside the warning that an account's sign-in ends at `endsAt`: it isn't raised again for that sign-in. */
   command(
     'DismissSignInEnding',

@@ -69,14 +69,19 @@ export const TasksApi = RpcGroup.make(
       repositories: Schema.optional(Schema.Array(Schema.String)),
     },
     TaskSummary,
+    { socket: true },
   ),
   /** A project's board: its tasks, by card, and the calls that wait on the person. */
-  call('GetBoard', { projectId: Schema.String, cached: Schema.optional(Schema.Boolean) }, BoardSnapshot),
+  call('GetBoard', { projectId: Schema.String, cached: Schema.optional(Schema.Boolean) }, BoardSnapshot, {
+    socket: true,
+    lane: 'background',
+  }),
   /** The next page of a project's settled tasks, as cards, older than the one settled at `before` (`taskId` breaking a tie), most recent first. */
   call(
     'GetOlderSettled',
     { projectId: Schema.String, before: Schema.String, taskId: Schema.String },
     Schema.Struct({ tasks: Schema.Array(BoardTask) }),
+    { socket: true },
   ),
   /**
    * The person opened a task's screen. A plain task that finished, with
@@ -117,7 +122,7 @@ export const TasksApi = RpcGroup.make(
    */
   command('StartAnyway', { taskId: Schema.String }, Schema.Boolean),
   /** Stops a task: every agent on it stops, and the step it was on waits until the person resumes it. */
-  command('StopTask', { taskId: Schema.String }, Schema.Void),
+  command('StopTask', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /** Allows everything its agents ask on one task, short of what its project never allows; turned on, what waits on the person is decided again. */
   command('SetTaskAllowEverything', { taskId: Schema.String, allowEverything: Schema.Boolean }, Schema.Void),
   /**
@@ -135,6 +140,7 @@ export const TasksApi = RpcGroup.make(
       effort: Schema.optional(Schema.NullOr(Schema.String)),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** Settles a task without its change: its agents stop and its plan doesn't start; its worktree and branch stay as they are. */
   command('AbandonTask', { taskId: Schema.String }, Schema.Void),

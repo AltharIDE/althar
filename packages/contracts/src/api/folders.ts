@@ -75,9 +75,9 @@ export type FoldersFreed = typeof FoldersFreed.Type
  */
 export const FoldersApi = RpcGroup.make(
   /** When finished tasks' folders go from now on; a sweep runs at once by it. */
-  command('SetFolderWait', { wait: FolderWait }, Schema.Void),
+  command('SetFolderWait', { wait: FolderWait }, Schema.Void, { socket: true }),
   /** Finished tasks' folders on this computer, with the disk they are on: sizes not yet measured start being measured. */
-  call('GetTaskFolders', {}, TaskFolders),
+  call('GetTaskFolders', {}, TaskFolders, { socket: true }),
   /**
    * What a place Althar keeps data in takes on disk, as the same walk counts what removing task folders frees. Kept for the session; `refresh` measures again, for longer. Giving up on the call (About closed) stops the walk when no one else waits on it.
    */

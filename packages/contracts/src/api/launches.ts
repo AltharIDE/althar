@@ -1,8 +1,8 @@
 import { Schema } from 'effect'
-import { Rpc, RpcGroup } from 'effect/rpc'
+import { RpcGroup } from 'effect/rpc'
 import { CodeLine } from './internal'
-import { call, ClientAuthority, command, SocketAllowed, socketCanCall } from './rpc'
-import { ApiError, Launch, OutputText, ShownTerminal } from './shared'
+import { call, ClientAuthority, command, stream } from './rpc'
+import { Launch, OutputText, ShownTerminal } from './shared'
 
 /** An open pull request the Run menu offers to run (ADR-066). */
 export const OfferedPullRequest = Schema.Struct({
@@ -107,6 +107,7 @@ export const LaunchesApi = RpcGroup.make(
       repository: Schema.optional(Schema.String),
     },
     Launch,
+    { socket: true },
   ),
   /**
    * What the project's repositories offer to run besides their default
@@ -137,13 +138,13 @@ export const LaunchesApi = RpcGroup.make(
   /** Puts the project's runnables in the person's order: the first is its default. */
   command('OrderRunnables', { projectId: Schema.String, ids: Schema.Array(Schema.String) }, Schema.Void),
   /** The scripts in the project's package.json files, to pick something to run from; its repositories as they are here. */
-  call('GetRepositoryScripts', { projectId: Schema.String }, Schema.Array(RepositoryScript)),
+  call('GetRepositoryScripts', { projectId: Schema.String }, Schema.Array(RepositoryScript), { socket: true }),
   /** Stops a run of the project; it goes from the list. */
-  command('StopLaunch', { id: Schema.String }, Schema.Void),
+  command('StopLaunch', { id: Schema.String }, Schema.Void, { socket: true }),
   /** Clears a run that ended by itself from the list. */
-  command('ClearLaunch', { id: Schema.String }, Schema.Void),
+  command('ClearLaunch', { id: Schema.String }, Schema.Void, { socket: true }),
   /** What a run of the project has printed so far, the end of it; readable a while after it leaves the list, while Althar runs. */
-  call('ReadLaunchOutput', { id: Schema.String }, OutputText),
+  call('ReadLaunchOutput', { id: Schema.String }, OutputText, { socket: true }),
   /**
    * Opens a terminal, by the id the client gave it, so the client shows it
    * at once: in the folder the run named ran in, else in the task's
@@ -161,20 +162,18 @@ export const LaunchesApi = RpcGroup.make(
       rows: TerminalSize,
     },
     ShownTerminal,
+    { socket: true },
   ),
   /** The project's terminals, in the order they opened. */
-  call('ListTerminals', { projectId: Schema.String }, Schema.Array(ShownTerminal)),
+  call('ListTerminals', { projectId: Schema.String }, Schema.Array(ShownTerminal), { socket: true }),
   /** What Althar runs of the project itself, its tasks' too, in the order they started. */
-  call('ListLaunches', { projectId: Schema.String }, Schema.Array(Launch)),
+  call('ListLaunches', { projectId: Schema.String }, Schema.Array(Launch), { socket: true }),
   /** What a terminal prints: what it printed so far, kept to its end, then each piece as it comes, until it ends or is closed. */
-  Rpc.make('AttachTerminal', { payload: { id: Schema.String }, success: TerminalChunk, error: ApiError, stream: true }).annotate(
-    SocketAllowed,
-    socketCanCall('AttachTerminal'),
-  ),
+  stream('AttachTerminal', { id: Schema.String }, TerminalChunk, { socket: true }),
   /** What the person typed or pasted into a terminal, as its keys send it. */
-  call('WriteTerminal', { id: Schema.String, data: Schema.String.check(Schema.isMaxLength(1_000_000)) }, Schema.Void),
+  call('WriteTerminal', { id: Schema.String, data: Schema.String.check(Schema.isMaxLength(1_000_000)) }, Schema.Void, { socket: true }),
   /** A terminal's new size, in characters. */
-  call('ResizeTerminal', { id: Schema.String, cols: TerminalSize, rows: TerminalSize }, Schema.Void),
+  call('ResizeTerminal', { id: Schema.String, cols: TerminalSize, rows: TerminalSize }, Schema.Void, { socket: true }),
   /** Closes a terminal, stopping its shell and whatever runs in it. */
-  command('CloseTerminal', { id: Schema.String }, Schema.Void),
+  command('CloseTerminal', { id: Schema.String }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)

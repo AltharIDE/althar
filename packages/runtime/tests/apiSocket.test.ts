@@ -173,6 +173,8 @@ describe('the authenticated private API', () => {
       const api = yield* client(port)
       const calls = (yield* api.GetConnectionInfo({})).calls ?? []
       for (const tag of ['ConnectToken', 'StartSignIn', 'AddAccount', 'StartAccountSignIn']) assert.include(calls, tag)
+      // A socket on the home's own computer is the person's own: it pairs devices and adds workers, and is told so.
+      for (const tag of ['IssueDevicePairing', 'AddWorker', 'RemoveWorker']) assert.include(calls, tag)
       const connected = yield* api.ConnectToken({ commandId: commandId(), product: 'github', webUrl: HOST, token: 'ghp_x' })
       assert.strictEqual(connected.product, 'github')
       assert.isTrue((yield* api.ListConnections()).connections.some((one) => one.id === connected.id))

@@ -1,5 +1,6 @@
 import {
   API_VERSION,
+  IsCommand,
   socketCanCall,
   type ClientIdentity,
   type ConnectionInfo,
@@ -114,7 +115,7 @@ import {
   WorkerPreviewApi,
   WorkerSnapshotApi,
 } from '@althar/contracts'
-import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, SchemaAST, Scope, Stream } from 'effect'
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Option, SchemaAST, Scope, Stream } from 'effect'
 import { type Rpc, RpcClient, type RpcGroup, RpcSchema } from 'effect/rpc'
 
 /*
@@ -876,11 +877,13 @@ const contractCalls = (api: object, command: Command): Calls => {
     if (UNREACHED.has(tag) || RpcSchema.isStreamSchema(rpc.successSchema)) continue
     // Made from the contract's list, a call is a name and a payload here; `Calls` says what each takes and answers.
     const call = (payload: object) => (Reflect.get(api, tag) as (payload: object) => Effect.Effect<unknown, unknown>)(payload)
+    // A call that takes nothing is given nothing, whatever it is called with: `onClick={client.leftHome}`'s event is no payload.
     const ast = rpc.payloadSchema.ast
-    calls[tag.charAt(0).toLowerCase() + tag.slice(1)] =
-      SchemaAST.isObjects(ast) && ast.propertySignatures.some((field) => field.name === 'commandId')
-        ? (payload = {}) => command((commandId) => call({ commandId, ...payload }))
-        : (payload = {}) => settle(call(payload))
+    const takes = SchemaAST.isObjects(ast) ? ast.propertySignatures.some((field) => field.name !== 'commandId') : !SchemaAST.isVoid(ast)
+    const given = (payload: object | undefined) => (takes && payload !== undefined ? payload : {})
+    calls[tag.charAt(0).toLowerCase() + tag.slice(1)] = Context.get(rpc.annotations, IsCommand)
+      ? (payload) => command((commandId) => call({ commandId, ...given(payload) }))
+      : (payload) => settle(call(given(payload)))
   }
   return calls as Calls
 }
