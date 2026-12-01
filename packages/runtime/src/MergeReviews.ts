@@ -6,15 +6,17 @@ import type { Ledger } from '@althar/persistence-sqlite'
 import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, Scope, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { Agents } from './Config'
 import { Models } from './Models'
 import { afterMergeNow, bringsBack, TASK_AFTER_MERGE_SET, type TaskAfterMerge } from './afterMergeReview'
 import { touchTask } from './cards'
 import { envelope } from './envelope'
+import { FollowUps, type TurnEnd } from './FollowUps'
 import { git } from './git'
 import { Instance } from './Instance'
 import { makeKeyedLock } from './keyedLock'
-import { Live, type LiveEvent } from './Live'
+import { Live } from './Live'
 import { fact, timestamp } from './records'
 import { MERGE_REVIEW, mergeCopyOf } from './reviewCopy'
 import { Sessions } from './Sessions'
@@ -145,7 +147,7 @@ export const fixBrief = (merged: string, findings: string) =>
 
 const countOf = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-type Store = SqlClient.SqlClient | Instance | Sessions | Live | Ledger | Crypto.Crypto | Agents | Models
+type Store = SqlClient.SqlClient | Instance | Sessions | Live | FollowUps | Ledger | Crypto.Crypto | Agents | Models
 
 export class MergeReviews extends Context.Service<
   MergeReviews,
@@ -215,8 +217,10 @@ export class MergeReviews extends Context.Service<
       const provide = <A, E>(effect: Effect.Effect<A, E, Store>) => Effect.provideContext(effect, context)
       const sessions = yield* Sessions
       const live = yield* Live
+      const followUps = yield* FollowUps
       const instance = yield* Instance
       const scope = yield* Scope.fork(yield* Effect.scope, 'sequential')
+      const background = yield* Background
       const decisions = makeKeyedLock()
 
       const rowsOf = (taskId: string) =>
@@ -770,7 +774,7 @@ export class MergeReviews extends Context.Service<
             }),
           )
           yield* touchTask(row.taskId)
-          yield* Effect.forkIn(provide(doneWith(row, access.threadId)), scope)
+          yield* background.fork('MergeReviews.done', provide(doneWith(row, access.threadId)), scope)
           return found
             ? 'Althar has your review. The change merged already: the person decides whether the lead fixes what you found.'
             : kept
@@ -944,7 +948,7 @@ export class MergeReviews extends Context.Service<
        * task's thread with Try again.
        */
       const reminded = new Set<string>()
-      const watched = (event: Extract<LiveEvent, { readonly _tag: 'TurnEnded' }>) =>
+      const watched = (event: TurnEnd) =>
         Effect.gen(function* () {
           const row = yield* runningOn(event.threadId)
           if (row === undefined) return
@@ -981,19 +985,18 @@ export class MergeReviews extends Context.Service<
               description: null,
             })
           yield* touchTask(row.taskId)
-          yield* Effect.forkIn(provide(doneWith(row, event.threadId)), scope)
+          yield* background.fork('MergeReviews.done', provide(doneWith(row, event.threadId)), scope)
         })
-      const events = yield* live.subscribe
-      yield* Effect.forkScoped(
-        Stream.runForEach(events, (event) =>
-          event._tag !== 'TurnEnded'
-            ? Effect.void
-            : provide(watched(event)).pipe(
-                Effect.catchCause((cause) =>
-                  Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a review after a merge', cause),
-                ),
+      // As what follows from a turn's end (FollowUps.ts). After a restart, a review cut short starts again (`retry`), so of a
+      // turn's end an earlier launch didn't follow nothing is done twice.
+      yield* followUps.afterTurn('MergeReviews.watched', (turn, { afterRestart }) =>
+        afterRestart
+          ? Effect.void
+          : provide(watched(turn)).pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not check a review after a merge', cause),
               ),
-        ),
+            ),
       )
 
       return MergeReviews.of({

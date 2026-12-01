@@ -7,7 +7,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./host": "./src/Host.ts",
     "./locations": "./src/locations.ts",
+    "./logFile": "./src/logFile.ts",
     "./artifacts": "./src/artifactFiles.ts",
     "./device": "./src/device.ts",
     "./attachments": "./src/attachments.ts",

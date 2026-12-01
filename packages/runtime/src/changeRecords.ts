@@ -18,6 +18,7 @@ import { type Connections, NotConnected } from './Connections'
 import type { Errands } from './Errands'
 import { type GitFailed, NotFound } from './errors'
 import type { FastLane } from './fastLane'
+import type { FollowUps } from './FollowUps'
 import { type GitFailure, gitFailureOf, gitLine, gitSummary } from './gitSaid'
 import type { Instance } from './Instance'
 import type { IssueChanges } from './IssueChanges'
@@ -461,6 +462,7 @@ export type Store =
   | Agents
   | Policies
   | Live
+  | FollowUps
   | Busy
   | IssueChanges
   | FastLane

@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useState } from 'react'
 
 import { ApiError, type AppSettings, type FinishedFolder, type FolderWait } from '@althar/contracts'
 import type { FinishedFolder as FolderRow, HeldFolder } from '@althar/ui/setup'
 
 import { canCall } from '../../data/client'
+import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
 import { ago } from '../../shared/time'
@@ -70,24 +71,24 @@ export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFolders
   const [freed, setFreed] = useState<number | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // Choices in the order they were made: only the latest failing reads again.
-  const made = useRef(0)
+  // Choices in the order they were made: only the latest failing reads again, and says so in the line Clean up and Remove share.
+  const press = usePress({ latest: true })
 
   const setWait = useCallback(
-    (wait: FolderWait) => {
-      const at = ++made.current
-      cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, folderWait: wait }))
-      setError(null)
-      client.setFolderWait(wait).then(
-        () => void cache.invalidateQueries({ queryKey: keys.folders }),
-        () => {
-          if (at !== made.current) return
+    (wait: FolderWait) =>
+      void press({
+        show: () => {
+          cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, folderWait: wait }))
+          setError(null)
+        },
+        send: () => client.setFolderWait({ wait }),
+        kept: () => void cache.invalidateQueries({ queryKey: keys.folders }),
+        back: () => {
           void cache.refetchQueries({ queryKey: keys.settings })
           setError(text.waitFailed)
         },
-      )
-    },
-    [cache, client],
+      }),
+    [cache, client, press],
   )
 
   const removing = useCallback(
@@ -139,9 +140,13 @@ export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFolders
     measuring: folders.measuring,
     ...(removes
       ? {
+          /* oxlint-disable althar/press-at-once -- Not instant yet: busy from the press, the folders go once the runtime has removed them and they are read again. */
           cleanUp: () => removing('clean', () => client.cleanUpFolders()),
           remove: (taskId: string) =>
-            removing(taskId, () => client.removeTaskFolder(taskId, folders.folders.find((one) => one.taskId === taskId)?.held ?? null)),
+            removing(taskId, () =>
+              client.removeTaskFolder({ taskId, seen: folders.folders.find((one) => one.taskId === taskId)?.held ?? null }),
+            ),
+          /* oxlint-enable althar/press-at-once */
         }
       : {}),
     ...(onTask === undefined

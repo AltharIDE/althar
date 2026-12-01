@@ -59,10 +59,15 @@ export const useMerge = (): ((merge: Merge) => Promise<void>) => {
     mutationKey: KEY,
     mutationFn: (merge: Merge) =>
       merge.how !== undefined
-        ? client.merge(merge.taskId, merge.head, merge.url, merge.how)
+        ? client.merge({ taskId: merge.taskId, head: merge.head, ...(merge.url === undefined ? {} : { url: merge.url }), how: merge.how })
         : merge.bypassQueue === true
-          ? client.merge(merge.taskId, merge.head, merge.url, undefined, true)
-          : client.merge(merge.taskId, merge.head, merge.url),
+          ? client.merge({
+              taskId: merge.taskId,
+              head: merge.head,
+              ...(merge.url === undefined ? {} : { url: merge.url }),
+              bypassQueue: true,
+            })
+          : client.merge({ taskId: merge.taskId, head: merge.head, ...(merge.url === undefined ? {} : { url: merge.url }) }),
   }).mutateAsync
 }
 

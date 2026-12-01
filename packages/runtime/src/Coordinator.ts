@@ -19,6 +19,7 @@ import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, S
 import { SqlClient } from 'effect/sql'
 
 import { thisDevice } from './device'
+import { Background } from './Background'
 import { Busy } from './Busy'
 import type { Connections } from './Connections'
 import { Errands } from './Errands'
@@ -37,6 +38,7 @@ import { Agents, RuntimeConfig } from './Config'
 import { AttachRefused, ChangeRefused, NotFound, TaskRefused } from './errors'
 import { taskShown } from './evidence'
 import { branchOnFirstWrite } from './firstWrite'
+import { FollowUps, type TurnEnd } from './FollowUps'
 import { commitsOf } from './git'
 import { Instance } from './Instance'
 import { IssueDrafts, refusedDraft } from './IssueDrafts'
@@ -165,6 +167,7 @@ type Store =
   | Instance
   | Errands
   | Live
+  | FollowUps
   | Agents
   | SignIns
   | Sessions
@@ -1161,9 +1164,8 @@ export class Coordinator extends Context.Service<
        * own tool reply said to propose its plan, and a failed propose_plan, or one never made, looks the same to it as
        * one that worked (list_tasks said "planned" once). The person's stopping the turn, or a failed one, tells it nothing.
        */
-      const unplannedNews = (event: LiveEvent) =>
+      const unplannedNews = (event: TurnEnd) =>
         Effect.gen(function* () {
-          if (event._tag !== 'TurnEnded') return
           const made = draftedThisTurn.get(event.threadId)
           if (made === undefined) return
           draftedThisTurn.delete(event.threadId)
@@ -1182,7 +1184,12 @@ export class Coordinator extends Context.Service<
             quiet: true,
           })
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell the coordinator its draft has no plan', cause)))
-      yield* Effect.forkScoped(Stream.runForEach(yield* live.subscribe, (event) => provide(unplannedNews(event))))
+      const background = yield* Background
+      // As what follows from a turn's end (FollowUps.ts). After a restart nothing is told: what it drafted in its turn was the
+      // launch's to know, so nothing is told twice.
+      yield* (yield* FollowUps).afterTurn('Coordinator.unplanned', (turn, { afterRestart }) =>
+        afterRestart ? Effect.void : provide(unplannedNews(turn)),
+      )
 
       /*
        * The tasks each coordinator is drafting now, as far as it has written them (`drafts.ts`), told to the window each
@@ -1271,7 +1278,10 @@ export class Coordinator extends Context.Service<
             if (taskId !== null && (yield* planMade(taskId))) yield* redraft(threadId, (drafts) => plannedAnyway(drafts, taskId))
           }
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not follow a task as it was drafted', cause)))
-      yield* Effect.forkScoped(Stream.runForEach(yield* live.subscribe, (event) => provide(followDrafts(event))))
+      const followed = yield* live.subscribe
+      yield* background.run('Coordinator.drafts', (loop) =>
+        Stream.runForEach(followed, (event) => loop.round(provide(followDrafts(event)))),
+      )
 
       /*
        * A task discarded while it is drafted, by the person or by an agent, from anywhere: its draft says so at once, rather
@@ -1287,12 +1297,9 @@ export class Coordinator extends Context.Service<
         }
       }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not tell a discarded draft', cause)))
       const grown = yield* (yield* Ledger).listen
-      yield* Effect.forkScoped(
+      yield* background.run('Coordinator.discarded', (loop) =>
         Effect.forever(
-          Effect.andThen(
-            grown,
-            Effect.suspend(() => (draftsBy.size === 0 ? Effect.void : provide(discardedNow))),
-          ),
+          Effect.andThen(grown, loop.round(Effect.suspend(() => (draftsBy.size === 0 ? Effect.void : provide(discardedNow))))),
         ),
       )
 

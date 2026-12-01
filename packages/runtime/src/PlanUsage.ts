@@ -32,6 +32,7 @@ import { Clock, Context, Duration, Effect, Layer, Semaphore } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { type Account, Accounts } from './Accounts'
+import { Background } from './Background'
 import { Agents, RuntimeConfig } from './Config'
 import type { NotFound } from './errors'
 import { Live } from './Live'
@@ -769,9 +770,9 @@ export class PlanUsage extends Context.Service<
         const every = options.every ?? Duration.minutes(5)
         // Not at launch: the window reads as it opens, and accounts are read on their own after each wait.
         if (Duration.toMillis(every) > 0)
-          yield* Effect.forkScoped(
+          yield* (yield* Background).run('PlanUsage.read', (loop) =>
             Effect.forever(
-              Effect.andThen(Effect.sleep(every), Effect.andThen(readAll(false, undefined, false, true), told)).pipe(
+              Effect.andThen(loop.sleep(every), loop.round(Effect.andThen(readAll(false, undefined, false, true), told))).pipe(
                 Effect.catchCause((cause) => Effect.logWarning('Could not read plan usage', cause)),
               ),
             ),

@@ -2,11 +2,13 @@
 
 Each counted measure in .github/measures.json is something a refactor brings down and nothing should bring back up:
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
-that sleep on the real clock, the places that write a node attempt's, an attention request's or a task's state,
-the desktop client's methods written by hand, and the window's features' imports of each other (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue
-group as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may
-lower a baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the
-tree and, for the baselines, main's file.
+that sleep on the real clock, the places that write a node attempt's, an attention request's or a task's state, its
+forks that don't start by name through its registry of background work, the desktop client's methods written by hand,
+the window's features' imports of each other, and the window's presses that still wait on an answer
+(docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue group
+as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may lower a
+baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the tree
+and, for the baselines, main's file.
 
   python3 .github/scripts/measures.py [--base REV] [--update]
 
@@ -28,6 +30,7 @@ RUNTIME = 'packages/runtime/src'
 RUNTIME_TESTS = 'packages/runtime/tests'
 CLIENT = 'apps/desktop/src/renderer/data/client.ts'
 FEATURES = 'apps/desktop/src/renderer/features'
+WINDOW = 'apps/desktop/src/renderer'
 
 # A value import or re-export of a file beside it: not `import type` or `export type`, which nothing runs.
 VALUE_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?from\s+['"](\.[^'"]+)['"]""", re.S)
@@ -42,12 +45,19 @@ SLEEPS = re.compile(r'Effect\.sleep\(|\bsleep\(|setTimeout\(')
 STATES = {'node_attempts': 'runtime-node-attempt-writers', 'attention_requests': 'runtime-attention-writers', 'tasks': 'runtime-task-writers'}
 CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
+# A move of a row's state along its lifecycle (records.ts), which always writes it.
+MOVE = re.compile(r"\bmove\(\s*[\w.]+\s*,\s*'(%s)'\s*," % '|'.join(STATES))
 # A comment, or a string's words, which can hold a bracket or a colon that isn't code.
 LITERALS = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
+# A press `althar/press-at-once` lets wait on its answer, as the line before it says why.
+WAITS = re.compile(r'(?:eslint|oxlint)-disable(?:-next-line|-line)?\s+[^\n]*\balthar/press-at-once\b')
 # The client's object of calls written by hand, in `connect`.
 WRITTEN = re.compile(r'\bconst\s+written\b[^=]*=\s*')
 # A property at the start of its line, as the formatter puts each of a long object's.
 PROPERTY = re.compile(r'^\s*[A-Za-z_$][\w$]*\s*:', re.M)
+# A fork of the runtime's own, called or passed to pipe; those in the registry that starts background work by name don't count.
+FORK = re.compile(r'\bEffect\.(?:fork(?:Scoped|In|Child|Detach)|runFork(?:With)?)\b')
+REGISTRY = 'Background.ts'
 
 
 def compared(names):
@@ -184,9 +194,11 @@ def keys(source, start):
 
 
 def state_writers(sources):
-    """Per table, the places that write its state: through `change('<table>', id, {…})` or an UPDATE's SET."""
+    """Per table, the places that write its state: through `change('<table>', id, {…})`, an UPDATE's SET or a `move`."""
     counts = dict.fromkeys(STATES.values(), 0)
     for source in sources.values():
+        for match in MOVE.finditer(source):
+            counts[STATES[match.group(1)]] += 1
         for match in CHANGE.finditer(source):
             if re.search(r'(?<![\w.])state\s*[:,}]', keys(source, match.end())):
                 counts[STATES[match.group(1)]] += 1
@@ -216,10 +228,12 @@ def count(tree):
         'runtime-code-host-names': (sum(len(hosts.findall(source)) for source in runtime.values()), {}),
         'runtime-agent-ids': (sum(len(agents.findall(source)) for source in runtime.values()), {}),
         'runtime-live-sleeps': (sleeping, {'it.live': live, 'it.effect': effect}),
+        'runtime-unnamed-forks': (sum(len(FORK.findall(source)) for path, source in runtime.items() if path != REGISTRY), {}),
     }
     found.update({name: (value, {}) for name, value in state_writers(runtime).items()})
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
     found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
+    found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})
     return found
 
 

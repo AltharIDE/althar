@@ -573,7 +573,7 @@ it('reports the project snapshot and live attention counts, and sends only chang
 
 it('tells main where this computer’s projects’ code is, by each one’s page on its host, and nothing of another home’s', async () => {
   const at = fixture()
-  const repositories = await fakeClient().client.getRepositories(project.id)
+  const repositories = await fakeClient().client.getRepositories({ projectId: project.id })
   const { client } = fakeClient({ listProjects: vi.fn(async () => ({ cursor: 3, projects: [project] })) })
   render(
     <ServicesProvider value={servicesFor(client, fakeHost({ homes: at.homes }))}>

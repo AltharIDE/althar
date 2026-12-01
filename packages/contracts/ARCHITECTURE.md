@@ -3,7 +3,7 @@
 The versioned client and runtime schemas of [docs/architecture/02](../../docs/architecture/02-desktop-runtime.md). The repository's [ARCHITECTURE.md](../../ARCHITECTURE.md) sets the general engineering target.
 
 - **Owner:** Repository maintainers
-- **Consumers:** `@althar/runtime`, which serves the API; the desktop app's window, which calls it.
+- **Consumers:** `@althar/runtime`, which serves the API; the desktop app's window and the command line, which call it.
 - **Dependency direction:** depends on `effect` alone. It imports nothing from the runtime, Electron or the DOM, so both sides can take it.
 
 ## What it holds
@@ -28,7 +28,7 @@ The versioned client and runtime schemas of [docs/architecture/02](../../docs/ar
 - **Versioned.** `API_VERSION` goes up when a change would break a client built against an older API; `Status` says which the runtime speaks.
 - **Read by clients of other releases.** A home, a desktop and a phone ship apart and connect all the same ([foundations](../../docs/decisions/foundations.md#clients-of-another-version)). An answer's union that grows is open on decode: a member the client doesn't know takes the union's fallback, or is left out of a list where nothing could show it. Encoding stays strict, so a runtime sends only what the contract lists, and a payload is never open: a home refuses what it can't do.
 - **The wire is reviewed.** `api.schema.json` is what crosses, and a change to it is in the diff of the pull request that makes it.
-- **A client says which version it speaks, and an exact match is served.** Every request carries `API_VERSION_HEADER` (`clientProtocol` adds it, so the window does; the command line embeds the runtime and has no connection to state it on). The runtime refuses a request whose version isn't its own, or that names none, with `ApiError` of reason `ApiVersionMismatch` and `clientVersion` and `runtimeVersion` set (`apiVersionRefusal`). There is no range or negotiation yet: `API_VERSION` is bumped for any change a client built against the last would not survive, and the window, which can't half-work against such a runtime, shows a recovery page naming both versions.
+- **A client says which version it speaks, and an exact match is served.** Every request carries `API_VERSION_HEADER` (`clientProtocol` adds it, so the window does, and the command line, which serves the runtime it starts to itself over a port). The runtime refuses a request whose version isn't its own, or that names none, with `ApiError` of reason `ApiVersionMismatch` and `clientVersion` and `runtimeVersion` set (`apiVersionRefusal`). There is no range or negotiation yet: `API_VERSION` is bumped for any change a client built against the last would not survive, and the window, which can't half-work against such a runtime, shows a recovery page naming both versions.
 - **Commands carry the client's id.** Every command takes a `commandId` the client makes; the same id again is a retry, answered with the first one's result.
 - **Reads say where the feed stood, and `Watch` starts there.** Lists and threads return the cursor they read at; `Watch({ since })` sends every change after it, each with its cursor and its thread, so a client resumes where it left off.
 - **Unbounded results are paged.** A thread comes with its newest items and says whether there are earlier ones; `GetThreadItem` reads one item.

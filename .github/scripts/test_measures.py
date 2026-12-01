@@ -56,11 +56,20 @@ RUNTIME = {
         "sql`SELECT json_extract(output, '$.summary') FROM node_attempts WHERE JSON_EXTRACT(input, '$.a') = 1`",
         "yield* change('node_attempts', id, { state: 'running', startedAt })",
         "yield* change('node_attempts', id, { output: JSON.stringify({ state }) })",
+        "yield* move(nodeAttemptLifecycle, 'node_attempts', id, { to: 'held', set: { holdReason }, by })",
+        "yield* move(issueChangeLifecycle, 'issue_changes', id, { from: 'pending', to: 'applying', by })",
         "yield* change('tasks', id, { state })",
         "yield* sql`UPDATE attention_requests SET state = 'withdrawn' WHERE task_id = ${id}`",
         "yield* sql`UPDATE tasks SET seen_at = ${at} WHERE id = ${id} AND state = 'open'`",
     ]),
     'packages/runtime/src/store.test.ts': "import { task } from './Tasks'\nimport { query } from './Queries'",
+    # Two forks of their own, one passed to pipe; the registry's own, and a loop started through it, don't count.
+    'packages/runtime/src/loops.ts': "\n".join([
+        "yield* Effect.forkScoped(Stream.runForEach(events, heard))",
+        "yield* look.pipe(Effect.repeat(Schedule.spaced('1 second')), Effect.forkScoped)",
+        "yield* background.every('Sweep', every, sweep)",
+    ]),
+    'packages/runtime/src/Background.ts': "return Effect.forkIn(work(loop), scope)",
     'packages/runtime/tests/clock.test.ts': "\n".join([
         "it.live('waits a moment', () => Effect.gen(function* () { yield* Effect.sleep('10 millis') }))",
         "it.live.skipIf(windows)('runs git', () => run('git status'))",
@@ -118,17 +127,27 @@ class Counts(unittest.TestCase):
             'runtime-code-host-names': 3,
             'runtime-agent-ids': 2,
             'runtime-live-sleeps': 2,
-            'runtime-node-attempt-writers': 1,
+            'runtime-node-attempt-writers': 2,
             'runtime-attention-writers': 1,
             'runtime-task-writers': 1,
             'desktop-client-methods': 0,
             'desktop-cross-feature-imports': 4,
+            'desktop-presses-that-wait': 0,
+            'runtime-unnamed-forks': 2,
         })
 
     def test_counts_an_import_of_another_feature_that_goes_out_of_the_features_and_back(self):
         tree = {'apps/desktop/src/renderer/features/board/BoardView.tsx': "import { useTask } from '../../features/task/useTask'",
                 'apps/desktop/src/renderer/features/board/own.ts': "import { lane } from '../../features/board/lanes'\nimport { keys } from '../../data/reads'"}
         self.assertEqual(Tree({**RUNTIME, **tree}).count()['desktop-cross-feature-imports'], 1)
+
+    def test_counts_the_presses_the_window_lets_wait(self):
+        tree = {'apps/desktop/src/renderer/features/board/Lane.tsx': "\n".join([
+                    "{/* oxlint-disable-next-line althar/press-at-once -- the system's dialog, which opens at once */}",
+                    "// oxlint-disable-next-line althar/press-at-once -- a form the host checks",
+                    "// oxlint-disable-next-line althar/layers -- not a press"]),
+                'apps/desktop/src/renderer/features/board/Lane.test.tsx': "// oxlint-disable-next-line althar/press-at-once -- a test's"}
+        self.assertEqual(Tree({**RUNTIME, **tree}).count()['desktop-presses-that-wait'], 2)
 
     def test_counts_the_methods_the_desktop_client_writes_by_hand(self):
         self.assertEqual(Tree({**RUNTIME, **CLIENT}).count()['desktop-client-methods'], 4)

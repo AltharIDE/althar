@@ -82,13 +82,13 @@ describe('Settings › MCP servers', () => {
     expect(main().getByText('Codex isn’t signed in')).toBeTruthy()
     // The round switch gives it to every role or none.
     await userEvent.click(main().getByRole('switch', { name: 'context7' }))
-    expect(client.setToolRoles).toHaveBeenCalledWith('server', 'context7', [], null, null)
+    expect(client.setToolRoles).toHaveBeenCalledWith({ kind: 'server', name: 'context7', roles: [], projectId: null, repository: null })
   })
 
   it('opens a server in place, with each agent’s own file and its tools counted, and back returns to its tile', async () => {
     const { client } = fakeClient({
       getAgentTools: vi.fn(async () => tools({ servers: [row('linear', { about: 'https://mcp.linear.app/mcp', way: 'address' })] })),
-      getServerDetail: vi.fn(async (name: string) => ({
+      getServerDetail: vi.fn(async ({ name }: { name: string }) => ({
         name,
         runs: 'https://mcp.linear.app/mcp',
         files: [
@@ -109,7 +109,7 @@ describe('Settings › MCP servers', () => {
     withServices(<Settings at="mcp-servers" />, client)
     await userEvent.click(await main().findByRole('button', { name: /^linear/ }))
     expect(await main().findByText('23 tools')).toBeTruthy()
-    expect(client.getServerDetail).toHaveBeenCalledWith('linear', null)
+    expect(client.getServerDetail).toHaveBeenCalledWith({ name: 'linear', repository: null })
     expect(main().getByText('~/.claude.json')).toBeTruthy()
     await userEvent.click(main().getByRole('button', { name: 'Back' }))
     await waitFor(() => expect(document.activeElement).toBe(main().getByRole('button', { name: /^linear/ })))
@@ -120,7 +120,7 @@ describe('Settings › MCP servers', () => {
       fakeClient({
         ...(connection === undefined ? {} : { connection }),
         getAgentTools: vi.fn(async () => tools({ servers: [row('linear', { about: 'https://mcp.linear.app/mcp', way: 'address' })] })),
-        getServerDetail: vi.fn(async (name: string) => ({
+        getServerDetail: vi.fn(async ({ name }: { name: string }) => ({
           name,
           runs: 'https://mcp.linear.app/mcp',
           files: [
@@ -142,7 +142,7 @@ describe('Settings › MCP servers', () => {
     const { unmount } = withServices(<Settings at="mcp-servers" />, here.client)
     await userEvent.click(await main().findByRole('button', { name: /^linear/ }))
     await userEvent.click(await main().findByRole('button', { name: /^Sign in/ }))
-    expect(here.client.signInToolServer).toHaveBeenCalledWith('claude', 'linear')
+    expect(here.client.signInToolServer).toHaveBeenCalledWith({ agent: 'claude', name: 'linear' })
     unmount()
     const away = signedOut(remoteConnection())
     withServices(<Settings at="mcp-servers" />, away.client)
@@ -177,7 +177,7 @@ describe('Settings › MCP servers', () => {
       getAgentTools: vi.fn(async () =>
         tools({ servers: [row('linear', { here: { claude: 'in', codex: 'added', opencode: 'missing' } })] }),
       ),
-      getServerDetail: vi.fn(async (name: string) => ({
+      getServerDetail: vi.fn(async ({ name }: { name: string }) => ({
         name,
         runs: 'x',
         files: [
@@ -225,7 +225,7 @@ describe('Settings › MCP servers', () => {
     expect(words).not.toContain('OpenCode')
     expect(client.removeServer).not.toHaveBeenCalled()
     await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(client.removeServer).toHaveBeenCalledWith('linear'))
+    await waitFor(() => expect(client.removeServer).toHaveBeenCalledWith({ name: 'linear' }))
   })
 
   it('adds a server to the agents pressed, in their own files, and says in words what couldn’t be done', async () => {
@@ -293,7 +293,7 @@ describe('Settings › Skills', () => {
     const { client } = fakeClient({ getAgentTools: vi.fn(async () => tools({ skills: [own] })) })
     withServices(<Settings at="skills" />, client)
     await userEvent.click(await main().findByRole('switch', { name: 'impeccable' }))
-    expect(client.setToolRoles).toHaveBeenCalledWith('skill', 'impeccable', [], null, null)
+    expect(client.setToolRoles).toHaveBeenCalledWith({ kind: 'skill', name: 'impeccable', roles: [], projectId: null, repository: null })
   })
 
   it('shows Update ready on one added from GitHub with a newer version, and reviews the update as an update of the one installed', async () => {
@@ -329,7 +329,17 @@ describe('Settings › Skills', () => {
     await userEvent.click(await main().findByRole('button', { name: 'Update' }))
     const dialog = within(await screen.findByRole('dialog'))
     await userEvent.click(await dialog.findByRole('button', { name: 'Update' }))
-    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(card, false))
+    await waitFor(() =>
+      expect(client.approveSkill).toHaveBeenCalledWith({
+        id: card.id,
+        repo: card.source.repo,
+        ref: card.source.ref,
+        sha: card.source.sha,
+        subpath: card.source.subpath,
+        treeHash: card.treeHash,
+        replace: false,
+      }),
+    )
   })
 
   it('removes one added from GitHub from its sheet, and gives the person’s own folder skills no Remove', async () => {
@@ -345,7 +355,7 @@ describe('Settings › Skills', () => {
     await userEvent.click(await main().findByRole('button', { name: 'Remove…' }))
     const dialog = within(await screen.findByRole('dialog'))
     await userEvent.click(dialog.getByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(client.uninstallSkill).toHaveBeenCalledWith('release-notes'))
+    await waitFor(() => expect(client.uninstallSkill).toHaveBeenCalledWith({ id: 'release-notes' }))
   })
 
   it('adds one from GitHub only once its card is read, and shuts the dialog once it is added', async () => {
@@ -363,7 +373,7 @@ describe('Settings › Skills', () => {
     const card = await dialog.findByRole('region', { name: 'release-notes' })
     expect(client.approveSkill).not.toHaveBeenCalled()
     await userEvent.click(within(card).getByRole('button', { name: 'Install' }))
-    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'release-notes' }), false))
+    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'release-notes', replace: false })))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
@@ -385,7 +395,7 @@ describe('Settings › Skills', () => {
     await userEvent.click(await dialog.findByRole('button', { name: 'Review' }))
     const card = await dialog.findByRole('region', { name: 'release-notes' })
     await userEvent.click(within(card).getByRole('button', { name: 'Install in place of the one from acme/agent-skills' }))
-    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'release-notes' }), true))
+    await waitFor(() => expect(client.approveSkill).toHaveBeenCalledWith(expect.objectContaining({ id: 'release-notes', replace: true })))
   })
 
   it('says in words where the skills couldn’t be read, with a way to try again', async () => {

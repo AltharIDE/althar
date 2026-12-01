@@ -8,6 +8,7 @@ import { startupLayer } from './startup'
 import { Accounts } from './Accounts'
 import { AgentCatalog } from './AgentCatalog'
 import { Artifacts } from './Artifacts'
+import { backgroundLayer } from './Background'
 import { Automations } from './Automations'
 import { AccountSignIns } from './AccountSignIns'
 import { Copilot } from './Copilot'
@@ -24,6 +25,7 @@ import { IssueDrafts } from './IssueDrafts'
 import { Issues } from './Issues'
 import { IntegrationTools } from './IntegrationTools'
 import { Fetches } from './Fetches'
+import { FollowUps } from './FollowUps'
 import { Launches } from './Launches'
 import { PtySpawner, Terminals } from './Terminals'
 import { Live } from './Live'
@@ -140,6 +142,8 @@ export const layer = (options: RuntimeLayerOptions) => {
       ),
     ),
     Layer.provideMerge(WebCrypto),
+    // What runs in the background, by name: this runtime's own (Background.ts).
+    Layer.provideMerge(backgroundLayer),
   )
   const base = Layer.mergeAll(
     ToolServer.layer.pipe(
@@ -208,6 +212,8 @@ export const layer = (options: RuntimeLayerOptions) => {
     WorkerSnapshots.layer,
   ).pipe(
     Layer.provideMerge(Fetches.layer),
+    // What follows from a turn's end, owed as it ends and done by name, after a restart too (FollowUps.ts).
+    Layer.provideMerge(FollowUps.layer),
     Layer.provideMerge(
       Layer.mergeAll(
         Permissions.layer,
@@ -273,7 +279,8 @@ export const layer = (options: RuntimeLayerOptions) => {
     ),
     Layer.tap((services) => {
       const sessions = Context.get(services, Sessions)
-      return Effect.andThen(sessions.recoverQueued, sessions.recoverGoals)
+      // What an earlier launch owed after a turn's end and didn't finish comes first, now every reaction to it listens.
+      return Effect.andThen(Context.get(services, FollowUps).resume, Effect.andThen(sessions.recoverQueued, sessions.recoverGoals))
     }),
   )
 }

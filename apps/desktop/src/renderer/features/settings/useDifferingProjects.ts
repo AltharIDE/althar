@@ -101,5 +101,6 @@ export const useDifferingProjects = (defaults: NewProjectDefaults | null): Diffe
     [cache, client, defaults, projects, rules],
   )
 
+  // oxlint-disable-next-line althar/press-at-once -- Not instant yet (inEveryProject): busy from the press, each project's rules show the default once the runtime has kept it and they are read again.
   return { differing, inEveryProject, busy, failed }
 }

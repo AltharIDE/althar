@@ -11,6 +11,7 @@ import { Clock, Context, type Crypto, Duration, Effect, Layer, Scope, Semaphore 
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
+import { Background } from './Background'
 import { Changes } from './Changes'
 import { measure } from './DiskUsage'
 import { RuntimeConfig } from './Config'
@@ -753,20 +754,11 @@ export class FolderCleanup extends Context.Service<
         })
 
       // A while after Althar starts, then every hour: what came due while it was closed goes too.
-      yield* Effect.forkIn(
-        provide(
-          Effect.sleep(config.foldersFirst ?? FIRST_SWEEP).pipe(
-            Effect.andThen(
-              Effect.forever(
-                sweep.pipe(
-                  contained('Folders.sweep', () => undefined),
-                  Effect.andThen(Effect.sleep(config.foldersEvery ?? EVERY_SWEEP)),
-                ),
-              ),
-            ),
-          ),
-        ),
-        scope,
+      yield* (yield* Background).every(
+        'Folders.sweep',
+        config.foldersEvery ?? EVERY_SWEEP,
+        provide(sweep.pipe(contained('Folders.sweep', () => undefined))),
+        { first: config.foldersFirst ?? FIRST_SWEEP, scope },
       )
 
       return FolderCleanup.of({

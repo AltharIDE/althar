@@ -9,6 +9,7 @@ import { type Account, Accounts } from './Accounts'
 import type { Accepting } from './admission'
 import { syncIo } from './agentTools'
 import { Artifacts } from './Artifacts'
+import { Background } from './Background'
 import { bringBackFor } from './bringBack'
 import { keepComments } from './canvasComments'
 import { touchTask } from './cards'
@@ -29,6 +30,7 @@ import {
   type UnknownAgent,
 } from './errors'
 import { Failures } from './Failures'
+import { FollowUps } from './FollowUps'
 import { git } from './git'
 import { makeInputBatches } from './inputBatches'
 import { Instance } from './Instance'
@@ -473,6 +475,7 @@ export class Sessions extends Context.Service<
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
       const live = yield* Live
+      const followUps = yield* FollowUps
       const policies = yield* Policies
       const permissions = yield* Permissions
       const questions = yield* Questions
@@ -1500,6 +1503,7 @@ export class Sessions extends Context.Service<
         get afterCompaction(): SessionTurnsDependencies['afterCompaction'] {
           return afterCompaction
         },
+        followUps,
         // Callbacks can be registered after the layer starts. Turns use the current callback.
         get gate(): SessionTurnsDependencies['gate'] {
           return gate
@@ -3169,35 +3173,31 @@ export class Sessions extends Context.Service<
             return true
           }),
         )
-      yield* Effect.forkIn(
-        Effect.forever(
-          Effect.sleep(idleSweep).pipe(
-            Effect.andThen(
-              Effect.flatMap(Clock.currentTimeMillis, (now) =>
-                Effect.forEach(
-                  [...threads.values()],
-                  (one) =>
-                    run(
-                      Effect.gen(function* () {
-                        if (one.turnRunning || one.leadHeld) return
-                        if (canCompactWhileIdle(one)) {
-                          // A full coordinator stays awake through the cache window so it can compact before retiring.
-                          if (!idleCompactionDue(one, now, compactionIdle)) return
-                          if (one.thread.role !== 'coordinator' || Option.isNone(yield* limits.outAccount(one.account.id))) {
-                            yield* Queue.offer(one.wake, undefined)
-                            return
-                          }
-                        }
-                        if (one.thread.role === 'coordinator') yield* retire(one)
-                      }),
-                    ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not check an idle session', cause))),
-                  { concurrency: 'unbounded', discard: true },
-                ),
-              ),
-            ),
+      yield* (yield* Background).every(
+        'Sessions.idle',
+        idleSweep,
+        Effect.flatMap(Clock.currentTimeMillis, (now) =>
+          Effect.forEach(
+            [...threads.values()],
+            (one) =>
+              run(
+                Effect.gen(function* () {
+                  if (one.turnRunning || one.leadHeld) return
+                  if (canCompactWhileIdle(one)) {
+                    // A full coordinator stays awake through the cache window so it can compact before retiring.
+                    if (!idleCompactionDue(one, now, compactionIdle)) return
+                    if (one.thread.role !== 'coordinator' || Option.isNone(yield* limits.outAccount(one.account.id))) {
+                      yield* Queue.offer(one.wake, undefined)
+                      return
+                    }
+                  }
+                  if (one.thread.role === 'coordinator') yield* retire(one)
+                }),
+              ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not check an idle session', cause))),
+            { concurrency: 'unbounded', discard: true },
           ),
         ),
-        sessionsScope,
+        { scope: sessionsScope },
       )
 
       const wakeGoal = (running: Running, revision: number, lead?: GoalLead) =>

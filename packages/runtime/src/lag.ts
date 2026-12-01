@@ -2,6 +2,8 @@ import { monitorEventLoopDelay } from 'node:perf_hooks'
 
 import { Duration, Effect, type Scope } from 'effect'
 
+import { Background } from './Background'
+
 /*
  * How late the runtime's thread ran, for whoever works on Althar: the app
  * asks for it (`ALTHAR_LAG_LOG`), packaged or not, and every few seconds the
@@ -54,20 +56,17 @@ export const watchLag = (
         histogram?.reset()
         return lag
       })
-    yield* Effect.forkScoped(
-      Effect.forever(
-        Effect.andThen(
-          Effect.sleep(options.every ?? Duration.seconds(5)),
-          Effect.suspend(() => {
-            const lag = read()
-            return lag.maxMs > late
-              ? Effect.logWarning('Event loop ran late').pipe(
-                  Effect.annotateLogs({ max_ms: lag.maxMs, p99_ms: lag.p99Ms, mean_ms: lag.meanMs }),
-                )
-              : Effect.void
-          }),
-        ),
-      ),
+    yield* (yield* Background).every(
+      'Lag.watch',
+      options.every ?? Duration.seconds(5),
+      Effect.suspend(() => {
+        const lag = read()
+        return lag.maxMs > late
+          ? Effect.logWarning('Event loop ran late').pipe(
+              Effect.annotateLogs({ max_ms: lag.maxMs, p99_ms: lag.p99Ms, mean_ms: lag.meanMs }),
+            )
+          : Effect.void
+      }),
     )
   })
 

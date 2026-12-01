@@ -34,7 +34,7 @@ export function BackgroundOutput({ threadId, id, name, command, onClose }: Backg
   const { client } = useServices()
   const read = useQuery({
     queryKey: ['background-output', threadId, id],
-    queryFn: () => client.readBackgroundOutput(threadId, id),
+    queryFn: () => client.readBackgroundOutput({ threadId, id }),
     refetchInterval: EVERY,
     gcTime: 0,
   })

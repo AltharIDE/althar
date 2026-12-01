@@ -95,7 +95,7 @@ describe('Copilot CLI enterprise sign-in', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Use a GitHub Enterprise address…' }))
     await userEvent.type(screen.getByRole('textbox', { name: 'GitHub Enterprise address' }), 'company.ghe.com')
     await userEvent.click(screen.getByRole('button', { name: /^Continue$/ }))
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_copilot', 'company.ghe.com'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_copilot', host: 'company.ghe.com' }))
     expect(client.startAccountSignIn).not.toHaveBeenCalled()
   })
 
@@ -120,7 +120,7 @@ describe('Copilot CLI enterprise sign-in', () => {
         opened: true,
       }),
     )
-    expect(client.signInAccount).toHaveBeenCalledWith('acc_copilot', 'company.ghe.com')
+    expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_copilot', host: 'company.ghe.com' })
     expect(client.startAccountSignIn).not.toHaveBeenCalled()
   })
 
@@ -130,7 +130,7 @@ describe('Copilot CLI enterprise sign-in', () => {
     act(() => result.current.again('copilot', 'acc_copilot'))
     expect(result.current.signingIn?.step).toEqual({ kind: 'choose', enterprise: 'company.ghe.com' })
     act(() => result.current.way(SignInWay.Terminal))
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_copilot', 'github.com'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_copilot', host: 'github.com' }))
   })
 
   it('keeps a failed CLI sign-in’s host when trying again', async () => {
@@ -172,7 +172,9 @@ describe('Copilot sign-in without a terminal', () => {
     const { result } = signInOf(client, startOf(copilotStatus()))
     act(() => result.current.again('copilot-direct', 'acc_copilot'))
     act(() => result.current.enterprise('https://Company.GHE.com/'))
-    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith('acc_copilot', 'browser', 'company.ghe.com'))
+    await waitFor(() =>
+      expect(client.startAccountSignIn).toHaveBeenCalledWith({ accountId: 'acc_copilot', way: 'browser', host: 'company.ghe.com' }),
+    )
     expect(client.signInAccount).not.toHaveBeenCalled()
   })
 
@@ -209,7 +211,7 @@ describe('Copilot sign-in without a terminal', () => {
       finish({ flowId: 'late-native-flow', state: { state: 'starting' } })
       await starting
     })
-    expect(cancel).toHaveBeenCalledWith('late-native-flow')
+    expect(cancel).toHaveBeenCalledWith({ flowId: 'late-native-flow' })
     expect(result.current.signingIn).toBeNull()
   })
 
@@ -303,7 +305,7 @@ describe('the agent’s own login, as it is asked', () => {
     await waitFor(() =>
       expect(result.current.signingIn?.step).toEqual({ kind: 'failed', said: 'The sign-in page closed before it finished.' }),
     )
-    expect(client.startAccountSignIn).toHaveBeenCalledWith('acc_added', 'browser')
+    expect(client.startAccountSignIn).toHaveBeenCalledWith({ accountId: 'acc_added', way: 'browser' })
   })
 
   it('waits in the browser without a link where the agent gives none', async () => {
@@ -312,7 +314,7 @@ describe('the agent’s own login, as it is asked', () => {
     const { result } = signInOf(client, startOf(codexWith(['browser'], usualCodex)))
     act(() => result.current.add('codex'))
     act(() => result.current.way(SignInWay.Browser))
-    await waitFor(() => expect(client.getAccountSignIn).toHaveBeenCalledWith('flow_account'))
+    await waitFor(() => expect(client.getAccountSignIn).toHaveBeenCalledWith({ flowId: 'flow_account' }))
     await waitFor(() => expect(result.current.signingIn?.step).toEqual({ kind: 'browser', host: 'chatgpt.com', paste: false }))
   })
 
@@ -357,9 +359,9 @@ describe('the agent’s own login, as it is asked', () => {
     const { result } = signInOf(client, startOf(codexWith(['browser'], usualCodex)))
     act(() => result.current.add('codex'))
     act(() => result.current.way(SignInWay.Browser))
-    await waitFor(() => expect(client.getAccountSignIn).toHaveBeenCalledWith('flow_account'))
+    await waitFor(() => expect(client.getAccountSignIn).toHaveBeenCalledWith({ flowId: 'flow_account' }))
     act(() => result.current.cancel())
-    expect(client.cancelAccountSignIn).toHaveBeenCalledWith('flow_account')
+    expect(client.cancelAccountSignIn).toHaveBeenCalledWith({ flowId: 'flow_account' })
     act(() => result.current.add('codex'))
     await act(async () => answer({ state: 'failed', message: 'Too late.' }))
     expect(result.current.signingIn?.step).toEqual({ kind: 'choose' })
@@ -397,7 +399,7 @@ describe('the account a way signs in', () => {
     act(() => result.current.way(SignInWay.Terminal))
     await waitFor(() => expect(result.current.signingIn?.step).toEqual({ kind: 'failed', said: 'codex isn’t installed' }))
     act(() => result.current.way(SignInWay.Code))
-    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith('acc_added', 'device'))
+    await waitFor(() => expect(client.startAccountSignIn).toHaveBeenCalledWith({ accountId: 'acc_added', way: 'device' }))
     expect(client.addAccount).toHaveBeenCalledTimes(1)
   })
 
@@ -410,7 +412,7 @@ describe('the account a way signs in', () => {
 
     // Signing one in again with no ways read: Terminal at once.
     act(() => result.current.again('codex', 'acc_x'))
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_x'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_x' }))
     await waitFor(() => expect(result.current.signingIn?.step).toEqual({ kind: 'terminal', line: 'codex login', opened: true }))
   })
 })
@@ -486,7 +488,7 @@ describe('an agent’s accounts in Settings', () => {
     const accounts = await screen.findByRole('list', { name: 'Codex accounts' })
     await userEvent.click(within(accounts).getByRole('button', { name: 'More for main' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Move down' }))
-    await waitFor(() => expect(client.orderAccounts).toHaveBeenCalledWith('codex', ['acc_work', 'acc_usual']))
+    await waitFor(() => expect(client.orderAccounts).toHaveBeenCalledWith({ agentId: 'codex', accountIds: ['acc_work', 'acc_usual'] }))
     await userEvent.click(within(accounts).getByRole('button', { name: 'More for work' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: /Remove/ }))
     expect((await screen.findByRole('alert')).textContent).toContain('That account is working on a task.')
@@ -544,7 +546,7 @@ describe('Settings opened to sign an agent in again, from its error', () => {
       return <SettingsPage start={useStart()} section="agents" onSection={() => {}} signIn="codex" />
     }
     withServices(<Asked />, client)
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_work'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_work' }))
     expect(client.signInAccount).toHaveBeenCalledTimes(1)
   })
 })
@@ -579,9 +581,9 @@ describe('Settings opened to sign in again an account whose sign-in ends soon', 
       )
     }
     withServices(<Asked />, client)
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_work'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_work' }))
     await userEvent.click(screen.getByRole('button', { name: 'Next ending' }))
-    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith('acc_usual'))
+    await waitFor(() => expect(client.signInAccount).toHaveBeenCalledWith({ accountId: 'acc_usual' }))
     expect(client.signInAccount).toHaveBeenCalledTimes(2)
   })
 })

@@ -85,7 +85,7 @@ describe('the status line and drawer', () => {
     await userEvent.click(drawer.getByRole('button', { name: 'Open localhost:4321' }))
     expect(openRun).toHaveBeenCalledWith(url)
     await userEvent.click(drawer.getByRole('button', { name: 'Stop' }))
-    expect(client.stopLaunch).toHaveBeenCalledWith(run.id)
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: run.id })
     expect(screen.queryByRole('region', { name: 'Runs and terminals drawer' })).toBeNull()
   })
 
@@ -115,7 +115,8 @@ describe('the status line and drawer', () => {
 
     expect(onRunAgain).toHaveBeenCalledWith(run)
     if (handlesRerun) expect(client.runProject).not.toHaveBeenCalled()
-    else expect(client.runProject).toHaveBeenCalledWith('proj_1', 'task_1', null, run.runnableId)
+    else
+      expect(client.runProject).toHaveBeenCalledWith({ projectId: 'proj_1', taskId: 'task_1', threadId: null, runnableId: run.runnableId })
   })
 
   it('leaves a worker’s finished branch run to its own card and clears it from the line', async () => {
@@ -126,7 +127,7 @@ describe('the status line and drawer', () => {
     expect(screen.queryByRole('button', { name: 'Run again' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Open a terminal where it ran' })).toBeNull()
     fireEvent.keyDown(screen.getByRole('button', { name: /iOS simulator/i, pressed: true }), { key: 'Delete' })
-    expect(client.clearLaunch).toHaveBeenCalledWith(run.id)
+    expect(client.clearLaunch).toHaveBeenCalledWith({ id: run.id })
   })
 
   it('opens a terminal in the run’s folder and can start another one in the same place', async () => {
@@ -163,7 +164,7 @@ describe('the status line and drawer', () => {
   it('restores a hidden bar and raises its existing terminal with the terminal shortcut', async () => {
     setFootShown(false)
     const { client } = renderFoot({ listTerminals: vi.fn(async () => [shell({ busy: true, title: 'bun' })]) })
-    await waitFor(() => expect(client.listTerminals).toHaveBeenCalledWith('proj_1'))
+    await waitFor(() => expect(client.listTerminals).toHaveBeenCalledWith({ projectId: 'proj_1' }))
 
     fireEvent.keyDown(window, { key: '`', metaKey: true })
     expect(screen.queryByRole('list')).toBeNull()
@@ -196,7 +197,7 @@ describe('the status line’s store', () => {
     expect(client.openTerminal).toHaveBeenCalledWith(expect.objectContaining({ id, projectId: 'proj_1', taskId: 'task_1' }))
     expect(client.writeTerminal).not.toHaveBeenCalled()
     started(shell({ id }))
-    await waitFor(() => expect(client.writeTerminal).toHaveBeenCalledWith(id, 'ls\r'))
+    await waitFor(() => expect(client.writeTerminal).toHaveBeenCalledWith({ id, data: 'ls\r' }))
     expect(client.attachTerminal).toHaveBeenCalledWith(id, expect.any(Function), expect.any(Function))
     // The runtime's list, said before it opened, doesn't drop it.
     expect(store.get().terminals.map((one) => [one.id, one.opening])).toEqual([[id, false]])
@@ -224,7 +225,7 @@ describe('the status line’s store', () => {
     expect(store.get().raised).toBe(true)
     store.dismiss({ kind: 'terminal', id: 'term_000001' })
     expect(store.get()).toMatchObject({ terminals: [], raised: false, chosen: null })
-    expect(client.closeTerminal).toHaveBeenCalledWith('term_000001')
+    expect(client.closeTerminal).toHaveBeenCalledWith({ id: 'term_000001' })
   })
 
   it('brings a terminal back with a line, drawn again from what it kept, where the runtime didn’t close it', async () => {
@@ -252,7 +253,7 @@ describe('the status line’s store', () => {
     const store = makeFootStore(client, said, {}, 'proj_1')
     await waitFor(() => expect(store.get().terminals).toHaveLength(1))
     store.dismiss({ kind: 'terminal', id: 'term_000001' })
-    await waitFor(() => expect(client.closeTerminal).toHaveBeenCalledWith('term_000001'))
+    await waitFor(() => expect(client.closeTerminal).toHaveBeenCalledWith({ id: 'term_000001' }))
     // A list said before the runtime closed it still names it: it stays closed here.
     said.say({ _tag: 'Terminals', projectId: 'proj_1', terminals: [shell({})] })
     expect(store.get()).toMatchObject({ terminals: [], problem: null })
@@ -270,10 +271,10 @@ describe('the status line’s store', () => {
     said.say({ _tag: 'Launches', projectId: 'other', launches: [] })
     expect(store.get().launches).toHaveLength(2)
     store.dismiss({ kind: 'run', id: 'launch_sb' })
-    expect(client.clearLaunch).toHaveBeenCalledWith('launch_sb')
+    expect(client.clearLaunch).toHaveBeenCalledWith({ id: 'launch_sb' })
     store.dismiss({ kind: 'run', id: 'launch_ios' })
     expect(store.get().launches).toEqual([])
-    expect(client.stopLaunch).toHaveBeenCalledWith('launch_ios')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'launch_ios' })
     await waitFor(() => expect(store.get().problem).toBe('It had already stopped.'))
     expect(store.get().launches.map((one) => one.id)).toEqual(['launch_ios'])
   })

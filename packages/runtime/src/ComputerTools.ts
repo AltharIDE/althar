@@ -1,9 +1,10 @@
 import { Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Duration, Effect, Layer, Schedule } from 'effect'
+import { Context, type Crypto, Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { Artifacts } from './Artifacts'
+import { Background } from './Background'
 import { RuntimeConfig } from './Config'
 import { ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
@@ -29,15 +30,20 @@ export class ComputerTools extends Context.Service<ComputerTools, object>()('@al
           owners.delete(owner.taskId)
           computerEnded(owner)
         }
-        yield* Effect.gen(function* () {
-          if (owners.size === 0) return
-          const checking = [...owners.values()]
-          const live = yield* sql<{ id: string }>`
-            SELECT id FROM turn_deliveries WHERE id IN ${sql.in(checking.map((one) => one.turnId))} AND state = 'delivered'
-          `.pipe(Effect.orElseSucceed(() => []))
-          const active = new Set(live.map((one) => one.id))
-          for (const owner of checking) if (!active.has(owner.turnId)) release(owner)
-        }).pipe(Effect.repeat(Schedule.spaced(Duration.seconds(1))), Effect.forkScoped)
+        yield* (yield* Background).every(
+          'ComputerTools.release',
+          Duration.seconds(1),
+          Effect.gen(function* () {
+            if (owners.size === 0) return
+            const checking = [...owners.values()]
+            const live = yield* sql<{ id: string }>`
+              SELECT id FROM turn_deliveries WHERE id IN ${sql.in(checking.map((one) => one.turnId))} AND state = 'delivered'
+            `.pipe(Effect.orElseSucceed(() => []))
+            const active = new Set(live.map((one) => one.id))
+            for (const owner of checking) if (!active.has(owner.turnId)) release(owner)
+          }),
+          { first: 'now' },
+        )
       }
 
       yield* tools.serve(

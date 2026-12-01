@@ -1,10 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback } from 'react'
 
-import type { AppSettings } from '@althar/contracts'
-
-import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
+import { useSetting } from './useSetting'
 
 /*
  * Whether every automation is paused, as Settings shows and changes it: none
@@ -24,27 +21,16 @@ export interface AutomationsPausedModel {
 /** Null until the settings are read. */
 export const useAutomationsPaused = (): AutomationsPausedModel | null => {
   const { client, cache } = useServices()
-  const settings = useQuery(reads(client).settings()).data
-  const [failed, setFailed] = useState(false)
-  // Changes in the order they were made: only the latest failing reads again.
-  const made = useRef(0)
-
+  const { settings, failed, change } = useSetting()
   const set = useCallback(
-    (on: boolean) => {
-      const at = ++made.current
-      cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, automationsPaused: on }))
-      setFailed(false)
-      client.setAutomationsPaused(on).then(
+    (on: boolean) =>
+      change(
+        (was) => ({ ...was, automationsPaused: on }),
+        () => client.setAutomationsPaused({ paused: on }),
         // Every project's automations say whether they are all paused.
         () => void cache.invalidateQueries({ queryKey: ['automations'] }),
-        () => {
-          if (at !== made.current) return
-          void cache.refetchQueries({ queryKey: keys.settings })
-          setFailed(true)
-        },
-      )
-    },
-    [cache, client],
+      ),
+    [cache, change, client],
   )
 
   return settings === undefined ? null : { on: settings.automationsPaused, failed, set }

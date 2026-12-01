@@ -55,22 +55,22 @@ describe('pairing a phone from the homes menu', () => {
     let on = false
     let paired = false
     const { client } = fakeClient({
-      phoneAccess: vi.fn(async () => ({ origin: on ? 'https://studio-mac.local:6769' : null, switchable: true, on })),
-      setPhoneAccess: vi.fn(async (wanted: boolean) => {
+      getPhoneAccess: vi.fn(async () => ({ origin: on ? 'https://studio-mac.local:6769' : null, switchable: true, on })),
+      setPhoneAccess: vi.fn(async ({ on: wanted }: { on: boolean }) => {
         on = wanted
         return { origin: 'https://studio-mac.local:6769', switchable: true, on }
       }),
       createPairingCode: vi.fn(async () => made()),
-      pairingStatus: vi.fn(async () =>
+      getPairingStatus: vi.fn(async () =>
         paired ? { state: 'paired' as const, device: iPhone } : { state: 'waiting' as const, expiresAt: Date.now() + 300_000 },
       ),
-      pairedDevices: vi.fn(async () => ({ clients: paired ? [iPhone, pixel] : [pixel], next: null })),
+      listClientDevices: vi.fn(async () => ({ clients: paired ? [iPhone, pixel] : [pixel], next: null })),
     })
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     withServices(<PhonesDialog home="This Mac" onClose={() => undefined} />, client)
     await user.click(await screen.findByRole('button', { name: 'Let phones in' }))
-    expect(client.setPhoneAccess).toHaveBeenCalledWith(true)
+    expect(client.setPhoneAccess).toHaveBeenCalledWith({ on: true })
     expect(await screen.findByText('Scan it with your phone’s camera')).toBeTruthy()
     expect(screen.getByText(code)).toBeTruthy()
     expect(screen.getByText('Phones on the same Wi-Fi reach it, at studio-mac.local.')).toBeTruthy()
@@ -83,10 +83,10 @@ describe('pairing a phone from the homes menu', () => {
 
   it('takes a phone off at once, and puts it back with the home’s reason when it refuses', async () => {
     const { client } = fakeClient({
-      phoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
+      getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
       createPairingCode: vi.fn(async () => made()),
-      pairedDevices: vi.fn(async () => ({ clients: [pixel], next: null })),
-      removePairedDevice: vi.fn(async () => {
+      listClientDevices: vi.fn(async () => ({ clients: [pixel], next: null })),
+      revokeConnectionDevice: vi.fn(async () => {
         throw new ApiError({ reason: 'ClientNotFound', message: 'Choose a connection device registered on this home.' })
       }),
     })
@@ -95,14 +95,14 @@ describe('pairing a phone from the homes menu', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
     const asking = within(screen.getByRole('dialog', { name: 'Remove Pixel 9?' }))
     await userEvent.click(asking.getByRole('button', { name: 'Remove' }))
-    expect(client.removePairedDevice).toHaveBeenCalledWith(pixel.deviceId)
+    expect(client.revokeConnectionDevice).toHaveBeenCalledWith({ deviceId: pixel.deviceId })
     expect(await screen.findByText('Choose a connection device registered on this home.')).toBeTruthy()
     expect(screen.getByText('Pixel 9')).toBeTruthy()
   })
 
   it('says why a window that may not make codes can’t, with nothing to try again', async () => {
     const { client } = fakeClient({
-      phoneAccess: vi.fn(async () => {
+      getPhoneAccess: vi.fn(async () => {
         throw new ApiError({ reason: 'Forbidden', message: 'Pair and remove devices from a window over SSH, or on the home itself.' })
       }),
     })
@@ -112,7 +112,7 @@ describe('pairing a phone from the homes menu', () => {
   })
 
   it('shows a remote home’s setup command where its host doesn’t take phones', async () => {
-    const { client } = fakeClient({ phoneAccess: vi.fn(async () => ({ origin: null, switchable: false, on: false })) })
+    const { client } = fakeClient({ getPhoneAccess: vi.fn(async () => ({ origin: null, switchable: false, on: false })) })
     withServices(<PhonesDialog home="studio" onClose={() => undefined} />, client)
     expect(await screen.findByText('studio doesn’t take phones yet')).toBeTruthy()
     await waitFor(() => expect(client.createPairingCode).not.toHaveBeenCalled())
@@ -121,10 +121,10 @@ describe('pairing a phone from the homes menu', () => {
   it('puts back each device whose removal the home refused, however the answers cross', async () => {
     const answers: Array<() => void> = []
     const { client } = fakeClient({
-      phoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
+      getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
       createPairingCode: vi.fn(async () => made()),
-      pairedDevices: vi.fn(async () => ({ clients: [iPhone, pixel], next: null })),
-      removePairedDevice: vi.fn(
+      listClientDevices: vi.fn(async () => ({ clients: [iPhone, pixel], next: null })),
+      revokeConnectionDevice: vi.fn(
         () =>
           new Promise<void>((_resolve, reject) => {
             answers.push(() => reject(new ApiError({ reason: 'Unavailable', message: 'The home is busy. Try again.' })))
@@ -150,14 +150,14 @@ describe('pairing a phone from the homes menu', () => {
   it('keeps a removed device hidden when the list can’t be read again after', async () => {
     let reads = 0
     const { client } = fakeClient({
-      phoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
+      getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
       createPairingCode: vi.fn(async () => made()),
-      pairedDevices: vi.fn(async () => {
+      listClientDevices: vi.fn(async () => {
         reads += 1
         if (reads > 1) throw new ApiError({ reason: 'Unavailable', message: 'The home didn’t answer.' })
         return { clients: [pixel], next: null }
       }),
-      removePairedDevice: vi.fn(async () => {}),
+      revokeConnectionDevice: vi.fn(async () => {}),
     })
     withServices(<PhonesDialog home="studio" onClose={() => undefined} />, client)
     await screen.findByText('Pixel 9')
@@ -170,23 +170,23 @@ describe('pairing a phone from the homes menu', () => {
 
   it('offers Stop letting phones in where phones are kept let in but the listener didn’t open', async () => {
     const { client } = fakeClient({
-      phoneAccess: vi.fn(async () => ({ origin: null, switchable: true, on: true })),
+      getPhoneAccess: vi.fn(async () => ({ origin: null, switchable: true, on: true })),
       setPhoneAccess: vi.fn(async () => {
         throw new ApiError({ reason: 'PhonesCantReach', message: 'Althar couldn’t save that. Try again.' })
       }),
     })
     withServices(<PhonesDialog home="This Mac" onClose={() => undefined} />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Stop letting phones in' }))
-    expect(client.setPhoneAccess).toHaveBeenCalledWith(false)
+    expect(client.setPhoneAccess).toHaveBeenCalledWith({ on: false })
     expect(await screen.findByText('Althar couldn’t save that. Try again.')).toBeTruthy()
   })
 
   it('asks the home once more when its count reaches 0, and hears a phone that paired in the last second', async () => {
     let asked = 0
     const { client } = fakeClient({
-      phoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
+      getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
       createPairingCode: vi.fn(async () => ({ ...made(), left: 200 })),
-      pairingStatus: vi.fn(async () => {
+      getPairingStatus: vi.fn(async () => {
         asked += 1
         return asked < 2 ? { state: 'waiting' as const, expiresAt: Date.now() + 100 } : { state: 'paired' as const, device: iPhone }
       }),
@@ -201,24 +201,28 @@ describe('pairing a phone from the homes menu', () => {
 
   it('says a code ran out only once the home does', async () => {
     const { client } = fakeClient({
-      phoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
+      getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
       createPairingCode: vi.fn(async () => ({ ...made(), left: 0 })),
-      pairingStatus: vi.fn(async () => ({ state: 'expired' as const })),
+      getPairingStatus: vi.fn(async () => ({ state: 'expired' as const })),
     })
     withServices(<PhonesDialog home="studio" onClose={() => undefined} />, client)
     expect(await screen.findByText('This code ran out')).toBeTruthy()
-    expect(client.pairingStatus).toHaveBeenCalled()
+    expect(client.getPairingStatus).toHaveBeenCalled()
   })
 
   it('stops letting phones in to This Mac at once', async () => {
     const { client } = fakeClient({
-      phoneAccess: vi.fn(async () => ({ origin: 'https://studio-mac.local:6769', switchable: true, on: true })),
-      setPhoneAccess: vi.fn(async (on: boolean) => ({ origin: on ? 'https://studio-mac.local:6769' : null, switchable: true, on })),
+      getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio-mac.local:6769', switchable: true, on: true })),
+      setPhoneAccess: vi.fn(async ({ on }: { on: boolean }) => ({
+        origin: on ? 'https://studio-mac.local:6769' : null,
+        switchable: true,
+        on,
+      })),
       createPairingCode: vi.fn(async () => made()),
     })
     withServices(<PhonesDialog home="This Mac" onClose={() => undefined} />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Stop letting phones in' }))
-    expect(client.setPhoneAccess).toHaveBeenCalledWith(false)
+    expect(client.setPhoneAccess).toHaveBeenCalledWith({ on: false })
     expect(await screen.findByRole('button', { name: 'Let phones in' })).toBeTruthy()
   })
 

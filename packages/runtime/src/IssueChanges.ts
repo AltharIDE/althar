@@ -12,7 +12,7 @@ import {
   unstarted,
 } from '@althar/connectors'
 import type { IssueChangesCard } from '@althar/contracts'
-import { type ActorId, Ids, type IssueChangeState, newId, type ProjectId } from '@althar/domain'
+import { type ActorId, Ids, type IssueChangeState, issueChangeLifecycle, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Clock, Context, type Crypto, Duration, Effect, Layer, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -27,7 +27,7 @@ import { anything, AskedFields, fieldSchema, readFields, type Wanted, wantedFiel
 import { Issues, keyRange } from './Issues'
 import { outward } from './outward'
 import { movesIssues, Policies } from './Policies'
-import { change, fact, timestamp } from './records'
+import { change, fact, type Move, move, timestamp } from './records'
 import { Sessions } from './Sessions'
 import { addItem, updateItem } from './threads'
 import { POOL, type Tool, type ToolAccess, ToolServer } from './ToolServer'
@@ -441,11 +441,15 @@ export class IssueChanges extends Context.Service<
           if (item !== undefined) yield* updateItem(row.projectId, item.id, cardOf(row))
         })
 
-      /** Changes a card if it stands as `when` needs, checked and changed in one transaction with its card, so two presses can't both apply it. */
+      /**
+       * Moves a card from one of `from` to `to` (`move`), in one transaction with its card, so two presses can't both apply
+       * it; its fact names the move.
+       */
       const transition = (
         changesId: string,
-        when: (row: Row) => boolean,
-        set: (row: Row, at: string) => Readonly<Record<string, unknown>>,
+        from: ReadonlyArray<IssueChangeState>,
+        to: IssueChangeState,
+        set: (row: Row, at: string) => Move<IssueChangeState>['set'],
         type: string,
         actorId: ActorId,
         payload?: (row: Row) => unknown,
@@ -455,9 +459,14 @@ export class IssueChanges extends Context.Service<
           return yield* sql.withTransaction(
             Effect.gen(function* () {
               const row = yield* load(changesId)
-              if (!when(row)) return { changed: false as const, row }
               const at = yield* timestamp
-              const revision = yield* change('issue_changes', changesId, { ...set(row, at), updatedAt: at })
+              const revision = yield* move(issueChangeLifecycle, 'issue_changes', changesId, {
+                from,
+                to,
+                set: { ...set(row, at), updatedAt: at },
+                by: `IssueChanges.${type}`,
+              })
+              if (revision === undefined) return { changed: false as const, row }
               const after = yield* load(changesId)
               yield* fact({
                 projectId: row.projectId,
@@ -693,13 +702,13 @@ export class IssueChanges extends Context.Service<
           })
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not show a task’s issue as it now stands', cause)))
 
-      const open = (row: Row) => row.state === 'pending' || row.state === 'failed'
+      const open: ReadonlyArray<IssueChangeState> = ['pending', 'failed']
       const closed = (row: Row) => new ChangesClosed({ changesId: row.id, state: row.state })
 
       const apply: IssueChanges['Service']['apply'] = (changesId, actorId) =>
         provide(
           Effect.gen(function* () {
-            const marked = yield* transition(changesId, open, () => ({ state: 'applying', error: null }), 'issue_change.applying', actorId)
+            const marked = yield* transition(changesId, open, 'applying', () => ({ error: null }), 'issue_change.applying', actorId)
             if (!marked.changed) return marked.row.state === 'applying' ? cardOf(marked.row) : yield* closed(marked.row)
             const row = marked.row
             const before = decodeEntries(row.changes)
@@ -729,10 +738,10 @@ export class IssueChanges extends Context.Service<
               )
             const ended = yield* transition(
               changesId,
-              (now) => now.state === 'applying',
+              ['applying'],
+              failed.length === 0 ? 'applied' : 'failed',
               (_, at) => ({
                 changes: JSON.stringify(after),
-                state: failed.length === 0 ? 'applied' : 'failed',
                 error:
                   failed.length === 0
                     ? null
@@ -775,7 +784,8 @@ export class IssueChanges extends Context.Service<
             const result = yield* transition(
               changesId,
               open,
-              (_, at) => ({ state: 'discarded', error: null, decidedAt: at }),
+              'discarded',
+              (_, at) => ({ error: null, decidedAt: at }),
               'issue_change.discarded',
               actorId,
             )
@@ -1033,8 +1043,9 @@ export class IssueChanges extends Context.Service<
           for (const card of stuck)
             yield* transition(
               card.id,
-              (row) => row.state === 'applying',
-              () => ({ state: 'failed', error: 'Althar closed while applying these. Applying them again is safe.' }),
+              ['applying'],
+              'failed',
+              () => ({ error: 'Althar closed while applying these. Applying them again is safe.' }),
               'issue_change.failed',
               instance.systemId,
               (row) => ({ error: row.error }),

@@ -245,7 +245,7 @@ export function ChangeTeam({
     // Its countdown stops while its team is changed, and a small change's wait for a free agent or its checkout with it: held, it
     // starts when the person says. Where the hold finds it begun already, its team changes as a running task's does.
     if (first !== null && firstPlan !== null && holdsFor(first) && holding.current === null) {
-      holding.current = client.holdPlan(firstPlan.id).then((held) => {
+      holding.current = client.holdPlan({ planId: firstPlan.id }).then((held) => {
         lost.current = held === false
         setHold(held === false ? 'lost' : 'held')
       })
@@ -305,12 +305,12 @@ export function ChangeTeam({
         // A live session may have moved since this dialog opened. Only the steps the person touched are a new choice.
         const changed = steps.filter((step) => edits[step.key] !== undefined)
         if (changed.length > 0) {
-          await client.changeTeam(now.taskId, changed)
+          await client.changeTeam({ taskId: now.taskId, steps: changed })
           onSaved?.(changed)
         }
       } else {
-        await client.changePlan(plan.id, steps, ending)
-        if (andStart) await client.startPlan(plan.id)
+        await client.changePlan({ planId: plan.id, steps, end: ending })
+        if (andStart) await client.startPlan({ planId: plan.id })
       }
       void cache.invalidateQueries({ queryKey: keys.board(projectId) })
       onClose()

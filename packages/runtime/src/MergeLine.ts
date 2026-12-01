@@ -7,6 +7,7 @@ import type { Ledger } from '@althar/persistence-sqlite'
 import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Schema, Scope } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { keepUpdate } from './branchUpdates'
 import { touchTask } from './cards'
 import { Changes } from './Changes'
@@ -2143,8 +2144,8 @@ export class MergeLine extends Context.Service<
 
       const every = (yield* RuntimeConfig).mergeLineEvery ?? LINE_EVERY
       if (Duration.isFinite(every))
-        yield* Effect.forkScoped(
-          Effect.forever(Effect.andThen(Effect.raceFirst(Queue.take(poke), Effect.as(Effect.sleep(every), true)), tick())),
+        yield* (yield* Background).run('MergeLine.tick', (loop) =>
+          Effect.forever(Effect.andThen(Effect.raceFirst(Queue.take(poke), Effect.as(loop.sleep(every), true)), loop.round(tick()))),
         )
 
       return MergeLine.of({ tick, press, unpress })

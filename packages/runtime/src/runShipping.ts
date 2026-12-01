@@ -28,6 +28,7 @@ import { makeKeyedLock } from './keyedLock'
 import { quickIn } from './kinds'
 import type { LeftBehind } from './LeftBehind'
 import type { MergeReviews } from './MergeReviews'
+import { moveAttempt } from './nodeAttempts'
 import { roundsNow } from './plansAndReviews'
 import { reviewedCommit } from './pullRequestReview'
 import { nameOf } from './pullRequestWords'
@@ -901,11 +902,14 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
                     JOIN workflow_executions e ON e.id = n.execution_id WHERE e.run_id = ${last.id}
                       AND a.state NOT IN ('succeeded', 'failed', 'cancelled', 'superseded')`
               for (const attempt of attempts) {
-                const revision = yield* change('node_attempts', attempt.id, {
-                  state: 'cancelled',
-                  holdReason: null,
-                  output: JSON.stringify({ ...(JSON.parse(attempt.output ?? '{}') as object), stopped: true, replacedByShip: runId }),
-                  endedAt: at,
+                const revision = yield* moveAttempt(attempt.id, {
+                  to: 'cancelled',
+                  set: {
+                    holdReason: null,
+                    output: JSON.stringify({ ...(JSON.parse(attempt.output ?? '{}') as object), stopped: true, replacedByShip: runId }),
+                    endedAt: at,
+                  },
+                  by: 'runShipping.ship',
                 })
                 yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
                 yield* fact({
@@ -1063,7 +1067,11 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
         sql.withTransaction(
           Effect.gen(function* () {
             const admission = yield* admit(run, 'publish', 0, { end, ships: true })
-            const revision = yield* change('node_attempts', admission.attemptId, { state: 'running', startedAt: yield* timestamp })
+            const revision = yield* moveAttempt(admission.attemptId, {
+              to: 'running',
+              set: { startedAt: yield* timestamp },
+              by: 'runShipping.shipEnding',
+            })
             yield* fact({
               projectId: run.projectId,
               aggregateType: 'node_attempt',

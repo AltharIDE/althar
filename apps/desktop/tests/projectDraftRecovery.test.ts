@@ -151,7 +151,7 @@ it('prepares a discovered unborn repository at its own path and opens it without
   at.store.change(at.draft.id, (now) => ({ ...now, way: 'clone', clones: [clone] }))
   await at.actions.create('clay', plan)
   expect(at.client.cloneRepository).not.toHaveBeenCalled()
-  expect(at.client.prepareFolder).toHaveBeenCalledWith(expect.any(String), '/existing/repo')
+  expect(at.client.prepareFolder).toHaveBeenCalledWith({ grant: expect.any(String), path: '/existing/repo' })
   expect(at.client.openProject).toHaveBeenCalledOnce()
 })
 
@@ -198,7 +198,7 @@ it('keeps the chosen clone place after a cancelled picker, and clones there inst
   expect(at.store.get()?.cloneInto).toEqual(place)
   at.store.change(at.draft.id, (now) => ({ ...now, way: 'clone', clones: [{ ...clone, here: null }] }))
   await at.actions.create('clay', plan)
-  expect(at.client.cloneRepository).toHaveBeenCalledWith('grant_place', clone.from)
+  expect(at.client.cloneRepository).toHaveBeenCalledWith({ grant: 'grant_place', from: clone.from })
   expect(at.host.clonePlace).not.toHaveBeenCalled()
 })
 
@@ -219,11 +219,11 @@ it('clones each chosen into one place, asked for once, makes the project of them
   expect(at.client.openProject).not.toHaveBeenCalled()
   // Again: only the one left is cloned, and the project is made of both, in the order chosen.
   expect(await at.actions.create('clay', plan)).not.toBeNull()
-  expect(vi.mocked(at.client.cloneRepository).mock.calls.map(([, from]) => from)).toEqual([clone.from, other.from, other.from])
+  expect(vi.mocked(at.client.cloneRepository).mock.calls.map(([{ from }]) => from)).toEqual([clone.from, other.from, other.from])
   expect(at.host.clonePlace).toHaveBeenCalledTimes(2)
   expect(at.client.openProject).toHaveBeenCalledWith(
-    'grant_repo',
     expect.objectContaining({
+      grant: 'grant_repo',
       repositories: [
         { grant: 'grant_repo', path: '/Users/ada/code/repo' },
         { grant: 'grant_web', path: '/Users/ada/code/web' },
@@ -239,8 +239,8 @@ it('clones two of one name into folders of their own, the later one by its owner
   at.store.change(at.draft.id, (now) => ({ ...now, way: 'clone', clones: [one, two] }))
   expect(await at.actions.create('clay', plan)).not.toBeNull()
   expect(vi.mocked(at.client.cloneRepository).mock.calls).toEqual([
-    ['grant_code', one.from],
-    ['grant_code', two.from, 'org-b-api'],
+    [{ grant: 'grant_code', from: one.from }],
+    [{ grant: 'grant_code', from: two.from, folder: 'org-b-api' }],
   ])
   expect(at.store.get()?.folders.map((folder) => folder.path)).toEqual(['/Users/ada/code/api', '/Users/ada/code/org-b-api'])
 })
@@ -258,7 +258,7 @@ it('keeps a clone that landed though making it ready failed, and makes it ready 
   expect(at.store.get()?.folders).toMatchObject([{ path: '/Users/ada/code/repo', grant: 'grant_repo', came: 'clone', clone: 'clone' }])
   expect(await at.actions.create('clay', plan)).not.toBeNull()
   expect(at.client.cloneRepository).toHaveBeenCalledOnce()
-  expect(at.client.prepareFolder).toHaveBeenLastCalledWith('grant_repo', '/Users/ada/code/repo')
+  expect(at.client.prepareFolder).toHaveBeenLastCalledWith({ grant: 'grant_repo', path: '/Users/ada/code/repo' })
   expect(at.store.get()?.folders).toMatchObject([{ git: 'ready' }])
 })
 
@@ -279,7 +279,7 @@ it('names each clone a folder no other takes, the owner’s name taken too, and 
       .mockImplementationOnce(async () => ({ grant: 'grant_api', path: '/Users/ada/code/api' }))
       .mockImplementationOnce(async () => ({ grant: 'grant_org-b-api', path: '/Users/ada/code/org-b-api' }))
       .mockRejectedValueOnce(new ApiError({ reason: 'CloneRefused', why: 'denied', message: 'Denied' }))
-      .mockImplementation(async (_grant: string, _from: unknown, folder?: string) => ({
+      .mockImplementation(async ({ folder }: { folder?: string }) => ({
         grant: `grant_${folder}`,
         path: `/Users/ada/code/${folder}`,
       })),
@@ -287,7 +287,7 @@ it('names each clone a folder no other takes, the owner’s name taken too, and 
   at.store.change(at.draft.id, (now) => ({ ...now, way: 'clone', clones: [a, c, b] }))
   expect(await at.actions.create('clay', plan)).toBeNull()
   expect(await at.actions.create('clay', plan)).not.toBeNull()
-  expect(vi.mocked(at.client.cloneRepository).mock.calls.map(([, from, folder]) => [from, folder])).toEqual([
+  expect(vi.mocked(at.client.cloneRepository).mock.calls.map(([{ from, folder }]) => [from, folder])).toEqual([
     [a.from, undefined],
     [c.from, undefined],
     [b.from, 'org-b-api-2'],

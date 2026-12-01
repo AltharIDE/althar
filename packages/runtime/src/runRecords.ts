@@ -14,6 +14,7 @@ import type { Connections } from './Connections'
 import type { Connectivity } from './Connectivity'
 import { GitFailed, PushRefused } from './errors'
 import { EvidenceGiven, PictureGiven } from './evidence'
+import type { FollowUps } from './FollowUps'
 import { treeOf } from './git'
 import type { Instance } from './Instance'
 import type { Issues } from './Issues'
@@ -339,6 +340,7 @@ export type Store =
   | Crypto.Crypto
   | Ledger
   | Live
+  | FollowUps
   | Changes
   | Issues
   | Limits

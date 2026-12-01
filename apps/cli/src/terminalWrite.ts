@@ -25,3 +25,16 @@ export const terminalWrite = (output: Writable, text: string) =>
       output.off('error', failed)
     })
   })
+
+/**
+ * Leaves with `code` once what was written to each output has gone out: to a pipe, a write can wait in the process, and
+ * leaving at once drops it.
+ */
+export const exitWhenWritten = async (
+  code: number,
+  outputs: ReadonlyArray<Writable> = [process.stdout, process.stderr],
+  exit: (code: number) => void = (code) => process.exit(code),
+) => {
+  for (const output of outputs) await new Promise<void>((resolve) => output.write('', () => resolve()))
+  exit(code)
+}

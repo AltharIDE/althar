@@ -9,7 +9,7 @@ import { attachedSession, attachmentFailure, startCommand, type AttachedApi } fr
 import { parseAttachmentOptions } from '../src/attachmentOptions'
 import { attachmentLines } from '../src/attachmentInput'
 import { attachmentPrinter, terminalText } from '../src/attachmentPrinter'
-import { terminalWrite } from '../src/terminalWrite'
+import { exitWhenWritten, terminalWrite } from '../src/terminalWrite'
 
 const homeId = `home_${'1'.repeat(32)}`
 const threadId = `thr_${'2'.repeat(32)}`
@@ -345,5 +345,19 @@ describe('attached CLI', () => {
     assert.include((await Effect.runPromise(Effect.flip(terminalWrite(output, 'ignored')))).message, 'closed')
     const broken = new Writable({ write: (_bytes, _encoding, done) => done(new Error('private output failure')) })
     assert.strictEqual((await Effect.runPromise(Effect.flip(terminalWrite(broken, 'hello')))).message, 'Terminal output closed.')
+  })
+
+  it('leaves once what was written has gone out', async () => {
+    // An output whose writes go out only when the test says, as a pipe nobody has read yet holds them.
+    const waiting: Array<() => void> = []
+    const output = new Writable({ write: (_bytes, _encoding, done) => void waiting.push(() => done()) })
+    output.write('the last line\n')
+    const left: Array<number> = []
+    const leaving = exitWhenWritten(1, [output], (code) => void left.push(code))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.deepStrictEqual(left, [])
+    while (waiting.length > 0) waiting.shift()?.()
+    await leaving
+    assert.deepStrictEqual(left, [1])
   })
 })

@@ -3,8 +3,9 @@ import { hostname, homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { API_VERSION } from '@althar/contracts'
-import { Context, Effect, Layer, Scope } from 'effect'
-import { Instance, listenLocalApi, listenNetworkApi, Projects, Runtime, serveRelay, services, signInsOf } from '@althar/runtime'
+import { Effect, type Layer, Scope } from 'effect'
+import { type Secrets, signInsOf } from '@althar/runtime'
+import { type HostOptions as RuntimeOptions, startHost } from '@althar/runtime/host'
 
 import { configuredHome } from './configuration'
 import { readRelayPassFile } from './relay'
@@ -17,7 +18,7 @@ import { HOST_VERSION } from './version'
 
 export { HOST_VERSION } from './version'
 export type HostDependencies = Pick<
-  Runtime.RuntimeLayerOptions,
+  RuntimeOptions,
   'agents' | 'connectors' | 'agentSearch' | 'agentConfigs' | 'usage' | 'fetch' | 'workers'
 > & { readonly maintenanceToken?: string }
 export interface HomeReady {
@@ -36,9 +37,9 @@ export interface HomeReady {
  */
 const signIns = () => signInsOf(__ALTHAR_SIGN_IN__, process.env)
 
-const runtime = (options: HostOptions, secrets: Layer.Layer<import('@althar/runtime').Secrets>, dependencies: HostDependencies) => {
+const runtime = (options: HostOptions, secrets: Layer.Layer<Secrets>, dependencies: HostDependencies) => {
   const { maintenanceToken, ...runtimeDependencies } = dependencies
-  return services({
+  return startHost({
     database: join(options.profile, 'althar.sqlite'),
     backups: join(options.profile, 'backups'),
     worktreeRoot: options.worktrees,
@@ -65,17 +66,10 @@ export const initializeHome = (given: HostOptions, dependencies: HostDependencie
       const options = yield* configuredHome(given, true)
       yield* initializeVault(options)
       const vault = yield* openVault(options)
-      const context = yield* Layer.build(runtime(options, vault.secrets, dependencies))
-      const instance = Context.get(context, Instance)
-      const projects = Context.get(context, Projects)
-      const opened = yield* Effect.forEach(options.projects, (path) =>
-        Effect.gen(function* () {
-          const envelope = yield* Runtime.envelope('project.open', { path }).pipe(Effect.provideContext(context))
-          return yield* projects.open({ path, envelope })
-        }),
-      )
+      const host = yield* runtime(options, vault.secrets, dependencies)
+      const opened = yield* Effect.forEach(options.projects, (path) => host.openProject(path))
       return {
-        homeId: instance.homeId,
+        homeId: host.homeId,
         profile: options.profile,
         worktrees: options.worktrees,
         projects: opened.map((project) => project.projectId),
@@ -122,21 +116,18 @@ export const serveHome = (
               return opened
             }),
         )
-      const context = yield* Layer.build(
-        runtime(options, vault.secrets, {
-          ...dependencies,
-          workers,
-        }),
-      )
-      const instance = Context.get(context, Instance)
+      const host = yield* runtime(options, vault.secrets, {
+        ...dependencies,
+        workers,
+      })
       const network = yield* readNetworkConfiguration(options.profile)
       let networkFingerprint: string | undefined
       if (network !== undefined) {
         const files = yield* networkFiles(options, network, 'load')
         yield* Effect.gen(function* () {
-          if (files.approvalKeys !== undefined && files.approvalKeys.homeId !== instance.homeId)
+          if (files.approvalKeys !== undefined && files.approvalKeys.homeId !== host.homeId)
             return yield* new HostError({ code: 'InvalidConfig', message: 'The approval keys belong to a different home.' })
-          yield* listenNetworkApi({
+          yield* host.listenNetwork({
             ...files.config,
             certificate: files.certificate,
             key: files.key,
@@ -146,28 +137,30 @@ export const serveHome = (
           // Phones in through Althar's relay too, to the same certificate and key, where it is configured.
           const relay = files.relay
           if (relay !== undefined)
-            yield* serveRelay({
-              certificate: files.certificate,
-              key: files.key,
-              domain: relay.domain,
-              relayKey: relay.key,
-              pass: relay.pass,
-              software: `althar-host ${HOST_VERSION}`,
-              renewal: readRelayPassFile(relay.passPath),
-              ...(relay.ca === undefined ? {} : { ca: relay.ca }),
-            }).pipe(Effect.mapError((error) => new HostError({ code: 'InvalidConfig', message: error.message })))
-        }).pipe(Effect.provideContext(context), Effect.ensuring(Effect.sync(() => files.key.fill(0))))
+            yield* host
+              .serveRelay({
+                certificate: files.certificate,
+                key: files.key,
+                domain: relay.domain,
+                relayKey: relay.key,
+                pass: relay.pass,
+                software: `althar-host ${HOST_VERSION}`,
+                renewal: readRelayPassFile(relay.passPath),
+                ...(relay.ca === undefined ? {} : { ca: relay.ca }),
+              })
+              .pipe(Effect.mapError((error) => new HostError({ code: 'InvalidConfig', message: error.message })))
+        }).pipe(Effect.ensuring(Effect.sync(() => files.key.fill(0))))
         networkFingerprint = files.networkFingerprint
       }
-      homeId = instance.homeId
+      homeId = host.homeId
       // The home's own worker port falls back to a free one where it is taken; an operator's configured listener that
       // can't start stops the home, as it always has, rather than leave it serving without the workers it was set up for.
-      worker = yield* listenWorkers(options, instance.homeId)
+      worker = yield* listenWorkers(options, host.homeId)
       keepRuns()
-      const endpoint = yield* listenLocalApi(options.profile, networkFingerprint).pipe(Effect.provideContext(context))
+      const endpoint = yield* host.listenLocal(options.profile, networkFingerprint)
       yield* ready({
         homeId: endpoint.homeId,
-        hostDeviceId: instance.deviceId,
+        hostDeviceId: host.deviceId,
         apiVersion: API_VERSION,
         version: HOST_VERSION,
         pid: process.pid,

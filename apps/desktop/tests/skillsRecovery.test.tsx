@@ -44,7 +44,15 @@ describe('a skill update that needs another try', () => {
     expect(result.current.card).toBeNull()
     expect(result.current.available).toEqual([])
     expect(result.current.unchecked).toHaveLength(1)
-    expect(client.approveSkill).toHaveBeenCalledWith(skillCard, false)
+    expect(client.approveSkill).toHaveBeenCalledWith({
+      id: skillCard.id,
+      repo: skillCard.source.repo,
+      ref: skillCard.source.ref,
+      sha: skillCard.source.sha,
+      subpath: skillCard.source.subpath,
+      treeHash: skillCard.treeHash,
+      replace: false,
+    })
   })
 
   it('lets a failed quiet check be tried explicitly, and says why that attempt failed', async () => {

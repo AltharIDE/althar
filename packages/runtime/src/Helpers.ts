@@ -4,10 +4,11 @@ import { basename, dirname, join } from 'node:path'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { removeFully } from '@althar/provider-adapters'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schedule, Stream } from 'effect'
+import { Clock, Context, type Crypto, Duration, Effect, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { Accounts } from './Accounts'
+import { Background } from './Background'
 import { touchTask } from './cards'
 import { type Agents, RuntimeConfig } from './Config'
 import { Connectivity } from './Connectivity'
@@ -21,7 +22,9 @@ import { usableModels } from './usableModels'
 import { envelope } from './envelope'
 import { commitTree, git, treeOf } from './git'
 import { scratchOf } from './firstWrite'
+import { FollowUps } from './FollowUps'
 import { Instance } from './Instance'
+import { makeKeyedLock } from './keyedLock'
 import { Live, type LiveEvent } from './Live'
 import { timestamp } from './records'
 import { Sessions } from './Sessions'
@@ -49,7 +52,18 @@ import { taskWorker } from './workerExecution'
  */
 
 type Models = Agents | ModelsService | ModelFacts | SignIns | Installs | Limits | Accounts | PlanUsage
-type Store = SqlClient.SqlClient | Instance | Sessions | Ledger | Crypto.Crypto | Live | ToolServer | Connectivity | Models | RuntimeConfig
+type Store =
+  | SqlClient.SqlClient
+  | Instance
+  | Sessions
+  | Ledger
+  | Crypto.Crypto
+  | Live
+  | FollowUps
+  | ToolServer
+  | Connectivity
+  | Models
+  | RuntimeConfig
 
 /** How many of a task's helpers may be at work or waiting for a place (four at work at once: Busy.ts), and in its life. */
 export const HELPERS_AT_WORK_OR_WAITING = 10
@@ -116,6 +130,8 @@ export class Helpers extends Context.Service<
       const instance = yield* Instance
       const sessions = yield* Sessions
       const live = yield* Live
+      const followUps = yield* FollowUps
+      const scope = yield* Effect.scope
       const toolServer = yield* ToolServer
       const workerPlatform = (yield* RuntimeConfig).workers
       // A failing service is tried again after each of a step's pauses (ADR-060): 15 s, 1 min, 4 min.
@@ -327,13 +343,20 @@ export class Helpers extends Context.Service<
           return { ref, head, from: row.snapshot }
         }).pipe(Effect.orElseSucceed(() => undefined))
 
+      /* Deliveries of a helper's result, one at a time by helper. */
+      const delivering = makeKeyedLock()
+
       /**
        * A helper's turn ended, and it is done: its last message is its result, kept on its thread and as a file in the lead's
-       * scratch folder, then queued to the lead as quiet news, which starts a lead that stopped. Its session ends.
+       * scratch folder, then queued to the lead as quiet news, which starts a lead that stopped. Its session ends. Brought
+       * once: two of its turns' ends, or one given again after a restart, may each have waited for it to be done; the one that
+       * marks it done tells its lead, and one after it finds it done already.
        */
       const deliver = (helper: HelperRow & { readonly taskId: string; readonly projectId: ProjectId }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
+          const [still] = yield* sql<{ state: string }>`SELECT state FROM helpers WHERE id = ${helper.id}`
+          if (still?.state !== 'working') return
           const [said] = yield* sql<{ content: string }>`
             SELECT content FROM thread_items WHERE thread_id = ${helper.threadId} AND kind = 'agent_message'
             ORDER BY sequence DESC LIMIT 1`
@@ -361,7 +384,7 @@ export class Helpers extends Context.Service<
               writeFileSync(path, `# ${helper.name}\n\n${result}\n`)
             }).pipe(Effect.ignore)
           }
-          yield* ended(helper.id, 'done', result)
+          if (!(yield* ended(helper.id, 'done', result))) return
           yield* sessions.stop(helper.threadId).pipe(Effect.ignore)
           if (lead === undefined) return
           const words = result.split(/\s+/)
@@ -375,7 +398,7 @@ export class Helpers extends Context.Service<
           })
           if (Option.isNone(yield* sessions.running(lead.id))) yield* sessions.startLast(lead.id).pipe(Effect.ignore)
           yield* touchTask(helper.taskId)
-        })
+        }).pipe((delivery) => delivering.withLock(helper.id, delivery))
 
       /** Tries a helper's failing service again, by turn: how many times it has, kept for this run of Althar. */
       const tries = new Map<string, number>()
@@ -451,7 +474,12 @@ export class Helpers extends Context.Service<
           )
         })
 
-      const heard = (event: LiveEvent) =>
+      /**
+       * A helper's turn ended, or its session went. After a restart, one at work is carried on as Althar starts (`carryOn`),
+       * so of a turn's end an earlier launch didn't follow only its result goes to its lead: safe twice, as a helper's result
+       * goes once, as it stops being at work.
+       */
+      const heard = (event: LiveEvent, afterRestart = false) =>
         Effect.gen(function* () {
           if (event._tag !== 'TurnEnded' && event._tag !== 'SessionEnded') return
           const sql = yield* SqlClient.SqlClient
@@ -479,14 +507,19 @@ export class Helpers extends Context.Service<
             return yield* touchTask(helper.taskId)
           }
           // A turn that failed on its service is tried again, then its lead hears; one stopped is the stopper's to say.
-          if (event.state === 'failed') return yield* turnFailed(helper, event.errorClass, event.failure)
+          if (event.state === 'failed') {
+            if (!afterRestart) yield* turnFailed(helper, event.errorClass, event.failure)
+            return
+          }
           if (event.state === 'interrupted') return
           tries.delete(helper.id)
           // Done once nothing of its own is still at work.
-          yield* Effect.forkDetach(
+          yield* followUps.later(
+            'Helpers.deliver',
             Effect.andThen(sessions.untilIdle(helper.threadId, Duration.minutes(2)), provide(deliver(helper))).pipe(
               Effect.catchCause((cause) => Effect.logWarning('Could not bring a helper’s result to its lead', cause)),
             ),
+            scope,
           )
         })
 
@@ -518,11 +551,12 @@ export class Helpers extends Context.Service<
         for (const helper of late)
           yield* failedForGood(helper, 'it worked for its hour, its most, and was stopped. What it said is on its thread.')
       })
-      yield* Effect.forkScoped(
-        provide(overTime).pipe(
-          Effect.catchCause((cause) => Effect.logWarning('Could not look at helpers’ hours', cause)),
-          Effect.repeat(Schedule.spaced(HOUR_EVERY)),
-        ),
+      const background = yield* Background
+      yield* background.every(
+        'Helpers.hours',
+        HOUR_EVERY,
+        provide(overTime).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at helpers’ hours', cause))),
+        { first: 'now' },
       )
 
       /**
@@ -567,11 +601,13 @@ export class Helpers extends Context.Service<
         ),
       )
 
-      yield* Effect.forkScoped(
-        Stream.runForEach(yield* live.subscribe, (event) =>
-          provide(heard(event)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause))),
-        ),
-      )
+      const listened = (event: LiveEvent, afterRestart = false) =>
+        provide(heard(event, afterRestart)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause)))
+      // A helper's turn's end as what follows from it (FollowUps.ts), in its place among the sessions Live says went, which
+      // `Helpers.heard` hears.
+      yield* followUps.afterTurn('Helpers.afterTurn', (turn, { afterRestart }) => listened(turn, afterRestart), {
+        among: { name: 'Helpers.heard', events: yield* live.subscribe, heard: (event) => listened(event) },
+      })
 
       // A helper reads and works in its folder; it ships nothing, asks nothing and starts no helpers. Its lead's report waits
       // for its helpers: finish_step is refused while one works, naming each.

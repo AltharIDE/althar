@@ -70,7 +70,7 @@ describe('a task’s composer', () => {
     const client = mount()
     const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Tell Claude Code something' })
     await userEvent.type(composer, '/comp{Enter}')
-    await waitFor(() => expect(client.compact).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(client.compactContext).toHaveBeenCalledTimes(1))
     expect(composer.value).toBe('')
     expect(client.send).not.toHaveBeenCalled()
   })
@@ -79,7 +79,7 @@ describe('a task’s composer', () => {
     const client = mount()
     const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Tell Claude Code something' })
     await userEvent.type(composer, '/rename Retry the refund call{Enter}')
-    await waitFor(() => expect(client.renameTask).toHaveBeenCalledWith('t1', 'Retry the refund call'))
+    await waitFor(() => expect(client.renameTask).toHaveBeenCalledWith({ taskId: 't1', title: 'Retry the refund call' }))
     expect(client.send).not.toHaveBeenCalled()
   })
 
@@ -117,7 +117,7 @@ describe('a task’s composer', () => {
     withServices(<Task />, client)
     const composer = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: /Claude Code|queue/ })
     await userEvent.type(composer, '/int{Enter}')
-    await waitFor(() => expect(client.interrupt).toHaveBeenCalledWith('th1'))
+    await waitFor(() => expect(client.interrupt).toHaveBeenCalledWith({ threadId: 'th1' }))
   })
 })
 
