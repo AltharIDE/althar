@@ -30,6 +30,7 @@ import {
   type UnknownAgent,
 } from './errors'
 import { Failures } from './Failures'
+import { FollowUps } from './FollowUps'
 import { git } from './git'
 import { makeInputBatches } from './inputBatches'
 import { Instance } from './Instance'
@@ -474,6 +475,7 @@ export class Sessions extends Context.Service<
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
       const live = yield* Live
+      const followUps = yield* FollowUps
       const policies = yield* Policies
       const permissions = yield* Permissions
       const questions = yield* Questions
@@ -1501,6 +1503,7 @@ export class Sessions extends Context.Service<
         get afterCompaction(): SessionTurnsDependencies['afterCompaction'] {
           return afterCompaction
         },
+        followUps,
         // Callbacks can be registered after the layer starts. Turns use the current callback.
         get gate(): SessionTurnsDependencies['gate'] {
           return gate

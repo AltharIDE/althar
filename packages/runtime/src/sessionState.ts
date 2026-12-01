@@ -10,6 +10,7 @@ import type { Artifacts } from './Artifacts'
 import { canCompact, COMPACT, contextFull } from './compact'
 import type { AgentEntry, Agents, RuntimeConfig } from './Config'
 import type { CoordinatorFolder } from './coordinatorFolder'
+import type { FollowUps, Owed } from './FollowUps'
 import type { Instance } from './Instance'
 import type { LeftRunning } from './leftRunning'
 import type { Limits } from './Limits'
@@ -338,6 +339,8 @@ export interface Running {
   blockedInputs: ReadonlySet<string> | undefined
   /** The failed turn whose input waits, so a later person message can resume even when it arrived as that turn ended. */
   heldTurn?: string | undefined
+  /** What follows from the end of the turn ending now, owed and not given yet (FollowUps.ts). */
+  owed?: Owed | undefined
   /**
    * Told once the prompt of the turn running has reached the agent, which may stop it: between `turnRunning` and that
    * moment there is nothing for an interrupt to stop.
@@ -536,6 +539,7 @@ export type Store =
   | Crypto.Crypto
   | Instance
   | Live
+  | FollowUps
   | Agents
   | Permissions
   | Questions
