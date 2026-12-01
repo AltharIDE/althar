@@ -73,7 +73,7 @@ export const API_VERSION_MISMATCH = 'ApiVersionMismatch'
 
 /**
  * What a client says where its home speaks another major version than it does: which of the two runs the older
- * Althar, and so which to update. The phone says it in the same words. A home that says the client's own version and
+ * Althar, and so which to update. The phone says it in its own words. A home that says the client's own version and
  * refuses it all the same is of two releases itself, as an SSH host whose runtime another release left running.
  */
 export const homeVersionWords = (homeVersion: number, clientVersion: number = API_VERSION): string =>
