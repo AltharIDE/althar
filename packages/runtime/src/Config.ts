@@ -58,8 +58,58 @@ export interface Screenshot {
   readonly title: string
 }
 
-export interface RuntimeOptions {
+/**
+ * What only the host can do, which the runtime asks of it: its workers, a terminal, the person's browser and editors,
+ * and what the desktop app's main process draws and drives with Chromium.
+ */
+export interface HostConfig {
   readonly workers?: WorkerExecutionPlatform
+  /** Opens a line in a terminal for the person to run, such as an agent's own sign-in; whether it could. Without it, the person runs it. */
+  readonly openTerminal?: (line: string) => Effect.Effect<boolean>
+  /** Opens a page in the person's browser, for an agent's sign-in that doesn't itself; whether it could. Without it, the window offers the link. */
+  readonly openUrl?: (url: string) => Effect.Effect<boolean>
+  /** The editors on this device a task's files open in, and opening one on a folder, at a file and line where it can; without it, none. */
+  readonly editors?: {
+    readonly list: () => ReadonlyArray<{ readonly id: string; readonly name: string }>
+    readonly open: (editor: string, folder: string, file: string | null, line: number | null) => Effect.Effect<boolean>
+  }
+  /**
+   * Takes a screenshot, headless, where something can draw a page: the
+   * desktop app's main process, with Chromium. It fails with why, in words
+   * for the agent. Without it, the screenshot tool says this Althar can't.
+   */
+  readonly screenshot?: (shot: Shot) => Effect.Effect<Screenshot, string>
+  /** Althar's tokens as a canvas reads them at `.althar/tokens.css`, for canvas_look to serve beside its files; without them it serves none. */
+  readonly canvasTokens?: string
+  /**
+   * Carries what a lead or the coordinator asks of the page beside its conversation to where the page is: the desktop app's main
+   * process, with Chromium (ADR-100). `owner` is the session's own task or project, never the agent's say. It answers in words
+   * for the agent, a picture beside them for a screenshot, or fails with why it can't (no window, no page, a guard refusing).
+   * Without it, the page tools say this Althar can't drive pages.
+   */
+  readonly page?: (owner: string, call: PageCall) => Effect.Effect<PageAnswer, string>
+  readonly computer?: (owner: ComputerOwner, call: ComputerCall) => Effect.Effect<ComputerAnswer, string>
+  readonly computerEnded?: (owner: ComputerOwner) => void
+}
+
+/**
+ * This launch and its store: what Althar is and this device is called, and where the artifact store keeps its bytes
+ * (the store's layer).
+ */
+export interface StoreConfig {
+  readonly appVersion: string
+  /** What this device is called, when the profile is new. */
+  readonly deviceName: string
+  /**
+   * Where the artifact store keeps its bytes (`Artifacts.ts`): pictures
+   * agents hand back and what commands print, `<root>/<digest>`. Without it,
+   * nothing is kept, and the thread says so.
+   */
+  readonly artifactsRoot?: string
+}
+
+/** Projects and tasks, their folders and setups, and other tools' work (the workspace's area). */
+export interface WorkspaceConfig {
   /** Where task worktrees go: `<root>/<project>/<task>/<repository>` (ADR-006). */
   readonly worktreeRoot: string
   /** The profile and the logs, which About › Storage measures beside the worktrees; without them it says it can't. */
@@ -69,21 +119,19 @@ export interface RuntimeOptions {
    * `CODEX_HOME`. Without it, the person's own, as this process has them.
    */
   readonly elsewhere?: { readonly home: string; readonly env: Readonly<Record<string, string | undefined>> }
+  /** How a task's worktree is set up before its lead starts (`Setups.ts`). */
+  readonly setups?: SetupOptions
+  /** How often what waits for a checkout is looked at again, and settled tasks' checkouts given back (`local.ts`, ADR-091). */
+  readonly local?: { readonly every?: Duration.Duration }
+}
+
+/**
+ * The agents: their accounts' homes, those Althar downloads, where they run, their skills and settings, their models,
+ * usage and stderr (the agents' area).
+ */
+export interface AgentsConfig {
   /** Where the homes of accounts Althar makes go (ADR-012): `<root>/<account>`. Without it, it makes none. */
   readonly accountsRoot?: string
-  /**
-   * Where the artifact store keeps its bytes (`Artifacts.ts`): pictures
-   * agents hand back and what commands print, `<root>/<digest>`. Without it,
-   * nothing is kept, and the thread says so.
-   */
-  readonly artifactsRoot?: string
-  /**
-   * The shared skills store and the local catalog that seeds it. A task's lead, on any agent whose registry entry
-   * says how (`skills`), is given the active skills for its session alone. Without it, no run has Althar-selected skills. This is one switch for the whole
-   * runtime: there are no per-project bindings or selection yet, so every project's lead gets the same active set.
-   * The per-project `repositoryFiles` rules only govern what reaches a repository, not what a run is given.
-   */
-  readonly skills?: SkillsConfig
   /** Where agents Althar downloads at the person's asking are kept (`Installs.ts`): `<root>/<agent>`. Without it, it downloads none. */
   readonly agentsRoot?: string
   /**
@@ -103,32 +151,13 @@ export interface RuntimeOptions {
    * them asks it again: a minute unless a test says otherwise (`Models.ts`). An agent found signed in is asked again at once.
    */
   readonly modelsAgain?: Duration.Duration
-  /** Opens a line in a terminal for the person to run, such as an agent's own sign-in; whether it could. Without it, the person runs it. */
-  readonly openTerminal?: (line: string) => Effect.Effect<boolean>
   /**
-   * Takes a screenshot, headless, where something can draw a page: the
-   * desktop app's main process, with Chromium. It fails with why, in words
-   * for the agent. Without it, the screenshot tool says this Althar can't.
+   * The shared skills store and the local catalog that seeds it. A task's lead, on any agent whose registry entry
+   * says how (`skills`), is given the active skills for its session alone. Without it, no run has Althar-selected skills. This is one switch for the whole
+   * runtime: there are no per-project bindings or selection yet, so every project's lead gets the same active set.
+   * The per-project `repositoryFiles` rules only govern what reaches a repository, not what a run is given.
    */
-  readonly screenshot?: (shot: Shot) => Effect.Effect<Screenshot, string>
-  /** Althar's tokens as a canvas reads them at `.althar/tokens.css`, for canvas_look to serve beside its files; without them it serves none. */
-  readonly canvasTokens?: string
-  /**
-   * Carries what a lead or the coordinator asks of the page beside its conversation to where the page is: the desktop app's main
-   * process, with Chromium (ADR-100). `owner` is the session's own task or project, never the agent's say. It answers in words
-   * for the agent, a picture beside them for a screenshot, or fails with why it can't (no window, no page, a guard refusing).
-   * Without it, the page tools say this Althar can't drive pages.
-   */
-  readonly page?: (owner: string, call: PageCall) => Effect.Effect<PageAnswer, string>
-  readonly computer?: (owner: ComputerOwner, call: ComputerCall) => Effect.Effect<ComputerAnswer, string>
-  readonly computerEnded?: (owner: ComputerOwner) => void
-  /** Opens a page in the person's browser, for an agent's sign-in that doesn't itself; whether it could. Without it, the window offers the link. */
-  readonly openUrl?: (url: string) => Effect.Effect<boolean>
-  /** The editors on this device a task's files open in, and opening one on a folder, at a file and line where it can; without it, none. */
-  readonly editors?: {
-    readonly list: () => ReadonlyArray<{ readonly id: string; readonly name: string }>
-    readonly open: (editor: string, folder: string, file: string | null, line: number | null) => Effect.Effect<boolean>
-  }
+  readonly skills?: SkillsConfig
   /**
    * The person's own agents' settings (ADR-097): the home their MCP servers
    * and skills are read from, which load in every role, and which sync keeps
@@ -144,9 +173,82 @@ export interface RuntimeOptions {
     /** Runs one of the person's agents' own commands, as sync writes through them; the agents' own on this computer without it. */
     readonly run?: (command: string, args: ReadonlyArray<string>) => Promise<{ readonly code: number; readonly output: string }>
   }
-  readonly appVersion: string
-  /** What this device is called, when the profile is new. */
-  readonly deviceName: string
+  /** Where what is known of models comes from (`ModelFacts.ts`); without it, nothing is fetched and nothing is known. */
+  readonly modelFacts?: ModelFactsOptions
+  /** How plan usage is read from each agent, and how often on its own (`PlanUsage.ts`). */
+  readonly usage?: PlanUsageOptions
+  /**
+   * What each agent's process writes to stderr, as it comes, by agent and pid: the app keeps it in its log of agents. Without it,
+   * only the last few kilobytes are kept, for the error when an agent stops.
+   */
+  readonly agentStderr?: AgentStderr
+}
+
+/**
+ * Code hosts and trackers: Althar's own apps there, how they are called, and how it tells whether a service answers
+ * (the connections' area).
+ */
+export interface ConnectionsConfig {
+  /** The public ids of Althar's apps registered with code hosts and trackers, for their browser sign-in. */
+  readonly clientIds?: Partial<Record<Product, string>>
+  /**
+   * Whether a browser sign-in can come back to this computer's loopback address, as Linear's does: not on a home, where
+   * the person's browser is on another computer. Where it can't, only sign-ins by a code typed in any browser are offered,
+   * GitHub's and GitLab's.
+   */
+  readonly loopbackSignIn?: boolean
+  /** Althar's public OAuth app ID for native Copilot; falls back to its own GitHub app ID. */
+  readonly copilotClientId?: string
+  readonly copilotEnterpriseClientIds?: Readonly<Record<string, string>>
+  /** Althar's GitHub App, by its slug, for where it is installed on an owner. */
+  readonly githubApp?: string
+  /**
+   * How code hosts and trackers are called. The app gives its own network,
+   * which trusts the certificates and proxies the Mac does, as a company's
+   * own server needs; Node's `fetch` trusts only its bundled roots.
+   */
+  readonly fetch?: Fetch
+  /** How Althar tells whether an agent's service answers, and how long a step waits before it tries one that failed again (`Connectivity.ts`). */
+  readonly connectivity?: ConnectivityOptions
+}
+
+/** The rules and what they keep for the person (the policy's area). */
+export interface PolicyConfig {
+  /** Maximum time for the coordinator to judge a permission, including startup: one minute by default. */
+  readonly permissionJudgeTimeout?: Duration.Duration
+}
+
+/**
+ * An agent's session on a thread: starting and stopping it, its stalls and idle times, and the time it is told (the
+ * sessions' layer).
+ */
+export interface SessionsConfig {
+  /** How often a start looks again for the program Althar brings for its agent, and for how long, while it isn't there yet. */
+  readonly programWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
+  /**
+   * How often a start asks its agent again for a model it listed lately and doesn't list now, and for how long, before the
+   * step goes to the same model on another agent: every 30 seconds for 6 minutes unless a test says otherwise.
+   */
+  readonly modelWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
+  /** How a lead's start waits for its worker while another run holds it (workerWait.ts), unless a test says otherwise. */
+  readonly workerWait?: WorkerWait
+  /** How long stopping an agent waits for it to end its turn before it stops its process: 10 seconds unless a test says otherwise. */
+  readonly stopGrace?: Duration.Duration
+  /** When a turn counts as stalled, and how much work goes on before the person is asked (`Stalls.ts`). */
+  readonly stalls?: StallOptions
+  /** When a lead that ended its turn counts as done, and how long a round waits for one that isn't (`leftRunning.ts`, `conflicts.ts`). */
+  readonly idle?: IdleOptions
+  /** The zone the computer is in now, as a lead and the coordinator are told the person's local time in (`localTime.ts`): its clock's. */
+  readonly zone?: () => string
+  /** Told each look for where something an agent left running answers from its port (`ports.ts`), as a test is, to say what it saw. */
+  readonly serving?: (look: PortLook) => void
+}
+
+/**
+ * A task's work as it goes: plans, its change on the code host and its checks, the merge line, folders and what was
+ * left running, the places among the agents at work, and automations (the workflow's layer).
+ */
+export interface WorkflowConfig {
   /** How long a proposed plan waits before it starts on its own: 25 seconds unless a test says otherwise. */
   readonly countdown?: Duration.Duration
   /**
@@ -160,19 +262,6 @@ export interface RuntimeOptions {
   readonly externalWaitEvery?: Duration.Duration
   /** How often the merge line is swept, and whether at all (not with an infinite one): 30 seconds unless a test says otherwise (MergeLine.ts). */
   readonly mergeLineEvery?: Duration.Duration
-  /** When finished tasks' folders are first swept after Althar starts, and how often after: 2 minutes and an hour unless a test says otherwise (ADR-056). */
-  readonly foldersFirst?: Duration.Duration
-  readonly foldersEvery?: Duration.Duration
-  /**
-   * When Althar first looks for what settled tasks left running after it starts, and how often after: 20 seconds and 5
-   * minutes unless a test says otherwise (LeftBehind.ts).
-   */
-  readonly leftFirst?: Duration.Duration
-  readonly leftEvery?: Duration.Duration
-  /** How full the disk a folder is on is read, in bytes: the system's own figures unless a test says, so none depends on the Mac it runs on. */
-  readonly disk?: (path: string) => Effect.Effect<{ readonly total: number; readonly free: number; readonly used: number } | null>
-  /** Which device a path is on, so a clean-up for one disk takes only folders on it: the system's own unless a test says; null where unreadable. */
-  readonly device?: (path: string) => Effect.Effect<number | null>
   /**
    * How long after a change's work comes back its pull request may show no checks before Althar takes it to have none: a
    * host registers its checks a few seconds after a push. A minute unless a test says otherwise (ADR-040).
@@ -195,73 +284,52 @@ export interface RuntimeOptions {
    * under way rather than the person's: 30 seconds unless a test says otherwise (DEV-173).
    */
   readonly betweenAgents?: Duration.Duration
-  /** How often a start looks again for the program Althar brings for its agent, and for how long, while it isn't there yet. */
-  readonly programWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
+  /** When finished tasks' folders are first swept after Althar starts, and how often after: 2 minutes and an hour unless a test says otherwise (ADR-056). */
+  readonly foldersFirst?: Duration.Duration
+  readonly foldersEvery?: Duration.Duration
   /**
-   * How often a start asks its agent again for a model it listed lately and doesn't list now, and for how long, before the
-   * step goes to the same model on another agent: every 30 seconds for 6 minutes unless a test says otherwise.
+   * When Althar first looks for what settled tasks left running after it starts, and how often after: 20 seconds and 5
+   * minutes unless a test says otherwise (LeftBehind.ts).
    */
-  readonly modelWait?: { readonly every: Duration.Duration; readonly within: Duration.Duration }
-  /** How a lead's start waits for its worker while another run holds it (workerWait.ts), unless a test says otherwise. */
-  readonly workerWait?: WorkerWait
+  readonly leftFirst?: Duration.Duration
+  readonly leftEvery?: Duration.Duration
+  /** How full the disk a folder is on is read, in bytes: the system's own figures unless a test says, so none depends on the Mac it runs on. */
+  readonly disk?: (path: string) => Effect.Effect<{ readonly total: number; readonly free: number; readonly used: number } | null>
+  /** Which device a path is on, so a clean-up for one disk takes only folders on it: the system's own unless a test says; null where unreadable. */
+  readonly device?: (path: string) => Effect.Effect<number | null>
+  /** How many tasks are at work at once here, and how what waits for a place is looked at (`Busy.ts`). */
+  readonly busy?: BusyOptions
+  /** When automations run, and the clock and zone they are read by (`Automations.ts`). */
+  readonly automations?: AutomationOptions
+}
+
+/** What screens show: how long cards are kept, and how this computer's load is read (the read layer). */
+export interface ReadConfig {
   /**
    * How long a board's card is kept between reads at most, until its task moves (Queries.ts): ten seconds unless a test
    * says otherwise. Zero keeps none, as for a test that writes the store by hand, which no change says.
    */
   readonly keptFor?: Duration.Duration
-  /** The public ids of Althar's apps registered with code hosts and trackers, for their browser sign-in. */
-  readonly clientIds?: Partial<Record<Product, string>>
-  /**
-   * Whether a browser sign-in can come back to this computer's loopback address, as Linear's does: not on a home, where
-   * the person's browser is on another computer. Where it can't, only sign-ins by a code typed in any browser are offered,
-   * GitHub's and GitLab's.
-   */
-  readonly loopbackSignIn?: boolean
-  /** Althar's public OAuth app ID for native Copilot; falls back to its own GitHub app ID. */
-  readonly copilotClientId?: string
-  readonly copilotEnterpriseClientIds?: Readonly<Record<string, string>>
-  /** Althar's GitHub App, by its slug, for where it is installed on an owner. */
-  readonly githubApp?: string
-  /**
-   * How code hosts and trackers are called. The app gives its own network,
-   * which trusts the certificates and proxies the Mac does, as a company's
-   * own server needs; Node's `fetch` trusts only its bundled roots.
-   */
-  readonly fetch?: Fetch
-  /** How long stopping an agent waits for it to end its turn before it stops its process: 10 seconds unless a test says otherwise. */
-  readonly stopGrace?: Duration.Duration
-  /** Maximum time for the coordinator to judge a permission, including startup: one minute by default. */
-  readonly permissionJudgeTimeout?: Duration.Duration
-  /** When a turn counts as stalled, and how much work goes on before the person is asked (`Stalls.ts`). */
-  readonly stalls?: StallOptions
-  /** Where what is known of models comes from (`ModelFacts.ts`); without it, nothing is fetched and nothing is known. */
-  readonly modelFacts?: ModelFactsOptions
-  /**
-   * What each agent's process writes to stderr, as it comes, by agent and pid: the app keeps it in its log of agents. Without it,
-   * only the last few kilobytes are kept, for the error when an agent stops.
-   */
-  readonly agentStderr?: AgentStderr
   /** How this computer's load is read, and how often at most (`MachineLoad.ts`). */
   readonly load?: LoadOptions
-  /** How plan usage is read from each agent, and how often on its own (`PlanUsage.ts`). */
-  readonly usage?: PlanUsageOptions
-  /** How a task's worktree is set up before its lead starts (`Setups.ts`). */
-  readonly setups?: SetupOptions
-  /** When a lead that ended its turn counts as done, and how long a round waits for one that isn't (`leftRunning.ts`, `conflicts.ts`). */
-  readonly idle?: IdleOptions
-  /** How many tasks are at work at once here, and how what waits for a place is looked at (`Busy.ts`). */
-  readonly busy?: BusyOptions
-  /** How often what waits for a checkout is looked at again, and settled tasks' checkouts given back (`local.ts`, ADR-091). */
-  readonly local?: { readonly every?: Duration.Duration }
-  /** When automations run, and the clock and zone they are read by (`Automations.ts`). */
-  readonly automations?: AutomationOptions
-  /** The zone the computer is in now, as a lead and the coordinator are told the person's local time in (`localTime.ts`): its clock's. */
-  readonly zone?: () => string
-  /** How Althar tells whether an agent's service answers, and how long a step waits before it tries one that failed again (`Connectivity.ts`). */
-  readonly connectivity?: ConnectivityOptions
-  /** Told each look for where something an agent left running answers from its port (`ports.ts`), as a test is, to say what it saw. */
-  readonly serving?: (look: PortLook) => void
 }
+
+/**
+ * What the runtime is given, by the area that reads it: what only the host can do, this launch and its store, the
+ * workspace, the agents, connections, rules, sessions and workflow, and what screens show. A host gives it whole, as one
+ * object, and every module reads it whole (`RuntimeConfig`); the areas say whose each option is.
+ */
+export interface RuntimeOptions
+  extends
+    HostConfig,
+    StoreConfig,
+    WorkspaceConfig,
+    AgentsConfig,
+    ConnectionsConfig,
+    PolicyConfig,
+    SessionsConfig,
+    WorkflowConfig,
+    ReadConfig {}
 
 /** Each is the default unless a test says otherwise. */
 export interface AutomationOptions {

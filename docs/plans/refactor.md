@@ -129,7 +129,19 @@ Guard the wire and remove the busywork that made every later step expensive.
   stays for the half-dozen calls that combine others; one feature at a time.
 - **1.7 Config by area, and a Host port (M).** The desktop's runtime host gets a
   small facade instead of reading internal services, and the CLI moves onto the
-  API.
+  API. Landed: `@althar/runtime/host` (`startHost` and its `Host`) is how the
+  desktop's utility process, the Linux home and the CLI start the runtime and
+  reach it, with the reads a host makes for itself in the runtime
+  (`hostReads.ts`); the main entry keeps what a host gives it, and no service.
+  The CLI's own task is a client of the API over a port with the window's role,
+  so it does what the window does, on purpose (apps/cli/ARCHITECTURE.md):
+  `/model` for the next turn, `/stop` pausing the goal, `/agent` as the
+  person's switch, messages and `/goal` as the window's, errors as
+  `reason: words`, and a question, a checkout or a stuck step answered in the
+  window. Its printer reads what the API sends, in the order it came, from a
+  watch that comes back when it breaks. `RuntimeOptions` is the sum of one
+  interface per area of the layer table, each with the options its modules
+  read; modules still read it whole.
 - **1.8 One conversation model in the window (M).** The task, the coordinator
   and the artifact room share one view model, so a fix lands once.
 - **1.9 One way to show a press at once (S).** `useTask.act` as one primitive;
@@ -237,10 +249,14 @@ work in flight follows, rather than a refactor under it.
     kinds, a notice's step kind, a task's phase and tool-call kinds. Clients
     already released stay intolerant; only clients from this release on read
     what they don't know.
-  - `packages/runtime/tests/settingsTools.test.ts` reads the desktop's files by
-    path, which the selection can't follow, so it still runs only after merge.
   - Windows' smoke test doesn't skip a lapsed quarantine.
   - `shared.ts` in the contract is 2,721 lines: what two or more areas use,
     which 2.4 should thin.
-- **Next:** the rest of 1.6, one feature at a time; 1.9; and 2.1's thin
-  registry beside them.
+- **1.7** has landed (above). Left from it: a module still reads the whole of
+  `RuntimeConfig`, not its area's part; and the CLI's printer can't say what
+  the API doesn't carry: a turn's state where no notice says it, an ended
+  session's state, the option a permission was answered with, how a closed
+  permission request went, an agent resuming after a refusal, and whether a
+  turn the person stopped from the CLI was cut short (apps/cli/ARCHITECTURE.md).
+- **Next:** the rest of 1.6, one feature at a time; 2.3, node attempts first;
+  then 1.5, 1.8, 2.2 and 2.4.

@@ -1,6 +1,6 @@
 import { MODEL_FAMILIES, Product } from '@althar/contracts'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, Duration, Effect, Layer, Option, PubSub, Schema, Stream } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, PubSub, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from './Background'
@@ -451,7 +451,14 @@ export class UsageData extends Context.Service<
             )
           })
           yield* Effect.forever(
-            round.pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read the record for usage data', cause))),
+            // Stopped as the runtime stops is no failure to read: only what went wrong is said.
+            round.pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.failCause(cause)
+                  : Effect.logWarning('Could not read the record for usage data', cause),
+              ),
+            ),
           )
         }),
       )

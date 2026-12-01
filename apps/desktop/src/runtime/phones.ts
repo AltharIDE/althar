@@ -3,10 +3,10 @@ import { hostname } from 'node:os'
 import { join } from 'node:path'
 
 import { ApiError } from '@althar/contracts'
-import { DevicePairings, listenNetworkApi } from '@althar/runtime'
+import type { Host } from '@althar/runtime/host'
 import { readPrivate, writePrivate } from '@althar/runtime/privateFiles'
 import { selfSignedCertificate } from '@althar/transport-node'
-import { Clock, Context, Effect, Exit, Scope } from 'effect'
+import { Clock, Effect, Exit, Scope } from 'effect'
 
 /*
  * Letting phones in to This Mac's home (Settings › Computers, Pair a phone):
@@ -101,9 +101,8 @@ export const tlsFor = (profile: string, name: string) =>
  * Lets a window switch phones in and out of the runtime's home, and opens the
  * listener at once where the person had let them in before.
  */
-export const phonesIn = (profile: string, context: Context.Context<never>) =>
+export const phonesIn = (profile: string, host: Host) =>
   Effect.gen(function* () {
-    const pairings = Context.get(context as Context.Context<DevicePairings>, DevicePairings)
     let open: Scope.Closeable | undefined
     const close = Effect.suspend(() => {
       const was = open
@@ -116,21 +115,22 @@ export const phonesIn = (profile: string, context: Context.Context<never>) =>
       const port = portHere()
       const tls = yield* tlsFor(profile, name)
       const scope = yield* Scope.make()
-      yield* listenNetworkApi({
-        origin: `https://${name}:${port}`,
-        address: '0.0.0.0',
-        port,
-        certificate: Buffer.from(tls.certificate),
-        key: Buffer.from(tls.key),
-        version: process.env.ALTHAR_APP_VERSION ?? '0.0.0',
-      }).pipe(
-        Effect.provideContext(context as never),
-        Scope.provide(scope),
-        Effect.tapError(() => Scope.close(scope, Exit.void)),
-        Effect.mapError(() =>
-          failed(`Phones can’t be let in: port ${port} is taken, or this Mac’s network refused it. Quit what uses it and try again.`),
-        ),
-      )
+      yield* host
+        .listenNetwork({
+          origin: `https://${name}:${port}`,
+          address: '0.0.0.0',
+          port,
+          certificate: Buffer.from(tls.certificate),
+          key: Buffer.from(tls.key),
+          version: process.env.ALTHAR_APP_VERSION ?? '0.0.0',
+        })
+        .pipe(
+          Scope.provide(scope),
+          Effect.tapError(() => Scope.close(scope, Exit.void)),
+          Effect.mapError(() =>
+            failed(`Phones can’t be let in: port ${port} is taken, or this Mac’s network refused it. Quit what uses it and try again.`),
+          ),
+        )
       open = scope
     })
     const change = (on: boolean) =>
@@ -146,7 +146,7 @@ export const phonesIn = (profile: string, context: Context.Context<never>) =>
             ),
           )
     const wasOn = yield* savedSetting(profile)
-    yield* pairings.switchable(change, wasOn)
+    yield* host.phones(change, wasOn)
     if (wasOn) yield* start.pipe(Effect.catch((error) => Effect.logWarning('Phones could not be let in', error.message)))
     yield* Effect.addFinalizer(() => close)
   })

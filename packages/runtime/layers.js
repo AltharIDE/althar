@@ -10,13 +10,14 @@ export const layers = {
   file: 'packages/runtime/layers.js',
   layers: [
     {
-      /* What clients call: the API's handlers, command receipts, who is calling, the sockets and pages they come in by, the workers' side of the home, and the composition root. */
+      /* What clients call: the API's handlers, command receipts, who is calling, the sockets and pages they come in by, the workers' side of the home, the composition root, and the Host port hosts start it by. */
       name: 'api',
       modules: [
         'Api.ts',
         'api/**',
         'index.ts',
         'Runtime.ts',
+        'Host.ts',
         'ApiCommands.ts',
         'ClientIdentities.ts',
         'DevicePairings.ts',
@@ -35,7 +36,7 @@ export const layers = {
       ],
     },
     {
-      /* What screens show, read from the store: Queries, each screen's reads a module of queries/, with the one watcher that writes the board's cards there as they change (queries/cardWatcher.ts); the home's and the board's cards, the finder, the meter, what usage data says. */
+      /* What screens show, read from the store: Queries, each screen's reads a module of queries/, with the one watcher that writes the board's cards there as they change (queries/cardWatcher.ts); the home's and the board's cards, the finder, the meter, what usage data says, and what a host reads for itself. */
       name: 'read',
       modules: [
         'Queries.ts',
@@ -52,6 +53,7 @@ export const layers = {
         'Spending.ts',
         'StorageSizes.ts',
         'MachineLoad.ts',
+        'hostReads.ts',
       ],
     },
     {
@@ -401,6 +403,7 @@ export const layers = {
         'attachments.ts',
         'privateFiles.ts',
         'locations.ts',
+        'logFile.ts',
         'DiskUsage.ts',
         'findingPaths.ts',
         'computerBridge.ts',
