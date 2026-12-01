@@ -54,6 +54,7 @@ import {
   unfindable,
   unstarted,
 } from '../model'
+import { products } from '../products'
 import { trackerCapabilities } from '../trackers'
 
 /** What a fake of a product without a tracker of its own finds by: as GitHub. */
@@ -456,6 +457,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const issueChanges: Array<{ readonly ref: string; readonly change: IssueChange }> = []
   const changesHere = options.changes ?? CHANGES_OF(product)
   const createsHere = (options.creates ?? CREATES_OF(product)).filter((field) => changesHere.includes(field))
+  const gaps = trackerCapabilities(product)?.gaps
   const capabilitiesHere = {
     links: true,
     starts: true,
@@ -464,6 +466,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     assignees: product === 'linear' || product === 'jira_cloud' || product === 'jira_dc' ? ('one' as const) : ('many' as const),
     // It finds by what its product's adapter does, unless a test says: a code host without issues as GitHub.
     finds: options.finds ?? trackerCapabilities(product)?.finds ?? GITHUB_FINDS,
+    // Its issues are a repository's, and its gaps said, as its product's adapter says.
+    repositories: trackerCapabilities(product)?.repositories ?? false,
+    ...(gaps === undefined ? {} : { gaps }),
   }
   /** Its statuses: a repository's issue is open or closed; any other has a team's. */
   const statusesOf = (issue: Issue) => (issue.ref.includes('#') ? OPEN_CLOSED : STATUSES)
@@ -690,6 +695,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       rerun: product !== 'bitbucket_dc',
       ...capabilitiesHere,
     },
+    // What its product does its own way, as its adapter says; a tracker's alone stands in as GitHub.
+    hosting: products[product].hosting ?? products.github.hosting!,
     account: Effect.andThen(called('account'), Effect.succeed(account)),
     repository: (path) =>
       Effect.andThen(called('repository'), () => {

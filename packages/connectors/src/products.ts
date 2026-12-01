@@ -1,16 +1,16 @@
 import { Effect } from 'effect'
 
 import type { Access } from './access'
-import { accessBitbucketCloud, makeBitbucketCloud } from './bitbucketCloud'
-import { accessBitbucketDataCenter, makeBitbucketDataCenter } from './bitbucketDataCenter'
+import { accessBitbucketCloud, BITBUCKET_CLOUD_HOSTING, makeBitbucketCloud } from './bitbucketCloud'
+import { accessBitbucketDataCenter, BITBUCKET_DC_HOSTING, makeBitbucketDataCenter } from './bitbucketDataCenter'
 import type { AdapterOptions, Credential } from './credential'
 import { type Fetch, withoutTrailingSlashes } from './http'
-import { accessGitHub, classicTokenPage, makeGitHub } from './github'
-import { accessGitLab, makeGitLab } from './gitlab'
+import { accessGitHub, classicTokenPage, GITHUB_HOSTING, makeGitHub } from './github'
+import { accessGitLab, GITLAB_HOSTING, makeGitLab } from './gitlab'
 import { accessJira, makeJiraCloud, makeJiraDataCenter, siteOf } from './jira'
 import { accessLinear, makeLinear } from './linear'
 import type { KnownHosts } from './links'
-import type { CodeHost, Product, Service, Tracker } from './model'
+import type { CodeHost, Hosting, Product, Service, Tracker } from './model'
 import { jiraCloudSiteOf } from './servers'
 import { accessTrello, makeTrello } from './trello'
 import { accessClickUp, makeClickUp } from './clickup'
@@ -89,6 +89,8 @@ export interface ProductInfo {
     readonly helpForKey?: string
     readonly keyChecks?: ReadonlyArray<{ readonly pattern: string; readonly says: string }>
   }
+  /** What it does its own way as a code host, the same on every connection to it (`Hosting`); null for a tracker alone. */
+  readonly hosting: Hosting | null
   /** Its adapter, once built. */
   readonly make: ((options: AdapterOptions) => { readonly host?: CodeHost; readonly tracker?: Tracker }) | null
   /** What a connection to it can do, asked of the service; null where nothing is asked beyond who it signs in as. */
@@ -165,6 +167,7 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
           : `${trimmed(webUrl)}/settings/tokens`,
       prefixes: ['github_pat_', 'ghp_'],
     },
+    hosting: GITHUB_HOSTING,
     make: (options) => {
       const github = makeGitHub(options)
       return { host: github, tracker: github }
@@ -195,6 +198,7 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
       settings: (webUrl) => `${trimmed(webUrl)}/-/user_settings/personal_access_tokens`,
       prefixes: ['glpat-'],
     },
+    hosting: GITLAB_HOSTING,
     make: (options) => {
       const gitlab = makeGitLab(options)
       return { host: gitlab, tracker: gitlab }
@@ -213,6 +217,7 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
     browser: null,
     // Atlassian's page takes nothing filled in: the person names the token and ticks its scopes.
     token: { kind: 'basic', needs: 'email', page: () => ATLASSIAN_TOKENS, settings: () => ATLASSIAN_TOKENS, prefixes: ['ATATT'] },
+    hosting: BITBUCKET_CLOUD_HOSTING,
     make: (options) => ({ host: makeBitbucketCloud(options) }),
     access: accessBitbucketCloud,
   },
@@ -233,6 +238,7 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
       settings: (webUrl) => `${trimmed(webUrl)}/plugins/servlet/access-tokens/manage`,
       prefixes: [],
     },
+    hosting: BITBUCKET_DC_HOSTING,
     make: (options) => ({ host: makeBitbucketDataCenter(options) }),
     access: accessBitbucketDataCenter,
   },
@@ -259,6 +265,7 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
       settings: () => 'https://linear.app/settings/account/security',
       prefixes: ['lin_api_'],
     },
+    hosting: null,
     make: (options) => ({ tracker: makeLinear(options) }),
     access: accessLinear,
   },
@@ -276,6 +283,7 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
     address: siteOf,
     browser: null,
     token: { kind: 'basic', needs: 'email', page: () => ATLASSIAN_TOKENS, settings: () => ATLASSIAN_TOKENS, prefixes: ['ATATT'] },
+    hosting: null,
     make: (options) => ({ tracker: makeJiraCloud(options) }),
     access: accessJira,
   },
@@ -296,6 +304,7 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
       settings: (webUrl) => jiraTokens(webUrl),
       prefixes: [],
     },
+    hosting: null,
     make: (options) => ({ tracker: makeJiraDataCenter(options) }),
     access: accessJira,
   },
@@ -325,6 +334,7 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
         { pattern: '^(?![0-9a-fA-F]{32}$)', says: 'An API key is 32 characters' },
       ],
     },
+    hosting: null,
     make: (options) => ({ tracker: makeTrello(options) }),
     access: accessTrello,
   },
@@ -346,6 +356,7 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
       settings: () => 'https://app.clickup.com/settings/apps',
       prefixes: ['pk_'],
     },
+    hosting: null,
     make: (options) => ({ tracker: makeClickUp(options) }),
     access: accessClickUp,
   },

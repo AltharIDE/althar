@@ -18,6 +18,7 @@ import type {
   CheckState,
   CodeHost,
   Comment,
+  Hosting,
   ListedChange,
   ListedRepository,
   MergeMethod,
@@ -26,7 +27,7 @@ import type {
   Review,
   Verdict,
 } from './model'
-import { lacking, mergedForGood, notOurBuild, stillOpen } from './model'
+import { answerOf, lacking, mergedForGood, notOurBuild, stillOpen } from './model'
 import {
   answered,
   failedOf,
@@ -313,6 +314,76 @@ const personOf = (user: UserAnswer): Person => ({
 /** A time as the model keeps it: Data Center's are milliseconds. */
 const iso = (at: number) => new Date(at).toISOString()
 
+/**
+ * What Bitbucket Data Center does its own way as a code host: a pull
+ * request's head kept at `refs/pull-requests/<n>/from`, `scm/` before a
+ * repository's path in its HTTPS addresses, its pages a project's or a
+ * person's, and auto-merge that takes no version; and its calls past the
+ * model, by REST, each write carrying the version it read. Its reviewers are
+ * people by their names, which it replaces as a list.
+ */
+export const BITBUCKET_DC_HOSTING: Hosting = {
+  service: 'Bitbucket',
+  cli: null,
+  // Its administrator's, taken as Bitbucket Cloud's.
+  allowance: { hourly: 1_000, perMinute: false },
+  changeRef: (number) => `refs/pull-requests/${number}/from`,
+  scm: true,
+  page: (base, path) => {
+    const [key = '', slug = ''] = path[0]?.toLowerCase() === 'scm' ? path.slice(1) : path
+    return {
+      path: [key, slug],
+      url: key.startsWith('~') ? `${base}/users/${key.slice(1)}/repos/${slug}` : `${base}/projects/${key.toUpperCase()}/repos/${slug}`,
+    }
+  },
+  teams: false,
+  branchChecks: true,
+  ownVerdicts: true,
+  themedPictures: false,
+  mergesAtHead: true,
+  autoMergesAtHead: false,
+  rerunsWhole: false,
+  says: { queueButton: 'Add to merge queue', notRerun: null, tokenWrites: null },
+  calls: {
+    change: (repository, number) =>
+      `/projects/${encodeURIComponent(repository.path[0] ?? '')}/repos/${encodeURIComponent(repository.path[1] ?? '')}/pull-requests/${number}`,
+    reviewers: (api, at, reviewers) =>
+      Effect.gen(function* () {
+        const now = yield* api.request({ path: at })
+        const current = yield* answerOf(
+          'bitbucket_dc',
+          Schema.Struct({
+            version: Schema.Number,
+            reviewers: Schema.Array(Schema.Struct({ user: Schema.Struct({ name: Schema.String }) })),
+          }),
+          now.body,
+        )
+        return {
+          method: 'PUT',
+          path: at,
+          body: {
+            version: current.version,
+            reviewers: [...new Set([...current.reviewers.map((one) => one.user.name), ...reviewers])].map((name) => ({ user: { name } })),
+          },
+        }
+      }),
+    // A comment's state, at the version it was read.
+    resolve: (api, at, _url, thread, resolved) =>
+      Effect.gen(function* () {
+        const path = `${at}/comments/${encodeURIComponent(thread)}`
+        const current = yield* api.request({ path })
+        const { version } = yield* answerOf('bitbucket_dc', Schema.Struct({ version: Schema.Number }), current.body)
+        return { method: 'PUT', path, body: { version, state: resolved ? 'RESOLVED' : 'OPEN' } }
+      }),
+    draft: (api, at) =>
+      Effect.gen(function* () {
+        const raw = yield* api.request({ path: at })
+        const { version } = yield* answerOf('bitbucket_dc', Schema.Struct({ version: Schema.Number }), raw.body)
+        return { method: 'PUT', path: at, body: { version, draft: true } }
+      }),
+  },
+}
+
 export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
   const product = 'bitbucket_dc' as const
   const api = withoutTrailingSlashes(options.apiUrl)
@@ -574,6 +645,7 @@ export const makeBitbucketDataCenter = (options: AdapterOptions): CodeHost => {
     product,
     words: { noun: 'pull request', short: 'PR', prefix: '#' },
     capabilities: { drafts: true, checkLogs: false, threads: true, reviews: true, pictures: false, reopen: true, rerun: false },
+    hosting: BITBUCKET_DC_HOSTING,
     ...makeBitbucketDataCenterReleases({
       http,
       base,
