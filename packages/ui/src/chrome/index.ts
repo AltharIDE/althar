@@ -49,7 +49,6 @@ export {
   type LoadPoint,
   type LoadRow,
   type LoadWorker,
-  type WorkerLook,
   type WorkerState,
 } from './LoadMeter/load'
 export * from './TaskWaits/TaskWaits'

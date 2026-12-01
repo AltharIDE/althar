@@ -11,6 +11,7 @@ import type { WorkerReachFound, WorkerSignInEvent } from '../../workers'
 import { keys } from '../data/reads'
 import { useServices } from '../data/services'
 import { brandOf } from './agents'
+import { ago } from './time'
 
 /*
  * The home's workers (ADR-103), as Settings › Computers and the load
@@ -27,15 +28,6 @@ import { brandOf } from './agents'
 const EVERY = 3_000
 
 export const text = {
-  notConnected: 'Not connected',
-  readyForATask: 'Ready for a task',
-  outOfRoom: 'Out of memory or disk space',
-  free: (memory: string) => `${memory} memory free`,
-  /** How busy it is against its number: 2 of 3 at work. */
-  atWork: (running: number, atOnce: number) => `${running} of ${atOnce} at work`,
-  /** What it has free, beside that. */
-  andFree: (memory: string) => `${memory} free`,
-  offlineDuring: (title: string) => `Went offline during ${title}`,
   cores: (n: number) => (n === 1 ? '1 core' : `${n} cores`),
   platform: { linux: 'Linux', macos: 'macOS', windows: 'Windows' } as const,
 }
@@ -188,28 +180,24 @@ export const unreadyOf = (worker: Pick<HomeWorker, 'readiness'>): ComputerWorker
 }
 
 /**
- * A worker as the load popover lists it, under the home's readings: where it stands, and how busy it is against its own
- * number, with what it has free. Never as one task: it runs as many as its number.
+ * A worker as the load popover lists it, on one line: where it stands, its agents at work of its own number where the home reads them, its CPU
+ * and memory in use where it reports them, and offline, since when. Never as one task: it runs as many as its number.
  */
-export const loadWorkerOf = (worker: HomeWorker): LoadWorker => {
+export const loadWorkerOf = (worker: HomeWorker, now: Date = new Date()): LoadWorker => {
   const state = workerStateOf(worker)
-  const [held] = tasksOf(worker)
-  const free = worker.capacity === undefined ? undefined : mibOf(worker.capacity.freeMemoryMib)
-  const detail =
-    state === 'offline'
-      ? worker.busy && held !== undefined
-        ? text.offlineDuring(held.title)
-        : text.notConnected
-      : state === 'full'
-        ? text.outOfRoom
-        : state === 'working'
-          ? [text.atWork(Math.max(1, tasksOf(worker).length), atOnceOf(worker)), ...(free === undefined ? [] : [text.andFree(free)])].join(
-              ' · ',
-            )
-          : free === undefined
-            ? text.readyForATask
-            : text.free(free)
-  return { id: worker.workerId, name: workerName(worker), state, detail }
+  const { capacity } = worker
+  const leftAt = worker.seen?.leftAt
+  return {
+    id: worker.workerId,
+    name: workerName(worker),
+    state,
+    // Its count only where the home reads its load, a worker that runs tasks side by side: an older one's `task` is the
+    // workspace it holds, stopped or not, and one updating runs none, so those say where they stand in words.
+    ...(worker.atOnce === undefined ? {} : { agents: { running: tasksOf(worker).length, atOnce: worker.atOnce.count } }),
+    ...(capacity?.cpuPercent === undefined ? {} : { cpu: capacity.cpuPercent / 100 }),
+    ...(capacity?.totalMemoryMib === undefined ? {} : { memory: Math.max(0, 1 - capacity.freeMemoryMib / capacity.totalMemoryMib) }),
+    ...(state === 'offline' && leftAt !== undefined && ago(leftAt, now) !== '' ? { away: ago(leftAt, now) } : {}),
+  }
 }
 
 export interface WorkerProjectsModel {

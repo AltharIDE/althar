@@ -25524,6 +25524,11 @@
           "minimum": 1,
           "type": "integer"
         },
+        "cpuPercent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
         "freeDiskMib": {
           "maximum": 4294967295,
           "minimum": 0,

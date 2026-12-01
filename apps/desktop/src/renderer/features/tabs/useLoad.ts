@@ -164,7 +164,7 @@ export const useLoad = (projects: boolean): LoadModel => {
   return {
     glance: load === undefined ? null : glanceOf(load),
     agents,
-    workers: workers === null ? null : workers.workers.map(loadWorkerOf),
+    workers: workers === null ? null : workers.workers.map((one) => loadWorkerOf(one)),
     openWorker: (id) => void navigate({ to: '/settings/$section', params: { section: 'computers' }, search: { worker: id } }),
     open,
     hide: () => set('showLoad', false),

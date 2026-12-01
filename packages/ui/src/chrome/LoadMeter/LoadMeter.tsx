@@ -6,7 +6,7 @@ import { cx } from '../../lib/cx'
 import type { RootProps } from '../../lib/props'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Popover } from '../../primitives/Popover/Popover'
-import { heldSteps, type LoadAgents, type LoadGlance, type LoadWorker, percent, type WorkerLook, STEPS, strained } from './load'
+import { heldSteps, type LoadAgents, type LoadGlance, type LoadWorker, percent, STEPS, strained } from './load'
 import s from './LoadMeter.module.css'
 import { LoadPeek, loadPeekText, type LoadPeekText } from './LoadPeek'
 
@@ -71,8 +71,6 @@ export type LoadMeterProps = RootProps<
     workers?: readonly LoadWorker[] | null
     /** Opens a worker from its row in the peek, by its id. */
     onWorker?: (id: string) => void
-    /** How a worker's row in the peek shows its load, while the directions are tried. */
-    workerLook?: WorkerLook
     /** Opens a piece of work from its row in the peek, by its id. Without it, the rows say, but aren't ways in. */
     onOpen?: (id: string) => void
     /** Takes the meter out of the bar, from the peek. Without it, the peek has no switch. */
@@ -94,7 +92,6 @@ export function LoadMeter({
   agents,
   workers,
   onWorker,
-  workerLook,
   onOpen,
   onHide,
   slots,
@@ -134,7 +131,6 @@ export function LoadMeter({
           load={load}
           agents={agents}
           workers={workers}
-          {...(workerLook === undefined ? {} : { workerLook })}
           onWorker={
             onWorker === undefined
               ? undefined

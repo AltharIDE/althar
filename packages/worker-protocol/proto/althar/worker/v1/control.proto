@@ -185,6 +185,9 @@ message AgentWorkerCapacity {
   // All the memory its runs may use, free or not: the machine's, or its cgroup's budget where smaller. What its home's
   // default for how many tasks it runs at once is worked out from. Zero from an older worker.
   uint32 total_memory_mib = 7;
+  // How busy its CPUs were since its last report, 0 to 100, across all its cores. None from an older worker, or on its
+  // first report, before it has a reading to measure from.
+  optional uint32 cpu_percent = 8;
 }
 
 // A worker can only start a provider that its operator enabled for the project.

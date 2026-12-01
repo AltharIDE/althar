@@ -308,37 +308,10 @@
 .away {
   color: var(--t-3);
 }
-/* a place for each agent it takes at once, those at work in Althar's cobalt */
-.places {
-  display: flex;
-  flex: none;
-  gap: 2px;
-}
-.place {
-  width: 5px;
-  height: 8px;
-  border-radius: 1.5px;
-  background: var(--chip);
-}
-.placeTaken {
-  background: var(--live);
-}
-.placesBar {
-  flex: 1;
-  min-width: 36px;
-  max-width: 64px;
-  grid-column: auto;
-}
 .usage {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-.usageFigure {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--t-3);
-  white-space: nowrap;
 }
 .meter {
   display: inline-flex;
@@ -361,12 +334,11 @@
   background: var(--t-3);
   border-radius: 99px;
 }
-/* the figures line up from row to row */
 .usage > .figure {
   min-width: 34px;
   text-align: right;
 }
-.usageFigure {
-  min-width: 48px;
-  text-align: right;
+/* near its whole, the meter warns */
+.meterHigh {
+  background: var(--danger, var(--t-2));
 }

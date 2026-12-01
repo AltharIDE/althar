@@ -27,6 +27,8 @@ export const WorkerCapacity = Schema.Struct({
   freeDiskMib: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffffffff })),
   /** All the memory its runs may use, free or not: what its default for tasks at once comes from. None from an older worker. */
   totalMemoryMib: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 0xffffffff }))),
+  /** How busy its CPUs were across its cores when it last reported, 0 to 100. None from an older worker, or before it has a reading. */
+  cpuPercent: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
 })
 
 export type WorkerCapacity = typeof WorkerCapacity.Type
