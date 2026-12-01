@@ -168,19 +168,38 @@ describe('a Vitest run in quarantine', () => {
     expect(unchecked.warned).toContainEqual(expect.stringContaining('coverage goes unchecked'))
   })
 
-  test('skips a test whose quarantine lapsed, where its job read it, and gates the rest', async () => {
+  /** Runs `body` as a job that read `quarantine` and skips lapsed tests, or runs them where coverage is measured. */
+  const inJob = async (quarantine: Quarantine, lapsed: 'skip' | 'run', body: () => Promise<void>) => {
     const kept = join(mkdtempSync(join(tmpdir(), 'quarantine-')), 'quarantine.json')
-    writeFileSync(kept, JSON.stringify(lapsing(FAILS)))
-    const was = process.env.QUARANTINE
-    // The setup skips it in the test's own worker, which reads the job's quarantine from QUARANTINE.
+    writeFileSync(kept, JSON.stringify(quarantine))
+    const was = { kept: process.env.QUARANTINE, lapsed: process.env.QUARANTINE_LAPSED }
+    // The setup reads both in the test's own worker. Both are pinned: post-merge measures coverage and runs this with run.
     process.env.QUARANTINE = kept
+    process.env.QUARANTINE_LAPSED = lapsed
     try {
+      await body()
+    } finally {
+      if (was.kept === undefined) delete process.env.QUARANTINE
+      else process.env.QUARANTINE = was.kept
+      if (was.lapsed === undefined) delete process.env.QUARANTINE_LAPSED
+      else process.env.QUARANTINE_LAPSED = was.lapsed
+    }
+  }
+
+  test('skips a test whose quarantine lapsed, where its job read it, and gates the rest', async () => {
+    await inJob(lapsing(FAILS), 'skip', async () => {
       expect(await run(['fails.fixture.ts'], lapsing(FAILS))).toEqual({ exitCode: 0, recorded: [], warned: [] })
       expect((await run(['fails.fixture.ts', 'broken.fixture.ts'], lapsing(FAILS))).exitCode).toBe(1)
-    } finally {
-      if (was === undefined) delete process.env.QUARANTINE
-      else process.env.QUARANTINE = was
-    }
+    })
+  })
+
+  test('runs a test whose quarantine lapsed where coverage is measured, letting its failure through, and gates the rest', async () => {
+    await inJob(lapsing(FAILS), 'run', async () => {
+      const { exitCode, recorded } = await run(['fails.fixture.ts'], lapsing(FAILS))
+      expect(exitCode).toBe(0)
+      expect(recorded).toEqual([expect.objectContaining({ ...FAILS, quarantined: 7 })])
+      expect((await run(['fails.fixture.ts', 'broken.fixture.ts'], lapsing(FAILS))).exitCode).toBe(1)
+    })
   })
 
   test('passes the merge of parts that quarantine let pass, without recording their tests again', async () => {
