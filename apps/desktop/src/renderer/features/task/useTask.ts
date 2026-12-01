@@ -1124,13 +1124,13 @@ export const useTask = (threadId: string): TaskModel => {
       return done
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    startPlan: (planId) => act(() => client.startPlan(planId)),
+    startPlan: (planId) => act(() => client.startPlan({ planId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopWaiting: (on) => onTask((taskId) => client.stopWaiting(taskId, on)),
+    stopWaiting: (on) => onTask((taskId) => client.stopWaiting({ taskId, on })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     reopenBlocker: (taskId) => act(() => client.reopenTask(taskId)),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    holdPlan: (planId) => act(() => client.holdPlan(planId)),
+    holdPlan: (planId) => act(() => client.holdPlan({ planId })),
     // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; this says whether it went through.
     answer: async (attentionId, decision, reason, always) => {
       // Whether it went through: a call whose answer didn't is answerable again.

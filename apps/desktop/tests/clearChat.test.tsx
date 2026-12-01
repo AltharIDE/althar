@@ -219,11 +219,11 @@ describe('the line where the view was cleared', () => {
 
 describe('the thread, rewritten under the window', () => {
   it('is read whole again once the window clears, shows earlier, undoes or forgets', async () => {
-    const getCoordinator = vi.fn(async (_projectId: string, _options?: { readonly limit?: number }) => talk())
+    const getCoordinator = vi.fn(async (_page: { readonly limit?: number }) => talk())
     const { client } = fakeClient({ getCoordinator })
     const { result } = modelOf(client)
     await waitFor(() => expect(result.current.coordinator).not.toBeNull())
-    const reads = () => getCoordinator.mock.calls.filter((call) => call[1] === undefined).length
+    const reads = () => getCoordinator.mock.calls.filter(([page]) => page.limit === undefined).length
     for (const act_ of [
       () => result.current.clearView(),
       () => result.current.showEarlier(true),
@@ -320,9 +320,7 @@ describe('what the window hears of a thread whose view is cleared', () => {
   it('drops an earlier page that lands after the view was cleared or the conversation wiped', async () => {
     const page = deferred<CoordinatorSnapshot>()
     let now = talk({}, { earlier: true, items: [at(items.you('Newest'), 30)] })
-    const getCoordinator = vi.fn(async (_projectId: string, options?: { readonly before?: number }) =>
-      options?.before === undefined ? now : page.promise,
-    )
+    const getCoordinator = vi.fn(async ({ before }: { readonly before?: number }) => (before === undefined ? now : page.promise))
     const { client, emit } = fakeClient({ getCoordinator })
     const { result } = modelOf(client)
     await waitFor(() => expect(result.current.coordinator?.earlier).toBe(true))

@@ -60,7 +60,10 @@ describe('a review offered in the thread', () => {
     shown(offered(), client)
     await userEvent.click(await screen.findByRole('button', { name: /^Add / }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('r', [{ key: 'review', agentId: 'codex', model: null, skipped: false }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 'r',
+        steps: [{ key: 'review', agentId: 'codex', model: null, skipped: false }],
+      }),
     )
   })
 

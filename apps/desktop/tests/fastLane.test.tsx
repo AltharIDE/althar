@@ -123,9 +123,9 @@ describe("a small change's team", () => {
     const { client } = show('planned')
     await userEvent.click(await screen.findByRole('button', { name: 'Change the team…' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Team' }))
-    await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith(small.id))
+    await waitFor(() => expect(client.holdPlan).toHaveBeenCalledWith({ planId: small.id }))
     await userEvent.click(dialog.getByRole('button', { name: 'Start' }))
-    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith(small.id))
+    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith({ planId: small.id }))
   })
 
   it('shows the team the person saved at once, a new reviewer or none', async () => {
@@ -136,7 +136,10 @@ describe("a small change's team", () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Remove from this step' }))
     await userEvent.click(dialog.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.changeTeam).toHaveBeenCalledWith('t1', [{ key: 'review', agentId: 'codex', model: null, skipped: true }]),
+      expect(client.changeTeam).toHaveBeenCalledWith({
+        taskId: 't1',
+        steps: [{ key: 'review', agentId: 'codex', model: null, skipped: true }],
+      }),
     )
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Team' })).toBeNull())
     // Before the thread reads again, its route agrees: no review stop is left beside "no review".

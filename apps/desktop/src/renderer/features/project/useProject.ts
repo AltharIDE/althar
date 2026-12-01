@@ -320,7 +320,7 @@ export const useProject = (projectId: string): ProjectModel => {
     (also: Iterable<string> = []) =>
       newest(
         'head',
-        client.getCoordinator(projectId, { limit: 0 }).finally(() => readItems(new Set([...also, ...waiting(held())]))),
+        client.getCoordinator({ projectId, limit: 0 }).finally(() => readItems(new Set([...also, ...waiting(held())]))),
         (head) =>
           cache.setQueryData<CoordinatorSnapshot>(keys.coordinator(projectId), (current) =>
             current === undefined
@@ -423,7 +423,7 @@ export const useProject = (projectId: string): ProjectModel => {
       setLoadingEarlier(true)
       const version = coordinator.view.version
       const request = client
-        .getCoordinator(projectId, { before: first.sequence, limit: PAGE })
+        .getCoordinator({ projectId, before: first.sequence, limit: PAGE })
         .then((page) => {
           // A page read before the view was cleared, opened, restored or wiped is of another thread, though the thread is the same.
           setCoordinator((current) =>
@@ -703,13 +703,13 @@ export const useProject = (projectId: string): ProjectModel => {
     startPlan: async (planId, workerId) => {
       let accepted = false
       await act(async () => {
-        await (workerId === undefined ? client.startPlan(planId) : client.startPlan(planId, workerId))
+        await (workerId === undefined ? client.startPlan({ planId }) : client.startPlan({ planId, workerId }))
         accepted = true
       })
       return accepted
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopWaiting: (taskId, on) => act(() => client.stopWaiting(taskId, on)),
+    stopWaiting: (taskId, on) => act(() => client.stopWaiting({ taskId, on })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     reopenTask: (taskId) => act(() => client.reopenTask(taskId)),
     discardTask: (taskId) =>
@@ -718,19 +718,19 @@ export const useProject = (projectId: string): ProjectModel => {
         throw failure
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    holdPlan: (planId) => act(() => client.holdPlan(planId)),
+    holdPlan: (planId) => act(() => client.holdPlan({ planId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     placePlan: async (planId, workerId, chosenAt) => {
       let placed = false
       await act(async () => {
-        await client.placePlan(planId, workerId, chosenAt)
+        await client.placePlan({ planId, workerId, ...(chosenAt === undefined ? {} : { chosenAt }) })
         placed = true
       })
       return placed
     },
     // Shown held at once by its card, which shows it as it was again where this fails, with the line saying why.
     holdDraft: (threadId, key) =>
-      client.holdDraft(threadId, key).catch((failure: unknown) => {
+      client.holdDraft({ threadId, key }).catch((failure: unknown) => {
         fail(failure)
         throw failure
       }),
@@ -739,11 +739,13 @@ export const useProject = (projectId: string): ProjectModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changePlan: (planId, steps, end, worksIn, toward) =>
       act(() =>
-        toward !== undefined
-          ? client.changePlan(planId, steps, end, worksIn, toward)
-          : worksIn === undefined
-            ? client.changePlan(planId, steps, end)
-            : client.changePlan(planId, steps, end, worksIn),
+        client.changePlan({
+          planId,
+          steps,
+          ...(end === undefined ? {} : { end }),
+          ...(worksIn === undefined ? {} : { worksIn }),
+          ...(toward === undefined ? {} : { toward }),
+        }),
       ),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     applyPreset: (planId, preset) => act(() => client.applyPreset({ planId, preset })),
@@ -752,9 +754,9 @@ export const useProject = (projectId: string): ProjectModel => {
       act(async () => {
         // Held first, so its countdown can't start it toward the old branch while the host makes the new one; it then
         // waits for the person's Start, pointed at it, or, where the host refused it, as it was, saying why.
-        await client.holdPlan(planId)
+        await client.holdPlan({ planId })
         const made = await client.createBranch({ projectId, repositoryId, branch })
-        await client.changePlan(planId, steps, end, undefined, made)
+        await client.changePlan({ planId, steps, ...(end === undefined ? {} : { end }), toward: made })
       }),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     fileIssueDraft: (draftId) => act(() => client.fileIssueDraft(draftId)),

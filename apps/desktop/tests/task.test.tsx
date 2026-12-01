@@ -2428,7 +2428,7 @@ describe('a task', () => {
     const { client, offered } = await taskMenu({ phase: 'held', actions: ['start', 'abandon'], planId: 'pln1' }, null)
     expect(offered).toEqual(['Start now', 'Open in Zed', 'Attach a pull request…', 'Save as preset', 'Abandon'])
     await userEvent.click(screen.getByRole('menuitem', { name: /Start now/ }))
-    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith('pln1'))
+    await waitFor(() => expect(client.startPlan).toHaveBeenCalledWith({ planId: 'pln1' }))
   })
 
   it('offers holding its plan while it counts down or waits for a free agent, from its menu, and then only starting', async () => {
@@ -2457,7 +2457,7 @@ describe('a task', () => {
     const counting = await opened('planned', {}, ['start', 'abandon'])
     expect(await screen.findByRole('menuitem', { name: /Hold/ })).toBeTruthy()
     await userEvent.click(screen.getByRole('menuitem', { name: /Hold/ }))
-    await waitFor(() => expect(counting.client.holdPlan).toHaveBeenCalledWith('pln1'))
+    await waitFor(() => expect(counting.client.holdPlan).toHaveBeenCalledWith({ planId: 'pln1' }))
     counting.view.unmount()
 
     // Started, waiting for a free agent: nothing to start, but it can be held.
@@ -2465,7 +2465,7 @@ describe('a task', () => {
     expect(await screen.findByRole('menuitem', { name: /Hold/ })).toBeTruthy()
     expect(screen.queryByRole('menuitem', { name: /Start now/ })).toBeNull()
     await userEvent.click(screen.getByRole('menuitem', { name: /Hold/ }))
-    await waitFor(() => expect(queued.client.holdPlan).toHaveBeenCalledWith('pln1'))
+    await waitFor(() => expect(queued.client.holdPlan).toHaveBeenCalledWith({ planId: 'pln1' }))
     queued.view.unmount()
 
     // Held: only Start.

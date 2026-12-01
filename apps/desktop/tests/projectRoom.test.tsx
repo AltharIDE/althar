@@ -80,8 +80,8 @@ function Project({ onTask = vi.fn(), room }: { onTask?: (threadId: string) => vo
 describe('the Talk room’s model, before the coordinator’s thread is read', () => {
   it('says, stops, compacts and takes back nothing, and shows the thread from the first head it reads', async () => {
     // The thread's first read never comes back; a read of its head does.
-    const getCoordinator = vi.fn((_projectId: string, options?: { readonly limit?: number }) =>
-      options === undefined ? new Promise<CoordinatorSnapshot>(() => undefined) : Promise.resolve(coordinatorSnapshot()),
+    const getCoordinator = vi.fn(({ limit }: { readonly limit?: number }) =>
+      limit === undefined ? new Promise<CoordinatorSnapshot>(() => undefined) : Promise.resolve(coordinatorSnapshot()),
     )
     const { client, emit } = fakeClient({ getCoordinator })
     const { result } = modelOf(client)
@@ -108,7 +108,7 @@ describe('the Talk room’s model, before the coordinator’s thread is read', (
     expect(client.startSession).not.toHaveBeenCalled()
     expect(client.switchAgent).not.toHaveBeenCalled()
     expect(client.getThreadItem).not.toHaveBeenCalled()
-    expect(getCoordinator).toHaveBeenCalledWith('p1', { limit: 0 })
+    expect(getCoordinator).toHaveBeenCalledWith({ projectId: 'p1', limit: 0 })
     expect(result.current.coordinator?.threadId).toBe('thc')
   })
 })
@@ -140,7 +140,7 @@ describe('the Talk room’s model, once the thread is read', () => {
     rerender()
     vi.mocked(client.getCoordinator).mockClear()
     act(() => emit(changed('session', 's1', 'thc', 'p1')))
-    await waitFor(() => expect(client.getCoordinator).toHaveBeenCalledWith('p1', { limit: 0 }))
+    await waitFor(() => expect(client.getCoordinator).toHaveBeenCalledWith({ projectId: 'p1', limit: 0 }))
   })
 
   describe('what the coordinator was still saying when the window stopped hearing it', () => {
@@ -521,7 +521,7 @@ describe('a task’s card in the Talk room', () => {
     const client = await talking(card({ plan: { ...card().plan!, end } }))
     await userEvent.click(await screen.findByRole('button', { name: shown }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: picked }))
-    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith('pln1', expect.any(Array), to))
+    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith({ planId: 'pln1', steps: expect.any(Array), end: to }))
   })
 
   it('shows where a plan works, why, and who works Local now, and moves it as the person picks (ADR-091)', async () => {
@@ -535,7 +535,9 @@ describe('a task’s card in the Talk room', () => {
     expect(within(where).getByRole('radio', { name: 'Worktree' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByText('Local is taken by Dark mode for Settings.')).toBeTruthy()
     await userEvent.click(within(where).getByRole('radio', { name: 'Local' }))
-    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith('pln1', expect.any(Array), plan.end, 'checkout'))
+    await waitFor(() =>
+      expect(client.changePlan).toHaveBeenLastCalledWith({ planId: 'pln1', steps: expect.any(Array), end: plan.end, worksIn: 'checkout' }),
+    )
     expect(await screen.findByText('Waits for Dark mode for Settings.')).toBeTruthy()
   })
 

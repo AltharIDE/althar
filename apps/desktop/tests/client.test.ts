@@ -182,21 +182,21 @@ describe('the client', () => {
   it('asks the coordinator for a task, holds, changes and starts its plan, and starts one the person planned', async () => {
     const { client, grant } = await connected()
     const project = await client.openProject({ grant: await grant(repository()) })
-    const coordinator = await client.getCoordinator(project.id)
+    const coordinator = await client.getCoordinator({ projectId: project.id })
     expect(coordinator.suggested?.agentId).toBe('claude-code')
     await client.send({ threadId: coordinator.threadId, body: 'Add a retry. [coordinator:plan]', disposition: 'after_current' })
     const planned = await waitFor(
-      () => client.getCoordinator(project.id, { limit: 50 }),
+      () => client.getCoordinator({ projectId: project.id, limit: 50 }),
       // Its plan, not only its card: the card is there from when the task is drafted, before its plan comes.
       (snapshot) => snapshot.items.some((item) => item.kind === 'task' && item.content.plan != null),
     )
     const card = planned.items.find((item) => item.kind === 'task')
     const planId = card?.kind === 'task' ? (card.content.plan?.id ?? '') : ''
-    await client.holdPlan(planId)
-    await client.changePlan(planId, [{ key: 'implement', agentId: 'codex', model: null, skipped: false }])
+    await client.holdPlan({ planId })
+    await client.changePlan({ planId, steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }] })
     const held = await client.getThreadItem(coordinator.threadId, card?.id ?? '')
     expect(held?.kind === 'task' && [held.content.phase, held.content.plan?.steps.map((step) => step.agentId)]).toEqual(['held', ['codex']])
-    await client.startPlan(planId)
+    await client.startPlan({ planId })
     await waitFor(
       () => client.getThreadItem(coordinator.threadId, card?.id ?? ''),
       (item) => item?.kind === 'task' && item.content.phase === 'running',

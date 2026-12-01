@@ -331,7 +331,7 @@ export const useWorkActions = (
           const lead = head.task.lead?.agentId ?? null
           // A draft whose plan never came has no lead to carry on, and nothing to start: the coordinator is asked to plan it.
           if (head.task.state === 'draft' && head.task.planId === null && lead === null) {
-            const coordinator = await client.getCoordinator(head.project.id, { limit: 0 })
+            const coordinator = await client.getCoordinator({ projectId: head.project.id, limit: 0 })
             await client.send({ threadId: coordinator.threadId, body: planIt(head.task), disposition: 'after_current' })
             return
           }

@@ -14,7 +14,6 @@ import {
   type TerminalChunk,
   type PlaceId,
   type StorageSize,
-  type WorksIn,
   type AlwaysScope,
   type AutomationDefinition,
   type BoardTask,
@@ -31,7 +30,6 @@ import {
   clientProtocol,
   LANE_HEADER,
   THREAD_ITEMS_AT_ONCE,
-  type CoordinatorSnapshot,
   type CodeFound,
   type CodePlace,
   type CodeText,
@@ -49,8 +47,6 @@ import {
   type PlaceOutcome,
   type TaskPlace,
   type ReviewVerdict,
-  type PlanStep,
-  type TaskEnd,
   type ThreadItem,
   type ThreadSnapshot,
   type UndoTurnResult,
@@ -286,29 +282,6 @@ interface Written {
     readonly reason?: string
     readonly always?: AlwaysScope
   }) => Promise<void>
-  /** The project's coordinator thread, with the newest `limit` items before `before`. */
-  readonly getCoordinator: (projectId: string, page?: { readonly before?: number; readonly limit?: number }) => Promise<CoordinatorSnapshot>
-  /** Where it runs: a worker, any free one, or null for the home; absent, where it was placed before it started. */
-  readonly startPlan: (planId: string, workerId?: string | null) => Promise<void>
-  /** Stops a task waiting for another (tasks wait for their blockers): where it waits for nothing else, its plan starts as planned. */
-  readonly stopWaiting: (taskId: string, on: string) => Promise<void>
-  /** Whether it was held: false where the task had begun already. */
-  readonly holdPlan: (planId: string) => Promise<boolean>
-  /** Where a planned task runs once it starts: a worker, `auto`, or null for the home. Whether it was held, as one counting down is where that place can't take it. */
-  readonly placePlan: (planId: string, workerId: string | null, chosenAt?: number) => Promise<boolean>
-  /** Holds a task the coordinator is drafting, by its draft's key: its plan comes held. */
-  readonly holdDraft: (threadId: string, key: string) => Promise<void>
-  /** Changes a plan before its first step starts: who does its steps, how it ends, and where it works (ADR-091). */
-  readonly changePlan: (
-    planId: string,
-    steps: ReadonlyArray<PlanStep>,
-    end?: TaskEnd | null,
-    worksIn?: WorksIn,
-    /** The branch it works toward (ADR-093), until it starts; null for the default branch. */
-    toward?: string | null,
-  ) => Promise<void>
-  /** Changes who leads and who reviews a task that has begun: its lead from its next turn, its reviewer until a review of it ran to its end. */
-  readonly changeTeam: (taskId: string, steps: ReadonlyArray<PlanStep>) => Promise<void>
   /** Turns down the review a change was offered as its work turned real: it isn't offered again. */
   readonly declineReview: (taskId: string) => Promise<void>
   /** Changes what an issue the coordinator drafted says, before it is filed. */
@@ -668,26 +641,6 @@ export const connect = async (
       answerPermission === undefined
         ? command((commandId) => api.Answer({ commandId, ...input }))
         : answerPermission({ commandId: newCommandId(), ...input }),
-    getCoordinator: (projectId, page = {}) => settle(api.GetCoordinator({ projectId, ...page })),
-    startPlan: (planId, workerId) =>
-      command((commandId) => api.StartPlan({ commandId, planId, ...(workerId === undefined ? {} : { workerId }) })),
-    stopWaiting: (taskId, on) => command((commandId) => api.StopWaiting({ commandId, taskId, on })),
-    holdPlan: (planId) => command((commandId) => api.HoldPlan({ commandId, planId })),
-    placePlan: (planId, workerId, chosenAt) =>
-      command((commandId) => api.PlacePlan({ commandId, planId, workerId, ...(chosenAt === undefined ? {} : { chosenAt }) })),
-    holdDraft: (threadId, key) => command((commandId) => api.HoldDraft({ commandId, threadId, key })),
-    changePlan: (planId, steps, end, worksIn, toward) =>
-      command((commandId) =>
-        api.ChangePlan({
-          commandId,
-          planId,
-          steps,
-          ...(end === undefined ? {} : { end }),
-          ...(worksIn === undefined ? {} : { worksIn }),
-          ...(toward === undefined ? {} : { toward }),
-        }),
-      ),
-    changeTeam: (taskId, steps) => command((commandId) => api.ChangeTeam({ commandId, taskId, steps })),
     declineReview: (taskId) => command((commandId) => api.DeclineReview({ commandId, taskId })),
     changeIssueDraft: (draftId, edit) => command((commandId) => api.ChangeIssueDraft({ commandId, draftId, ...edit })),
     fileIssueDraft: (draftId) => command((commandId) => api.FileIssueDraft({ commandId, draftId })),

@@ -1795,7 +1795,7 @@ describe('a project, reaching outside', () => {
     await userEvent.click(screen.getByRole('button', { name: /Open a draft PR/ }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /Push the branch only/ }))
     expect(screen.queryByText('this task only')).toBeNull()
-    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith('pln1', expect.any(Array), 'none'))
+    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith({ planId: 'pln1', steps: expect.any(Array), end: 'none' }))
   })
 
   it('starts a plan from another preset, picked from its kicker, and offers a review only the presets that review', async () => {

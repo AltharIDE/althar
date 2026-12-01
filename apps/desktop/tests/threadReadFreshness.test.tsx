@@ -31,7 +31,7 @@ describe('thread reads that outlive a cache update', () => {
         const first = kind === 'coordinator' ? coordinatorSnapshot({ session, items: [queued] }) : snapshot({ session, items: [queued] })
         const head = { ...first, session: { ...session, turnRunning: true } }
         const fake = fakeClient({
-          getCoordinator: vi.fn(async (_id, options) => (options?.limit === 0 ? head : first) as CoordinatorSnapshot),
+          getCoordinator: vi.fn(async ({ limit }) => (limit === 0 ? head : first) as CoordinatorSnapshot),
           getThread: vi.fn(async (_id, options) => (options?.limit === 0 ? head : first) as ThreadSnapshot),
           getThreadItem: vi.fn(async (_id, itemId) => (itemId === queued.id ? slow.promise : arrived)),
         })
@@ -85,8 +85,8 @@ describe('thread reads that outlive a cache update', () => {
         const task = snapshot({ items: [] })
         const queued = items.you('Arrived while reading', { state: 'queued', interrupting: false })
         const fake = fakeClient({
-          getCoordinator: vi.fn(async (_projectId, options) => {
-            if (options?.limit === 0) await ready
+          getCoordinator: vi.fn(async ({ limit }) => {
+            if (limit === 0) await ready
             return coordinator
           }),
           getThread: vi.fn(async (_threadId, options) => {
@@ -102,7 +102,9 @@ describe('thread reads that outlive a cache update', () => {
         act(() => fake.emit(changed('provider_session', 's1', threadId)))
         await vi.advanceTimersByTimeAsync(50)
         const headRead = kind === 'coordinator' ? fake.client.getCoordinator : fake.client.getThread
-        await waitFor(() => expect(headRead).toHaveBeenLastCalledWith(kind === 'coordinator' ? 'p1' : 'th1', { limit: 0 }))
+        await waitFor(() =>
+          expect(headRead).toHaveBeenLastCalledWith(...(kind === 'coordinator' ? [{ projectId: 'p1', limit: 0 }] : ['th1', { limit: 0 }])),
+        )
         // Another read lands in the cache while this head is in flight. Its promise resolves before React renders it.
         act(() => {
           if (kind === 'coordinator')

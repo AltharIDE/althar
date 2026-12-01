@@ -115,8 +115,8 @@ describe('what the client sends', () => {
   it('changes a plan’s steps, and how it ends where that was changed too', async () => {
     const { client, heard } = await standIn()
     const steps: ReadonlyArray<PlanStep> = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }]
-    expect((await sent(heard, client.changePlan('plan_1', steps))).payload).toEqual({ planId: 'plan_1', steps })
-    expect((await sent(heard, client.changePlan('plan_1', steps, 'ready'))).payload).toEqual({
+    expect((await sent(heard, client.changePlan({ planId: 'plan_1', steps }))).payload).toEqual({ planId: 'plan_1', steps })
+    expect((await sent(heard, client.changePlan({ planId: 'plan_1', steps, end: 'ready' }))).payload).toEqual({
       planId: 'plan_1',
       steps,
       end: 'ready',
@@ -126,7 +126,7 @@ describe('what the client sends', () => {
   it('changes the team of a task that has begun', async () => {
     const { client, heard } = await standIn()
     const steps: ReadonlyArray<PlanStep> = [{ key: 'implement', agentId: 'codex', model: null, skipped: false }]
-    expect((await sent(heard, client.changeTeam('task_1', steps))).payload).toEqual({ taskId: 'task_1', steps })
+    expect((await sent(heard, client.changeTeam({ taskId: 'task_1', steps }))).payload).toEqual({ taskId: 'task_1', steps })
     expect((await sent(heard, client.declineReview('task_1'))).payload).toEqual({ taskId: 'task_1' })
   })
 

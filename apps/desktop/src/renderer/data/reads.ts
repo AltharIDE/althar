@@ -145,7 +145,7 @@ export const reads = (client: Client) => ({
     queryOptions({
       queryKey: keys.coordinator(projectId),
       queryFn: async ({ client: cache }) =>
-        continued(cache.getQueryData<CoordinatorSnapshot>(keys.coordinator(projectId)), await client.getCoordinator(projectId)),
+        continued(cache.getQueryData<CoordinatorSnapshot>(keys.coordinator(projectId)), await client.getCoordinator({ projectId })),
       gcTime: 10 * 60_000,
     }),
   thread: (threadId: string) =>
