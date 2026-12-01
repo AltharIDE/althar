@@ -43,13 +43,16 @@ const run = promisify(execFile)
 /*
  * A scripted ACP agent for tests, so the adapter's contract runs in CI without
  * signing in to anything. It speaks real ACP through the same SDK the agents
- * use. The prompt's text picks a scenario. It starts every session in a bypass
- * mode, so tests show the adapter always moves a session out of it. It takes
- * images in a prompt unless told not to, and says first what images it was
- * sent: `saw images: image/png 68 B, …`. Then what files and folders: one
- * linked it opens by its path, as an agent does with its own tools, and says
- * its first line, or a folder's files; one whose words came in the prompt it
- * says so of (`saw files: notes.log (linked, 2 KB): first line …`).
+ * use. A test tells it what to do: in its process, by the turns it scripts for
+ * each role (`script.ts`), whatever a prompt says; otherwise by what the
+ * person's words carry, a scenario's name or a role's markers. It knows its
+ * role by the tools Althar offers it, never by its brief. It starts every
+ * session in a bypass mode, so tests show the adapter always moves a session
+ * out of it. It takes images in a prompt unless told not to, and says first
+ * what images it was sent: `saw images: image/png 68 B, …`. Then what files
+ * and folders: one linked it opens by its path, as an agent does with its own
+ * tools, and says its first line, or a folder's files; one whose words came in
+ * the prompt it says so of (`saw files: notes.log (linked, 2 KB): first line …`).
  */
 
 /** The markers in the words of the files a prompt links, after a blank line; nothing where there are none. */
@@ -1085,16 +1088,8 @@ const playRole = async (
     readonly printsAfterEnd?: boolean
     readonly again?: boolean
   }) => Promise<void> = () => Promise.resolve(),
-  /** What it says on the way, and a step of work between, each in the thread as the turn goes. */
-  aloud: {
-    readonly say: (said: string) => Promise<void>
-    readonly step: (title: string) => Promise<void>
-    /** A session update of its own, such as a tool call it streams. */
-    readonly update?: (update: Record<string, unknown>) => Promise<void>
-  } = {
-    say: () => Promise.resolve(),
-    step: () => Promise.resolve(),
-  },
+  /** A session update of its own, in the thread as the turn goes, such as a tool call it streams. */
+  update?: (update: Record<string, unknown>) => Promise<void>,
 ): Promise<string | undefined> => {
   for (const marker of text.match(/\[(coordinator|lead|review):[a-z-]+\]/g) ?? []) session.markers.add(marker)
   // A later round of review: told to check the fixes, or to read a Ship, as a round once was by its number.
@@ -1128,12 +1123,11 @@ const playRole = async (
      */
     let streamed = 0
     const callStreamed = async (name: string, args: Record<string, unknown>) => {
-      const notify = aloud.update
-      if (notify === undefined) return await call(name, args)
+      if (update === undefined) return await call(name, args)
       const toolCallId = `althar-${name}-${++streamed}`
       const meta = { claudeCode: { toolName: `mcp__althar__${name}` } }
       const pace = text.includes('[coordinator:slowly]') ? 1200 : 15
-      await notify({
+      await update({
         sessionUpdate: 'tool_call',
         toolCallId,
         title: `mcp__althar__${name}`,
@@ -1145,12 +1139,12 @@ const playRole = async (
       const fields = Object.entries(args)
       for (let i = 1; i < fields.length; i++) {
         await pause(pace)
-        await notify({ sessionUpdate: 'tool_call_update', toolCallId, rawInput: Object.fromEntries(fields.slice(0, i)), _meta: meta })
+        await update({ sessionUpdate: 'tool_call_update', toolCallId, rawInput: Object.fromEntries(fields.slice(0, i)), _meta: meta })
       }
       await pause(pace)
-      await notify({ sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress', rawInput: args, _meta: meta })
+      await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'in_progress', rawInput: args, _meta: meta })
       const answer = await call(name, args)
-      await notify({
+      await update({
         sessionUpdate: 'tool_call_update',
         toolCallId,
         status: refused ? 'failed' : 'completed',
@@ -2413,7 +2407,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           text,
           (how) => leaveRunning(params.sessionId, session, client, 'claude', how),
           (plan) => leaveTests(params.sessionId, session, client, plan),
-          aloud,
+          aloud.update,
         )
         if (after !== undefined) await say(after)
         return ended()
@@ -2472,7 +2466,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
             text,
             (how) => leaveRunning(params.sessionId, session, client, 'claude', how),
             (plan) => leaveTests(params.sessionId, session, client, plan),
-            aloud,
+            aloud.update,
           )
       // Stopped while it played its part, the turn was cancelled, as an agent says.
       if (played !== undefined && session.cancelled) return { stopReason: 'cancelled' }

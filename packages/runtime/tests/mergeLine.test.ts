@@ -1296,6 +1296,10 @@ describe('a lead merging its own task’s pull request, on the person’s word i
         did.tagsPushed.map((one) => [one.name, one.commit]),
         [['v1.0.0', `merge-${number}`]],
       )
+      assert.deepStrictEqual(
+        agent.answered.map((one) => [one.call, one.refused]),
+        [['push_tag', false]],
+      )
       assert.include(
         promptsGot
           .filter((one) => one.agentId === 'tag-lead')

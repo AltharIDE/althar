@@ -1362,6 +1362,10 @@ describe('a merge of main into the task’s branch after its pull request opened
         github.branchesUpdated.map((one) => one.number),
         [1],
       )
+      assert.deepStrictEqual(
+        agent.answered.map((one) => [one.call, one.refused]),
+        [['update_branch', false]],
+      )
       assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), pushed)
       assert.isNull(yield* heldAt(task.taskId))
       assert.deepStrictEqual(
