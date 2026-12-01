@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs'
 import type { Account, CodeHost, ConnectorFailed, Product, PushTarget, Repository } from '@althar/connectors'
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { type Ledger, type RevisionConflict, type RowNotFound, bumpRevision } from '@althar/persistence-sqlite'
-import { Cause, Clock, type Crypto, Deferred, type Duration, Effect, Option, Schema, type Scope } from 'effect'
+import { Cause, Clock, Deferred, type Duration, Effect, Option, Schema, type Scope } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { onlyBase, ownCommits } from './baseOnly'
 import { leftByAlthar } from './branchUpdates'
@@ -94,7 +95,7 @@ export interface ChangeShippingDependencies {
   ) => Effect.Effect<
     boolean,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly hostOfRemotes: (remotes: ReadonlyArray<string>) => Effect.Effect<Host | null, never, Store>
   readonly instance: InstanceInfo
@@ -123,7 +124,7 @@ export interface ChangeShippingDependencies {
     link: LinkRow,
     title: string,
     description?: string,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly scope: Scope.Scope
   readonly sentTo: (projectId: string, url: string) => Effect.Effect<string | null, SqlError.SqlError, SqlClient.SqlClient>
   readonly sessions: Sessions['Service']

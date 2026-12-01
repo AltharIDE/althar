@@ -13,7 +13,8 @@ import {
 import { hostOf, plainTitle } from '@althar/contracts'
 import { Commands, type Ledger } from '@althar/persistence-sqlite'
 import { answerFor, type PermissionDecision, type PermissionMeanings, type PermissionRequest } from '@althar/provider-adapters'
-import { Cause, Context, type Crypto, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
+import { Cause, Context, Deferred, Effect, Fiber, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { moveAttention } from './attentionRequests'
@@ -206,7 +207,7 @@ export const releaseSession = (sessionId: string, options: { readonly questions:
     if ((open?.count ?? 0) === 0) yield* moveSession(sessionId, 'active')
   })
 
-type Store = SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto | Instance | Live | FollowUps | Policies | PermissionJudge
+type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom | Instance | Live | FollowUps | Policies | PermissionJudge
 
 export class Permissions extends Context.Service<
   Permissions,

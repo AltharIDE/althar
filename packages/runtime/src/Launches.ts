@@ -15,7 +15,8 @@ import { bumpRevision, type Ledger } from '@althar/persistence-sqlite'
 import { cleanUp, removeFully, spawnOwned } from '@althar/provider-adapters'
 import { AgentRunOutcome } from '@althar/worker-protocol'
 import type { WorkerManagedProcess } from '@althar/worker-protocol/agent-runs'
-import { Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Semaphore } from 'effect'
+import { Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Schema, Scope, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig } from './Config'
@@ -199,7 +200,7 @@ interface Kept {
   readonly taskId: string | null
 }
 
-type Store = SqlClient.SqlClient | Crypto.Crypto | Instance | RuntimeConfig | Live | Ledger
+type Store = SqlClient.SqlClient | SecureRandom.SecureRandom | Instance | RuntimeConfig | Live | Ledger
 
 /** Where a branch's runs keep their copies, in a project's folder: each run's its own, by its id. */
 const BRANCH_COPIES = '.runs'

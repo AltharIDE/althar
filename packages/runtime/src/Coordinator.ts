@@ -15,7 +15,8 @@ import {
   workerNameOf,
 } from '@althar/contracts'
 import { Priority, StatusCategory } from '@althar/connectors'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, Semaphore, Stream } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Schema, Semaphore, Stream } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { thisDevice } from './device'
@@ -192,7 +193,7 @@ type Store =
   | ToolServer
   | Ledger
   | Commands
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Changes
   | Issues
   | IssueDrafts

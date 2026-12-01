@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 import { ConnectorFailed } from '@althar/connectors'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Effect, Layer, Option } from 'effect'
+import { Cause, Context, Effect, Layer, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { touchTask } from './cards'
@@ -156,7 +157,7 @@ export const PRESSED = 'press:'
 export const pressSubject = (url: string) => `press ${url.toLowerCase()}`
 const isPressed = (row: Pick<ErrandRow, 'messageId'>) => row.messageId.startsWith(PRESSED)
 
-type Store = SqlClient.SqlClient | Ledger | Instance | Crypto.Crypto
+type Store = SqlClient.SqlClient | Ledger | Instance | SecureRandom.SecureRandom
 const refused = (message: string) => new ToolRefused({ message })
 const stable = (value: unknown): string =>
   JSON.stringify(value, (_key, inner: unknown) =>

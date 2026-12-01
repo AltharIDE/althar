@@ -1,7 +1,8 @@
 import { modelName } from '@althar/contracts'
 import type { ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Option } from 'effect'
+import { Context, Effect, Layer, Option } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Agents } from './Config'
@@ -60,7 +61,7 @@ export const planName = (agent: { readonly id: string; readonly strategy: { read
 /** How much of the plan is used, rounded down to the percent its line says: "92%". */
 export const usedPercent = (leftPercent: number) => Math.max(0, Math.min(100, Math.floor(100 - leftPercent)))
 
-type Store = SqlClient.SqlClient | Agents | Limits | Models | ModelFacts | Ledger | Crypto.Crypto
+type Store = SqlClient.SqlClient | Agents | Limits | Models | ModelFacts | Ledger | SecureRandom.SecureRandom
 
 export class AutoModels extends Context.Service<
   AutoModels,

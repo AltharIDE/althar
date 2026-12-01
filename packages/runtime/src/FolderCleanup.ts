@@ -7,7 +7,8 @@ import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } fr
 import type { ActorId, ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { cleanUp, removeFully } from '@althar/provider-adapters'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Scope, Semaphore } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Scope, Semaphore } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 import type { SqlError } from 'effect/sql/SqlError'
 
@@ -85,7 +86,7 @@ const KEY = 'folder_wait'
 
 const DAY = Duration.toMillis(Duration.days(1))
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | RuntimeConfig | Sessions | Launches | Terminals | Changes
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | RuntimeConfig | Sessions | Launches | Terminals | Changes
 
 /** Why a folder went: its wait was up, the disk ran low, the person cleaned up, or removed it by hand. */
 type Why = 'wait' | 'low' | 'clean' | 'hand'

@@ -2,7 +2,8 @@ import type { PromptFile } from '@althar/provider-adapters'
 import { Ids, newId } from '@althar/domain'
 import { type Ledger, type RevisionConflict, type RowNotFound, bumpRevision } from '@althar/persistence-sqlite'
 import type { SessionEvent } from '@althar/provider-adapters'
-import { Cause, Clock, type Crypto, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Schema, type Scope, Stream } from 'effect'
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Schema, type Scope, Stream } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { acceptingOf } from './admission'
 import type { Artifacts } from './Artifacts'
@@ -53,7 +54,7 @@ export interface SessionTurnsDependencies {
   readonly accountLimited: (
     running: Running,
     resetsAt: string | undefined,
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly applyLead: (running: Running) => Effect.Effect<void, never, Store>
   readonly asideState: (
     taskId: string,
@@ -100,7 +101,7 @@ export interface SessionTurnsDependencies {
   ) => Effect.Effect<
     ThreadContext,
     SqlError.SqlError | GitFailed | NotFound | Schema.SchemaError | RowNotFound | RevisionConflict | TaskRefused,
-    SqlClient.SqlClient | RuntimeConfig | Ledger | Crypto.Crypto | Instance
+    SqlClient.SqlClient | RuntimeConfig | Ledger | SecureRandom.SecureRandom | Instance
   >
   readonly notingListening: (running: Running) => Effect.Effect<void>
   readonly personsTurn: (_lead: {
@@ -136,7 +137,7 @@ export interface SessionTurnsDependencies {
   readonly settleLead: (
     running: Running,
     next: { readonly model?: string; readonly effort?: string },
-  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+  ) => Effect.Effect<void, SqlError.SqlError | Schema.SchemaError, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
   readonly setups: Setups['Service']
   readonly shownWhereRead: (
     running: Running,
@@ -145,7 +146,7 @@ export interface SessionTurnsDependencies {
   ) => Effect.Effect<
     void,
     SqlError.SqlError | Schema.SchemaError | RowNotFound | RevisionConflict,
-    SqlClient.SqlClient | Ledger | Crypto.Crypto
+    SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom
   >
   readonly takeOver: (
     previous: Running,

@@ -1,6 +1,7 @@
 import { ApiError, type ApiHandlers, codedError, type GoalControl, PICTURE_BYTES, goalCommand, pictureType } from '@althar/contracts'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
-import { type Crypto, Effect } from 'effect'
+import { Effect } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { controlGoal, goalLine, goalThread, readGoal } from '../threadGoals'
@@ -38,7 +39,7 @@ export const threadsHandlers = ({
     const coordinator = yield* Coordinator
     const sql = yield* SqlClient.SqlClient
     // What writes a project's notes needs, as the services have it.
-    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto>()
+    const store = yield* Effect.context<SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom>()
     const issues = yield* Issues
     // Goals are the person's: set on their word alone, from their window on the home or a device enrolled to give it; never
     // by a socket, which nothing on this computer tells from an agent's (foundations), with /goal to a lead either.

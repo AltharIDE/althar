@@ -5,7 +5,8 @@ import { type CheckoutAnswer, type MessageSender, PLANS_AND_REVIEWS, type ShipRo
 import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import type { FieldAnswer } from '@althar/provider-adapters'
-import { Cause, Clock, Context, type Crypto, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Layer, Option, Queue, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 import { moveAttention } from './attentionRequests'
 import { Background } from './Background'
@@ -222,13 +223,13 @@ export class Runs extends Context.Service<
       taskId: string,
       parameters: string,
       actorId: ActorId,
-    ): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+    ): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     /**
      * Takes back a run that has begun nothing (`beforeFirstStep`), as the person held its plan: its waiting step is cancelled, so
      * it leaves the line for a place, and its run ends, which a start makes anew. False, and nothing changed, where it has begun.
      * Inside the caller's transaction.
      */
-    unstart(taskId: string, actorId: ActorId): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+    unstart(taskId: string, actorId: ActorId): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     /**
      * Makes a quick task a change, as the person asked its lead to
      * (make_it_a_change), inside the caller's transaction: its plan, its
@@ -244,7 +245,7 @@ export class Runs extends Context.Service<
       review: PlanStep | null,
       end: TaskEnd | null,
       actorId: ActorId,
-    ): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | Crypto.Crypto>
+    ): Effect.Effect<boolean, unknown, SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom>
     /**
      * Where the reviewer of a task stands to change: `now`, before its review round starts or between rounds; `next_round`, in a
      * round under way, which the change waits for; `next_ship`, once its review is done: the reviewer named reads what ships next.

@@ -1,4 +1,5 @@
-import { Crypto, Effect, Schema } from 'effect'
+import { Effect, Schema } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 /*
  * Every identity has its own kind of id: a short prefix, an underscore, and a
@@ -179,10 +180,10 @@ interface IdDefinition<S> {
 /** A new id of the given kind. Its time part comes from the Effect clock, so tests control it. */
 export const newId = <S extends Schema.Top & { make(input: string): S['Type'] }>(
   definition: IdDefinition<S>,
-): Effect.Effect<S['Type'], never, Crypto.Crypto> =>
+): Effect.Effect<S['Type'], never, SecureRandom.SecureRandom> =>
   Effect.gen(function* () {
-    const crypto = yield* Crypto.Crypto
-    const uuid = yield* Effect.orDie(crypto.randomUUIDv7())
+    const random = yield* SecureRandom.SecureRandom
+    const uuid = yield* random.uuidV7()
     return definition.schema.make(`${definition.prefix}_${uuid.replaceAll('-', '')}`)
   })
 export const CanvasId = Ids.canvas.schema

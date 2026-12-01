@@ -15,7 +15,8 @@ import {
 import type { IssueChangeLine } from '@althar/contracts'
 import { type ActorId, Ids, type IssueDraftState, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, type Crypto, Effect, Layer, Schema } from 'effect'
+import { Clock, Context, Effect, Layer, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Connections } from './Connections'
@@ -289,7 +290,7 @@ const trackerNamed = (candidate: Candidate, typed: string) =>
   (candidate.workspace !== null && (same(candidate.workspace.key, typed) || same(candidate.workspace.name, typed))) ||
   hostOf(typed) === candidate.host
 
-type Store = SqlClient.SqlClient | Instance | Ledger | Crypto.Crypto | Connections | Sessions
+type Store = SqlClient.SqlClient | Instance | Ledger | SecureRandom.SecureRandom | Connections | Sessions
 
 export class IssueDrafts extends Context.Service<
   IssueDrafts,

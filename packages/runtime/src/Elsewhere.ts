@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import type { BroughtIn, Elsewhere as Found, ElsewhereConversation, ElsewhereWorktree, PlanStep } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, newId, type OtherTool, type ProjectId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Cause, Context, type Crypto, Effect, Layer } from 'effect'
+import { Cause, Context, Effect, Layer } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { KEPT } from './bringBack'
@@ -127,7 +128,7 @@ export const taskTitleOf = (worktree: Pick<FoundWorktree, 'tool' | 'name' | 'bra
   return titleOfBranch(worktree.branch).slice(0, 120)
 }
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance | RuntimeConfig | Agents | SignIns
+type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Instance | RuntimeConfig | Agents | SignIns
 
 export class Elsewhere extends Context.Service<
   Elsewhere,

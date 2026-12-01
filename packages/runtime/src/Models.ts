@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { Ids, newId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { type AgentDefinition, type AgentSession, cleanUp, type ConfigOption, connect } from '@althar/provider-adapters'
-import { Cause, Clock, Context, type Crypto, Duration, Effect, Exit, Layer, Stream } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Exit, Layer, Stream } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Background } from './Background'
@@ -66,7 +67,7 @@ export interface AgentModels {
   readonly images: boolean | null
 }
 
-type Store = SqlClient.SqlClient | Ledger | Crypto.Crypto | Instance | Agents | SignIns | Installs | RuntimeConfig | Accounts
+type Store = SqlClient.SqlClient | Ledger | SecureRandom.SecureRandom | Instance | Agents | SignIns | Installs | RuntimeConfig | Accounts
 
 export interface OfferedModel {
   readonly id: string

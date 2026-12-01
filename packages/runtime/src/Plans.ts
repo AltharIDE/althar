@@ -10,7 +10,8 @@ import {
 } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId, type WorksIn } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Queue } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Queue } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { postCard, touchCard } from './cards'
@@ -62,7 +63,7 @@ type Store =
   | Runs
   | Reviews
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | RuntimeConfig
   // The models in use now, for the lead and the reviewer a preset names or lacks (presetModels.ts).
   | Agents

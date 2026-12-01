@@ -19,7 +19,8 @@ import type { ReviewBrief, ReviewDraftCard } from '@althar/contracts'
 import { type ActorId, type CommandEnvelope, Ids, newId, type ProjectId, type ReviewDraftState, type ReviewVerdict } from '@althar/domain'
 import { Commands, type Ledger } from '@althar/persistence-sqlite'
 import { removeFully } from '@althar/provider-adapters'
-import { Cause, Context, type Crypto, Effect, Layer, Option, Result, Schema } from 'effect'
+import { Cause, Context, Effect, Layer, Option, Result, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { pullRequestRemotes } from './coordinatorPullRequests'
@@ -416,7 +417,7 @@ type Store =
   | SqlClient.SqlClient
   | Instance
   | Ledger
-  | Crypto.Crypto
+  | SecureRandom.SecureRandom
   | Commands
   | Connections
   | Sessions

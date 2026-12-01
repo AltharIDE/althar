@@ -14,7 +14,8 @@ import {
   type NativeProvider,
   type Transport,
 } from '@althar/provider-adapters'
-import { Context, Crypto, type Duration, Effect, Layer } from 'effect'
+import { Context, type Duration, Effect, Layer } from 'effect'
+import { SecureRandom } from 'effect/crypto'
 
 import type { Machine } from './atOnce'
 import type { PortLook } from './ports'
@@ -625,18 +626,8 @@ export const readingUntrusted: Readonly<Record<string, string>> = {
   GIT_CONFIG_VALUE_2: 'explicit',
 }
 
-/** Crypto from the platform's Web Crypto, which Node and Electron both have. */
-export const WebCrypto: Layer.Layer<Crypto.Crypto> = Layer.succeed(
-  Crypto.Crypto,
-  Crypto.make({
-    randomBytes: (size) => globalThis.crypto.getRandomValues(new Uint8Array(size)),
-    digest: (algorithm, data) =>
-      Effect.map(
-        Effect.promise(() => globalThis.crypto.subtle.digest(algorithm, Uint8Array.from(data))),
-        (buffer) => new Uint8Array(buffer),
-      ),
-  }),
-)
+/** Secure randomness from the platform's Web Crypto, which Node and Electron both have. */
+export const WebCrypto: Layer.Layer<SecureRandom.SecureRandom> = SecureRandom.layerWebCrypto
 
 /** A command-line tool for a code host, whose sign-in on this device Althar can take a copy of. */
 export type CliTool = 'gh' | 'glab'

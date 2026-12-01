@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs'
 import { type AfterMergeRule, isAgentDefault, knownModelName } from '@althar/contracts'
 import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schema, Scope, Stream } from 'effect'
+import { Clock, Context, Duration, Effect, Layer, Option, Schema, Scope, Stream } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
 import { Background } from './Background'
@@ -147,7 +148,7 @@ export const fixBrief = (merged: string, findings: string) =>
 
 const countOf = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-type Store = SqlClient.SqlClient | Instance | Sessions | Live | FollowUps | Ledger | Crypto.Crypto | Agents | Models
+type Store = SqlClient.SqlClient | Instance | Sessions | Live | FollowUps | Ledger | SecureRandom.SecureRandom | Agents | Models
 
 export class MergeReviews extends Context.Service<
   MergeReviews,

@@ -23,7 +23,8 @@ import {
   type RevisionConflict,
   type RowNotFound,
 } from '@althar/persistence-sqlite'
-import { Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
+import { Context, Effect, Layer, Option, Schema } from 'effect'
+import type { SecureRandom } from 'effect/crypto'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { moveAttention } from './attentionRequests'
@@ -399,7 +400,7 @@ export const prepareWorktree = (
     return { worktree, branch, baseRef, baseCommit, fetched, ...(plain ? { plain } : {}) }
   })
 
-type Store = SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto | Instance | RuntimeConfig | Setups
+type Store = SqlClient.SqlClient | Ledger | Commands | SecureRandom.SecureRandom | Instance | RuntimeConfig | Setups
 
 /** A change started in a task: its name, branch, worktree, and what it works toward. */
 export interface StartedChange {
