@@ -8,7 +8,8 @@ import { backupsIn, databaseIn } from '@althar/runtime/locations'
 import { Cause, Effect, Exit, Logger, Queue, References } from 'effect'
 
 import { defaultProfile, parseOptions, taskFoldersFor, USAGE } from './options'
-import { localSession, messageOf, startLocal, terminalLogger } from './local'
+import { localSession, messageOf, startLocal } from './local'
+import { logFile, terminalLogger } from './logs'
 import { attachmentFailure, runAttachment } from './attachment'
 import { ATTACH_USAGE, parseAttachmentOptions } from './attachmentOptions'
 import { exitWhenWritten, terminalWrite } from './terminalWrite'
@@ -94,6 +95,8 @@ const signedIn = (agentId: string) =>
   })
 
 mkdirSync(options.profile, { recursive: true })
+/* The CLI's log, beside the app's in the profile: what the runtime logs, with the causes the terminal leaves out (logs.ts). */
+const log = logFile(join(options.profile, 'logs'))
 /* The runtime this process starts for its task, served to it over a port as a window is (local.ts). */
 const local = startLocal({
   database: databaseIn(options.profile),
@@ -133,11 +136,11 @@ const exit = await Effect.runPromiseExit(
   ).pipe(
     // The runtime notes each turn's start and end for the app's log; the terminal shows the thread, and only warnings beside it.
     Effect.provideService(References.MinimumLogLevel, 'Warn'),
-    Effect.provide(Logger.layer([terminalLogger])),
+    Effect.provide(Logger.layer([terminalLogger, log.logger])),
   ),
   { signal: stop.signal },
 )
 // What the session said last goes out before the process does, as a pipe may hold it yet.
 const failed = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
 if (failed) process.stderr.write(`${messageOf(exit.cause)}\n`)
-await exitWhenWritten(failed ? 1 : 0)
+await exitWhenWritten(failed ? 1 : 0, [process.stdout, process.stderr, log.output])
