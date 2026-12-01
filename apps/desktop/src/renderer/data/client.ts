@@ -60,14 +60,6 @@ import {
   type TaskFindings,
   type TaskLineComments,
   type FolderHeld,
-  type FolderReading,
-  type MadeRepository,
-  type PreparedFolder,
-  type HostReach,
-  type HostRepository,
-  type RepositoryOwner,
-  type ClonedRepository,
-  type PlacedRepository,
   type FoldersFreed,
   type FolderWait,
   type IssueList,
@@ -81,7 +73,6 @@ import {
   type ProjectWorker,
   type TaskPlace,
   type ProjectRepository,
-  type ProjectSummary,
   type ReviewVerdict,
   type PlanStep,
   type Service,
@@ -197,43 +188,6 @@ interface Written {
   /** The runtime's version and the agents on this Mac; `recheck` asks each agent again rather than trust the last minute's answer. */
   readonly status: (options?: { readonly recheck?: boolean }) => Promise<Status>
   readonly listProjectWorkers: (projectId: string) => Promise<ReadonlyArray<ProjectWorker>>
-  /** What opening the folder a grant names would make, read without changing anything. */
-  readonly readFolder: (grant: string) => Promise<FolderReading>
-  /** Where a new repository named after `name` would go in the folder a grant names, read without making it; refused where it can't. */
-  readonly placeRepository: (grant: string, name: string) => Promise<PlacedRepository>
-  /** Makes it there, a git repository with a first commit; the grant a project opens it by. */
-  readonly makeRepository: (grant: string, name: string) => Promise<MadeRepository>
-  /** Makes a folder chosen ready to be a project's repository: git, and a first commit, where it hasn't them; `path`, a repository inside it. */
-  readonly prepareFolder: (grant: string, path?: string) => Promise<PreparedFolder>
-  /** Every repository a code host's connection reaches, last pushed to first. */
-  readonly listHostRepositories: (connectionId: string) => Promise<ReadonlyArray<HostRepository>>
-  /** Whether that list is every repository the account has, or fewer, as the connection was let reach them. */
-  readonly readHostReach: (connectionId: string) => Promise<HostReach>
-  /** Where a code host's connection can make a repository. */
-  readonly listRepositoryOwners: (connectionId: string) => Promise<ReadonlyArray<RepositoryOwner>>
-  /** Clones a repository into a folder of its name in the folder a grant names: from a connection's host, or by its URL. */
-  readonly cloneRepository: (
-    grant: string,
-    from: { readonly connectionId: string; readonly path: ReadonlyArray<string> } | { readonly url: string },
-    /** The folder's name, in place of the repository's own, as for two chosen of one name. */
-    folder?: string,
-  ) => Promise<ClonedRepository>
-  /**
-   * Opens the folder a grant names: one the person chose in the picker or
-   * dropped on the window. A folder of several repositories opens with the
-   * ones the person kept, each by the grant of the folder it was found in.
-   * A project made on purpose comes with the id the window made for it
-   * (`newProjectId`), and the ink the person saw.
-   */
-  readonly openProject: (
-    grant: string,
-    options?: {
-      readonly name?: string
-      readonly repositories?: ReadonlyArray<{ readonly grant: string; readonly path: string }>
-      readonly projectId?: string
-      readonly ink?: ProjectInk
-    },
-  ) => Promise<ProjectSummary>
   readonly listTasks: (projectId: string) => Promise<TaskList>
   /** Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last. */
   readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
@@ -841,27 +795,6 @@ export const connect = async (
     ...(connection === undefined ? {} : { connection }),
     status: (options = {}) => settle(api.Status(options.recheck === undefined ? {} : { recheck: options.recheck })),
     listProjectWorkers: (projectId) => settle(api.ListProjectWorkers({ projectId })),
-    readFolder: (grant) => settle(api.ReadFolder({ grant })),
-    placeRepository: (grant, name) => settle(api.PlaceRepository({ grant, name })),
-    makeRepository: (grant, name) => settle(api.MakeRepository({ grant, name })),
-    prepareFolder: (grant, path) =>
-      command((commandId) => api.PrepareFolder({ commandId, grant, ...(path === undefined ? {} : { path }) })),
-    listHostRepositories: (connectionId) => settle(api.ListHostRepositories({ connectionId })),
-    readHostReach: (connectionId) => settle(api.ReadHostReach({ connectionId })),
-    listRepositoryOwners: (connectionId) => settle(api.ListRepositoryOwners({ connectionId })),
-    cloneRepository: (grant, from, folder) =>
-      command((commandId) => api.CloneRepository({ commandId, grant, from, ...(folder === undefined ? {} : { folder }) })),
-    openProject: (grant, options = {}) =>
-      command((commandId) =>
-        api.OpenProject({
-          commandId,
-          grant,
-          ...(options.name === undefined ? {} : { name: options.name }),
-          ...(options.repositories === undefined ? {} : { repositories: options.repositories }),
-          ...(options.projectId === undefined ? {} : { projectId: options.projectId }),
-          ...(options.ink === undefined ? {} : { ink: options.ink }),
-        }),
-      ),
     listTasks: (projectId) => settle(api.ListTasks({ projectId })),
     getSearchDocuments: (after, search, signal) =>
       settle(

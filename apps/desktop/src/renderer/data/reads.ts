@@ -172,7 +172,7 @@ export const reads = (client: Client) => ({
   hostRepositories: (connectionId: string) =>
     queryOptions({
       queryKey: keys.hostRepositories(connectionId),
-      queryFn: () => client.listHostRepositories(connectionId),
+      queryFn: () => client.listHostRepositories({ connectionId }),
       staleTime: 60_000,
       retry: false,
     }),
@@ -180,14 +180,14 @@ export const reads = (client: Client) => ({
   hostReach: (connectionId: string) =>
     queryOptions({
       queryKey: keys.hostReach(connectionId),
-      queryFn: () => client.readHostReach(connectionId),
+      queryFn: () => client.readHostReach({ connectionId }),
       staleTime: 60_000,
       retry: false,
     }),
   repositoryOwners: (connectionId: string) =>
     queryOptions({
       queryKey: keys.repositoryOwners(connectionId),
-      queryFn: () => client.listRepositoryOwners(connectionId),
+      queryFn: () => client.listRepositoryOwners({ connectionId }),
       staleTime: 5 * 60_000,
       retry: false,
     }),

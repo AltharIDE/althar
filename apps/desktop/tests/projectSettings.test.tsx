@@ -1390,7 +1390,7 @@ describe('a project’s repositories, in its settings', () => {
     const { client } = windowAt(
       '/projects/p1',
       {
-        readFolder: vi.fn(async (grant: string) => ({
+        readFolder: vi.fn(async ({ grant }: { grant: string }) => ({
           kind: 'repository' as const,
           name: grant,
           repositories: [{ path: `/Users/me/code/${grant}`, folder: null, name: grant, branch: 'main', remote: null }],

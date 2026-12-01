@@ -108,7 +108,7 @@ describe('the client', () => {
       ['Codex', 'signed_in'],
     ])
     expect((await client.status({ recheck: true })).agents).toHaveLength(2)
-    const project = await client.openProject(await grant(repository()))
+    const project = await client.openProject({ grant: await grant(repository()) })
     const listed = await client.listProjects()
     expect(listed.projects).toHaveLength(1)
     const events: Array<WatchEvent> = []
@@ -166,9 +166,9 @@ describe('the client', () => {
     const folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'althar-folder-')))
     const root = repository(folder)
     const chosen = await grant(folder)
-    const reading = await client.readFolder(chosen)
+    const reading = await client.readFolder({ grant: chosen })
     expect([reading.kind, reading.repositories.map((found) => found.path)]).toEqual(['folder', [root]])
-    const project = await client.openProject(chosen, { name: 'Meridian', repositories: [{ grant: chosen, path: root }] })
+    const project = await client.openProject({ grant: chosen, name: 'Meridian', repositories: [{ grant: chosen, path: root }] })
     expect([project.name, project.repositories]).toEqual(['Meridian', ['meridian']])
     // Each action on a pull request can name which; a task without one hears there's none.
     const task = await client.createTask({ projectId: project.id, title: 'Nothing' })
@@ -181,7 +181,7 @@ describe('the client', () => {
 
   it('asks the coordinator for a task, holds, changes and starts its plan, and starts one the person planned', async () => {
     const { client, grant } = await connected()
-    const project = await client.openProject(await grant(repository()))
+    const project = await client.openProject({ grant: await grant(repository()) })
     const coordinator = await client.getCoordinator(project.id)
     expect(coordinator.suggested?.agentId).toBe('claude-code')
     await client.send({ threadId: coordinator.threadId, body: 'Add a retry. [coordinator:plan]', disposition: 'after_current' })
@@ -213,7 +213,7 @@ describe('the client', () => {
 
   it('rejects with what went wrong, in words', async () => {
     const { client } = await connected()
-    const failure = await client.openProject('grant_nobody_gave').catch((error: unknown) => error)
+    const failure = await client.openProject({ grant: 'grant_nobody_gave' }).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ApiError)
     expect(messageOf(failure)).toBe("That folder isn't there any more.")
     await expect(client.answer({ attentionId: 'nothing', decision: 'allow' })).rejects.toBeInstanceOf(ApiError)

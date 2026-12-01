@@ -161,7 +161,7 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
         return Promise.resolve()
       }
       return queued(async () => {
-        const folder = await client.readFolder(grant)
+        const folder = await client.readFolder({ grant })
         const have = new Set((cache.getQueryData<ReadonlyArray<ProjectRepository>>(key) ?? []).map((repository) => repository.path))
         // Each comes whole, by its own name, as the runtime adds it: a folder inside one adds the repository it is in.
         setReading(
@@ -192,9 +192,9 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
           await client.addRepositories(projectId, to.checkout)
           return
         }
-        const cloned = await client.cloneRepository(to.grant, choice.from)
+        const cloned = await client.cloneRepository({ grant: to.grant, from: choice.from })
         // An empty repository clones too, with no commit to branch from: it gets its first, as a folder with no commit does.
-        await client.prepareFolder(cloned.grant, cloned.path)
+        await client.prepareFolder({ grant: cloned.grant, path: cloned.path })
         await client.addRepositories(projectId, cloned.grant)
       })
     },

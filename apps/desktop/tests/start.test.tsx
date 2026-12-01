@@ -625,7 +625,7 @@ describe('the start', () => {
       ],
     }))
     const root = (grant: string) => (grant === 'grant_r1' ? '/Users/me/Projects/meridian' : '/Users/me/code/halyard')
-    const readFolder = vi.fn(async (grant: string) => ({
+    const readFolder = vi.fn(async ({ grant }: { grant: string }) => ({
       kind: 'repository' as const,
       name: grant,
       repositories: [{ path: root(grant), folder: null, name: grant, branch: 'main', remote: null }],
@@ -663,7 +663,8 @@ describe('the start', () => {
     await waitFor(() => expect(onProject).toHaveBeenCalledWith('p1'))
     expect(host.grantFound).toHaveBeenCalledWith('r2')
     expect(host.grantFound).toHaveBeenCalledWith('r1')
-    expect(client.openProject).toHaveBeenCalledWith('grant_r2', {
+    expect(client.openProject).toHaveBeenCalledWith({
+      grant: 'grant_r2',
       name: 'Halyard',
       repositories: [
         { grant: 'grant_r2', path: '/Users/me/code/halyard' },
@@ -705,7 +706,7 @@ describe('the start', () => {
   it('adds a folder from anywhere, picked, by ⌘N or dropped, each of several repositories ticked, and opens one alone as itself', async () => {
     const onProject = vi.fn()
     const found = (name: string, at: string) => ({ path: `${at}/${name}`, folder: null, name, branch: 'main', remote: null })
-    const readFolder = vi.fn(async (grant: string) =>
+    const readFolder = vi.fn(async ({ grant }: { grant: string }) =>
       grant === 'grant_picked'
         ? { kind: 'folder' as const, name: 'work', repositories: [found('api', '/w'), found('web', '/w')], project: null }
         : {
@@ -743,7 +744,7 @@ describe('the start', () => {
     await userEvent.click(screen.getByRole('button', { name: /Make the project/ }))
     await openTheProject()
     await waitFor(() => expect(onProject).toHaveBeenCalledWith('p1'))
-    expect(client.openProject).toHaveBeenCalledWith('grant_dropped', { name: 'docs' })
+    expect(client.openProject).toHaveBeenCalledWith({ grant: 'grant_dropped', name: 'docs' })
   })
 
   it('makes the first project once, however often ⌘⏎ is pressed, and leaves the keys typed into a form to the form', async () => {

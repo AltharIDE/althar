@@ -1146,15 +1146,15 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       git: '2.43.0',
     })),
     bringIn: vi.fn(async () => ({ tasks: [], asides: [], setups: 0, histories: 0, failed: [] })),
-    placeRepository: vi.fn(async (_grant: string, name: string) => ({
+    placeRepository: vi.fn(async ({ name }: { name: string }) => ({
       name: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
       path: `/Users/ada/code/${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     })),
-    makeRepository: vi.fn(async (_grant: string, name: string) => ({
+    makeRepository: vi.fn(async ({ name }: { name: string }) => ({
       grant: 'grant_made',
       path: `/Users/ada/code/${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     })),
-    prepareFolder: vi.fn(async (grant: string, path?: string) => ({
+    prepareFolder: vi.fn(async ({ grant, path }: { grant: string; path?: string }) => ({
       did: 'started' as const,
       path: path ?? `/Users/ada/code/${grant.replace(/^grant_/, '')}`,
       branch: 'main',
@@ -1164,7 +1164,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     readHostReach: vi.fn(async (): Promise<HostReach> => ({ limited: null })),
     listRepositoryOwners: vi.fn(async (): Promise<ReadonlyArray<RepositoryOwner>> => [{ id: 'ada', name: 'ada', kind: 'user' as const }]),
     cloneRepository: vi.fn(
-      async (_grant: string, from: { readonly path: ReadonlyArray<string> } | { readonly url: string }, folder?: string) => {
+      async ({ from, folder }: { from: { readonly path: ReadonlyArray<string> } | { readonly url: string }; folder?: string }) => {
         const name = folder ?? ('url' in from ? (from.url.split('/').at(-1) ?? 'repo') : (from.path.at(-1) ?? 'repo')).replace(/\.git$/, '')
         return { grant: `grant_${name}`, path: `/Users/ada/code/${name}` }
       },

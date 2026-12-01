@@ -88,11 +88,11 @@ describe('what the client sends', () => {
   it('opens a project by the id and ink the window drew its mark from, and leaves them to the runtime otherwise', async () => {
     const { client, heard } = await standIn()
     const projectId = newProjectId()
-    expect(await sent(heard, client.openProject('grant_1', { projectId, ink: 'teal' }))).toEqual({
+    expect(await sent(heard, client.openProject({ grant: 'grant_1', projectId, ink: 'teal' }))).toEqual({
       tag: 'OpenProject',
       payload: { grant: 'grant_1', projectId, ink: 'teal' },
     })
-    expect((await sent(heard, client.openProject('grant_1'))).payload).toEqual({ grant: 'grant_1' })
+    expect((await sent(heard, client.openProject({ grant: 'grant_1' }))).payload).toEqual({ grant: 'grant_1' })
   })
 
   it('reads saved cards for the board and home, with a date for home where given', async () => {
@@ -185,26 +185,26 @@ describe('what the client sends', () => {
 
   it('keeps chosen clone destinations and repository grants distinct from runtime defaults', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.prepareFolder('grant_1'))).toEqual({
+    expect(await sent(heard, client.prepareFolder({ grant: 'grant_1' }))).toEqual({
       tag: 'PrepareFolder',
       payload: { grant: 'grant_1' },
     })
-    expect((await sent(heard, client.prepareFolder('grant_1', '/code/api'))).payload).toEqual({
+    expect((await sent(heard, client.prepareFolder({ grant: 'grant_1', path: '/code/api' }))).payload).toEqual({
       grant: 'grant_1',
       path: '/code/api',
     })
     const from = { url: 'https://github.com/meridian/api.git' }
-    expect(await sent(heard, client.cloneRepository('grant_1', from))).toEqual({
+    expect(await sent(heard, client.cloneRepository({ grant: 'grant_1', from }))).toEqual({
       tag: 'CloneRepository',
       payload: { grant: 'grant_1', from },
     })
-    expect((await sent(heard, client.cloneRepository('grant_1', from, 'backend'))).payload).toEqual({
+    expect((await sent(heard, client.cloneRepository({ grant: 'grant_1', from, folder: 'backend' }))).payload).toEqual({
       grant: 'grant_1',
       from,
       folder: 'backend',
     })
     const repositories = [{ grant: 'grant_2', path: '/code/api' }]
-    expect((await sent(heard, client.openProject('grant_1', { name: 'Meridian', repositories }))).payload).toEqual({
+    expect((await sent(heard, client.openProject({ grant: 'grant_1', name: 'Meridian', repositories }))).payload).toEqual({
       grant: 'grant_1',
       name: 'Meridian',
       repositories,
