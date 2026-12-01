@@ -78,7 +78,7 @@
     },
     "fake-agent-reads": {
       "what": "Places the fake agent knows what to do by Althar's own words: a regex literal, or a string a text is searched for (includes, startsWith, endsWith, indexOf), in packages/provider-adapters/src/testing, holding two words or more in a row that the runtime's or the adapters' own sources say. A fake that reads a brief, a reminder or a tool's answer to know what turn it is breaks a test when the words change and nothing else does; a test says what the agent does instead, and the fake knows its role by the tools it is offered (docs/plans/refactor.md, 3.4). Rough: a string kept in a constant first, or a word alone (`Drafted`), isn't seen.",
-      "baseline": 36
+      "baseline": 32
     }
   },
   "tracked": {

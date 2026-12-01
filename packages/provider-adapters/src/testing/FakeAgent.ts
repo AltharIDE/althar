@@ -14,6 +14,7 @@ import type { InProcessAgent } from '../AgentConnection'
 import { stopBackgroundMethod, type StopBackgroundResponse } from '../background'
 import { REFUSAL_META } from '../registry'
 import { recorded } from './recorded'
+import { type Role, roleOf, type Script, type Turn } from './script'
 
 /**
  * What Codex keeps in its own log of a thread, as it does (`$CODEX_HOME/logs_2.sqlite`, the columns Althar reads): only
@@ -421,6 +422,8 @@ export interface FakeAgentOptions {
    * one request at a time and is at its turn. It answers once this says no.
    */
   readonly holdsSets?: () => boolean
+  /** What a test says each role's turns do (`script.ts`): played before anything it was sent is read. */
+  readonly script?: Script
 }
 
 /** The holds a test opens, by marker, for an agent to go on from (`FakeAgentOptions.holds`). */
@@ -465,8 +468,11 @@ interface SessionState {
   markers: Set<string>
   /** Markers it has played once already, such as `[lead:hang-once]`. */
   played: Set<string>
-  /** It was briefed as a project's coordinator: it plans what a lead's markers say, and plays none of them itself. */
-  coordinator: boolean
+  /**
+   * Who it is, by the tools Althar offers it (`roleOf`), learned at its first prompt; none without them. The coordinator
+   * plans what a lead's markers say, and plays none of them itself.
+   */
+  role: Role | undefined
   /** Commands it has run with `run`, so each is a tool call of its own. */
   runs: number
   /** Why Althar refused the last call, where its answer said so (`REFUSAL_META`), as Claude Code's adapter hands it the model. */
@@ -666,13 +672,13 @@ const playStall = async (
   }
   // Its first session in its worktree is lost, as claude-agent-acp drops one whose Claude Code process died, and it answers
   // the prompt as that did on 2 November 2026; the coordinator that plans it only passes the marker on.
-  if (session.markers.has(session.coordinator ? '[coordinator:lost-once]' : '[lead:lost-once]') && !lostIn.has(session.cwd)) {
+  if (session.markers.has(session.role === 'coordinator' ? '[coordinator:lost-once]' : '[lead:lost-once]') && !lostIn.has(session.cwd)) {
     lostIn.add(session.cwd)
     throw new acp.RequestError(-32002, 'Resource not found', { sessionId: 'lost' })
   }
   if (session.markers.has('[lead:refuse]')) return { stopReason: 'refusal' }
   // The coordinator that plans it only passes the marker on.
-  if (session.markers.has('[lead:signed-out]') && !session.coordinator) throw acp.RequestError.authRequired()
+  if (session.markers.has('[lead:signed-out]') && session.role !== 'coordinator') throw acp.RequestError.authRequired()
   if (once('[lead:long-once]')) return { stopReason: 'max_tokens' }
   if (session.markers.has('[lead:wedge-once]') && !wedgedIn.has(session.cwd)) {
     wedgedIn.add(session.cwd)
@@ -808,7 +814,7 @@ const playStall = async (
 export const BUILT = 'Checkout retries once when the payment call fails, in `src/checkout.ts`. Try a checkout with the network off.'
 export const BUILT_SETTLED =
   'Checkout retries once when the payment call fails, in `src/checkout.ts`, and the README heading names it. Try a checkout with the network off.'
-/** The proposal a `[lead:points-back]` lead writes on the way, and its questions: long, as the compaction lead's was. */
+/** A long proposal and its questions, as the lead that compacted the ADRs wrote them on the way. */
 export const POINTED_PROPOSAL = [
   '## Proposal: twelve current-state decisions',
   '',
@@ -998,6 +1004,67 @@ const untilStopped = async (session: SessionState, marker: string) => {
   while (!session.cancelled && !session.closed && session.holds?.opened(marker) !== true) await pause(10)
 }
 
+/** A client of the MCP server a session was given, for Althar's tools; its caller closes it. */
+const toolsClient = async (tools: NonNullable<SessionState['tools']>) => {
+  const client = new Client({ name: 'fake-agent', version: '1.0.0' })
+  const transport = new StreamableHTTPClientTransport(new URL(tools.url), { requestInit: { headers: tools.headers } })
+  // The SDK's transport types its optional fields loosely, which strict optional types reject.
+  await client.connect(transport as Parameters<typeof client.connect>[0])
+  return client
+}
+
+/**
+ * Learns who a session is at its first prompt, by the tools Althar offers it (`roleOf`), never by what it was told. One
+ * whose tools can't be listed stays unknown, and is asked again at its next.
+ */
+const learnRole = async (session: SessionState) => {
+  if (session.tools === undefined || session.role !== undefined) return
+  try {
+    const client = await toolsClient(session.tools)
+    try {
+      session.role = roleOf(new Set((await client.listTools()).tools.map((tool) => tool.name)))
+    } finally {
+      await client.close()
+    }
+  } catch {
+    // Unknown for now.
+  }
+}
+
+/** Whether a session judges a permission request: started with no tools at all, as its definition's judge asks (`fake: { tools: [] }`). */
+const judges = (session: SessionState) => {
+  const fake = session.meta?.['fake']
+  return typeof fake === 'object' && fake !== null && 'tools' in fake && Array.isArray(fake.tools) && fake.tools.length === 0
+}
+
+/** Plays a turn a test scripted (`script.ts`): each act in order, then the turn's end. It reads nothing it was sent. */
+const playTurn = async (
+  session: SessionState,
+  turn: Turn,
+  aloud: { readonly say: (said: string) => Promise<void>; readonly step: (title: string) => Promise<void> },
+): Promise<acp.PromptResponse> => {
+  const client = session.tools === undefined || !turn.some((act) => 'call' in act) ? undefined : await toolsClient(session.tools)
+  try {
+    for (const act of turn) {
+      if ('say' in act) await aloud.say(act.say)
+      else if ('works' in act) await aloud.step(act.works)
+      else if ('call' in act) {
+        if (client === undefined) throw acp.RequestError.internalError({ details: `No tools to call ${act.call} with` })
+        const input = typeof act.input === 'function' ? await act.input({ cwd: session.cwd }) : (act.input ?? {})
+        await client.callTool({ name: act.call, arguments: { ...input } })
+      } else if ('commit' in act) await commitIn(session.cwd, act.commit, act.message ?? `Change ${act.commit}`)
+      else if ('end' in act) return { stopReason: act.end }
+      else if (act.fail === 'signed-out') throw acp.RequestError.authRequired()
+      else if (act.fail === 'usage-limit') throw new acp.RequestError(-32603, 'Claude AI usage limit reached')
+      else if (act.fail === 'lost') throw new acp.RequestError(-32002, 'Resource not found', { sessionId: 'lost' })
+      else throw new acp.RequestError(-32603, API_ERROR_MESSAGE)
+    }
+    return { stopReason: 'end_turn' }
+  } finally {
+    await client?.close()
+  }
+}
+
 const playRole = async (
   session: SessionState,
   text: string,
@@ -1036,10 +1103,7 @@ const playRole = async (
     text.startsWith('More to review') ||
     text.includes('[lead:call ')
   if (session.tools === undefined || !asked) return undefined
-  const client = new Client({ name: 'fake-agent', version: '1.0.0' })
-  const transport = new StreamableHTTPClientTransport(new URL(session.tools.url), { requestInit: { headers: session.tools.headers } })
-  // The SDK's transport types its optional fields loosely, which strict optional types reject.
-  await client.connect(transport as Parameters<typeof client.connect>[0])
+  const client = await toolsClient(session.tools)
   try {
     const available = new Set((await client.listTools()).tools.map((tool) => tool.name))
     // Whether the last call was refused: streamed, a refused call ends failed, as an agent's does.
@@ -1090,7 +1154,7 @@ const playRole = async (
     }
     // A lead's helper (ADR-087) has no step to finish: it does what its brief's markers say in its folder, slowly
     // (`[lead:slowly]`), writing a file (`[lead:write]`) or committing one (`[lead:commit]`), and its last words are its result.
-    if (text.includes('You are a helper in Althar')) {
+    if (session.role === 'helper') {
       if (text.includes('[lead:slowly]')) await takesAWhile(session, '[lead:slowly]', 6_000)
       if (text.includes('[lead:write]')) appendFileSync(join(session.cwd, 'draft.md'), 'A first draft.\n')
       if (text.includes('[lead:commit]')) await commitIn(session.cwd, 'change.txt', 'Change it')
@@ -1506,23 +1570,6 @@ const playRole = async (
           return await call('wait_for_person', { question: 'Which ADRs should the compaction keep?' })
         if (session.markers.has('[lead:edit]')) await commitIn(session.cwd, 'change.txt', 'Change it')
         return await finish()
-      }
-      // Shaped like the lead that compacted the ADRs, `[lead:points-back]`: progress lines, its whole proposal on the way,
-      // finish_step, then a short last message that only points at the proposal above. Told to say it again, it does, in full.
-      if (session.markers.has('[lead:points-back]') && available.has('finish_step')) {
-        if (text.startsWith('Your last message points back')) return `${POINTED_PROPOSAL}\n\n${POINTED_QUESTIONS}`
-        if (text.includes('[lead:points-back]')) {
-          await aloud.say('Reading the ADRs first.')
-          await aloud.step('Read docs/decisions')
-          await aloud.say('Grouping them by what each decides now.')
-          await aloud.step('Read docs/architecture')
-          await aloud.say(`${POINTED_PROPOSAL}\n\n${POINTED_QUESTIONS}`)
-          await aloud.step('Write the proposal')
-          // It built something, so its step has a review: nothing built runs none.
-          await commitIn(session.cwd, 'compact.md', 'Compact the ADRs')
-          await call('finish_step', { summary: 'Proposed a dozen current-state decisions; waiting on the answers.', built: BUILT })
-          return 'The proposal is above: answer the questions and I’ll compact the ADRs.'
-        }
       }
       // Fixes and pushes it itself, as a lead may while the person hasn't seen the change yet: each fix a commit of its own.
       // Started again for it, it reads its brief first: the failure is in what it is told, not always at the start.
@@ -1964,7 +2011,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         markers: new Set(),
         played: new Set(),
         contextSize: CONTEXT_SIZE,
-        coordinator: false,
+        role: undefined,
         runs: 0,
         background: new Map(),
         served: 0,
@@ -2049,7 +2096,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
     })
     .onRequest(acp.methods.agent.session.close, async ({ params }) => {
       const closing = sessions.get(params.sessionId)
-      await options.beforeClose?.(params.sessionId, closing?.coordinator === true)
+      await options.beforeClose?.(params.sessionId, closing?.role === 'coordinator')
       if (closing !== undefined) closing.closed = true
       sessions.delete(params.sessionId)
       options.closed?.(params.sessionId)
@@ -2151,13 +2198,6 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         if (session.cancelled) return { stopReason: 'cancelled' }
       }
       const say = (said: string) => update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: said } })
-      // A process-transport test can check cleanup of a child the agent never reported as a background job.
-      const childFile = /\[test-child:([^\]]+)\]/.exec(text)?.[1]
-      if (childFile !== undefined) {
-        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
-        child.unref()
-        writeFileSync(childFile, String(child.pid))
-      }
       // A step of work between what it says, so each is a message of its own, as an agent's tool call between them makes it.
       let steps = 0
       const aloud = {
@@ -2168,6 +2208,17 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           await update({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
         },
         update: (value: Record<string, unknown>) => update(value as unknown as acp.SessionUpdate),
+      }
+      // Who it is, by the tools it is offered; then the turn the test scripted for that role, if any, whatever it was sent.
+      await learnRole(session)
+      const scripted = session.role === undefined ? undefined : options.script?.[session.role].shift()
+      if (scripted !== undefined) return await playTurn(session, scripted, aloud)
+      // A process-transport test can check cleanup of a child the agent never reported as a background job.
+      const childFile = /\[test-child:([^\]]+)\]/.exec(text)?.[1]
+      if (childFile !== undefined) {
+        const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+        child.unref()
+        writeFileSync(childFile, String(child.pid))
       }
       const ended = (usage?: acp.Usage): acp.PromptResponse => ({ stopReason: 'end_turn', ...(usage === undefined ? {} : { usage }) })
       // Signed out, as its account no longer is, where the prompt says `[signed-out]`.
@@ -2370,7 +2421,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
           : `answer=${answer.action}`
       }
 
-      if (text.startsWith('You are the project coordinator, judging one permission request')) {
+      if (judges(session)) {
         const reply =
           options.judgment === undefined
             ? '{"decision":"allow","reason":"This action is needed for the task."}'
@@ -2407,13 +2458,13 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return ended()
       }
       // A lead that asks the person first, `[lead:ask]`, once: then it plays its part with the answer. The coordinator that plans it only passes the marker on.
-      if (text.includes('You are the coordinator of the project')) session.coordinator = true
-      if (text.includes('[lead:ask]') && !session.played.has('[lead:ask]') && !session.coordinator) {
+      const coordinator = session.role === 'coordinator'
+      if (text.includes('[lead:ask]') && !session.played.has('[lead:ask]') && !coordinator) {
         session.played.add('[lead:ask]')
         await say(await askPerson('one'))
         if (session.cancelled) return { stopReason: 'cancelled' }
       }
-      if (text.includes('[lead:permission]') && !session.played.has('[lead:permission]') && !session.coordinator) {
+      if (text.includes('[lead:permission]') && !session.played.has('[lead:permission]') && !coordinator) {
         session.played.add('[lead:permission]')
         const toolCall = {
           toolCallId: 'lead-deploy',
@@ -2433,7 +2484,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
       if (stalled !== undefined) return stalled
       // `[lead:gone-once]` goes on its own in its first turn in its worktree, as an agent that crashes does; `[lead:gone-twice]` in its
       // first two. Counted by worktree, as the session started again after is a new one.
-      if (!session.coordinator && goesOnItsOwn(session)) {
+      if (!coordinator && goesOnItsOwn(session)) {
         connections.get(shared(client))?.close()
         return ended()
       }
@@ -2446,7 +2497,7 @@ export const fakeAgentApp = (options: FakeAgentOptions = {}): acp.AgentApp => {
         return ended()
       }
       // One that never reports says its work is done in words, without Althar's tools.
-      if (options.noReport === true && !session.coordinator) {
+      if (options.noReport === true && !coordinator) {
         await say("Done. Althar's finish_step and report_review aren't among my tools.")
         return ended()
       }
