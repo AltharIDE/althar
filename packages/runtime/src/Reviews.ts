@@ -929,7 +929,7 @@ export class Reviews extends Context.Service<
           const card = yield* cardFor(row)
           const items = yield* sql<{ id: string }>`
             SELECT id FROM thread_items WHERE thread_id = ${row.threadId} AND kind = 'review_draft' AND json_extract(content, '$.draftId') = ${draftId}`
-          for (const item of items) yield* updateItem(row.projectId, item.id, card)
+          for (const item of items) yield* updateItem(row.projectId, item.id, 'review_draft', card)
           return card
         })
 

@@ -1782,7 +1782,7 @@ export class MergeLine extends Context.Service<
           if (content.rows.length === 0 && (fresh || latest === undefined || latest.rows.length === 0)) return
           if (!fresh && latest !== undefined) {
             if (JSON.stringify({ key, branch: latest.branch, rows: latest.rows }) === JSON.stringify(content)) return
-            return yield* updateItem(projectId as ProjectId, latest.id, content)
+            return yield* updateItem(projectId as ProjectId, latest.id, 'merge_line', content)
           }
           yield* addItem({ projectId: projectId as ProjectId, threadId }, 'merge_line', content)
         })

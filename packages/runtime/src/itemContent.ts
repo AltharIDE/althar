@@ -1,0 +1,390 @@
+import {
+  AutomationCard,
+  CheckLogShown,
+  IssueChangesCard,
+  IssueDraftCard,
+  MergeLineItem,
+  ModelMoveItem,
+  PushRequestItem,
+  ReviewDraftCard,
+  SettingChangeCard,
+  SmallChangeItem,
+  TaskAskItem,
+} from '@althar/contracts'
+import type { ThreadItemKind } from '@althar/domain'
+import { Effect, Option, Schema, SchemaTransformation } from 'effect'
+
+/*
+ * What a thread item keeps, by its kind: one schema each, which every write
+ * of an item's content goes through and every read decodes with
+ * (docs/plans/refactor.md, 2.4). The store keeps it as JSON in
+ * `thread_items.content`; what a window reads of it is made from this in
+ * `queries/items.ts`.
+ *
+ * A row an older release wrote is read as it was written: a field it kept of
+ * another shape, or didn't keep, is read as absent, and a reader says what
+ * absent means, as it did. A field a schema doesn't name is kept as it is, on
+ * a read and on a write, so a row read and written back loses nothing.
+ * Cards Althar writes whole from a record (a draft's, an automation's) are
+ * the contract's cards, read whole or not at all, as the window reads them.
+ */
+
+/** A field an item may keep: one an older release kept of another shape reads as absent, not as a broken item. */
+const kept = <S extends Schema.Top>(schema: S) => Schema.optional(schema.pipe(Schema.catchDecoding(() => Effect.succeedNone)))
+
+/** A list an item may keep: an entry an older release kept of another shape is left out, not the list. */
+const Each = <S extends Schema.Top>(entry: S): Schema.Codec<ReadonlyArray<S['Type']>> =>
+  Schema.Array(Schema.Unknown).pipe(
+    Schema.decodeTo(
+      Schema.Array(Schema.Unknown),
+      SchemaTransformation.transform<ReadonlyArray<unknown>, ReadonlyArray<unknown>>({
+        decode: (values) =>
+          values.flatMap((value) => Option.toArray(Schema.decodeUnknownOption(entry as unknown as Schema.Codec<unknown>)(value))),
+        encode: (values) => values,
+      }),
+    ),
+  ) as never
+
+const Text = kept(Schema.String)
+const Flag = kept(Schema.Boolean)
+const Count = kept(Schema.Number)
+const Words = kept(Schema.NullOr(Schema.String))
+
+/** A picture an item keeps (`handed.ts`), by its place in the artifact store; or why it wasn't kept. */
+const KeptPicture = Schema.Struct({
+  artifactId: Words,
+  sha256: Words,
+  mediaType: Text,
+  bytes: Count,
+  width: kept(Schema.NullOr(Schema.Number)),
+  height: kept(Schema.NullOr(Schema.Number)),
+  name: Words,
+  why: kept(Schema.Literals(['too_large', 'unsupported', 'unkept'])),
+})
+
+/** A file an agent wrote whole, or pointed at, by its path. */
+const FileMention = Schema.Struct({
+  path: Text,
+  how: kept(Schema.Literals(['wrote', 'linked'])),
+  mediaType: Words,
+  bytes: kept(Schema.NullOr(Schema.Number)),
+  title: Words,
+})
+
+/** What was handed back with a message or a tool's result. */
+const handed = { pictures: kept(Each(KeptPicture)), files: kept(Each(FileMention)) }
+
+/** What the person said, as they sent it: with the links Althar unfurled, and what they sent with it. */
+const UserMessage = Schema.Struct({
+  text: Text,
+  /** Who sent it (`InputSender`): the window, a socket, Althar itself; and the tool it was brought in from (`Elsewhere.ts`). */
+  sender: kept(Schema.Unknown),
+  brought: Text,
+  /** Unfurled links (`Unfurl`), images (`picturesOf`), files (`AttachedFile`) and line comments (`lineComments.ts`), read each by its own reader. */
+  links: kept(Schema.Array(Schema.Unknown)),
+  pictures: kept(Schema.Array(Schema.Unknown)),
+  files: kept(Schema.Array(Schema.Unknown)),
+  comments: kept(Schema.Array(Schema.Unknown)),
+})
+
+/** What an agent said or thought, and whether it was its answer, where its agent says (Codex). */
+const AgentText = Schema.Struct({ text: Text, answer: Flag, ...handed, brought: Text })
+
+/** A command's output, kept once it ended (`keepOutput`). */
+const KeptOutput = Schema.Struct({
+  artifactId: Words,
+  sha256: Words,
+  lines: Count,
+  bytes: Count,
+  dropped: Count,
+  error: Words,
+})
+
+/**
+ * A tool call: what it is (`kind`, ACP's), how it stands, its command and
+ * paths but not what it wrote or got back (docs/architecture/07), and what
+ * the thread says of it as it runs and once it ended.
+ */
+const ToolCall = Schema.Struct({
+  title: Text,
+  kind: Text,
+  status: Text,
+  /** Its input's essentials (`toolCalls.ts`), which its command is read from. */
+  rawInput: kept(Schema.Unknown),
+  locations: kept(Each(Schema.Struct({ path: Text, line: kept(Schema.NullOr(Schema.Number)) }))),
+  /** What was left out of it, as it says. */
+  cut: kept(Schema.Array(Schema.String)),
+  skill: kept(Schema.Struct({ names: kept(Schema.Array(Schema.String)), reported: Flag })),
+  mcp: kept(Schema.Struct({ server: Text, tool: Text, acts: Flag, did: Text, words: Text, link: Text })),
+  server: kept(Schema.Struct({ name: Text, down: Text, agentId: Text })),
+  web: kept(Schema.Struct({ action: Text, query: Text, url: Text })),
+  subAgent: kept(Schema.Struct({ label: Text, type: Text, model: Text, said: Text, guessed: Flag })),
+  /** The sub-agent's call that made it, by its item; or, until that call is in the thread, by the agent's own id for it. */
+  parent: Text,
+  parentCall: Text,
+  /** The Althar tools an agent's code tool called, each as it was called. */
+  althar: kept(Each(Schema.Struct({ tool: Text, input: kept(Schema.Unknown), error: Text }))),
+  output: kept(Schema.NullOr(KeptOutput)),
+  exit: kept(Schema.NullOr(Schema.Number)),
+  /** What a failed command said, in short (`diagnostics.ts`), and what refused it, the sandbox or git's guard (`tally.ts`). */
+  diagnostic: kept(Schema.Unknown),
+  stopped: kept(Schema.Unknown),
+  ...handed,
+})
+
+/** The agent's plan, as it last said it. */
+const Plan = Schema.Struct({ entries: kept(Each(Schema.Struct({ content: Text, status: Text }))) })
+
+/** A skill an agent could see, as a lead's line of them keeps it. */
+const ShownSkill = Schema.Struct({ name: Schema.String, path: Schema.String, from: Schema.Literals(['person', 'repository']) })
+
+/**
+ * Something the agent or Althar notes. Most say a line: who says it, how much
+ * it matters, and its words. Some say more, for what reads them: what it is
+ * `about` (a stall, a limit), the role it is drawn in, a failure, an offer.
+ */
+const Notice = Schema.Struct({
+  source: kept(Schema.Literals(['agent', 'runtime'])),
+  /** Info, a warning or an error; an agent's own notice says its own, which a reader takes as info where it is none of these. */
+  severity: Text,
+  title: Text,
+  description: Words,
+  details: Text,
+  links: kept(Each(Schema.Struct({ label: Schema.String, url: Schema.String, at: kept(Schema.Number) }))),
+  logs: kept(Each(CheckLogShown)),
+  /** How the thread draws it (`NoticeItem`), and `skills` for what a lead could see, which it never draws. */
+  role: Text,
+  /** What it is about, for what looks for it: a stall, a usage limit, a permission. */
+  about: Text,
+  compaction: kept(Schema.Struct({ status: Text, summary: Text, error: Text })),
+  task: kept(Schema.Struct({ taskId: Schema.String, slug: Schema.String, title: Schema.String, threadId: Schema.String })),
+  /** An errand's line: what of it is left to merge (`errandNotes.ts`), and whether it only says it moved on. */
+  errand: kept(
+    Schema.Struct({
+      id: Text,
+      quiet: Flag,
+      merges: kept(Each(Schema.Struct({ label: Text, url: Words, task: Words, once: Text }))),
+    }),
+  ),
+  /** A step of the work it marks: a change started, shipped or merged, a helper started. */
+  step: kept(Schema.Struct({ kind: Text, name: Text, branch: Text, toward: Words, by: Text, waits: Text, thread: Text, attemptId: Text })),
+  /** What it offers, read whole as the contract's (`NoticeItem`). */
+  offer: kept(Schema.Unknown),
+  /** What was brought in from another tool, and from where (`Elsewhere.ts`): a conversation by its agent and id, a worktree by its tool and path. */
+  brought: kept(Schema.Unknown),
+  failure: Text,
+  /** A handover to another model as a limit was reached: always said, where other limits aren't. */
+  handover: Flag,
+  /** For a lead's line of what it could see (`role: 'skills'`): whose, the skills, and whether it went quiet. */
+  lead: Text,
+  skills: kept(Each(ShownSkill)),
+  hidden: Flag,
+  /** What older threads said of another task, for its lead: never drawn. */
+  situation: kept(Schema.Unknown),
+  /** A lead that couldn't start, with what it was asked to start on, which starting it again reads. */
+  startFailed: kept(Schema.Struct({ agentId: Text, model: Words, effort: Words })),
+  /** A step started again, or carried on after Althar restarted (by the step), and whether that was after a crash. */
+  startedAgain: Text,
+  restarted: Text,
+  crashed: Flag,
+  /** A lead's start that waits for its worker, by the worker. */
+  waitsForWorker: Text,
+  /** A call the coordinator allowed, by its request. */
+  requestId: Text,
+  /** What a lead was given to fix after a merge, for the pull request its fix opens to say what it answers. */
+  fixing: kept(Schema.Struct({ url: Text, findings: kept(Schema.Array(Schema.Unknown)) })),
+})
+
+/** What a step reported: its summary, a review's verdict and findings, what a lead built and showed. */
+const StepResult = Schema.Struct({
+  step: Text,
+  round: Count,
+  summary: Text,
+  /** For a lead's step: its pull request's title, as it gave one. */
+  title: Text,
+  verdict: Words,
+  /** Read each by its own reader: findings, the pull request (`changeOf`), and what a lead built and showed (`evidence.ts`). */
+  findings: kept(Schema.Array(Schema.Unknown)),
+  change: kept(Schema.Unknown),
+  built: kept(Schema.Unknown),
+  evidence: kept(Schema.Array(Schema.Unknown)),
+  unverified: kept(Schema.Unknown),
+  descriptions: kept(Schema.Record(Schema.String, Schema.Unknown)),
+  keptViews: kept(Schema.Unknown),
+  gallery: kept(Schema.Unknown),
+  afterMerge: kept(Schema.Struct({ url: Text, words: Text, kept: Flag })),
+  agentId: Words,
+  model: Words,
+})
+
+/** A task in the coordinator's thread, by its task: its card is worked out from the task (`queries/cards.ts`). */
+const Task = Schema.Struct({ taskId: Text })
+
+/** Something heard from outside: a comment, a review, checks, a merge. */
+const Arrival = Schema.Struct({
+  source: Text,
+  kind: Text,
+  from: Words,
+  where: Text,
+  text: Words,
+  verdict: Words,
+  path: Words,
+  line: kept(Schema.NullOr(Schema.Number)),
+  passed: kept(Schema.NullOr(Schema.Number)),
+  failed: kept(Schema.NullOr(Schema.Number)),
+  failing: kept(Schema.Array(Schema.Unknown)),
+  logs: kept(Schema.Array(Schema.Unknown)),
+  url: Words,
+  outsider: Flag,
+})
+
+/** A question an agent asked, by its call (`attention_requests`), where its answer is kept. */
+const Question = Schema.Struct({
+  attentionId: Text,
+  message: Text,
+  toolCallId: Words,
+  fields: kept(Schema.Array(Schema.Unknown)),
+})
+
+/** How a run or a setup ended. */
+const Ended = { at: Text, code: kept(Schema.NullOr(Schema.Number)), stopped: Flag, last: Words }
+
+/** A run of the project Althar started. */
+const Run = Schema.Struct({
+  launchId: Text,
+  taskId: Words,
+  runnableId: Words,
+  name: Words,
+  where: Text,
+  branch: Words,
+  ref: kept(Schema.NullOr(Schema.Struct({ kind: Text, which: Text }))),
+  command: Text,
+  url: Words,
+  startedAt: Text,
+  ended: kept(Schema.NullOr(Schema.Struct(Ended))),
+})
+
+/** Althar setting up a worktree. */
+const Setup = Schema.Struct({
+  repository: Text,
+  command: Text,
+  kept: Flag,
+  startedAt: Text,
+  ended: kept(Schema.NullOr(Schema.Struct({ ...Ended, timedOut: Flag, missing: kept(Each(Schema.String)) }))),
+})
+
+/** Pictures a lead showed, each with its caption, kept as a step's are. */
+const Pictures = Schema.Struct({
+  pictures: kept(Schema.Array(Schema.Unknown)),
+  /** Where they came from, where not the lead's show_pictures: the computer's screenshot. */
+  source: Text,
+})
+
+/** A version of a canvas an agent published or opened. */
+const Canvas = Schema.Struct({
+  canvasId: Text,
+  name: Text,
+  title: Text,
+  canvasKind: Text,
+  version: Count,
+  note: Words,
+  action: Text,
+  open: Flag,
+})
+
+/** An artifact in the thread that started it, by its chat's task and thread. */
+const Artifact = Schema.Struct({
+  taskId: Text,
+  threadId: Text,
+  projectId: Text,
+  title: Text,
+  version: kept(Schema.NullOr(Schema.Number)),
+})
+
+/** An automation's card, as the window reads it, and where the automation stood before a change it shows, for Undo. */
+const Automation = Schema.Struct({ ...AutomationCard.fields, wasState: Text })
+
+/** What each kind of item keeps. */
+const SHAPES = {
+  user_message: UserMessage,
+  agent_message: AgentText,
+  agent_thought: AgentText,
+  tool_call: ToolCall,
+  plan: Plan,
+  step_result: StepResult,
+  notice: Notice,
+  task: Task,
+  arrival: Arrival,
+  question: Question,
+  run: Run,
+  issue_draft: IssueDraftCard,
+  setup: Setup,
+  push_request: PushRequestItem.fields.content,
+  review_draft: ReviewDraftCard,
+  issue_changes: IssueChangesCard,
+  automation: Automation,
+  pictures: Pictures,
+  task_ask: TaskAskItem.fields.content,
+  setting: SettingChangeCard,
+  small_change: SmallChangeItem.fields.content,
+  model_move: ModelMoveItem.fields.content,
+  canvas: Canvas,
+  merge_line: MergeLineItem.fields.content,
+  artifact: Artifact,
+} satisfies Record<ThreadItemKind, Schema.Struct<Schema.Struct.Fields>>
+
+/** Kinds Althar writes whole, as the contract's cards: read whole, or not at all. */
+const WHOLE: ReadonlySet<ThreadItemKind> = new Set([
+  'issue_draft',
+  'push_request',
+  'review_draft',
+  'issue_changes',
+  'automation',
+  'task_ask',
+  'setting',
+  'small_change',
+  'model_move',
+  'merge_line',
+])
+
+type Shapes = typeof SHAPES
+
+/** What an item of a kind keeps, as its writer gives it and its reader reads it. */
+export type ItemContent<K extends ThreadItemKind> = K extends ThreadItemKind ? Shapes[K]['Type'] : never
+
+/** What each kind keeps, and what a field it doesn't name keeps beside. */
+const codecs = Object.fromEntries(
+  Object.entries(SHAPES).map(([kind, shape]) => [
+    kind,
+    Schema.StructWithRest(shape as Schema.Struct<Schema.Struct.Fields>, [Schema.Record(Schema.String, Schema.Unknown)]),
+  ]),
+) as unknown as { readonly [K in ThreadItemKind]: Schema.Codec<ItemContent<K>> }
+
+/**
+ * An item's content as the store keeps it, through its kind's schema. One
+ * that doesn't match it, as a card an older release kept part of, read and
+ * written back, is kept as given: a write never fails for its shape.
+ */
+export const storedOf = <K extends ThreadItemKind>(kind: K, content: ItemContent<K>): string =>
+  JSON.stringify(Option.getOrElse(Schema.encodeUnknownOption(codecs[kind])(content), () => content))
+
+const parsed = (json: string): unknown => {
+  try {
+    return JSON.parse(json)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * An item's content, read from the store through its kind's schema. A card
+ * written whole that doesn't read whole is none, as the window leaves it
+ * out; any other kind reads what it can, and as nothing where its JSON isn't
+ * an object at all.
+ */
+export const contentOf = <K extends ThreadItemKind>(kind: K, json: string): ItemContent<K> | undefined => {
+  const codec = codecs[kind] as Schema.Codec<ItemContent<K>>
+  const read = Schema.decodeUnknownOption(codec)(parsed(json))
+  if (Option.isSome(read) || WHOLE.has(kind)) return Option.getOrUndefined(read)
+  return Option.getOrUndefined(Schema.decodeUnknownOption(codec)({}))
+}

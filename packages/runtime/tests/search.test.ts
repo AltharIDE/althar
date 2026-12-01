@@ -68,6 +68,7 @@ const edit = (projectId: string, threadId: string, id: string, path: string, dec
   addItem(
     { projectId: projectId as ProjectId, threadId },
     'tool_call',
+    // As the search reads a call (searchRows.ts): by the window's names for its kind and its refusal, which the item doesn't keep.
     {
       title: `Edit ${path}`,
       toolKind: 'edit',
@@ -77,7 +78,7 @@ const edit = (projectId: string, threadId: string, id: string, path: string, dec
       declined,
       output: null,
       exit: null,
-    },
+    } as never,
     { toolCallId: id },
   )
 

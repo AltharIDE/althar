@@ -351,7 +351,7 @@ export class Launches extends Context.Service<
             SELECT id, project_id, content FROM thread_items WHERE kind = 'run' AND json_extract(content, '$.ended') IS NULL`
           const at = yield* timestamp
           for (const card of open)
-            yield* updateItem(card.projectId as ProjectId, card.id, {
+            yield* updateItem(card.projectId as ProjectId, card.id, 'run', {
               ...(JSON.parse(card.content) as Record<string, unknown>),
               ended: { at, code: null, stopped: true, last: null },
             })
@@ -546,7 +546,7 @@ export class Launches extends Context.Service<
       const toldCard = (launch: Launch) =>
         launch.card === null
           ? Effect.void
-          : provide(updateItem(launch.projectId as ProjectId, launch.card, cardOf(launch))).pipe(
+          : provide(updateItem(launch.projectId as ProjectId, launch.card, 'run', cardOf(launch))).pipe(
               Effect.catchCause((cause) => Effect.logWarning('Could not keep a run’s card', cause)),
             )
 

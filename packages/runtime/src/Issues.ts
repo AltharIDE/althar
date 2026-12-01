@@ -463,7 +463,7 @@ export class Issues extends Context.Service<
           const links = linksIn(said.body).slice(0, UNFURLED)
           if (links.length === 0) return
           const unfurled = (yield* Effect.forEach(links, unfurl, { concurrency: 3 })).filter((found) => found !== null)
-          if (unfurled.length > 0) yield* updateItem(said.projectId, said.itemId, { text: said.body, links: unfurled })
+          if (unfurled.length > 0) yield* updateItem(said.projectId, said.itemId, 'user_message', { text: said.body, links: unfurled })
         })
 
       const readOf = (text: string, projectId?: string): Effect.Effect<IssueRead, unknown, Store> =>

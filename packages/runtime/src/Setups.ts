@@ -335,7 +335,7 @@ export class Setups extends Context.Service<
             SELECT id, project_id, content FROM thread_items WHERE kind = 'setup' AND json_extract(content, '$.ended') IS NULL`
           const at = yield* timestamp
           for (const item of open)
-            yield* updateItem(item.projectId, item.id, {
+            yield* updateItem(item.projectId, item.id, 'setup', {
               ...(JSON.parse(item.content) as Record<string, unknown>),
               ended: { at, code: null, timedOut: false, stopped: true, last: null },
             })
@@ -476,7 +476,7 @@ export class Setups extends Context.Service<
           const last = printed === '' ? null : printed
           const done: SetUp = { at: yield* timestamp, command, ...ran, last, ...(missing.length === 0 ? {} : { missing }) }
           if (record) yield* kept(unset, done)
-          yield* updateItem(unset.projectId, item, {
+          yield* updateItem(unset.projectId, item, 'setup', {
             ...shown,
             ended: {
               at: done.at,

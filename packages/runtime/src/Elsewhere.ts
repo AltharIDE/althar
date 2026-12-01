@@ -27,6 +27,7 @@ import { fact, timestamp } from './records'
 import { indexTask } from './searchRows'
 import type { SignIns } from './SignIns'
 import { addItem } from './threads'
+import { type ItemContent, storedOf } from './itemContent'
 
 /*
  * Bringing in other tools' work (docs/decisions/workspaces-and-runs.md,
@@ -291,10 +292,10 @@ export class Elsewhere extends Context.Service<
         })
 
       /** An item in a thread, at the time it was said there: after what the thread has, in the order it is brought in. */
-      const addAt = (
+      const addAt = <K extends 'user_message' | 'agent_message' | 'notice'>(
         place: { readonly projectId: ProjectId; readonly threadId: string },
-        kind: 'user_message' | 'agent_message' | 'notice',
-        content: unknown,
+        kind: K,
+        content: ItemContent<K>,
         at: string,
         userInputId: string | null = null,
       ) =>
@@ -306,7 +307,7 @@ export class Elsewhere extends Context.Service<
             INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, content, created_at)
             VALUES (${id}, ${place.projectId}, ${place.threadId},
               (SELECT coalesce(max(sequence), 0) + 1 FROM thread_items WHERE thread_id = ${place.threadId}),
-              ${kind}, ${userInputId}, ${JSON.stringify(content)}, ${at})`
+              ${kind}, ${userInputId}, ${storedOf(kind, content)}, ${at})`
           yield* ledger.notify({ projectId: place.projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: 1 })
           return id
         })

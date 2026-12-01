@@ -472,15 +472,15 @@ describe('the fast lane at its edges', () => {
       const why = { percent: 92, plan: 'Claude', window: 'the week', resetsAt: null }
       assert.include(reasonOf(yield* Effect.flip(fastLane.keepTheModel('item_missing'))), 'isn’t here any more')
       // A line whose content Althar can't read as an object is no line either.
-      const odd = yield* addItem(place, 'model_move', 'x')
+      const odd = yield* addItem(place, 'model_move', 'x' as never)
       assert.include(reasonOf(yield* Effect.flip(fastLane.keepTheModel(odd))), 'isn’t here any more')
       // A line that names no model to keep.
-      const bare = yield* addItem(place, 'model_move', { taskId: created.taskId, from: {}, to: {}, why, kept: false })
+      const bare = yield* addItem(place, 'model_move', { taskId: created.taskId, from: {}, to: {}, why, kept: false } as never)
       assert.include(reasonOf(yield* Effect.flip(fastLane.keepTheModel(bare))), 'names no model to keep')
-      const malformed = yield* addItem(place, 'model_move', { taskId: created.taskId, from: 'removed', kept: false })
+      const malformed = yield* addItem(place, 'model_move', { taskId: created.taskId, from: 'removed', kept: false } as never)
       assert.include(reasonOf(yield* Effect.flip(fastLane.keepTheModel(malformed))), 'names no model to keep')
       // Undo on a line of no task puts the line back and leaves the keeps alone.
-      const noTask = yield* addItem(place, 'model_move', { from: {}, to: {}, why, kept: true })
+      const noTask = yield* addItem(place, 'model_move', { from: {}, to: {}, why, kept: true } as never)
       assert.include(reasonOf(yield* Effect.flip(fastLane.keepTheModel(noTask))), 'names no model to keep')
       yield* fastLane.undoTheModelMove(noTask)
       const [after] = yield* sql<{ kept: number }>`

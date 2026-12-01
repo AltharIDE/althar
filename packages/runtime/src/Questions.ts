@@ -19,6 +19,7 @@ import { Live } from './Live'
 import { moveSession, releaseSession } from './Permissions'
 import { change, fact, timestamp } from './records'
 import { addItem, updateItem } from './threads'
+import { contentOf } from './itemContent'
 
 /*
  * Questions an agent asks the person (DEV-13), such as Claude Code's
@@ -171,7 +172,7 @@ export const touchQuestion = (attentionId: string) =>
       SELECT a.project_id, i.id AS item_id, i.content FROM attention_requests a
       JOIN thread_items i ON i.id = json_extract(a.payload, '$.itemId')
       WHERE a.id = ${attentionId} AND a.kind = 'question'`
-    if (row !== undefined) yield* updateItem(row.projectId, row.itemId, JSON.parse(row.content))
+    if (row !== undefined) yield* updateItem(row.projectId, row.itemId, 'question', contentOf('question', row.content) ?? {})
   })
 
 type Store = SqlClient.SqlClient | Ledger | Commands | Crypto.Crypto | Instance | Live

@@ -1,5 +1,4 @@
 import {
-  type AutomationCard,
   type AutomationDefinition,
   type AutomationRun,
   type AutomationSummary,
@@ -35,6 +34,7 @@ import type { PlanStep } from './planParameters'
 import { instantOf, lastCome, localOf, localZone, nextToCome, type Slot, staggerOf, windowOf } from './slots'
 import { Tasks } from './Tasks'
 import { addItem, updateItem } from './threads'
+import { contentOf } from './itemContent'
 
 /*
  * Automations (docs/plans/automations.md): work Althar starts by itself on a
@@ -342,8 +342,9 @@ export class Automations extends Context.Service<
           const definition = Option.getOrNull(definitionOf(row))
           const paused = yield* allPaused
           for (const item of items) {
-            const content = JSON.parse(item.content) as AutomationCard & Record<string, unknown>
-            yield* updateItem(item.projectId, item.id, {
+            const content = contentOf('automation', item.content)
+            if (content === undefined) continue
+            yield* updateItem(item.projectId, item.id, 'automation', {
               ...content,
               // A card showing what the coordinator changed keeps it; any other shows the automation as it is now.
               ...(content.was === null && definition !== null ? { definition } : {}),
@@ -381,9 +382,9 @@ export class Automations extends Context.Service<
           const [item] = yield* sql<{ projectId: ProjectId; content: string }>`
             SELECT project_id, content FROM thread_items WHERE id = ${itemId} AND kind = 'automation'`
           if (item === undefined) return
-          const content = JSON.parse(item.content) as Record<string, unknown> & { ask: AutomationCard['ask'] }
-          if (content.ask === null) return
-          yield* updateItem(item.projectId, itemId, { ...content, ask: { ...content.ask, done: true } })
+          const content = contentOf('automation', item.content)
+          if (content === undefined || content.ask === null) return
+          yield* updateItem(item.projectId, itemId, 'automation', { ...content, ask: { ...content.ask, done: true } })
         })
 
       /* ---- Making and changing ---- */
@@ -1537,8 +1538,8 @@ export class Automations extends Context.Service<
               const sql = yield* SqlClient.SqlClient
               const [item] = yield* sql<{ content: string }>`SELECT content FROM thread_items WHERE id = ${itemId} AND kind = 'automation'`
               if (item === undefined) return yield* new NotFound({ kind: 'thread item', id: itemId })
-              const card = JSON.parse(item.content) as AutomationCard & { readonly wasState?: Row['state'] }
-              if (card.was === null) return
+              const card = contentOf('automation', item.content)
+              if (card === undefined || card.was === null) return
               const row = yield* load(card.automationId)
               // Back to what it was, and where it stood: the person had turned that one on.
               const stood = card.wasState === 'on' || card.wasState === 'paused' ? card.wasState : row.state

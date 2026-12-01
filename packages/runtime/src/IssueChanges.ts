@@ -427,7 +427,7 @@ export class IssueChanges extends Context.Service<
           const row = yield* load(changesId)
           const [item] = yield* sql<{ id: string }>`
             SELECT id FROM thread_items WHERE thread_id = ${row.threadId} AND kind = 'issue_changes' AND json_extract(content, '$.changesId') = ${changesId}`
-          if (item !== undefined) yield* updateItem(row.projectId, item.id, cardOf(row))
+          if (item !== undefined) yield* updateItem(row.projectId, item.id, 'issue_changes', cardOf(row))
         })
 
       /**

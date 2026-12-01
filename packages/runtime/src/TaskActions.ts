@@ -584,7 +584,7 @@ export class TaskActions extends Context.Service<
 
       /** What a card says, with what became of it. */
       const settle = (projectId: ProjectId, itemId: string, card: TaskAskContent, state: TaskAskContent['state'], said: string | null) =>
-        updateItem(projectId, itemId, { ...card, state, said } satisfies TaskAskContent)
+        updateItem(projectId, itemId, 'task_ask', { ...card, state, said } satisfies TaskAskContent)
 
       const Asked = Schema.Struct({ task: Schema.String, why: Schema.optional(Schema.String) })
       const Waiting = Schema.Struct({

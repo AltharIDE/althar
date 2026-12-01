@@ -340,6 +340,7 @@ export const layers = {
         'Live.ts',
         'FollowUps.ts',
         'drafts.ts',
+        'itemContent.ts',
         'threads.ts',
         'toolCalls.ts',
         'toolMoves.ts',

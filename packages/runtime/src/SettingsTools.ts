@@ -1253,7 +1253,12 @@ export class SettingsTools extends Context.Service<
           }>`SELECT content, project_id FROM thread_items WHERE id = ${row.itemId}`
           if (item === undefined) return
           const content = JSON.parse(item.content) as SettingChangeCard
-          yield* updateItem(item.projectId, row.itemId, { ...content, state, said, ...(changeId === undefined ? {} : { changeId }) })
+          yield* updateItem(item.projectId, row.itemId, 'setting', {
+            ...content,
+            state,
+            said,
+            ...(changeId === undefined ? {} : { changeId }),
+          })
           yield* fact({
             ...(row.projectId === null ? {} : { projectId: row.projectId as ProjectId }),
             aggregateType: 'setting',
@@ -1429,7 +1434,7 @@ export class SettingsTools extends Context.Service<
           }>`SELECT content, project_id FROM thread_items WHERE id = ${itemId}`
           if (item !== undefined) {
             const content = JSON.parse(item.content) as SettingChangeCard
-            yield* updateItem(item.projectId, itemId, { ...content, state: 'done', changeId: row.id, said: null })
+            yield* updateItem(item.projectId, itemId, 'setting', { ...content, state: 'done', changeId: row.id, said: null })
           }
           yield* fact({
             ...(row.projectId === null ? {} : { projectId: row.projectId as ProjectId }),
