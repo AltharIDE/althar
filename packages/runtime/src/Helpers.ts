@@ -24,6 +24,7 @@ import { commitTree, git, treeOf } from './git'
 import { scratchOf } from './firstWrite'
 import { FollowUps } from './FollowUps'
 import { Instance } from './Instance'
+import { makeKeyedLock } from './keyedLock'
 import { Live, type LiveEvent } from './Live'
 import { timestamp } from './records'
 import { Sessions } from './Sessions'
@@ -342,13 +343,20 @@ export class Helpers extends Context.Service<
           return { ref, head, from: row.snapshot }
         }).pipe(Effect.orElseSucceed(() => undefined))
 
+      /* Deliveries of a helper's result, one at a time by helper. */
+      const delivering = makeKeyedLock()
+
       /**
        * A helper's turn ended, and it is done: its last message is its result, kept on its thread and as a file in the lead's
-       * scratch folder, then queued to the lead as quiet news, which starts a lead that stopped. Its session ends.
+       * scratch folder, then queued to the lead as quiet news, which starts a lead that stopped. Its session ends. Brought
+       * once: two of its turns' ends, or one given again after a restart, may each have waited for it to be done; the one that
+       * marks it done tells its lead, and one after it finds it done already.
        */
       const deliver = (helper: HelperRow & { readonly taskId: string; readonly projectId: ProjectId }) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
+          const [still] = yield* sql<{ state: string }>`SELECT state FROM helpers WHERE id = ${helper.id}`
+          if (still?.state !== 'working') return
           const [said] = yield* sql<{ content: string }>`
             SELECT content FROM thread_items WHERE thread_id = ${helper.threadId} AND kind = 'agent_message'
             ORDER BY sequence DESC LIMIT 1`
@@ -376,7 +384,7 @@ export class Helpers extends Context.Service<
               writeFileSync(path, `# ${helper.name}\n\n${result}\n`)
             }).pipe(Effect.ignore)
           }
-          yield* ended(helper.id, 'done', result)
+          if (!(yield* ended(helper.id, 'done', result))) return
           yield* sessions.stop(helper.threadId).pipe(Effect.ignore)
           if (lead === undefined) return
           const words = result.split(/\s+/)
@@ -390,7 +398,7 @@ export class Helpers extends Context.Service<
           })
           if (Option.isNone(yield* sessions.running(lead.id))) yield* sessions.startLast(lead.id).pipe(Effect.ignore)
           yield* touchTask(helper.taskId)
-        })
+        }).pipe((delivery) => delivering.withLock(helper.id, delivery))
 
       /** Tries a helper's failing service again, by turn: how many times it has, kept for this run of Althar. */
       const tries = new Map<string, number>()

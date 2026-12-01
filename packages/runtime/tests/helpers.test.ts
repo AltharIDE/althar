@@ -9,6 +9,7 @@ import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from '../src/Background'
 import { Connections } from '../src/Connections'
 import { Busy } from '../src/Busy'
 import { Coordinator } from '../src/Coordinator'
@@ -19,7 +20,7 @@ import { Queries } from '../src/Queries'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
 import type { ToolAccess } from '../src/ToolServer'
-import { callTool, fakeConnectors, HOST, hosted, items, launches, runtime, settle, until } from './support'
+import { callTool, endTurn, fakeConnectors, HOST, hosted, items, launches, runtime, settle, until } from './support'
 
 /*
  * A lead's helpers (ADR-087, as "a task is a conversation plus parts" amends
@@ -340,6 +341,48 @@ describe('a lead’s helpers', () => {
         assert.notStrictEqual(still?.state, 'failed')
       }).pipe(Effect.provide(launch()))
     })
+  })
+
+  it.live('bring their result to the lead once, though several of their turns’ ends wait to bring it at once', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({ pushUrl: () => bare })
+    github.addRepository(['meridian', 'api'])
+    // The helper's turn is held, so what follows each turn's end waits for it to be done.
+    const held = holds()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const task = yield* opened(working)
+      yield* callTool(task.access, 'start_helper', { name: 'Look', brief: 'Look around slowly. [lead:slowly]' })
+      const [row] = yield* until(sql<{ threadId: string }>`SELECT thread_id FROM helpers`, (rows) => rows.length === 1)
+      const helper = row?.threadId ?? ''
+      yield* until(
+        Effect.flatMap(Sessions, (sessions) => sessions.busy(helper)),
+        (busy) => busy,
+      )
+      // Two ends of its turns heard while it still works, as a restart's and a new turn's can be: each waits to bring its
+      // result. Then its turn ends, and all three bring it at once.
+      yield* endTurn({ threadId: helper, turnId: 'given-again', state: 'completed' })
+      yield* endTurn({ threadId: helper, turnId: 'another', state: 'completed' })
+      yield* until(
+        Effect.flatMap(Background, (background) => background.running),
+        (works) => works.filter((work) => work.name === 'Helpers.deliver').length === 2,
+      )
+      held.open('[lead:slowly]')
+      yield* until(sql<{ state: string }>`SELECT state FROM helpers WHERE thread_id = ${helper}`, (rows) => rows[0]?.state === 'done')
+      yield* settle()
+      const told = yield* sql<{
+        body: string
+      }>`SELECT body FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'Helper "Look"%'`
+      assert.lengthOf(told, 1)
+    }).pipe(
+      Effect.provide(
+        Queries.layer.pipe(
+          Layer.provideMerge(
+            runtime(':memory:', { holds: held }, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) }),
+          ),
+        ),
+      ),
+    )
   })
 
   it.live('bring their result to the lead once, though what their turn’s end owed is given again after a restart', () => {
