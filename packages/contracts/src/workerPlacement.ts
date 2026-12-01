@@ -76,9 +76,9 @@ export const workerPlanUnfit = (
 }
 
 /**
- * Why this worker can't take the task, or undefined where it can. `chosen`, the person picked it by name: one at work on
- * another task takes it anyway, the task waiting in Up next for it (a worker runs one task at a time); only a pick of any
- * free worker passes over it.
+ * Why this worker can't take the task, or undefined where it can. `chosen`, the person picked it by name: one with no
+ * room now (as many at work there as its own number, or an older release's one task) takes it anyway, the task waiting in
+ * Up next for it; only a pick of any free worker passes over it.
  */
 export const workerUnfit = (
   worker: ProjectWorker | undefined,
@@ -187,7 +187,7 @@ export const workerUnfitWords = (unfit: WorkerUnfit, name: string): string => {
     case 'gone':
       return `${name} isn’t connected to this project now.`
     case 'busy':
-      return `${name} is at work on another task.`
+      return `${name} has no room for another task now.`
     case 'full':
       return `${name} is out of disk space or memory.`
     case 'lead':

@@ -49,6 +49,7 @@ const socketCalls = new Set<string>([
   'AddWorker',
   'CreateWorkerCode',
   'SetWorkerProjects',
+  'SetWorkerAgentsAtOnce',
   'RemoveWorker',
   'UpdateWorker',
   'CancelWorkerUpdate',

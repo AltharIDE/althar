@@ -384,6 +384,7 @@ export const layers = {
         'machine.ts',
         'resourcePressure.ts',
         'atOnce.ts',
+        'workerAtOnce.ts',
         'stopping.ts',
         'ports.ts',
         'startup.ts',

@@ -1374,7 +1374,7 @@ export function BoardView({
       ? work.queued === null
         ? text.startsIn(0)
         : work.queued.worker !== undefined
-          ? workerWaitWords(work.queued.worker)
+          ? workerWaitWords(work.queued.worker, work.queued)
           : work.inLine === true || held
             ? inLineWords(index + 1)
             : busyWords(work.queued)

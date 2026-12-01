@@ -26,6 +26,7 @@ import {
   useRemoveWorker,
   useWorkerCheck,
   useWorkerProjects,
+  useWorkerAtOnce,
   useWorkerReach,
   useWorkersRead,
   useWorkerSignIn,
@@ -93,7 +94,9 @@ export function ComputersSection({
   const workersRead = useWorkersRead(true)
   // What was pressed, held over the reads until one confirms it.
   const pressed = usePressed()
-  const workers = withIntents(workersRead.data ?? null, pressed.intents)
+  const workerAtOnce = useWorkerAtOnce(withIntents(workersRead.data ?? null, pressed.intents))
+  // Each worker's Agents at once as chosen, over reads until one says it.
+  const workers = workerAtOnce.shown
   const removing = useRemoveWorker()
   const picking = useWorkerProjects()
   const signing = useWorkerSignIn()
@@ -205,6 +208,7 @@ export function ComputersSection({
         canRemove={here.canManageWorkers}
         {...(here.olderHome ? { text: { removeElsewhere: text.olderHome } } : {})}
         onTask={onTask}
+        {...(here.canManageWorkers ? { onAtOnce: workerAtOnce.set } : {})}
         onUpdate={updates.update}
         onCancelUpdate={updates.cancel}
         {...(newest === null ? {} : { newest })}
@@ -282,6 +286,11 @@ export function ComputersSection({
       {pairing && <PhonesDialog home={here.name} onClose={() => setPairing(false)} />}
       {removing.failed !== null && <Problem className={s.failed}>{removing.failed}</Problem>}
       {picking.failed !== null && <Problem className={s.failed}>{picking.failed}</Problem>}
+      {[...workerAtOnce.failed].map(([workerId, why]) => (
+        <Problem key={workerId} className={s.failed}>
+          {why}
+        </Problem>
+      ))}
       {atOnce?.failed === true && <Problem className={s.failed}>{text.failed}</Problem>}
       {/* Asked before the home's workers are read, as from the Computers menu: held until they are, to pick the right way to add one. */}
       {adding && workers === null && workersRead.isError && (

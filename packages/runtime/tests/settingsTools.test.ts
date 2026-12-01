@@ -7,6 +7,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { PROJECT_SETTINGS_SECTIONS, SETTINGS_SECTIONS, type SettingChangeCard } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
+import { AgentStartFailed } from '@althar/provider-adapters'
 import { Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -25,6 +26,7 @@ import { Sessions } from '../src/Sessions'
 import { SCREEN_CHANGES, SettingsTools } from '../src/SettingsTools'
 import { shipRouteSetting } from '../src/shipRoute'
 import type { ToolAccess } from '../src/ToolServer'
+import type { RuntimeOptions } from '../src/Config'
 import { callTool, listTools, repository, runtime } from './support'
 
 /*
@@ -1010,6 +1012,52 @@ const keptChange = (row: {
       updatedAt: at,
     })}`
   })
+
+describe('each worker’s Agents at once, as agents change it', () => {
+  it.live('keeps a worker’s number, and puts it back on Undo, across the worker going offline and back', () => {
+    const workerId = `wrk_${'8'.repeat(32)}`
+    let connected = true
+    const workers: NonNullable<RuntimeOptions['workers']> = {
+      list: () => [],
+      enrolled: () => [{ workerId, connected, ...(connected ? { sideBySide: true } : {}), busy: false, providers: [], projectIds: [] }],
+      open: () => Effect.fail(new AgentStartFailed({ command: 'codex', reason: 'Not in this test.' })),
+    }
+    return Effect.gen(function* () {
+      const { coordinator, turn } = yield* opened
+      const sql = yield* SqlClient.SqlClient
+      const keptNow = Effect.map(
+        sql<{ value: string }>`SELECT value FROM settings WHERE key = ${`agents_at_once:${workerId}`}`,
+        ([row]) => row?.value ?? null,
+      )
+      yield* turn(coordinator, 'news', false)
+      const read = () => callTool(coordinator, 'read_settings', { section: 'althar/computers' })
+      assert.include(yield* read(), `"${workerId}":null`)
+      // Set to four while it is connected.
+      const four = yield* callTool(coordinator, 'change_settings', {
+        section: 'althar/computers',
+        change: { workersAtOnce: { [workerId]: 4 } },
+      })
+      assert.match(four, /^Changed Computers/)
+      assert.strictEqual(yield* keptNow, '4')
+      // Offline, its number is still read, and a change to two says it was four.
+      connected = false
+      assert.include(yield* read(), `"${workerId}":4`)
+      const two = yield* callTool(coordinator, 'change_settings', {
+        section: 'althar/computers',
+        change: { workersAtOnce: { [workerId]: 2 } },
+      })
+      assert.strictEqual(yield* keptNow, '2')
+      // Undone while it is still offline, it is four again, and the change says undone, not moot.
+      assert.match(yield* callTool(coordinator, 'change_settings', { undo: undoId(two) }), /^Undid Computers/)
+      assert.strictEqual(yield* keptNow, '4')
+      // Back online, it reads four; undoing the first change takes it back to its default.
+      connected = true
+      assert.include(yield* read(), `"${workerId}":4`)
+      assert.match(yield* callTool(coordinator, 'change_settings', { undo: undoId(four) }), /^Undid Computers/)
+      assert.isNull(yield* keptNow)
+    }).pipe(Effect.provide(Queries.layer.pipe(Layer.provideMerge(runtime(':memory:', {}, { workers })))))
+  })
+})
 
 describe('settings, at their edges', () => {
   it.live('a fork’s work goes where it is told; a tracker and the code hosts read as connected', () =>

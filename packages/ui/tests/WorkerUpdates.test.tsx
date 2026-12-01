@@ -16,12 +16,12 @@ import { fleetUpdate, shortUpdate, WORKER_UPDATE_COMMAND, type WorkerUpdateView 
  * each put aside on its own.
  */
 
-const hermes = (update: WorkerUpdateView, task: ComputerWorker['task'] = null): ComputerWorker => ({
+const hermes = (update: WorkerUpdateView, task: ComputerWorker['tasks'][number] | null = null): ComputerWorker => ({
   ...WORKER_FREE,
   id: 'wrk_hermes',
   name: 'hermes-box',
   release: '0.2.2',
-  task,
+  tasks: task === null ? [] : [task],
   state: task === null ? 'free' : 'working',
   update,
 })
@@ -39,11 +39,11 @@ describe('the fleet’s update, said', () => {
     })
     expect(fleetUpdate([hermes({ state: 'offer', to: '0.3.0' }, refresh)])).toMatchObject({
       line: 'It’s at work on Repair token refresh. It updates once that’s done, before its next task.',
-      press: 'Update after its task',
+      press: 'Update once free',
     })
     expect(fleetUpdate([hermes({ state: 'afterTask', to: '0.3.0' }, refresh)])).toMatchObject({
       state: 'waiting',
-      title: 'hermes-box updates after its task',
+      title: 'hermes-box updates once its tasks are done',
       line: 'Once Repair token refresh is done, before its next task.',
       cancel: 'wrk_hermes',
     })
@@ -76,7 +76,12 @@ describe('the fleet’s update, said', () => {
   })
 
   it('leads a fleet with what failed, then what runs, what can update, what waits and what’s done', () => {
-    const worker = (id: string, update: WorkerUpdateView, task: ComputerWorker['task'] = null) => ({ id, name: id, task, update })
+    const worker = (id: string, update: WorkerUpdateView, task: ComputerWorker['tasks'][number] | null = null) => ({
+      id,
+      name: id,
+      tasks: task === null ? [] : [task],
+      update,
+    })
     const offer = { state: 'offer', to: '0.3.0' } as const
     expect(
       fleetUpdate([
@@ -102,7 +107,7 @@ describe('the fleet’s update, said', () => {
     expect(fleetUpdate(mixed)).toMatchObject({
       state: 'running',
       title: 'Updating 4 workers',
-      line: '1 on 0.3.0 · 1 after its task · d couldn’t',
+      line: '1 on 0.3.0 · 1 once its tasks are done · d couldn’t',
       done: 1,
       of: 4,
     })
@@ -110,10 +115,14 @@ describe('the fleet’s update, said', () => {
       state: 'failed',
       one: { id: 'd' },
       title: 'Couldn’t update d',
-      line: 'x 1 on 0.3.0 · 1 after its task',
+      line: 'x 1 on 0.3.0 · 1 once its tasks are done',
       ids: ['d'],
     })
-    expect(fleetUpdate(mixed.slice(1, 3))).toMatchObject({ state: 'waiting', title: 'c updates after its task', line: '1 on 0.3.0' })
+    expect(fleetUpdate(mixed.slice(1, 3))).toMatchObject({
+      state: 'waiting',
+      title: 'c updates once its tasks are done',
+      line: '1 on 0.3.0',
+    })
     expect(fleetUpdate(mixed.slice(1, 2).concat(worker('e', { state: 'done', version: '0.3.0' })))).toMatchObject({
       state: 'done',
       title: 'Your workers are on 0.3.0',
@@ -240,7 +249,7 @@ describe('Computers, with updates', () => {
     expect(onUpdate).toHaveBeenCalledWith([WORKER_FREE.id])
     // The module of the one offered doesn't say it again; the one waiting says so.
     expect(screen.queryByText('Can update to 0.3.0')).toBeNull()
-    expect(screen.getByText('Updates after its task')).toBeTruthy()
+    expect(screen.getByText('Updates once its tasks are done')).toBeTruthy()
   })
 
   it('says Updating where Free would be while its updater runs, and its release beside the newest, opened out', () => {
