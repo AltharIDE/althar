@@ -1,4 +1,13 @@
-import { API_VERSION, Api, clientProtocol, type ClientIdentity } from '@althar/contracts'
+import {
+  API_VERSION,
+  Api,
+  clientProtocol,
+  homeTooOldFor,
+  homeLacks,
+  homeVersionWords,
+  refusingCalls,
+  type ClientIdentity,
+} from '@althar/contracts'
 import { Effect, Layer } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
@@ -25,12 +34,16 @@ export const openLocalConnection = (profile: string, expectedHome?: string) =>
     return { port, identity, networkFingerprint: endpoint.networkFingerprint }
   })
 
-/** Verify the RPC endpoint too, before handing any commands to its caller. Closing the scope disconnects only this client. */
+/**
+ * Verify the RPC endpoint too, before handing any commands to its caller. Closing the scope disconnects only this client.
+ * A call the home doesn't say it has, one of a newer release this connection could make there, is refused before it
+ * goes (`homeLacks`).
+ */
 export const apiClient = (connection: ApiConnection) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(clientProtocol(connection.port))
-    const api = yield* RpcClient.make(Api).pipe(Effect.provideContext(context))
-    const info = yield* api.GetConnectionInfo({})
+    const made = yield* RpcClient.make(Api).pipe(Effect.provideContext(context))
+    const info = yield* made.GetConnectionInfo({})
     const expected = connection.identity
     if (
       info.identity.homeId !== expected.homeId ||
@@ -39,9 +52,10 @@ export const apiClient = (connection: ApiConnection) =>
       info.identity.role !== expected.role
     )
       return yield* transportError('AuthenticationFailed', 'The API endpoint changed its authenticated identity.')
-    if (info.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', 'The API endpoint changed its version.')
+    if (info.apiVersion !== API_VERSION) return yield* transportError('ApiVersionMismatch', homeVersionWords(info.apiVersion))
     if (info.position.homeId !== expected.homeId)
       return yield* transportError('HomeMismatch', 'The API endpoint returned history from another home.')
+    const api = refusingCalls(made, (tag) => (homeTooOldFor(info, tag) ? homeLacks(tag) : undefined))
     return { api, info }
   }).pipe(
     Effect.timeoutOrElse({

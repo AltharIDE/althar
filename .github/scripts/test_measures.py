@@ -136,6 +136,21 @@ WINDOW = {
 }
 
 
+FAKE = {
+    # What the runtime and the adapters say to an agent, a comment's words among them.
+    'packages/runtime/src/briefs.ts': "const settling = `The review found:\\n\\n${found}\\n\\nSettle each: fix what holds.`",
+    'packages/provider-adapters/src/refusals.ts': "// What the person declined, said back.\nconst said = `The person declined ${title}. Carry on without it.`",
+    # Three reads of those words, by a regex and two searches; a marker, the test's own words and a string it says don't count.
+    'packages/provider-adapters/src/testing/FakeAgent.ts': "\n".join([
+        "if (text.includes('Settle each') || text.includes('[lead:finish]')) settle()",
+        "const resumed = /The person declined|not allowed/.test(text)",
+        "if (text.startsWith(\"Carry on without it\") && /\\bpush pls\\b/i.test(text)) push()",
+        "const half = total / 2 / count",
+        "await say('Settle each, as told.')",
+    ]),
+}
+
+
 class Counts(unittest.TestCase):
     def test_counts_each_measure_over_the_tree(self):
         self.assertEqual(Tree({**RUNTIME, **WINDOW}).count(), {
@@ -155,6 +170,7 @@ class Counts(unittest.TestCase):
             'runtime-unnamed-forks': 2,
             'runtime-live-listeners': 2,
             'runtime-writer-reads': 2,
+            'fake-agent-reads': 0,
         })
 
     def test_counts_an_import_of_another_feature_that_goes_out_of_the_features_and_back(self):
@@ -169,6 +185,9 @@ class Counts(unittest.TestCase):
                     "// oxlint-disable-next-line althar/layers -- not a press"]),
                 'apps/desktop/src/renderer/features/board/Lane.test.tsx': "// oxlint-disable-next-line althar/press-at-once -- a test's"}
         self.assertEqual(Tree({**RUNTIME, **tree}).count()['desktop-presses-that-wait'], 2)
+
+    def test_counts_where_the_fake_agent_reads_althars_words(self):
+        self.assertEqual(Tree({**RUNTIME, **FAKE}).count()['fake-agent-reads'], 3)
 
     def test_counts_the_methods_the_desktop_client_writes_by_hand(self):
         self.assertEqual(Tree({**RUNTIME, **CLIENT}).count()['desktop-client-methods'], 4)

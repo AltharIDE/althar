@@ -4,12 +4,12 @@ Each counted measure in .github/measures.json is something a refactor brings dow
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
 that sleep on the real clock, the places that write a node attempt's, an attention request's, a task's or a run's
 state, its forks that don't start by name through its registry of background work, its listeners on Live, the
-reads in its queries that run on the store's writer, the desktop client's methods written by hand, the window's
-features' imports of each other, and the window's presses that still wait on an answer
-(docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue group
-as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may lower a
-baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the tree
-and, for the baselines, main's file.
+reads in its queries that run on the store's writer, the places the fake agent reads Althar's own words to know what
+to do, the desktop client's methods written by hand, the window's features' imports of each other, and the window's
+presses that still wait on an answer (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as
+merged with main, and on a merge-queue group as it will land, this refuses a count above main's baseline, and a
+baseline the file raises: a pull request may lower a baseline, never raise it. A count below its baseline is a
+warning, which `--update` settles. It reads only the tree and, for the baselines, main's file.
 
   python3 .github/scripts/measures.py [--base REV] [--update]
 
@@ -70,6 +70,14 @@ LIVE = 'Live.ts'
 # A read of the queries' that runs on the store's writer: `run(…)`, not given `onReaders(…)` at once (queries/kit.ts).
 WRITER_READ = re.compile(r'(?<![\w.$])run\((?!\s*onReaders\()')
 QUERIES = 'queries/'
+# The fake agent, in the adapters' package: Althar's words an agent reads are the runtime's and the adapters' but for it.
+ADAPTERS = 'packages/provider-adapters/src'
+FAKE = f'{ADAPTERS}/testing'
+# A regex literal, after what can't end a value (so not a division), or a string a text is searched for.
+REGEX = re.compile(r"""(?:^|[=(,:?!&|{}\[;]|\breturn)\s*/(?![/*])((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+)/[dgimsuy]*""", re.M)
+SEARCHED = re.compile(r"""\.(?:includes|startsWith|endsWith|indexOf|lastIndexOf)\(\s*(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)")""")
+# Two words or more in a row, of what a literal says between its regex's syntax.
+WORDS = re.compile(r"[A-Za-z']+(?: [A-Za-z']+)+")
 
 
 def compared(names):
@@ -227,6 +235,18 @@ def written(source):
     return len(PROPERTY.findall(keys(code, match.end()))) if match else 0
 
 
+def reads(fake, says):
+    """The fake's regexes and searched strings that hold two words in a row Althar's own sources say."""
+    said = '\0'.join(says).replace('\u2019', "'")
+    found = 0
+    for source in fake.values():
+        for match in [*REGEX.finditer(source), *SEARCHED.finditer(source)]:
+            literal = re.sub(r'\\[dDsSwWbBnrt]', '\0', next(group for group in match.groups() if group is not None))
+            phrases = [phrase.strip() for part in re.split(r"[^A-Za-z' ]+", literal) for phrase in WORDS.findall(part)]
+            found += any(phrase in said for phrase in phrases)
+    return found
+
+
 def count(tree):
     """Each counted measure's count over the tree, and what more it says, by name."""
     runtime = tree.sources(RUNTIME)
@@ -243,6 +263,8 @@ def count(tree):
         'runtime-unnamed-forks': (sum(len(FORK.findall(source)) for path, source in runtime.items() if path != REGISTRY), {}),
         'runtime-live-listeners': (sum(len(LISTENS.findall(source)) for path, source in runtime.items() if path != LIVE), {}),
         'runtime-writer-reads': (sum(len(WRITER_READ.findall(source)) for path, source in runtime.items() if path.startswith(QUERIES)), {}),
+        'fake-agent-reads': (reads(tree.sources(FAKE), [*runtime.values(), *(source for path, source in tree.sources(ADAPTERS).items()
+                                                                              if not path.startswith('testing/'))]), {}),
     }
     found.update({name: (value, {}) for name, value in state_writers(runtime).items()})
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})

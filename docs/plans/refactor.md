@@ -489,6 +489,100 @@ process (3.7).
     call still takes the task's issue where it names none; whether a lead
     should read its own is a decision.
 
+- **3.4 The fake agent split, with no fake reading the briefs (M).** Landed, its
+  first slice: a runtime test says what the fake agent does, turn by turn, in
+  a script (`packages/provider-adapters/src/testing/script.ts`): each role's
+  turns in order, each what the agent does whatever its prompt says (says
+  this, uses a tool of its own, calls one of Althar's tools with this input,
+  commits a file, ends the turn so, fails so), with what each turn was given
+  and what Althar answered each call kept for the test, and `played` failing
+  a test whose script went otherwise than written. The app's specs,
+  which can't reach the fake in its process, still say it in the person's
+  words: a scenario's name, or a role's markers. A session's role is the tools
+  Althar offers it, and a judge is a session its definition starts with no
+  tools, where the fake read the coordinator's, a helper's and a judge's
+  briefs. The tests that relied on the fake reading a nudge, news or a brief
+  say what the agent does outright: the lead that points back at its
+  proposal, an errand's step taken, a send-back's update_branch, a comment
+  answered in its thread, a review's draft, and fourteen tests of a pull
+  request's checks (a fix pushed, out of tries, failing on main too, an agent
+  that goes). Where the words were what a test was about, it asserts them
+  itself: the `git diff` a review's lead is told, the evidence files a
+  reviewer's brief names, the thread a comment's news names. A lead that
+  settles without saying what it built, or leaves a scratch file about, goes
+  on once its report is refused, whatever the refusal says. The fake read
+  Althar's words in 36 places, and reads them in 21, a count that only falls.
+  Left, each still read, and relied on by the tests named:
+  - **The review cycle**: a lead settling findings ("Settle each") and a
+    reviewer's later round ("A check of the fixes", "More to review"), in the
+    22 runtime test files with `[review:findings]` or `[review:always]` and
+    three specs (`app`, `graph`, `afterMergeQuiet`).
+  - **A branch brought up to date**: "Bring the branch up to date: merge … into
+    it" and "resolved but not committed", in 13 runtime test files and
+    `conflicts.spec.ts`; and the checks that fail after it (`[lead:fix]`,
+    `[lead:fix-more]`, `[lead:fix-hold]`, `[lead:fix-late]`), which read "Checks
+    failed", in five of them and `changes.test.ts`.
+  - **A pull request's description**: finish_step's ask for one, with the
+    template it quotes and the repositories it names, for every task that ends
+    in a pull request, in the runtime's tests and the app's; and the
+    coordinator told which repositories a draft changes ("as repositories:"),
+    and its slug ("Drafted …", a word alone, which the count doesn't see).
+  - **Told to carry on** after a stall, a loop or a step taken over ("Carry on
+    with the task", "Your last turn", "You ran"), for `[lead:finish]`.
+  - **The person's words among Althar's**: the reminder to report, the time
+    told again and a settled task's brief set before them ("This task is
+    settled:", kept in a constant the count doesn't see), so a scenario's name
+    reads as the person said it; and an answer told after a restart ("The
+    person answered"), which `questions.spec.ts` shows.
+  - **The adapter's own words** after a refusal: its resume, and the note it
+    carries with the next prompt, which the adapter's contract tests check the
+    fake hears.
+
+  Each goes as these did: the runtime's tests script their agents, and the
+  app's fake plays named scenarios that sequence a role's turns rather than
+  read what each is. At none, a lint can refuse a read.
+
+- **3.5 Compatibility beyond the snapshot (M).** Landed: `API_VERSION` is the
+  wire's major version. A client and a home of one work together, whichever is
+  the newer; of another, each says which to update. The wire check
+  (`wire.py`) says what is a break: besides an older client on a newer home,
+  it now judges a newer client reading an older home's answer to a call both
+  have, and refuses a field added to an answer as required or made required, a
+  member taken from a union that isn't open, and an answer narrowed, unless
+  `API_VERSION` goes up; a raise it finds no break for it warns of. Run on the
+  three changes to the wire since 0.3, it finds none. The handshake:
+  `GetConnectionInfo` says `has`, every call the home has, for every role,
+  beside a socket's `calls`; it is the read clients of another computer make
+  first already, so nothing waits on another round trip, and a window on its
+  own runtime makes none. A client refuses a call its home doesn't list before
+  it goes (`refusingCalls`, `HomeLacks`): the window's client and the command
+  line's do, and a part of the window that needs one says the Althar on the
+  home is older than this one, and to update it. A home from before `has` is
+  taken to have every call, as before. Wherever a client meets its home's
+  version (a local endpoint, an HTTPS challenge, an SSH host, which now says
+  the version it serves, a pairing code, the desktop's check of an SSH home,
+  the runtime's refusal of a client's first call), another one says This home
+  runs a newer (or older)
+  Althar than this one, and which to update, where it said the home couldn't be
+  trusted, the code was invalid, or to update both; a home's window says it
+  under the home's name, not on the page for its own runtime. A nudge's kind
+  and a notice's step are open: a nudge of a kind the desktop doesn't know is
+  told as a call, and a step it doesn't know is drawn as Althar's own line.
+  Left: the check compares neighbouring snapshots only, so a change can pass
+  each step and break across two releases of one major (a field dropped and
+  added again of another type, a union opened, cut and closed again); comparing
+  the snapshot at each release tag of the same major would close it, once the
+  check fetches tags. A newer client's payload to an older home, where it
+  takes more (a new literal or optional field), is refused or dropped there
+  and the check doesn't judge it, which wants a call's payload to say what it
+  added, or a new call; the phone reads `has` and says which to update once its pin
+  moves, as it says another version today; a socket's handshake itself, where
+  a home of another version closes without saying which (the local endpoint
+  and the SSH host say it before); and a product elsewhere than in
+  `ListConnections`, a task's phase and the literals inside a tool call, each
+  closed until someone decides what the window draws for one it doesn't know
+  (a column for an unknown phase, a mark for an unknown product).
+
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
   tells main, 25 main tells it), is one entry in `apps/desktop/src/channels.ts`
@@ -530,6 +624,7 @@ work in flight follows, rather than a refactor under it.
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
+| Places the fake agent reads Althar's words to know what turn it is | 36 (1 Dec); 21 after 3.4's first slice | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
@@ -556,10 +651,10 @@ work in flight follows, rather than a refactor under it.
   workers handlers' own checks; lint refuses a rule annotated on after, and
   the wire check refuses a call newly kept to the person's own clients.
 - **Left from Phase 0:**
-  - Still closed to unknown members: products outside `ListConnections`, nudge
-    kinds, a notice's step kind, a task's phase and tool-call kinds. Clients
-    already released stay intolerant; only clients from this release on read
-    what they don't know.
+  - Still closed to unknown members: products outside `ListConnections`, a
+    task's phase and the literals inside a tool call (3.5 opened nudge kinds
+    and a notice's step kind). Clients already released stay intolerant; only
+    clients from this release on read what they don't know.
   - Windows' smoke test doesn't skip a lapsed quarantine.
   - `shared.ts` in the contract is 2,721 lines: what two or more areas use,
     which 2.4 should thin.
@@ -572,10 +667,20 @@ work in flight follows, rather than a refactor under it.
 - **3.1** has landed (above): every tool is one definition, and `tools.md`
   holds what agents are offered. Left from it: the canvas tools and a lead's
   `push_tag` read their input as they go, and two decisions, above.
+- **3.4** has its first slice (above): the runtime's tests script the fake
+  agent's turns, and it knows its role by its tools. Left from it: the review
+  cycle, a branch brought up to date, a pull request's description, being told
+  to carry on, the person's words among Althar's and the adapter's own, which
+  the app's specs rely on too, through named scenarios.
 - **3.7** has landed (above), ahead of the rest of Phase 3: the window's
   channels to main are typed in one module, and `main.ts` only puts the main
   process's parts together. Left from it: the utility processes' messages,
   and schemas for what main is sent.
+- **3.5** has landed (above): `API_VERSION` is a major version, the wire check
+  judges a newer client on an older home too, every client is told what its
+  home has, and one of another major says which to update. Left from it: a
+  newer client's payload to an older home, the phone's side once its pin
+  moves, and the three unions still closed.
 - **Next:** 2.3's edges decided, so what the lifecycles forbid can be
   refused; then the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
   first slice, 2.3's tasks, runs and attention requests, and 2.2's second

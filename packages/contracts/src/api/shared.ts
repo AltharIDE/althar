@@ -981,8 +981,11 @@ export const NoticeItem = Schema.Struct({
      */
     step: Schema.optional(
       Schema.Struct({
-        /** A change started, shipped, merged, kept together with another, or dropped; or a helper its lead started (ADR-087). */
-        kind: Schema.Literals(['new_change', 'shipped', 'merged', 'joined', 'dropped', 'helper']),
+        /**
+         * A change started, shipped, merged, kept together with another, or dropped; or a helper its lead started (ADR-087).
+         * One a newer home draws that this client doesn't know is `unknown`: the line is drawn as Althar's own.
+         */
+        kind: OpenLiterals(['new_change', 'shipped', 'merged', 'joined', 'dropped', 'helper'], 'unknown'),
         name: Schema.String,
         /** Its branch; for one shipped or merged, its pull request as people say it (PR #714). */
         branch: Schema.String,

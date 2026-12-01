@@ -74,7 +74,14 @@ export const serveStdio = (profile: string, homeId: string, apiVersion: number, 
           Effect.gen(function* () {
             const reason = error instanceof TransportError ? error.reason : 'HostUnavailable'
             if (!ready) {
-              front.post({ type: 'BridgeRejected', protocol: 1, reason })
+              // The API version this host serves, so the client says which to update: where it is the client's own, the
+              // runtime's endpoint was of another, and the client says the home's own parts disagree.
+              front.post({
+                type: 'BridgeRejected',
+                protocol: 1,
+                reason,
+                ...(reason === 'ApiVersionMismatch' ? { apiVersion: API_VERSION } : {}),
+              })
               yield* flush(streams.output)
             }
             return yield* new HostError({

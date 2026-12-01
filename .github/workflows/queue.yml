@@ -186,9 +186,10 @@ jobs:
             python3 .github/scripts/measures.py --base HEAD^1
           fi
       # The wire, with no install (.github/scripts/wire.py): a home, the desktop and the phone ship apart, so a change to
-      # packages/contracts/api.schema.json that a client of main's contract can't survive is refused unless API_VERSION
-      # goes up. That is a call gone or one a socket can't make any more, a payload that needs more or takes less, and an
-      # answer with a member a closed union doesn't have, or a field it reads left out or changed
+      # packages/contracts/api.schema.json that a client of main's contract can't survive, or a client of this one on a
+      # home of main's, is refused unless API_VERSION goes up. That is a call gone or one a socket can't make any more, a
+      # payload that needs more or takes less, an answer with a member a closed union doesn't have, or a field it reads
+      # left out or changed, and an answer that needs a field an older home leaves out or reads less than it sends
       # (docs/decisions/foundations.md#clients-of-another-version).
       - if: ${{ !cancelled() }}
         env:

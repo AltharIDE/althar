@@ -6785,6 +6785,19 @@
             }
           ]
         },
+        "has": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "hostDeviceId": {
           "$ref": "#/$defs/ClientDeviceId"
         },
@@ -9114,7 +9127,22 @@
               "type": "string"
             },
             "kind": {
-              "$ref": "#/$defs/NudgeKind"
+              "anyOf": [
+                {
+                  "enum": ["call", "stopped", "ready"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["call", "stopped", "ready"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
             },
             "threadId": {
               "type": "string"
@@ -14350,8 +14378,22 @@
                       ]
                     },
                     "kind": {
-                      "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
+                          "type": "string"
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "not": {
+                                "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"]
+                              }
+                            }
+                          ],
+                          "type": "string"
+                        }
+                      ]
                     },
                     "name": {
                       "type": "string"
@@ -14475,10 +14517,6 @@
       },
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
-    },
-    "NudgeKind": {
-      "enum": ["call", "stopped", "ready"],
-      "type": "string"
     },
     "OfferedPullRequest": {
       "additionalProperties": true,

@@ -1,7 +1,8 @@
 import { Schema } from 'effect'
 
-import { OpenUnion } from './open'
+import { OpenLiterals, OpenUnion } from './open'
 
+/** What a home nudges about, as it sends it. */
 export const NudgeKind = Schema.Literals(['call', 'stopped', 'ready'])
 export type NudgeKind = typeof NudgeKind.Type
 
@@ -9,7 +10,8 @@ export type NudgeKind = typeof NudgeKind.Type
 export const AttentionEvent = Schema.Union([
   Schema.Struct({
     _tag: Schema.Literal('Nudge'),
-    kind: NudgeKind,
+    /** One a newer home says that this client doesn't know is `unknown`: it tells the person as it tells a call. */
+    kind: OpenLiterals(NudgeKind.literals, 'unknown'),
     key: Schema.String,
     title: Schema.String,
     body: Schema.String,

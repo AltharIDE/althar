@@ -8,6 +8,8 @@ import { MessageChannel } from 'node:worker_threads'
 import {
   type MessageSender,
   Api,
+  API_CALLS,
+  API_VERSION,
   ApiError,
   GOAL_LENGTH,
   GOAL_ROUNDS,
@@ -587,12 +589,48 @@ describe('the API', () => {
     ),
   )
 
+  it.live('refuses a client of another major version before any call, saying which of the two to update', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { context } = yield* connected()
+        for (const [version, words] of [
+          [API_VERSION + 1, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'],
+          [API_VERSION - 1, 'This home runs a newer Althar than this one. Update this one, then connect again.'],
+        ] as const) {
+          // Through the runtime's own middleware, as a window or a phone of that version meets it.
+          const channel = new MessageChannel()
+          yield* Effect.addFinalizer(() => Effect.sync(() => channel.port1.close()))
+          yield* Effect.forkScoped(
+            Layer.launch(
+              connection(
+                emitterPort(channel.port1, (data) => data),
+                { kind: 'window' },
+              ),
+            ).pipe(Effect.provideContext(context)),
+          )
+          const protocol = yield* Layer.build(
+            clientProtocol(
+              emitterPort(channel.port2, (data) => data),
+              version,
+            ),
+          )
+          const other = yield* RpcClient.make(Api).pipe(Effect.provideContext(protocol))
+          const refused = yield* Effect.flip(other.GetConnectionInfo({}))
+          assert.instanceOf(refused, ApiError)
+          assert.deepInclude(refused, { reason: 'ApiVersionMismatch', message: words, clientVersion: version, runtimeVersion: API_VERSION })
+        }
+      }),
+    ),
+  )
+
   it.live('opens a project by its grant, runs a task, and says what changes after a cursor', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { client, grant } = yield* connected()
         const status = yield* client.Status({})
         assert.strictEqual(status.apiVersion, 1)
+        // What the home has it says to every client, a window too, so one of a newer release makes none it lacks.
+        assert.deepStrictEqual((yield* client.GetConnectionInfo({})).has, [...API_CALLS])
         assert.deepStrictEqual(
           status.agents.map((agent) => [agent.id, agent.signIn]),
           [

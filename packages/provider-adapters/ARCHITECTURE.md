@@ -18,7 +18,7 @@ The agent adapter of [docs/architecture/03](../../docs/architecture/03-agent-run
 | `signIn.ts` | Checks sign-in with each agent's documented status command |
 | `native/agent.ts`, `native/tools.ts` | Althar's in-process agent loop, bounded context and compaction, file/command tools and MCP clients; tools use the existing ACP permission boundary and owned processes |
 | `native/copilot.ts` | Copilot model catalog and streaming inference compatibility for Chat Completions, Responses and Messages; credentials and authenticated HTTP remain in the runtime |
-| `testing/` | The scripted fake agent, in process and as a process |
+| `testing/` | The fake agent, in process and as a process: the turns a test scripts for it (`script.ts`), and the scenarios and role markers the person's words carry |
 
 ## Background resource scheduling
 

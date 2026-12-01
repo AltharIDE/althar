@@ -103,6 +103,10 @@ function WindowContent() {
   )
   if (storeFailure?.stopped === 'held') return <ProfileInUseView failure={storeFailure} host={window.althar} />
   if (storeFailure !== null) return <UpdateStoppedView failure={storeFailure} host={window.althar} />
+  // A home's window, until it first connects: its name, and how connecting goes; where it couldn't, why, and Try again.
+  // A home of another major version says so there, and which to update, rather than as this computer's own runtime.
+  if (home !== null && home.current.kind !== 'local' && opened === null && window.althar.homes !== undefined)
+    return <HomeOpening host={window.althar} homes={window.althar.homes} home={home.current.home} problem={mismatch?.message ?? failed} />
   if (mismatch?.runtimeVersion !== undefined)
     return (
       <ApiVersionMismatchView
@@ -111,9 +115,6 @@ function WindowContent() {
         host={window.althar}
       />
     )
-  // A home's window, until it first connects: its name, and how connecting goes; where it couldn't, why, and Try again.
-  if (home !== null && home.current.kind !== 'local' && opened === null && window.althar.homes !== undefined)
-    return <HomeOpening host={window.althar} homes={window.althar.homes} home={home.current.home} problem={failed} />
   if (failed !== null) return <FailedOpen reason={failed} />
   return (
     <>

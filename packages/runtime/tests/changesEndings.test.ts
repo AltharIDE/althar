@@ -1,8 +1,8 @@
-import { existsSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, statSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 
 import { makeFakeService } from '@althar/connectors/testing'
-import { BUILT, BUILT_SETTLED, DESCRIBED } from '@althar/provider-adapters/testing'
+import { BUILT, BUILT_SETTLED, DESCRIBED, script } from '@althar/provider-adapters/testing'
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Option } from 'effect'
@@ -18,7 +18,7 @@ import { Queries } from '../src/Queries'
 import { Runs } from '../src/Runs'
 import * as Runtime from '../src/Runtime'
 import { Sessions } from '../src/Sessions'
-import { HOST, hosted, items, pushLog, repository, until } from './support'
+import { HOST, hosted, items, promptsGot, pushLog, repository, until } from './support'
 
 import { runtimeWith, connect, ask, cards, git, withoutReview } from './changesSupport'
 
@@ -30,6 +30,21 @@ import { runtimeWith, connect, ask, cards, git, withoutReview } from './changesS
  * say arrives in the thread and reaches the lead; failed checks too; a merge
  * settles the task.
  */
+
+/**
+ * The evidence files each of the reviewer's prompts since the `from`th named, by their names and sizes: by their absolute paths,
+ * a Windows one (`D:\…`) too, where a reviewer reads them.
+ */
+const evidenceTold = (from: number) =>
+  promptsGot
+    .slice(from)
+    .filter((got) => got.agentId === 'codex')
+    .map((got) =>
+      [...got.text.matchAll(/^- [^\n]*: ((?:\/|[A-Za-z]:\\)[^\n]+)$/gm)].map(
+        ([, path = '']) => `${basename(path)} (${statSync(path).size} bytes)`,
+      ),
+    )
+    .filter((named) => named.length > 0)
 
 describe('a task that ends in a pull request', () => {
   it.live('works a task’s ending out once, as the project says, else by its host, and on its branch where no host is known', () => {
@@ -367,6 +382,8 @@ describe('a task that ends in a pull request', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
     github.addRepository(['meridian', 'api'])
+    // Nothing scripted: it keeps what Althar answered the lead's calls.
+    const agent = script()
     return Effect.gen(function* () {
       yield* connect('github', HOST)
       const projectId = yield* ask(
@@ -375,13 +392,15 @@ describe('a task that ends in a pull request', () => {
       )
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       // Told its scratch file wasn't committed, the lead deleted it; what was pushed is what it committed, and nothing was left out.
+      const [told] = agent.answered.filter((one) => one.call === 'finish_step' && one.refused)
+      assert.include(told?.answer, "These aren't committed: `scratch.log`.")
       const published = (yield* items(ready?.threadId ?? '')).find((item) => item.kind === 'step_result' && item.content.step === 'publish')
       assert.strictEqual(published?.content.summary, 'Opened draft pull request #1.')
       const sql = yield* SqlClient.SqlClient
       const [workspace] = yield* sql<{ path: string; branch: string }>`SELECT path, branch FROM workspaces`
       assert.isFalse(existsSync(join(workspace?.path ?? '', 'scratch.log')))
       assert.deepStrictEqual(git(bare, 'ls-tree', '--name-only', workspace?.branch ?? '').split('\n'), ['README.md', 'change.txt'])
-    }).pipe(Effect.provide(runtimeWith({ github })))
+    }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
   })
 
   it.live('keeps the evidence the lead hands, its screenshot uncommitted, and describes it in the pull request', () => {
@@ -435,18 +454,20 @@ describe('a task that ends in a pull request', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
     github.addRepository(['meridian', 'api'])
+    const asked = promptsGot.length
     return Effect.gen(function* () {
       yield* connect('github', HOST)
       const projectId = yield* ask(
         working,
-        'Add a retry. [coordinator:plan] [lead:finish] [lead:edit] [lead:evidence] [lead:set-aside] [review:findings] [review:evidence]',
+        'Add a retry. [coordinator:plan] [lead:finish] [lead:edit] [lead:evidence] [lead:set-aside] [review:findings]',
       )
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       const all = yield* items(ready?.threadId ?? '')
       const results = all.flatMap((item) => (item.kind === 'step_result' ? [item.content] : []))
-      // The reviewer read the screenshot, which isn't in its copy, and the run's output, each from where its brief said.
-      const review = results.find((result) => result.step === 'review')
-      assert.match(String(review?.summary), / Read: 1-retry\.png \(\d+ bytes\), 2-test_run\.txt \(\d+ bytes\)\./)
+      // The reviewer's brief named the screenshot, which isn't in its copy, and the run's output, each where it can read it.
+      const [named] = evidenceTold(asked)
+      assert.lengthOf(named ?? [], 2)
+      assert.match(named?.join(', ') ?? '', /^1-retry\.png \(\d+ bytes\), 2-test_run\.txt \(\d+ bytes\)$/)
       // Settling, the lead handed a new run and an empty list of what it couldn't show, not its screenshot again: Althar took it.
       const settled = results.find((result) => result.step === 'settle')
       assert.deepStrictEqual(settled?.unverified, [])
@@ -465,6 +486,8 @@ describe('a task that ends in a pull request', () => {
       const { working, bare } = hosted()
       const github = makeFakeService({ pushUrl: () => bare })
       github.addRepository(['meridian', 'api'])
+      // Nothing scripted: it keeps what Althar answered the lead's calls.
+      const agent = script()
       return Effect.gen(function* () {
         yield* connect('github', HOST)
         // Settling commits a fix but leaves what it built unsaid, until Althar asks for it again.
@@ -484,12 +507,15 @@ describe('a task that ends in a pull request', () => {
             ['publish', null],
           ],
         )
+        // Asked for it again as its settling changed the work.
+        const settled = agent.answered.filter((one) => one.call === 'finish_step' && one.refused).map((one) => one.answer)
+        assert.isTrue(settled.some((answer) => answer.startsWith('Settling changed the work, so say again what the task has built')))
         // That is the person's; the pull request has the description the lead wrote for its reviewer.
         const body = withoutReview(github.changes[0]?.body ?? '')
         assert.isTrue(body.startsWith(DESCRIBED))
         assert.notInclude(body, BUILT_SETTLED)
         assert.notInclude(body, BUILT)
-      }).pipe(Effect.provide(runtimeWith({ github })))
+      }).pipe(Effect.provide(runtimeWith({ github, script: agent })))
     },
   )
 
@@ -497,21 +523,23 @@ describe('a task that ends in a pull request', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({ pushUrl: () => bare })
     github.addRepository(['meridian', 'api'])
+    const asked = promptsGot.length
     return Effect.gen(function* () {
       yield* connect('github', HOST)
       // Settling commits a fix, so the review looks again, in the same session.
-      const projectId = yield* ask(
-        working,
-        'Add a retry. [coordinator:plan] [lead:finish] [lead:edit] [lead:evidence] [review:findings] [review:evidence]',
-      )
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan] [lead:finish] [lead:edit] [lead:evidence] [review:findings]')
       const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
       const reviews = (yield* items(ready?.threadId ?? '')).flatMap((item) =>
         item.kind === 'step_result' && item.content.step === 'review' ? [String(item.content.summary)] : [],
       )
       assert.lengthOf(reviews, 2)
-      assert.notInclude(reviews[0] ?? '', '3-test_run')
-      // The second round read the run the lead handed settling, written out for it then.
-      assert.match(reviews[1] ?? '', / Read: 1-retry\.png \(\d+ bytes\), 2-test_run\.txt \(\d+ bytes\), 3-test_run\.txt \(\d+ bytes\)\./)
+      // The second round was told of the run the lead handed settling, written out for it then, beside what the first was.
+      const [first, second] = evidenceTold(asked)
+      assert.deepStrictEqual(
+        first?.map((one) => one.replace(/ \(.*/, '')),
+        ['1-retry.png', '2-test_run.txt'],
+      )
+      assert.match(second?.join(', ') ?? '', /^1-retry\.png \(\d+ bytes\), 2-test_run\.txt \(\d+ bytes\), 3-test_run\.txt \(\d+ bytes\)$/)
       const sql = yield* SqlClient.SqlClient
       const [sessions] = yield* sql<{ n: number }>`
         SELECT count(*) AS n FROM provider_sessions s JOIN threads t ON t.id = s.thread_id WHERE t.kind = 'step' AND t.node_key = 'review'`
