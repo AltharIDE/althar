@@ -1,6 +1,6 @@
 export * from './Api'
 export * from './api/shared'
-export { SocketAllowed, ClientAuthority, socketCanCall } from './api/rpc'
+export { SocketAllowed, AdminOnly, Lane, IsCommand, ClientAuthority, type Rules } from './api/rpc'
 export * from './api/home'
 export * from './api/devices'
 export * from './api/attention'

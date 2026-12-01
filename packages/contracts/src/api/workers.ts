@@ -1,5 +1,5 @@
 import { Schema } from 'effect'
-import { Rpc, RpcGroup } from 'effect/rpc'
+import { RpcGroup } from 'effect/rpc'
 import {
   WorkerPreviewRequest,
   WorkerPreviewResponse,
@@ -16,9 +16,8 @@ import {
   WorkerSnapshotId,
   WorkerSnapshotRequest,
 } from '../workerSnapshot'
-import { call, ClientAuthority, command, SocketAllowed } from './rpc'
+import { call, ClientAuthority, command, stream } from './rpc'
 import { AgentsAtOnce, AtOnceCount } from './settings'
-import { ApiError } from './shared'
 
 export const WorkerCapacity = Schema.Struct({
   platform: Schema.Literals(['linux', 'macos', 'windows']),
@@ -222,18 +221,18 @@ const WorkerId = Schema.String.check(Schema.isPattern(/^wrk_[a-f0-9]{32}$/u))
  * What a worker serves back: a launch's preview and its sockets, its files and snapshots.
  */
 export const WorkersApi = RpcGroup.make(
-  call('ListProjectWorkers', { projectId: Schema.String }, Schema.Array(ProjectWorker)),
+  call('ListProjectWorkers', { projectId: Schema.String }, Schema.Array(ProjectWorker), { socket: true }),
   /** The workers this home enrolled, connected or not, and what each runs and reported. */
-  call('GetWorkers', {}, HomeWorkers),
+  call('GetWorkers', {}, HomeWorkers, { socket: true }),
   /** Takes a worker out of this home: its certificate is no longer accepted, and it gets no more work. */
-  command('RemoveWorker', { workerId: WorkerId }, Schema.Void),
+  command('RemoveWorker', { workerId: WorkerId }, Schema.Void, { socket: true, admin: true }),
   /**
    * Asks a worker to update now, as its hourly timer would: at once where it is between runs, else once its run ends or
    * it connects. Its update unfolds on `HomeWorker.update`. Refused for a worker that can't be asked.
    */
-  command('UpdateWorker', { workerId: WorkerId }, Schema.Void),
+  command('UpdateWorker', { workerId: WorkerId }, Schema.Void, { socket: true }),
   /** Takes back an update asked of a worker that hasn't started yet. */
-  command('CancelWorkerUpdate', { workerId: WorkerId }, Schema.Void),
+  command('CancelWorkerUpdate', { workerId: WorkerId }, Schema.Void, { socket: true }),
   /**
    * Adds a worker: the home signs the worker's own P-256 public key (SPKI DER, base64url) as its certificate, enrolls it
    * by that key under the name the person knows it by, and opens its worker port where it hasn't yet. Again for the same
@@ -247,6 +246,7 @@ export const WorkersApi = RpcGroup.make(
       ssh: Schema.optional(Schema.String.check(Schema.isMaxLength(255))),
     },
     WorkerGrant,
+    { socket: true, admin: true },
   ),
   /** A one-time code a machine without SSH adds itself with, good for ten minutes and one worker. Not a command: no receipt keeps the code. */
   call(
@@ -254,29 +254,30 @@ export const WorkersApi = RpcGroup.make(
     { name: Schema.String.check(Schema.isMaxLength(80)) },
     // Its id: the worker that joins with it says it (`HomeWorker.joinedWith`). None from an older home.
     Schema.Struct({ code: Schema.String, expiresAt: Schema.Number, id: Schema.optionalKey(Schema.String) }),
+    { socket: true, admin: true },
   ),
   /** The projects a worker may work on, as the person picks them: one taken off stops its run there. */
-  command('SetWorkerProjects', { workerId: WorkerId, projectIds: Schema.Array(Schema.String).check(Schema.isMaxLength(256)) }, Schema.Void),
+  command(
+    'SetWorkerProjects',
+    { workerId: WorkerId, projectIds: Schema.Array(Schema.String).check(Schema.isMaxLength(256)) },
+    Schema.Void,
+    { socket: true, admin: true },
+  ),
   /** How many of the home's tasks a worker runs at once, as the person sets it; null goes back to its default. */
-  command('SetWorkerAgentsAtOnce', { workerId: WorkerId, count: Schema.NullOr(AtOnceCount) }, Schema.Void),
+  command('SetWorkerAgentsAtOnce', { workerId: WorkerId, count: Schema.NullOr(AtOnceCount) }, Schema.Void, { socket: true, admin: true }),
 ).middleware(ClientAuthority)
 
 export const WorkerPreviewApi = RpcGroup.make(
-  call('ReadLaunchPreview', WorkerPreviewRequest.fields, WorkerPreviewResponse),
-  call('OpenLaunchPreviewSocket', WorkerPreviewRun.fields, WorkerPreviewSocketId),
-  Rpc.make('ReadLaunchPreviewSocket', {
-    payload: { socket: WorkerPreviewSocketId },
-    success: WorkerPreviewSocketData,
-    error: ApiError,
-    stream: true,
-  }).annotate(SocketAllowed, true),
-  call('WriteLaunchPreviewSocket', { socket: WorkerPreviewSocketId, data: WorkerPreviewSocketData }, Schema.Void),
-  call('CloseLaunchPreviewSocket', { socket: WorkerPreviewSocketId }, Schema.Void),
+  call('ReadLaunchPreview', WorkerPreviewRequest.fields, WorkerPreviewResponse, { socket: true }),
+  call('OpenLaunchPreviewSocket', WorkerPreviewRun.fields, WorkerPreviewSocketId, { socket: true }),
+  stream('ReadLaunchPreviewSocket', { socket: WorkerPreviewSocketId }, WorkerPreviewSocketData, { socket: true }),
+  call('WriteLaunchPreviewSocket', { socket: WorkerPreviewSocketId, data: WorkerPreviewSocketData }, Schema.Void, { socket: true }),
+  call('CloseLaunchPreviewSocket', { socket: WorkerPreviewSocketId }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)
 
 export const WorkerSnapshotApi = RpcGroup.make(
-  call('ReadWorkerFile', WorkerFileRequest.fields, WorkerFile),
-  call('PrepareWorkerSnapshot', WorkerSnapshotRequest.fields, WorkerSnapshot),
-  call('ReadWorkerSnapshotChunk', WorkerSnapshotChunkRequest.fields, WorkerSnapshotChunk),
-  call('ReleaseWorkerSnapshot', { id: WorkerSnapshotId }, Schema.Void),
+  call('ReadWorkerFile', WorkerFileRequest.fields, WorkerFile, { socket: true }),
+  call('PrepareWorkerSnapshot', WorkerSnapshotRequest.fields, WorkerSnapshot, { socket: true }),
+  call('ReadWorkerSnapshotChunk', WorkerSnapshotChunkRequest.fields, WorkerSnapshotChunk, { socket: true }),
+  call('ReleaseWorkerSnapshot', { id: WorkerSnapshotId }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)

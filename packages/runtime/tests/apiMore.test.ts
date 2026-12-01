@@ -945,6 +945,11 @@ describe('a normal task assigned to a worker', () => {
           ['Forbidden', 'Forbidden', 'Forbidden', 'Forbidden'],
         )
         assert.strictEqual(added.length, 1)
+        // Nor is it told it may: what its window offers follows from the calls it's told, and updating stays any client's.
+        const offered = (yield* paired.GetConnectionInfo({})).calls ?? []
+        for (const tag of ['AddWorker', 'CreateWorkerCode', 'SetWorkerProjects', 'RemoveWorker', 'IssueDevicePairing'])
+          assert.notInclude(offered, tag)
+        assert.include(offered, 'UpdateWorker')
 
         // A home with no authority of its own enrolls by its operator's command only.
         const { client: operators } = yield* connected({

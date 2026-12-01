@@ -72,7 +72,10 @@ export type CoordinatorSnapshot = typeof CoordinatorSnapshot.Type
  */
 export const CoordinatorApi = RpcGroup.make(
   /** The project's coordinator thread, made the first time it is asked for. */
-  call('GetCoordinator', { projectId: Schema.String, before: Schema.optional(Schema.Int), limit }, CoordinatorSnapshot),
+  call('GetCoordinator', { projectId: Schema.String, before: Schema.optional(Schema.Int), limit }, CoordinatorSnapshot, {
+    socket: true,
+    lane: 'background',
+  }),
   /** Stops a task waiting for another (tasks wait for their blockers): where it waits for nothing else, its plan starts as planned. */
   command('StopWaiting', { taskId: Schema.String, on: Schema.String }, Schema.Void),
   /**

@@ -189,7 +189,7 @@ export type AgentTools = typeof AgentTools.Type
  */
 export const ToolsApi = RpcGroup.make(
   /** The person's MCP servers and skills, which roles get each, for every project or one, and how sync stands (ADR-097). */
-  call('GetAgentTools', { projectId: Schema.NullOr(Schema.String) }, AgentTools),
+  call('GetAgentTools', { projectId: Schema.NullOr(Schema.String) }, AgentTools, { socket: true }),
   /** Which roles get one of the person's servers or skills in every project; `repository` names the project whose own it is. A skill added from GitHub is on while any role gets it. */
   command(
     'SetToolRoles',
@@ -201,37 +201,43 @@ export const ToolsApi = RpcGroup.make(
       repository: Schema.optional(Schema.NullOr(Schema.String)),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** One project's mark pressed out or in on a server or skill: out, it isn't given in that project; in, it goes by the roles again. */
   command(
     'SetToolInProject',
     { kind: Schema.Literals(['server', 'skill']), name: Schema.String, projectId: Schema.String, on: Schema.Boolean },
     Schema.Void,
+    { socket: true },
   ),
   /** A server opened out: each agent's file as it keeps it, and its tools counted by Althar's own check. May take a few seconds. */
-  call('GetServerDetail', { name: Schema.String, repository: Schema.NullOr(Schema.String) }, ServerDetail),
+  call('GetServerDetail', { name: Schema.String, repository: Schema.NullOr(Schema.String) }, ServerDetail, { socket: true }),
   /** Asks each of the person's agents, through its own command, how each server stands: signed in, or why it failed to start. */
-  command('CheckServers', {}, Schema.Void),
+  command('CheckServers', {}, Schema.Void, { socket: true }),
   /** Adds a server to each of the agents listed, in its own file, as the person's own there. Refused where the name is taken in one of them. */
-  command('AddServer', { server: NewServer, agents: Schema.Array(SyncedAgent) }, Schema.Void),
+  command('AddServer', { server: NewServer, agents: Schema.Array(SyncedAgent) }, Schema.Void, { socket: true }),
   /** Takes a server out of every one of the agents' files that has it, and out of what sync keeps for it. */
-  command('RemoveServer', { name: Schema.String }, Schema.Void),
+  command('RemoveServer', { name: Schema.String }, Schema.Void, { socket: true }),
   /** Turns a sync switch on, or off with what it added left in or taken back out. */
-  command('SetToolSync', { kind: Schema.Literals(['server', 'skill']), on: Schema.Boolean, takeBack: Schema.Boolean }, Schema.Void),
+  command('SetToolSync', { kind: Schema.Literals(['server', 'skill']), on: Schema.Boolean, takeBack: Schema.Boolean }, Schema.Void, {
+    socket: true,
+  }),
   /** Keeps a server or a skill out of one agent (taken back out where sync added it), or puts it back. */
   command(
     'SetToolKeptOut',
     { kind: Schema.Literals(['server', 'skill']), agent: SyncedAgent, name: Schema.String, out: Schema.Boolean },
     Schema.Void,
+    { socket: true },
   ),
   /** For one set up two ways: whose way it runs everywhere, or left out of syncing. */
   command(
     'PickToolWay',
     { kind: Schema.Literals(['server', 'skill']), name: Schema.String, way: Schema.Literals(['claude', 'codex', 'opencode', 'apart']) },
     Schema.Void,
+    { socket: true },
   ),
   /** Undoes a line under Since. */
-  command('UndoToolSync', { id: Schema.String }, Schema.Void),
+  command('UndoToolSync', { id: Schema.String }, Schema.Void, { socket: true }),
   /** Starts a server's sign-in in one of the person's agents, through its own command. */
   command('SignInToolServer', { agent: SyncedAgent, name: Schema.String }, Schema.Void),
 ).middleware(ClientAuthority)
