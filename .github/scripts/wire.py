@@ -1,8 +1,10 @@
-"""Refuses a change to the wire that a client of an older release can't survive, unless API_VERSION goes up.
+"""Refuses a change to the wire that a client of another release can't survive, unless API_VERSION goes up.
 
 A home, the desktop and the phone ship apart and connect all the same (docs/decisions/foundations.md, "Clients of
-another version"). packages/contracts/api.schema.json is the wire as the contract has it, written by `bun run
-snapshot` and held to the contract by a test. This compares it with main's and judges each change both ways:
+another version"). API_VERSION is the wire's major version: a client and a home of the same one work together,
+whichever is the newer, and of another they refuse each other at the handshake, saying which to update.
+packages/contracts/api.schema.json is the wire as the contract has it, written by `bun run snapshot` and held to the
+contract by a test. This compares it with main's and judges each change three ways:
 
 - An older client calling a newer home: what it sends must still be taken. A call gone, one a socket can't make any
   more (a phone calls through one), a payload's field required that wasn't, or a payload that takes less, breaks it.
@@ -10,6 +12,10 @@ snapshot` and held to the contract by a test. This compares it with main's and j
   sends must still read. A closed union with a new member, a field it reads left out or made null, or a field's type
   changed, breaks it. A field added doesn't: Effect's structs drop keys they don't know on decode. Nor does a member
   added to an open union (packages/contracts/src/open.ts), which an older client reads as its fallback.
+- A newer client reading an older home's answer, for a call both have: what the older home sends must still read. A
+  call the home doesn't have, the client knows from what the home said it has (`GetConnectionInfo`'s `has`), and
+  doesn't make. A field added to an answer as required, or made required, breaks it: the older home leaves it out. So
+  does a member taken from a union that isn't open, or an answer narrowed, which the older home may still send.
 
 What a side sends is narrower than its schema says: a home never sends an open union's fallback, which encoding
 forbids, and a struct sends only its own fields. What a side takes is all its schema says, the fallback included.
@@ -197,6 +203,34 @@ class Reading:
 
     def extra(self):
         return 'it is new, and an older client takes no field it doesn\'t know there'
+
+
+class ReadingOlder:
+    """A newer client reading what an older home sends: the older home's answer is sent, the newer client's schema takes it."""
+
+    def value(self, value):
+        return f'{quoted(value)} is gone there, which an older home may send, and the union it reads isn\'t open'
+
+    def member(self, key, value):
+        return f'a member whose {key} is {quoted(value)} is gone there, which an older home may send, and the union it reads isn\'t open'
+
+    def type(self, sent, taken):
+        return f'it reads only {taken} now, where an older home sends {sent}'
+
+    def wider(self, values):
+        return f'it reads only {listed(values)} now, where an older home sends any value'
+
+    def limit(self, said):
+        return f'it refuses {said} now, which an older home may send'
+
+    def optional(self):
+        return 'it is required now, and an older home may leave it out'
+
+    def gone(self):
+        return 'it is new and required, and an older home doesn\'t send it'
+
+    def extra(self):
+        return 'it takes no field it doesn\'t know there now, and an older home sends it'
 
 
 class Calling:
@@ -615,7 +649,8 @@ def located(said, inner):
 
 
 def check(before, after, walk_all=False):
-    """What in `after` breaks a client built against `before`, by call: each problem names the call, where and why.
+    """What in `after` breaks a client built against `before`, or a client built against `after` on a home of `before`,
+    by call: each problem names the call, where and why.
 
     `walk_all` judges what is alike in both too, as a test of the walk itself.
     """
@@ -623,6 +658,8 @@ def check(before, after, walk_all=False):
     same = None if walk_all else unchanged(before, after)
     reading = Judge(after, before, Reading(), 'sends', same)
     calling = Judge(before, after, Calling(), 'takes', same)
+    # A newer client on an older home: the home's answer, as it was, read by the client's schema, as it is.
+    behind = Judge(before, after, ReadingOlder(), 'takes', same)
     problems = []
     for rpc, was in sorted(before.rpcs.items()):
         now = after.rpcs.get(rpc)
@@ -648,6 +685,11 @@ def check(before, after, walk_all=False):
         for part, said in (('success', 'each element of its stream' if streams else 'its answer'), ('error', 'its error')):
             for path, why in reading.fit(now.get(part, True), was.get(part, True)):
                 message = f'{rpc}: an older desktop or phone fails to read {said}{located(*where(path))}: {why}.'
+                if message not in seen:
+                    seen.add(message)
+                    problems.append(Problem(rpc, message))
+            for path, why in behind.fit(was.get(part, True), now.get(part, True)):
+                message = f'{rpc}: a newer desktop or phone fails to read {said} from an older home{located(*where(path))}: {why}.'
                 if message not in seen:
                     seen.add(message)
                     problems.append(Problem(rpc, message))
@@ -686,10 +728,12 @@ def read(path):
         return json.load(handle)
 
 
-ADVICE = ('An older desktop or phone can\'t survive this. Open a union in an answer first, in a release of its own, so the '
-          'clients out there read the member when it comes; add a field to a payload as optional; keep a call, or a '
-          'socket\'s right to make it, until no client needs it. Or, for a change no older client survives, raise '
-          'API_VERSION in packages/contracts/src/Api.ts (docs/decisions/foundations.md, "Clients of another version").')
+ADVICE = ('A desktop or phone of another release can\'t survive this. Open a union in an answer first, in a release of its '
+          'own, so the clients out there read the member when it comes; add a field to a payload, or to an answer, as '
+          'optional, and say what a client does without it; keep a call, a socket\'s right to make it, and a member of '
+          'an answer\'s union that isn\'t open, until no client or home needs them. Or, for a change no client of another '
+          'release survives, raise API_VERSION in packages/contracts/src/Api.ts: clients and homes of another one refuse '
+          'each other then, saying which to update (docs/decisions/foundations.md, "Clients of another version").')
 
 
 def main():
@@ -720,27 +764,35 @@ def main():
     level = 'warning' if raised else 'error'
     for problem in problems:
         print(f'::{level} file={FILE},title={problem.rpc}::{problem.message}')
+    if raised and not problems:
+        # A raise cuts every client and home of the old one off; the wire can't see a break in what a call does, so it only warns.
+        print(f'::warning file={FILE},title=API_VERSION::{UNNEEDED.format(was=was, now=now)}')
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as handle:
             handle.write(summary(problems, was, now, raised))
     if not problems:
-        print(f'No change to the wire breaks an older client (API_VERSION {now}).')
+        print(f'No change to the wire breaks a client of another release (API_VERSION {now}).')
         return 0
     if raised:
-        print(f'API_VERSION goes from {was} to {now} here, so an older client is refused rather than broken: these {len(problems)} breaks pass.')
+        print(f'API_VERSION goes from {was} to {now} here, so a client of another release is refused rather than broken: these {len(problems)} breaks pass.')
         return 0
-    print(f'{len(problems)} changes to the wire break an older client. {ADVICE}')
+    print(f'{len(problems)} changes to the wire break a client of another release. {ADVICE}')
     return 1
+
+
+UNNEEDED = ('API_VERSION goes from {was} to {now} here, though no change to the wire breaks a client of another release: '
+            'every desktop and phone of {was} is refused by a home of {now}, and the other way. Raise it only for a change '
+            'no client survives, as one in what a call does.')
 
 
 def summary(problems, was, now, raised):
     lines = ['### The wire', '']
     if not problems:
-        lines.append(f'No change breaks an older client (API_VERSION {now}).')
+        lines.append(UNNEEDED.format(was=was, now=now) if raised else f'No change breaks a client of another release (API_VERSION {now}).')
     elif raised:
         lines.append(f'API_VERSION goes from {was} to {now}, so these breaks pass:')
     else:
-        lines.append(f'These break an older client. {ADVICE}')
+        lines.append(f'These break a client of another release. {ADVICE}')
     lines += [''] + [f'- {problem.message}' for problem in problems] + ['']
     return '\n'.join(lines)
 
