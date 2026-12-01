@@ -91,6 +91,32 @@
     "fake-agent-reads": {
       "what": "Places the fake agent knows what to do by Althar's own words: a regex literal, or a string a text is searched for (includes, startsWith, endsWith, indexOf), in packages/provider-adapters/src/testing, holding two words or more in a row that the runtime's or the adapters' own sources say. A fake that reads a brief, a reminder or a tool's answer to know what turn it is breaks a test when the words change and nothing else does; a test says what the agent does instead, and the fake knows its role by the tools it is offered (docs/plans/refactor.md, 3.4). Rough: a string kept in a constant first, or a word alone (`Drafted`), isn't seen.",
       "baseline": 21
+    },
+    "structure-exempt-packages": {
+      "what": "Packages with src/ whose structure table (structure.js at the package's root, or the layers.js that says it: lint/tables.js) is missing or marked `exempt: true`, so neither althar/structure nor althar/file-names reads them: the packages not yet moved into folders by the reorganization (docs/decisions/foundations.md, \"How the code is laid out\"). Each package's pull request takes its `exempt` away. detail.packages names them.",
+      "baseline": 18,
+      "detail": {
+        "packages": [
+          "packages/access",
+          "packages/connectors",
+          "packages/contracts",
+          "packages/domain",
+          "packages/persistence-sqlite",
+          "packages/provider-adapters",
+          "packages/runtime",
+          "packages/skills",
+          "packages/testing",
+          "packages/transport-node",
+          "packages/ui",
+          "packages/worker-protocol",
+          "apps/cli",
+          "apps/desktop",
+          "apps/host",
+          "apps/report",
+          "apps/site",
+          "brand"
+        ]
+      }
     }
   },
   "tracked": {

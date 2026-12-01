@@ -4,17 +4,22 @@
  * only what is under it. Every module under src/ is placed here, by its path or by a folder (`api/**`). A new file goes
  * in the lowest layer whose modules it needs, beside what it is like. An exception is an import that still points up,
  * with why: each one is debt, paid by moving what it needs down. Type imports may point up: they load nothing.
+ *
+ * It is the runtime's structure table too (lint/tables.js, lint/structure.js): a file it names at the root is an
+ * entry, and a folder it names is where code may live. `exempt` keeps lint/structure.js and lint/names.js off the
+ * runtime until it is moved into folders, by the layer.
  */
 export const layers = {
   root: 'packages/runtime/src',
   file: 'packages/runtime/layers.js',
+  exempt: true,
   layers: [
     {
       /* What clients call: the API's handlers, command receipts, who is calling, the sockets and pages they come in by, the workers' side of the home, the composition root, and the Host port hosts start it by. */
       name: 'api',
       modules: [
         'Api.ts',
-        'api/**',
+        { path: 'api/**', cap: 30, why: 'one file per area of the API, as the contract has them' },
         'index.ts',
         'Runtime.ts',
         'Host.ts',
