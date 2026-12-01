@@ -365,9 +365,10 @@ describe('a home’s link to the relay', () => {
         })
         const { door, clients } = echoDoor()
         const { told } = yield* linked(home, door, () => [at(node)])
+        // At least once: the home links again after its backoff, and this relay does the same thing again.
         yield* until(
           () => told('lost'),
-          (count) => count === 1,
+          (count) => count >= 1,
         )
         yield* Effect.promise(() => node.links[0]?.closed ?? Promise.resolve())
         assert.deepStrictEqual(clients, [])
@@ -400,6 +401,11 @@ describe('a home’s link to the relay', () => {
           // An instant in any form but the protocol's is a message written wrong.
           node.links[0]?.send({ type: 'expiring', notAfter: 'tomorrow' })
           yield* Effect.promise(() => node.links[0]?.closed ?? Promise.resolve())
+          // The home tells of the loss as its end of the link closes, which the node may see first.
+          yield* until(
+            () => told('lost'),
+            (count) => count >= 1,
+          )
           assert.strictEqual(told('lost'), 1)
           assert.strictEqual(told('expiring'), 1)
           assert.strictEqual(events.filter((event) => event.type === 'needs-pass').length, 1)
