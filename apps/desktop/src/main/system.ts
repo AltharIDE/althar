@@ -60,7 +60,8 @@ export const answerSystem = ({ here, profile, onThisComputer }: SystemOptions) =
   answer('althar:sounds', () => alertSounds())
   answer('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
 
-  // A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone.
+  // A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone. Only this
+  // computer's own windows read it: a window on a home draws what the home sends, and the person pastes there.
   answerLocal(onThisComputer, 'althar:clipboard-token', async () => tokenIn(await clipboard.readText()))
 
   return {

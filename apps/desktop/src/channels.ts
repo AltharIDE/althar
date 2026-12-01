@@ -1,8 +1,8 @@
-import type { CanvasDownload, CanvasDownloaded, PermissionApproval } from '@althar/contracts'
+import type { CanvasDownload, CanvasDownloaded, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, HomeUpdateCheck, HomeUpdated } from './homes'
-import type { HostReleaseNews, RemoteHome, SetupAction, SshHomeTarget } from './homes'
+import type { HostReleaseNews, OwnSkill, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from './homes'
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from './main/appPreferences'
 import type { Rect, Viewport } from './main/browser/devices'
 import type { PageKey, PageMove, PagePin, PageState, Pointed } from './main/browser/page'
@@ -72,6 +72,17 @@ export interface Asks {
   'althar:homes-update': (accept?: string) => HomeUpdated
   'althar:homes-update-check': () => HomeUpdateCheck
   'althar:homes-release': (fresh: boolean) => HostReleaseNews
+  /**
+   * This computer's own MCP servers, by name and the variables each reads, and the skills the person added here from
+   * GitHub, for a window on another home to offer there; main adds the servers itself, once the person says so in a
+   * dialog of the system's (homes/servers.ts), and says what went wrong with any, or that they said no.
+   */
+  'althar:homes-this-computer-servers': () => ReadonlyArray<ServerHere>
+  'althar:homes-add-this-computer-servers': (
+    names: ReadonlyArray<string>,
+    agents: ReadonlyArray<SyncedAgent>,
+  ) => { readonly cancelled?: boolean; readonly failed: ReadonlyArray<string> }
+  'althar:homes-this-computer-skills': () => ReadonlyArray<OwnSkill>
 
   // The window itself.
   'althar:maximized': () => boolean

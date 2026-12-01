@@ -786,6 +786,64 @@ describe('the calls a socket may make', () => {
     // Its MCP servers and skills show and change there too; a server's sign-in opens a browser where it runs, so stays.
     for (const tag of ['GetAgentTools', 'ListSkills', 'AddServer', 'ApproveSkill']) assert.include(SOCKET_CALLS, tag)
     assert.notInclude(SOCKET_CALLS, 'SignInToolServer')
+    // Everything else a window does that isn't the person's word works there as in this computer's own: reading a project's
+    // rules, notes and automations, what's been seen, naming and settling tasks, stopping what runs, plans and drafts kept
+    // unsent, trying again, models' defaults, and installing an agent the home runs.
+    for (const tag of [
+      'GetProjectRules',
+      'GetProjectNotes',
+      'GetAutomations',
+      'SeeTask',
+      'LeftHome',
+      'RenameTask',
+      'MarkTaskDone',
+      'AbandonTask',
+      'ReopenTask',
+      'StopBackground',
+      'ReadBackgroundOutput',
+      'ChangePlan',
+      'ChangeReviewDraft',
+      'TryAgain',
+      'SetDefaultEffort',
+      'InstallAgent',
+      'PauseAutomation',
+    ])
+      assert.include(SOCKET_CALLS, tag)
+    // What stays the person's word: answering, pushing, merging, posting, publishing, running outside code, turning an
+    // automation on or running it, loosening what agents may do, and what can't be undone.
+    for (const tag of [
+      'Answer',
+      'AnswerQuestion',
+      'HandOverHeld',
+      'Push',
+      'Ship',
+      'OpenChange',
+      'MarkReady',
+      'SkipReview',
+      'Merge',
+      'MergeWhenGreen',
+      'LeaveMergeLine',
+      'PostReviewDraft',
+      'FileIssueDraft',
+      'DiscardIssueDraft',
+      'ApplyIssueChanges',
+      'DiscardIssueChanges',
+      'RunIt',
+      'TrustBot',
+      'SetTaskAllowEverything',
+      'AnswerSettingChange',
+      'UndoSettingChange',
+      'TurnOnAutomation',
+      'RunAutomationNow',
+      'UndoTurn',
+      'ForgetConversation',
+      'RemoveProject',
+      'MoveTask',
+      'DropMove',
+      'WorkToward',
+      'SaveAcpConnection',
+    ])
+      assert.notInclude(SOCKET_CALLS, tag)
   })
 
   it("leave out what only the person's own clients may make, for a socket that isn't one of them", () => {

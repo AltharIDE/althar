@@ -41,7 +41,7 @@ export const ChangesApi = RpcGroup.make(
    */
   command('ResolveConflictsNow', { taskId: Schema.String }, Schema.Void),
   /** Each open task of the project looked at now for a conflict with its default branch, fetched again, under its rules. Done apart. */
-  command('LookForConflicts', { projectId: Schema.String }, Schema.Void),
+  command('LookForConflicts', { projectId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Leaves out the commits after a task's last pull request that are in none
    * yet (ADR-034): it settles without them, done where every pull request of
@@ -189,9 +189,9 @@ export const ChangesApi = RpcGroup.make(
     Schema.Struct({ branch: Schema.NullOr(Schema.String) }),
   ),
   /** Asks the task's pull request for news now. */
-  command('RefreshTask', { taskId: Schema.String }, Schema.Void),
+  command('RefreshTask', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /** Stops listening to the task's pull request at this address: nothing said there after arrives, and the lead hears none of it. */
-  command('StopListening', { taskId: Schema.String, url: Schema.String }, Schema.Void),
+  command('StopListening', { taskId: Schema.String, url: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Attaches the task to an open pull request it didn't open, by its link or
    * number, and follows it from then on (ADR-052). Where the task's branch

@@ -4,6 +4,7 @@ import { delimiter, join } from 'node:path'
 
 import type { AgentTools, SyncSettle, SyncView, ToolFailure, ToolHere, ToolRole, ToolRow, ToolSignIn, ToolSource } from '@althar/contracts'
 import {
+  agents as registry,
   agentServers,
   eachSynced,
   type HeldSkill,
@@ -17,11 +18,13 @@ import {
   type SyncedAgent,
 } from '@althar/provider-adapters'
 import { listInstalls, parseFrontmatter, setActive } from '@althar/skills'
-import { Effect, Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { RuntimeConfig, type RuntimeOptions } from './Config'
+import { Installs } from './Installs'
 import { type HealthRecord, readHealth } from './mcpHealth'
+import { mask } from './mcpLines'
 import * as mcp from './mcpSync'
 import * as skills from './skillSync'
 import { describe as describeInstall } from './Skills'
@@ -234,12 +237,19 @@ export const commandEnv = (
 const writtenBy = (command: string) =>
   SYNCED_AGENTS.map(keeperOf).find((keeper) => keeper.program === command && keeper.keeps.kind === 'command')
 
-/** Runs one of the person's agents' own commands, as sync writes through them; one that isn't on this computer says so. */
+/** Where one of the agents' own commands is, as Althar runs that agent; null to run it by its name. */
+export type CommandAt = (command: string) => string | null
+
+/**
+ * Runs one of the person's agents' own commands, as sync writes through them; one that isn't on this computer says so.
+ * `at` says where the agent's program is, as its sessions run it (`commandsAt`): a home has Althar's copy of Claude
+ * Code or Codex, which is on no PATH, and its own command must still be the one that writes its settings.
+ */
 export const runIn =
-  (homeDir: string, env: Readonly<Record<string, string | undefined>> = process.env): mcp.Run =>
+  (homeDir: string, env: Readonly<Record<string, string | undefined>> = process.env, at: CommandAt = () => null): mcp.Run =>
   (command, args) =>
     new Promise((resolve) => {
-      execFile(command, [...args], { timeout: 60_000, env: commandEnv(homeDir, env) }, (error, stdout, stderr) => {
+      execFile(at(command) ?? command, [...args], { timeout: 60_000, env: commandEnv(homeDir, env) }, (error, stdout, stderr) => {
         if (error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT')
           return resolve({
             code: 127,
@@ -249,20 +259,38 @@ export const runIn =
       })
     })
 
-const ioOf = (configs: NonNullable<RuntimeOptions['agentConfigs']>, now: string): mcp.SyncIo & skills.SkillIo => ({
+/**
+ * Where each agent's own command is, as its sessions find it (`Installs`): the person's install, else the copy Althar
+ * downloaded or ships. One found on the PATH is run by its name, as before; one out on a Flatpak's device, or nowhere,
+ * by its name too, which says it isn't here.
+ */
+export const commandsAt =
+  (installs: Pick<Installs['Service'], 'locate'>): CommandAt =>
+  (command) => {
+    const keeper = SYNCED_AGENTS.map(keeperOf).find((one) => one.program === command)
+    const found = keeper === undefined ? null : installs.locate(registry[keeper.agent])
+    return found === null || found.out !== undefined ? null : found.command
+  }
+
+const ioOf = (configs: NonNullable<RuntimeOptions['agentConfigs']>, now: string, at: CommandAt): mcp.SyncIo & skills.SkillIo => ({
   home: { homeDir: configs.homeDir, env: configs.env ?? process.env },
   homeDir: configs.homeDir,
   env: configs.env ?? process.env,
   folder: configs.folder,
-  run: configs.run ?? runIn(configs.homeDir, configs.env ?? process.env),
+  run: configs.run ?? runIn(configs.homeDir, configs.env ?? process.env, at),
   now: () => now,
 })
+
+/** Where the agents' own commands are, as this runtime finds the agents; by their names where it finds none. */
+const commandsHere = Effect.map(Effect.serviceOption(Installs), (installs): CommandAt =>
+  Option.isSome(installs) ? commandsAt(installs.value) : () => null,
+)
 
 /** The runtime's sync io, where it has one; the time it keeps is the runtime's clock's. */
 export const syncIo = Effect.gen(function* () {
   const config = yield* RuntimeConfig
   if (config.agentConfigs === undefined) return undefined
-  return ioOf(config.agentConfigs, yield* timestamp)
+  return ioOf(config.agentConfigs, yield* timestamp, yield* commandsHere)
 })
 
 const settleOf = (settle: mcp.Settle): SyncSettle =>
@@ -507,7 +535,7 @@ export const heldSkillsFor = (role: ToolRole, projectId: string) =>
   Effect.gen(function* () {
     const config = yield* RuntimeConfig
     if (config.agentConfigs === undefined) return NONE_HELD
-    const io = ioOf(config.agentConfigs, yield* timestamp)
+    const io = ioOf(config.agentConfigs, yield* timestamp, yield* commandsHere)
     const held = (yield* skillsFound(io, yield* readRoles, projectId, config.skills?.root)).filter((one) => !one.row.roles.includes(role))
     return {
       names: new Set(held.map((one) => one.row.name)),
@@ -595,7 +623,7 @@ export const agentTools = (projectId: string | null) =>
       const specIn = (agent: SyncedAgent) => found.find((one) => one.agent === agent)?.spec
       return {
         name,
-        about: found[0] === undefined ? '' : runsOf(found[0].spec),
+        about: found[0] === undefined ? '' : runsOf(mask(found[0].spec)),
         sources: found.map(({ agent }): ToolSource => ({ from: agent, where: keeperOf(agent).file })),
         roles: [...rolesOf(roles, 'server', name, projectId)],
         here: Object.fromEntries(SYNCED_AGENTS.map((agent) => [agent, hereOf(plan.here[name]![agent])])) as ToolRow['here'],
@@ -623,7 +651,7 @@ export const agentTools = (projectId: string | null) =>
       for (const spec of yield* repositoryServersOf(project))
         servers.push({
           name: spec.name,
-          about: runsOf(spec),
+          about: runsOf(mask(spec)),
           sources: [{ from: 'repository', where: '.mcp.json' }],
           roles: [...rolesOf(roles, 'server', toolKey(spec.name, project), projectId, [])],
           // Sync never carries a repository's own: it is in none of the person's agents' files.
@@ -758,7 +786,7 @@ export const serversFor = (role: ToolRole, projectId: string, http: boolean, own
     const config = yield* RuntimeConfig
     if (config.agentConfigs === undefined) return []
     // A session starting is when its agent reads its settings: the person's agents are brought in step meanwhile, not waited on.
-    yield* Effect.forkDetach(refresh(ioOf(config.agentConfigs, yield* timestamp)))
+    yield* Effect.forkDetach(refresh(ioOf(config.agentConfigs, yield* timestamp, yield* commandsHere)))
     const roles = yield* readRoles
     const home = { homeDir: config.agentConfigs.homeDir, env: config.agentConfigs.env ?? process.env }
     const seen = new Set<string>()

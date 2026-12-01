@@ -264,6 +264,8 @@ export class Runs extends Context.Service<
       readonly steps: ReadonlyArray<PlanStep>
       readonly actorId: ActorId
       readonly atShip?: boolean | undefined
+      /** False for a change without the person's word (a socket's): refused where it would stop a review or drop the one after the merge. */
+      readonly word?: boolean | undefined
     }): Effect.Effect<TeamChanged, unknown>
     /**
      * Opens the round a quick task made a change after its last run ended

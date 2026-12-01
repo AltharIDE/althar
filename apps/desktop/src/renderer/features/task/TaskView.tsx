@@ -57,6 +57,7 @@ import { CheckoutAsk, Thread, ThreadShellProvider, ThreadMeasure, ThreadSkeleton
 import { isAnswered, isSettleable, kindWords, takesDone, takesKeep } from '../../shared/calls'
 import { text as boardText } from '../board/BoardView'
 import { doing } from './actions'
+import { useHomeName } from '../../shared/homeName'
 import { externalWaitWords, heldWhyWords, queuedWords, reconnectsWords, upNextWords, waitsWords } from '../../shared/agents'
 import { useModels } from '../../data/models'
 import { contextMeter } from '../../shared/ContextMeter'
@@ -252,6 +253,8 @@ export const text = {
 export const statusOf = (
   snapshot: ThreadSnapshot,
   agentName: (id: string) => string = (id) => id,
+  /** The computer whose agents it waits for, by the window's name for it: This Mac, or the home's. */
+  where: string = device.This,
 ): { readonly status: TaskStatus; readonly state: string; readonly why?: string } => {
   const { waits, queued, phase, step } = snapshot.task
   // Its plan waits for other tasks: when it starts, as its row in Up next says it (tasks wait for their blockers).
@@ -305,7 +308,7 @@ export const statusOf = (
     case TaskStatus.Queued:
       // Held back for now, it says so and until when; why at length on hover.
       if (queued !== null) {
-        const why = heldWhyWords(queued)
+        const why = heldWhyWords(queued, where)
         return { status, state: queuedWords(queued), ...(why === undefined ? {} : { why }) }
       }
       // Started Local, it waits for its checkout: another task's there, or the person's changes aren't committed (ADR-096).
@@ -573,6 +576,8 @@ export function TaskView({
     }
   }
 }) {
+  // The computer its agents run on, by the window's name for it: This Mac, or the home's.
+  const { title: home } = useHomeName()
   const artifact = aside?.artifact
   // What the person writes to the lead, kept by the task while they are elsewhere, as are its images and what they dictate.
   const kept = artifact?.draft ?? draftKey.task(model.snapshot?.threadId ?? '')
@@ -938,7 +943,7 @@ export function TaskView({
         : snapshot.task.lead === null
           ? noLead
           : named(snapshot.task.lead.agentId, snapshot.task.lead.model, snapshot.task.lead.account)
-  const { status, state, why } = statusOf(snapshot, agentName)
+  const { status, state, why } = statusOf(snapshot, agentName, home)
   // Its steps as a graph, where the runtime keeps rounds of work for it; without, its face isn't offered.
   const shown: Face = face === null || (face === 'graph' && !hasGraph) ? 'talk' : face
   const busy = session?.turnRunning ?? false

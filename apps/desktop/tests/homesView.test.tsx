@@ -14,6 +14,8 @@ import { HomeReport } from '../src/renderer/features/homes/HomeReport'
 import { homeProblem, homesUi, keyOf, livenessOf, openedAgo, useHomeState, useHomesOverview } from '../src/renderer/features/homes/useHomes'
 import { foldersOnHome, hostForHome, receiveHomeConnection } from '../src/renderer/data/homeConnection'
 import { fakeClient, fakeHost, home as snapshot, project, remoteConnection } from './fixtures'
+import type { Host } from '../src/renderer/data/services'
+import { refusedText } from '../src/renderer/shared/files'
 import { servicesFor, withServices } from './render'
 import { ServicesProvider } from '../src/renderer/data/services'
 import { reads } from '../src/renderer/data/reads'
@@ -481,17 +483,26 @@ it('keeps a changed connection only where the check finds the same home, and off
 })
 
 it('removes desktop-local capabilities from a remote window without calling native helpers', async () => {
-  const original = fakeHost()
+  const original = fakeHost({ dictation: {} as NonNullable<Host['dictation']> })
   const localHost = hostForHome(original, local)
   expect(localHost).toBe(original)
   const host = hostForHome(original, remote)
   expect(host.pages).toBeUndefined()
   expect(host.canvases).toBeUndefined()
-  expect(host.dictation).toBeUndefined()
   await expect(host.pickFolder()).rejects.toThrow('not available')
   await expect(host.attachPasted()).rejects.toThrow('not available')
-  expect(await host.clipboardToken()).toBeNull()
   expect(original.pickFolder).not.toHaveBeenCalled()
+  // What works on this computer whatever home the window is on stays: dictation. Its clipboard's tokens don't.
+  expect(host.dictation).toBe(original.dictation)
+  expect(await host.clipboardToken()).toBeNull()
+  expect(original.clipboardToken).not.toHaveBeenCalled()
+  // A file added to a message says why it isn't, where the window has it, in words: pictures go, files don't yet.
+  const file = await host.attach(new File(['# notes'], 'notes.md'))
+  expect(file).toEqual({ ok: false, name: 'notes.md', why: 'elsewhere' })
+  expect(file !== null && !file.ok ? refusedText(file) : null).toBe(
+    'notes.md wasn’t added: a message to a home on another computer carries pictures, not files, for now.',
+  )
+  expect(original.attach).not.toHaveBeenCalled()
 })
 it('catches a fast port while metadata is pending, and cleans listeners after a connection failure', async () => {
   const at = fixture()

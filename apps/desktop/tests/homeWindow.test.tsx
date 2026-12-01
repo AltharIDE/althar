@@ -23,6 +23,8 @@ import { servicesFor } from './render'
  */
 
 const runner = onLinuxHome('runner-1')
+/** The one line over what a home's window shows but can't change. */
+const CANT = 'This window can’t change these on runner-1 yet.'
 const homeRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', component: () => <p>The home</p> })
 
 /** The screen: no placeholder left waiting, no refusal said as an error, no word of the API's own. */
@@ -49,26 +51,37 @@ const projectAt = (section: string) => {
 }
 
 describe('a window on another computer’s home', () => {
-  it.each([
-    ['tasks', 'How this project’s tasks go stays on runner-1 for now'],
-    ['rules', 'This project’s rules stay on runner-1 for now'],
-    ['notes', 'The coordinator’s notes stay on runner-1 for now'],
-  ])('says calmly what of the project’s %s stays on the home, and asks it nothing it would refuse', async (section, line) => {
-    const { client } = projectAt(section)
-    expect(await screen.findByText(line)).toBeTruthy()
-    await settled()
-    expect(client.getProjectRules).not.toHaveBeenCalled()
-    expect(client.getProjectNotes).not.toHaveBeenCalled()
-  })
+  it.each([['tasks'], ['rules']])(
+    'shows the project’s %s as they stand on the home, read from it, under one line where they can’t be changed from here',
+    async (section) => {
+      const { client } = projectAt(section)
+      expect(await screen.findByText(CANT)).toBeTruthy()
+      expect(screen.getAllByText(CANT)).toHaveLength(1)
+      await settled()
+      // Read from the home, as this computer's window reads them; changing them, which can loosen what agents may do, is
+      // the person's word, which stays with their own window.
+      expect(client.getProjectRules).toHaveBeenCalled()
+      expect(client.setProjectRules).not.toHaveBeenCalled()
+    },
+  )
 
   it.each([
     ['general', 'Name'],
+    ['notes', 'Notes'],
+  ])('shows and changes the project’s %s on the home, as this computer’s window does', async (section, shown) => {
+    projectAt(section)
+    expect((await screen.findAllByText(shown)).length).toBeGreaterThan(0)
+    await settled()
+    expect(screen.queryByText(CANT)).toBeNull()
+  })
+
+  it.each([
     ['code', 'Repositories'],
     ['running', 'What it runs'],
   ])('shows the project’s %s as it stands on the home, under one line where it can’t be changed from here', async (section, shown) => {
     projectAt(section)
     expect(await screen.findByText(shown)).toBeTruthy()
-    expect(screen.getAllByText('This window can’t change these on runner-1 yet.')).toHaveLength(1)
+    expect(screen.getAllByText(CANT)).toHaveLength(1)
     await settled()
   })
 
@@ -113,14 +126,14 @@ describe('a window on another computer’s home', () => {
     expect(screen.queryByText(/is older than this one/)).toBeNull()
     kept.unmount()
     // So does an older one without a call no window on another computer may make, as updating it wouldn't give it.
-    const neither = onHomeWindow({}, SOCKET_CALLS, without(every, ['GetProjectTracker']))
-    part(neither, ['GetProjectTracker'], [])
+    const neither = onHomeWindow({}, SOCKET_CALLS, without(every, ['GetStorageSize']))
+    part(neither, ['GetStorageSize'], [])
     expect(await screen.findByText('Its computer stays on runner-1')).toBeTruthy()
     expect(screen.getByText('Far.')).toBeTruthy()
     expect(screen.queryByText(/is older than this one/)).toBeNull()
   })
 
-  it('says calmly that a project’s automations stay on the home, and asks it for none', async () => {
+  it('shows a project’s automations as they stand on the home, under one line where they can’t be changed from here', async () => {
     const fake = onHomeWindow()
     function Room() {
       const [open, setOpen] = useState<string | null>(null)
@@ -141,10 +154,9 @@ describe('a window on another computer’s home', () => {
         <Room />
       </ServicesProvider>,
     )
-    expect(await screen.findByText('This project’s automations stay on runner-1 for now')).toBeTruthy()
-    expect(screen.getByText(/They still run there on their schedules/)).toBeTruthy()
+    expect(await screen.findByText(CANT)).toBeTruthy()
     await settled()
-    expect(fake.client.getAutomations).not.toHaveBeenCalled()
+    expect(fake.client.getAutomations).toHaveBeenCalled()
   })
 
   it('says under Phones where they’re paired, in a window paired over the network, and asks the home for none', async () => {

@@ -6,7 +6,8 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
 import { addServer, removeServer, serverDetail } from '../src/mcpAdd'
-import { setToolRoles } from '../src/agentTools'
+import { ownServers } from '../src/hostReads'
+import { agentTools, setToolRoles } from '../src/agentTools'
 import { mask } from '../src/mcpLines'
 import { keepOut, readRecord, reconcile, syncState, turnOn, writeRecord } from '../src/mcpSync'
 import { Projects } from '../src/Projects'
@@ -124,9 +125,118 @@ describe('the lines each agent keeps', () => {
     assert.deepStrictEqual(codexLines({ name: 's', transport: 'stdio' }), ['[mcp_servers.s]', 'command = ""', 'args = []'])
     assert.deepStrictEqual(codexLines({ name: 'w', transport: 'http' }), ['[mcp_servers.w]', 'url = ""'])
   })
+
+  it('masks a token written out in what a server runs or the address it calls, and keeps its references', () => {
+    const command = mask({
+      name: 'paid',
+      transport: 'stdio',
+      command: 'npx',
+      args: [
+        '-y',
+        'paid-mcp',
+        '--api-key',
+        'pk_live_written',
+        '--token=written-token',
+        '--region',
+        'eu',
+        '--key=${PAID_KEY}',
+        'sk-abcdefghijkl',
+      ],
+    })
+    assert.deepStrictEqual(command.args, [
+      '-y',
+      'paid-mcp',
+      '--api-key',
+      '••••',
+      '--token=••••',
+      '--region',
+      'eu',
+      '--key=${PAID_KEY}',
+      '••••',
+    ])
+    const address = mask({
+      name: 'docs',
+      transport: 'http',
+      url: 'https://me:hunter2@docs.example/mcp?apiKey=written&team=web&access_token=${DOCS_TOKEN}',
+    })
+    assert.strictEqual(address.url, 'https://••••@docs.example/mcp?apiKey=••••&team=web&access_token=${DOCS_TOKEN}')
+    // A database's address given as an argument, and each flag that names a secret, given after it or with `=`.
+    const database = mask({
+      name: 'db',
+      transport: 'stdio',
+      command: 'npx',
+      args: [
+        'postgresql://admin:S3cretPw@db/app',
+        'mongodb+srv://u:pw-in-mongo@cluster.example/x',
+        'postgresql://admin:${DB_PASSWORD}@db/app',
+        '--auth',
+        'auth-written',
+        '--key=key-written',
+        '--pat',
+        'pat-written',
+        '--password',
+        'password-written',
+        '--secret=secret-written',
+        '--path',
+        '/srv/data',
+        '--author',
+        'ada',
+        'https://api.example/x?auth=a1&key=k1&token=t1&secret=s1&password=p1&team=web',
+      ],
+    })
+    assert.deepStrictEqual(database.args, [
+      'postgresql://••••@db/app',
+      'mongodb+srv://••••@cluster.example/x',
+      'postgresql://admin:${DB_PASSWORD}@db/app',
+      '--auth',
+      '••••',
+      '--key=••••',
+      '--pat',
+      '••••',
+      '--password',
+      '••••',
+      '--secret=••••',
+      '--path',
+      '/srv/data',
+      '--author',
+      'ada',
+      'https://api.example/x?auth=••••&key=••••&token=••••&secret=••••&password=••••&team=web',
+    ])
+    assert.strictEqual(
+      mask({ name: 'q', transport: 'http', url: 'https://q.example/mcp?auth=a1&key=k1&token=t1&secret=s1&password=p1' }).url,
+      'https://q.example/mcp?auth=••••&key=••••&token=••••&secret=••••&password=••••',
+    )
+    for (const lines of [claudeLines(command), codexLines(command), openCodeLines(command), claudeLines(address)])
+      for (const written of ['pk_live_written', 'written-token', 'sk-abcdefghijkl', 'hunter2', 'apiKey=written'])
+        assert.notInclude(lines.join('\n'), written)
+  })
 })
 
 describe('a server opened out', () => {
+  it.live('shows a token written out in what it runs, or in its address, masked: in its row and opened out', () => {
+    const home = homeWith({
+      claude: {
+        mcpServers: {
+          paid: { type: 'stdio', command: 'althar-test-no-such-paid', args: ['--api-key', 'pk_live_written'] },
+          docs: { type: 'http', url: 'https://docs.example/mcp?apiKey=written-in-url' },
+        },
+      },
+    })
+    const { io } = fakeAgents(home)
+    return Effect.gen(function* () {
+      const tools = yield* agentTools(null)
+      const shown = JSON.stringify(tools)
+      assert.notInclude(shown, 'pk_live_written')
+      assert.notInclude(shown, 'written-in-url')
+      assert.strictEqual(tools.servers.find((one) => one.name === 'paid')?.about, 'althar-test-no-such-paid --api-key ••••')
+      for (const name of ['paid', 'docs']) {
+        const detail = JSON.stringify(yield* serverDetail(name, null))
+        assert.notInclude(detail, 'pk_live_written')
+        assert.notInclude(detail, 'written-in-url')
+      }
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
+  })
+
   it.live('says how it stands in each agent’s own file, with the lines it has or would have there', () => {
     const home = homeWith({
       claude: {
@@ -222,6 +332,39 @@ describe('a server opened out', () => {
       )
     }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
   })
+
+  it.live('gives this computer’s own servers once each, as a window on another home adds them there', () => {
+    const home = homeWith({
+      claude: {
+        mcpServers: {
+          gh: { type: 'stdio', command: 'npx', args: ['-y', '@github/github-mcp-server'], env: { GITHUB_TOKEN: '${GITHUB_TOKEN}' } },
+          linear: { type: 'http', url: 'https://mcp.linear.app/mcp', headers: { 'X-Team': 'core' } },
+          old: { type: 'sse', url: 'https://old.example.com/sse' },
+        },
+      },
+      codex: {
+        mcp_servers: {
+          gh: { command: 'other' },
+          docs: { url: 'https://docs.example.com/mcp', bearer_token_env_var: 'DOCS_TOKEN' },
+          quiet: { command: 'q', enabled: false },
+        },
+      },
+    })
+    const { io } = fakeAgents(home)
+    return Effect.gen(function* () {
+      assert.deepStrictEqual(yield* ownServers, [
+        { name: 'gh', command: 'npx', args: ['-y', '@github/github-mcp-server'], env: { GITHUB_TOKEN: '${GITHUB_TOKEN}' } },
+        { name: 'linear', url: 'https://mcp.linear.app/mcp', headers: { 'X-Team': 'core' } },
+        { name: 'docs', url: 'https://docs.example.com/mcp', headers: { Authorization: 'Bearer ${DOCS_TOKEN}' } },
+      ])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { agentConfigs: { homeDir: home, folder: io.folder, run: io.run, env: {} } })))
+  })
+
+  it.live('gives no servers where this Althar reads no agents’ settings', () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* ownServers, [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, {}))),
+  )
 
   it.live('says it reads none of the agents’ settings where this Althar has no way to', () =>
     Effect.gen(function* () {

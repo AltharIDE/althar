@@ -93,7 +93,7 @@ it('fails closed for a changed home, actor, device, authority, API or checked po
 })
 
 it('on a home of an older release, refuses a call it doesn’t have before it goes, and makes the ones it has', async () => {
-  const has = [...Api.requests.keys()].filter((tag) => tag !== 'GetMachine' && tag !== 'GetProjectTracker')
+  const has = [...Api.requests.keys()].filter((tag) => tag !== 'GetMachine' && tag !== 'GetAgentCatalog')
   const at = await server({ ...info, calls: ['GetHome', 'GetMachine'], has })
   const client = await connect(at.port, identity)
   try {
@@ -110,8 +110,8 @@ it('on a home of an older release, refuses a call it doesn’t have before it go
     expect(homeLacksCall(client, 'Answer')).toBe(false)
     await expect(client.getPlaces()).rejects.toMatchObject({ reason: 'HomeKeeps' })
     // And so is one it lacks that no window on another computer may make: updating the home wouldn't give it.
-    expect(homeLacksCall(client, 'GetProjectTracker')).toBe(false)
-    await expect(client.getProjectTracker({ projectId: 'p1' })).rejects.toMatchObject({ reason: 'HomeKeeps' })
+    expect(homeLacksCall(client, 'GetAgentCatalog')).toBe(false)
+    await expect(client.getAgentCatalog({})).rejects.toMatchObject({ reason: 'HomeKeeps' })
   } finally {
     await client.close()
   }

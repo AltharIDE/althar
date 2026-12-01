@@ -594,11 +594,11 @@ export const ProjectsApi = RpcGroup.make(
     { socket: true },
   ),
   /** Renames a project. Its mark, and the folders its tasks' worktrees are in, stay as they are. */
-  command('RenameProject', { projectId: Schema.String, name: Schema.String }, Schema.Void),
+  command('RenameProject', { projectId: Schema.String, name: Schema.String }, Schema.Void, { socket: true }),
   /** Draws a project's mark in another ink, wherever it shows. The drawing, which comes from its id, stays. */
-  command('SetProjectInk', { projectId: Schema.String, ink: ProjectInk }, Schema.Void),
+  command('SetProjectInk', { projectId: Schema.String, ink: ProjectInk }, Schema.Void, { socket: true }),
   /** The tracker a project is bound to, through a connection still there; null where its issues' tracker is learned. */
-  call('GetProjectTracker', { projectId: Schema.String }, Schema.NullOr(ProjectTracker)),
+  call('GetProjectTracker', { projectId: Schema.String }, Schema.NullOr(ProjectTracker), { socket: true }),
   /** Binds a project to a tracker, and where its issues are filed there, or, with null, leaves it to be learned again. */
   command('SetProjectTracker', { projectId: Schema.String, tracker: Schema.NullOr(ProjectTracker) }, Schema.Void),
   /** Where issues can be filed on a connected tracker: its teams, projects or lists, as it says them. */
@@ -655,19 +655,19 @@ export const ProjectsApi = RpcGroup.make(
     Schema.String,
   ),
   /** A project's rules. */
-  call('GetProjectRules', { projectId: Schema.String }, ProjectRulesView),
+  call('GetProjectRules', { projectId: Schema.String }, ProjectRulesView, { socket: true }),
   /** A project's notes, oldest first: the decisions the coordinator keeps for it. */
-  call('GetProjectNotes', { projectId: Schema.String }, Schema.Array(ProjectNote)),
+  call('GetProjectNotes', { projectId: Schema.String }, Schema.Array(ProjectNote), { socket: true }),
   /** Drops one of a project's notes: it no longer holds, and no coordinator session starts with it. */
-  command('DropProjectNote', { projectId: Schema.String, noteId: Schema.String }, Schema.Void),
+  command('DropProjectNote', { projectId: Schema.String, noteId: Schema.String }, Schema.Void, { socket: true }),
   /** Says one of a project's notes in other words, the person's: a sentence or two, as the coordinator keeps one. */
-  command('EditProjectNote', { projectId: Schema.String, noteId: Schema.String, body: Schema.String }, Schema.Void),
+  command('EditProjectNote', { projectId: Schema.String, noteId: Schema.String, body: Schema.String }, Schema.Void, { socket: true }),
   /**
    * The names a project's code uses that have parts (`RefundLedger`,
    * `useEffect`, `charges-api.ts`), most used first, so dictation can write
    * them as the project does (ADR-017).
    */
-  call('GetVocabulary', { projectId: Schema.String }, Schema.Array(Schema.String)),
+  call('GetVocabulary', { projectId: Schema.String }, Schema.Array(Schema.String), { socket: true }),
   /** Changes what is given of a project's rules, as a new revision recorded as the person's. */
   command(
     'SetProjectRules',

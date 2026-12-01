@@ -1,4 +1,4 @@
-import type { ApiError, PortLike } from '@althar/contracts'
+import type { ApiError, NewServer, PortLike } from '@althar/contracts'
 import type { LocalApiEndpoint } from '@althar/transport-node'
 import { Context, Effect, Layer, type Scope, Stream } from 'effect'
 import type { SqlError } from 'effect/sql'
@@ -10,7 +10,7 @@ import { DevicePairings, type PhoneSwitch } from './DevicePairings'
 import { envelope } from './envelope'
 import { type Failure, Failures } from './Failures'
 import { Folders } from './Folders'
-import { type AgentFact, atWork, type AtWork, reportFacts, storeNames, storeSize } from './hostReads'
+import { type AgentFact, atWork, type AtWork, type OwnSkill, ownServers, ownSkills, reportFacts, storeNames, storeSize } from './hostReads'
 import { Instance } from './Instance'
 import { MachineLoad } from './MachineLoad'
 import { listenNetworkApi, type NetworkApiOptions } from './networkApi'
@@ -92,6 +92,12 @@ export interface Host {
   >
   /** The names a report may carry, for the host to hide: the projects', and the rows that name repositories. */
   readonly names: Effect.Effect<Effect.Success<typeof storeNames>, SqlError.SqlError>
+  /**
+   * The person's own MCP servers here, as a server is added, and the skills they added from GitHub, each at the commit
+   * they approved: for the desktop's main process to add to a home a window is on, the window told only their names.
+   */
+  readonly ownServers: Effect.Effect<ReadonlyArray<NewServer>>
+  readonly ownSkills: Effect.Effect<ReadonlyArray<OwnSkill>>
 }
 
 /**
@@ -128,6 +134,8 @@ export const startHost = (options: HostOptions) =>
       work: atWork.pipe(Effect.provideContext(context)),
       facts: (threadId) => reportFacts(threadId).pipe(Effect.provideContext(context)),
       names: storeNames.pipe(Effect.provideContext(context)),
+      ownServers: ownServers.pipe(Effect.provideContext(context)),
+      ownSkills: ownSkills.pipe(Effect.provideContext(context)),
     }
     return host
   })

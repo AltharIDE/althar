@@ -3,16 +3,18 @@ import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionApproval, signDeviceMessage } from '@althar/transport-node'
-import { ClientIdentity, PermissionApproval } from '@althar/contracts'
+import { ClientIdentity, NewServer, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
-import { Effect, Schema } from 'effect'
-import { app, BrowserWindow, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import { Effect, Option, Schema } from 'effect'
+import { app, BrowserWindow, dialog, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { sshEnvironment, sshProgram } from '@althar/transport-node'
 
 import type { HomeState, WindowHome } from '../../homes'
 import { answer, handPort, hear, tell } from '../ipc'
 import { homeController, type HomeUsageEvent } from './controller'
 import { homeGlances } from './glances'
+import { homeAttention, type HomeAttentionEvents } from './attention'
+import { ADD, addTo, askDialog, ownSkillsIn, PRESSED_AGAIN, shownOf } from './servers'
 import { homePictures } from './pictures'
 import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
 import { homePartition, homeWindowAllows } from './policy'
@@ -53,7 +55,16 @@ export const startHomeConnections = ({
   logs,
   protect,
   usage,
+  attention: told,
+  thisComputer,
 }: {
+  /** What each home with a window open says needs the person, for main's notifications and count (attention.ts). */
+  readonly attention: Pick<HomeAttentionEvents, 'heard' | 'gone'>
+  /**
+   * This computer's own MCP servers, as a server is added, and the skills the person added here from GitHub, as its
+   * runtime says them: for a window on another home to offer there. Anything, as another process says it, or nothing.
+   */
+  readonly thisComputer: { readonly servers: () => Promise<unknown>; readonly skills: () => Promise<unknown> }
   /** main.log at each level, for what adding a worker does. */
   readonly logs: WorkerLog
   readonly protect: ProtectCredential
@@ -66,6 +77,8 @@ export const startHomeConnections = ({
 }) => {
   const connections = new Map<number, ReturnType<typeof connectHomeProcess>>()
   const approvals = new Map<number, AbortController>()
+  /* This computer's servers being added to a window's home, by the window: given up as the window or its connection goes. */
+  const adding = new Map<number, AbortController>()
   const children = new Map<Electron.UtilityProcess, Promise<void>>()
   let processes = 0
   const fork = () => {
@@ -96,6 +109,7 @@ export const startHomeConnections = ({
     return child
   }
   const tellState = (owner: number, state: HomeState) => {
+    if (state.connection !== 'connected') adding.get(owner)?.abort()
     const contents = BrowserWindow.getAllWindows().find((window) => window.webContents.id === owner)?.webContents
     if (contents !== undefined && !contents.isDestroyed()) tell(contents, 'althar:home-state', state)
   }
@@ -351,6 +365,7 @@ export const startHomeConnections = ({
   const stop = (id: number) => {
     approvals.get(id)?.abort()
     approvals.delete(id)
+    adding.get(id)?.abort()
     const connection = connections.get(id)
     connections.delete(id)
     return connection === undefined
@@ -383,6 +398,8 @@ export const startHomeConnections = ({
               if (!window.isDestroyed() && controller.connected(id, generation, identity)) {
                 handed = true
                 handPort(window.webContents, port2)
+                // Its home's calls on the person notify and count here, as this computer's do.
+                attention.watch(home.homeId)
               } else {
                 port2.close()
                 void stop(id)
@@ -453,14 +470,21 @@ export const startHomeConnections = ({
       }
     })
   }
-  /* A home's pictures, through a connection of their own, opened as a connected window of that home would open one. */
-  const pictures = homePictures(async (homeId, signal) => {
+  /** A connection of its own to a home, opened as a connected window of that home would open one. */
+  const homePort = async (homeId: string, signal: AbortSignal) => {
     const owner = [...connections.keys()].find((id) => {
       const state = controller.state(id)
       return state.current.kind !== 'local' && state.current.home.homeId === homeId && state.connection === 'connected'
     })
     if (owner === undefined) throw new Error('No window is connected to this home.')
     return previewPort(owner, signal)
+  }
+  /* A home's pictures, through a connection of their own. */
+  const pictures = homePictures(homePort)
+  /* What a home says needs the person, through another, while a window on it is open. */
+  const attention = homeAttention(homePort, {
+    ...told,
+    failed: (homeId, reason) => log(`Couldn't hear what ${homeId} says needs you: ${reason}`),
   })
   /** Whether another window than this one is on the home. */
   const otherOn = (homeId: string, but: number) =>
@@ -469,6 +493,56 @@ export const startHomeConnections = ({
       const { current } = controller.state(window.webContents.id)
       return current.kind !== 'local' && current.home.homeId === homeId
     })
+  /*
+   * This computer's own MCP servers, and the skills the person added here from GitHub, for a window on another computer's
+   * home, which offers to add those it hasn't there; none to this computer's own window. A server reaches the window by
+   * its name and the variables it reads, never what its settings write out: main adds it to the home itself, through a
+   * connection of its own, once the person says so in a dialog of the system's (servers.ts). A skill is public, by where
+   * it came from and its commit.
+   */
+  const homeOf = (event: IpcMainInvokeEvent) => {
+    const { current } = controller.state(owner(event))
+    return current.kind === 'local' ? null : current.home
+  }
+  const serversHere = async (): Promise<ReadonlyArray<NewServer>> =>
+    Schema.decodeUnknownOption(Schema.Array(NewServer))(await thisComputer.servers()).pipe(
+      Option.getOrElse((): ReadonlyArray<NewServer> => []),
+    )
+  answer('althar:homes-this-computer-servers', async (event) => (homeOf(event) === null ? [] : shownOf(await serversHere())))
+  answer('althar:homes-this-computer-skills', async (event) => {
+    if (homeOf(event) === null) return []
+    // Only as the runtime says them: a list of anything else offers none.
+    const skills = ownSkillsIn(await thisComputer.skills())
+    if (skills === null) log('This computer’s skills came in a shape they never have: none are offered.')
+    return skills ?? []
+  })
+  answer('althar:homes-add-this-computer-servers', async (event, names: unknown, agents: unknown) => {
+    const home = homeOf(event)
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (home === null || window === null || !Array.isArray(names) || !Array.isArray(agents)) return { failed: [] }
+    const chosen = (await serversHere()).filter((server) => names.includes(server.name))
+    const to = agents.filter(Schema.is(SyncedAgent))
+    if (chosen.length === 0 || to.length === 0) return { failed: [] }
+    const { response } = await dialog.showMessageBox(
+      window,
+      askDialog(
+        chosen.map((server) => server.name),
+        home.name,
+      ),
+    )
+    if (response !== ADD) return { cancelled: true, failed: [] }
+    // Within a limit, and given up as the window or its connection goes: the window then says the home didn't answer. Pressed
+    // again meanwhile, the first add is given up quietly: the new one says what came of it.
+    const caller = event.sender.id
+    adding.get(caller)?.abort(PRESSED_AGAIN)
+    const abort = new AbortController()
+    adding.set(caller, abort)
+    try {
+      return { failed: await addTo((signal) => previewPort(caller, signal), chosen, to, abort.signal) }
+    } finally {
+      if (adding.get(caller) === abort) adding.delete(caller)
+    }
+  })
   answer('althar:homes-reconnect', (event) => {
     const id = owner(event)
     if (controller.state(id).current.kind === 'local') return
@@ -490,12 +564,19 @@ export const startHomeConnections = ({
       window.once('closed', () => {
         controller.closed(id)
         void stop(id)
-        // Its home's pictures need no connection once no window is on it.
-        if (home.kind !== 'local' && !otherOn(home.home.homeId, id)) pictures.forget(home.home.homeId)
+        // Its home's pictures, and what it says needs the person, need no connection once no window is on it.
+        if (home.kind !== 'local' && !otherOn(home.home.homeId, id)) {
+          pictures.forget(home.home.homeId)
+          attention.forget(home.home.homeId)
+        }
       })
       if (homePartition(home) !== undefined) {
-        window.webContents.session.setPermissionRequestHandler((_contents, permission, reply) => reply(homeWindowAllows(permission)))
-        window.webContents.session.setPermissionCheckHandler((_contents, permission) => homeWindowAllows(permission))
+        window.webContents.session.setPermissionRequestHandler((_contents, permission, reply, details) =>
+          reply(homeWindowAllows(permission, 'mediaTypes' in details ? { mediaTypes: details.mediaTypes ?? [] } : {})),
+        )
+        window.webContents.session.setPermissionCheckHandler((_contents, permission, _origin, details) =>
+          homeWindowAllows(permission, details.mediaType === undefined ? {} : { mediaType: details.mediaType }),
+        )
       }
     },
     connect,
@@ -505,6 +586,7 @@ export const startHomeConnections = ({
     stopAll: async () => {
       controller.stopping()
       pictures.stop()
+      attention.stop()
       workers.stop()
       quitting.abort()
       await setups.stop()

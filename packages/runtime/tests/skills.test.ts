@@ -4,9 +4,9 @@ import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { agents, type SessionEvent } from '@althar/provider-adapters'
-import { putObject, setActive } from '@althar/skills'
+import { putObject, readInstalls, setActive, withInstall, writeInstalls } from '@althar/skills'
 import { assert, describe, it } from '@effect/vitest'
-import { install, tree } from '../../skills/tests/support'
+import { install, run, tree } from '../../skills/tests/support'
 import { Effect, Layer, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -15,6 +15,7 @@ import { type Failure, Failures, failuresLayer } from '../src/Failures'
 import { Sessions } from '../src/Sessions'
 import { onlyReads } from '../src/sessionState'
 import { listSkills, runSkills } from '../src/Skills'
+import { ownSkills } from '../src/hostReads'
 import { recorder, transcript } from '../src/threads'
 import {
   definition,
@@ -797,6 +798,44 @@ describe('the skills the window lists', () => {
       const store = yield* Effect.promise(() => makeStore({ alpha: skill('alpha') }))
       assert.isUndefined(yield* runSkills(store, { id: 'claude-code', skills: null }, 'run-1', []))
     }),
+  )
+})
+
+describe('the skills this computer offers a home', () => {
+  it.live('are those added from GitHub and kept on, each at the commit and with the files approved here', () => {
+    const root = mkdtempSync(join(tmpdir(), 'althar-skills-own-'))
+    return Effect.gen(function* () {
+      const hash = yield* Effect.promise(async () => {
+        await install(root, 'own-folder', skill('own-folder'))
+        const hash = await run(putObject(root, tree(skill('frontend-design'))))
+        const fromGitHub = (id: string, active: boolean) => ({
+          id,
+          source: 'github' as const,
+          treeHash: hash,
+          review: 'reviewed' as const,
+          active,
+          repo: 'anthropics/skills',
+          subpath: `skills/${id}`,
+          ref: 'main',
+          sha: 'a'.repeat(40),
+        })
+        let installs = await run(readInstalls(root))
+        installs = withInstall(installs, fromGitHub('frontend-design', true))
+        installs = withInstall(installs, fromGitHub('turned-off', false))
+        await run(writeInstalls(root, installs))
+        return hash
+      })
+      // With the hash of its files as approved here, which the home's must match before it is approved there.
+      assert.deepStrictEqual(yield* ownSkills, [
+        { name: 'frontend-design', repo: 'anthropics/skills', subpath: 'skills/frontend-design', sha: 'a'.repeat(40), treeHash: hash },
+      ])
+    }).pipe(Effect.provide(runtime(':memory:', {}, { skills: { root } })))
+  })
+
+  it.live('are none where this runtime keeps no store', () =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* ownSkills, [])
+    }).pipe(Effect.provide(runtime(':memory:', {}, {}))),
   )
 })
 

@@ -8,7 +8,7 @@ import { Problem } from '@althar/ui/primitives'
 import { PermissionAnswers } from '@althar/ui/thread'
 import { Home, type HomeEvent as HomeLine, type HomeNeed, type HomeProject, type HomeRun } from '@althar/ui/screens'
 
-import { messageOf } from '../../data/client'
+import { canCall, messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
 import { useServices } from '../../data/services'
 import { shortFolder } from '../../shared/folders'
@@ -301,7 +301,8 @@ export function HomeView({
             onTalk={onTalk}
             onNewProject={() => newTab.start()}
             {...(onSettings === undefined ? {} : { onProjectSettings: onSettings })}
-            onRemoveProject={setAsking}
+            // Removed only where the home lets this window, as in the project's settings: another computer's home keeps it.
+            {...(canCall(client, 'RemoveProject') ? { onRemoveProject: setAsking } : {})}
           />
         )}
       </div>

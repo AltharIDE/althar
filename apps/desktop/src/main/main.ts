@@ -197,8 +197,10 @@ const preferences = holdPreferences({
 /* What the runtime says needs the person, outside the window, and the Mac kept awake while work runs (attention.ts). */
 const attention = startAttention({
   preferences,
-  onThisComputer: (id) => onThisComputer(id),
+  homeOf: (id) => homeKeyOf(id),
   openThread: (threadId) => windows.openThread(threadId),
+  openHomeThread: (homeId, threadId) => windows.openHomeThread(homeId, threadId),
+  homeName: (homeId) => windows.homeName(homeId),
   working: (now) => updates.working(now),
   waiting: (count) => edge.waiting(count),
 })
@@ -244,6 +246,10 @@ const windows = startWindows({
 })
 
 const homes = startHomeConnections({
+  // Each home a window is open on says what needs the person here, as this computer's runtime does.
+  attention: { heard: attention.homeHeard, gone: attention.homeGone },
+  // This computer's own servers and skills, for a window on another home to offer there (homes/servers.ts).
+  thisComputer: { servers: () => runtime.ask('own-servers', null), skills: () => runtime.ask('own-skills', null) },
   protect: (sealing, value) => protectConnectionCredential(sealing, value, safeStorage, process.platform, portal),
   profile: locations().profile,
   entry: join(here, '../connection/connection.js'),
@@ -255,6 +261,11 @@ const homes = startHomeConnections({
 })
 /** Whether a window's home, by its web contents' id, is this computer's. */
 const onThisComputer = (id: number) => homes.state(id).current.kind === 'local'
+/** Which home a window is on, by its web contents' id: `local`, or the home's identity. */
+const homeKeyOf = (id: number) => {
+  const { current } = homes.state(id)
+  return current.kind === 'local' ? 'local' : current.home.homeId
+}
 
 /* The runtime's utility process, and each window's port to it (runtimeProcess.ts). */
 const runtime = runtimeProcess({

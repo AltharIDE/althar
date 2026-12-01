@@ -100,8 +100,17 @@ export const runtimeProcess = (options: RuntimeOptions) => {
   /** The ports Althar's runtime listens on, as it says once it is ready: no canvas reaches them (ADR-104). */
   const listening = new Set<number>()
 
-  /* What reports ask the runtime (report/reports.ts), the names a crash report hides, and what Quit would stop. */
-  const askers = { facts: factsAsker(), names: factsAsker('names'), work: factsAsker('work') }
+  /*
+   * What reports ask the runtime (report/reports.ts), the names a crash report hides, what Quit would stop, and the
+   * person's own MCP servers and skills here, which a window on another home offers to add there (homes/servers.ts).
+   */
+  const askers = {
+    facts: factsAsker(),
+    names: factsAsker('names'),
+    work: factsAsker('work'),
+    'own-servers': factsAsker('own-servers'),
+    'own-skills': factsAsker('own-skills'),
+  }
   /** Grants the runtime has yet to confirm, by request. */
   const granting = new Map<string, (grant: string | null) => void>()
   /* What the runtime is asked of which tasks and projects are over, by request. */
@@ -183,7 +192,14 @@ export const runtimeProcess = (options: RuntimeOptions) => {
         if (message.requestId !== undefined) settling.delete(message.requestId)
         return
       }
-      if (message.type === 'facts' || message.type === 'names' || message.type === 'work') return askers[message.type].answer(message)
+      if (
+        message.type === 'facts' ||
+        message.type === 'names' ||
+        message.type === 'work' ||
+        message.type === 'own-servers' ||
+        message.type === 'own-skills'
+      )
+        return askers[message.type].answer(message)
       if (message.type === 'usage') {
         const at = message.usageAt
         if (typeof at === 'number' && Number.isSafeInteger(at) && at > 0 && at <= Date.now()) options.usage(message.usage, at)

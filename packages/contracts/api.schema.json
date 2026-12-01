@@ -25967,7 +25967,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26459,7 +26459,7 @@
         "required": ["commandId", "planId", "preset"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "string"
       }
@@ -26772,7 +26772,7 @@
         "required": ["commandId", "draftId", "title", "body", "labels"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26839,7 +26839,7 @@
         "required": ["commandId", "planId", "steps"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26924,7 +26924,7 @@
         "required": ["commandId", "draftId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -26955,7 +26955,7 @@
         "required": ["commandId", "taskId", "steps"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27112,7 +27112,7 @@
         "required": ["commandId", "threadId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27162,7 +27162,7 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27344,7 +27344,7 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27641,7 +27641,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27666,7 +27666,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27791,7 +27791,7 @@
         "required": ["commandId", "draftId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27848,7 +27848,7 @@
         "required": ["commandId", "accountId", "endsAt", "stage"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27929,7 +27929,7 @@
         "required": ["commandId", "projectId", "noteId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -27957,7 +27957,7 @@
         "required": ["commandId", "projectId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -28029,7 +28029,7 @@
         "required": ["commandId", "projectId", "noteId", "body"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -28420,7 +28420,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/ArtifactsPlace"
       }
@@ -28442,7 +28442,7 @@
         "required": ["automationId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/AutomationSnapshot"
       }
@@ -28464,7 +28464,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/AutomationsSnapshot"
       }
@@ -28749,7 +28749,7 @@
           "type": "null"
         }
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/MissedReports"
@@ -28780,7 +28780,7 @@
         },
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/ModelRoom"
@@ -28947,7 +28947,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/ProjectNote"
@@ -28972,7 +28972,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/ProjectRulesView"
       }
@@ -28994,7 +28994,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -29083,7 +29083,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/OfferedRefs"
@@ -29217,7 +29217,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/SettingChanged"
@@ -29703,7 +29703,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "type": "string"
@@ -29799,7 +29799,7 @@
         "required": ["commandId", "threadId", "key"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -29849,7 +29849,7 @@
         "required": ["commandId", "agentId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30002,7 +30002,7 @@
         "required": ["commandId", "projectId", "name", "command"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "additionalProperties": true,
         "properties": {
@@ -30034,7 +30034,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30059,7 +30059,7 @@
         "required": ["commandId", "itemId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30200,7 +30200,7 @@
         "required": ["commandId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30225,7 +30225,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30563,7 +30563,7 @@
         "required": ["projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/RepositoryFolders"
       }
@@ -30627,7 +30627,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/TaskList"
       }
@@ -30715,7 +30715,7 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30785,7 +30785,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -30870,7 +30870,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -31076,7 +31076,7 @@
         "required": ["commandId", "taskId", "to"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -31215,7 +31215,7 @@
         "required": ["commandId", "taskId", "to"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/PlaceOutcome"
       }
@@ -31558,7 +31558,7 @@
         "required": ["commandId", "projectId", "ids"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -31611,7 +31611,7 @@
         "required": ["commandId", "automationId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32071,7 +32071,7 @@
         "required": ["threadId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/OutputText"
       }
@@ -32451,7 +32451,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32765,7 +32765,7 @@
         "required": ["commandId", "projectId", "name"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32793,7 +32793,7 @@
         "required": ["commandId", "taskId", "title"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -32818,7 +32818,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33436,7 +33436,7 @@
         "required": ["commandId", "name"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "additionalProperties": true,
         "properties": {
@@ -33524,7 +33524,7 @@
         "required": ["commandId", "canvasId", "version"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33549,7 +33549,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33854,7 +33854,7 @@
         "required": ["commandId", "agentId", "model", "effort"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -33986,7 +33986,7 @@
         "required": ["commandId", "agentId", "model", "blocked"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34249,7 +34249,7 @@
         "required": ["commandId", "projectId", "rotate", "only"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -34277,7 +34277,7 @@
         "required": ["commandId", "projectId", "ink"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35264,7 +35264,7 @@
         "required": ["commandId", "projectId", "policy"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35378,7 +35378,7 @@
         "required": ["commandId", "action"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35406,7 +35406,7 @@
         "required": ["commandId", "taskId", "preset"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35442,7 +35442,7 @@
         "required": ["commandId", "taskId", "shelf"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35515,7 +35515,7 @@
         "required": ["commandId", "threadId", "open"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -35740,7 +35740,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "boolean"
       }
@@ -36074,7 +36074,7 @@
         "required": ["commandId", "threadId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -36102,7 +36102,7 @@
         "required": ["commandId", "taskId", "helper"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -36155,7 +36155,7 @@
         "required": ["commandId", "taskId", "url"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -36180,7 +36180,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "string"
       }
@@ -36283,7 +36283,7 @@
         "required": ["commandId", "taskId", "on"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -36459,7 +36459,7 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -36572,7 +36572,7 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
@@ -36622,7 +36622,7 @@
         "required": ["commandId", "itemId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }

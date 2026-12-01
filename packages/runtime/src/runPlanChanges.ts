@@ -1,4 +1,4 @@
-import { type ShipRoute, shipsToOpen } from '@althar/contracts'
+import { codedError, type ShipRoute, shipsToOpen } from '@althar/contracts'
 import type { ActorId, CommandEnvelope, ProjectId } from '@althar/domain'
 import type { Ledger, RevisionConflict, RowNotFound } from '@althar/persistence-sqlite'
 import { Cause, type Crypto, Deferred, Effect, Exit, Option, Queue, Schema, type Scope } from 'effect'
@@ -13,7 +13,7 @@ import { type GitFailed, NotFound, ShipRefused, TaskRefused } from './errors'
 import type { Instance, InstanceInfo } from './Instance'
 import type { MergeReviews } from './MergeReviews'
 import { moveAttempt } from './nodeAttempts'
-import { PlanParameters, type PlanStep, type TaskEnd, endingOf } from './planParameters'
+import { PlanParameters, type PlanStep, reviewOffTakesWord, type TaskEnd, endingOf } from './planParameters'
 import { roundsNow } from './plansAndReviews'
 import { touchQuestion } from './Questions'
 import { change, fact, timestamp } from './records'
@@ -418,6 +418,9 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
             review !== undefined &&
             (!alike(review, wantedReview) || (before.reviewAfterMerge === true && wantedReview.skipped !== true))))
       if (!leadChanges && !reviewChanges) return {} as TeamChanged
+      // Without the person's word (a socket's), refused before anything changes where its review comes off as only their word takes it.
+      if (input.word === false && reviewChanges && !reviews && reviewOffTakesWord({ state: plan.state, parameters: before }, true))
+        return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
       const reviewAt: ReviewerChange = !reviewChanges ? 'now' : merged ? 'next_ship' : yield* reviewerChange(input.taskId)
       // Removing it ends the current round now; choosing another reviewer takes effect at the next round.
       const reviewWhen: ReviewerChange = !reviews && reviewAt === 'next_round' ? 'now' : reviewAt

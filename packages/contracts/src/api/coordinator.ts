@@ -77,14 +77,14 @@ export const CoordinatorApi = RpcGroup.make(
     lane: 'background',
   }),
   /** Stops a task waiting for another (tasks wait for their blockers): where it waits for nothing else, its plan starts as planned. */
-  command('StopWaiting', { taskId: Schema.String, on: Schema.String }, Schema.Void),
+  command('StopWaiting', { taskId: Schema.String, on: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Changes who leads and who reviews a task at any time before it merges. Its lead changes from its next turn, never in the one it
    * is in; its reviewer until its review round starts, and from the next round during one, not once a review of it ran to its
    * end. A review skipped or never planned can be added until the task merges; where its work is up already, it starts a round.
    * Only supplied steps change; omit untouched steps, and explicitly skip the review step to remove its reviewer.
    */
-  command('ChangeTeam', { taskId: Schema.String, steps: Schema.Array(PlanStep) }, Schema.Void),
+  command('ChangeTeam', { taskId: Schema.String, steps: Schema.Array(PlanStep) }, Schema.Void, { socket: true }),
   /** The person answers the coordinator's card asking to stop, hold, restart or settle a task: yes does it, as their own press would. */
   command('AnswerTaskAsk', { itemId: Schema.String, yes: Schema.Boolean }, Schema.Void),
   /**
@@ -94,7 +94,7 @@ export const CoordinatorApi = RpcGroup.make(
    */
   command('ForgetConversation', { threadId: Schema.String }, Schema.Void),
   /** Stops a helper the task's lead started, by its id (ADR-087): what it had said stays on its thread. */
-  command('StopHelper', { taskId: Schema.String, helper: Schema.String }, Schema.Void),
+  command('StopHelper', { taskId: Schema.String, helper: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Points a running task at another branch to work toward, or its default with null (a task is a conversation plus parts):
    * rebased where nothing is pushed, else onto a fresh branch whose pull request opens into it. What it did, in words.

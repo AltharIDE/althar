@@ -302,6 +302,30 @@ export const startWindows = (options: WindowsOptions) => {
       if (fresh || window.webContents.isLoading()) window.webContents.once('did-finish-load', send)
       else send()
     },
+    /** A home's name, as the person keeps it, by its identity: from a window open on it, where one is. */
+    homeName: (homeId: string) => {
+      for (const window of windows) {
+        if (window.isDestroyed()) continue
+        const current = options.homeOf(window.webContents.id)
+        if (current.kind !== 'local' && current.home.homeId === homeId) return current.home.name
+      }
+      return undefined
+    },
+    /** Brings a home's window forward on one of its threads, as a notification of the home's asks; none where no window is on it now. */
+    openHomeThread: (homeId: string, threadId: string) => {
+      const window = [...availableWindows(windows, closingWindows)].findLast((one) => {
+        const current = options.homeOf(one.webContents.id)
+        return current.kind !== 'local' && current.home.homeId === homeId
+      })
+      if (window === undefined) return
+      bringForward(
+        new Set([window]),
+        () => window,
+        () => app.focus({ steal: true }),
+        quiet,
+      )
+      tell(window.webContents, 'althar:open', threadId, false)
+    },
     /** Opens Manage homes in the window in front, or in Althar's window brought forward. */
     showHomes: () => {
       const focused = BrowserWindow.getFocusedWindow()

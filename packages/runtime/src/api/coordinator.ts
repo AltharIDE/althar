@@ -22,7 +22,7 @@ import type { ApiKit } from './kit'
  * The coordinator's own thread and the team on a task: its thread, forgetting its conversation, the cards it asks the person.
  * Who leads and reviews, helpers, a task waiting for another, and the branch a task works toward.
  */
-export const coordinatorHandlers = ({ actorId, api, envelope }: ApiKit) =>
+export const coordinatorHandlers = ({ actorId, api, envelope, identity }: ApiKit) =>
   Effect.gen(function* () {
     const sessions = yield* Sessions
     const queries = yield* Queries
@@ -49,7 +49,8 @@ export const coordinatorHandlers = ({ actorId, api, envelope }: ApiKit) =>
       ChangeTeam: ({ taskId, steps }) =>
         api(
           Effect.gen(function* () {
-            const changed = yield* runs.changeTeam({ taskId, steps, actorId: actorId })
+            // A socket may change a task's team, but not take off a review under way or the one after its merge: the person's word.
+            const changed = yield* runs.changeTeam({ taskId, steps, actorId: actorId, word: identity.role !== 'socket' })
             const named = yield* modelNamer.pipe(Effect.provideService(Agents, agents), Effect.provideService(Models, models))
             const [thread] = yield* sql<{ id: string; projectId: ProjectId }>`
                 SELECT id, project_id FROM threads WHERE task_id = ${taskId} AND kind = 'task'`

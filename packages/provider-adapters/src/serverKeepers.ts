@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 
 import { isReference, referenceOf, type ServerSpec, SYNCED_AGENTS, type SyncedAgent } from './agentServers'
+import type { AgentId } from './registry'
 
 /*
  * How each of the person's agents keeps its MCP servers and skills (ADR-097), as the runtime's sync, its detail and its
@@ -34,6 +35,8 @@ export interface ServerKeeper {
   readonly name: string
   /** Its own command, which lists its servers, and adds, takes out and signs one in where it keeps them itself. */
   readonly program: string
+  /** The agent whose command that is, in the registry: where its sessions find it, its own command is run from. */
+  readonly agent: AgentId
   /** Its file of servers, as the person names it where it is in its usual place. */
   readonly file: string
   /**
@@ -441,6 +444,7 @@ export const SERVER_KEEPERS: Readonly<Record<SyncedAgent, ServerKeeper>> = {
   claude: {
     name: 'Claude Code',
     program: 'claude',
+    agent: 'claude-code',
     file: '~/.claude.json',
     // Never into `~/.claude.json` by hand, which Claude Code rewrites all the time: its user scope, through its command.
     keeps: {
@@ -462,6 +466,7 @@ export const SERVER_KEEPERS: Readonly<Record<SyncedAgent, ServerKeeper>> = {
   codex: {
     name: 'Codex',
     program: 'codex',
+    agent: 'codex',
     file: '~/.codex/config.toml',
     keeps: { kind: 'command', add: codexArgs, remove: (name) => ['mcp', 'remove', name], login: (server) => ['mcp', 'login', server] },
     cant: codexCant,
@@ -486,6 +491,7 @@ export const SERVER_KEEPERS: Readonly<Record<SyncedAgent, ServerKeeper>> = {
   opencode: {
     name: 'OpenCode',
     program: 'opencode',
+    agent: 'opencode',
     file: '~/.config/opencode/opencode.json',
     // No command for it: its JSON is edited in place, comments kept.
     keeps: { kind: 'file', under: 'mcp', entry: openCodeEntry, fresh: '{\n  "$schema": "https://opencode.ai/config.json"\n}\n' },

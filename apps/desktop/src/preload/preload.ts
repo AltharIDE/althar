@@ -15,7 +15,7 @@ import {
 import { contextBridge, webUtils } from 'electron'
 import { isWorkerSetup, type WorkerSetup, type WorkerSetupAction, type WorkerSignInEvent, type WorkersHost } from '../workers'
 
-import type { CanvasDownload, CanvasDownloaded, PermissionApproval } from '@althar/contracts'
+import type { CanvasDownload, CanvasDownloaded, PermissionApproval, SyncedAgent } from '@althar/contracts'
 import type { ComputerDecision, ComputerState } from '@althar/runtime/computerBridge'
 
 import { type AppPreferences, doNotTrack, type PreferenceKey } from '../main/appPreferences'
@@ -245,6 +245,10 @@ contextBridge.exposeInMainWorld('althar', {
     forget: (id: string) => ask('althar:homes-forget', id),
     restore: (id: string) => ask('althar:homes-restore', id),
     report: (projects: ReadonlyArray<HomeProject>): void => say('althar:homes-report', projects),
+    thisComputerServers: () => ask('althar:homes-this-computer-servers'),
+    addThisComputerServers: (names: ReadonlyArray<string>, agents: ReadonlyArray<SyncedAgent>) =>
+      ask('althar:homes-add-this-computer-servers', names, agents),
+    thisComputerSkills: () => ask('althar:homes-this-computer-skills'),
     cancelCheck: () => ask('althar:homes-cancel'),
     setup: () => ask('althar:homes-setup'),
     // Not where this build can't set a home up (the Flatpak): the dialog offers setting it up by hand instead.
