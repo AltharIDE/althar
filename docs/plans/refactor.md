@@ -378,9 +378,10 @@ process (3.7).
   the schema its input is decoded with are written side by side, where one
   could be made from the other; and the decisions below.
   - **Decoding comes first.** A call both malformed and refused for another
-    reason (not a task's lead, no page here) hears of its input first, and
-    one whose input a handler read only on one of its ways (a lead's reply
-    or edit naming its `message`) is decoded whole. Where a handler took a
+    reason (not a task's lead, no page here) hears of its input first, as
+    does a `wait_for` repeated once its wait is recorded, which was told so
+    whatever it sent; and one whose input a handler read only on one of its
+    ways (a lead's reply or edit naming its `message`) is decoded whole. Where a handler took a
     `why` it only says in the threads, one that isn't text is still passed
     over, not refused.
   - **A lead's own `comment_on_issue`**, its task's issue unless it names
