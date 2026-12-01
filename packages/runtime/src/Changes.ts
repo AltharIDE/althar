@@ -1633,7 +1633,7 @@ export class Changes extends Context.Service<
         provide(
           Effect.forever(
             Effect.gen(function* () {
-              const only = yield* Effect.raceFirst(Queue.take(wake), Effect.as(loop.sleep(every), null))
+              const only = Option.getOrNull(yield* loop.take(wake, every))
               yield* loop.round(
                 Effect.gen(function* () {
                   // A review after a merge that didn't start goes again, before the news of the turn.
@@ -1651,7 +1651,7 @@ export class Changes extends Context.Service<
         provide(
           Effect.forever(
             Effect.andThen(
-              Effect.raceFirst(Queue.take(sweepWake), Effect.as(loop.sleep(Duration.millis(baseEvery)), false)),
+              loop.take(sweepWake, Duration.millis(baseEvery)),
               loop.round(sweep.pipe(contained('Changes.sweep', () => undefined))),
             ),
           ),

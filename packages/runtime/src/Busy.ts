@@ -1281,8 +1281,8 @@ export class Busy extends Context.Service<
                 Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not look at what waits for a place', cause), true)),
               ),
             )
-            if (still) yield* Effect.raceFirst(Queue.take(wakes), loop.sleep(every))
-            else yield* Queue.take(wakes)
+            if (still) yield* loop.take(wakes, every)
+            else yield* loop.take(wakes)
           }
         }),
       )

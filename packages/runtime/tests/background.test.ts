@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Queue, Scope } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { Background, backgroundLayer } from '../src/Background'
@@ -182,6 +182,47 @@ describe('background work by name', () => {
       yield* tick('Woken')
       yield* Fiber.join(settled)
       assert.deepStrictEqual(seen, ['gathered'])
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
+  it.effect('never finds a loop settled while work waits in a queue it takes from, or is taken and not yet in its round', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      const work = yield* Queue.unbounded<string>()
+      const wakes = yield* Queue.sliding<void>(1)
+      const seen: Array<string> = []
+      // A round takes some turns of the scheduler, as one that reads the store does: what is offered meanwhile waits.
+      const handle = (one: string) =>
+        Effect.andThen(
+          turns,
+          Effect.sync(() => void seen.push(one)),
+        )
+      yield* background.run('Taking', (loop) => Effect.forever(Effect.flatMap(loop.take(work), (one) => loop.round(handle(one)))))
+      // As a loop woken by its queue or its time, whichever comes first.
+      yield* background.run('Woken', (loop) =>
+        Effect.forever(
+          Effect.flatMap(loop.take(wakes, Duration.hours(1)), (woken) => loop.round(Option.isSome(woken) ? handle('woken') : Effect.void)),
+        ),
+      )
+      // Offered before either loop has begun: settled only once each has done all of it.
+      yield* Queue.offerAll(work, ['a', 'b', 'c'])
+      yield* Queue.offer(wakes, undefined)
+      yield* settle()
+      assert.deepStrictEqual(
+        seen.filter((one) => one !== 'woken'),
+        ['a', 'b', 'c'],
+      )
+      assert.include(seen, 'woken')
+      // Offered while they wait: the same.
+      seen.length = 0
+      yield* Queue.offerAll(work, ['d', 'e'])
+      yield* Queue.offer(wakes, undefined)
+      yield* settle()
+      assert.deepStrictEqual(seen.toSorted(), ['d', 'e', 'woken'])
+      assert.strictEqual((yield* named('Taking'))?.rounds, 5)
+      // Nothing waits: settled at once, the timer loop still asleep.
+      yield* settle()
+      assert.strictEqual((yield* named('Woken'))?.rounds, 2)
     }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
   )
 

@@ -2695,7 +2695,7 @@ export class Runs extends Context.Service<
             // With no task Local here, nothing to look at until one is.
             Effect.forever(
               Effect.flatMap(loop.round(lookAtCheckouts), (waits) =>
-                waits ? Effect.raceFirst(Queue.take(checkoutWakes), loop.sleep(checkoutsEvery)) : Queue.take(checkoutWakes),
+                waits ? loop.take(checkoutWakes, checkoutsEvery) : loop.take(checkoutWakes),
               ),
             ),
           ),

@@ -1,14 +1,15 @@
-import { Cause, Context, Deferred, type Duration, Effect, Exit, type Fiber, Layer, type Scope } from 'effect'
+import { Cause, Context, Deferred, type Duration, Effect, Exit, type Fiber, Layer, Option, Queue, type Scope } from 'effect'
 
 /*
  * The runtime's background work, started by name (docs/plans/refactor.md, 2.1): each loop that wakes on a timer, a
  * queue or the record growing, and the work a round hands to a fiber of its own. It is forked as `Effect.forkScoped`
  * and `Effect.forkIn` fork it, from the fiber that starts it, in the same scope, so it stops, fails and is interrupted
  * as it always was; the registry only knows of it. A loop says where its rounds are (`round`), the moment it gathers
- * after waking among them, and sleeps through the registry (`sleep`, on Effect's Clock), which a tick cuts short. So
- * a test can wait until nothing is under way (`settled`), and run a timer loop's next round now rather than wait for
- * its time (`tick`), through `settle` and `tick` in tests/support.ts. Nothing in the app waits on either or ticks:
- * there a sleep is the Clock's alone, and a round only counts.
+ * after waking among them, sleeps through the registry (`sleep`, on Effect's Clock), which a tick cuts short, and takes
+ * what wakes it from a queue through it (`take`), so what waits in the queue is the loop's work already. So a test can
+ * wait until nothing is under way (`settled`), and run a timer loop's next round now rather than wait for its time
+ * (`tick`), through `settle` and `tick` in tests/support.ts. Nothing in the app waits on either or ticks: there a sleep
+ * is the Clock's alone, a take the queue's, and a round only counts.
  */
 
 /** What a loop is given: where its rounds are, and a sleep a tick cuts short. */
@@ -17,6 +18,16 @@ export interface Loop {
   readonly round: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
   /** Sleeps as `Effect.sleep` does, on the Clock, unless a tick is waiting for a round: then it is over at once. */
   readonly sleep: (duration: Duration.Input) => Effect.Effect<void>
+  /**
+   * Takes the next of what is offered to a queue the loop takes its work from, as `Queue.take` does, waiting until there
+   * is one. From its first take the queue is the loop's: while anything waits in it, or what was taken hasn't begun its
+   * round, the loop isn't settled, so `settled` never finds it idle with work still queued, however the scheduler runs
+   * it between its rounds. Given `within`, it is over with nothing once that long has gone by, a sleep a tick cuts short.
+   */
+  readonly take: {
+    <A, E>(queue: Queue.Dequeue<A, E>): Effect.Effect<A, E>
+    <A, E>(queue: Queue.Dequeue<A, E>, within: Duration.Input): Effect.Effect<Option.Option<A>, E>
+  }
 }
 
 /** Background work as the registry knows it. */
@@ -67,7 +78,8 @@ export interface BackgroundService {
   readonly running: Effect.Effect<ReadonlyArray<Work>>
   /**
    * For tests: over once nothing the registry knows is in a round, its own and what it forked through `fork`, with no
-   * time of its own. What a round forks any other way isn't waited for: `runtime-unnamed-forks` counts it.
+   * time of its own, and no loop has work waiting in a queue it takes from (`take`), or taken and not yet in its round.
+   * What a round forks any other way isn't waited for: `runtime-unnamed-forks` counts it.
    */
   readonly settled: Effect.Effect<void>
   /**
@@ -92,6 +104,12 @@ interface Entry {
   tick: Deferred.Deferred<void>
   /** The ticks waiting for their round: each told as it ends, or as the work ends before it. */
   waiting: Array<{ readonly to: number; readonly told: Deferred.Deferred<void, unknown> }>
+  /** Its fiber has begun: until then, what it was started for is under way, though it hasn't reached a round. */
+  started: boolean
+  /** The queues it takes its work from (`take`): what waits in one is its work. */
+  readonly queues: Set<Queue.Dequeue<unknown, unknown>>
+  /** It took something from one of them whose round hasn't begun yet. */
+  holding: boolean
 }
 
 const entryOf = (name: string, loop: boolean): Entry => ({
@@ -103,7 +121,14 @@ const entryOf = (name: string, loop: boolean): Entry => ({
   tickedTo: 0,
   tick: Deferred.makeUnsafe(),
   waiting: [],
+  started: !loop,
+  queues: new Set(),
+  holding: false,
 })
+
+/** Nothing of it is under way: no round, nothing taken that hasn't begun its round, and nothing waiting in its queues. */
+const idle = (entry: Entry) =>
+  entry.busy === 0 && entry.started && !entry.holding && [...entry.queues].every((queue) => Queue.sizeUnsafe(queue) === 0)
 
 /** What a tick that waited for a round is told where the work ended or was stopped before that round was over. */
 const before = (name: string, exit: Exit.Exit<unknown, unknown>): Exit.Exit<void, unknown> =>
@@ -153,25 +178,64 @@ export const makeBackground = (): BackgroundService => {
       }),
     )
 
+  /** What it took no longer waits for its round: it begins one, or the loop went back to waiting without one. */
+  const letGo = (entry: Entry) => {
+    if (!entry.holding) return
+    entry.holding = false
+    change()
+  }
+
   const start = <A, E, R>(name: string, work: (loop: Loop) => Effect.Effect<A, E, R>, scope: Scope.Scope) =>
     Effect.suspend(() => {
       const entry = entryOf(name, true)
+      // The tick is read as the sleep begins, never before: the round that spends one makes the next.
+      const sleep = (duration: Duration.Input) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => {
+            entry.sleeping += 1
+            letGo(entry)
+          }),
+          () => Effect.suspend(() => Effect.raceFirst(Deferred.await(entry.tick), Effect.sleep(duration))),
+          () => Effect.sync(() => void (entry.sleeping -= 1)),
+        )
+      // Taken and marked in one step, which nothing runs between: the queue is empty only once the loop holds what it held.
+      const takeOne = <A, E>(queue: Queue.Dequeue<A, E>): Effect.Effect<A, E> =>
+        Effect.suspend(() => {
+          const taken = Queue.takeUnsafe(queue)
+          if (taken === undefined) return Effect.andThen(Queue.peek(queue), takeOne(queue))
+          if (Exit.isSuccess(taken)) entry.holding = true
+          return taken
+        })
+      const takes = <A, E>(queue: Queue.Dequeue<A, E>) =>
+        Effect.sync(() => {
+          entry.queues.add(queue as Queue.Dequeue<unknown, unknown>)
+          letGo(entry)
+        })
+      const take = <A, E>(queue: Queue.Dequeue<A, E>, within?: Duration.Input) =>
+        within === undefined
+          ? Effect.andThen(takes(queue), takeOne(queue))
+          : Effect.andThen(
+              takes(queue),
+              Effect.raceFirst(Effect.map(takeOne(queue), Option.some), Effect.as(sleep(within), Option.none<A>())),
+            )
       const loop: Loop = {
         round: (effect) =>
           Effect.acquireUseRelease(
-            Effect.sync(() => void (entry.busy += 1)),
+            Effect.sync(() => {
+              entry.busy += 1
+              entry.holding = false
+            }),
             () => effect,
             (_, exit) => Effect.sync(() => roundEnded(entry, exit)),
           ),
-        // The tick is read as the sleep begins, never before: the round that spends one makes the next.
-        sleep: (duration) =>
-          Effect.acquireUseRelease(
-            Effect.sync(() => void (entry.sleeping += 1)),
-            () => Effect.suspend(() => Effect.raceFirst(Deferred.await(entry.tick), Effect.sleep(duration))),
-            () => Effect.sync(() => void (entry.sleeping -= 1)),
-          ),
+        sleep,
+        take: take as Loop['take'],
       }
-      return known(entry, Effect.forkIn(work(loop), scope))
+      const begun = Effect.sync(() => {
+        entry.started = true
+        change()
+      })
+      return known(entry, Effect.forkIn(Effect.andThen(begun, work(loop)), scope))
     })
 
   const forkOne = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>, scope: Scope.Scope) =>
@@ -225,7 +289,7 @@ export const makeBackground = (): BackgroundService => {
         // What was just woken starts its round first.
         yield* Effect.yieldNow
         const next = changed
-        if ([...entries].every((entry) => entry.busy === 0)) return
+        if ([...entries].every(idle)) return
         yield* Deferred.await(next)
       }
     }),
