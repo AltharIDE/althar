@@ -21,8 +21,8 @@
       "baseline": 399
     },
     "runtime-code-host-names": {
-      "what": "Comparisons of a code host's product name in packages/runtime/src: 'github', 'gitlab' or 'bitbucket' beside ===, !==, == or !=, on either side, or as a case. A feature for every host reads its adapter's capabilities instead (foundations.md, A feature ships for every service that can have it). A comparison through a constant or a set isn't seen.",
-      "baseline": 63
+      "what": "Comparisons of a code host's product name in packages/runtime/src: 'github', 'gitlab' or 'bitbucket' beside ===, !==, == or !=, on either side, or as a case. A feature for every host reads its adapter's capabilities instead (foundations.md, A feature ships for every service that can have it). A comparison through a constant or a set isn't seen. Lint refuses these and more (`althar/no-host-names`, lint/hosts.js); the one left is a skill's source in the store, which names no host (agentTools.ts).",
+      "baseline": 1
     },
     "runtime-agent-ids": {
       "what": "Comparisons of an agent's id in packages/runtime/src, as for runtime-code-host-names: the agent registry's ids (claude-code, codex, opencode, copilot, junie, grok, kimi, mistral-vibe, qwen-code, antigravity) and claude, the runtime's name for Claude Code.",
