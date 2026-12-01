@@ -123,10 +123,17 @@ const keptOf = (kind: string, payload: string): Effect.Effect<End, Schema.Schema
 interface Left {
   readonly id: string
   count: number
+  /** What of it failed, by name and why: kept on its work item as it is done, to read how it went. */
+  readonly failed: Array<string>
 }
 
-/** The follow-up a reaction is at, so the work it hands on counts toward it. */
-const Following = Context.Reference<Left | undefined>('@althar/runtime/FollowUps/Following', { defaultValue: () => undefined })
+/** The follow-up a reaction is at, with its end: the work it hands on counts toward it, and says what it was for. */
+interface At {
+  readonly left: Left
+  readonly end: End
+  readonly afterRestart: boolean
+}
+const Following = Context.Reference<At | undefined>('@althar/runtime/FollowUps/Following', { defaultValue: () => undefined })
 
 /**
  * What a module still hears on Live besides the ends it reacts to, with its loop's name: FollowUps runs the loop, so each
@@ -263,16 +270,17 @@ export class FollowUps extends Context.Service<
         leaseExpiresAt: new Date(Date.parse(at) + LEASE_MILLIS).toISOString(),
       })
 
-      /** Marked done, by name, as work of its own from the moment nothing of it is left. */
-      const done = (id: string) =>
+      /** Marked done, by name, as work of its own from the moment nothing of it is left, with what of it failed. */
+      const done = (left: Left) =>
         Effect.asVoid(
           background.fork(
             'FollowUps.done',
             Effect.gen(function* () {
-              yield* change('work_items', id, {
+              yield* change('work_items', left.id, {
                 state: 'done',
                 claimedByInstanceId: null,
                 leaseExpiresAt: null,
+                lastError: left.failed.length === 0 ? null : left.failed.join('; '),
                 updatedAt: yield* timestamp,
               })
             }).pipe(
@@ -290,8 +298,20 @@ export class FollowUps extends Context.Service<
       const ended = (left: Left) =>
         Effect.suspend(() => {
           left.count -= 1
-          return left.count === 0 ? done(left.id) : Effect.void
+          return left.count === 0 ? done(left) : Effect.void
         })
+
+      /**
+       * A reaction, or the work it handed on, failed: said in the log with the follow-up and its thread, and kept on its work
+       * item. The end is done with it all the same, so it isn't given again.
+       */
+      const failed = (left: Left, name: string, end: End, afterRestart: boolean, cause: Cause.Cause<unknown>) =>
+        Effect.andThen(
+          Effect.sync(() => void left.failed.push(`${name}: ${messageOf(cause)}`)),
+          Effect.logWarning(`Could not do what follows ${saidOf(end)} (${name})`, cause).pipe(
+            Effect.annotateLogs({ followUp: left.id, thread: end.threadId, ...(afterRestart ? { afterRestart: true } : {}) }),
+          ),
+        )
 
       /**
        * Gives an end to one reaction. Given again after a restart, it waits for the one given again before it. Of this
@@ -328,11 +348,9 @@ export class FollowUps extends Context.Service<
             yield* itCame
             yield* reaction.react(end, { afterRestart }).pipe(
               Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.failCause(cause)
-                  : Effect.logWarning(`Could not do what follows ${saidOf(end)} (${reaction.name})`, cause),
+                Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : failed(left, reaction.name, end, afterRestart, cause),
               ),
-              Effect.provideService(Following, left),
+              Effect.provideService(Following, { left, end, afterRestart }),
             )
             yield* ended(left)
           }).pipe(
@@ -353,8 +371,8 @@ export class FollowUps extends Context.Service<
       const give = (end: End, id: string, afterRestart: boolean) =>
         Effect.suspend(() => {
           const takers = [...reactions].filter((reaction) => reaction.of.has(end._tag))
-          const left: Left = { id, count: takers.length }
-          if (left.count === 0) return done(id)
+          const left: Left = { id, count: takers.length, failed: [] }
+          if (left.count === 0) return done(left)
           return Effect.forEach(takers, (reaction) => giveTo(reaction, end, left, afterRestart), { discard: true })
         })
 
@@ -461,12 +479,19 @@ export class FollowUps extends Context.Service<
           }),
         later: (name, effect, scope) =>
           Effect.gen(function* () {
-            const left = yield* Following
-            if (left === undefined) return yield* background.fork(name, effect, scope)
+            const at = yield* Following
+            if (at === undefined) return yield* background.fork(name, effect, scope)
+            const { left } = at
             left.count += 1
-            // Stopped as the runtime closes, it leaves what follows owed, for the next launch.
+            // Stopped as the runtime closes, it leaves what follows owed, for the next launch; failed, it is said as a reaction is.
             const counted = effect.pipe(
-              Effect.onExit((exit) => (Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause) ? Effect.void : ended(left))),
+              Effect.onExit((exit) =>
+                Exit.isSuccess(exit)
+                  ? ended(left)
+                  : Cause.hasInterruptsOnly(exit.cause)
+                    ? Effect.void
+                    : Effect.andThen(failed(left, name, at.end, at.afterRestart, exit.cause), ended(left)),
+              ),
             )
             return yield* background.fork(name, counted, scope)
           }),
@@ -475,6 +500,7 @@ export class FollowUps extends Context.Service<
             SELECT id, kind, payload, attempts FROM work_items
             WHERE kind IN ${sql.in(KINDS)} AND state = 'claimed' AND claimed_by_instance_id <> ${instance.id}
             ORDER BY created_at, rowid`
+          const again: Array<End> = []
           for (const row of owed) {
             const at = yield* timestamp
             const kept = yield* Effect.option(keptOf(row.kind, row.payload))
@@ -486,12 +512,18 @@ export class FollowUps extends Context.Service<
                 lastError: 'What it keeps of what ended couldn’t be read.',
                 updatedAt: at,
               })
+              yield* Effect.logWarning('What an earlier launch owed couldn’t be read: it is marked failed').pipe(
+                Effect.annotateLogs({ followUp: row.id, kind: row.kind }),
+              )
               continue
             }
             // This launch's now: one that stops before it is done leaves it to the next, which counts another attempt.
             yield* change('work_items', row.id, { ...held(at), attempts: row.attempts + 1, updatedAt: at })
             yield* give(kept.value, row.id, true)
+            again.push(kept.value)
           }
+          // Said once, so a log read after a crash says what of it was followed again.
+          if (again.length > 0) yield* Effect.logInfo(`Given again what an earlier launch owed: ${countedOf(again)}`)
         }).pipe(
           Effect.provideService(SqlClient.SqlClient, sql),
           Effect.catchCause((cause) => Effect.logWarning('Could not give again what an earlier launch owed', cause)),
@@ -505,3 +537,23 @@ export class FollowUps extends Context.Service<
 
 /** An end, in the words of a line in the log. */
 const saidOf = (end: End) => (end._tag === 'TurnEnded' ? 'a turn’s end' : end._tag === 'SessionEnded' ? 'a session’s end' : 'a call closed')
+
+/** How many ends of each kind, in the words of a line in the log: `2 turns’ ends and a session’s end`. */
+const countedOf = (ends: ReadonlyArray<End>) => {
+  const of = (tag: End['_tag'], one: string, many: string) => {
+    const count = ends.filter((end) => end._tag === tag).length
+    return count === 0 ? [] : [count === 1 ? one : `${count} ${many}`]
+  }
+  const said = [
+    ...of('TurnEnded', 'a turn’s end', 'turns’ ends'),
+    ...of('SessionEnded', 'a session’s end', 'sessions’ ends'),
+    ...of('AttentionClosed', 'a call closed', 'calls closed'),
+  ]
+  return said.length < 2 ? said.join('') : `${said.slice(0, -1).join(', ')} and ${said.at(-1)}`
+}
+
+/** What a cause says went wrong, in a line: its error's message. */
+const messageOf = (cause: Cause.Cause<unknown>) => {
+  const error = Cause.squash(cause)
+  return error instanceof Error ? error.message : String(error)
+}

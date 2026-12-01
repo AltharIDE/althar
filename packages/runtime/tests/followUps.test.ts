@@ -71,8 +71,8 @@ const end = (projectId: ProjectId, ending: End) =>
 /** What the store keeps of each end of every kind, oldest first. */
 const keptAll = Effect.flatMap(
   SqlClient.SqlClient,
-  (sql) => sql<{ kind: string; subjectId: string; state: string; attempts: number }>`
-    SELECT kind, subject_id, state, attempts FROM work_items ORDER BY created_at, rowid`,
+  (sql) => sql<{ kind: string; subjectId: string; state: string; attempts: number; lastError: string | null }>`
+    SELECT kind, subject_id, state, attempts, last_error FROM work_items ORDER BY created_at, rowid`,
 )
 
 /** What an end is of: its turn, or its session. */
@@ -175,6 +175,11 @@ describe('what follows a turn’s end', () => {
         { subjectId: 't1', state: 'done', claimedByInstanceId: null, attempts: 1 },
         { subjectId: 't2', state: 'done', claimedByInstanceId: null, attempts: 1 },
       ])
+      // What failed is kept with it, to read how it went.
+      assert.deepStrictEqual(
+        (yield* keptAll).map((one) => one.lastError),
+        ['Test.broken: It broke.', 'Test.broken: It broke.'],
+      )
       // Owed, it is held by this launch until it is given; settling waits for it.
       const owed = yield* owe(projectId, ended('t3'))
       assert.deepInclude((yield* kept)[2], { state: 'claimed', claimedByInstanceId: instance.id })
@@ -188,7 +193,7 @@ describe('what follows a turn’s end', () => {
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 
-  it.effect('is done only once what a reaction handed on is over', () =>
+  it.effect('is done only once what a reaction handed on is over, and keeps what of it failed', () =>
     Effect.gen(function* () {
       const projectId = yield* project
       const followUps = yield* FollowUps
@@ -196,8 +201,10 @@ describe('what follows a turn’s end', () => {
       const scope = yield* Effect.scope
       const gate = yield* Deferred.make<void>()
       const reacted = yield* Deferred.make<void>()
+      // What it hands on fails once it goes on.
+      const late = Effect.andThen(Deferred.await(gate), Effect.fail(new Error('It failed late.')))
       yield* followUps.after('Test.handsOn', ['TurnEnded'], () =>
-        Effect.andThen(followUps.later('Test.later', Deferred.await(gate), scope), Deferred.succeed(reacted, undefined)),
+        Effect.andThen(followUps.later('Test.later', late, scope), Deferred.succeed(reacted, undefined)),
       )
       yield* followUps.resume
       yield* end(projectId, ended('t1'))
@@ -207,7 +214,10 @@ describe('what follows a turn’s end', () => {
       assert.strictEqual((yield* kept)[0]?.state, 'claimed')
       yield* Deferred.succeed(gate, undefined)
       yield* settle()
-      assert.strictEqual((yield* kept)[0]?.state, 'done')
+      assert.deepStrictEqual(
+        (yield* keptAll).map((one) => [one.state, one.lastError]),
+        [['done', 'Test.later: It failed late.']],
+      )
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 
@@ -506,6 +516,48 @@ describe('what follows a turn’s end', () => {
       }).pipe(Effect.scoped, Effect.provide(launch(file)))
     }),
   )
+
+  it.effect('says in one line what it gave again after a restart, and marks failed what it couldn’t read, saying so', () => {
+    const lines: Array<string> = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === 'Info' || logLevel === 'Warn') lines.push(`${logLevel} ${String(Array.isArray(message) ? message[0] : message)}`)
+    })
+    return Effect.gen(function* () {
+      const file = profile()
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const projectId = yield* project
+        yield* owe(projectId, ended('t1'))
+        yield* owe(projectId, went('s1'))
+        yield* owe(projectId, ended('t2'))
+        yield* owe(projectId, went('s2'))
+        // Kept by a release that read it otherwise.
+        yield* sql`UPDATE work_items SET payload = '{"threadId":1}' WHERE subject_id = 's2'`
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+      yield* Effect.gen(function* () {
+        const followUps = yield* FollowUps
+        yield* followUps.after('Test.both', ['TurnEnded', 'SessionEnded'], () => Effect.void)
+        yield* followUps.resume
+        yield* settle()
+        assert.deepStrictEqual(
+          (yield* keptAll).map((one) => [one.subjectId, one.state, one.lastError]),
+          [
+            ['t1', 'done', null],
+            ['s1', 'done', null],
+            ['t2', 'done', null],
+            ['s2', 'failed', 'What it keeps of what ended couldn’t be read.'],
+          ],
+        )
+        assert.deepStrictEqual(
+          lines.filter((line) => line.includes('earlier launch owed')),
+          [
+            'Warn What an earlier launch owed couldn’t be read: it is marked failed',
+            'Info Given again what an earlier launch owed: 2 turns’ ends and a session’s end',
+          ],
+        )
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(launch(file), Logger.layer([logger]))))
+    })
+  })
 
   it.effect('says once in the log that what an earlier launch owed is taking long, while its module waits for it', () => {
     const warned: Array<string> = []
