@@ -169,7 +169,7 @@ describe('running the project, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Run npm run dev' }),
     )
-    expect(client.runProject).toHaveBeenCalledWith('p1', null, 'thc', 'rnbl_dev')
+    expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: null, threadId: 'thc', runnableId: 'rnbl_dev' })
     await userEvent.keyboard('{Escape}')
     const launch = {
       id: 'proc_1',
@@ -193,7 +193,7 @@ describe('running the project, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Stop npm run dev' }),
     )
-    expect(client.stopLaunch).toHaveBeenCalledWith('proc_1')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_1' })
     await userEvent.keyboard('{Escape}')
     // Stopped, it is gone; the task's runs on.
     act(() =>
@@ -211,7 +211,7 @@ describe('running the project, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Stop npm run dev' }),
     )
-    expect(client.stopLaunch).toHaveBeenLastCalledWith('proc_2')
+    expect(client.stopLaunch).toHaveBeenLastCalledWith({ id: 'proc_2' })
     await userEvent.keyboard('{Escape}')
     // One that ended by itself, there, says how, and clears.
     act(() =>
@@ -227,7 +227,7 @@ describe('running the project, with no agent', () => {
     const list = within(await screen.findByRole('dialog', { name: 'What it runs' }))
     expect(list.getByText('Exited 1')).toBeTruthy()
     await userEvent.click(list.getByRole('button', { name: 'Clear npm run dev' }))
-    expect(client.clearLaunch).toHaveBeenCalledWith('proc_2')
+    expect(client.clearLaunch).toHaveBeenCalledWith({ id: 'proc_2' })
   })
 
   it('leaves each run’s card in the coordinator’s thread: open the one that is up, stop it, run again a task’s that ended', async () => {
@@ -246,12 +246,12 @@ describe('running the project, with no agent', () => {
     await userEvent.click(main.getByRole('button', { name: 'Open localhost:5199' }))
     expect(opened).toHaveBeenCalledWith('http://localhost:5199/', '_blank')
     await userEvent.click(main.getByRole('button', { name: 'Stop npm run dev' }))
-    expect(client.stopLaunch).toHaveBeenCalledWith('proc_1')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_1' })
     // A task's run, stopped: it runs again in the task's worktree, its card here.
     const task = within(screen.getByRole('article', { name: 'Run of Fix the login timeout' }))
     expect(task.queryByRole('button', { name: 'Stop bun run dev' })).toBeNull()
     await userEvent.click(task.getByRole('button', { name: 'Run bun run dev again' }))
-    expect(client.runProject).toHaveBeenCalledWith('p1', 't1', 'thc')
+    expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: 't1', threadId: 'thc' })
     opened.mockRestore()
   })
 })

@@ -1471,7 +1471,12 @@ export const useTask = (threadId: string): TaskModel => {
       await act(async () => {
         try {
           if (snapshot !== null)
-            await client.runProject(snapshot.project.id, snapshot.task.id, threadId, ...(runnableId === null ? [] : [runnableId]))
+            await client.runProject({
+              projectId: snapshot.project.id,
+              taskId: snapshot.task.id,
+              threadId,
+              ...(runnableId === null ? {} : { runnableId }),
+            })
         } catch (failure) {
           went = false
           throw failure
@@ -1480,9 +1485,9 @@ export const useTask = (threadId: string): TaskModel => {
       return went
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopLaunch: (id) => act(() => client.stopLaunch(id)),
+    stopLaunch: (id) => act(() => client.stopLaunch({ id })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    clearLaunch: (id) => act(() => client.clearLaunch(id)),
+    clearLaunch: (id) => act(() => client.clearLaunch({ id })),
     dismissError: () => setError(null),
   }
 }

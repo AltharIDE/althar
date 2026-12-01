@@ -174,11 +174,13 @@ describe('what the client sends', () => {
 
   it('runs the project’s usual runnable, or the one picked', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.runProject('p1', 't1', 'th1'))).toEqual({
+    expect(await sent(heard, client.runProject({ projectId: 'p1', taskId: 't1', threadId: 'th1' }))).toEqual({
       tag: 'RunProject',
       payload: { projectId: 'p1', taskId: 't1', threadId: 'th1' },
     })
-    expect((await sent(heard, client.runProject('p1', null, null, 'rnbl_storybook'))).payload).toEqual({
+    expect(
+      (await sent(heard, client.runProject({ projectId: 'p1', taskId: null, threadId: null, runnableId: 'rnbl_storybook' }))).payload,
+    ).toEqual({
       projectId: 'p1',
       taskId: null,
       threadId: null,
@@ -260,15 +262,15 @@ describe('what the client sends', () => {
 
   it('keeps terminal keystrokes out of the command retry path', async () => {
     const { client, heard } = await standIn()
-    expect(await sent(heard, client.writeTerminal('term_1', 'ls\n'))).toEqual({
+    expect(await sent(heard, client.writeTerminal({ id: 'term_1', data: 'ls\n' }))).toEqual({
       tag: 'WriteTerminal',
       payload: { id: 'term_1', data: 'ls\n' },
     })
-    expect(await sent(heard, client.resizeTerminal('term_1', 120, 35))).toEqual({
+    expect(await sent(heard, client.resizeTerminal({ id: 'term_1', cols: 120, rows: 35 }))).toEqual({
       tag: 'ResizeTerminal',
       payload: { id: 'term_1', cols: 120, rows: 35 },
     })
-    expect(await sent(heard, client.closeTerminal('term_1'))).toEqual({ tag: 'CloseTerminal', payload: { id: 'term_1' } })
+    expect(await sent(heard, client.closeTerminal({ id: 'term_1' }))).toEqual({ tag: 'CloseTerminal', payload: { id: 'term_1' } })
     expect(heard.map(({ tag }) => tag)).toEqual(['WriteTerminal', 'ResizeTerminal', 'CloseTerminal'])
     expect(heard[0]?.payload).not.toHaveProperty('commandId')
     expect(heard[2]?.payload.commandId).toMatch(/^cmd_/)

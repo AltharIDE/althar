@@ -455,7 +455,7 @@ function PlaceSwitcher({
   // Never from the cache: a branch pushed a moment ago is what the person came for.
   const offered = useQuery({
     queryKey: ['runnable-refs', projectId],
-    queryFn: () => client.getRunnableRefs(projectId),
+    queryFn: () => client.getRunnableRefs({ projectId }),
     enabled: open,
     staleTime: 0,
     gcTime: 0,
@@ -470,7 +470,7 @@ function PlaceSwitcher({
   const more = offered.data?.some((one) => one.more) ?? false
   const searched = useQuery({
     queryKey: ['runnable-refs', projectId, words],
-    queryFn: () => client.getRunnableRefs(projectId, words),
+    queryFn: () => client.getRunnableRefs({ projectId, text: words }),
     enabled: open && more && searchable(words),
     staleTime: 30_000,
     refetchOnWindowFocus: false,

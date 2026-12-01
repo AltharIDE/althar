@@ -1165,7 +1165,7 @@ describe('what a project runs, in its settings', () => {
     ])
     list.getByRole('button', { name: 'Drag to move bun run dev' }).focus()
     await userEvent.keyboard('{ArrowDown}')
-    await waitFor(() => expect(client.orderRunnables).toHaveBeenCalledWith('p1', ['rnbl_storybook', 'rnbl_dev']))
+    await waitFor(() => expect(client.orderRunnables).toHaveBeenCalledWith({ projectId: 'p1', ids: ['rnbl_storybook', 'rnbl_dev'] }))
   })
 
   it('adds and changes one in the dialogs Run has, and comes back to the page', async () => {

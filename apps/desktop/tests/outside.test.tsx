@@ -799,7 +799,7 @@ describe('running what a task built, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Run bun run dev' }),
     )
-    expect(client.runProject).toHaveBeenCalledWith('p1', 't1', 'th1', 'rnbl_dev')
+    expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: 't1', threadId: 'th1', runnableId: 'rnbl_dev' })
     await userEvent.keyboard('{Escape}')
     // The run comes back on the watch: one for another task, or another project, says nothing here.
     const launch = {
@@ -820,7 +820,7 @@ describe('running what a task built, with no agent', () => {
     await userEvent.click(
       within(await screen.findByRole('dialog', { name: 'What it runs' })).getByRole('button', { name: 'Stop bun run dev' }),
     )
-    expect(client.stopLaunch).toHaveBeenCalledWith('proc_1')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_1' })
     await userEvent.keyboard('{Escape}')
     // The chip over the composer has only what the lead left running, stopped its own way.
     await userEvent.click(await screen.findByRole('button', { name: 'bun dev, localhost:5173' }))
@@ -844,12 +844,12 @@ describe('running what a task built, with no agent', () => {
     await userEvent.click(shown.getByRole('button', { name: 'Open localhost:4173' }))
     expect(opened).toHaveBeenCalledWith('http://localhost:4173/', '_blank')
     await userEvent.click(shown.getByRole('button', { name: 'Stop bun run dev' }))
-    expect(client.stopLaunch).toHaveBeenCalledWith('proc_1')
+    expect(client.stopLaunch).toHaveBeenCalledWith({ id: 'proc_1' })
     expect(shown.queryByRole('button', { name: 'Run bun run dev again' })).toBeNull()
     // Its console reads what it printed only once it is opened, and shows it under the command.
     expect(client.readLaunchOutput).not.toHaveBeenCalled()
     await userEvent.click(shown.getByRole('button', { name: 'Output' }))
-    expect(client.readLaunchOutput).toHaveBeenCalledWith('proc_1')
+    expect(client.readLaunchOutput).toHaveBeenCalledWith({ id: 'proc_1' })
     const output = await screen.findByRole('dialog', { name: 'Output of bun run dev' })
     expect(await within(output).findByText('VITE ready in 312 ms')).toBeTruthy()
     await userEvent.keyboard('{Escape}')
@@ -864,7 +864,7 @@ describe('running what a task built, with no agent', () => {
     expect(screen.getByText('Error: Port 4173 is already in use')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Stop bun run dev' })).toBeNull()
     await userEvent.click(again)
-    expect(client.runProject).toHaveBeenCalledWith('p1', 't1', 'th1')
+    expect(client.runProject).toHaveBeenCalledWith({ projectId: 'p1', taskId: 't1', threadId: 'th1' })
     opened.mockRestore()
   })
 

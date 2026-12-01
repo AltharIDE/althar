@@ -12,7 +12,6 @@ import { checkedPosition, checkedWatch } from './checkedWatch'
 import type { ShipRoute } from '@althar/contracts'
 
 import {
-  type ShownTerminal,
   type TerminalChunk,
   type PlaceId,
   type StorageSize,
@@ -58,9 +57,6 @@ import {
   type ThreadSnapshot,
   type UndoTurnResult,
   type WatchEvent,
-  type Launch,
-  type OfferedRefs,
-  type RepositoryScript,
   PictureApi,
   WorkerPreviewApi,
   WorkerSnapshotApi,
@@ -183,8 +179,6 @@ interface Written {
   readonly readOutput: (threadId: string, itemId: string) => Promise<OutputText>
   /** What a command a thread's session left running has printed so far. */
   readonly readBackgroundOutput: (threadId: string, id: string) => Promise<OutputText>
-  /** What a run of the project has printed so far: the end of it. */
-  readonly readLaunchOutput: (id: string) => Promise<OutputText>
   /** A markdown document an agent in a thread wrote, as it is now in the task's worktree. */
   readonly readDocument: (threadId: string, path: string) => Promise<DocumentText>
   /** One file a task changed, as a diff from its base to its worktree; with `untouched`, one it left as it was, every line unchanged. */
@@ -402,32 +396,8 @@ interface Written {
   readonly stopBackground: (threadId: string, id: string) => Promise<void>
   /** Clears one that ended by itself from the list. */
   readonly clearBackground: (threadId: string, id: string) => Promise<void>
-  /** Runs one of the project's runnables with no agent, its default without one: what the task built, or with none, a copy of the default branch, or of the branch or pull request named, which Althar fetches first. */
-  readonly runProject: (
-    projectId: string,
-    taskId: string | null,
-    threadId: string | null,
-    runnableId?: string,
-    ref?: RunRef,
-  ) => Promise<Launch>
-  readonly stopLaunch: (id: string) => Promise<void>
-  readonly clearLaunch: (id: string) => Promise<void>
-  /** What Althar runs of the project itself, its tasks' too. */
-  readonly listLaunches: (projectId: string) => Promise<ReadonlyArray<Launch>>
-  readonly listTerminals: (projectId: string) => Promise<ReadonlyArray<ShownTerminal>>
   /** What a terminal prints, from what it printed so far, until it ends or `stop` is called; `onEnd` once the stream ends either way but `stop`. */
   readonly attachTerminal: (id: string, onChunk: (chunk: TerminalChunk) => void, onEnd: (failure?: unknown) => void) => () => void
-  readonly writeTerminal: (id: string, data: string) => Promise<void>
-  readonly resizeTerminal: (id: string, cols: number, rows: number) => Promise<void>
-  readonly closeTerminal: (id: string) => Promise<void>
-  /** Drops one of the project's runnables. */
-  readonly dropRunnable: (projectId: string, id: string) => Promise<void>
-  /** Puts the project's runnables in this order: the first is its default. */
-  readonly orderRunnables: (projectId: string, ids: ReadonlyArray<string>) => Promise<void>
-  /** The scripts in the project's package.json files, to pick something to run from. */
-  readonly getRepositoryScripts: (projectId: string) => Promise<ReadonlyArray<RepositoryScript>>
-  /** What the project's repositories offer to run besides their default branch, asked of their remotes now; with words, the open pull requests their hosts find by them. */
-  readonly getRunnableRefs: (projectId: string, text?: string) => Promise<ReadonlyArray<OfferedRefs>>
   /** Asks the coordinator to fix what stops a step's agent on this computer (DEV-285); the call stays open meanwhile. */
   readonly fixWithCoordinator: (attentionId: string) => Promise<void>
   /** Calls off a move that waits. */
@@ -683,7 +653,6 @@ export const connect = async (
     },
     readOutput: (threadId, itemId) => settle(api.ReadOutput({ threadId, itemId })),
     readBackgroundOutput: (threadId, id) => settle(api.ReadBackgroundOutput({ threadId, id })),
-    readLaunchOutput: (id) => settle(api.ReadLaunchOutput({ id })),
     readDocument: (threadId, path) => settle(api.ReadDocument({ threadId, path })),
     getFileDiff: (taskId, path, untouched) => settle(api.GetFileDiff({ taskId, path, ...(untouched === true ? { untouched } : {}) })),
     getTaskFindings: (taskId, review) => settle(api.GetTaskFindings({ taskId, ...(review === undefined ? {} : { review }) })),
@@ -820,18 +789,6 @@ export const connect = async (
       command((commandId) => api.AttachPullRequest({ commandId, taskId, pullRequest, start })),
     stopBackground: (threadId, id) => command((commandId) => api.StopBackground({ commandId, threadId, id })),
     clearBackground: (threadId, id) => command((commandId) => api.ClearBackground({ commandId, threadId, id })),
-    runProject: (projectId, taskId, threadId, runnableId, ref) =>
-      command((commandId) =>
-        api.RunProject({ commandId, projectId, taskId, threadId, ...(runnableId === undefined ? {} : { runnableId }), ...ref }),
-      ),
-    dropRunnable: (projectId, id) => command((commandId) => api.DropRunnable({ commandId, projectId, id })),
-    orderRunnables: (projectId, ids) => command((commandId) => api.OrderRunnables({ commandId, projectId, ids })),
-    getRepositoryScripts: (projectId) => settle(api.GetRepositoryScripts({ projectId })),
-    getRunnableRefs: (projectId, text) => settle(api.GetRunnableRefs({ projectId, ...(text === undefined ? {} : { text }) })),
-    stopLaunch: (id) => command((commandId) => api.StopLaunch({ commandId, id })),
-    clearLaunch: (id) => command((commandId) => api.ClearLaunch({ commandId, id })),
-    listLaunches: (projectId) => settle(api.ListLaunches({ projectId })),
-    listTerminals: (projectId) => settle(api.ListTerminals({ projectId })),
     attachTerminal: (id, onChunk, onEnd) => {
       const fiber = Effect.runFork(
         Stream.runForEach(api.AttachTerminal({ id }), (chunk) => Effect.sync(() => onChunk(chunk))).pipe(
@@ -845,10 +802,6 @@ export const connect = async (
       )
       return () => void Effect.runFork(Fiber.interrupt(fiber))
     },
-    // Each key as it is pressed: never tried twice, which would type it twice.
-    writeTerminal: (id, data) => settle(api.WriteTerminal({ id, data })),
-    resizeTerminal: (id, cols, rows) => settle(api.ResizeTerminal({ id, cols, rows })),
-    closeTerminal: (id) => command((commandId) => api.CloseTerminal({ commandId, id })),
     fixWithCoordinator: (attentionId) => command((commandId) => api.FixWithCoordinator({ commandId, attentionId })),
     dropMove: (taskId) => command((commandId) => api.DropMove({ commandId, taskId })),
     moveTaskTo: (taskId, to, lead) =>

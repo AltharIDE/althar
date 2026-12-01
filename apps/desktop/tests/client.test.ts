@@ -489,8 +489,8 @@ describe('the client’s calls', () => {
     await client.getPlanUsage({ refresh: true })
     await client.getModelRooms()
     await client.getModelRooms({ projectId: 'p1' })
-    await client.getRunnableRefs('p1')
-    await client.getRunnableRefs('p1', 'retry')
+    await client.getRunnableRefs({ projectId: 'p1' })
+    await client.getRunnableRefs({ projectId: 'p1', text: 'retry' })
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([
       ['ListCanvases', { projectId: 'p1' }],
       ['ListCanvases', { projectId: 'p1', archived: true }],

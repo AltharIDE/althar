@@ -1365,7 +1365,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       own: 0,
     })),
     closePullRequest: vi.fn(async () => ({ branch: null })),
-    runProject: vi.fn(async (_projectId: string, taskId: string | null, _threadId: string | null, runnableId?: string) => ({
+    runProject: vi.fn(async ({ taskId, runnableId }: { taskId: string | null; runnableId?: string }) => ({
       id: 'proc_run',
       taskId,
       runnableId: runnableId ?? 'rnbl_dev',
