@@ -311,11 +311,21 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
               : result.outcome === AgentRunOutcome.START_FAILED
                 ? 'start_failed'
                 : undefined
-        if (state === undefined || finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes !== 1) return false
-        // One its worker stopped keeping is kept, to say the home's copy is behind until its task opens there again.
-        endFolder.run(result.runId)
-        return true
+        if (state === undefined) return false
+        // Both or neither: a busy ledger leaves the run as it was, for its frame to be taken again.
+        db.exec('BEGIN IMMEDIATE')
+        try {
+          const finished = finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes === 1
+          // One its worker stopped keeping is kept, to say the home's copy is behind until its task opens there again.
+          if (finished) endFolder.run(result.runId)
+          db.exec('COMMIT')
+          return finished
+        } catch (error) {
+          db.exec('ROLLBACK')
+          throw error
+        }
       },
+      busy: ledgerBusy,
     }
     /**
      * What the home keeps of a task's folder open on a worker, by the run that holds it there: what it needs to take the

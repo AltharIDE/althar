@@ -4,7 +4,7 @@ import { Server, ServerCredentials, status, type MethodDefinition, type ServerDu
 import { removedFrame, runAgentMethod, type AgentWorkerPool } from './agentRuns.ts'
 import { agentToolsMethod, connectAgentTools } from './agentTools.ts'
 import { agentPreviewMethod } from './agentPreviews.ts'
-import { framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
+import { askWhenFree, framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
 import {
   DiagnosticOutcome,
   DiagnosticLeaseSchema,
@@ -333,20 +333,29 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
           const peer = call.getAuthContext().sslPeerCertificate
           if (!peer) return fail(call, status.UNAUTHENTICATED, 'A verified worker certificate is required')
           const enrolledNow = enrolledBy(home, peer.raw)
-          if (!enrolledNow()) {
-            // Removed while it was away: it hears so in place of a hello, and takes itself off its computer.
-            if (removedBy(home, peer.raw)) {
-              call.write(removedFrame(), () => call.end())
-              return
-            }
-            return fail(call, status.UNAUTHENTICATED, 'The worker certificate is not enrolled')
-          }
-          agentWorkers.connect(call, home.homeId, enrolledNow)
+          const busy = (error: unknown) => home.busy?.(error) === true
+          askWhenFree(
+            () => (enrolledNow() !== undefined ? 'enrolled' : removedBy(home, peer.raw) ? 'removed' : 'unknown'),
+            (standing) => {
+              if (call.cancelled) return
+              // Removed while it was away: it hears so in place of a hello, and takes itself off its computer.
+              if (standing === 'removed') return void call.write(removedFrame(), () => call.end())
+              if (standing === 'unknown') return fail(call, status.UNAUTHENTICATED, 'The worker certificate is not enrolled')
+              agentWorkers.connect(call, home.homeId, enrolledNow)
+            },
+            (error) =>
+              fail(
+                call,
+                busy(error) ? status.UNAVAILABLE : status.INTERNAL,
+                busy(error) ? LEDGER_BUSY : 'Could not check the worker certificate',
+              ),
+            busy,
+          )
         },
         agentTools(call: ServerDuplexStream<Buffer, Buffer>) {
           const peer = call.getAuthContext().sslPeerCertificate
           if (!peer) return fail(call, status.UNAUTHENTICATED, 'A verified worker certificate is required')
-          connectAgentTools(call, agentWorkers, enrolledBy(home, peer.raw))
+          connectAgentTools(call, agentWorkers, enrolledBy(home, peer.raw), (error) => home.busy?.(error) === true)
         },
         agentPreview(call: ServerDuplexStream<Buffer, Buffer>) {
           const peer = call.getAuthContext().sslPeerCertificate

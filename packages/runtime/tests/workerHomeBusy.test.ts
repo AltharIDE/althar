@@ -3,10 +3,12 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { assert, it } from '@effect/vitest'
-import { DiagnosticOutcome } from '@althar/worker-protocol'
+import { DiagnosticOutcome, type AgentWorkerHello } from '@althar/worker-protocol'
+import { makeAgentWorkerPool } from '@althar/worker-protocol/agent-runs'
 import { bindWorkerHandshake } from '@althar/worker-protocol/grpc'
 import { Effect } from 'effect'
 
+import { testAgentWorker } from '../../worker-protocol/integration/worker-agent-client'
 import { testControlWorker } from '../../worker-protocol/integration/worker-control-client'
 import { workerCertificates } from '../../worker-protocol/integration/worker-certificates'
 import { workerCertificate } from '../src/workerHome/network'
@@ -51,6 +53,7 @@ const home = Effect.gen(function* () {
         workerForCertificate: ledger.workerForCertificate,
         busy,
         diagnostics: ledger,
+        agentWorkers: makeAgentWorkerPool({ ...ledger.agents, busy }),
       }),
     ),
     (listener) => Effect.sync(() => listener.close()),
@@ -185,6 +188,80 @@ it.live('answers a project run’s frames once the ledger is free, as the ledger
       assert.include(String((ended as { details?: unknown }).details), 'worker ledger was busy')
       yield* Effect.promise(() => busy)
       assert.strictEqual(ledger.result(next).state, 'claimed')
+    }),
+  ),
+)
+
+const agentHello = (workerId: string): AgentWorkerHello => ({
+  $typeName: 'althar.worker.v1.AgentWorkerHello',
+  // Side by side: a second stream of it beside the first.
+  sideBySide: true,
+  detachedRuns: [],
+  moreDetached: false,
+  anyProject: false,
+  reportsSignIn: false,
+  signedIn: [],
+  release: '',
+  reserveBeforeTransfer: false,
+  keepsHistory: false,
+  histories: [],
+  updatesOnRequest: false,
+  version: 1,
+  workerId,
+  journalId: `wjn_${'3'.repeat(32)}`,
+  capabilities: [
+    {
+      $typeName: 'althar.worker.v1.AgentWorkerCapability',
+      projectId,
+      providerId: 'codex',
+      workspaceSetup: false,
+      managedCommands: false,
+      managedPreview: false,
+      workspaceSets: false,
+      helperAgents: false,
+      skillFiles: false,
+      helperSkillFiles: false,
+      helperCheckouts: false,
+      fileReads: false,
+      workspaceIndex: false,
+      fileWrites: false,
+      manyCommands: false,
+      terminals: false,
+      folderFiles: false,
+      folderRuns: false,
+    },
+  ],
+})
+
+it.live('answers an agent stream’s frames once the ledger is free, rather than call them invalid or stop the home', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { certificate, workerId, port, heldWhile } = yield* home
+      const streams: Array<ReturnType<typeof testAgentWorker>> = []
+      yield* Effect.addFinalizer(() => Effect.sync(() => streams.forEach((worker) => worker.close())))
+      // Connected while the ledger is held, as its hello comes. Committing, the ledger can't be read: whose certificate it
+      // is waits. Written, its journal waits to be bound.
+      for (const how of ['committing', 'writing'] as const) {
+        const { heard, answer } = yield* heldWhile(how, () => {
+          const worker = testAgentWorker(port, certificate)
+          streams.push(worker)
+          return worker.hello(agentHello(workerId))
+        })
+        assert.isTrue(heard)
+        assert.strictEqual((yield* Effect.promise(() => answer))?.case, 'hello')
+      }
+      // On a stream at work, each frame asks again whose certificate it is: a heartbeat waits for it.
+      const worker = streams[1]!
+      const { heard, answer } = yield* heldWhile('committing', () => {
+        worker.send({
+          case: 'heartbeat',
+          value: { $typeName: 'althar.worker.v1.AgentWorkerHeartbeat', sequence: 1, reportsSignIn: false, signedIn: [] },
+        })
+        return worker.read()
+      })
+      assert.isTrue(heard)
+      const heartbeat = yield* Effect.promise(() => answer)
+      assert.deepStrictEqual(heartbeat?.case === 'heartbeat' ? heartbeat.value.sequence : heartbeat, 1)
     }),
   ),
 )

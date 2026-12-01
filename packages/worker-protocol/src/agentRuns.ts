@@ -56,6 +56,7 @@ import {
 import { makePreviewTunnels } from './agentPreviews.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { deferred, type Deferred } from './deferred.ts'
+import { framesInOrder, LEDGER_BUSY } from './ledgerFrames.ts'
 
 export {
   MAX_WORKER_FILE_BYTES,
@@ -293,6 +294,11 @@ export interface AgentRunLedger {
   readonly outstanding: (workerId: string) => ReadonlyArray<AgentRunAssignment>
   readonly begin: (workerId: string, run: AgentRunAssignment) => boolean
   readonly finish: (workerId: string, result: AgentRunExit) => boolean
+  /**
+   * Whether a call failed only because another connection held the ledger for a moment, as an operator's command does
+   * from its own process: a frame is taken again shortly, and a stream that ends for it says so (`LEDGER_BUSY`).
+   */
+  readonly busy?: (error: unknown) => boolean
 }
 
 export interface WorkerPatch {
@@ -667,7 +673,8 @@ export const makeAgentWorkerPool = (
         .find((one) => one.idle())
         ?.update()
   }
-  const previews = makePreviewTunnels()
+  const busy = (error: unknown): boolean => ledger.busy?.(error) === true
+  const previews = makePreviewTunnels(busy)
   const reportConnection = (outcome: AgentWorkerConnection, workerId: string): void => {
     try {
       connectionChanged?.(outcome, workerId)
@@ -722,6 +729,7 @@ export const makeAgentWorkerPool = (
       if (closed) return
       closed = true
       clearTimeout(timer)
+      frames.close()
       if (slot !== undefined && slots.get(slot.workerId)?.has(slot) === true) {
         const streams = slots.get(slot.workerId)
         streams?.delete(slot)
@@ -1173,13 +1181,12 @@ export const makeAgentWorkerPool = (
     call.once('cancelled', lost)
     call.once('close', lost)
     call.once('error', lost)
-    call.once('end', () => fail(status.CANCELLED, 'The worker closed its agent stream.'))
-    call.on('data', (bytes: Buffer) => {
+    const receive = (bytes: Buffer): void => {
       if (closed) return
-      const workerId = enrolledWorker()
-      if (workerId === undefined || (slot !== undefined && slot.workerId !== workerId))
-        return fail(status.UNAUTHENTICATED, 'The worker certificate is not enrolled.')
       try {
+        const workerId = frames.before(enrolledWorker)
+        if (workerId === undefined || (slot !== undefined && slot.workerId !== workerId))
+          return fail(status.UNAUTHENTICATED, 'The worker certificate is not enrolled.')
         const { payload } = fromBinary(AgentWorkerFrameSchema, bytes, { readUnknownFields: false })
         if (slot === undefined) {
           if (payload.case !== 'hello' || payload.value.workerId !== workerId || payload.value.version !== WORKER_PROTOCOL_VERSION)
@@ -1216,7 +1223,8 @@ export const makeAgentWorkerPool = (
           // An older release has one stream; one that runs tasks side by side opens one beside each at work.
           if (others.length > 0 && !(sideBySide && others.every((one) => one.sideBySide)))
             return fail(status.ALREADY_EXISTS, 'This worker already has an agent stream.')
-          if (!validWorkerProtocolId(payload.value.journalId, 'wjn_') || !ledger.bind(workerId, payload.value.journalId))
+          const { journalId } = payload.value
+          if (!validWorkerProtocolId(journalId, 'wjn_') || !frames.before(() => ledger.bind(workerId, journalId)))
             return fail(status.PERMISSION_DENIED, 'The worker does not have its enrolled execution journal.')
           keptBy.set(workerId, new Set(payload.value.detachedRuns))
           if (payload.value.moreDetached) keepsMore.add(workerId)
@@ -1373,8 +1381,9 @@ export const makeAgentWorkerPool = (
         }
         // A project grant can end independently of the worker certificate. Let the same
         // stream confirm stop, while rejecting any further effect from its withdrawn run.
-        if (run !== undefined && !ledger.permitsRun(workerId, run.id)) {
-          void stop(run).catch(() => undefined)
+        const ongoing = run
+        if (ongoing !== undefined && !frames.before(() => ledger.permitsRun(workerId, ongoing.id))) {
+          void stop(ongoing).catch(() => undefined)
           if (payload.case !== 'heartbeat' && payload.case !== 'exit') return
         }
         if (payload.case === 'heartbeat') {
@@ -1397,7 +1406,8 @@ export const makeAgentWorkerPool = (
             return fail(status.PERMISSION_DENIED, 'The worker has not reconciled its previous agent run.')
           if (payload.value.outcome === AgentRunOutcome.UNCONFIRMED)
             return fail(status.FAILED_PRECONDITION, 'The previous agent run has not stopped.')
-          if (!ledger.finish(workerId, payload.value))
+          const exit = payload.value
+          if (!frames.before(() => ledger.finish(workerId, exit)))
             return fail(status.FAILED_PRECONDITION, 'The previous agent run is no longer current.')
           recovering = undefined
           lost()
@@ -1578,7 +1588,8 @@ export const makeAgentWorkerPool = (
           return
         }
         if (!validOutcome(payload.value)) return fail(status.INVALID_ARGUMENT, 'The worker sent an invalid agent outcome.')
-        if (payload.value.outcome !== AgentRunOutcome.UNCONFIRMED && !ledger.finish(workerId, payload.value))
+        const exit = payload.value
+        if (exit.outcome !== AgentRunOutcome.UNCONFIRMED && !frames.before(() => ledger.finish(workerId, exit)))
           return fail(status.FAILED_PRECONDITION, 'The agent run is no longer current.')
         clearTimeout(current.starting)
         clearTimeout(current.stopping)
@@ -1603,10 +1614,16 @@ export const makeAgentWorkerPool = (
         resuming = undefined
         lost()
         call.end()
-      } catch {
+      } catch (error) {
+        if (frames.again(error)) return
+        if (busy(error)) return fail(status.UNAVAILABLE, LEDGER_BUSY)
         fail(status.INVALID_ARGUMENT, 'The worker sent an invalid agent frame.')
       }
-    })
+    }
+    // Each frame asks the ledger before it changes anything (`frames.before`), but a hello's look at the runs owed.
+    const frames = framesInOrder(receive, () => fail(status.CANCELLED, 'The worker closed its agent stream.'), busy)
+    call.on('data', frames.push)
+    call.once('end', frames.end)
   }
 
   /** A worker as its streams say it: the latest's words, and whether it can take a task now. */
