@@ -5,17 +5,17 @@ import { join } from 'node:path'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import { Database, Ledger } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Effect, Fiber, Layer, Logger, Queue, Stream } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Logger, Queue, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
 import { Background, backgroundLayer } from '../src/Background'
 import { RuntimeConfig, WebCrypto } from '../src/Config'
-import { type End, FollowUps, type SessionEnd, SLOW_AGAIN, type TurnEnd } from '../src/FollowUps'
+import { type End, FollowUps, KEPT_DONE, type SessionEnd, SLOW_AGAIN, type TurnEnd } from '../src/FollowUps'
 import { Instance } from '../src/Instance'
 import type { LiveEvent } from '../src/Live'
 import { timestamp } from '../src/records'
-import { settle } from './support'
+import { settle, tick } from './support'
 
 /*
  * What follows from an end (FollowUps.ts), a turn's or a session's: owed in the transaction that makes it, given to each
@@ -322,6 +322,31 @@ describe('what follows a turn’s end', () => {
       assert.deepStrictEqual(module.done, ['before', 's1', 't1', 'after'])
       assert.deepStrictEqual(turnsOnly, ['t1'])
       assert.deepStrictEqual([...new Set((yield* keptAll).map((one) => one.state))], ['done'])
+    }).pipe(Effect.scoped, Effect.provide(launch())),
+  )
+
+  it.effect('sweeps what followed an end once it has been done a week, and nothing still owed', () =>
+    Effect.gen(function* () {
+      const projectId = yield* project
+      const followUps = yield* FollowUps
+      yield* keeping('Test.kept', [])
+      yield* followUps.resume
+      yield* end(projectId, ended('old'))
+      // As a launch that stopped before it gave it: owed still, however long ago.
+      yield* followUps.drop(yield* owe(projectId, ended('owed')))
+      yield* settle()
+      yield* TestClock.adjust(Duration.subtract(KEPT_DONE, Duration.days(1)))
+      yield* end(projectId, ended('newer'))
+      yield* settle()
+      yield* TestClock.adjust(Duration.days(2))
+      yield* tick('FollowUps.sweep')
+      assert.deepStrictEqual(
+        (yield* keptAll).map((one) => [one.subjectId, one.state]),
+        [
+          ['owed', 'claimed'],
+          ['newer', 'done'],
+        ],
+      )
     }).pipe(Effect.scoped, Effect.provide(launch())),
   )
 

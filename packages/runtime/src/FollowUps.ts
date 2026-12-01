@@ -17,8 +17,8 @@ import { change, timestamp } from './records'
  * then what a restart still needs, and nothing it may have done already. Those go first, in the order they were owed;
  * nothing of the new launch's, nor what its module hears on Live, runs beside them. So a crash between a change and what follows
  * from it loses nothing, and a test waits for what follows by settling the registry, not by looking until it shows.
- * Everything here is known to the registry from the moment it is owed until it is done. Live stays what happens now, for
- * the window and for what looks while work runs. First: a turn's end.
+ * Everything here is known to the registry from the moment it is owed until it is done, and kept a week after, to read how
+ * it went, then swept. Live stays what happens now, for the window and for what looks while work runs. First: a turn's end.
  */
 
 /** A turn's end, as Live says it and what follows from it is given it. */
@@ -61,6 +61,12 @@ const KINDS = [TURN_ENDED, SESSION_ENDED, CALL_CLOSED]
  * taken from it, and an earlier launch's is taken at the next (`resume`).
  */
 const LEASE_MILLIS = 5 * 60_000
+
+/** How long what followed from an end is kept once it is done, before it is swept (`FollowUps.sweep`). */
+export const KEPT_DONE = Duration.days(7)
+
+/** How often what was done that long ago is swept. */
+const SWEEP_EVERY = Duration.hours(1)
 
 /** What each end's work item keeps of it: all but its tag, which the work item's kind says. */
 const TurnKept = Schema.Struct({
@@ -351,6 +357,16 @@ export class FollowUps extends Context.Service<
           if (left.count === 0) return done(id)
           return Effect.forEach(takers, (reaction) => giveTo(reaction, end, left, afterRestart), { discard: true })
         })
+
+      /**
+       * What followed from an end, done longer ago than it is kept, goes. Nothing owed goes, an earlier launch's neither, nor
+       * one that failed as its end couldn't be read, which says what went wrong.
+       */
+      const sweep = Effect.gen(function* () {
+        const before = new Date(Date.parse(yield* timestamp) - Duration.toMillis(KEPT_DONE)).toISOString()
+        yield* sql`DELETE FROM work_items WHERE kind IN ${sql.in(KINDS)} AND state = 'done' AND updated_at < ${before}`
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not sweep what followed changes long done', cause)))
+      yield* background.every('FollowUps.sweep', SWEEP_EVERY, sweep)
 
       return FollowUps.of({
         owe: (projectId, end) =>
