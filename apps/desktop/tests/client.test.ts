@@ -26,7 +26,7 @@ import { RpcServer } from 'effect/rpc'
 import { afterEach, describe, expect, it } from 'vitest'
 import { waitFor } from '@althar/testing'
 
-import { connect, messageOf, newCommandId, receivePort } from '../src/renderer/data/client'
+import { connect, messageOf, newCommandId, receivePort, refusedHere } from '../src/renderer/data/client'
 import { fakeAgents } from '../src/runtime/fakeAgents'
 import { items } from './fixtures'
 import { repository } from './repository'
@@ -694,6 +694,28 @@ describe('messages', () => {
     expect(messageOf(new Error('RpcClientError: the port closed'))).toBe(
       "Althar's runtime didn't answer. If it keeps happening, restart Althar.",
     )
+  })
+
+  it('says a code in the window’s own words, whatever its home said, and one it has none for as the home said it', () => {
+    // A home of another release said it its own way: the window says what this release says of the code.
+    const merged = new ApiError({ reason: 'TaskRefused', message: 'Task merged', code: { _tag: 'TaskRefused', why: 'merged' } })
+    expect(messageOf(merged)).toBe('The task is merged.')
+    // A code a newer home added, or a fact of one this window doesn't know: the home's words.
+    expect(messageOf(new ApiError({ reason: 'PollClosed', message: 'That poll is closed.', code: { _tag: 'Unknown' } }))).toBe(
+      'That poll is closed.',
+    )
+    expect(
+      messageOf(new ApiError({ reason: 'TaskRefused', message: 'It’s archived.', code: { _tag: 'TaskRefused', why: 'unknown' } })),
+    ).toBe('It’s archived.')
+    // Never nothing.
+    expect(messageOf(new ApiError({ reason: 'Other', message: '' }))).toBe('Althar couldn’t do that.')
+    // Refused here before it went: its code, and the words it had before codes.
+    expect(refusedHere('ListEditors')).toMatchObject({
+      reason: 'HomeKeeps',
+      detail: 'ListEditors',
+      message: 'This home doesn’t take that from a window on another computer yet.',
+      code: { _tag: 'HomeKeeps', call: 'ListEditors' },
+    })
   })
 
   it('makes command ids as the contract has them', () => {

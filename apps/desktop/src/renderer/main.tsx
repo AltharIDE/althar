@@ -7,7 +7,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { StrictMode, startTransition, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import { API_VERSION_MISMATCH, ApiError } from '@althar/contracts'
+import { API_VERSION_MISMATCH, ApiError, errorWords } from '@althar/contracts'
 import { Launch, OpenFailed } from '@althar/ui/screens'
 
 import { hostForHome, receiveHomeConnection } from './data/homeConnection'
@@ -106,7 +106,14 @@ function WindowContent() {
   // A home's window, until it first connects: its name, and how connecting goes; where it couldn't, why, and Try again.
   // A home of another major version says so there, and which to update, rather than as this computer's own runtime.
   if (home !== null && home.current.kind !== 'local' && opened === null && window.althar.homes !== undefined)
-    return <HomeOpening host={window.althar} homes={window.althar.homes} home={home.current.home} problem={mismatch?.message ?? failed} />
+    return (
+      <HomeOpening
+        host={window.althar}
+        homes={window.althar.homes}
+        home={home.current.home}
+        problem={mismatch === null ? failed : errorWords(mismatch)}
+      />
+    )
   if (mismatch?.runtimeVersion !== undefined)
     return (
       <ApiVersionMismatchView

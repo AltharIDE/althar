@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react'
 import { ApiError, type AppSettings, type FinishedFolder, type FolderWait } from '@althar/contracts'
 import type { FinishedFolder as FolderRow, HeldFolder } from '@althar/ui/setup'
 
-import { canCall } from '../../data/client'
+import { canCall, messageOf } from '../../data/client'
 import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
@@ -111,7 +111,7 @@ export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFolders
           sizeChanged('worktrees')
           setError(
             failure instanceof ApiError && (failure.reason === 'ChangedSinceSeen' || failure.reason === 'TaskRefused')
-              ? failure.message
+              ? messageOf(failure)
               : text.failed,
           )
           void cache.invalidateQueries({ queryKey: keys.folders })

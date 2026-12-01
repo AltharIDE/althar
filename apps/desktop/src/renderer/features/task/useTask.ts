@@ -440,9 +440,9 @@ export const useTask = (threadId: string): TaskModel => {
     pickStarts: true,
     noted: (failure) => {
       if (failure instanceof ApiError && failure.reason === 'ConnectorFailed' && failure.why === 'unauthorized')
-        setHostSaid(failure.message)
+        setHostSaid(messageOf(failure))
       if (failure instanceof ApiError && (failure.reason === 'PushRefused' || failure.reason === 'GitFailed'))
-        setGitSaid({ message: failure.message, why: failure.why ?? null, detail: failure.detail ?? null })
+        setGitSaid({ message: messageOf(failure), why: failure.why ?? null, detail: failure.detail ?? null })
     },
   })
   const { snapshot, error } = conversation
