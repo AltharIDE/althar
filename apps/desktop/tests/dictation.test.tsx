@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Composer, DictationTray } from '@althar/ui'
+import { Composer, DictationTray } from '@althar/ui/composer'
 
 import type { DictationHost, DictationState } from '../src/renderer/data/services'
 import { microphonesOf, microphoneToUse } from '../src/renderer/shared/dictation/microphones'

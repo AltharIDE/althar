@@ -5,7 +5,7 @@ import { Activity } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { type AgentStatus, ApiError, type LimitCall, PAGE, type StuckStep, type ThreadSnapshot, nextGoal } from '@althar/contracts'
-import { TaskStatus, TrackStep } from '@althar/ui'
+import { TaskStatus, TrackStep } from '@althar/ui/foundations'
 
 import { text as stuckWords } from '../src/renderer/features/task/StuckCall'
 import { lookedOf, noOutputsOf, readsOf } from '../src/renderer/features/task/NoOutputsView'

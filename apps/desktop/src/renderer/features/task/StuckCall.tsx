@@ -1,5 +1,6 @@
 import type { AgentStatus, AttentionRequest, StuckStep } from '@althar/contracts'
-import { Code, type ModelInfo, Stuck, type StuckAttempt, type StuckWay } from '@althar/ui'
+import { Code, type ModelInfo } from '@althar/ui/primitives'
+import { Stuck, type StuckAttempt, type StuckWay } from '@althar/ui/thread'
 import { type ReactNode, useMemo, useState } from 'react'
 
 import type { StuckAnswer } from '../../data/client'
@@ -12,7 +13,7 @@ import { device } from '../../shared/device'
 import { clock } from '../../shared/time'
 import { saysMore } from '../../shared/WayOut'
 import { LimitCall, limitText } from './LimitCall'
-import { useHomeName } from '../homes/useHomes'
+import { useHomeName } from '../../shared/homeName'
 
 /*
  * A step of the task's plan that needs the person (docs/architecture/05):

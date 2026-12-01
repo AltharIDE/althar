@@ -1,5 +1,7 @@
 import type { AgentStatus, HeldForConnection, HeldForExternal, Queued } from '@althar/contracts'
-import { Brand, freesUpWords, heldBackWords, type PinnedDownload } from '@althar/ui'
+import { freesUpWords, heldBackWords } from '@althar/ui/chrome'
+import { Brand } from '@althar/ui/foundations'
+import { type PinnedDownload } from '@althar/ui/setup'
 
 import { device } from './device'
 
@@ -71,16 +73,18 @@ export const reconnectsWords = (held: HeldForConnection, at: (iso: string) => st
  */
 export const queuedWords = (queued: Queued, where: string = device.this) =>
   queued.worker !== undefined
-    ? workerWaitWords(queued.worker)
+    ? workerWaitWords(queued.worker, queued)
     : queued.held === undefined
       ? `Waiting · ${busyWords(queued, where)}`
       : heldBackWords(queued.held)
 
 /**
- * Work placed on one of the home's workers waits for that worker, which runs one task at a time, and for nothing of this
- * computer's: Waits for build-box.
+ * Work placed on one of the home's workers waits for that worker, and for nothing of this computer's: only while it is at
+ * its own number, as many at work there as it runs at once (an older release runs one). Said with how busy it is against
+ * that number: Waits for build-box · 3 of 3 at work.
  */
-export const workerWaitWords = (worker: string) => `Waits for ${worker}`
+export const workerWaitWords = (worker: string, load?: Pick<Queued, 'busy' | 'atOnce'>) =>
+  load === undefined ? `Waits for ${worker}` : `Waits for ${worker} · ${load.busy} of ${load.atOnce} at work`
 
 /** Why a task is held back, at length, for a hover: This Mac lets 1 agent work at a time, of your 4, until memory frees up. */
 export const heldWhyWords = ({ atOnce, configured, held }: Queued, where: string = device.This): string | undefined =>
@@ -109,7 +113,7 @@ export const upNextWords = (place: number) => `${place === 1 ? 'First' : ordinal
 /** How busy this computer's agents are, as work that waits for one says it: a count, never the tasks. */
 export const busyWords = ({ busy, atOnce, worker }: Queued, _where: string = device.this) =>
   worker !== undefined
-    ? workerWaitWords(worker)
+    ? workerWaitWords(worker, { busy, atOnce })
     : busy > atOnce
       ? `${busy} agents busy, ${atOnce} at a time`
       : `${busy} ${busy === 1 ? 'agent' : 'agents'} busy`

@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 
 import type { ChangeTarget, ProjectRepository } from '@althar/contracts'
-import { UpstreamOffer } from '@althar/ui'
+import { UpstreamOffer } from '@althar/ui/setup'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'

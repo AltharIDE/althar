@@ -2,7 +2,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
 import type { BoardCall, BoardSnapshot, BoardTask } from '@althar/contracts'
-import { ArtifactTile, BoardCard, TaskStatus } from '@althar/ui'
+import { ArtifactTile, BoardCard } from '@althar/ui/board'
+import { TaskStatus } from '@althar/ui/foundations'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'

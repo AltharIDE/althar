@@ -344,11 +344,13 @@ export interface WorkerCapacity {
   readonly cpuCores: number
   readonly freeMemoryMib: number
   readonly freeDiskMib: number
+  /** All the memory its runs may use, free or not; none from an older worker, which doesn't say. */
+  readonly totalMemoryMib?: number
 }
 
 const capacityOf = (reported: AgentWorkerCapacity | undefined): WorkerCapacity | undefined => {
   if (reported === undefined) return undefined
-  const { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib } = reported
+  const { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, totalMemoryMib } = reported
   if (
     (platform !== 'linux' && platform !== 'macos' && platform !== 'windows') ||
     (architecture !== 'x64' && architecture !== 'arm64') ||
@@ -356,7 +358,7 @@ const capacityOf = (reported: AgentWorkerCapacity | undefined): WorkerCapacity |
     cpuCores > 65_535
   )
     return undefined
-  return { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib }
+  return { platform, architecture, cpuCores, freeMemoryMib, freeDiskMib, ...(totalMemoryMib > 0 ? { totalMemoryMib } : {}) }
 }
 
 export interface AvailableAgentWorker {

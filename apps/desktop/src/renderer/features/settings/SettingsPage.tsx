@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 
 import { type AgentStatus, MOST_AT_ONCE } from '@althar/contracts'
+import { fewerOf, UpdateReady } from '@althar/ui/chrome'
+import { EdgeSpot, Icon } from '@althar/ui/foundations'
+import { Choices, LinkButton, Segmented, Problem } from '@althar/ui/primitives'
 import {
   AboutHeader,
   AgentInstall,
@@ -10,7 +13,6 @@ import {
   AgentTabList,
   AgentTabPanel,
   AgentTabs,
-  Choices,
   CoAuthor,
   CoAuthorFace,
   DictationSettings,
@@ -18,11 +20,7 @@ import {
   EdgeHere,
   EdgeMini,
   EdgePlaces,
-  EdgeSpot,
-  fewerOf,
-  Icon,
   KeepAwake,
-  LinkButton,
   SettingGroup,
   NotificationSettings,
   NotificationSound,
@@ -30,7 +28,6 @@ import {
   OpenFilesIn,
   ReviewSeal,
   ReviewSealGlyph,
-  Segmented,
   SettingList,
   SettingRow,
   SettingsLayout,
@@ -41,9 +38,7 @@ import {
   TaskFolderPlace,
   TaskFolders,
   taskFoldersText,
-  UpdateReady,
-  Problem,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
 import altharFace from '../../../../resources/faces/althar-ai.svg'
 import type { AccentSource, Appearance } from '../../../main/appPreferences'

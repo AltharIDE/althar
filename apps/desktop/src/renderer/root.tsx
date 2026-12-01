@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { HoverCardProvider } from '@althar/ui'
+import { HoverCardProvider } from '@althar/ui/primitives'
 import { createRootRouteWithContext, Outlet, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect } from 'react'
 

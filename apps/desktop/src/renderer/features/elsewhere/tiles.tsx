@@ -1,5 +1,6 @@
 import type { Elsewhere, ElsewhereConversation, ElsewhereSetup, ElsewhereWorktree, OtherTool } from '@althar/contracts'
-import { Brand, Icon, type OtherToolItem, type OtherToolTile } from '@althar/ui'
+import { Brand, Icon } from '@althar/ui/foundations'
+import { type OtherToolItem, type OtherToolTile } from '@althar/ui/setup'
 
 import { shortFolder } from '../../shared/folders'
 import { ago } from '../../shared/time'

@@ -2,7 +2,8 @@ import { useQueries, useQueryClient } from '@tanstack/react-query'
 import { useState, useSyncExternalStore } from 'react'
 
 import type { AccessReason, ConnectionCheck, ConnectionList, Service } from '@althar/contracts'
-import { FirstConnections, type FirstConnectionsService, LinkButton } from '@althar/ui'
+import { LinkButton } from '@althar/ui/primitives'
+import { FirstConnections, type FirstConnectionsService } from '@althar/ui/setup'
 
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/services'

@@ -1,4 +1,4 @@
-import type { Room } from '@althar/ui'
+import type { Room } from '@althar/ui/foundations'
 
 import type { Client } from '../../data/client'
 import type { Section } from '../settings/sections'

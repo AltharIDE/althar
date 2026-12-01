@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 
-import type { LaunchStep, ModelInfo } from '@althar/ui'
+import type { LaunchStep } from '@althar/ui/coordinator'
+import type { ModelInfo } from '@althar/ui/primitives'
 
 import { useModels } from '../data/models'
 import { reads } from '../data/reads'

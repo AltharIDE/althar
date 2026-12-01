@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import type { ThreadItem, ThreadSnapshot } from '@althar/contracts'
-import { type BehindText, type BehindWait, freesUpWords, type Heard, type ListenSource } from '@althar/ui'
+import { freesUpWords } from '@althar/ui/chrome'
+import { type BehindText, type BehindWait, type Heard, type ListenSource } from '@althar/ui/composer'
 
 import { productBrand } from '../../shared/products'
 import type { ArrivalContent } from '../../shared/thread'

@@ -1220,6 +1220,8 @@ export const workerExecution = (
           connected: true,
           busy: worker.busy || workspaceId !== undefined || (worker.running ?? 0) > 0,
           ...(worker.sideBySide === true ? { sideBySide: true } : {}),
+          // Side by side, it is busy only while it updates.
+          ...(worker.sideBySide === true && worker.busy ? { updating: true } : {}),
           ...(worker.capacity === undefined ? {} : { capacity: worker.capacity }),
           providers: [...new Set(worker.capabilities.map(({ providerId }) => providerId))],
           projectIds,

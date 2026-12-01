@@ -1,12 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import type { HomeUpdateOffer, HomeUpdateRun } from '@althar/ui/screens'
 
 import {
   LAST_WITHOUT_MAKING_PROJECTS,
   releaseBrings,
   type HomeSetup,
-  type HomeState,
   type HomeUpdateCheck,
   type HomesHost,
   type HomesOverview,
@@ -15,7 +14,7 @@ import {
 } from '../../../homes'
 
 import { useServices } from '../../data/services'
-import { device } from '../../shared/device'
+import { useFollowed, useHomeName, useHomeState } from '../../shared/homeName'
 
 /*
  * What the window's homes share: where its own home stands, what main knows
@@ -28,32 +27,8 @@ export const homeProblem = (error: unknown) =>
     ? error.message.replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '')
     : 'The home connection could not be changed. Try again.'
 
-/** A slower first read never replaces a newer event: shared by the window's home and the overview. */
-const useFollowed = <A>(read: (() => Promise<A>) | undefined, follow: ((listener: (value: A) => void) => () => void) | undefined) => {
-  const [value, setValue] = useState<A | null>(null)
-  useEffect(() => {
-    if (read === undefined || follow === undefined) return
-    let live = true
-    let events = 0
-    const off = follow((next) => {
-      events++
-      if (live) setValue(next)
-    })
-    const readAt = events
-    void read()
-      .then((next) => {
-        if (live && events === readAt) setValue(next)
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-      off()
-    }
-  }, [read, follow])
-  return value
-}
-
-export const useHomeState = (homes: HomesHost | undefined): HomeState | null => useFollowed(homes?.state, homes?.onState)
+// The window's own home, by its state and its name: what several features say of where things are (shared/homeName.ts).
+export { useHomeName, useHomeState }
 
 /** The launcher a home's SSH connection runs where none is saved for it (transport-node's sshArguments): where Althar installs one. */
 export const USUAL_LAUNCHER = '"${XDG_DATA_HOME:-$HOME/.local/share}/althar-host-program/launcher"'
@@ -188,18 +163,6 @@ export const useHomeUpdating = (
     onCancelUpdate: () => setRunning('idle'),
     onCheckAgain: reconnect,
   }
-}
-
-/**
- * The home the window is on, as its words name it: another computer's by its
- * name (runner-1), this one's as this computer is named (this Mac).
- */
-export const useHomeName = (): { readonly remote: boolean; readonly name: string } => {
-  const { client, host } = useServices()
-  const state = useHomeState(host.homes)
-  const remote = client.connection !== undefined
-  if (!remote) return { remote, name: device.this }
-  return { remote, name: state !== null && state.current.kind !== 'local' ? state.current.home.name : 'this home' }
 }
 
 /** Every home, as main knows it; null until first read. */

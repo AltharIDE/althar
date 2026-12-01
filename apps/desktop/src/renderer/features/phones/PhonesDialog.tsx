@@ -1,4 +1,5 @@
-import { Dialog, Notice, PairPhone, PhoneList } from '@althar/ui'
+import { Dialog, Notice } from '@althar/ui/primitives'
+import { PairPhone, PhoneList } from '@althar/ui/setup'
 
 import { useNow } from '../../shared/time'
 import { phoneOf, usePairedPhones, usePairing } from './usePairing'

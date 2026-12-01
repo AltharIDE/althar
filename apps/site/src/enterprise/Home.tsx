@@ -1,4 +1,5 @@
-import { BrandMark, LiveDot } from '@althar/ui'
+import { BrandMark } from '@althar/ui/foundations'
+import { LiveDot } from '@althar/ui/primitives'
 import { useEffect, useRef } from 'react'
 
 import { LINE } from '../content/facts'

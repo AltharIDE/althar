@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type ConnectionList, type HostRepository, type ProjectRepository } from '@althar/contracts'
-import { Brand, ChangeTarget, HostReach } from '@althar/ui'
+import { Brand, ChangeTarget, HostReach } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
 import type { Opening } from '../src/renderer/features/connections/ConnectDialog'

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 import type { FinderQuery, SearchDocument } from '@althar/contracts'
 
 import { reads } from '../../data/reads'

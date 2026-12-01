@@ -1,4 +1,5 @@
-import { type FleetUpdate, type UpdateRow, updateReadyText, WORKER_UPDATE_COMMAND } from '@althar/ui'
+import { type UpdateRow, updateReadyText } from '@althar/ui/chrome'
+import { type FleetUpdate, WORKER_UPDATE_COMMAND } from '@althar/ui/setup'
 import { type HomeUpdateOffer, homeWelcomeText } from '@althar/ui/screens'
 
 import type { UpdateModel } from '../../shared/useUpdate'

@@ -3,8 +3,8 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { type AgentStatus, ApiError, type HomeWorker } from '@althar/contracts'
-import { EdgeSpot } from '@althar/ui'
+import { type AgentStatus, ApiError, type HomeWorker, type HomeWorkers } from '@althar/contracts'
+import { EdgeSpot } from '@althar/ui/foundations'
 
 import { DEFAULT_PREFERENCES } from '../src/main/appPreferences'
 import { CODE_GRACE, CONNECT_DEADLINE, CONNECT_GRACE } from '../src/renderer/features/settings/useAddWorker'
@@ -745,18 +745,28 @@ describe('the Settings tab', () => {
       projects: [{ id: 'p1', name: 'Meridian' }],
       task: null,
     }
+    // At work on two tasks side by side, of the three it takes.
+    const login = { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Meridian' }
     const working = {
       ...free,
       workerId: `wrk_${'2'.repeat(32)}`,
-      busy: true,
-      task: { taskId: 't1', threadId: 'thr_1', title: 'Fix the login redirect', project: 'Meridian' },
+      busy: false,
+      tasks: [login, { taskId: 't2', threadId: 'thr_2', title: 'Sidebar row shows its load', project: 'Meridian' }],
+      atOnce: { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } },
+      task: login,
     }
     const away = { workerId: `wrk_${'3'.repeat(32)}`, connected: false, busy: false, providers: [], projects: [], task: null }
-    let workers = [free, working, away]
+    let workers: Array<HomeWorker> = [free, working, away]
     const { client } = fakeClient({
       getWorkers: vi.fn(async () => ({ enabled: true, workers })),
       removeWorker: vi.fn(async (id: string) => {
         workers = workers.filter((one) => one.workerId !== id)
+      }),
+      // The home keeps a worker's number, and reads say it from then on.
+      setWorkerAgentsAtOnce: vi.fn(async ({ workerId: id, count }: { readonly workerId: string; readonly count: number | null }) => {
+        workers = workers.map((one) =>
+          one.workerId !== id || one.atOnce === undefined ? one : { ...one, atOnce: { ...one.atOnce, own: count, count: count ?? 3 } },
+        )
       }),
     })
     withServices(<Settings at="computers" />, client)
@@ -767,7 +777,7 @@ describe('the Settings tab', () => {
     expect(tile.textContent).toContain('Linux · arm64 · 8 cores')
     expect(tile.textContent).toContain('Free')
     expect(tile.textContent).toContain('12.4 GB')
-    expect(within(page).getByRole('button', { name: /Linux worker 222222/ }).textContent).toContain('Fix the login redirect · Meridian')
+    expect(within(page).getByRole('button', { name: /Linux worker 222222/ }).textContent).toContain('2 of 3 at work')
     expect(within(page).getByRole('button', { name: /Linux worker 333333/ }).textContent).toContain('Offline')
 
     // Opened out: what it is, the agents it can run and its projects; taken out once the person says so, off the list at once.
@@ -782,9 +792,196 @@ describe('the Settings tab', () => {
     expect(within(page).queryByRole('button', { name: /Linux worker 111111/ })).toBeNull()
     expect(within(page).getByRole('button', { name: /Linux worker 222222/ })).toBeTruthy()
 
-    // One at work keeps its task: its Remove waits for it.
+    // One at work keeps its tasks: its Remove waits for them. Each opens from it, and its own Agents at once changes at once.
     await userEvent.click(within(page).getByRole('button', { name: /Linux worker 222222/ }))
     expect((within(page).getByRole('button', { name: 'Remove Linux worker 222222' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(within(page).getByText('Fix the login redirect · Meridian')).toBeTruthy()
+    expect(within(page).getByText('Sidebar row shows its load · Meridian')).toBeTruthy()
+    const count = within(page).getByRole('slider', { name: 'Agents at once' })
+    count.focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(client.setWorkerAgentsAtOnce).toHaveBeenCalledWith({ workerId: working.workerId, count: 4 })
+    expect(await within(page).findByText('Its tests may slow down')).toBeTruthy()
+  })
+
+  it('keep a worker’s Agents at once as chosen over older reads, and put back only the worker whose change failed', async () => {
+    const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
+    const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
+    const sideBySide = (n: string): HomeWorker => ({
+      workerId: `wrk_${n.repeat(32)}`,
+      connected: true,
+      busy: false,
+      tasks: [],
+      atOnce,
+      capacity,
+      providers: ['codex'],
+      projects: [],
+      task: null,
+    })
+    const one = sideBySide('4')
+    const two = sideBySide('5')
+    // The home's reads stay as they were before any change: an older read on its way, whenever it lands.
+    const workers = [one, two]
+    const answers: Array<{ readonly workerId: string; readonly settle: (error?: Error) => void }> = []
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, workers })),
+      setWorkerAgentsAtOnce: vi.fn(
+        ({ workerId }: { readonly workerId: string }) =>
+          new Promise<void>((resolve, reject) => {
+            answers.push({ workerId, settle: (error) => (error === undefined ? resolve() : reject(error)) })
+          }),
+      ),
+    })
+    const services = servicesFor(client, fakeHost())
+    render(<ServicesProvider value={services}>{<Settings at="computers" />}</ServicesProvider>)
+    const { cache } = services
+    const page = screen.getByRole('main')
+    const slider = () => within(page).getByRole('slider', { name: 'Agents at once' })
+    const open = async (worker: HomeWorker) => {
+      const back = within(page).queryByRole('button', { name: 'Computers' })
+      if (back !== null) await userEvent.click(back)
+      await userEvent.click(await within(page).findByRole('button', { name: new RegExp(worker.workerId.slice(-6)) }))
+    }
+
+    // Raised on the first, then on the second, both still on their way.
+    await open(one)
+    slider().focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    await open(two)
+    slider().focus()
+    await userEvent.keyboard('{ArrowRight}{ArrowRight}')
+    expect(slider().getAttribute('aria-valuenow')).toBe('5')
+    // An older read lands meanwhile: each stays as chosen.
+    await act(async () => {
+      await cache.refetchQueries({ queryKey: keys.workers })
+    })
+    expect(slider().getAttribute('aria-valuenow')).toBe('5')
+    await open(one)
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+
+    // The second is kept, and the first refused after it: only the first goes back, and says why.
+    const latestFor = (workerId: string) => answers.filter((answer) => answer.workerId === workerId).at(-1)
+    workers[1] = { ...two, atOnce: { ...atOnce, own: 5, count: 5 } }
+    await act(async () => latestFor(two.workerId)?.settle())
+    await act(async () => latestFor(one.workerId)?.settle(new Error('The home couldn’t keep it.')))
+    await waitFor(() => expect(slider().getAttribute('aria-valuenow')).toBe('3'))
+    expect(await within(page).findByText('The home couldn’t keep it.')).toBeTruthy()
+    await open(two)
+    expect(slider().getAttribute('aria-valuenow')).toBe('5')
+  })
+
+  it('keep a worker’s reset to its default over a read of the change before it, until a read after the reset says it', async () => {
+    const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
+    const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
+    const worker: HomeWorker = {
+      workerId: `wrk_${'6'.repeat(32)}`,
+      connected: true,
+      busy: false,
+      tasks: [],
+      atOnce,
+      capacity,
+      providers: ['codex'],
+      projects: [],
+      task: null,
+    }
+    // What the home has kept, as each read finds it.
+    let kept: HomeWorker = worker
+    const answers: Array<(error?: Error) => void> = []
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => ({ enabled: true, workers: [kept] })),
+      setWorkerAgentsAtOnce: vi.fn(
+        () => new Promise<void>((resolve, reject) => answers.push((error) => (error === undefined ? resolve() : reject(error)))),
+      ),
+    })
+    const services = servicesFor(client, fakeHost())
+    render(<ServicesProvider value={services}>{<Settings at="computers" />}</ServicesProvider>)
+    const page = screen.getByRole('main')
+    await userEvent.click(await within(page).findByRole('button', { name: /666666/ }))
+    const slider = () => within(page).getByRole('slider', { name: 'Agents at once' })
+    // Raised to four, then back to its default of three, both still on their way.
+    slider().focus()
+    await userEvent.keyboard('{ArrowRight}')
+    await userEvent.keyboard('{ArrowLeft}')
+    expect(slider().getAttribute('aria-valuenow')).toBe('3')
+    expect(client.setWorkerAgentsAtOnce).toHaveBeenLastCalledWith({ workerId: worker.workerId, count: null })
+    // The home kept the four, and its read lands while the reset is on its way: the slider stays at the default.
+    kept = { ...worker, atOnce: { ...atOnce, own: 4, count: 4 } }
+    await act(async () => answers[0]?.())
+    await act(async () => {
+      await services.cache.refetchQueries({ queryKey: keys.workers })
+    })
+    expect(slider().getAttribute('aria-valuenow')).toBe('3')
+    // The reset is kept, and a read after it says so.
+    kept = worker
+    await act(async () => answers[1]?.())
+    await waitFor(() => expect(slider().getAttribute('aria-valuenow')).toBe('3'))
+    // Another read later still: nothing moves it.
+    await act(async () => {
+      await services.cache.refetchQueries({ queryKey: keys.workers })
+    })
+    expect(slider().getAttribute('aria-valuenow')).toBe('3')
+  })
+
+  it('settle a worker’s Agents at once on the next read after a missed one, and follow a change made elsewhere', async () => {
+    const capacity = { platform: 'linux', architecture: 'arm64', cpuCores: 8, freeMemoryMib: 12_697, freeDiskMib: 90_000 } as const
+    const atOnce = { count: 3, own: null, machine: { count: 3, cores: 8, memory: 16 } }
+    const worker: HomeWorker = {
+      workerId: `wrk_${'7'.repeat(32)}`,
+      connected: true,
+      busy: false,
+      tasks: [],
+      atOnce,
+      capacity,
+      providers: ['codex'],
+      projects: [],
+      task: null,
+    }
+    let kept: HomeWorker = worker
+    let readFails = false
+    const { client } = fakeClient({
+      getWorkers: vi.fn(async () => {
+        if (readFails) throw new Error('The home didn’t answer.')
+        return { enabled: true, workers: [kept] }
+      }),
+      setWorkerAgentsAtOnce: vi.fn(async ({ count }: { readonly count: number | null }) => {
+        kept = { ...worker, atOnce: { ...atOnce, own: count, count: count ?? 3 } }
+        // The read right after it is kept fails.
+        readFails = true
+      }),
+    })
+    const services = servicesFor(client, fakeHost())
+    render(<ServicesProvider value={services}>{<Settings at="computers" />}</ServicesProvider>)
+    const page = screen.getByRole('main')
+    await userEvent.click(await within(page).findByRole('button', { name: /777777/ }))
+    const slider = () => within(page).getByRole('slider', { name: 'Agents at once' })
+    slider().focus()
+    await userEvent.keyboard('{ArrowRight}')
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    await waitFor(() => expect(client.getWorkers).toHaveBeenCalledTimes(2))
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    // Its projects picked meanwhile, written into what was last read, which still says three, as picking projects does: no
+    // read of the home's, so the slider stays at four.
+    await act(async () => {
+      services.cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
+        was === undefined ? was : { ...was, workers: was.workers.map((one) => ({ ...one, projects: [{ id: 'p1', name: 'Meridian' }] })) },
+      )
+      // The cache tells what reads it on a timer of its own: let that go.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    // The next read lands: it says four, as kept.
+    readFails = false
+    await act(async () => {
+      await services.cache.refetchQueries({ queryKey: keys.workers })
+    })
+    expect(slider().getAttribute('aria-valuenow')).toBe('4')
+    // Changed to two elsewhere, by another window or an agent: the next read shows it.
+    kept = { ...worker, atOnce: { ...atOnce, own: 2, count: 2 } }
+    await act(async () => {
+      await services.cache.refetchQueries({ queryKey: keys.workers })
+    })
+    await waitFor(() => expect(slider().getAttribute('aria-valuenow')).toBe('2'))
   })
 
   it('in a window on a Linux home over SSH, name that home, take workers out as its operator, and give its own commands', async () => {

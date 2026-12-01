@@ -12,7 +12,9 @@ import { SqlClient } from 'effect/sql'
 
 import { Changes } from '../Changes'
 import { NotFound } from '../errors'
+import { Busy } from '../Busy'
 import { RuntimeConfig } from '../Config'
+import { withLoads } from '../homeWorkers'
 import { Instance } from '../Instance'
 import { Issues } from '../Issues'
 import { Projects } from '../Projects'
@@ -52,6 +54,7 @@ export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiK
     const instance = yield* Instance
     const sql = yield* SqlClient.SqlClient
     const config = yield* RuntimeConfig
+    const busy = yield* Busy
     const issues = yield* Issues
     const pullRequests = yield* Changes
     return {
@@ -87,13 +90,14 @@ export const plansHandlers = ({ sender, actorId, api, envelope, issueFor }: ApiK
             }
             let repositoryLimit: number | undefined
             if (workerId !== undefined) {
-              const available = config.workers?.list(projectId) ?? []
+              // Judged as Runs on judges them: a side-by-side worker at its number takes no pick of any free worker.
+              const available = withLoads(config.workers?.list(projectId) ?? [], yield* busy.workers.pipe(Effect.orDie))
               const worker = workerId === 'auto' ? automaticWorker(available, steps) : available.find((one) => one.workerId === workerId)
               const message = aside
                 ? 'An aside runs on the home.'
                 : workerId === 'auto' && worker === undefined
                   ? automaticWorkerUnavailable
-                  : // Picked by name, a worker at work on another task takes it anyway: it waits in Up next for the worker.
+                  : // Picked by name, a worker with no room now takes it anyway: it waits in Up next for the worker.
                     workerProblem(worker, steps, 1, workerId !== 'auto')
               if (message !== undefined) return yield* new ApiError({ reason: 'Invalid', message })
               repositoryLimit =

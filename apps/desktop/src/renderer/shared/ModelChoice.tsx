@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react'
 
 import type { AgentStatus } from '@althar/contracts'
-import { type ModelInfo, ModelBrowser, modelBrowserText, ModelPick, type ModelPickText, modKey } from '@althar/ui'
+import { ModelBrowser, modelBrowserText, ModelPick, type ModelPickText } from '@althar/ui/composer'
+import { modKey } from '@althar/ui/foundations'
+import { type ModelInfo } from '@althar/ui/primitives'
 
 import { useModels, useSetDefaultEffort, useSetModelBlocked } from '../data/models'
 import {

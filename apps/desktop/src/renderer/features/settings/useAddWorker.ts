@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { HomeWorkers } from '@althar/contracts'
-import type { WorkerCodeView, WorkerSetupView } from '@althar/ui'
+import type { WorkerCodeView, WorkerSetupView } from '@althar/ui/setup'
 
 import type { SshHomeTarget } from '../../../homes'
 import { WORKER_STEPS, type WorkerCheck, type WorkerReleaseState, type WorkerSetup } from '../../../workers'

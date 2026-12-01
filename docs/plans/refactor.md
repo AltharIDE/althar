@@ -116,7 +116,9 @@ Guard the wire and remove the busywork that made every later step expensive.
   `Api.ts` composes them and checks the whole with `satisfies ApiHandlers`.
 - **1.4 Queries by screen (M, medium risk).** Items, thread, board, home,
   standing and feed, behind the same service, with one watcher that writes
-  cards.
+  cards. Landed: each screen's reads a module of `packages/runtime/src/queries/`
+  on a kit of what several share, which `Queries.ts` composes, under the size
+  gate like every other file.
 - **1.5 Screen reads off the main thread (M, high risk).** To the read workers,
   with an eye on their 32-job queue. Its own item, because it changes timing.
 - **1.6 A desktop client derived from the RPC groups (M).** Hand-written code
@@ -184,6 +186,7 @@ work in flight follows, rather than a refactor under it.
 | Code-host and agent name comparisons in the runtime | 62 and 58 | `measures.json` |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Places that write a status | 26 node attempts, 21 attention requests, 12 tasks | `measures.json` |
+| Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
 | Lines with no coverage gate | about 43k | by hand |
@@ -194,6 +197,14 @@ work in flight follows, rather than a refactor under it.
   scripts that can be run again on a newer main. After it, no runtime module
   is on a value import cycle, one new call adds no line to a test stub, and
   adding a migration is one file.
+- **The second pull request** does 1.4, the first slice of 1.6, and 1.10. The
+  screens' reads are a module each under `packages/runtime/src/queries/`, with
+  one watcher that writes the board's cards. The window's client makes a method
+  of every call from the contract, so a new call needs no edit there; the 233
+  methods still written by hand are a count that only falls. The kit is imported
+  by area, with no root entry; lint holds its layers, with 19 imports across
+  parts listed as exceptions; and its unused parts are gone. The window's
+  features import each other 214 times, a count that only falls.
 - **Left from Phase 0:**
   - Still closed to unknown members: products outside `ListConnections`, nudge
     kinds, a notice's step kind, a task's phase and tool-call kinds. Clients
@@ -204,4 +215,5 @@ work in flight follows, rather than a refactor under it.
   - Windows' smoke test doesn't skip a lapsed quarantine.
   - `shared.ts` in the contract is 2,721 lines: what two or more areas use,
     which 1.2 and 2.4 should thin.
-- **Next:** 1.2 on its own, then 1.4, and 2.1's thin registry beside them.
+- **Next:** 1.2 on its own; the rest of 1.6, one feature at a time; 1.9; and
+  2.1's thin registry beside them.

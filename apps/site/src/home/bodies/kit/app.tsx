@@ -3,24 +3,19 @@ import {
   Board,
   BoardColumn,
   type BoardFolds,
-  BoardLane,
   BoardList,
   CallCard,
-  EdgeSheet,
-  Island,
-  type IslandSaying,
   NextRow,
-  ProjectTabs,
   SettledRow,
-  TaskLaunch,
-  type TaskLaunchProps,
-  type LaunchStep,
-  type ModelInfo,
-  TaskStatus,
   WorkCard,
   type WorkCardProps,
-  ModelPick,
-} from '@althar/ui'
+} from '@althar/ui/board'
+import { ProjectTabs } from '@althar/ui/chrome'
+import { ModelPick } from '@althar/ui/composer'
+import { TaskLaunch, type TaskLaunchProps, type LaunchStep } from '@althar/ui/coordinator'
+import { BoardLane, TaskStatus } from '@althar/ui/foundations'
+import { EdgeSheet, Island, type IslandSaying } from '@althar/ui/home'
+import { type ModelInfo } from '@althar/ui/primitives'
 import { Fragment, type ReactNode } from 'react'
 
 import s from './app.module.css'

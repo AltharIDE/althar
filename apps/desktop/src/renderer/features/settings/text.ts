@@ -1,4 +1,5 @@
-import { chord, type CoAuthorCommit, keys, modKey, type ReviewSealSample } from '@althar/ui'
+import { chord, keys, modKey } from '@althar/ui/foundations'
+import { type CoAuthorCommit, type ReviewSealSample } from '@althar/ui/setup'
 
 import { device, platform } from '../../shared/device'
 

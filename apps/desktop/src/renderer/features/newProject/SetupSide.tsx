@@ -1,15 +1,10 @@
 import type { ReactNode } from 'react'
 
 import type { Service } from '@althar/contracts'
+import { BrandMark, Icon } from '@althar/ui/foundations'
+import { Button, LinkButton, Menu, MenuItem, Select } from '@althar/ui/primitives'
 import {
-  BrandMark,
-  Button,
-  Icon,
-  LinkButton,
-  Menu,
-  MenuItem,
   NewRepositoryFields,
-  Select,
   SetupConnectRow,
   SetupDrop,
   SetupFixed,
@@ -20,7 +15,7 @@ import {
   SetupSource,
   SetupWays,
   SetupZone,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
 import { device } from '../../shared/device'
 import { ConnectFlow } from '../connections/ConnectFlow'

@@ -612,6 +612,50 @@ describe('a task that ends in a pull request', () => {
     }).pipe(Effect.provide(runtimeWith({ github }, ':memory:', Duration.minutes(1))))
   })
 
+  it.live('waits for the host to confirm the queue’s build before it tells of a sendback, never of a parent’s checks', () => {
+    const { working, bare } = hosted()
+    const github = makeFakeService({
+      pushUrl: () => bare,
+      checksOn: (sha) =>
+        // The removal named a parent of the build: its checks aren't the queue's, and main passes the job it failed.
+        sha === 'parent-sha'
+          ? [{ name: 'lint', state: 'failed', log: 'parent lint', url: 'https://example.com/jobs/7' }]
+          : sha === 'group-sha'
+            ? [{ name: 'test', state: 'failed', log: 'FAIL limit.test.ts', url: 'https://example.com/jobs/8' }]
+            : sha === 'main-0' || sha === 'main'
+              ? [
+                  { name: 'lint', state: 'passed' },
+                  { name: 'test', state: 'passed' },
+                ]
+              : undefined,
+    })
+    github.addRepository(['meridian', 'api'])
+    github.mergeQueue()
+    return Effect.gen(function* () {
+      yield* connect('github', HOST)
+      const projectId = yield* ask(working, 'Add a retry. [coordinator:plan-no-review] [coordinator:plan] [lead:finish] [lead:edit]')
+      const [ready] = yield* until(cards(projectId), (all) => all[0]?.phase === 'ready')
+      const taskId = ready?.taskId ?? ''
+      const number = ready?.change?.number ?? 0
+      const changes = yield* Changes
+      yield* changes.merge(taskId, ready?.change?.head ?? '')
+      // GitHub didn't answer the question that would confirm the build: the removal's parent stands, unconfirmed.
+      github.queueCommit(number, 'parent-sha', true)
+      github.dequeue(number, 'checks')
+      yield* changes.refresh(taskId)
+      const said = (all: ReadonlyArray<Record<string, unknown>>) =>
+        all.filter((notice) => typeof notice['title'] === 'string' && notice['title'].startsWith('The merge queue took'))
+      assert.lengthOf(said(yield* notices(ready?.threadId ?? '')), 0, 'nothing is told of a build its host didn’t confirm')
+      // On a later read GitHub answers, naming the build itself: the sendback is told of it, and only of it.
+      github.queueCommit(number, 'group-sha')
+      yield* changes.refresh(taskId)
+      const line = 'The merge queue took PR #1 out: test failed.'
+      const heard = yield* until(notices(ready?.threadId ?? ''), (all) => all.some((notice) => notice['title'] === line))
+      assert.lengthOf(said(heard), 1)
+      assert.notInclude(JSON.stringify(heard), 'parent lint')
+    }).pipe(Effect.provide(runtimeWith({ github }, ':memory:', Duration.minutes(1))))
+  })
+
   it.live('reports a sendback that fails on the default branch too, where its only job fails', () => {
     const { working, bare } = hosted()
     const github = makeFakeService({

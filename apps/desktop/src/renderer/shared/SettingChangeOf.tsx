@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
-import { SettingChange, Problem } from '@althar/ui'
+import { SettingChange } from '@althar/ui/coordinator'
+import { Problem } from '@althar/ui/primitives'
 
 import { messageOf } from '../data/client'
 import { useServices } from '../data/services'

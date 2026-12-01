@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Notice } from '@althar/ui'
+import { Notice } from '@althar/ui/primitives'
 
 import type { Host } from '../../data/services'
 

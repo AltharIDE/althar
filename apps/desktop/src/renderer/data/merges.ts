@@ -2,7 +2,7 @@ import { type Mutation, useMutation, useMutationState } from '@tanstack/react-qu
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { type BoardTask, type ChangeSummary, queuedToMerge } from '@althar/contracts'
-import type { MergeStanding } from '@althar/ui'
+import type { MergeStanding } from '@althar/ui/primitives'
 
 import { messageOf } from './client'
 import { useServices } from './services'

@@ -1,19 +1,7 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
-import {
-  Button,
-  Dialog,
-  Icon,
-  IconButton,
-  LinkButton,
-  ListMotion,
-  LiveDot,
-  Menu,
-  MenuItem,
-  MenuSeparator,
-  Problem,
-  ProjectMark,
-  Spinner,
-} from '@althar/ui'
+import { Icon, ProjectMark } from '@althar/ui/foundations'
+import { ListMotion } from '@althar/ui/lib'
+import { Button, Dialog, IconButton, LinkButton, LiveDot, Menu, MenuItem, MenuSeparator, Problem, Spinner } from '@althar/ui/primitives'
 
 import type { HomeProjects, HomeState, HomesHost, HomesOverview, RemoteHome } from '../../../homes'
 import { kitInk } from '../../shared/inks'

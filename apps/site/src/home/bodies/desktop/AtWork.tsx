@@ -1,18 +1,6 @@
-import {
-  AcceptCard,
-  type BoardFolds,
-  BoardLane,
-  ChromeButton,
-  NextRow,
-  Outcome,
-  Room,
-  RoomSwitch,
-  SettledRow,
-  TaskStatus,
-  Wait,
-  WorkCard,
-  WorkStatus,
-} from '@althar/ui'
+import { AcceptCard, type BoardFolds, NextRow, SettledRow, WorkCard } from '@althar/ui/board'
+import { ChromeButton, RoomSwitch, WorkStatus } from '@althar/ui/chrome'
+import { BoardLane, Outcome, Room, TaskStatus, Wait } from '@althar/ui/foundations'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { askedSecond, useStill } from '../../../lib/browser'

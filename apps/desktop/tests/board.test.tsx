@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Activity, useState } from 'react'
 
 import { ApiError, type BoardCall, type BoardSnapshot, type BoardTask } from '@althar/contracts'
-import { TrackStep, trackOf as trackItems } from '@althar/ui'
+import { TrackStep } from '@althar/ui/foundations'
+import { trackOf as trackItems } from '@althar/ui/primitives'
 
 import { BoardView, trackOf, permissionCardOf } from '../src/renderer/features/board/BoardView'
 import { DockView } from '../src/renderer/features/board/DockView'

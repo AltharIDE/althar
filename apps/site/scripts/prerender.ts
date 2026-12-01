@@ -39,10 +39,15 @@ type Manifest = Record<string, { file: string; css?: string[]; imports?: string[
 const manifest = JSON.parse(await readFile(resolve(dist, '.vite/manifest.json'), 'utf8')) as Manifest
 const shell = await readFile(resolve(dist, 'index.html'), 'utf8')
 
-/* Every page the entry loads lazily must be in LAZY, or its words flash unstyled before its stylesheet arrives. */
+/*
+ * Every page the entry loads lazily must be in LAZY, or its words flash unstyled before its stylesheet arrives. A page
+ * is the site's own module: what the kit loads lazily for itself, as Mermaid's drawing when a diagram shows, has no
+ * page and no stylesheet of its own, whichever chunk the build puts the code that loads it in.
+ */
 const lazyPages = Object.entries(manifest)
   .filter(([, chunk]) => chunk.isEntry)
   .flatMap(([, chunk]) => chunk.dynamicImports ?? [])
+  .filter((module) => module.startsWith('src/'))
 const unlisted = lazyPages.filter((module) => !Object.values(LAZY).includes(module))
 if (unlisted.length > 0) throw new Error(`prerender: add ${unlisted.join(', ')} to LAZY, so its stylesheets are in its page's head`)
 

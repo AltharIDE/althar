@@ -1,5 +1,6 @@
 import { type AttachedFile, MESSAGE_FILES } from '@althar/contracts'
-import { AttachmentKind, type MessageAttachment } from '@althar/ui'
+import { AttachmentKind } from '@althar/ui/foundations'
+import { type MessageAttachment } from '@althar/ui/thread'
 
 import { bytesText } from './handed'
 

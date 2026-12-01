@@ -484,7 +484,11 @@ describe('GitHub as a code host', () => {
       const reading = github([
         ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks', beforeCommit: { oid: 'queue-sha' } }] } })],
-        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100`, { json: { workflow_runs: [groupRun('queue-sha')] } }],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&head_sha=queue-sha&per_page=20&exclude_pull_requests=true`,
+          { json: { workflow_runs: [groupRun('queue-sha')] } },
+        ],
       ])
       assert.notProperty(yield* reading.host.change(repository, 12), 'queued')
       assert.lengthOf(
@@ -496,11 +500,67 @@ describe('GitHub as a code host', () => {
         leftQueue: 'checks',
         queueSha: 'queue-sha',
       })
+      // As #1327's: the removal's commit is asked about by itself, never by listing the latest 100 runs, and GitHub out of
+      // reach for that question leaves the removal's commit standing, so the build's jobs are still read.
+      const timedOut = github([
+        ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
+        [
+          'POST',
+          `${API}/graphql`,
+          queue({
+            timelineItems: { nodes: [{ reason: 'failed_checks', createdAt: '2026-11-30T22:43:33Z', beforeCommit: { oid: '9103cf7' } }] },
+          }),
+        ],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&head_sha=9103cf7&per_page=20&exclude_pull_requests=true`,
+          { status: 504, json: { message: 'The service did not answer in time' } },
+        ],
+      ])
+      assert.deepInclude(yield* timedOut.host.change(repository, 12, { queue: true }), {
+        leftQueue: 'checks',
+        queueSha: '9103cf7',
+        queueError: null,
+        // Only GitHub's word for it: the runtime waits for it to be confirmed before it tells of the sendback.
+        queueUnconfirmed: true,
+      })
+      assert.isFalse(timedOut.sent.some((request) => request.url.includes('per_page=100')))
+      // Taken while GitHub couldn't answer, it isn't kept as confirmed: the next read asks again.
+      yield* timedOut.host.change(repository, 12, { queue: true })
+      assert.lengthOf(
+        timedOut.sent.filter((request) => request.url.includes('head_sha=9103cf7')),
+        2,
+      )
+      // A removal naming a parent of its build: GitHub answers that no run of this pull request's has it, and the wider search
+      // times out. The parent is never taken for the build: none is named, with why.
+      const parentNamed = github([
+        ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
+        [
+          'POST',
+          `${API}/graphql`,
+          queue({
+            timelineItems: { nodes: [{ reason: 'failed_checks', createdAt: '2026-11-30T22:43:33Z', beforeCommit: { oid: 'parent-sha' } }] },
+          }),
+        ],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&head_sha=parent-sha&per_page=20&exclude_pull_requests=true`,
+          { json: { workflow_runs: [] } },
+        ],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&per_page=100&created=${encodeURIComponent('<=2026-11-30T22:43:33Z')}&exclude_pull_requests=true`,
+          { status: 504, json: { message: 'The service did not answer in time' } },
+        ],
+      ])
+      const unconfirmed = yield* parentNamed.host.change(repository, 12, { queue: true })
+      assert.isNull(unconfirmed.queueSha)
+      assert.include(unconfirmed.queueError, 'unreachable')
       // Without its before commit, a sendback still says why, with none named.
       const unnamed = github([
         ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks' }] } })],
-        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100`, { json: { workflow_runs: [] } }],
+        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100&exclude_pull_requests=true`, { json: { workflow_runs: [] } }],
       ])
       assert.deepInclude(yield* unnamed.host.change(repository, 12, { queue: true }), {
         queued: false,
@@ -538,7 +598,7 @@ describe('GitHub as a code host', () => {
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks', beforeCommit: { oid: 'abc' } }] } })],
         [
           'GET',
-          `${REPO}/actions/runs?event=merge_group&per_page=100`,
+          `${REPO}/actions/runs?event=merge_group&per_page=100&exclude_pull_requests=true`,
           { json: { workflow_runs: [groupRun('wrong-pr', 120), groupRun('group-sha')] } },
         ],
         ['GET', `${REPO}/commits/group-sha`, { json: { parents: [{ sha: 'base-sha' }, { sha: 'abc' }] } }],
@@ -558,7 +618,7 @@ describe('GitHub as a code host', () => {
         ],
         [
           'GET',
-          `${REPO}/actions/runs?event=merge_group&per_page=100`,
+          `${REPO}/actions/runs?event=merge_group&per_page=100&created=${encodeURIComponent('>=2026-10-01T09:59:00Z')}&exclude_pull_requests=true`,
           { json: { workflow_runs: [{ ...groupRun('old-group'), created_at: '2026-10-01T09:00:00Z' }, groupRun('group-sha')] } },
         ],
         ['GET', `${REPO}/commits/group-sha`, { json: { parents: [{ sha: 'abc' }] } }],
@@ -567,7 +627,11 @@ describe('GitHub as a code host', () => {
       const deniedBuild = github([
         ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks', beforeCommit: { oid: 'abc' } }] } })],
-        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100`, { status: 403, json: { message: 'Actions read denied' } }],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&per_page=100&exclude_pull_requests=true`,
+          { status: 403, json: { message: 'Actions read denied' } },
+        ],
       ])
       const denied = yield* deniedBuild.host.change(repository, 12, { queue: true })
       assert.isFalse(denied.queued)
@@ -578,7 +642,11 @@ describe('GitHub as a code host', () => {
       const noMatch = github([
         ['GET', `${REPO}/pulls/12`, { json: pull({ draft: false }) }],
         ['POST', `${API}/graphql`, queue({ timelineItems: { nodes: [{ reason: 'failed_checks', beforeCommit: { oid: 'abc' } }] } })],
-        ['GET', `${REPO}/actions/runs?event=merge_group&per_page=100`, { json: { workflow_runs: [groupRun('other-sha')] } }],
+        [
+          'GET',
+          `${REPO}/actions/runs?event=merge_group&per_page=100&exclude_pull_requests=true`,
+          { json: { workflow_runs: [groupRun('other-sha')] } },
+        ],
         ['GET', `${REPO}/commits/other-sha`, { json: { parents: [{ sha: 'base-sha' }] } }],
       ])
       assert.deepInclude(yield* noMatch.host.change(repository, 12, { queue: true }), {
@@ -2509,18 +2577,57 @@ describe('GitHub as a tracker', () => {
 it.effect('reads check annotations and run artifacts, and downloads an archive without forwarding credentials', () =>
   Effect.gen(function* () {
     const { host, sent } = github([
-      ['GET', `${REPO}/check-runs/7/annotations?per_page=100`, { json: [{ path: 'a.ts', start_line: 3, message: 'uncovered' }] }],
-      ['GET', `${REPO}/actions/jobs/7`, { json: { run_id: 9 } }],
+      [
+        'GET',
+        `${REPO}/check-runs/7/annotations?per_page=100`,
+        {
+          json: [
+            { path: 'a.ts', start_line: 3, message: 'uncovered' },
+            { path: 'b.ts', start_line: 9, message: 'boom', title: 'tests/b.test.ts > counts', annotation_level: 'failure' },
+          ],
+        },
+      ],
+      [
+        'GET',
+        `${REPO}/actions/jobs/7`,
+        {
+          json: {
+            run_id: 9,
+            head_sha: 'group-sha',
+            steps: [
+              { name: 'Set up job', conclusion: 'success' },
+              { name: 'Run echo "$RESULTS"', conclusion: 'failure' },
+            ],
+          },
+        },
+      ],
       [
         'GET',
         `${REPO}/actions/runs/9/artifacts?per_page=100`,
         { json: { artifacts: [{ id: 11, name: 'coverage', size_in_bytes: 2, expired: false }] } },
       ],
+      ['GET', `${REPO}/actions/runs/9`, { json: { path: '.github/workflows/queue.yml@refs/heads/gh-readonly-queue/main/pr-12-abc' } }],
+      [
+        'GET',
+        `${REPO}/contents/.github/workflows/queue.yml?ref=group-sha`,
+        { json: { content: Buffer.from('jobs: {}\n').toString('base64'), encoding: 'base64' } },
+      ],
       ['GET', `${REPO}/actions/artifacts/11/zip`, { status: 302, headers: { location: 'https://storage.example/archive' } }],
       ['GET', 'https://storage.example/archive', { text: 'PK' }],
     ])
     const check = { id: 'run:7:github-actions', name: 'test', state: 'passed' as const, url: null, summary: null }
-    assert.deepEqual(yield* host.checkAnnotations!(repository, check), [{ path: 'a.ts', line: 3, message: 'uncovered' }])
+    assert.deepEqual(yield* host.checkAnnotations!(repository, check), [
+      { path: 'a.ts', line: 3, message: 'uncovered' },
+      { path: 'b.ts', line: 9, message: 'boom', title: 'tests/b.test.ts > counts', level: 'failure' },
+    ])
+    // A job's steps in order, how each ended; none for a check that isn't a GitHub Actions job.
+    assert.deepEqual(yield* host.checkSteps!(repository, check), [
+      { name: 'Set up job', conclusion: 'success' },
+      { name: 'Run echo "$RESULTS"', conclusion: 'failure' },
+    ])
+    assert.isNull(yield* host.checkSteps!(repository, { ...check, id: 'status:4' }))
+    // The workflow file the job ran from, at the commit it ran on.
+    assert.deepEqual(yield* host.checkWorkflow!(repository, check), { path: '.github/workflows/queue.yml', text: 'jobs: {}\n' })
     assert.deepEqual(yield* host.checkArtifacts!(repository, check), [{ id: '11', name: 'coverage', size: 2 }])
     assert.deepEqual([...(yield* host.checkArtifact!(repository, '11', 5))], [80, 75])
     assert.isUndefined(sent.at(-1)?.headers.authorization)

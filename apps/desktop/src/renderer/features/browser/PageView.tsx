@@ -1,7 +1,8 @@
 import { useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import { chord, CommentBox, keys, PageEmpty, PageFrame, PageLine, PagePanel, type PageViewportOption, primaryDown } from '@althar/ui'
+import { CommentBox, PageEmpty, PageFrame, PageLine, PagePanel, type PageViewportOption } from '@althar/ui/browser'
+import { chord, keys, primaryDown } from '@althar/ui/foundations'
 
 import { shownAddress } from '../../../main/browser/addresses'
 import type { CookieKeep } from '../../../main/browser/cookies'

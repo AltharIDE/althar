@@ -31,6 +31,7 @@ import { SqlClient } from 'effect/sql'
 
 import { Automations } from './Automations'
 import { Busy } from './Busy'
+import { ownOf, workerAtOnceKey } from './workerAtOnce'
 import { CanvasSaves } from './CanvasSaves'
 import type { Changes } from './Changes'
 import { Agents, RuntimeConfig } from './Config'
@@ -878,25 +879,54 @@ export class SettingsTools extends Context.Service<
           title: 'Computers',
           scope: 'althar',
           note: "Where the home's agents run: the home, and the workers it runs tasks on, as many side by side as each takes. Adding a worker and removing one are the person's.",
-          fields: {},
+          fields: {
+            workersAtOnce: field(
+              'Agents at once, on each worker',
+              'by worker id, a number from 1 to 16, or null for what Althar works out from its cores and memory; only those named change',
+              Schema.Record(Schema.String, Schema.NullOr(AtOnceCount)),
+            ),
+          },
           read: () =>
             Effect.gen(function* () {
-              const { enabled, workers } = yield* homeWorkers((yield* RuntimeConfig).workers)
+              const { enabled, workers } = yield* homeWorkers((yield* RuntimeConfig).workers, yield* (yield* Busy).workers)
               const projects = (worker: HomeWorker) =>
                 worker.projects.length === 0 ? 'no projects' : worker.projects.map(({ name }) => name).join(', ')
-              const where = (worker: HomeWorker) =>
-                !worker.connected
-                  ? 'offline'
-                  : worker.task !== null
-                    ? `at work on ${worker.task.title} (${worker.task.project})`
-                    : worker.busy
-                      ? 'at work'
-                      : 'free'
+              const tasks = (worker: HomeWorker) => {
+                const all = worker.tasks ?? (worker.task === null ? [] : [worker.task])
+                return all.length === 0 ? '' : `: ${all.map((task) => `${task.title} (${task.project})`).join(', ')}`
+              }
+              const where = (worker: HomeWorker) => {
+                if (!worker.connected) return 'offline'
+                const running = (worker.tasks ?? (worker.task === null ? [] : [worker.task])).length
+                // One that runs tasks side by side, against its own number; an older release, one at a time.
+                const of = worker.atOnce === undefined ? 'one at a time' : `${running} of ${worker.atOnce.count} at once`
+                return `${running === 0 ? 'free' : worker.busy ? 'full' : 'at work'}, ${of}${tasks(worker)}`
+              }
+              // Every worker the home enrolled, connected or not, with its own number as kept, or null at its default: what a
+              // change takes, so its Undo puts back what it was, across a worker going offline and back too.
+              const kept = yield* (yield* SqlClient.SqlClient)<{ key: string; value: string }>`
+                SELECT key, value FROM settings WHERE key LIKE 'agents_at_once:%'`
+              const own = new Map(kept.map((row) => [row.key, ownOf(row.value)]))
               return {
+                workersAtOnce: Object.fromEntries(
+                  ((yield* RuntimeConfig).workers?.enrolled?.() ?? []).map(
+                    (worker) => [worker.workerId, own.get(workerAtOnceKey(worker.workerId)) ?? null] as const,
+                  ),
+                ),
                 workers: enabled
                   ? workers.map((worker) => `${worker.workerId}: ${where(worker)}; may work on ${projects(worker)}`)
                   : 'This home takes no workers.',
               }
+            }),
+          write: (_projectId, change) =>
+            Effect.gen(function* () {
+              const asked = change['workersAtOnce'] as Readonly<Record<string, number | null>> | undefined
+              if (asked === undefined) return
+              const known = new Set(((yield* RuntimeConfig).workers?.enrolled?.() ?? []).map((one) => one.workerId))
+              const unknown = Object.keys(asked).filter((workerId) => !known.has(workerId))
+              if (unknown.length > 0) return yield* Effect.fail(new Error(`This home has no worker ${unknown.join(', ')}.`))
+              const busy = yield* Busy
+              for (const [workerId, count] of Object.entries(asked)) yield* busy.setWorker(workerId, count)
             }),
         },
         {
@@ -1588,6 +1618,7 @@ export const SCREEN_CHANGES: Readonly<Record<string, string>> = {
   addWorker: "person: adding a worker installs a service on a machine of the person's own and lets it into the home",
   createWorkerCode: "person: a worker's one-time code lets a machine into the home, the person's to hand over",
   setWorkerProjects: "person: which projects a worker works on grants that machine their code, the person's to give",
+  setWorkerAgentsAtOnce: 'althar/computers.workersAtOnce',
   updateWorker: "person: updating a worker restarts its service between its runs, the person's to time (althar/computers' updates)",
   cancelWorkerUpdate: 'person: takes back an update the person asked of a worker',
   // althar/computers: phones

@@ -1,5 +1,6 @@
 import type { ChangeSummary } from '@althar/contracts'
-import { type ChangeCheck, CheckState } from '@althar/ui'
+import { CheckState } from '@althar/ui/foundations'
+import { type ChangeCheck } from '@althar/ui/primitives'
 
 /** A check as the kit lists it: one that said nothing counts as passed, with what it said. */
 export const checkOf = (check: NonNullable<ChangeSummary['checks']>['list'][number], index: number): ChangeCheck => {

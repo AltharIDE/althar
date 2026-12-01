@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
 import type { AccessLine, AccessReason, ConnectionCheck, ConnectPlace, Product, Service } from '@althar/contracts'
+import { CanState } from '@althar/ui/foundations'
+import { Button, CopyButton, LinkButton, Skeleton } from '@althar/ui/primitives'
 import {
-  Button,
-  CanState,
   ConnectActions,
   type ConnectCan,
   ConnectCard,
@@ -19,12 +19,9 @@ import {
   ConnectWaiting,
   type ConnectWayOption,
   ConnectWays,
-  CopyButton,
-  LinkButton,
-  Skeleton,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
-import { useHomeName } from '../homes/useHomes'
+import { useHomeName } from '../../shared/homeName'
 import s from './Connections.module.css'
 import type { ConnectModel } from './useConnect'
 import { hostOf, hostsCode, ownerOf, placesAt, serviceBrand, serviceName, type StepKind, type Way } from './ways'

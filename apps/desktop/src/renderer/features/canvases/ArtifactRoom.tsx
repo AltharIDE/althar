@@ -3,15 +3,9 @@ import { createPortal } from 'react-dom'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { AgentStatus, ArtifactChat, ArtifactDrawing, CanvasSummary, PlanStep } from '@althar/contracts'
-import {
-  ArtifactDrawing as FirstVersion,
-  ArtifactHead,
-  type ArtifactHeadArtifact,
-  Button,
-  DictationTray,
-  Problem,
-  ResizeHandle,
-} from '@althar/ui'
+import { DictationTray } from '@althar/ui/composer'
+import { Button, Problem, ResizeHandle } from '@althar/ui/primitives'
+import { ArtifactDrawing as FirstVersion, ArtifactHead, type ArtifactHeadArtifact } from '@althar/ui/thread'
 
 import { messageOf, newTaskId } from '../../data/client'
 import { reads } from '../../data/reads'

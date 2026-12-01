@@ -518,6 +518,7 @@ describe('the API', () => {
                 }),
               RemoveWorker: () => Effect.void,
               SetWorkerProjects: () => Effect.void,
+              SetWorkerAgentsAtOnce: () => Effect.void,
               GetPlanUsage: () => Effect.succeed({ accounts: [] }),
               DismissSignInEnding: () => Effect.void,
               GetModelRooms: () => Effect.succeed([]),

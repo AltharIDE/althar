@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError } from '@althar/contracts'
 import type { HomeCall, HomeEvent, HomeTask, ProjectSummary } from '@althar/contracts'
-import { ProjectInk } from '@althar/ui'
+import { ProjectInk } from '@althar/ui/foundations'
 
 import { HomeView, lineOf, refOf } from '../src/renderer/features/home/HomeView'
 import { clock } from '../src/renderer/shared/time'

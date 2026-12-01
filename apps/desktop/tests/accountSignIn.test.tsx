@@ -5,7 +5,7 @@ import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { type AccountSignInState, type AgentStatus, ApiError, type Status } from '@althar/contracts'
-import { SignInWay } from '@althar/ui'
+import { SignInWay } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
 import { type Host, ServicesProvider } from '../src/renderer/data/services'

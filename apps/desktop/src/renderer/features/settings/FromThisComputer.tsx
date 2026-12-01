@@ -2,13 +2,13 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import type { SyncedAgent } from '@althar/contracts'
-import { Button, Notice } from '@althar/ui'
+import { Button, Notice } from '@althar/ui/primitives'
 
 import type { OwnSkill, ServerHere } from '../../../homes'
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'
 import { device } from '../../shared/device'
-import { useHomeName } from '../homes/useHomes'
+import { useHomeName } from '../../shared/homeName'
 import s from './Settings.module.css'
 import type { useAgentTools } from './useAgentTools'
 

@@ -35,10 +35,11 @@ export const layers = {
       ],
     },
     {
-      /* What screens show, read from the store and never written there: Queries (to be split by screen), the home's and the board's cards, the finder, the meter, what usage data says. */
+      /* What screens show, read from the store: Queries, each screen's reads a module of queries/, with the one watcher that writes the board's cards there as they change (queries/cardWatcher.ts); the home's and the board's cards, the finder, the meter, what usage data says. */
       name: 'read',
       modules: [
         'Queries.ts',
+        'queries/**',
         'boardProjections.ts',
         'readHomeCards.ts',
         'graph.ts',
@@ -256,6 +257,7 @@ export const layers = {
           'changeSnapshot.ts',
           'readChecks.ts',
           'checkLogs.ts',
+          'queueTests.ts',
           'lineComments.ts',
           'reviewerBots.ts',
           'reviewing.ts',
@@ -384,6 +386,7 @@ export const layers = {
         'machine.ts',
         'resourcePressure.ts',
         'atOnce.ts',
+        'workerAtOnce.ts',
         'stopping.ts',
         'ports.ts',
         'startup.ts',

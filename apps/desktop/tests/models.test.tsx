@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { Brand } from '@althar/ui'
+import { Brand } from '@althar/ui/foundations'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { AgentModels, AgentStatus } from '@althar/contracts'

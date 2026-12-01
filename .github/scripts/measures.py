@@ -2,8 +2,8 @@
 
 Each counted measure in .github/measures.json is something a refactor brings down and nothing should bring back up:
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
-that sleep on the real clock, and the places that write a node attempt's, an attention request's or a task's state
-(docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue
+that sleep on the real clock, the places that write a node attempt's, an attention request's or a task's state,
+the desktop client's methods written by hand, and the window's features' imports of each other (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue
 group as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may
 lower a baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the
 tree and, for the baselines, main's file.
@@ -26,9 +26,13 @@ from dataclasses import dataclass
 FILE = '.github/measures.json'
 RUNTIME = 'packages/runtime/src'
 RUNTIME_TESTS = 'packages/runtime/tests'
+CLIENT = 'apps/desktop/src/renderer/data/client.ts'
+FEATURES = 'apps/desktop/src/renderer/features'
 
 # A value import or re-export of a file beside it: not `import type` or `export type`, which nothing runs.
 VALUE_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?from\s+['"](\.[^'"]+)['"]""", re.S)
+# Any import of a file beside it, types too: `import … from`, `export … from`, `import '…'` and `import('…')`.
+ANY_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s[^'"]*?from\s*['"](\.[^'"]+)['"]|(?:^|\n)\s*import\s*['"](\.[^'"]+)['"]|\bimport\(\s*['"](\.[^'"]+)['"]\s*\)""")
 JSON_EXTRACT = re.compile(r'\bjson_extract\b', re.I)
 CODE_HOSTS = ('github', 'gitlab', 'bitbucket')
 # The agent registry's ids (packages/provider-adapters/src/registry.ts), and `claude`, the runtime's name for Claude Code.
@@ -38,6 +42,12 @@ SLEEPS = re.compile(r'Effect\.sleep\(|\bsleep\(|setTimeout\(')
 STATES = {'node_attempts': 'runtime-node-attempt-writers', 'attention_requests': 'runtime-attention-writers', 'tasks': 'runtime-task-writers'}
 CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
+# A comment, or a string's words, which can hold a bracket or a colon that isn't code.
+LITERALS = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
+# The client's object of calls written by hand, in `connect`.
+WRITTEN = re.compile(r'\bconst\s+written\b[^=]*=\s*')
+# A property at the start of its line, as the formatter puts each of a long object's.
+PROPERTY = re.compile(r'^\s*[A-Za-z_$][\w$]*\s*:', re.M)
 
 
 def compared(names):
@@ -64,6 +74,14 @@ class Tree:
                 with open(path, encoding='utf-8') as handle:
                     found[os.path.relpath(path, top).replace(os.sep, '/')] = handle.read()
         return found
+
+    def read(self, path):
+        """What one file holds; nothing where there is none."""
+        try:
+            with open(os.path.join(self.root, path), encoding='utf-8') as handle:
+                return handle.read()
+        except FileNotFoundError:
+            return ''
 
 
 def cycles(sources):
@@ -116,6 +134,18 @@ def cycles(sources):
     return sorted(sizes, reverse=True)
 
 
+def across_features(sources):
+    """Imports in one of the window's features of a module in another: each feature is the first folder of its path."""
+    found = 0
+    for path, source in sources.items():
+        feature = path.split('/')[0]
+        for match in ANY_IMPORT.finditer(source):
+            target = os.path.normpath(os.path.join(os.path.dirname(path), next(group for group in match.groups() if group))).replace(os.sep, '/')
+            if not target.startswith('../') and target.split('/')[0] != feature:
+                found += 1
+    return found
+
+
 def live_tests(sources):
     """The runtime's tests on the real clock and on the test's, and of the former those that sleep."""
     live = effect = sleeping = 0
@@ -164,6 +194,13 @@ def state_writers(sources):
     return counts
 
 
+def written(source):
+    """The desktop client's methods written by hand: the properties of its object `written`, one a line."""
+    code = LITERALS.sub(lambda literal: "''" if literal.group(0)[0] in '\'"`' else '', source)
+    match = WRITTEN.search(code)
+    return len(PROPERTY.findall(keys(code, match.end()))) if match else 0
+
+
 def count(tree):
     """Each counted measure's count over the tree, and what more it says, by name."""
     runtime = tree.sources(RUNTIME)
@@ -179,6 +216,8 @@ def count(tree):
         'runtime-live-sleeps': (sleeping, {'it.live': live, 'it.effect': effect}),
     }
     found.update({name: (value, {}) for name, value in state_writers(runtime).items()})
+    found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
+    found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
     return found
 
 

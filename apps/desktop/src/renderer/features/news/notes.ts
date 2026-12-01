@@ -1,6 +1,6 @@
 import { type Planned, type Release, RELEASES, ROADMAP } from '@althar/site/changelog'
 import { HIGHLIGHTS } from '@althar/site/highlights'
-import type { IconName } from '@althar/ui'
+import type { IconName } from '@althar/ui/foundations'
 import {
   compareVersions,
   type FeatureArtKey,

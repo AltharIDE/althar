@@ -207,6 +207,11 @@ export const ChangeRequest = Schema.Struct({
   /** Why the host couldn't identify the queue build, where that lookup failed. */
   queueError: Schema.optional(Schema.NullOr(Schema.String)),
   /**
+   * Whether `queueSha` is only the host's word for the build, unconfirmed: the host didn't answer the question that would
+   * confirm it. Whose its failures are isn't judged on it.
+   */
+  queueUnconfirmed: Schema.optional(Schema.Boolean),
+  /**
    * Whether the host is set to merge it by itself once its checks pass:
    * GitLab's auto-merge, a merge train's entry included, and Data Center's
    * (read with `queue`). Absent where the host doesn't say.
@@ -693,10 +698,21 @@ export interface CodeHost extends HostReleases {
    * keeps but won't give (refused, expired, out of reach) fails, with why.
    */
   checkLog(repository: Repository, check: Check, whole?: boolean): Effect.Effect<string | null, ConnectorFailed>
+  /** A check's file and line messages; a test runner's failure has its test as `title` (Vitest's "file > test"), at level failure. */
   checkAnnotations?(
     repository: Repository,
     check: Check,
-  ): Effect.Effect<ReadonlyArray<{ path: string; line: number; message: string }>, ConnectorFailed>
+  ): Effect.Effect<ReadonlyArray<{ path: string; line: number; message: string; title?: string; level?: string }>, ConnectorFailed>
+  /**
+   * A job's steps in order, each by its name ("Run actions/checkout@v5", "Run echo …") with how it ended (success, failure,
+   * skipped), or null for a check that isn't a job with steps.
+   */
+  checkSteps?(
+    repository: Repository,
+    check: Check,
+  ): Effect.Effect<ReadonlyArray<{ name: string; conclusion: string | null }> | null, ConnectorFailed>
+  /** The workflow file a job ran from, at the commit it ran on, by its path; null for a check that isn't such a job. */
+  checkWorkflow?(repository: Repository, check: Check): Effect.Effect<{ path: string; text: string } | null, ConnectorFailed>
   checkArtifacts?(
     repository: Repository,
     check: Check,

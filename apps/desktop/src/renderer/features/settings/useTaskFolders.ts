@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useRef, useState } from 'react'
 
 import { ApiError, type AppSettings, type FinishedFolder, type FolderWait } from '@althar/contracts'
-import type { FinishedFolder as FolderRow, HeldFolder } from '@althar/ui'
+import type { FinishedFolder as FolderRow, HeldFolder } from '@althar/ui/setup'
 
 import { canCall } from '../../data/client'
 import { keys, reads } from '../../data/reads'

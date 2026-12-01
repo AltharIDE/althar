@@ -1,4 +1,4 @@
-import { LOGO_BORE, LOGO_SECTION } from '@althar/ui'
+import { LOGO_BORE, LOGO_SECTION } from '@althar/ui/foundations'
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { askedSecond } from '../../lib/browser'

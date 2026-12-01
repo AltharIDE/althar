@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
 import type { SyncedAgent } from '@althar/contracts'
+import { Problem } from '@althar/ui/primitives'
 import {
   AddServerDialog,
   AddSkillDialog,
@@ -12,8 +13,7 @@ import {
   SkillSheet,
   SkillTiles,
   type ToolRoleId,
-  Problem,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/services'

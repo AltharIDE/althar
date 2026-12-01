@@ -1,16 +1,14 @@
 import {
   API_VERSION,
   socketCanCall,
-  type BroughtIn,
   type ClientIdentity,
   type ConnectionInfo,
-  type Elsewhere,
   type FeedPosition,
   type FinderQuery,
   type SearchDocuments,
 } from '@althar/contracts'
 import { checkedPosition, checkedWatch } from './checkedWatch'
-import type { AcpCatalog, AcpConnection, ClientPage, PairingCodeMade, PairingStatus, PhoneAccess, ShipRoute } from '@althar/contracts'
+import type { AcpCatalog, AcpConnection, ClientPage, PairingStatus, PhoneAccess, ShipRoute } from '@althar/contracts'
 
 import {
   type ShownTerminal,
@@ -24,35 +22,24 @@ import {
   type CanvasSummary,
   type CanvasText,
   type RepositoryFolders,
-  type SentCanvasComment,
-  type CheckoutAnswer,
-  type MoveOutcome,
   type Preset,
-  type PresetParts,
   type PresetTuning,
   type WorksIn,
   type AccountSignInState,
   type SignInEnding,
   type InstalledSkill,
-  type SkillList,
   type SkillReviewCard,
-  type SkillsFound,
-  type SkillUpdate,
-  type AccountStatus,
-  type AgentModels,
   type AlwaysScope,
   type AgentTools,
   type SyncedAgent,
   type ToolRole,
   type ServerDetail,
   type NewServer,
-  type AppSettings,
   type Attachment,
   type AutomationDefinition,
   type AutomationSnapshot,
   type AutomationsSnapshot,
   type BoardTask,
-  type FieldAnswer,
   type OnePressAction,
   type FoundAccount,
   type ProjectNote,
@@ -70,10 +57,8 @@ import {
   THREAD_ITEMS_AT_ONCE,
   type ConnectGuide,
   type ConnectionCheck,
-  type ConnectionList,
   type ConnectionSummary,
   type FoundServer,
-  type FoundTasks,
   type CoordinatorSnapshot,
   type CodeFound,
   type CodePlace,
@@ -85,60 +70,39 @@ import {
   type FileDiff,
   type TaskFindings,
   type TaskLineComments,
-  type LineComment,
   type FolderHeld,
   type FolderReading,
-  type HomeFolders,
-  type Machine,
   type MadeRepository,
   type PreparedFolder,
   type HostReach,
   type HostRepository,
   type RepositoryOwner,
   type ClonedRepository,
-  type PublishedRepository,
   type PlacedRepository,
   type FoldersFreed,
   type FolderWait,
-  type PlansAndReviewsChange,
-  type NewProjectDefaultsChange,
   type IssueList,
-  type Load,
-  type Places,
-  type HomeWorkers,
-  type WorkerGrant,
-  type MissedReports,
   type ModelRoom,
   type PlanUsage,
   type OutputText,
   type Product,
-  type ChangeTarget,
-  type RepositorySetup,
   type ProjectInk,
   type ProjectTracker,
-  type ProjectList,
   type PlaceOutcome,
   type ProjectWorker,
   type TaskPlace,
   type ProjectRepository,
   type ProjectSummary,
-  type RepositoryRole,
   type ReviewVerdict,
   type PlanStep,
   type Service,
   type SignInStart,
   type SignInState,
   type Status,
-  type SentFile,
-  type SentImage,
   type TaskEnd,
-  type TaskFolders,
   type TaskList,
-  type TaskSummary,
   type ThreadItem,
   type ThreadSnapshot,
-  type ThreadGoal,
-  type GoalControl,
   type UndoTurnResult,
   type TrackerContainer,
   type WatchEvent,
@@ -146,14 +110,23 @@ import {
   type OfferedRefs,
   type RepositoryScript,
   type SettingChanged,
+  PictureApi,
+  WorkerPreviewApi,
+  WorkerSnapshotApi,
 } from '@althar/contracts'
-import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, Scope, Stream } from 'effect'
-import { RpcClient } from 'effect/rpc'
+import { Cause, Duration, Effect, Exit, Fiber, Layer, Option, SchemaAST, Scope, Stream } from 'effect'
+import { type Rpc, RpcClient, type RpcGroup, RpcSchema } from 'effect/rpc'
 
 /*
  * The data layer (ADR-010): the only code that talks to the runtime. It is
  * Effect inside; what it hands the view models is plain promises and a
  * subscription, so they stay ordinary React hooks.
+ *
+ * Every call of the API the window makes is a method here, made from the
+ * contract (`Calls`): named as its tag is with a small first letter, and given
+ * its payload as the contract has it, a command's without its id. A new call
+ * needs nothing written here. What is written by hand (`Written`) is a call
+ * that takes its arguments its own way, or does more than pass them on.
  *
  * Every command gets an id here. On a local connection, when its answer doesn't come back
  * (the runtime didn't answer, rather than said no), it is tried once more
@@ -179,28 +152,65 @@ export type OnePress =
   | { readonly taskId: string; readonly action: OnePressAction }
   | { readonly attentionId: string; readonly action: OnePressAction }
 
-export interface Client {
+/**
+ * What the window never calls of the API: what a worker serves its home (a launch's preview and its sockets, its files
+ * and snapshots), and a picture by its digest, which the main process reads for the window.
+ */
+const OTHERS_GROUPS = [WorkerPreviewApi, WorkerSnapshotApi, PictureApi] as const
+
+/**
+ * Nor these: pairing a device by a code and registering or revoking its key, which the home's operator does, and what
+ * the connection is, which `connect` reads before anything else and keeps as `connection`.
+ */
+const OTHERS_CALLS = [
+  'IssueDevicePairing',
+  'RegisterClientDevice',
+  'RevokeClientDevice',
+  'GetConnectionInfo',
+] as const satisfies ReadonlyArray<RpcGroup.Rpcs<Api>['_tag']>
+
+const UNREACHED: ReadonlySet<string> = new Set([...OTHERS_GROUPS.flatMap((group) => [...group.requests.keys()]), ...OTHERS_CALLS])
+
+/** The API's calls the window may make: all but those. */
+type Reached = Exclude<
+  RpcGroup.Rpcs<Api>,
+  { readonly _tag: RpcGroup.Rpcs<(typeof OTHERS_GROUPS)[number]>['_tag'] | (typeof OTHERS_CALLS)[number] }
+>
+
+/** What a call is given: its payload, a command's without the id the client makes for it. */
+type Given<R extends Rpc.Any> =
+  Rpc.PayloadConstructor<R> extends { readonly commandId: unknown }
+    ? Omit<Rpc.PayloadConstructor<R>, 'commandId'>
+    : Rpc.PayloadConstructor<R>
+
+/** A payload with nothing it needs may be left out. */
+type Arguments<P> = Partial<P> extends P ? [payload?: P] : [payload: P]
+
+/**
+ * Every call of the API the window makes, as the contract has it: named as its tag is with a small first letter
+ * (`GetHome`, `getHome`), given its payload, and answering a promise as `settle` does. A stream isn't one: the client
+ * watches its own way.
+ */
+export type Calls = {
+  readonly [R in Reached as Rpc.SuccessSchema<R> extends RpcSchema.Stream<infer _A, infer _E> ? never : Uncapitalize<R['_tag']>]: (
+    ...payload: Arguments<Given<R>>
+  ) => Promise<Rpc.Success<R>>
+}
+
+/** The window's client: every call as `Calls` has it, and where one is written by hand, that one. */
+export type Client = Written & Omit<Calls, keyof Written>
+
+/**
+ * What the client says its own way: a call that takes its arguments otherwise than as its payload, has another name,
+ * or does more than pass them on; and what isn't a call.
+ */
+interface Written {
   readonly connection?: ConnectionInfo
   /** The runtime's version and the agents on this Mac; `recheck` asks each agent again rather than trust the last minute's answer. */
   readonly status: (options?: { readonly recheck?: boolean }) => Promise<Status>
-  readonly listProjects: () => Promise<ProjectList>
   readonly listProjectWorkers: (projectId: string) => Promise<ReadonlyArray<ProjectWorker>>
   /** What opening the folder a grant names would make, read without changing anything. */
   readonly readFolder: (grant: string) => Promise<FolderReading>
-  /** Where on the home a new project's code can come from and go, as the home finds it: for a window on another computer. */
-  readonly findHomeFolders: () => Promise<HomeFolders>
-  /** What the home's computer is: its system, cores, memory, room and git. */
-  readonly getMachine: () => Promise<Machine>
-  /** What other tools left for a project's repositories, or a folder's before it is one: read only. */
-  readonly lookElsewhere: (at: { readonly projectId: string } | { readonly grant: string }) => Promise<Elsewhere>
-  /** Brings in what was picked of it, by its keys: worktrees as tasks held Up next on `steps`, setups, conversations. */
-  readonly bringIn: (input: {
-    readonly projectId: string
-    readonly worktrees: ReadonlyArray<string>
-    readonly setups: ReadonlyArray<string>
-    readonly conversations: ReadonlyArray<string>
-    readonly steps: ReadonlyArray<PlanStep>
-  }) => Promise<BroughtIn>
   /** Where a new repository named after `name` would go in the folder a grant names, read without making it; refused where it can't. */
   readonly placeRepository: (grant: string, name: string) => Promise<PlacedRepository>
   /** Makes it there, a git repository with a first commit; the grant a project opens it by. */
@@ -220,14 +230,6 @@ export interface Client {
     /** The folder's name, in place of the repository's own, as for two chosen of one name. */
     folder?: string,
   ) => Promise<ClonedRepository>
-  /** Puts a repository only on this computer on a code host: a project's, or one in a folder chosen, before its project is made. */
-  readonly publishRepository: (input: {
-    readonly at: { readonly projectId: string; readonly repositoryId: string } | { readonly grant: string; readonly path?: string }
-    readonly connectionId: string
-    readonly owner: RepositoryOwner
-    readonly name: string
-    readonly private: boolean
-  }) => Promise<PublishedRepository>
   /**
    * Opens the folder a grant names: one the person chose in the picker or
    * dropped on the window. A folder of several repositories opens with the
@@ -248,13 +250,6 @@ export interface Client {
   /** Tasks found by what they were about, best first: in one project, or every one; with no words, the ones changed last. */
   readonly getSearchDocuments: (after?: string, search?: FinderQuery, signal?: AbortSignal) => Promise<SearchDocuments>
   readonly getSearchFiles: (threadId: string) => Promise<{ readonly files: ReadonlyArray<string> }>
-  readonly searchTasks: (input: { readonly projectId?: string; readonly text: string; readonly limit?: number }) => Promise<FoundTasks>
-  readonly createTask: (input: {
-    readonly projectId: string
-    readonly title: string
-    readonly description?: string
-    readonly issue?: string
-  }) => Promise<TaskSummary>
   /** The thread, with the newest `limit` items before `before`. */
   /** A task's thread; `fresh` reads the files it changed from git, for the person looking at them. */
   readonly getThread: (
@@ -336,37 +331,8 @@ export interface Client {
   readonly getOlderSettled: (projectId: string, before: string, taskId: string) => Promise<ReadonlyArray<BoardTask>>
   /** The home, across every project; what the loop did from `since`, else from when the person last left the home. */
   readonly getHome: (since?: string) => Promise<HomeSnapshot>
-  /** The person left the home: what the loop does from now on is new to them. */
-  readonly leftHome: () => Promise<void>
   /** The person opened a task's screen: a plain task that finished is done once seen. */
   readonly seeTask: (taskId: string) => Promise<void>
-  /** Keeps on this computer that a card in Needs you was settled with one press where it shows (DEV-173): a call's by the call. */
-  readonly settledWithOnePress: (press: OnePress) => Promise<void>
-  readonly startSession: (input: Start) => Promise<string>
-  /** Hands the thread to another agent; with `body`, what the person said, and any images, its first turn after the brief. */
-  readonly switchAgent: (
-    input: Start & {
-      readonly body?: string
-      readonly images?: ReadonlyArray<SentImage>
-      readonly files?: ReadonlyArray<SentFile>
-      readonly dictated?: boolean
-      readonly comments?: ReadonlyArray<LineComment>
-    },
-  ) => Promise<string>
-  /** The thread's model, of `agentId` as the picker showed it: the one on the thread where left out. */
-  readonly setModel: (input: { readonly threadId: string; readonly agentId?: string; readonly model: string }) => Promise<void>
-  /** How hard the thread's agent thinks, as the agent names it. */
-  readonly setEffort: (input: { readonly threadId: string; readonly agentId?: string; readonly effort: string }) => Promise<void>
-  /** The thread's agent picked with nothing of its own chosen: picked back over another waiting to take over, it keeps the thread. */
-  readonly setAgent: (input: { readonly threadId: string; readonly agentId: string }) => Promise<void>
-  /** The models each agent offers, and its efforts, as far as they are known. */
-  readonly getModels: () => Promise<ReadonlyArray<AgentModels>>
-  /** The person's default effort for one of an agent's models: every session on it starts there. */
-  readonly setDefaultEffort: (input: { readonly agentId: string; readonly model: string; readonly effort: string }) => Promise<void>
-  /** Switches one of an agent's models off, or on again (ADR-015). */
-  readonly setModelBlocked: (input: { readonly agentId: string; readonly model: string; readonly blocked: boolean }) => Promise<void>
-  /** The person's settings for the app as a whole. */
-  readonly getSettings: () => Promise<AppSettings>
   /** The person's MCP servers and skills, the roles each gets, for every project or one, and how sync stands (ADR-097). */
   readonly getAgentTools: (projectId: string | null) => Promise<AgentTools>
   /** Which roles get a server or skill in every project; `repository` names the project whose repository's own it is. */
@@ -381,8 +347,6 @@ export interface Client {
   readonly setToolInProject: (kind: 'server' | 'skill', name: string, projectId: string, on: boolean) => Promise<void>
   /** A server opened out: each agent's file as it keeps it, and its tools counted. */
   readonly getServerDetail: (name: string, repository: string | null) => Promise<ServerDetail>
-  /** Asks each of the person's agents how its servers stand: signed in, or why one failed to start. */
-  readonly checkServers: () => Promise<void>
   /** Adds a server to each agent listed, in its own file. */
   readonly addServer: (server: NewServer, agents: ReadonlyArray<SyncedAgent>) => Promise<void>
   /** Takes a server out of every agent's file that has it. */
@@ -397,8 +361,6 @@ export interface Client {
   /** Whether phones reach the home, and whether this window can let them in (This Mac's own). */
   readonly phoneAccess: () => Promise<PhoneAccess>
   readonly setPhoneAccess: (on: boolean) => Promise<PhoneAccess>
-  /** A pairing code for a phone, its link, and what to ask after. */
-  readonly createPairingCode: () => Promise<PairingCodeMade>
   readonly pairingStatus: (tokenHash: string) => Promise<PairingStatus>
   /** The devices paired with the home, a page at a time. */
   readonly pairedDevices: (after?: string) => Promise<ClientPage>
@@ -408,16 +370,8 @@ export interface Client {
   readonly setAgentsAtOnce: (count: number | null) => Promise<void>
   /** When finished tasks' folders go from now on (ADR-056). */
   readonly setFolderWait: (wait: FolderWait) => Promise<void>
-  /** How long work goes on alone, from the next plan, round or look at a running turn; what isn't given stays. */
-  readonly setPlansAndReviews: (change: PlansAndReviewsChange) => Promise<void>
-  /** What the rules of projects made from now on start with; what isn't given stays. */
-  readonly setNewProjectDefaults: (change: NewProjectDefaultsChange) => Promise<void>
   /** What a place Althar keeps data in takes on disk (About › Storage), kept for the session by the runtime, or measured again on a refresh; `signal` gives up on it, which stops the walk when no one else waits. */
   readonly getStorageSize: (place: PlaceId, refresh: boolean, signal?: AbortSignal) => Promise<StorageSize>
-  /** Finished tasks' folders on this computer, with the disk they are on. */
-  readonly getTaskFolders: () => Promise<TaskFolders>
-  /** Removes every finished task's folder nothing holds; what it freed, measured after. */
-  readonly cleanUpFolders: () => Promise<FoldersFreed>
   /** Removes one finished task's folder by hand, though something holds it: refused where more would be lost than `seen`, what the person was told holds it. */
   readonly removeTaskFolder: (taskId: string, seen: FolderHeld | null) => Promise<FoldersFreed>
   /** Puts a task waiting for a free agent at a place in its project's line, from 0 the front; the line starts in that order. */
@@ -443,24 +397,8 @@ export interface Client {
   readonly dropChange: (taskId: string, change: string) => Promise<void>
   /** The presets the person has, in a project where one is named. */
   readonly listPresets: (projectId?: string) => Promise<ReadonlyArray<Preset>>
-  /** Edits one of the person's presets: its name, its parts, and whether it is kept to its task's project. */
-  readonly editPreset: (input: {
-    readonly id: string
-    readonly name: string
-    readonly parts: Preset['parts']
-    readonly projectOnly?: boolean
-  }) => Promise<void>
   /** Picks another preset for a plan before it starts: its parts change to match. The preset's name. */
   readonly applyPreset: (planId: string, preset: string) => Promise<string>
-  /** Saves a preset from a task: its parts, or the parts its card offered. */
-  readonly savePreset: (input: {
-    readonly name: string
-    readonly taskId?: string
-    readonly parts?: PresetParts
-    readonly projectOnly?: boolean
-    /** Only as a new preset: a name another preset has is refused rather than replaced. */
-    readonly asNew?: boolean
-  }) => Promise<{ readonly name: string }>
   /** Removes one of the person's presets. */
   readonly removePreset: (id: string) => Promise<void>
   /** Tunes a built-in preset as the person's own: its lead and reviewer, their efforts, and its brief. */
@@ -520,15 +458,8 @@ export interface Client {
   readonly setAutomationPostsReviews: (automationId: string, on: boolean) => Promise<void>
   /** Pauses every automation, or lets them run again. Runs under way finish. */
   readonly setAutomationsPaused: (paused: boolean) => Promise<void>
-  /** The skills a task's lead is given: the catalog Althar ships and what the person installed. */
-  readonly listSkills: () => Promise<SkillList>
-  /** The skill folders in a GitHub repository, at the commit its ref names now. */
-  readonly findSkills: (input: { readonly source: string; readonly ref?: string }) => Promise<SkillsFound>
-  /** One skill from GitHub, fetched and kept for review; nothing is installed. */
-  readonly stageSkill: (input: { readonly repo: string; readonly ref: string; readonly subpath: string }) => Promise<SkillReviewCard>
   /** Installs the version on a card the person read. */
   readonly approveSkill: (card: SkillReviewCard, replace: boolean) => Promise<InstalledSkill>
-  readonly checkSkillUpdates: () => Promise<ReadonlyArray<SkillUpdate>>
   readonly rollBackSkill: (id: string) => Promise<InstalledSkill>
   readonly uninstallSkill: (id: string) => Promise<void>
   readonly interrupt: (threadId: string) => Promise<void>
@@ -546,21 +477,10 @@ export interface Client {
   readonly forgetConversation: (threadId: string) => Promise<void>
   /** Stops a task: every agent on it, and the step it was on waits until it is resumed. */
   readonly stopTask: (taskId: string) => Promise<void>
-  /** Whether a task's lead resolves conflicts on its own otherwise than its project says; null goes back to the project. */
-  readonly setTaskResolveConflicts: (input: { readonly taskId: string; readonly resolveConflicts: boolean | null }) => Promise<void>
   /** Resolve now: a task's conflict with its default branch asked of its lead, whatever kept it from being asked. */
   readonly resolveConflictsNow: (taskId: string) => Promise<void>
   /** Each open task of a project looked at now for a conflict with its default branch, under the project's rules. */
   readonly lookForConflicts: (projectId: string) => Promise<void>
-  /** Allows everything its agents ask on one task, short of what its project never allows, or takes it back. */
-  readonly setTaskAllowEverything: (input: { readonly taskId: string; readonly allowEverything: boolean }) => Promise<void>
-  /** Carries a stopped task on from the step it was on: with its last lead, or the agent picked. */
-  readonly resumeTask: (input: {
-    readonly taskId: string
-    readonly agentId?: string
-    readonly model?: string | null
-    readonly effort?: string | null
-  }) => Promise<void>
   /** Leaves out the commits after a task's last pull request that are in none yet: it settles without them, and they stay on its branch. */
   readonly leaveOutCommits: (taskId: string) => Promise<void>
   /** Settles a task without its change; its worktree and branch stay. */
@@ -573,26 +493,6 @@ export interface Client {
   readonly keepTaskForLater: (taskId: string) => Promise<void>
   /** Gives the task another title, in any state; its slug, branch and folder stay. */
   readonly renameTask: (taskId: string, title: string) => Promise<void>
-  readonly setThreadGoal: (input: {
-    readonly threadId: string
-    readonly control: GoalControl
-    readonly lead?: { readonly agentId: string; readonly model?: string; readonly effort?: string }
-  }) => Promise<ThreadGoal | null>
-  readonly send: (input: {
-    readonly threadId: string
-    readonly body: string
-    readonly disposition: 'after_current' | 'interrupt_and_continue'
-    /** Images sent with it, in order. */
-    readonly images?: ReadonlyArray<SentImage>
-    /** Files and folders sent with it, in order, by their grants or kept copies. */
-    readonly files?: ReadonlyArray<SentFile>
-    /** Any of its words came from dictation, even if edited after. */
-    readonly dictated?: boolean
-    /** Comments on lines of the task's diff, each with its file, lines and code (decisions: desktop-app § Comments on the diff). */
-    readonly comments?: ReadonlyArray<LineComment>
-    /** The person's comments on canvases, kept with it (ADR-104). */
-    readonly canvasComments?: ReadonlyArray<SentCanvasComment>
-  }) => Promise<void>
   /** Takes back a message still waiting its turn, by its item. */
   readonly takeBack: (itemId: string) => Promise<void>
   readonly undoTurn: (itemId: string) => Promise<UndoTurnResult>
@@ -603,37 +503,8 @@ export interface Client {
     readonly reason?: string
     readonly always?: AlwaysScope
   }) => Promise<void>
-  /** The person's answer to an agent's question, field by field: the options picked, and any words of their own. */
-  readonly answerQuestion: (input: {
-    readonly attentionId: string
-    readonly answers: Readonly<Record<string, FieldAnswer>>
-  }) => Promise<void>
   /** The project's coordinator thread, with the newest `limit` items before `before`. */
   readonly getCoordinator: (projectId: string, page?: { readonly before?: number; readonly limit?: number }) => Promise<CoordinatorSnapshot>
-  /** Starts a task the person planned: its card shows in the coordinator's thread. */
-  readonly startTask: (input: {
-    readonly projectId: string
-    readonly title: string
-    readonly description?: string
-    readonly steps: ReadonlyArray<PlanStep>
-    /** The issue it comes from: its link or key. */
-    readonly issue?: string
-    readonly end?: TaskEnd | null
-    /** The project's repositories it changes, by name: needed only in a project of several. */
-    readonly repositories?: ReadonlyArray<string>
-    /**
-     * An aside: a chat of the person's own, on Scratch, with no card in the coordinator's thread. Started as + is pressed, with
-     * no `description`: its lead waits for the person's first words, sent to its thread.
-     */
-    readonly chat?: boolean
-    /** The id the window made for it (`newTaskId`): an aside's pill is keyed by it from the moment + is pressed. */
-    readonly taskId?: string
-    /**
-     * With `chat`, an artifact's own chat rather than an aside (ADR-104, "Talking to an artifact"): about the canvas by its
-     * id, or a new artifact it draws first with null. A canvas whose chat is open answers with that one.
-     */
-    readonly artifact?: { readonly canvasId: string | null }
-  }) => Promise<TaskSummary>
   /** Where it runs: a worker, any free one, or null for the home; absent, where it was placed before it started. */
   readonly startPlan: (planId: string, workerId?: string | null) => Promise<void>
   /** Stops a task waiting for another (tasks wait for their blockers): where it waits for nothing else, its plan starts as planned. */
@@ -685,21 +556,10 @@ export interface Client {
   /** Posts a review the lead drafted, or one that wasn't posted, again: its card says how it went. */
   readonly postReviewDraft: (draftId: string) => Promise<void>
   readonly discardReviewDraft: (draftId: string) => Promise<void>
-  /** The connections on this Mac, and the code hosts and trackers a person can connect. */
-  readonly listConnections: () => Promise<ConnectionList>
   /** Starts a service's own sign-in. */
   readonly startSignIn: (product: Product, webUrl?: string, connectionId?: string) => Promise<SignInStart>
   readonly getSignIn: (flowId: string) => Promise<SignInState>
   readonly cancelSignIn: (flowId: string) => Promise<void>
-  /** Connects with a pasted token; with a connection, signs it in again with a new one. */
-  readonly connectToken: (input: {
-    readonly product: Product
-    readonly webUrl?: string
-    readonly user?: string
-    readonly key?: string
-    readonly token: string
-    readonly connectionId?: string
-  }) => Promise<ConnectionSummary>
   /** What connecting a service starts from. */
   readonly getConnectGuide: (service: Service) => Promise<ConnectGuide>
   /** Which of a service's products answers at an address. */
@@ -729,20 +589,6 @@ export interface Client {
   readonly leaveOutRepository: (projectId: string, repositoryId: string) => Promise<void>
   /** Adds the repository a fork was forked from as a remote of its clone, where none of its remotes is that repository. */
   readonly addParentRemote: (projectId: string, repositoryId: string) => Promise<void>
-  readonly setRepository: (input: {
-    readonly projectId: string
-    readonly repositoryId: string
-    readonly role?: RepositoryRole
-    readonly changeTarget?: ChangeTarget
-    /** Answers the offer to push a fork's branches upstream with no. */
-    readonly notNow?: boolean
-    /** The setup the person edited; null clears it, for a lead to record again. */
-    readonly setup?: RepositorySetup | null
-    /** The branch new tasks work toward there (ADR-093); null for its default branch. */
-    readonly workToward?: string | null
-  }) => Promise<void>
-  /** Makes a branch on the code host from the default branch, where a repository's tasks start (ADR-093); answers its name as made. */
-  readonly createBranch: (input: { readonly projectId: string; readonly repositoryId: string; readonly branch: string }) => Promise<string>
   readonly getProjectRules: (projectId: string) => Promise<ProjectRulesView>
   /** A project's notes, oldest first: the decisions its coordinator keeps. */
   readonly getProjectNotes: (projectId: string) => Promise<ReadonlyArray<ProjectNote>>
@@ -752,12 +598,8 @@ export interface Client {
   readonly editProjectNote: (projectId: string, noteId: string, body: string) => Promise<void>
   /** The names a project's code uses that have parts, most used first, for dictation to write as it does. */
   readonly getVocabulary: (projectId: string) => Promise<ReadonlyArray<string>>
-  /** Changes what is given of a project's rules; the rules as they are after it. */
-  readonly setProjectRules: (input: ProjectRulesChange) => Promise<ProjectRulesView>
   /** Trusts a bot in a task's project, from the thread where it spoke: its leads hear it from then on (code-hosts § Review and triage bots). */
   readonly trustBot: (taskId: string, login: string) => Promise<void>
-  /** Adds an account to an agent: in the folder a grant names, or one Althar makes. */
-  readonly addAccount: (input: { readonly agentId: string; readonly name: string; readonly grant?: string }) => Promise<AccountStatus>
   readonly renameAccount: (accountId: string, name: string) => Promise<void>
   /** Stops using an account; `anyway`, its folder goes even where its sign-out didn't happen. */
   readonly removeAccount: (accountId: string, anyway?: boolean) => Promise<void>
@@ -781,12 +623,6 @@ export interface Client {
   readonly listIssues: (projectId: string) => Promise<IssueList>
   /** Marks a task's draft pull request ready for review: in a task of several repositories, the one at `url`. */
   readonly markReady: (taskId: string, url?: string) => Promise<void>
-  /** Puts the task's screenshots, as its Outputs show them, in the comment on its pull request at `url`, without the views left out (ADR-077). */
-  readonly postScreenshots: (input: {
-    readonly taskId: string
-    readonly url: string
-    readonly leftOut: ReadonlyArray<string>
-  }) => Promise<void>
   /** Opens the pull request of a task whose work ended on its branch: a draft, as the person said. */
   readonly openChange: (taskId: string) => Promise<void>
   /** Skips the review of the task's work under way. */
@@ -810,22 +646,12 @@ export interface Client {
   readonly pushHere: (taskId: string) => Promise<void>
   /** Pushes the task's branch to its repositories' remotes, up to the commit the person saw in each, with their own git sign-in. */
   readonly pushBranch: (taskId: string, heads: ReadonlyArray<{ readonly repository: string; readonly head: string }>) => Promise<void>
-  /** The editors on this Mac a task's files open in. */
-  readonly listEditors: () => Promise<ReadonlyArray<{ readonly id: string; readonly name: string }>>
-  /** How hard this computer works now, and Althar's work's part, for the bar while it shows it. */
-  readonly getLoad: () => Promise<Load>
-  /** The agents this computer runs at once as they stand: at work, the number, fewer for now and why, what waits. */
-  readonly getPlaces: () => Promise<Places>
-  /** The workers this home enrolled, connected or not, what each runs and reported (Settings › Computers, the load popover). */
-  readonly getWorkers: () => Promise<HomeWorkers>
   /** Takes a worker out of this home: its certificate is no longer accepted. */
   readonly removeWorker: (workerId: string) => Promise<void>
   /** Asks a worker to update now: between its runs, or once it connects. Its update unfolds on `HomeWorker.update`. */
   readonly updateWorker: (workerId: string) => Promise<void>
   /** Takes back an update asked of a worker that hasn't started. */
   readonly cancelWorkerUpdate: (workerId: string) => Promise<void>
-  /** Has the home sign a worker's own key, as the worker set up over SSH made it: what the worker needs, to hand to it. */
-  readonly addWorker: (input: { readonly publicKey: string; readonly name: string; readonly ssh?: string }) => Promise<WorkerGrant>
   /** A one-time code for a machine without SSH to add itself with. */
   readonly createWorkerCode: (name: string) => Promise<{ readonly code: string; readonly expiresAt: number; readonly id?: string }>
   /** The projects a worker works on, as the person picks them. */
@@ -836,28 +662,12 @@ export interface Client {
   readonly dismissSignInEnding: (accountId: string, endsAt: string, stage: SignInEnding['stage']) => Promise<void>
   /** Each model's room where work on it would start, in a project (its rule for moving work through accounts) or anywhere. */
   readonly getModelRooms: (projectId: string | null) => Promise<ReadonlyArray<ModelRoom>>
-  /** Each model that ended steps without its report in the last week, once reminded, with how often. */
-  readonly getMissedReports: () => Promise<ReadonlyArray<MissedReports>>
   /** Downloads an agent for the person, checks it, and keeps it for Althar to run; done once it is ready. */
   readonly installAgent: (agentId: string) => Promise<void>
   readonly getAgentCatalog: (refresh?: boolean) => Promise<AcpCatalog>
   readonly saveAcpConnection: (connection: AcpConnection) => Promise<number>
   readonly startAcpCheck: (agentId: string) => Promise<number>
   readonly removeAcpConnection: (agentId: string) => Promise<number>
-  /** Opens a task's folder in an editor, at one of its files and a line; whether it could. */
-  readonly openInEditor: (input: {
-    readonly taskId: string
-    readonly editor: string
-    readonly path?: string
-    readonly line?: number
-  }) => Promise<boolean>
-  /** Opens a file a thread's agent named in an editor, at a line where given: a task's in its folder, the coordinator's in the person's checkout. */
-  readonly openCode: (input: {
-    readonly threadId: string
-    readonly editor: string
-    readonly path: string
-    readonly line?: number
-  }) => Promise<boolean>
   /** Pushes the task's branch to its pull request, up to the commit the person saw; in a task of several repositories, the one at `url`. */
   readonly push: (taskId: string, head: string, url?: string) => Promise<void>
   /** Ships what waits on the task's branch for Ship: its review first, where its plan has one before the work ships, then the commits go up. */
@@ -880,13 +690,6 @@ export interface Client {
   readonly stopListening: (taskId: string, url: string) => Promise<void>
   /** Attaches the task to an open pull request it didn't open, by its link or number; `start` starts its branch from that one's head. */
   readonly attachPullRequest: (taskId: string, pullRequest: string, start: boolean) => Promise<Attachment>
-  /**
-   * Closes the task's pull request at this address on its host, unmerged; its branch there too, with `deleteBranch`. What the
-   * host said to deleting the branch, where it didn't.
-   */
-  readonly closePullRequest: (input: { readonly taskId: string; readonly url: string; readonly deleteBranch: boolean }) => Promise<{
-    readonly branch: string | null
-  }>
   /** Stops a command the session on a thread left running. */
   readonly stopBackground: (threadId: string, id: string) => Promise<void>
   /** Clears one that ended by itself from the list. */
@@ -903,29 +706,12 @@ export interface Client {
   readonly clearLaunch: (id: string) => Promise<void>
   /** What Althar runs of the project itself, its tasks' too. */
   readonly listLaunches: (projectId: string) => Promise<ReadonlyArray<Launch>>
-  /** Opens a terminal by the id the window gave it: in the run's folder, else the task's worktree, else the project's repository. */
-  readonly openTerminal: (input: {
-    readonly id: string
-    readonly projectId: string
-    readonly taskId: string | null
-    readonly launchId?: string
-    readonly cols: number
-    readonly rows: number
-  }) => Promise<ShownTerminal>
   readonly listTerminals: (projectId: string) => Promise<ReadonlyArray<ShownTerminal>>
   /** What a terminal prints, from what it printed so far, until it ends or `stop` is called; `onEnd` once the stream ends either way but `stop`. */
   readonly attachTerminal: (id: string, onChunk: (chunk: TerminalChunk) => void, onEnd: (failure?: unknown) => void) => () => void
   readonly writeTerminal: (id: string, data: string) => Promise<void>
   readonly resizeTerminal: (id: string, cols: number, rows: number) => Promise<void>
   readonly closeTerminal: (id: string) => Promise<void>
-  /** Keeps something for the project to run: a new one, or, by id, a change to one; a null command is its repository's own way. */
-  readonly keepRunnable: (input: {
-    readonly projectId: string
-    readonly id?: string
-    readonly name: string | null
-    readonly command: string | null
-    readonly repository?: string
-  }) => Promise<{ readonly id: string }>
   /** Drops one of the project's runnables. */
   readonly dropRunnable: (projectId: string, id: string) => Promise<void>
   /** Puts the project's runnables in this order: the first is its default. */
@@ -934,18 +720,8 @@ export interface Client {
   readonly getRepositoryScripts: (projectId: string) => Promise<ReadonlyArray<RepositoryScript>>
   /** What the project's repositories offer to run besides their default branch, asked of their remotes now; with words, the open pull requests their hosts find by them. */
   readonly getRunnableRefs: (projectId: string, text?: string) => Promise<ReadonlyArray<OfferedRefs>>
-  /** The person's answer to a step that needs them. */
-  readonly answerStuck: (input: { readonly attentionId: string; readonly answer: StuckAnswer }) => Promise<void>
   /** Asks the coordinator to fix what stops a step's agent on this computer (DEV-285); the call stays open meanwhile. */
   readonly fixWithCoordinator: (attentionId: string) => Promise<void>
-  /** The person's answer to what Althar asked before a Local task takes their checkout (ADR-091). */
-  readonly answerCheckout: (input: { readonly attentionId: string; readonly answer: CheckoutAnswer }) => Promise<void>
-  /** Moves a running task between a worktree and Local; `consent` answers what it asked about a checkout on a branch of the person's own. */
-  readonly moveTask: (input: {
-    readonly taskId: string
-    readonly to: 'worktree' | 'checkout'
-    readonly consent?: { readonly branch: string | null; readonly head: string }
-  }) => Promise<MoveOutcome>
   /** Calls off a move that waits. */
   readonly dropMove: (taskId: string) => Promise<void>
   /** Moves a running task between the home and its workers (ADR-103): moved, waiting for its lead's turn, or already there. */
@@ -956,13 +732,6 @@ export interface Client {
   ) => Promise<PlaceOutcome>
   /** Points a running task at another branch to work toward, or its default with null: what it did, in words. */
   readonly workToward: (taskId: string, toward: string | null) => Promise<ReadonlyArray<string>>
-  /** Hands the task's step held for a usage limit to an agent, on the account and model picked, rather than waiting for the reset. */
-  readonly handOverHeld: (input: {
-    readonly taskId: string
-    readonly agentId: string
-    readonly accountId?: string
-    readonly model?: string
-  }) => Promise<void>
   /**
    * Calls `listener` with each change after `since` (or from now) until the
    * returned function is called; and `onWatching` each time it starts
@@ -1092,6 +861,30 @@ const retryingCommand = <A>(run: (commandId: string) => Effect.Effect<A, unknown
   )
 }
 
+/** How a connection sends a command: tried once more under its id on this computer's runtime, sent once to a home. */
+type Command = <A>(run: (commandId: string) => Effect.Effect<A, unknown>) => Promise<A>
+
+/**
+ * Every call the window makes as the contract has it (`Calls`), through `api` as it is when the call is made: a query
+ * settled, a command sent as `command` sends it. So a call this connection may not make is refused before it goes, and
+ * one made while `behind` runs goes behind, as one written by hand is and does.
+ */
+const contractCalls = (api: object, command: Command): Calls => {
+  const calls: Record<string, (payload?: object) => Promise<unknown>> = {}
+  for (const rpc of Api.requests.values()) {
+    const tag = rpc._tag
+    if (UNREACHED.has(tag) || RpcSchema.isStreamSchema(rpc.successSchema)) continue
+    // Made from the contract's list, a call is a name and a payload here; `Calls` says what each takes and answers.
+    const call = (payload: object) => (Reflect.get(api, tag) as (payload: object) => Effect.Effect<unknown, unknown>)(payload)
+    const ast = rpc.payloadSchema.ast
+    calls[tag.charAt(0).toLowerCase() + tag.slice(1)] =
+      SchemaAST.isObjects(ast) && ast.propertySignatures.some((field) => field.name === 'commandId')
+        ? (payload = {}) => command((commandId) => call({ commandId, ...payload }))
+        : (payload = {}) => settle(call(payload))
+  }
+  return calls as Calls
+}
+
 /** Connects to the runtime over a port, and keeps the connection until `close`. */
 export const connect = async (
   port: DomMessagePort,
@@ -1133,7 +926,7 @@ export const connect = async (
     await Effect.runPromise(Scope.close(scope, Exit.void))
     throw error
   }
-  const command =
+  const command: Command =
     expected === undefined ? retryingCommand : <A>(run: (id: string) => Effect.Effect<A, unknown>) => settle(run(newCommandId()))
   const api =
     expected === undefined
@@ -1146,16 +939,11 @@ export const connect = async (
             return Reflect.get(target, tag, receiver)
           },
         })
-  return {
+  const written: Written = {
     ...(connection === undefined ? {} : { connection }),
     status: (options = {}) => settle(api.Status(options.recheck === undefined ? {} : { recheck: options.recheck })),
-    listProjects: () => settle(api.ListProjects()),
     listProjectWorkers: (projectId) => settle(api.ListProjectWorkers({ projectId })),
     readFolder: (grant) => settle(api.ReadFolder({ grant })),
-    findHomeFolders: () => settle(api.FindHomeFolders({})),
-    getMachine: () => settle(api.GetMachine({})),
-    lookElsewhere: (at) => settle(api.LookElsewhere(at)),
-    bringIn: (input) => command((commandId) => api.BringIn({ commandId, ...input })),
     placeRepository: (grant, name) => settle(api.PlaceRepository({ grant, name })),
     makeRepository: (grant, name) => settle(api.MakeRepository({ grant, name })),
     prepareFolder: (grant, path) =>
@@ -1165,7 +953,6 @@ export const connect = async (
     listRepositoryOwners: (connectionId) => settle(api.ListRepositoryOwners({ connectionId })),
     cloneRepository: (grant, from, folder) =>
       command((commandId) => api.CloneRepository({ commandId, grant, from, ...(folder === undefined ? {} : { folder }) })),
-    publishRepository: (input) => command((commandId) => api.PublishRepository({ commandId, ...input })),
     openProject: (grant, options = {}) =>
       command((commandId) =>
         api.OpenProject({
@@ -1187,8 +974,6 @@ export const connect = async (
         signal,
       ),
     getSearchFiles: (threadId) => settle(api.GetSearchFiles({ threadId })),
-    searchTasks: (input) => settle(api.SearchTasks(input)),
-    createTask: (input) => command((commandId) => api.CreateTask({ commandId, ...input })),
     getThread: (threadId, page = {}) => settle(api.GetThread({ threadId, ...page })),
     getThreadItem: (threadId, itemId) => settle(api.GetThreadItem({ threadId, itemId })),
     getThreadItems: (threadId, itemIds) => {
@@ -1253,18 +1038,7 @@ export const connect = async (
     getBoard: (projectId) => settle(api.GetBoard({ projectId, cached: true })),
     getOlderSettled: (projectId, before, taskId) => settle(api.GetOlderSettled({ projectId, before, taskId })).then((older) => older.tasks),
     getHome: (since) => settle(api.GetHome(since === undefined ? { cached: true } : { since, cached: true })),
-    leftHome: () => command((commandId) => api.LeftHome({ commandId })),
     seeTask: (taskId) => command((commandId) => api.SeeTask({ commandId, taskId })),
-    settledWithOnePress: (press) => command((commandId) => api.SettledWithOnePress({ commandId, ...press })),
-    startSession: (input) => command((commandId) => api.StartSession({ commandId, ...input })),
-    switchAgent: (input) => command((commandId) => api.SwitchAgent({ commandId, ...input })),
-    setModel: (input) => command((commandId) => api.SetModel({ commandId, ...input })),
-    setEffort: (input) => command((commandId) => api.SetEffort({ commandId, ...input })),
-    setAgent: (input) => command((commandId) => api.SetAgent({ commandId, ...input })),
-    getModels: () => settle(api.GetModels({})),
-    setDefaultEffort: (input) => command((commandId) => api.SetDefaultEffort({ commandId, ...input })),
-    setModelBlocked: (input) => command((commandId) => api.SetModelBlocked({ commandId, ...input })),
-    getSettings: () => settle(api.GetSettings({})),
     getAgentTools: (projectId) => settle(api.GetAgentTools({ projectId })),
     setToolRoles: (kind, name, roles, projectId, repository) =>
       command((commandId) =>
@@ -1272,7 +1046,6 @@ export const connect = async (
       ),
     setToolInProject: (kind, name, projectId, on) => command((commandId) => api.SetToolInProject({ commandId, kind, name, projectId, on })),
     getServerDetail: (name, repository) => settle(api.GetServerDetail({ name, repository })),
-    checkServers: () => command((commandId) => api.CheckServers({ commandId })),
     addServer: (server, agents) => command((commandId) => api.AddServer({ commandId, server, agents: [...agents] })),
     removeServer: (name) => command((commandId) => api.RemoveServer({ commandId, name })),
     setToolSync: (kind, on, takeBack) => command((commandId) => api.SetToolSync({ commandId, kind, on, takeBack })),
@@ -1292,8 +1065,6 @@ export const connect = async (
     dropChange: (taskId, change) => command((commandId) => api.DropChange({ commandId, taskId, change })),
     listPresets: (projectId) => settle(api.ListPresets(projectId === undefined ? {} : { projectId })),
     applyPreset: (planId, preset) => command((commandId) => api.ApplyPreset({ commandId, planId, preset })),
-    editPreset: (input) => command((commandId) => api.EditPreset({ commandId, ...input })),
-    savePreset: (input) => command((commandId) => api.SavePreset({ commandId, ...input })),
     removePreset: (id) => command((commandId) => api.RemovePreset({ commandId, id })),
     tunePreset: (id, tuning) => command((commandId) => api.TunePreset({ commandId, id, tuning })),
     resetPreset: (id) => command((commandId) => api.ResetPreset({ commandId, id })),
@@ -1325,30 +1096,21 @@ export const connect = async (
     getSettingChanges: (projectId) => settle(api.GetSettingChanges({ projectId })),
     setAutomationPostsReviews: (automationId, on) => command((commandId) => api.SetAutomationPostsReviews({ commandId, automationId, on })),
     setAutomationsPaused: (paused) => command((commandId) => api.SetAutomationsPaused({ commandId, paused })),
-    listSkills: () => settle(api.ListSkills({})),
-    findSkills: (input) => settle(api.FindSkills(input)),
-    stageSkill: (input) => settle(api.StageSkill(input)),
     approveSkill: (card, replace) =>
       command((commandId) => {
         const { repo, ref, sha, subpath } = card.source
         return api.ApproveSkill({ commandId, id: card.id, repo, ref, sha, subpath, treeHash: card.treeHash, replace })
       }),
-    checkSkillUpdates: () => settle(api.CheckSkillUpdates({})),
     rollBackSkill: (id) => command((commandId) => api.RollBackSkill({ commandId, id })),
     uninstallSkill: (id) => command((commandId) => api.UninstallSkill({ commandId, id })),
     setAgentsAtOnce: (count) => command((commandId) => api.SetAgentsAtOnce({ commandId, count })),
     phoneAccess: () => settle(api.GetPhoneAccess({})),
     setPhoneAccess: (on) => command((commandId) => api.SetPhoneAccess({ commandId, on })),
-    createPairingCode: () => settle(api.CreatePairingCode({})),
     pairingStatus: (tokenHash) => settle(api.GetPairingStatus({ tokenHash })),
     pairedDevices: (after) => settle(api.ListClientDevices({ limit: 100, ...(after === undefined ? {} : { after }) })),
     removePairedDevice: (deviceId) => command((commandId) => api.RevokeConnectionDevice({ commandId, deviceId })),
     setFolderWait: (wait) => command((commandId) => api.SetFolderWait({ commandId, wait })),
-    setPlansAndReviews: (change) => command((commandId) => api.SetPlansAndReviews({ commandId, ...change })),
-    setNewProjectDefaults: (change) => command((commandId) => api.SetNewProjectDefaults({ commandId, ...change })),
     getStorageSize: (place, refresh, signal) => settle(api.GetStorageSize({ place, refresh }), signal),
-    getTaskFolders: () => settle(api.GetTaskFolders({})),
-    cleanUpFolders: () => command((commandId) => api.CleanUpFolders({ commandId })),
     removeTaskFolder: (taskId, seen) => command((commandId) => api.RemoveTaskFolder({ commandId, taskId, seen })),
     moveInLine: (taskId, to) => command((commandId) => api.MoveInLine({ commandId, taskId, to })),
     lineOldestFirst: (projectId) => command((commandId) => api.LineOldestFirst({ commandId, projectId })),
@@ -1361,28 +1123,21 @@ export const connect = async (
     undoClearView: (threadId) => command((commandId) => api.UndoClearView({ commandId, threadId })),
     forgetConversation: (threadId) => command((commandId) => api.ForgetConversation({ commandId, threadId })),
     stopTask: (taskId) => command((commandId) => api.StopTask({ commandId, taskId })),
-    setTaskResolveConflicts: (input) => command((commandId) => api.SetTaskResolveConflicts({ commandId, ...input })),
     resolveConflictsNow: (taskId) => command((commandId) => api.ResolveConflictsNow({ commandId, taskId })),
     lookForConflicts: (projectId) => command((commandId) => api.LookForConflicts({ commandId, projectId })),
-    setTaskAllowEverything: (input) => command((commandId) => api.SetTaskAllowEverything({ commandId, ...input })),
-    resumeTask: (input) => command((commandId) => api.ResumeTask({ commandId, ...input })),
     leaveOutCommits: (taskId) => command((commandId) => api.LeaveOutCommits({ commandId, taskId })),
     abandonTask: (taskId) => command((commandId) => api.AbandonTask({ commandId, taskId })),
     reopenTask: (taskId) => command((commandId) => api.ReopenTask({ commandId, taskId })),
     markTaskDone: (taskId) => command((commandId) => api.MarkTaskDone({ commandId, taskId })),
     keepTaskForLater: (taskId) => command((commandId) => api.KeepTaskForLater({ commandId, taskId })),
     renameTask: (taskId, title) => command((commandId) => api.RenameTask({ commandId, taskId, title })),
-    send: (input) => command((commandId) => api.Send({ commandId, ...input })),
-    setThreadGoal: (input) => command((commandId) => api.SetThreadGoal({ commandId, ...input })),
     takeBack: (itemId) => command((commandId) => api.TakeBack({ commandId, itemId })),
     undoTurn: (itemId) => command((commandId) => api.UndoTurn({ commandId, itemId })),
     answer: (input) =>
       answerPermission === undefined
         ? command((commandId) => api.Answer({ commandId, ...input }))
         : answerPermission({ commandId: newCommandId(), ...input }),
-    answerQuestion: (input) => command((commandId) => api.AnswerQuestion({ commandId, ...input })),
     getCoordinator: (projectId, page = {}) => settle(api.GetCoordinator({ projectId, ...page })),
-    startTask: (input) => command((commandId) => api.StartTask({ commandId, ...input })),
     startPlan: (planId, workerId) =>
       command((commandId) => api.StartPlan({ commandId, planId, ...(workerId === undefined ? {} : { workerId }) })),
     stopWaiting: (taskId, on) => command((commandId) => api.StopWaiting({ commandId, taskId, on })),
@@ -1414,7 +1169,6 @@ export const connect = async (
     changeReviewDraft: (draftId, edit) => command((commandId) => api.ChangeReviewDraft({ commandId, draftId, ...edit })),
     postReviewDraft: (draftId) => command((commandId) => api.PostReviewDraft({ commandId, draftId })),
     discardReviewDraft: (draftId) => command((commandId) => api.DiscardReviewDraft({ commandId, draftId })),
-    listConnections: () => settle(api.ListConnections()),
     startSignIn: (product, webUrl, connectionId) =>
       command((commandId) =>
         api.StartSignIn({
@@ -1426,7 +1180,6 @@ export const connect = async (
       ),
     getSignIn: (flowId) => settle(api.GetSignIn({ flowId })),
     cancelSignIn: (flowId) => command((commandId) => api.CancelSignIn({ commandId, flowId })),
-    connectToken: (input) => command((commandId) => api.ConnectToken({ commandId, ...input })),
     getConnectGuide: (service) => settle(api.GetConnectGuide({ service })),
     findServer: (service, webUrl) => settle(api.FindServer({ service, webUrl })),
     connectCli: (product, webUrl, connectionId) =>
@@ -1444,16 +1197,12 @@ export const connect = async (
     addRepositories: (projectId, grant) => command((commandId) => api.AddRepositories({ commandId, projectId, grant })),
     leaveOutRepository: (projectId, repositoryId) => command((commandId) => api.LeaveOutRepository({ commandId, projectId, repositoryId })),
     addParentRemote: (projectId, repositoryId) => command((commandId) => api.AddParentRemote({ commandId, projectId, repositoryId })),
-    setRepository: (input) => command((commandId) => api.SetRepository({ commandId, ...input })),
-    createBranch: (input) => command((commandId) => api.CreateBranch({ commandId, ...input })),
     getProjectRules: (projectId) => settle(api.GetProjectRules({ projectId })),
     getProjectNotes: (projectId) => settle(api.GetProjectNotes({ projectId })),
     dropProjectNote: (projectId, noteId) => command((commandId) => api.DropProjectNote({ commandId, projectId, noteId })),
     editProjectNote: (projectId, noteId, body) => command((commandId) => api.EditProjectNote({ commandId, projectId, noteId, body })),
     getVocabulary: (projectId) => settle(api.GetVocabulary({ projectId })),
-    setProjectRules: (input) => command((commandId) => api.SetProjectRules({ commandId, ...input })),
     trustBot: (taskId, login) => command((commandId) => api.TrustBot({ commandId, taskId, login })),
-    addAccount: (input) => command((commandId) => api.AddAccount({ commandId, ...input })),
     renameAccount: (accountId, name) => command((commandId) => api.RenameAccount({ commandId, accountId, name })),
     removeAccount: (accountId, anyway) =>
       command((commandId) => api.RemoveAccount({ commandId, accountId, ...(anyway === undefined ? {} : { anyway }) })),
@@ -1469,7 +1218,6 @@ export const connect = async (
     cancelAccountSignIn: (flowId) => command((commandId) => api.CancelAccountSignIn({ commandId, flowId })),
     listIssues: (projectId) => settle(api.ListIssues({ projectId })),
     markReady: (taskId, url) => command((commandId) => api.MarkReady({ commandId, taskId, ...(url === undefined ? {} : { url }) })),
-    postScreenshots: (input) => command((commandId) => api.PostScreenshots({ commandId, ...input })),
     openChange: (taskId) => command((commandId) => api.OpenChange({ commandId, taskId })),
     skipReview: (taskId) => command((commandId) => api.SkipReview({ commandId, taskId })),
     shapeTask: (taskId, preset) => command((commandId) => api.ShapeTask({ commandId, taskId, preset })),
@@ -1490,23 +1238,15 @@ export const connect = async (
     mergeHere: (taskId, heads) => command((commandId) => api.MergeHere({ commandId, taskId, heads })),
     pushHere: (taskId) => command((commandId) => api.PushHere({ commandId, taskId })),
     pushBranch: (taskId, heads) => command((commandId) => api.PushBranch({ commandId, taskId, heads })),
-    listEditors: () => settle(api.ListEditors({})),
-    getLoad: () => settle(api.GetLoad({})),
-    getPlaces: () => settle(api.GetPlaces({})),
-    getWorkers: () => settle(api.GetWorkers({})),
     removeWorker: (workerId) => command((commandId) => api.RemoveWorker({ commandId, workerId })),
     updateWorker: (workerId) => command((commandId) => api.UpdateWorker({ commandId, workerId })),
     cancelWorkerUpdate: (workerId) => command((commandId) => api.CancelWorkerUpdate({ commandId, workerId })),
-    addWorker: (input) => command((commandId) => api.AddWorker({ commandId, ...input })),
     createWorkerCode: (name) => settle(api.CreateWorkerCode({ name })),
     setWorkerProjects: (workerId, projectIds) => command((commandId) => api.SetWorkerProjects({ commandId, workerId, projectIds })),
     getPlanUsage: (options = {}) => settle(api.GetPlanUsage(options.refresh === undefined ? {} : { refresh: options.refresh })),
     dismissSignInEnding: (accountId, endsAt, stage) =>
       command((commandId) => api.DismissSignInEnding({ commandId, accountId, endsAt, stage })),
     getModelRooms: (projectId) => settle(api.GetModelRooms(projectId === null ? {} : { projectId })),
-    getMissedReports: () => settle(api.GetMissedReports({})),
-    openInEditor: (input) => command((commandId) => api.OpenInEditor({ commandId, ...input })),
-    openCode: (input) => command((commandId) => api.OpenCode({ commandId, ...input })),
     installAgent: (agentId) => command((commandId) => api.InstallAgent({ commandId, agentId })),
     getAgentCatalog: (refresh = false) => settle(api.GetAgentCatalog({ refresh })),
     saveAcpConnection: (connection) => command((commandId) => api.SaveAcpConnection({ commandId, connection })),
@@ -1529,14 +1269,12 @@ export const connect = async (
     stopListening: (taskId, url) => command((commandId) => api.StopListening({ commandId, taskId, url })),
     attachPullRequest: (taskId, pullRequest, start) =>
       command((commandId) => api.AttachPullRequest({ commandId, taskId, pullRequest, start })),
-    closePullRequest: (input) => command((commandId) => api.ClosePullRequest({ commandId, ...input })),
     stopBackground: (threadId, id) => command((commandId) => api.StopBackground({ commandId, threadId, id })),
     clearBackground: (threadId, id) => command((commandId) => api.ClearBackground({ commandId, threadId, id })),
     runProject: (projectId, taskId, threadId, runnableId, ref) =>
       command((commandId) =>
         api.RunProject({ commandId, projectId, taskId, threadId, ...(runnableId === undefined ? {} : { runnableId }), ...ref }),
       ),
-    keepRunnable: (input) => command((commandId) => api.KeepRunnable({ commandId, ...input })),
     dropRunnable: (projectId, id) => command((commandId) => api.DropRunnable({ commandId, projectId, id })),
     orderRunnables: (projectId, ids) => command((commandId) => api.OrderRunnables({ commandId, projectId, ids })),
     getRepositoryScripts: (projectId) => settle(api.GetRepositoryScripts({ projectId })),
@@ -1544,7 +1282,6 @@ export const connect = async (
     stopLaunch: (id) => command((commandId) => api.StopLaunch({ commandId, id })),
     clearLaunch: (id) => command((commandId) => api.ClearLaunch({ commandId, id })),
     listLaunches: (projectId) => settle(api.ListLaunches({ projectId })),
-    openTerminal: (input) => command((commandId) => api.OpenTerminal({ commandId, ...input })),
     listTerminals: (projectId) => settle(api.ListTerminals({ projectId })),
     attachTerminal: (id, onChunk, onEnd) => {
       const fiber = Effect.runFork(
@@ -1563,15 +1300,11 @@ export const connect = async (
     writeTerminal: (id, data) => settle(api.WriteTerminal({ id, data })),
     resizeTerminal: (id, cols, rows) => settle(api.ResizeTerminal({ id, cols, rows })),
     closeTerminal: (id) => command((commandId) => api.CloseTerminal({ commandId, id })),
-    answerStuck: (input) => command((commandId) => api.AnswerStuck({ commandId, ...input })),
     fixWithCoordinator: (attentionId) => command((commandId) => api.FixWithCoordinator({ commandId, attentionId })),
-    answerCheckout: (input) => command((commandId) => api.AnswerCheckout({ commandId, ...input })),
-    moveTask: (input) => command((commandId) => api.MoveTask({ commandId, ...input })),
     dropMove: (taskId) => command((commandId) => api.DropMove({ commandId, taskId })),
     moveTaskTo: (taskId, to, lead) =>
       command((commandId) => api.MoveTaskTo({ commandId, taskId, to, ...(lead === undefined ? {} : { lead }) })),
     workToward: (taskId, toward) => command((commandId) => api.WorkToward({ commandId, taskId, toward })),
-    handOverHeld: (input) => command((commandId) => api.HandOverHeld({ commandId, ...input })),
     watch: (listener, since, onWatching, onReset) => {
       if (expected !== undefined) {
         const position = checkedPosition(since, expected.homeId)
@@ -1612,6 +1345,7 @@ export const connect = async (
     },
     close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
   }
+  return { ...contractCalls(api, command), ...written }
 }
 
 /** The port the preload hands the page, once the main process has made it. */
