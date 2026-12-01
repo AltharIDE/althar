@@ -3,7 +3,7 @@ import { relative } from 'node:path'
 
 import { toolPhrase } from '@althar/contracts'
 import { Ids, newId, type ProjectId, type ThreadItemKind } from '@althar/domain'
-import { Ledger } from '@althar/persistence-sqlite'
+import { canonicalJson, Ledger } from '@althar/persistence-sqlite'
 import {
   answerWords,
   type FieldAnswer,
@@ -303,6 +303,9 @@ export const keepAltharCall = (
     }
   })
 
+/** Whether two contents say the same, whatever the order of their fields: one read from the store has its schema's. */
+const sameContent = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b)
+
 /** Whether a path is inside a folder: the folder itself isn't. */
 const inside = (path: string, folder: string) => path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
 
@@ -388,13 +391,13 @@ const sawSkills = (place: ItemPlace & { readonly lead: string }, skills: Readonl
           : `${place.lead} could see ${shown.length === 1 ? 'a skill' : `${shown.length} skills`}`
       const content = { ...base, title }
       if (own !== undefined) {
-        if (storedOf('notice', own.content) !== storedOf('notice', content)) yield* updateItem(place.projectId, own.id, 'notice', content)
+        if (!sameContent(own.content, content)) yield* updateItem(place.projectId, own.id, 'notice', content)
       } else yield* addItem(place, 'notice', content)
       return
     }
     if (added.length === 0 && removed.length === 0) {
       // The same names, perhaps spelled otherwise (a path): the line the thread shows keeps what this session says, which `skillsRead` reads.
-      if (before !== undefined && JSON.stringify(before.content.skills) !== JSON.stringify(shown))
+      if (before !== undefined && !sameContent(before.content.skills, shown))
         yield* updateItem(place.projectId, before.id, 'notice', { ...before.content, skills: shown })
       // Where the names are as the line before said, this session has nothing to add: its own line, if it made one, goes quiet.
       if (own !== undefined && own.content.hidden !== true)
@@ -409,7 +412,7 @@ const sawSkills = (place: ItemPlace & { readonly lead: string }, skills: Readonl
       .join(' and ')}`
     const content = { ...base, title }
     if (own !== undefined) {
-      if (storedOf('notice', own.content) !== storedOf('notice', content)) yield* updateItem(place.projectId, own.id, 'notice', content)
+      if (!sameContent(own.content, content)) yield* updateItem(place.projectId, own.id, 'notice', content)
     } else yield* addItem(place, 'notice', content)
   })
 

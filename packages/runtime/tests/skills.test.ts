@@ -450,6 +450,18 @@ describe('what a lead could see', () => {
     }).pipe(Effect.provide(runtime())),
   )
 
+  it.live('writes its line once, however often the agent says the same again', () =>
+    Effect.gen(function* () {
+      const where = yield* place
+      const record = recorder(where)
+      for (let again = 0; again < 3; again++) yield* record.record(seen('mine'))
+      const sql = yield* SqlClient.SqlClient
+      const kept = yield* sql<{ revision: number }>`
+        SELECT revision FROM thread_items WHERE thread_id = ${where.threadId} AND kind = 'notice' AND json_extract(content, '$.role') = 'skills'`
+      assert.deepStrictEqual(kept, [{ revision: 1 }])
+    }).pipe(Effect.provide(runtime())),
+  )
+
   it.live('knows the repository by its real path too, as an agent may say a skill under it', () =>
     Effect.gen(function* () {
       const where = yield* place
