@@ -77,9 +77,12 @@ export class Ledger extends Context.Service<
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const crypto = yield* Crypto.Crypto
-      // Each listener needs only to know something was added since it last looked, and is told once it is committed.
+      // Each listener needs only to know something was added since it last looked, and is told once it is committed: as
+      // its transaction ends, or at once outside one, or from a fiber a transaction left going as it ended, whose write
+      // that end can't wait for.
       const grew = yield* PubSub.sliding<void>(1)
-      const signal = sql.afterCommit(Effect.asVoid(PubSub.publish(grew, undefined)))
+      const publish = Effect.asVoid(PubSub.publish(grew, undefined))
+      const signal = sql.afterCommit(publish).pipe(Effect.catchDefect(() => publish))
 
       /*
        * A change on the feed, with its checkpoint made in the same statement:
