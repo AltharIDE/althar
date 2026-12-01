@@ -352,6 +352,23 @@ describe('a helper’s result', () => {
     }).pipe(Effect.provide(runtimeWith(github)))
   })
 
+  it.live('ends its agent’s session, though its lead can’t be told', () => {
+    const { working, github } = onGitHub()
+    return Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const sessions = yield* Sessions
+      const task = yield* opened(working)
+      // The store refuses Althar's news, its lead's of a helper too.
+      yield* sql`CREATE TRIGGER refuse_news BEFORE INSERT ON user_inputs WHEN NEW.input_origin = 'news'
+        BEGIN SELECT RAISE(ABORT, 'The store refused it.'); END`
+      yield* start(task, { name: 'Untold', inCopy: true })
+      const untold = yield* helperIn(task.taskId, 'Untold', 'done')
+      yield* until(sessions.running(untold.threadId), Option.isNone, 'its agent’s session to end')
+      yield* settle()
+      assert.lengthOf(yield* sql`SELECT id FROM user_inputs WHERE thread_id = ${task.threadId} AND body LIKE 'Helper "Untold"%'`, 0)
+    }).pipe(Effect.provide(runtimeWith(github)))
+  })
+
   it.live('says it said nothing, where its turn ends without a word', () => {
     const { working, github } = onGitHub()
     return Effect.gen(function* () {

@@ -401,7 +401,8 @@ export class Helpers extends Context.Service<
           const went = helper.state === 'failed' && helper.result === AGENT_WENT
           const once = `cmd_${createHash('sha256').update(`helper ${helper.state}\u0000${helper.id}`).digest('hex').slice(0, 32)}`
           const lead = yield* leadOf(helper.taskId)
-          if (lead !== undefined) {
+          const telling = Effect.gen(function* () {
+            if (lead === undefined) return
             let body: string
             if (helper.state === 'done') {
               const result = helper.result ?? ''
@@ -423,10 +424,10 @@ export class Helpers extends Context.Service<
               origin: 'news',
               quiet: true,
             })
-          }
-          // Its session ends once its lead is told, as ending takes seconds: a quit meanwhile leaves nothing untold. One whose
-          // agent went has none.
-          if (!went) yield* sessions.stop(helper.threadId).pipe(Effect.ignore)
+          })
+          // Its session ends once its lead is told, as ending takes seconds: a quit meanwhile leaves nothing untold. However the
+          // telling went: one that failed leaves no agent at work past its end. One whose agent went has none.
+          yield* went ? telling : telling.pipe(Effect.ensuring(sessions.stop(helper.threadId).pipe(Effect.ignore)))
           if (lead !== undefined && !went) {
             // Its lead is started where its news waits still: one at work hears it after its turn, and one that heard it
             // already, or whose task settled, isn't started (ADR-068).
