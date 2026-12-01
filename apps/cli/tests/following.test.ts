@@ -175,6 +175,65 @@ describe('following the thread', () => {
     ),
   )
 
+  it.effect('while reads fail, lets what a later turn says wait for one that goes through, not read for each piece', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const out = printer('t')
+        let said = ''
+        let reads = 0
+        const done = { id: 'a', kind: 'agent_message', turn: 'u1', sequence: 1, content: { text: 'Done.' } }
+        // Read, then failing twice, then read again.
+        const read = Effect.suspend(() =>
+          (reads += 1) === 2 || reads === 3
+            ? Effect.fail(new ApiError({ reason: 'RequestFailed', message: 'Althar could not complete this action.' }))
+            : Effect.succeed(thread({ items: [done], turns: [{ id: 'u1' }] })),
+        )
+        const tell = yield* inOrder(out, read, (text) => (said += text), messageOf, Duration.seconds(1), Duration.seconds(5))
+        tell({ _tag: 'Changed' })
+        yield* TestClock.adjust(Duration.millis(1))
+        // The next turn's message comes in pieces while the end of the one before waits.
+        for (const [offset, text] of [
+          [0, 'Next'],
+          [4, ' goes'],
+          [9, ' on.'],
+        ] as const)
+          tell({ _tag: 'Heard', event: streaming('n', text, { sequence: 2, offset }) })
+        yield* TestClock.adjust(Duration.millis(1))
+        assert.strictEqual(reads, 2)
+        assert.strictEqual(said, 'Done.\n! RequestFailed: Althar could not complete this action.\n')
+        yield* TestClock.adjust(Duration.seconds(2))
+        assert.strictEqual(said, 'Done.\n! RequestFailed: Althar could not complete this action.\n— completed\nNext goes on.')
+        assert.isAtMost(reads, 4)
+      }),
+    ),
+  )
+
+  it.effect('writes what waits for a read that keeps failing once it has waited long enough', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const out = printer('t')
+        let said = ''
+        let reads = 0
+        const done = { id: 'a', kind: 'agent_message', turn: 'u1', sequence: 1, content: { text: 'Done.' } }
+        const read = Effect.suspend(() =>
+          (reads += 1) === 1
+            ? Effect.succeed(thread({ items: [done], turns: [{ id: 'u1' }] }))
+            : Effect.fail(new ApiError({ reason: 'RequestFailed', message: 'Althar could not complete this action.' })),
+        )
+        const tell = yield* inOrder(out, read, (text) => (said += text), messageOf, Duration.seconds(1), Duration.seconds(5))
+        tell({ _tag: 'Changed' })
+        yield* TestClock.adjust(Duration.millis(1))
+        tell({ _tag: 'Heard', event: streaming('n', 'Next', { sequence: 2 }) })
+        yield* TestClock.adjust(Duration.seconds(4))
+        assert.notInclude(said, 'Next')
+        yield* TestClock.adjust(Duration.seconds(2))
+        assert.isTrue(said.endsWith('Next'), said)
+        // About a read a second, while it waited.
+        assert.isAtMost(reads, 8)
+      }),
+    ),
+  )
+
   it.live('watches again from the last change it heard, saying once that it stopped and once that it is back', () =>
     Effect.scoped(
       Effect.gen(function* () {

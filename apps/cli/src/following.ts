@@ -1,5 +1,5 @@
 import { type HeardEvent, isKnownEvent, type ThreadSnapshot, type WatchEvent } from '@althar/contracts'
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Queue, Stream } from 'effect'
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Queue, Stream } from 'effect'
 
 import type { Printer } from './printer'
 
@@ -15,22 +15,33 @@ import type { Printer } from './printer'
  */
 export type Step =
   | { readonly _tag: 'Heard'; readonly event: WatchEvent }
-  /** To `settle` the end of these turns, which waited for the thread to say how they went, as it tells it now. */
-  | { readonly _tag: 'Changed'; readonly settle?: ReadonlyArray<string> }
+  /**
+   * To `settle` the end of these turns, which waited for the thread to say how they went, as it tells it now; or `again`,
+   * for what was heard that waits for a read to go through.
+   */
+  | { readonly _tag: 'Changed'; readonly settle?: ReadonlyArray<string>; readonly again?: boolean }
   | { readonly _tag: 'Answered'; readonly decision: 'allow' | 'reject' }
   /** A line of the CLI's own, without its line break. */
   | { readonly _tag: 'Said'; readonly text: string }
   /** Everything told before it printed, as the person leaves. */
   | { readonly _tag: 'Settled'; readonly done: Deferred.Deferred<void> }
 
-/** How long a turn's end waits for the thread to say how it went, at most, before it is said as the thread tells it then. */
+/**
+ * How long a turn's end waits for the thread to say how it went, at most, before it is said as the thread tells it then;
+ * and how often a read that failed is tried again for what waits on it.
+ */
 export const HOLD = Duration.seconds(1)
+
+/** How long what was heard waits for a read of the thread that keeps failing, at most, before it is written all the same. */
+export const WAITS = Duration.seconds(5)
 
 /**
  * Prints each step in the order it came: what the watch heard as it is, and a change as the thread reads again in its
  * place, so nothing heard after a change comes out before what the change brought, however long the read takes. Changes
  * in a row are read once. A read that fails says so, and the next change reads again. A turn's end the printer holds
- * (`holding`) is read again, to settle, `hold` after; and before what a later turn says, or the person leaving.
+ * (`holding`) is read again, to settle, `hold` after; and before what a later turn says (`holds`), or the person leaving.
+ * Where that read fails, or reads are failing, what was heard waits, with all after it, for a change or `hold` on to read
+ * the thread again, and is written once a read goes through or it has waited `waits`: it isn't read again for each piece.
  */
 export const inOrder = (
   out: Printer,
@@ -38,6 +49,7 @@ export const inOrder = (
   write: (text: string) => void,
   failed: (cause: Cause.Cause<unknown>) => string,
   hold: Duration.Duration = HOLD,
+  waits: Duration.Duration = WAITS,
 ) =>
   Effect.gen(function* () {
     const steps = yield* Queue.unbounded<Step>()
@@ -59,39 +71,72 @@ export const inOrder = (
           }).pipe(Effect.as(false)),
         ),
       )
+    /** A step that needs no read, written. */
+    const show = (step: Step) => {
+      if (step._tag === 'Heard') write(out.heard(step.event))
+      else if (step._tag === 'Said') write(out.said(step.text))
+      else if (step._tag === 'Answered') write(out.answered(step.decision))
+    }
+    const later = (step: Step) =>
+      Effect.forkChild(
+        Effect.delay(
+          Effect.sync(() => Queue.offerUnsafe(steps, step)),
+          hold,
+        ),
+      )
     // The turns whose end a read to settle is on its way for.
     const settling = new Set<string>()
+    // What was heard that waits for a read to go through, with what came after it, and since when; and whether a read for it
+    // is on its way. A read to settle a turn's end, on its way, reads for it too: no more than a read a time.
+    let waiting: { readonly since: number; readonly steps: Array<Step> } | undefined
+    let again = false
+    const readAgain = Effect.suspend(() => {
+      if (waiting === undefined || again || settling.size > 0) return Effect.void
+      again = true
+      return later({ _tag: 'Changed', again: true })
+    })
+    /** What waited, written in order. */
+    const release = () => {
+      const held = waiting?.steps ?? []
+      waiting = undefined
+      for (const step of held) show(step)
+    }
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.gen(function* () {
           const taken = yield* Queue.takeAll(steps)
           let settle: Array<string> = []
           for (const [at, step] of taken.entries()) {
-            if (step._tag === 'Heard') {
-              if (out.holds(step.event)) yield* printed(true)
-              write(out.heard(step.event))
-            } else if (step._tag === 'Said') write(out.said(step.text))
-            else if (step._tag === 'Answered') write(out.answered(step.decision))
-            else if (step._tag === 'Settled') {
-              if (out.holding.length > 0) yield* printed(true)
+            if (step._tag === 'Settled') {
+              // The person leaves: a turn's end that waits is said as the thread tells it now, where it can be read, and what
+              // was heard after it goes after it.
+              if (out.holding.length > 0 || waiting !== undefined) yield* printed(true)
+              release()
               yield* Deferred.succeed(step.done, undefined)
+            } else if (step._tag !== 'Changed') {
+              if (waiting !== undefined) waiting.steps.push(step)
+              else if (step._tag !== 'Heard' || !out.holds(step.event)) show(step)
+              // Read first, unless reads are failing: then a change, or the time on, reads again.
+              else if (lastFailed === undefined && (yield* printed(true))) show(step)
+              else {
+                waiting = { since: yield* Clock.currentTimeMillis, steps: [step] }
+                yield* readAgain
+              }
             } else {
               for (const turnId of step.settle ?? []) settling.delete(turnId)
               settle = [...settle, ...(step.settle ?? [])]
+              if (step.again === true) again = false
               if (taken[at + 1]?._tag === 'Changed') continue
-              yield* printed(settle)
+              const wasRead = yield* printed(waiting === undefined ? settle : true)
               settle = []
+              if (waiting !== undefined && (wasRead || (yield* Clock.currentTimeMillis) - waiting.since >= Duration.toMillis(waits)))
+                release()
               // Each turn whose end it holds, read again to settle it once its time is up: after a read that failed too, a
               // time on, so a turn's end isn't left for the next change to say.
               const fresh = out.holding.filter((turnId) => !settling.has(turnId))
               for (const turnId of fresh) settling.add(turnId)
-              if (fresh.length > 0)
-                yield* Effect.forkChild(
-                  Effect.delay(
-                    Effect.sync(() => Queue.offerUnsafe(steps, { _tag: 'Changed', settle: fresh })),
-                    hold,
-                  ),
-                )
+              if (fresh.length > 0) yield* later({ _tag: 'Changed', settle: fresh })
+              yield* readAgain
             }
           }
         }),
