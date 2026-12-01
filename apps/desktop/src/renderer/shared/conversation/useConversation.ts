@@ -1,7 +1,7 @@
 import type { QueryKey, UseQueryResult } from '@tanstack/react-query'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
-import type { ConversationView, SessionSummary, ThreadItem, WatchEvent } from '@althar/contracts'
+import type { ConversationView, FieldAnswer, SessionSummary, ThreadItem, WatchEvent } from '@althar/contracts'
 
 import { messageOf } from '../../data/client'
 import { usePress } from '../../data/press'
@@ -178,6 +178,23 @@ export interface Conversation<S extends Talk> {
   readonly compact: () => Promise<void>
   /** Puts the agent on the model and effort chosen; whether it was taken, for the picker to go back to what it was if not. */
   readonly choose: (choice: Choice) => Promise<boolean>
+  /** Answers the agent's question: what went wrong, in words, or null when it went through. */
+  readonly answerQuestion: (attentionId: string, answers: Readonly<Record<string, FieldAnswer>>) => Promise<string | null>
+  /** Files an issue the agent drafted, as the person says; changes it before; or throws it away. */
+  readonly fileIssueDraft: (draftId: string) => Promise<void>
+  readonly changeIssueDraft: (
+    draftId: string,
+    edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
+  ) => Promise<void>
+  readonly discardIssueDraft: (draftId: string) => Promise<void>
+  /** Applies changes to an issue the agent or Althar proposed, or throws them away. */
+  readonly applyIssueChanges: (changesId: string) => Promise<void>
+  readonly discardIssueChanges: (changesId: string) => Promise<void>
+  /** From an issue card: issues filed and changed at once from now on, or each on a card first, said to the agent. */
+  readonly preferIssueCards: (atOnce: boolean) => Promise<void>
+  /** Stops a run whose card is in the thread, or clears one that ended from it. */
+  readonly stopLaunch: (id: string) => Promise<void>
+  readonly clearLaunch: (id: string) => Promise<void>
   readonly dismissError: () => void
   readonly tools: ConversationTools<S>
 }
@@ -648,6 +665,28 @@ export const useConversation = <S extends Talk>(of: ConversationOf<S>): Conversa
       }
       return taken
     },
+    // What the person does with the cards the agent leaves in its thread.
+    answerQuestion: (attentionId, answers) =>
+      client.answerQuestion({ attentionId, answers }).then(
+        () => null,
+        (failure: unknown) => messageOf(failure),
+      ),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
+    fileIssueDraft: (draftId) => act(() => client.fileIssueDraft({ draftId })),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
+    changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft({ draftId, ...edit })),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
+    discardIssueDraft: (draftId) => act(() => client.discardIssueDraft({ draftId })),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
+    applyIssueChanges: (changesId) => act(() => client.applyIssueChanges({ changesId })),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
+    discardIssueChanges: (changesId) => act(() => client.discardIssueChanges({ changesId })),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
+    preferIssueCards: (atOnce) => act(async () => (threadId === null ? undefined : client.preferIssueCards({ threadId, atOnce }))),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
+    stopLaunch: (id) => act(() => client.stopLaunch({ id })),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
+    clearLaunch: (id) => act(() => client.clearLaunch({ id })),
     dismissError: () => setError(null),
     tools: { setSnapshot, readHead, newest, mark, setError, fail, setShows, confirm, shown },
   }

@@ -58,7 +58,7 @@
     },
     "desktop-presses-that-wait": {
       "what": "Presses in the window that wait on their answer before they show it: a line `althar/press-at-once` lets go, as the comment on it says why (apps/desktop/src/renderer, tests and stories apart). Some wait because waiting is the point (a system dialog, a form the runtime checks, a read); the rest are presses not instant yet (docs/decisions/foundations.md, \"Not built yet\"). One made instant lowers it; a new one that waits raises it.",
-      "baseline": 148
+      "baseline": 140
     },
     "runtime-unnamed-forks": {
       "what": "Forks in packages/runtime/src that don't start by name through the registry of background work (Background.ts): Effect.forkScoped, forkIn, forkChild and forkDetach, and Effect.runFork and runForkWith, called or passed to pipe, in code and comments alike, the registry's own file apart. A loop starts with `run` or `every` there, by name, so a test can wait until it settles and tick it (docs/plans/refactor.md, 2.1). A one-off fork, as a request's, counts as much as a loop: it has no name either.",

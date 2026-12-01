@@ -360,17 +360,11 @@ export const useProject = (projectId: string): ProjectModel => {
         await readHead()
       }
     },
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopLaunch: (id) => act(() => client.stopLaunch({ id })),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    clearLaunch: (id) => act(() => client.clearLaunch({ id })),
+    stopLaunch: conversation.stopLaunch,
+    clearLaunch: conversation.clearLaunch,
     choose: conversation.choose,
     handOver: conversation.handOver,
-    answerQuestion: (attentionId, answers) =>
-      client.answerQuestion({ attentionId, answers }).then(
-        () => null,
-        (failure: unknown) => messageOf(failure),
-      ),
+    answerQuestion: conversation.answerQuestion,
     workers,
     workersRead,
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
@@ -432,18 +426,12 @@ export const useProject = (projectId: string): ProjectModel => {
         const made = await client.createBranch({ projectId, repositoryId, branch })
         await client.changePlan({ planId, steps, ...(end === undefined ? {} : { end }), toward: made })
       }),
-    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    fileIssueDraft: (draftId) => act(() => client.fileIssueDraft({ draftId })),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft({ draftId, ...edit })),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardIssueDraft: (draftId) => act(() => client.discardIssueDraft({ draftId })),
-    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    applyIssueChanges: (changesId) => act(() => client.applyIssueChanges({ changesId })),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardIssueChanges: (changesId) => act(() => client.discardIssueChanges({ changesId })),
-    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    preferIssueCards: (atOnce) => act(() => (threadId === null ? Promise.resolve() : client.preferIssueCards({ threadId, atOnce }))),
+    fileIssueDraft: conversation.fileIssueDraft,
+    changeIssueDraft: conversation.changeIssueDraft,
+    discardIssueDraft: conversation.discardIssueDraft,
+    applyIssueChanges: conversation.applyIssueChanges,
+    discardIssueChanges: conversation.discardIssueChanges,
+    preferIssueCards: conversation.preferIssueCards,
     dismissError: conversation.dismissError,
   }
 }
