@@ -1,10 +1,11 @@
 import { createHash, randomBytes, X509Certificate } from 'node:crypto'
 import { mkdtempSync, readFileSync } from 'node:fs'
+import { constants } from 'node:http2'
 import { request, type Agent } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { duplexPair } from 'node:stream'
-import { connect, type TLSSocket } from 'node:tls'
+import { type Duplex, duplexPair } from 'node:stream'
+import { connect, type PeerCertificate, type TLSSocket } from 'node:tls'
 
 import { API_VERSION, type HttpsHomeTarget, type PairingCode, relayHomeName } from '@althar/contracts'
 import { isoAfter, waitFor } from '@althar/testing'
@@ -30,7 +31,7 @@ import { services } from '../src/Api'
 import { DevicePairings } from '../src/DevicePairings'
 import { Instance } from '../src/Instance'
 import { listenNetworkApi } from '../src/networkApi'
-import { openRelayedDoor, relayedClientKey, relayEventLog, serveRelay } from '../src/relayedDoor'
+import { openRelayedDoor, relayedClientKey, relayedNetworkKey, relayEventLog, serveRelay } from '../src/relayedDoor'
 import { Secrets } from '../src/Secrets'
 import { passSigner, relayNode, type RelayNode, signedPass, testAuthority } from '../../transport-node/tests/fakeRelay'
 import { fakeAgents, fakeConnectors, onTestClock, ROOMY } from './support'
@@ -38,6 +39,13 @@ import { fakeAgents, fakeConnectors, onTestClock, ROOMY } from './support'
 const certificate = readFileSync(new URL('../../transport-node/tests/fixtures/tls/certificate.pem', import.meta.url))
 const key = readFileSync(new URL('../../transport-node/tests/fixtures/tls/key.pem', import.meta.url))
 const DOMAIN = 'relay.test'
+const { NGHTTP2_CANCEL } = constants
+/** A phone's trust in the home: its certificate, pinned, whatever name it was given. */
+const pinned = {
+  ca: certificate,
+  checkServerIdentity: (_name: string, peer: PeerCertificate) =>
+    peer.raw.equals(new X509Certificate(certificate).raw) ? undefined : new Error('Not the home’s certificate'),
+}
 const authority = testAuthority()
 const signer = passSigner()
 const environment = () =>
@@ -211,12 +219,58 @@ describe('phones in through the relay', () => {
             'sec-websocket-key': randomBytes(16).toString('base64'),
           }
           assert.strictEqual(yield* probe(origin, agent, '/v1/api', 'GET', { ...upgrade, authorization: 'Althar-Device invalid' }), 403)
+          // An upgrade to anything but the API is not found, as any other path is here.
+          assert.strictEqual(yield* probe(origin, agent, '/v1/other', 'GET', upgrade), 404)
           assert.strictEqual(yield* probe(origin, agent, '/v1/api', 'GET', { ...upgrade, host: '127.0.0.1' }), 403)
           // And a device it revoked is turned away here too.
           yield* (yield* DevicePairings).revokeConnection(target.deviceId)
           yield* Effect.flip(through(target, device, name, dial))
         }).pipe(Effect.provide(environment())),
       ),
+  )
+
+  it.live('keeps a phone that proved its key, and lets one connecting through, however many strangers knock', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const lan = yield* Scope.make()
+        const { target, device } = yield* paired(lan)
+        const node = yield* aNode
+        const { name, dial } = yield* relayed(node)
+        node.assert = '203.0.113.50'
+        const { api } = yield* apiClient(yield* through(target, device, name, dial))
+        // Strangers who know the home's name, from 80 /64s of one /48 and 30 IPv4 addresses: each gets through TLS and
+        // starts a request it never finishes, holding its stream and the request's place.
+        const strangers: Array<TLSSocket> = []
+        yield* Effect.addFinalizer(() => Effect.sync(() => strangers.forEach((socket) => socket.destroy())))
+        const knock = (address: string) =>
+          Effect.promise(
+            () =>
+              new Promise<void>((resolve) => {
+                node.assert = address
+                const socket = connect({ host: node.host, port: node.clientPort, servername: name, ...pinned })
+                socket.on('error', () => undefined)
+                socket.once('close', () => resolve())
+                socket.once('secureConnect', () => {
+                  socket.write(
+                    `POST /v1/connections/challenge HTTP/1.1\r\nhost: ${name}\r\ncontent-type: application/json\r\ncontent-length: 900\r\n\r\n{`,
+                  )
+                  strangers.push(socket)
+                  resolve()
+                })
+              }),
+          )
+        for (let stranger = 0; stranger < 80; stranger++) yield* knock(`2001:db8:7:${stranger.toString(16)}::1`)
+        for (let stranger = 0; stranger < 30; stranger++) yield* knock(`198.51.100.${stranger + 1}`)
+        // The phone that proved its key is still the API's, and a phone connecting now gets through too.
+        assert.strictEqual((yield* api.ListProjects()).projects.length, 0)
+        node.assert = '203.0.113.51'
+        const { info } = yield* apiClient(yield* through(target, device, name, dial))
+        assert.strictEqual(info.identity.deviceId, target.deviceId)
+        // Making room cancelled strangers' streams, as the protocol aborts one.
+        assert.isAbove(node.reset.length, 0)
+        assert.isTrue(node.reset.every((code) => code === NGHTTP2_CANCEL))
+      }).pipe(Effect.provide(environment())),
+    ),
   )
 
   it.live('counts a phone against the address the relay asserts for it', () =>
@@ -229,7 +283,7 @@ describe('phones in through the relay', () => {
           Effect.promise(
             () =>
               new Promise<boolean>((resolve) => {
-                const socket = connect({ host: node.host, port: node.clientPort, servername: name, rejectUnauthorized: false })
+                const socket = connect({ host: node.host, port: node.clientPort, servername: name, ...pinned })
                 socket.once('secureConnect', () => {
                   resolve(true)
                   socket.destroy()
@@ -263,38 +317,61 @@ describe('the relayed door', () => {
     assert.notStrictEqual(relayedClientKey('2001:db8:1:3::1'), relayedClientKey('2001:db8:1:2::1'))
   })
 
-  it.effect('holds at most 64 relayed streams and 8 from one address, and lets go of one not through in 20 seconds', () =>
+  it('counts an IPv6 phone’s network as its /48, the most one site is given, and an IPv4 phone as its address', () => {
+    assert.strictEqual(relayedNetworkKey('2001:db8:1:2::1'), '2001:db8:1::/48')
+    assert.strictEqual(relayedNetworkKey('2001:db8:1:ff00::1'), relayedNetworkKey('2001:db8:1:2::1'))
+    assert.notStrictEqual(relayedNetworkKey('2001:db8:2::1'), relayedNetworkKey('2001:db8:1::1'))
+    assert.strictEqual(relayedNetworkKey('::ffff:203.0.113.9'), '203.0.113.9')
+    assert.strictEqual(relayedNetworkKey('203.0.113.9'), '203.0.113.9')
+  })
+
+  /** The door, and a way to bring it a stream as the link would: what it answered, and a phone's end of the stream. */
+  const aDoor = Effect.gen(function* () {
+    const instance = yield* Instance
+    const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
+    const door = yield* openRelayedDoor({ certificate, key, names: [name] })
+    /** What each stream the door let go was brought as. */
+    const cut: Array<string> = []
+    const bring = (address: string, label = address) => {
+      const answer = door.answer({ address, node: 'eu-1' })
+      if (answer.status !== 200) return { status: answer.status } as const
+      const [ours, theirs] = duplexPair()
+      // The door letting its side go ends the phone's, as the relay resets the phone's stream.
+      ours.once('close', () => theirs.destroy())
+      answer.take(ours, () => {
+        cut.push(label)
+        ours.destroy()
+      })
+      return { status: 200, phone: theirs, stream: ours } as const
+    }
+    /** A phone's TLS over a stream the door took, giving `servername`. */
+    const tls = (phone: Duplex, servername: string) =>
+      Effect.promise(
+        () =>
+          new Promise<TLSSocket>((resolve) => {
+            const socket = connect({ socket: phone, servername, ...pinned })
+            socket.once('secureConnect', () => resolve(socket))
+            socket.on('error', () => undefined)
+          }),
+      )
+    return { door, name, cut, bring, tls }
+  })
+
+  it.effect('takes eight streams from one address at once, and lets go of one that names another home before answering it', () =>
     onTestClock(
       Effect.gen(function* () {
-        const instance = yield* Instance
-        const name = relayHomeName(instance.homeId, 'eu', DOMAIN)
-        const door = yield* openRelayedDoor({ certificate, key, names: [name] })
-        const answers = Array.from({ length: 8 }, () => door.answer({ address: '198.51.100.1', node: 'eu-1' }).status)
+        const { bring, tls, cut } = yield* aDoor
+        const statuses = Array.from({ length: 8 }, () => bring('198.51.100.1').status)
         assert.deepStrictEqual(
-          answers,
+          statuses,
           Array.from({ length: 8 }, () => 200),
         )
-        assert.strictEqual(door.answer({ address: '198.51.100.1', node: 'eu-1' }).status, 429)
-        // A phone that gives another home's name in TLS is let go as soon as it says so.
-        const named = (servername: string) => {
-          const answer = door.answer({ address: '198.51.100.2', node: 'eu-1' })
-          if (answer.status !== 200) throw new Error('Turned away')
-          const [ours, theirs] = duplexPair()
-          // The door letting its side go ends the phone's, as the relay resets the phone's stream.
-          ours.once('close', () => theirs.destroy())
-          answer.take(ours)
-          return Effect.promise(
-            () =>
-              new Promise<TLSSocket>((resolve) => {
-                const socket = connect({ socket: theirs, servername, rejectUnauthorized: false })
-                socket.once('secureConnect', () => resolve(socket))
-                socket.on('error', () => undefined)
-              }),
-          )
-        }
+        assert.strictEqual(bring('198.51.100.1').status, 429)
+        const brought = bring('198.51.100.2', 'stranger')
+        if (brought.status !== 200) throw new Error('Turned away')
         const strangerName = relayHomeName(`home_${'0'.repeat(32)}`, 'eu', DOMAIN)
-        const stranger = yield* named(strangerName)
-        // What it asks is never answered: the door has let it go already.
+        const stranger = yield* tls(brought.phone, strangerName)
+        // What it asks is never answered: the door has let it go already, cancelling its stream.
         const answered = yield* Effect.promise(
           () =>
             new Promise<string | null>((resolve) => {
@@ -306,19 +383,119 @@ describe('the relayed door', () => {
             }),
         )
         assert.isNull(answered)
-        // One for this home that never gets through to the API is let go after 20 seconds.
-        const idle = yield* named(name.toUpperCase())
-        yield* TestClock.adjust('15 seconds')
-        assert.isFalse(idle.destroyed || idle.readableEnded)
+        assert.deepStrictEqual(cut, ['stranger'])
+      }).pipe(Effect.scoped, Effect.provide(environment())),
+    ),
+  )
+
+  it.effect('lets go of a stream whose TLS isn’t through in 10 seconds, and one not through to the API in 20', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const { bring, tls, cut, name } = yield* aDoor
+        const silent = bring('198.51.100.3', 'silent')
+        const greeted = bring('198.51.100.4', 'greeted')
+        if (silent.status !== 200 || greeted.status !== 200) throw new Error('Turned away')
+        // One says nothing at all, the other gets through TLS and no further.
+        yield* tls(greeted.phone, name)
+        yield* TestClock.adjust('9 seconds')
+        assert.deepStrictEqual(cut, [])
+        yield* TestClock.adjust('2 seconds')
+        yield* until(
+          () => cut,
+          (gone) => gone.length === 1,
+        )
+        assert.deepStrictEqual(cut, ['silent'])
         yield* TestClock.adjust('10 seconds')
         yield* until(
-          () => idle.destroyed || idle.readableEnded,
-          (gone) => gone,
+          () => cut,
+          (gone) => gone.length === 2,
         )
-        // Full: 64 at once, whoever they are from.
-        for (let address = 10; address < 18; address++)
-          for (let one = 0; one < 8; one++) door.answer({ address: `198.51.100.${address}`, node: 'eu-1' })
-        assert.strictEqual(door.answer({ address: '198.51.100.99', node: 'eu-1' }).status, 503)
+        assert.deepStrictEqual(cut, ['silent', 'greeted'])
+      }).pipe(Effect.scoped, Effect.provide(environment())),
+    ),
+  )
+
+  it.effect(
+    'holds 64 streams, and makes room for another from those not past the device proof: the oldest of the network holding most',
+    () =>
+      onTestClock(
+        Effect.gen(function* () {
+          const { bring, cut } = yield* aDoor
+          // A phone first, then strangers from one IPv6 /48, in /64s of their own, eight at a time.
+          assert.strictEqual(bring('203.0.113.50', 'phone').status, 200)
+          for (let stranger = 0; stranger < 63; stranger++)
+            assert.strictEqual(bring(`2001:db8:1:${Math.floor(stranger / 8)}::1`, `stranger ${stranger}`).status, 200)
+          // 64 held, and none let go to hold them.
+          assert.deepStrictEqual(cut, [])
+          assert.strictEqual(bring('2001:db8:1:7::1', 'stranger 63').status, 200)
+          yield* until(
+            () => cut,
+            (gone) => gone.length === 1,
+          )
+          assert.deepStrictEqual(cut, ['stranger 0'])
+          // However many more come, from that network or another, the phone's isn't the one let go.
+          for (let stranger = 64; stranger < 140; stranger++)
+            assert.strictEqual(bring(`2001:db8:1:${Math.floor(stranger / 8)}::1`, `stranger ${stranger}`).status, 200)
+          assert.strictEqual(bring('198.51.100.9', 'another phone').status, 200)
+          yield* until(
+            () => cut,
+            (gone) => gone.length === 78,
+          )
+          assert.notInclude(cut, 'phone')
+          assert.notInclude(cut, 'another phone')
+        }).pipe(Effect.scoped, Effect.provide(environment())),
+      ),
+  )
+
+  it.effect('remembers 256 addresses, forgetting the least recently seen with nothing open rather than turning a new one away', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const { bring, cut } = yield* aDoor
+        for (let address = 0; address < 300; address++) {
+          const brought = bring(`198.51.${100 + Math.floor(address / 200)}.${address % 200}`)
+          if (brought.status !== 200) throw new Error(`Turned away the ${address}th`)
+          // Gone as soon as it came, the relay resetting its stream: the door holds nothing of it, and remembers it as seen.
+          brought.stream.destroy()
+          yield* until(
+            () => cut.length,
+            (count) => count === address + 1,
+          )
+        }
+        assert.strictEqual(bring('203.0.113.77').status, 200)
+      }).pipe(Effect.scoped, Effect.provide(environment())),
+    ),
+  )
+
+  it.effect('limits requests by address without turning a new address away when it has seen 256 this minute', () =>
+    onTestClock(
+      Effect.gen(function* () {
+        const { bring, tls, name } = yield* aDoor
+        /** What one address's challenge request is answered, through a stream of its own. */
+        const challenge = (address: string) =>
+          Effect.gen(function* () {
+            const brought = bring(address)
+            if (brought.status !== 200) return brought.status
+            const socket = yield* tls(brought.phone, name)
+            return yield* Effect.promise(
+              () =>
+                new Promise<number>((resolve) => {
+                  socket.once('data', (data: Buffer) => {
+                    resolve(Number(/^HTTP\/1\.1 (\d{3})/.exec(data.toString())?.[1] ?? 0))
+                    socket.destroy()
+                  })
+                  socket.once('close', () => resolve(0))
+                  socket.write(
+                    `POST /v1/connections/challenge HTTP/1.1\r\nhost: ${name}\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{}`,
+                  )
+                }),
+            )
+          })
+        // An address's sixty-first request in a minute is over its limit; 256 others' don't keep a new one out.
+        for (let address = 0; address < 257; address++) {
+          const status = yield* challenge(`198.51.${100 + Math.floor(address / 200)}.${address % 200}`)
+          assert.strictEqual(status, 403, `the ${address}th address`)
+        }
+        assert.strictEqual(yield* challenge('203.0.113.77'), 403)
       }).pipe(Effect.scoped, Effect.provide(environment())),
     ),
   )
@@ -338,7 +515,7 @@ describe('a relay pass kept current', () => {
           Effect.sync(() => renewed),
         )
         renewed = signedPass(signer, { home: homeId, key: relay.publicKey, regions: ['eu', 'na'], serial: '900', until: 80 * 60 * 60_000 })
-        node.links[0]?.send({ type: 'expiring', notAfter: 'soon' })
+        node.links[0]?.send({ type: 'expiring', notAfter: isoAfter(60 * 60_000) })
         yield* until(
           () => node.links[0]?.received ?? [],
           (received) => received.length === 1,
@@ -420,7 +597,7 @@ describe('what the link tells, in the home’s log', () => {
       assert.include(lines[7]?.said, `ends at ${soon}`)
       assert.notInclude(lines[8]?.said, 'All is well')
       assert.include(lines[3]?.said, 'revoked')
-      // Nothing an event carries from the relay but a node's name or a time goes into the log.
+      // Of what the relay sent, a node's name and a time go into the log, as the link checked them; its link id doesn't.
       for (const line of lines) assert.notInclude(line.said, 'lnk_')
     }),
   )

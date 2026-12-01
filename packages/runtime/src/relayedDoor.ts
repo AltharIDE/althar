@@ -29,6 +29,14 @@ import { doorway, MAX_BODY, rejected, reply, type Services } from './networkApi'
  * pages and the home's info stay on its own network, so the relay never
  * introduces a device. It needs no listener of its own, and works whether or
  * not the home's network listener is up.
+ *
+ * Anyone who knows the home's relay name can knock, and the name is in the
+ * clear in every phone's TLS. So no number of strangers may keep out a phone
+ * that has proved its key: a stream past the device proof is never let go to
+ * make room, and a full door makes room by letting go of a stream that isn't,
+ * the oldest of whichever network holds the most of them. One allocation only
+ * ever displaces its own; a phone's connecting stream goes only once every
+ * other network is down to as few as it has.
  */
 
 /** Streams the relay may hold open to this home at once, of the 256 a link allows. */
@@ -37,9 +45,36 @@ const MAX_RELAYED = 64
 const PER_CLIENT = 8
 /** New streams from one address a minute: above the relay's own 20, so the relay's limit is the one a phone meets. */
 const PER_MINUTE = 30
-const MAX_CLIENTS = 256
+/** Addresses and networks remembered; past this, the least recently seen with nothing open is forgotten. */
+const REMEMBERED = 256
+/** For TLS through a stream the relay brought, as the home's own listener allows. */
+const HANDSHAKE_WITHIN = 10_000
 /** From the relay's stream to the API, through TLS, the request and the upgrade; or the challenge answered. */
 const THROUGH_WITHIN = 20_000
+
+/** An address's eight groups of 16 bits, IPv6 only. */
+const groupsOf = (address: string): ReadonlyArray<number> => {
+  const [head = '', tail] = address.split('::')
+  const groups = (part: string) => (part === '' ? [] : part.split(':').flatMap((group) => (group.includes('.') ? ['0', '0'] : [group])))
+  const left = groups(head)
+  const right = tail === undefined ? [] : groups(tail)
+  return [...left, ...Array.from({ length: Math.max(0, 8 - left.length - right.length) }, () => '0'), ...right].map((group) =>
+    Number.parseInt(group, 16),
+  )
+}
+/** An address lower-cased, an IPv4 address in IPv6 dress as itself; or the IPv6 address, for its groups. */
+const addressOf = (address: string): { readonly v4: string } | { readonly v6: ReadonlyArray<number> } | { readonly other: string } => {
+  const given = address.toLowerCase()
+  if (isIPv4(given)) return { v4: given }
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(given)?.[1]
+  if (mapped !== undefined && isIPv4(mapped)) return { v4: mapped }
+  return isIPv6(given) ? { v6: groupsOf(given) } : { other: given }
+}
+const prefix = (groups: ReadonlyArray<number>, length: 48 | 64) =>
+  `${groups
+    .slice(0, length / 16)
+    .map((group) => group.toString(16))
+    .join(':')}::/${length}`
 
 /**
  * Whose limits a relayed phone counts against: its address as the relay
@@ -47,20 +82,18 @@ const THROUGH_WITHIN = 20_000
  * so one stranger can't take a fresh address for each try.
  */
 export const relayedClientKey = (address: string): string => {
-  const given = address.toLowerCase()
-  if (isIPv4(given)) return given
-  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(given)?.[1]
-  if (mapped !== undefined && isIPv4(mapped)) return mapped
-  if (!isIPv6(given)) return given
-  const [head = '', tail] = given.split('::')
-  const groups = (part: string) => (part === '' ? [] : part.split(':').flatMap((group) => (group.includes('.') ? ['0', '0'] : [group])))
-  const left = groups(head)
-  const right = tail === undefined ? [] : groups(tail)
-  const all = [...left, ...Array.from({ length: Math.max(0, 8 - left.length - right.length) }, () => '0'), ...right]
-  return `${all
-    .slice(0, 4)
-    .map((group) => Number.parseInt(group, 16).toString(16))
-    .join(':')}::/64`
+  const read = addressOf(address)
+  return 'v4' in read ? read.v4 : 'v6' in read ? prefix(read.v6, 64) : read.other
+}
+
+/**
+ * The network a relayed phone's address belongs to, for sharing out a full
+ * door: an IPv6 /48, the most one site is given, or an IPv4 address, which
+ * already costs a stranger one each.
+ */
+export const relayedNetworkKey = (address: string): string => {
+  const read = addressOf(address)
+  return 'v4' in read ? read.v4 : 'v6' in read ? prefix(read.v6, 48) : read.other
 }
 
 export interface RelayedDoorOptions {
@@ -78,6 +111,32 @@ export interface RelayedDoor {
   readonly rename: (names: ReadonlyArray<string>) => Effect.Effect<void>
 }
 
+/** What the door has seen of an address or a network this minute, and holds of it now. */
+interface Seen {
+  until: number
+  count: number
+  open: number
+  /** Of those open, the ones not yet past the device proof. */
+  waiting: number
+}
+
+/** A stream the door took, from its answer until it closes. */
+interface Relayed {
+  readonly key: string
+  readonly client: Seen
+  readonly network: Seen
+  readonly at: number
+  /** Its TLS is through. */
+  secure: boolean
+  /** Past the device proof, and the API's: never let go to make room. */
+  through: boolean
+  /** The relay name its phone gave in TLS. */
+  name?: string
+  socket?: TLSSocket
+  cancel?: () => void
+  done: boolean
+}
+
 /** The relayed door, open for as long as its scope is. */
 export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<RelayedDoor, ApiError, Services | Scope.Scope> =>
   Effect.gen(function* () {
@@ -89,15 +148,72 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
     })
     let names = new Set(given.names.map((name) => name.toLowerCase()))
     let open = true
-    /** Streams let in and not yet closed, from the answer on. */
-    let held = 0
-    /** Each relayed connection: whose limits it counts against, the name it asked for, and when the relay brought it. */
-    const relayed = new Map<Duplex, { readonly client: string; name?: string; readonly at: number }>()
-    const clients = new Map<string, { until: number; count: number; open: number }>()
+    /** What the door holds, oldest first. */
+    const held = new Set<Relayed>()
+    /** The same, by each one's TLS socket, as a request comes in on it. */
+    const bySocket = new Map<Duplex, Relayed>()
+    const clients = new Map<string, Seen>()
+    const networks = new Map<string, Seen>()
+
+    /** What the door knows of a key, most recently seen last; a new one makes room by forgetting one with nothing open. */
+    const seenOf = (map: Map<string, Seen>, key: string, now: number): Seen | undefined => {
+      let seen = map.get(key)
+      if (seen !== undefined) map.delete(key)
+      else {
+        if (map.size >= REMEMBERED)
+          for (const [old, kept] of map)
+            if (kept.open === 0) {
+              map.delete(old)
+              break
+            }
+        // Never reached: no more are open than the door holds, a quarter of what it remembers.
+        if (map.size >= REMEMBERED) return undefined
+        seen = { until: now + 60_000, count: 0, open: 0, waiting: 0 }
+      }
+      if (seen.until <= now) {
+        seen.until = now + 60_000
+        seen.count = 0
+      }
+      map.set(key, seen)
+      return seen
+    }
+    const release = (stream: Relayed) => {
+      if (stream.done) return
+      stream.done = true
+      held.delete(stream)
+      if (stream.socket !== undefined) bySocket.delete(stream.socket)
+      for (const seen of [stream.client, stream.network]) {
+        seen.open--
+        if (!stream.through) seen.waiting--
+      }
+    }
+    /** Lets a stream go, once: the relay's stream is cancelled first, as ending the TLS over it would end it plainly. */
+    const cut = (stream: Relayed) => {
+      if (stream.done) return
+      release(stream)
+      stream.cancel?.()
+      stream.socket?.destroy()
+    }
+    /** Room for one more, made from the streams not past the device proof: the oldest of the network, then the address, holding most. */
+    const makeRoom = () => {
+      let chosen: Relayed | undefined
+      for (const stream of held) {
+        if (stream.through) continue
+        if (
+          chosen === undefined ||
+          stream.network.waiting > chosen.network.waiting ||
+          (stream.network.waiting === chosen.network.waiting && stream.client.waiting > chosen.client.waiting)
+        )
+          chosen = stream
+      }
+      if (chosen === undefined) return false
+      cut(chosen)
+      return true
+    }
 
     const doors = yield* doorway({
       addressed: (request) => {
-        const name = relayed.get(request.socket)?.name
+        const name = bySocket.get(request.socket)?.name
         const host = request.headers.host?.toLowerCase()
         const origin = request.headers.origin
         return (
@@ -106,8 +222,11 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
           (origin === undefined || origin.toLowerCase() === `https://${name}`)
         )
       },
-      client: (request) => relayed.get(request.socket)?.client ?? '',
+      client: (request) => bySocket.get(request.socket)?.key ?? '',
+      // Each stream carries one request at a time, so the door's own cap is the one that counts, and eviction frees it.
+      inFlight: MAX_RELAYED,
       // Only the challenge, and the API's upgrade (doorway's); the rest is the home's own network's.
+      elsewhere: 404,
       routes: (request, response, { challenge }) =>
         Effect.gen(function* () {
           if (request.method !== 'POST' || request.url !== '/v1/connections/challenge') return reply(response, 404, { error: 'NotFound' })
@@ -115,9 +234,12 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
           yield* challenge
         }),
       upgraded: (socket) => {
-        // Through: the API's own heartbeat keeps it from here.
-        const connection = relayed.get(socket)
-        if (connection !== undefined) relayed.set(socket, { ...connection, at: Number.POSITIVE_INFINITY })
+        // Past the device proof: the API's own heartbeat keeps it from here, and no stranger's knock lets it go.
+        const stream = bySocket.get(socket)
+        if (stream === undefined || stream.through) return
+        stream.through = true
+        stream.client.waiting--
+        stream.network.waiting--
       },
     })
     // Never bound: the link hands it each relayed connection once its TLS is through. A server that isn't listening
@@ -129,69 +251,60 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
     server.on('upgrade', (request: IncomingMessage, socket: Duplex, head: Buffer) => doors.upgrade(request, socket, head))
     server.on('clientError', (_error, socket: Duplex) => socket.destroy())
 
-    const take = (stream: Duplex, client: string, counted: { open: number }) => {
-      let released = false
-      const release = () => {
-        if (released) return
-        released = true
-        counted.open--
-        held--
-      }
+    const take = (stream: Relayed, duplex: Duplex, cancel: () => void) => {
+      stream.cancel = cancel
+      // Let go before it was taken, to make room for another.
+      if (stream.done) return cancel()
       let socket: TLSSocket
       try {
-        socket = new TLSSocket(stream, { isServer: true, secureContext, ALPNProtocols: ['http/1.1'], requestCert: false })
+        socket = new TLSSocket(duplex, { isServer: true, secureContext, ALPNProtocols: ['http/1.1'], requestCert: false })
       } catch {
-        release()
-        return void stream.destroy()
+        return cut(stream)
       }
-      relayed.set(socket, { client, at: clock.currentTimeMillisUnsafe() })
+      stream.socket = socket
+      bySocket.set(socket, stream)
       socket.on('error', () => socket.destroy())
-      socket.once('close', () => {
-        relayed.delete(socket)
-        release()
-        stream.destroy()
-      })
-      stream.once('close', () => socket.destroy())
+      socket.once('close', () => cut(stream))
+      duplex.once('close', () => socket.destroy())
       socket.once('secure', () => {
         // The relay routed by this name; it is one of the home's, or nothing here is for it.
         const name = typeof socket.servername === 'string' ? socket.servername.toLowerCase().replace(/\.$/, '') : ''
-        const connection = relayed.get(socket)
-        if (!open || connection === undefined || !names.has(name)) return void socket.destroy()
-        connection.name = name
+        if (!open || stream.done || !names.has(name)) return cut(stream)
+        stream.secure = true
+        stream.name = name
         server.emit('connection', socket)
       })
     }
 
     const answer: RelayDoor = (client: RelayClient): RelayAnswer => {
-      if (!open || held >= MAX_RELAYED) return { status: 503 }
+      if (!open) return { status: 503 }
       const now = clock.currentTimeMillisUnsafe()
-      for (const [key, seen] of clients) if (seen.until <= now && seen.open === 0) clients.delete(key)
       const key = relayedClientKey(client.address)
-      let seen = clients.get(key)
-      if (seen === undefined) {
-        if (clients.size >= MAX_CLIENTS) return { status: 503 }
-        seen = { until: now + 60_000, count: 0, open: 0 }
-        clients.set(key, seen)
+      const byClient = seenOf(clients, key, now)
+      const byNetwork = seenOf(networks, relayedNetworkKey(client.address), now)
+      if (byClient === undefined || byNetwork === undefined) return { status: 503 }
+      if (byClient.count >= PER_MINUTE || byClient.open >= PER_CLIENT) return { status: 429 }
+      // Full only when every stream it holds is past the device proof.
+      if (held.size >= MAX_RELAYED && !makeRoom()) return { status: 503 }
+      byClient.count++
+      for (const seen of [byClient, byNetwork]) {
+        seen.open++
+        seen.waiting++
       }
-      if (seen.until <= now) {
-        seen.until = now + 60_000
-        seen.count = 0
-      }
-      if (seen.count >= PER_MINUTE || seen.open >= PER_CLIENT) return { status: 429 }
-      seen.count++
-      seen.open++
-      held++
-      const counted = seen
-      return { status: 200, take: (stream) => take(stream, key, counted) }
+      const stream: Relayed = { key, client: byClient, network: byNetwork, at: now, secure: false, through: false, done: false }
+      held.add(stream)
+      return { status: 200, take: (duplex, cancel) => take(stream, duplex, cancel) }
     }
 
-    // A connection the relay brought that isn't through to the API in time is let go: its slot is a phone's.
+    // A stream whose TLS isn't through in 10 seconds, or that isn't through to the API in 20, is let go.
     yield* Effect.forkScoped(
       Effect.forever(
         Effect.gen(function* () {
-          yield* Effect.sleep('5 seconds')
+          yield* Effect.sleep('1 second')
           const now = yield* Clock.currentTimeMillis
-          for (const [socket, connection] of relayed) if (now - connection.at >= THROUGH_WITHIN) socket.destroy()
+          for (const stream of held)
+            if (!stream.through && (now - stream.at >= THROUGH_WITHIN || (!stream.secure && now - stream.at >= HANDSHAKE_WITHIN)))
+              cut(stream)
         }),
       ),
     )
@@ -199,7 +312,7 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
         open = false
-        for (const socket of relayed.keys()) socket.destroy()
+        for (const stream of held) cut(stream)
         yield* pairings.relayed(null)
       }),
     )
@@ -216,7 +329,13 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
 /** How often the home looks for a renewed pass where its pass is kept, besides whenever the link asks for one. */
 const RENEWAL_LOOK = '10 minutes'
 
-/** What a link's event says in the home's log, in words its person can act on. */
+/**
+ * What a link's event says in the home's log, in words its person can act on.
+ * Two things in it are the relay's own text: a node's name, which the link
+ * takes only as `[A-Za-z0-9._-]{1,64}`, and the time a pass ends, which it
+ * takes only as an instant in the protocol's form. Neither can carry a line
+ * break or anything but those characters.
+ */
 export const relayEventLog = (event: RelayLinkEvent): Effect.Effect<void> => {
   switch (event.type) {
     case 'linked':
@@ -236,8 +355,8 @@ export const relayEventLog = (event: RelayLinkEvent): Effect.Effect<void> => {
               : 'The relay turned the link away for now. Trying again.',
       )
     case 'expiring': {
-      // The relay's words for when: echoed only where they read as a time, so it can't write lines of its own here.
-      const when = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(event.notAfter) ? `at ${event.notAfter}` : 'soon'
+      // The link takes nothing but an instant here; checked again, as this is what goes into the log.
+      const when = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(event.notAfter) ? `at ${event.notAfter}` : 'soon'
       return Effect.logWarning(`This home’s relay pass ends ${when}, and the relay hasn’t had a renewal. Looking for one now.`)
     }
     case 'draining':

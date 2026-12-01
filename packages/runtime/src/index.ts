@@ -78,6 +78,7 @@ export {
   openRelayedDoor,
   relayEventLog,
   relayedClientKey,
+  relayedNetworkKey,
   serveRelay,
   type RelayedDoor,
   type RelayedDoorOptions,
