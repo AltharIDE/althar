@@ -84,6 +84,29 @@ export const evidenceGallery = (threadId: string) =>
 export const galleryRead = (threadId: string) =>
   Effect.flatMap(galleryAt(threadId), (at) => (at.behind ? evidenceGallery(threadId) : Effect.succeed(shownOf(at))))
 
+/**
+ * A thread's reports, as `reports` reads them, and the collection made from them, as of one moment. Read where the read
+ * runs, the collection first and the reports after, they agree where the newest report is the newest the collection was
+ * made to: a report that came between, or one undone between (which drops its checkpoint), leaves them apart, and then
+ * both are read again in one transaction on the writer, as they always were.
+ */
+export const reportsAndGallery = <A extends { readonly sequence: number }, E, R>(
+  threadId: string,
+  reports: Effect.Effect<ReadonlyArray<A>, E, R>,
+) =>
+  Effect.gen(function* () {
+    const gallery = yield* galleryRead(threadId)
+    const read = yield* reports
+    if ((read.at(-1)?.sequence ?? 0) === gallery.revision) return { reports: read, gallery }
+    const sql = yield* SqlClient.SqlClient
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const again = yield* reports
+        return { reports: again, gallery: yield* evidenceGallery(threadId) }
+      }),
+    )
+  })
+
 /** Destructive collection edits must be based on the collection the lead actually read. */
 export const galleryEditProblem = (current: EvidenceGallery, update: GalleryUpdate, expected: number | undefined): string | null => {
   const remove = update.remove ?? []

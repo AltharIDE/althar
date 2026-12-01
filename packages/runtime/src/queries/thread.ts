@@ -25,7 +25,7 @@ import { Coordinator } from '../Coordinator'
 import { changedFiles } from '../diffs'
 import { beforeShipReviewStep, changedWords, smallChangeOf, smallChangeSkips } from '../smallChange'
 import { afterMergeNow } from '../afterMergeReview'
-import { evidenceGallery, galleryRead } from '../evidenceGallery'
+import { reportsAndGallery } from '../evidenceGallery'
 import { graphOf, type RunRows, type StepRow } from '../graph'
 import { picturesOf } from '../handed'
 import { shipUnderWayOf, taskShipRoute } from '../shipRoute'
@@ -641,27 +641,6 @@ export const threadReads = (
     })
 
   /** A task's thread: its head, and a page of its items; `fresh` reads the files it changed from git, whatever is kept. */
-  /**
-   * A task's steps' reports, whatever page they're on (its finished view is read from the lead's, its graph from all), and
-   * the gallery made from them, as of one moment. Read where the read runs, the gallery first and the reports after: a
-   * report that came between is newer than all the gallery has, and then both are read again in one transaction on the
-   * writer, as they always were.
-   */
-  const reportsAndGallery = (threadId: string) =>
-    Effect.gen(function* () {
-      const reportRows = Effect.map(itemRows(threadId, { reports: true, limit: REPORTS }), (page) => page.items)
-      const gallery = yield* galleryRead(threadId)
-      const rows = yield* reportRows
-      if ((rows.at(-1)?.sequence ?? 0) <= gallery.revision) return { reports: rows.map(itemOf), gallery }
-      const sql = yield* SqlClient.SqlClient
-      return yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const reports = (yield* reportRows).map(itemOf)
-          return { reports, gallery: yield* evidenceGallery(threadId) }
-        }),
-      )
-    })
-
   const thread = (threadId: string, page: { readonly before?: number; readonly limit?: number; readonly fresh?: boolean } = {}) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
@@ -704,7 +683,12 @@ export const threadReads = (
       const requestFiles = sentWith.flatMap((row) => Option.getOrElse(decodeAttached(field(parse(row.content), 'files') ?? []), () => []))
       // What the store says comes first, together, so it is as of the cursor; git after.
       const { items, earlier, turns } = yield* pageOf(threadId, page, true)
-      const { reports, gallery } = yield* reportsAndGallery(threadId)
+      // Its steps' reports, whatever page they're on: the task's finished view is read from the lead's, its graph from all.
+      const { reports: reportRows, gallery } = yield* reportsAndGallery(
+        threadId,
+        Effect.map(itemRows(threadId, { reports: true, limit: REPORTS }), (page) => page.items),
+      )
+      const reports = reportRows.map(itemOf)
       // The tasks its lead started, all of them: its thread's page may not reach the line that says so.
       const started = yield* sql<{ taskId: string; slug: string; title: string; threadId: string }>`
         SELECT k.id AS task_id, k.slug AS slug, k.title AS title, t.id AS thread_id
