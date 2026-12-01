@@ -51,7 +51,7 @@ flowchart LR
 | `src/logs` | Shared by the main process and the runtime's: a log file each process kind writes alone, turned over by size and kept about a week (`logFile.ts`), and what a report hides (`mask.ts`) | Anything anyone wrote |
 | `src/preload` | The bridge: hands the page its port, and asks main for grants for picked and dropped folders and for repositories it found, carries dictation's calls, asks for a token on the clipboard, carries an update ready to install and restarting into it, Report a problem, the page's own errors for the log, and the pages beside the conversations, each by its owner | Node, the file system, a shell, paths |
 | `src/speech` | Dictation's speech process (ADR-017): the pinned model, its checked and resumable download, and sherpa-onnx turning speech into text | Anything but speech |
-| `src/runtime` | The runtime (`@althar/runtime`), serving the API over each window's port, and telling the main process what needs the person, what usage data says happened and what it couldn't handle (`crashes.ts`); its log lines and the agents' stderr (`logging.ts`), and what a report needs from it (`facts.ts`) | Anything about windows |
+| `src/runtime` | The runtime, started through its Host port (`@althar/runtime/host`), serving the API over each window's port, and telling the main process what needs the person, what usage data says happened and what it couldn't handle (`crashes.ts`); its log lines and the agents' stderr (`logging.ts`), and what a report needs from it (`facts.ts`, from what `Host.facts` and `Host.names` read) | Anything about windows; a service inside the runtime |
 | `src/renderer` | The window: views, view models and the data layer (ADR-010) | Effect outside `data/`; Node |
 
 ## How they talk

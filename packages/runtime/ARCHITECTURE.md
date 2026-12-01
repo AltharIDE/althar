@@ -3,7 +3,7 @@
 The runtime of [docs/architecture/02](../../docs/architecture/02-desktop-runtime.md): the composition root that owns the store, agent sessions and their processes. The repository's [ARCHITECTURE.md](../../ARCHITECTURE.md) sets the general engineering target.
 
 - **Owner:** Repository maintainers
-- **Consumers:** the desktop app's utility process (`apps/desktop`), over the API; the command-line client (`apps/cli`), in its own process; the persistent Linux home (`apps/host`), as a supervised Node service.
+- **Consumers:** its hosts, through the Host port (`@althar/runtime/host`): the desktop app's utility process (`apps/desktop`), the command-line client (`apps/cli`), in its own process, and the persistent Linux home (`apps/host`), as a supervised Node service. Their clients, the CLI's own too, call it over the API.
 - **Dependency direction:** depends on `@althar/contracts`, `@althar/domain`, `@althar/persistence-sqlite`, `@althar/provider-adapters` and `effect`. It imports nothing from Electron. Inside it, modules import down the layers of [`layers.js`](layers.js) ([Where a file goes](#where-a-file-goes)).
 
 ## What it holds
@@ -11,6 +11,9 @@ The runtime of [docs/architecture/02](../../docs/architecture/02-desktop-runtime
 | Module | What it does |
 | --- | --- |
 | `Runtime.ts` | Composes the store, this launch and the services |
+| `Host.ts` | The Host port, what a host has of the runtime (`@althar/runtime/host`): `startHost` with its options, and a `Host` that serves the API over a client's port, opens the local and network listeners, lets a window switch phones, opens a project on the host's own word, passes on usage, failures and settled owners, and answers what a host reads for itself (`hostReads.ts`) |
+| `hostReads.ts` | What a host reads for itself rather than a window: what Quit would stop, what a report needs (agents' versions and sign-ins, migrations, failed turns, the names to hide) and how much the store holds |
+| `index.ts` | What a host gives the runtime beside the Host port: the agents, code hosts and secrets it may give instead, their errors and types, and plain functions it shares; no service |
 | `envelope.ts` | Makes a command's envelope: a person's, or the coordinator's |
 | `Instance.ts` | Records this launch, finds or creates the device and its actors, and reconciles before anything starts |
 | `reconcile.ts` | Settles what an earlier launch left: stops its processes if they are provably its own, and marks sessions, turns and requests |
@@ -100,8 +103,8 @@ The runtime of [docs/architecture/02](../../docs/architecture/02-desktop-runtime
 
 The runtime's modules are in layers, top to bottom, and a module imports only from its own layer and the ones below it, so each can be read, and changed, knowing only what is under it. [`layers.js`](layers.js) places every module of `src/`, by its path or by a folder (`api/**`), with what belongs in each layer:
 
-1. **api**: the API's handlers, command receipts, who is calling, the sockets, the workers' side of the home, and the composition root (`Runtime.ts`).
-2. **read**: what screens show, read from the store: `Queries.ts` and each screen's reads in `queries/`, with the one watcher that writes the board's cards (`queries/cardWatcher.ts`); the board's and the home's cards, the finder.
+1. **api**: the API's handlers, command receipts, who is calling, the sockets, the workers' side of the home, the composition root (`Runtime.ts`) and the Host port (`Host.ts`).
+2. **read**: what screens show, read from the store: `Queries.ts` and each screen's reads in `queries/`, with the one watcher that writes the board's cards (`queries/cardWatcher.ts`); the board's and the home's cards, the finder; and what a host reads for itself (`hostReads.ts`).
 3. **coordinator · tools**: the coordinator, steering a task, the merge line, canvases, and the tool modules.
 4. **workflow**: places among the agents at work, runs and their steps, changes on the code host, reviews, plans, the task's course, automations.
 5. **sessions**: an agent's session on a thread, its turns, briefs and handovers, stalls, what the person sends.
@@ -187,6 +190,7 @@ The runtime's modules are in layers, top to bottom, and a module imports only fr
 - **A task's search row is written where what it is found by is** (`searchRows.ts`, 02 "Queries"). Its title, what the person asked, its lead's summaries and what it built, its pull requests' and issue's keys, its branches, and the files its agents' tool calls changed are one row of text, which SQLite's FTS5 index reads. `indexTask` writes it from the store in the transaction that changes any of them (making or renaming the task, the person writing to it, a step reporting, linking a pull request, an issue or a new branch), and writes nothing where it holds the same already; a write that changes one of those somewhere new calls it too. The files stand as of the lead's last report. Search never reads git.
 - **Cards are read, not written.** A task's card in the coordinator's thread holds only the task's id; what it shows is read from the task, its plan, its run and its sessions. Touching the item tells watching clients to read it again. Every task gets one, whoever started it.
 - **Services capture what they need.** Each service's methods return effects with no requirements, so the adapter can call `Permissions.decide` from its own fibers.
+- **A host has the runtime through its Host port** (`Host.ts`). The desktop's utility process, the Linux home and the command line start it with `startHost` and use the `Host` it gives: serve the API, listen, pass on what it says, and the few reads a host makes for itself, which live in the runtime (`hostReads.ts`), not the host. None reaches a service inside: what a client of theirs does, the CLI's own too, goes through the API, and a read or a switch only a host needs is a member of `Host`. The main entry (`index.ts`) gives what a host passes in, never a service to reach for.
 - **A call's handler goes in its area's module** (`api/<area>.ts`, the area the contract puts the call in). The area reads the services it uses itself, and what only it uses stays beside it. Only what a second area needs too goes to the kit (`api/kit.ts`), which holds who is calling and those helpers, never a service for areas to reach through it. `Api.ts` composes the areas and doesn't grow with a call: a handler missing, extra or answered by two areas doesn't compile. A command's retry is answered by the connection's middleware (`ApiCommands`), so a handler does nothing of its own for it.
 
 ## Checks
