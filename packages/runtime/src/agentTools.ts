@@ -443,6 +443,8 @@ export const skillsFound = (io: mcp.SyncIo & skills.SkillIo, roles: Roles, proje
             failed: null,
             home: STORE,
             from:
+              // A skill's source in the store, where it was added from, and no connection's host.
+              // oxlint-disable-next-line althar/no-host-names
               install.source === 'github' && install.repo !== undefined && install.sha !== undefined
                 ? { repo: install.repo, subpath: install.subpath ?? '', ref: install.ref ?? install.sha, sha: install.sha }
                 : null,

@@ -25,6 +25,7 @@ import { TasksApi } from './api/tasks'
 import { PictureApi, ThreadsApi } from './api/threads'
 import { ToolsApi } from './api/tools'
 import { WorkerPreviewApi, WorkersApi, WorkerSnapshotApi } from './api/workers'
+import { codedError, versionWords } from './errorWords'
 import type { ConnectionInfo } from './identities'
 
 /*
@@ -73,24 +74,18 @@ export const API_VERSION_MISMATCH = 'ApiVersionMismatch'
 
 /**
  * What a client says where its home speaks another major version than it does: which of the two runs the older
- * Althar, and so which to update. The phone says it in its own words. A home that says the client's own version and
- * refuses it all the same is of two releases itself, as an SSH host whose runtime another release left running.
+ * Althar, and so which to update (`versionWords`, as a client says it of an error's code). The phone says it in its
+ * own words.
  */
 export const homeVersionWords = (homeVersion: number, clientVersion: number = API_VERSION): string =>
-  homeVersion === clientVersion
-    ? 'This home’s host and its runtime are different releases of Althar. Update Althar on the home, then connect again.'
-    : homeVersion > clientVersion
-      ? 'This home runs a newer Althar than this one. Update this one, then connect again.'
-      : 'This home runs an older Althar than this one. Update Althar on the home, then connect again.'
+  versionWords(homeVersion, clientVersion)
 
-/** A home of another major version, as a client refuses it or it refuses the client: in words, with both versions. */
+/** A home of another major version, as a client refuses it or it refuses the client: its code, with both versions. */
 export const homeVersionRefusal = (homeVersion: number, clientVersion: number = API_VERSION): ApiError =>
-  new ApiError({
-    reason: API_VERSION_MISMATCH,
-    message: homeVersionWords(homeVersion, clientVersion),
-    clientVersion,
-    runtimeVersion: homeVersion,
-  })
+  codedError(
+    { _tag: 'ApiVersionMismatch', runtimeVersion: homeVersion, clientVersion },
+    { reason: API_VERSION_MISMATCH, clientVersion, runtimeVersion: homeVersion },
+  )
 
 /**
  * What a runtime answers a request with when its client speaks another API
@@ -104,23 +99,17 @@ export const apiVersionRefusal = (headers: Readonly<Record<string, string | unde
   const spoken = said !== undefined && /^\d+$/.test(said) ? Number(said) : undefined
   if (spoken === API_VERSION) return undefined
   if (spoken !== undefined) return homeVersionRefusal(API_VERSION, spoken)
-  return new ApiError({
-    reason: API_VERSION_MISMATCH,
-    message: `This client didn’t say which API version it speaks; this runtime serves version ${API_VERSION}.`,
-    runtimeVersion: API_VERSION,
-  })
+  return codedError(
+    { _tag: 'ApiVersionMismatch', runtimeVersion: API_VERSION },
+    { reason: API_VERSION_MISMATCH, runtimeVersion: API_VERSION },
+  )
 }
 
 /** The reason a client refuses a call with, before it goes, where its home doesn't have it: a home of an older release. */
 export const HOME_LACKS = 'HomeLacks'
 
-/** A call the client's home doesn't have, refused before it goes, in words a window can show and with the call's name. */
-export const homeLacks = (tag: string): ApiError =>
-  new ApiError({
-    reason: HOME_LACKS,
-    message: 'This home runs an older Althar, without this yet. Update Althar on the home to use it.',
-    detail: tag,
-  })
+/** A call the client's home doesn't have, refused before it goes: its code, with the call's name. */
+export const homeLacks = (tag: string): ApiError => codedError({ _tag: 'HomeLacks', call: tag }, { reason: HOME_LACKS, detail: tag })
 
 /** Whether a client's home has a call, as it said when the client connected; a home from before it said has every one the client knows. */
 export const homeHas = (info: Pick<ConnectionInfo, 'has'>, tag: string): boolean => info.has?.includes(tag) ?? true

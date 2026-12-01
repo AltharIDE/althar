@@ -1,7 +1,7 @@
-import type { Effect } from 'effect'
-import { Schema } from 'effect'
+import { Effect, Schema } from 'effect'
 
-import { ConnectorFailed } from './errors'
+import type { ApiRequest, ServiceApi } from './api'
+import { CallRefused, ConnectorFailed } from './errors'
 import type { Allowance } from './http'
 import type { HostReleases } from './releases'
 
@@ -542,11 +542,137 @@ export type BranchUpdate =
   | { readonly outcome: 'moved'; readonly head: string | null }
   | { readonly outcome: 'no_access'; readonly reason: string }
 
+/** A repository's page on its host: its path as the host knows it, and its address. */
+export interface RepositoryPage {
+  readonly path: ReadonlyArray<string>
+  readonly url: string
+}
+
+/** A repository's page where its path under the host's address is its page's: GitHub's, GitLab's, Bitbucket Cloud's. */
+export const plainPage = (base: string, path: ReadonlyArray<string>): RepositoryPage => ({ path, url: `${base}/${path.join('/')}` })
+
+/**
+ * The calls Althar makes of a host's API past the model, for the tools that
+ * reach further (the runtime's integrationHostTools.ts): each built as the
+ * host takes it, reading first where the host replaces what it is given, and
+ * sent through the connection's `ServiceApi`, so the fallback's rules hold
+ * for them too. `at` is where the change is in the API (`change`). What the
+ * host can't take is refused by Althar, as `CallRefused`, in words an agent
+ * can pass on; what the host answers fails as `ConnectorFailed`.
+ */
+export interface HostCalls {
+  /** Where a change is in the API: the path its own calls are under. */
+  readonly change: (repository: Repository, number: number) => string
+  /** Asks for reviewers beside those asked for already: people by the host's own ids, and teams where `Hosting.teams`. */
+  readonly reviewers: (
+    api: ServiceApi,
+    at: string,
+    reviewers: ReadonlyArray<string>,
+    teams: ReadonlyArray<string>,
+  ) => Effect.Effect<ApiRequest, ConnectorFailed | CallRefused>
+  /** Resolves a review's thread, or opens it again, by its id; refused where the thread is on another change than `url`'s. */
+  readonly resolve: (
+    api: ServiceApi,
+    at: string,
+    url: string,
+    thread: string,
+    resolved: boolean,
+  ) => Effect.Effect<ApiRequest, ConnectorFailed | CallRefused>
+  /** Puts an open change back in draft. */
+  readonly draft: (api: ServiceApi, at: string, change: ChangeRequest) => Effect.Effect<ApiRequest, ConnectorFailed>
+  /**
+   * A page of the changes a search finds across every repository the
+   * connection can see, as the host answers it, with `next_page`, the page to
+   * read on from, or null; absent where the host has no such search.
+   */
+  readonly search?: (
+    api: ServiceApi,
+    query: string,
+    page: number,
+    limit: number,
+  ) => Effect.Effect<Readonly<Record<string, unknown>>, ConnectorFailed | CallRefused>
+}
+
+/** A host's answer to one of its calls, read by `schema`: one that doesn't read is an answer Althar can't read. */
+export const answerOf = <S extends Schema.Top>(product: Product, schema: S, body: unknown) =>
+  Schema.decodeUnknownEffect(schema)(body).pipe(
+    Effect.mapError(
+      () => new ConnectorFailed({ product, reason: 'invalid_response', message: 'The host answered in a shape Althar can’t read.' }),
+    ),
+  )
+
+/** A call the host can't take as it was asked, refused by Althar in words an agent can pass on: the host said nothing. */
+export const cantTake = (product: Product, message: string): CallRefused => new CallRefused({ product, message })
+
+/** What a host calls its own things, and why it can't do what it can't, in words an agent or the person is told. */
+export interface HostWords {
+  /** Its button that puts a change in its merge queue, as a change's page shows it. */
+  readonly queueButton: string
+  /** Why a check doesn't run again from Althar, where `rerun` says false of it; null where none does (`capabilities.rerun`). */
+  readonly notRerun: string | null
+  /** What a token of the account needs to push to a repository of `owner`'s, where the host's tokens say it: GitHub's fine-grained ones. */
+  readonly tokenWrites: ((owner: string) => string) | null
+}
+
+/**
+ * What a code host does its own way, the same on every connection to it, and
+ * read without one (`products[product].hosting`): what of the model it does
+ * otherwise, its words, and its calls past the model. `capabilities` is what
+ * one connection's host can do, which two connections to a product can differ
+ * in (an Enterprise Server takes no pictures); this is the product's. Each
+ * adapter says its own, so the runtime asks this, never the host's name
+ * (docs/plans/refactor.md, 3.2).
+ */
+export interface Hosting {
+  /** The service, as a person calls it whichever edition they connect: Bitbucket, Cloud's and Data Center's alike. */
+  readonly service: string
+  /** Its command line, whose sign-in a connection can take, and what the tokens only it makes start with, where they say. */
+  readonly cli: { readonly tool: 'gh' | 'glab'; readonly tokens?: string } | null
+  /**
+   * What it allows an account an hour, where it doesn't say (following every
+   * open change takes a share of it), and whether the limit its headers say
+   * is a minute's.
+   */
+  readonly allowance: { readonly hourly: number; readonly perMinute: boolean }
+  /** The ref it keeps a change's head at, a fork's change's too, to fetch it by; null where it keeps none, and the head is its branch's. */
+  readonly changeRef: (number: number) => string | null
+  /**
+   * That ref is there for every change, closed or not, to whoever can read the
+   * repository: GitHub's and GitLab's. Not Data Center's, whose goes with a
+   * declined change, and which its administrator can hide.
+   */
+  readonly refsKept: boolean
+  /** Its HTTPS addresses put `scm/` before a repository's path, which its SSH addresses and its pages don't: Data Center's. */
+  readonly scm: boolean
+  /** A repository's page, from its path under the host's address (`base`), as a remote says it. */
+  readonly page: (base: string, path: ReadonlyArray<string>) => RepositoryPage
+  /** Reviewers can be asked for as teams, beside people: GitHub's. */
+  readonly teams: boolean
+  /** `checks` reads a branch by its name as it reads a commit: not GitLab's, whose branch is read to its commit first. */
+  readonly branchChecks: boolean
+  /** A change's author may approve it, or ask for changes on it: not on GitHub, where they only comment. */
+  readonly ownVerdicts: boolean
+  /** A description draws HTML's `<picture>`, with a source for the dark theme: GitHub's, where a review's seal shows. */
+  readonly themedPictures: boolean
+  /** A merge can be held to the head the person saw: not Bitbucket Cloud's, whose API merges what the branch holds. */
+  readonly mergesAtHead: boolean
+  /** Its auto-merge, where `mergeWays` says it has one, is held to the head it was turned on at: not Data Center's, which takes no version. */
+  readonly autoMergesAtHead: boolean
+  /** A check run again runs its whole pipeline again, on the same commit: Bitbucket Cloud's. */
+  readonly rerunsWhole: boolean
+  /** Its words for its own things, and for what it can't do. */
+  readonly says: HostWords
+  /** The calls Althar makes of its API past the model. */
+  readonly calls: HostCalls
+}
+
 /** What a code host offers Althar (docs/architecture/06); its releases are `HostReleases`'s (ADR-081). */
 export interface CodeHost extends HostReleases {
   readonly product: Product
   readonly words: ChangeWords
   readonly capabilities: HostCapabilities
+  /** What its product does its own way, the same on every connection to it. */
+  readonly hosting: Hosting
   readonly account: Effect.Effect<Account, ConnectorFailed>
   repository(path: ReadonlyArray<string>): Effect.Effect<Repository, ConnectorFailed>
   /**
@@ -1215,6 +1341,17 @@ export interface TrackerCapabilities {
   readonly assignees: 'one' | 'many'
   /** What `find` can narrow a search by, and how (`FindBy`); a filter left out it can't, and is never asked to. */
   readonly finds: Readonly<Partial<Record<IssueFilter, FindBy>>>
+  /**
+   * Its issues are a repository's, on the code host it is: each `owner/repo#12`,
+   * filed, listed and searched in a repository, their files linked in comments.
+   * GitHub's and GitLab's.
+   */
+  readonly repositories: boolean
+  /**
+   * Why it can't set a field, in its own terms, where it says more than that
+   * its issues have none: a Trello card's project is its board.
+   */
+  readonly gaps?: Readonly<Partial<Record<IssueField, string>>>
 }
 
 /** A tracker's refusal of a change it can't make: said for the field, in words an agent can pass on. */

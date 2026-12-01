@@ -21,6 +21,7 @@ import type {
   CodeHost,
   Comment,
   Container,
+  Hosting,
   Issue,
   IssueComment,
   IssueField,
@@ -41,9 +42,11 @@ import type {
   Verdict,
 } from './model'
 import {
+  answerOf,
   branchPath,
   cantChange,
   cantFind,
+  cantTake,
   filtersOf,
   inIssueState,
   issueMatches,
@@ -53,6 +56,7 @@ import {
   noPictures,
   notOpen,
   pageAt,
+  plainPage,
   stillOpen,
   unchangeable,
   unfindable,
@@ -602,8 +606,103 @@ export const GITHUB_TRACKING: TrackerCapabilities = {
     updatedSince: 'search',
     keys: 'after',
   },
+  repositories: true,
+  gaps: { due: 'GitHub’s issues have no due date' },
 }
 const TRACKING = GITHUB_TRACKING
+
+/** How many of a search's matches GitHub gives, however it is paged. */
+const SEARCHED = 1000
+
+/**
+ * What GitHub does its own way as a code host: its CLI's sign-in, its
+ * 5,000 requests an hour, a pull request's head kept at `refs/pull/<n>/head`,
+ * teams among reviewers, no verdict from a pull request's own author, and
+ * `<picture>` drawn in a description; and its calls past the model, by REST,
+ * and GraphQL for a review thread and a draft, which REST can't do.
+ */
+export const GITHUB_HOSTING: Hosting = {
+  service: 'GitHub',
+  // A token gh signed in with is its OAuth app's, which no other way in gives.
+  cli: { tool: 'gh', tokens: 'gho_' },
+  allowance: { hourly: 5_000, perMinute: false },
+  changeRef: (number) => `refs/pull/${number}/head`,
+  refsKept: true,
+  scm: false,
+  page: plainPage,
+  teams: true,
+  branchChecks: true,
+  ownVerdicts: false,
+  themedPictures: true,
+  mergesAtHead: true,
+  autoMergesAtHead: true,
+  rerunsWhole: false,
+  says: {
+    queueButton: 'Merge when ready',
+    notRerun: 'only a GitHub Actions job runs again from Althar, and it comes from another service',
+    tokenWrites: (owner) => `a fine-grained token’s Contents: Read and write, made for ${owner}`,
+  },
+  calls: {
+    change: (repository, number) => `/repos/${repository.path.map(encodeURIComponent).join('/')}/pulls/${number}`,
+    reviewers: (_api, at, reviewers, teams) =>
+      Effect.succeed({ method: 'POST', path: `${at}/requested_reviewers`, body: { reviewers, team_reviewers: teams } }),
+    resolve: (api, _at, url, thread, resolved) =>
+      Effect.gen(function* () {
+        const target = yield* api.request({
+          query: 'query($id: ID!) { node(id: $id) { ... on PullRequestReviewThread { pullRequest { url } } } }',
+          variables: { id: thread },
+        })
+        const parsed = yield* answerOf(
+          'github',
+          Schema.Struct({ node: Schema.NullOr(Schema.Struct({ pullRequest: Schema.Struct({ url: Schema.String }) })) }),
+          target.body,
+        )
+        if (parsed.node?.pullRequest.url.toLowerCase() !== url.toLowerCase())
+          return yield* cantTake('github', 'That review thread belongs to another pull request.')
+        return {
+          query: `mutation($id: ID!) { result: ${resolved ? 'resolve' : 'unresolve'}ReviewThread(input: { threadId: $id }) { thread { id isResolved } } }`,
+          variables: { id: thread },
+        }
+      }),
+    draft: (api, at) =>
+      Effect.gen(function* () {
+        const raw = yield* api.request({ path: at })
+        const { node_id } = yield* answerOf('github', Schema.Struct({ node_id: Schema.String }), raw.body)
+        return {
+          query: 'mutation($id: ID!) { result: convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { id isDraft } } }',
+          variables: { id: node_id },
+        }
+      }),
+    // Its issue search, narrowed to pull requests; it gives a thousand matches at most, so a larger search is split by dates.
+    search: (api, query, page, limit) =>
+      Effect.gen(function* () {
+        if ((page - 1) * limit >= SEARCHED)
+          return yield* cantTake(
+            'github',
+            'GitHub Search returns at most 1000 matches per query. Split by created or updated dates and search each range.',
+          )
+        const result = yield* api.request({
+          path: `/search/issues?q=${encodeURIComponent(`is:pr ${query}`)}&sort=updated&order=desc&per_page=${limit}&page=${page}`,
+        })
+        const body = yield* answerOf(
+          'github',
+          Schema.Struct({
+            total_count: Schema.Number,
+            incomplete_results: Schema.Boolean,
+            items: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+          }),
+          result.body,
+        )
+        const more = page * limit < body.total_count
+        return {
+          ...body,
+          next_page: more && page * limit < SEARCHED ? page + 1 : null,
+          window_exhausted: more && page * limit >= SEARCHED,
+          partition_required: body.total_count > SEARCHED || body.incomplete_results,
+        }
+      }),
+  },
+}
 
 /** Why GitHub refuses a field its issues haven't, in words an agent can pass on: a project board's fields are the board's own. */
 const NO_FIELD: Partial<Record<IssueField, string>> = {
@@ -1525,6 +1624,7 @@ export const makeGitHub = (options: AdapterOptions): CodeHost & Tracker => {
       rerun: true,
       ...TRACKING,
     },
+    hosting: GITHUB_HOSTING,
     account,
     repository: (path) => Effect.map(http.json(RepositoryAnswer, 'GET', repo(path)), repositoryOf),
     findChange,

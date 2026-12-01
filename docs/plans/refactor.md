@@ -489,6 +489,47 @@ process (3.7).
     call still takes the task's issue where it names none; whether a lead
     should read its own is a decision.
 
+- **3.2 Code hosts behind their adapters (M).** Landed: what differs between
+  code hosts is said by each host's adapter, behind the connectors' one port,
+  `CodeHost`: what a connection's host can do (`capabilities`, as before),
+  and what its product does its own way, the same on every connection and
+  read without one (`hosting`, on every host an adapter or the fake makes, and
+  on `products`). That is its service's name, its command line, its hourly
+  allowance, the ref a change's head is kept at, Data Center's `scm/` and
+  pages, whether it takes teams as reviewers, reads checks at a branch, lets
+  an author give a verdict, draws `<picture>`, holds a merge or an auto-merge
+  to a head and runs a pipeline again whole; its words (its queue's button,
+  why a check doesn't run again, what a token needs to push); and the calls
+  Althar makes of its API past the model (a change's path, reviewers, a
+  thread resolved, a draft, a search), built in its adapter and sent through
+  the connection's API as before, which the connectors' tests check per
+  host. A tracker says whether its issues are a repository's
+  (`repositories`) and why it can't set a field (`gaps`), and its product
+  how long a batch waits between issues (`paced`). The runtime asks these:
+  its 63 comparisons of a code host's name, and those of Bitbucket's two
+  products and the tables by host the measure didn't see, are gone but one,
+  a skill's source in the store, which names no host. `althar/no-host-names`
+  refuses a code host's name compared, matched, looked for in a list written
+  there or keyed on in the runtime's `src`. Every host makes the same
+  requests and says the same words but in two places, each now one fact said
+  once: a lead hears why a Bitbucket Cloud check doesn't run again as the
+  coordinator does (only a pipeline runs again, and it isn't one), where it
+  heard that Bitbucket's checks don't, which its pipelines do; and a pull
+  request on Bitbucket Data Center is fetched by its own ref, as a review
+  fetches it, so a fork's is fetched where it was refused, and refused as
+  before where that ref can't be fetched (`refsKept`). What a call
+  refuses before or whatever the host answers (a GitLab reviewer by name,
+  GitHub's thousand matches, a thread on another pull request) is Althar's
+  refusal (`CallRefused`), said and logged as before; an answer a call can't
+  read is said as that, not as the agent's arguments. Left: the trackers the same way, whose names the runtime still
+  compares 26 times in six modules (Linear's, Jira's, Trello's and ClickUp's
+  labels, assignees, attachments, account probe and comment requests); words
+  that name the one host with a gap (Bitbucket Cloud's merge at a head, its
+  manual steps and whole pipelines, GitHub's teams and search), said in the
+  runtime where a host's `says` could say them for another host with the
+  same gap; and the fake service, which picks its words and capabilities by
+  its product's name, where it could take its adapter's.
+
 - **3.4 The fake agent split, with no fake reading the briefs (M).** Landed, its
   first slice: a runtime test says what the fake agent does, turn by turn, in
   a script (`packages/provider-adapters/src/testing/script.ts`): each role's
@@ -583,6 +624,55 @@ process (3.7).
   closed until someone decides what the window draws for one it doesn't know
   (a column for an unknown phase, a mark for an unknown product).
 
+- **3.6 Codes across the wire and words at home (M).** Landed, its first slice: an
+  `ApiError` carries `code` where it has one (`ErrorCode`, in the contract's
+  `errorCodes.ts`), an open union of stable names, each with the facts its words
+  need and never words; a code a newer home adds reads as `Unknown`, a fact a
+  client doesn't know as `unknown`, and a code that doesn't read at all, its facts
+  of another shape, as `Unknown` too (`HeardCode`), so a code never costs a
+  client the error. An error is made only of a code that can be sent (`SentCode`),
+  and a command's goes, and is kept, without one it can't (`sendable`), as one a
+  newer runtime kept. The window (`messageOf`) and the command line
+  say an error from its code in their own release's words (`errorWords`), else by
+  the home's message, else that Althar couldn't do it, never as nothing. `message`
+  stays, for clients already released: the runtime and the contract make it of
+  the same words a client says of the code (`codeWords`), so a released client
+  reads word for word what it did, which a test holds for every code, each of
+  its whys and each shape of its facts, read from the contract's schema, and one
+  sentence is read by it, an agent and the window. 22 codes: the version and home
+  refusals (`ApiVersionMismatch`, `HomeLacks`, the window's `HomeKeeps`), the
+  permission refusals the home makes itself (`PersonRequired`, `Forbidden`), what
+  isn't there any more (`NotFound`, by the interface's word for it), the
+  refusals of a task's presses (`TaskRefused`, `ShipRefused`, `CantMerge`,
+  `NoChangeToOpen`, `ChangedSinceSeen`), of a thread's (`SessionRunning`,
+  `NoSession`, `RetryRefused`, `NothingToClear`, `AlreadyDelivered`), of a call's
+  (`AttentionClosed`, `QuestionUnanswered`, `AlwaysNotOffered`, `NothingToWaitFor`,
+  `NotHeld`) and of the rules (`RulesChanged`). The runtime gives its error its
+  code in `errorCodes.ts`, and a handler refuses with `codedError`; a branch
+  missing on this computer keeps the runtime's words, which name it. Errors the
+  runtime sends with no code are a measure. Along the way, the places in the
+  window that showed a home's words as they were (a code host's refusal, git's, a
+  token refused, a name taken, a folder changed) and pairing a phone say an error
+  through `messageOf` or `errorWords` too, so each takes the window's words once
+  its error has a code.
+  Left: the other errors. 37 of the reasons words.ts says the person can put
+  right (a folder, a clone or a publish refused, a project's, an image's, a
+  file's and a note's refusals, the issue and review drafts, a code host's
+  sign-in); the runtime's others (a push refused, git's own words, an agent that
+  couldn't start, an account refused); and 65 refusals it makes by hand
+  (`Invalid`, the workers', pairing's, the command receipts'), many with words of
+  their own that want a code of their own. Then a refused pull request's files,
+  which its code carries as the runtime lists them in words, not their paths;
+  the window telling failures apart by `reason` and `why`, where a screen acts on
+  one, rather than by the code; a screen that reads a home's words to decide what
+  to show (`HandedBack` looks for "too large"), and those that show a caught
+  error's own message (a worker's refusals, Settings' tools, skills and presets),
+  whose errors have no code yet, as the home said it; the phone, which shows
+  `message` until its pin moves and it words codes itself; and, should a client's
+  words change, whether a released client reads the new ones from its home, or
+  the runtime keeps the old sentence for it, a decision the test that holds each
+  sentence will ask for.
+
 - **3.7 Typed IPC and a split main process (M).** Landed: every channel between
   the window and the main process, 147 of them (102 the window asks main, 20 it
   tells main, 25 main tells it), is one entry in `apps/desktop/src/channels.ts`
@@ -616,7 +706,7 @@ work in flight follows, rather than a refactor under it.
 | Edits to add one RPC | 7, five of them mechanical | by hand |
 | Runtime modules on a value import cycle | 45 (cycles of 28, 8, 6 and 3) | `measures.json`, and lint |
 | `json_extract` calls in the runtime | 372 | `measures.json` |
-| Code-host and agent name comparisons in the runtime | 62 and 58 | `measures.json` |
+| Code-host and agent name comparisons in the runtime | 62 and 58; code hosts' 63 on 1 Dec, 1 after 3.2 | `measures.json`, and lint for code hosts |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
 | Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice, 131 after 2.2's | `measures.json` |
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
@@ -625,6 +715,7 @@ work in flight follows, rather than a refactor under it.
 | Screens' reads on the writer | 27 on 1 Dec, 4 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Places the fake agent reads Althar's words to know what turn it is | 36 (1 Dec); 21 after 3.4's first slice | `measures.json` |
+| Errors the runtime sends with no code | 124 on 1 Dec (71 it makes, 53 reasons the person can put right); 102 after 3.6's first slice (65 and 37) | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
@@ -676,11 +767,19 @@ work in flight follows, rather than a refactor under it.
   channels to main are typed in one module, and `main.ts` only puts the main
   process's parts together. Left from it: the utility processes' messages,
   and schemas for what main is sent.
+- **3.2** has landed (above): what differs between code hosts is said by
+  each host's adapter, and lint refuses a host's name decided by in the
+  runtime. Left from it: the trackers' names, the words that name the one
+  host with a gap, and the fake's choice by name.
 - **3.5** has landed (above): `API_VERSION` is a major version, the wire check
   judges a newer client on an older home too, every client is told what its
   home has, and one of another major says which to update. Left from it: a
   newer client's payload to an older home, the phone's side once its pin
   moves, and the three unions still closed.
+- **3.6** has its first slice (above): an error carries a code, which the window
+  and the command line say in their own words, and a released client reads the
+  same sentence as before. Left from it: the other errors' codes, the window's
+  switches on `reason`, and the phone.
 - **Next:** 2.3's edges decided, so what the lifecycles forbid can be
   refused; then the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
   first slice, 2.3's tasks, runs and attention requests, and 2.2's second

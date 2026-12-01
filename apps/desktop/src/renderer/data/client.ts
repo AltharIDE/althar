@@ -1,5 +1,7 @@
 import {
   API_VERSION,
+  codedError,
+  errorWords,
   homeHas,
   homeLacks,
   homeTooOldFor,
@@ -217,9 +219,12 @@ export type RunRef =
   | { readonly branch: string; readonly repository?: string }
   | { readonly pullRequest: string; readonly repository?: string }
 
-/** What went wrong with a call, in words a view can show. */
+/**
+ * What went wrong with a call, in words a view can show: the window's own words for its code, else what its home
+ * said (`errorWords`).
+ */
 export const messageOf = (error: unknown): string =>
-  error instanceof ApiError ? error.message : "Althar's runtime didn't answer. If it keeps happening, restart Althar."
+  error instanceof ApiError ? errorWords(error) : "Althar's runtime didn't answer. If it keeps happening, restart Althar."
 
 /** A new command id, as the contract has them. */
 export const newCommandId = (): string => `cmd_${globalThis.crypto.randomUUID().replaceAll('-', '')}`
@@ -506,12 +511,10 @@ export const receivePort = (
   })
 
 /**
- * A call the window's home doesn't take from it, refused before it goes: in plain words, and with a reason of its own,
- * so a screen can say calmly what isn't shown here rather than an error.
+ * A call the window's home doesn't take from it, refused before it goes: with a code of its own, so a screen can say
+ * calmly what isn't shown here rather than an error.
  */
-const HOME_KEEPS = 'HomeKeeps'
-export const refusedHere = (tag: string) =>
-  new ApiError({ reason: HOME_KEEPS, message: 'This home doesn’t take that from a window on another computer yet.', detail: tag })
+export const refusedHere = (tag: string) => codedError({ _tag: 'HomeKeeps', call: tag }, { detail: tag })
 
 /**
  * Whether this window may make a call: any, on this computer's own runtime;

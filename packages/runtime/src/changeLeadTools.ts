@@ -346,8 +346,8 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
           const ref =
             asked.queue === true ? (yield* host.change(repository, review.number, { queue: true })).queueSha : (asked.ref ?? now.headSha)
           if (ref === null || ref === undefined) return 'No commit to read checks for.'
-          if (host.product === 'gitlab' && asked.ref !== undefined && !/^[0-9a-f]{40,64}$/i.test(asked.ref))
-            return 'Resolving a GitLab branch needs a worktree; use a commit SHA.'
+          if (!host.hosting.branchChecks && asked.ref !== undefined && !/^[0-9a-f]{40,64}$/i.test(asked.ref))
+            return `Resolving a ${host.hosting.service} branch needs a worktree; use a commit SHA.`
           return yield* inspectChecks(host, repository, ref, undefined, asked)
         }
         const { snapshot, host, repository } = yield* namedIn(taskId, asked.pull_request)
@@ -359,10 +359,11 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
             ? `${nameOf(snapshot)} has no merge-queue build to read.${now.queueError ? ` ${now.queueError}` : ''}`
             : 'No commit to read checks for.'
         const workspace = yield* worktreeOf(taskId, snapshot.url)
-        if (asked.ref !== undefined && !/^[0-9a-f]{40,64}$/i.test(asked.ref) && host.product === 'gitlab') {
-          if (workspace === undefined) return 'Resolving a GitLab branch needs a worktree.'
+        // A host that reads checks only at a commit has a branch read to its commit first, from the worktree's remote.
+        if (asked.ref !== undefined && !/^[0-9a-f]{40,64}$/i.test(asked.ref) && !host.hosting.branchChecks) {
+          if (workspace === undefined) return `Resolving a ${host.hosting.service} branch needs a worktree.`
           ref = yield* remoteTip(workspace.path, yield* host.pushTarget(repository), asked.ref)
-          if (ref === null) return 'Could not resolve that GitLab branch to a commit.'
+          if (ref === null) return `Could not resolve that ${host.hosting.service} branch to a commit.`
         }
         return yield* inspectChecks(host, repository, ref, workspace?.path, asked)
       })
@@ -501,12 +502,7 @@ export const makeChangeLeadTools = (dependencies: ChangeLeadToolsDependencies) =
           wakeNow(taskId)
         }
         const hostName = products[link.product].name
-        const why =
-          link.product === 'github'
-            ? 'only a GitHub Actions job runs again from Althar, and it comes from another service'
-            : link.product === 'gitlab'
-              ? "only a pipeline's job runs again from Althar, and it isn't one"
-              : `${hostName}'s checks don't run again from Althar`
+        const why = host.hosting.says.notRerun ?? `${hostName}'s checks don't run again from Althar`
         return [
           ...(again.length === 0
             ? []

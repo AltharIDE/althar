@@ -248,15 +248,14 @@ export class Fetches extends Context.Service<
           return { reach, ref }
         })
 
-      /** The host's own ref for a pull request, which a fork's has too: GitHub's and GitLab's; Bitbucket keeps none to fetch. */
+      /**
+       * The host's own ref for a pull request, which a fork's has too (`hosting.changeRef`): Bitbucket Cloud keeps none to
+       * fetch. On a host Althar can't ask, GitHub's and GitLab's are each tried.
+       */
       const changeRefOf = (host: CodeHost | null, number: number) =>
         host === null
           ? [`refs/pull/${number}/head`, `refs/merge-requests/${number}/head`]
-          : host.product === 'github'
-            ? [`refs/pull/${number}/head`]
-            : host.product === 'gitlab'
-              ? [`refs/merge-requests/${number}/head`]
-              : []
+          : [host.hosting.changeRef(number)].filter((ref) => ref !== null)
 
       const fetchPull = (repository: string, which: string) =>
         Effect.gen(function* () {
@@ -304,12 +303,14 @@ export class Fetches extends Context.Service<
             ...(own ? [{ spec: `+refs/heads/${change.source}:${ownInto}`, into: ownInto }] : []),
             ...changeRefOf(signed?.host ?? null, number).map((from) => ({ spec: `+${from}:${into}`, into })),
           ]
-          if (specs.length === 0)
-            return yield* new FetchRefused({
-              message: `${name}’s branch is on a fork, and Althar can’t fetch a fork’s pull request from this host yet.`,
-            })
+          const onFork = new FetchRefused({
+            message: `${name}’s branch is on a fork, and Althar can’t fetch a fork’s pull request from this host yet.`,
+          })
+          if (specs.length === 0) return yield* onFork
           const ref = yield* fetchFirst(repository, reach, specs)
           if (ref === null) {
+            // A fork's whose host may not keep its ref (Data Center's goes with a declined one, or is hidden) can't be fetched here.
+            if (!own && signed !== null && !signed.host.hosting.refsKept) return yield* onFork
             // Reached, with no connection to ask: it has no such pull request, as far as its refs say.
             const reached = change === null && (yield* headsOf(repository, reach)) !== null
             return yield* reached

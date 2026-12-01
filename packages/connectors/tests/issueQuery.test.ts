@@ -202,6 +202,7 @@ describe('unfindable', () => {
     creates: [],
     assignees: 'many',
     finds: { text: 'search', labels: 'search', status: 'after' },
+    repositories: false,
   }
 
   it('the filters a query narrows by that a tracker can’t, in the model’s order: none where it can each', () => {

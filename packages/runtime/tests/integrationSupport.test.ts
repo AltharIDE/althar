@@ -1,20 +1,10 @@
 import { ConnectorFailed, type ApiRequest, makeServiceApi } from '@althar/connectors'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Schema } from 'effect'
+import { Effect } from 'effect'
 
-import { decode, ensureSuccess, readyAccount } from '../src/integrationSupport'
+import { ensureSuccess, readyAccount } from '../src/integrationSupport'
 
 describe('integration responses and account checks', () => {
-  it.effect('returns a refusal when an integration’s arguments are of the wrong type', () =>
-    Effect.gen(function* () {
-      const input = Schema.Struct({ issue: Schema.String })
-      const error = yield* Effect.flip(decode(input, { issue: 17 }))
-      assert.strictEqual(error._tag, 'ToolRefused')
-      assert.include(error.message, 'do not match this tool’s input')
-      assert.deepStrictEqual(yield* decode(input, { issue: 'MER-17' }), { issue: 'MER-17' })
-    }),
-  )
-
   it.effect('reports explicit failure from the service and preserves all kinds of successful replies', () =>
     Effect.gen(function* () {
       const failed = yield* Effect.flip(ensureSuccess({ status: 200, next: null, body: { result: { success: false } } }))

@@ -374,10 +374,11 @@ export const layers = {
       ],
     },
     {
-      /* Tools that know nothing of Althar's records, and the errors every layer fails with: git, processes and the machine, pictures, files and where things are kept on disk, time, background work by name, the bridges to the app's main process. */
+      /* Tools that know nothing of Althar's records, and the errors every layer fails with and their codes: git, processes and the machine, pictures, files and where things are kept on disk, time, background work by name, the bridges to the app's main process. */
       name: 'kit',
       modules: [
         'errors.ts',
+        'errorCodes.ts',
         'toolErrors.ts',
         'git.ts',
         'gitSaid.ts',

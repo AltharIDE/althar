@@ -1,5 +1,4 @@
-import type { ApiRequest, Product, ServiceApi } from '@althar/connectors'
-import { reviewCommitMatches } from '@althar/connectors'
+import { type CallRefused, productInfo, reviewCommitMatches } from '@althar/connectors'
 import { Effect, Schema } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -9,18 +8,7 @@ import { Reviews } from './Reviews'
 import { signed } from './pullRequestWords'
 import { placeOf } from './coordinatorPullRequests'
 import type { FreshAction } from './Errands'
-import {
-  connected,
-  connectionInput,
-  decode,
-  ensureSuccess,
-  integration,
-  Record,
-  refused,
-  wordInput,
-  Word,
-  write,
-} from './integrationSupport'
+import { connected, connectionInput, ensureSuccess, integration, refused, wordInput, Word, write } from './integrationSupport'
 import { defineTool } from './toolDefinition'
 import { ActionNotPerformed } from './toolErrors'
 
@@ -64,76 +52,11 @@ const pullAt = (projectId: string, wanted: string | number) =>
       return yield* refused('Give a pull request link on a connected host, or its number in this project.')
     const repository = yield* found.host.repository(found.ref.path)
     const change = yield* found.host.change(repository, found.ref.number)
-    const path = repository.path.map(encodeURIComponent).join('/')
-    const base =
-      found.host.product === 'github'
-        ? `/repos/${path}/pulls/${change.number}`
-        : found.host.product === 'gitlab'
-          ? `/projects/${encodeURIComponent(repository.id)}/merge_requests/${change.number}`
-          : found.host.product === 'bitbucket_cloud'
-            ? `/repositories/${path}/pullrequests/${change.number}`
-            : `/projects/${encodeURIComponent(repository.path[0] ?? '')}/repos/${encodeURIComponent(repository.path[1] ?? '')}/pull-requests/${change.number}`
-    return { host: found.host, api: found.api, repository, change, base }
+    return { host: found.host, api: found.api, repository, change, base: found.host.hosting.calls.change(repository, change.number) }
   })
 
-/** These hosts replace the reviewer list, so add to the people already requested. */
-export const reviewerRequest = (
-  product: Product,
-  api: ServiceApi,
-  base: string,
-  reviewers: ReadonlyArray<string>,
-  teams: ReadonlyArray<string>,
-): Effect.Effect<ApiRequest, unknown> =>
-  Effect.gen(function* () {
-    if (product === 'github') return { method: 'POST', path: `${base}/requested_reviewers`, body: { reviewers, team_reviewers: teams } }
-    if (product === 'gitlab' && reviewers.some((one) => !/^\d+$/.test(one)))
-      return yield* refused('GitLab reviewers are numeric user IDs; read /users with code_host_api to resolve names.')
-    const now = yield* api.request({ path: base })
-    if (product === 'gitlab') {
-      const current = yield* decode(Schema.Struct({ reviewers: Schema.Array(Schema.Struct({ id: Schema.Number })) }), now.body)
-      return {
-        method: 'PUT',
-        path: base,
-        body: { reviewer_ids: [...new Set([...current.reviewers.map((one) => one.id), ...reviewers.map(Number)])] },
-      }
-    }
-    if (product === 'bitbucket_cloud') {
-      const current = yield* decode(Schema.Struct({ reviewers: Schema.Array(Schema.Struct({ uuid: Schema.String })) }), now.body)
-      return {
-        method: 'PUT',
-        path: base,
-        body: { reviewers: [...new Set([...current.reviewers.map((one) => one.uuid), ...reviewers])].map((uuid) => ({ uuid })) },
-      }
-    }
-    const current = yield* decode(
-      Schema.Struct({ version: Schema.Number, reviewers: Schema.Array(Schema.Struct({ user: Schema.Struct({ name: Schema.String }) })) }),
-      now.body,
-    )
-    return {
-      method: 'PUT',
-      path: base,
-      body: {
-        version: current.version,
-        reviewers: [...new Set([...current.reviewers.map((one) => one.user.name), ...reviewers])].map((name) => ({ user: { name } })),
-      },
-    }
-  })
-
-export const bitbucketThreadRequest = (
-  product: Product,
-  api: ServiceApi,
-  base: string,
-  id: string,
-  resolved: boolean,
-): Effect.Effect<ApiRequest, unknown> =>
-  Effect.gen(function* () {
-    const path = `${base}/comments/${encodeURIComponent(id)}`
-    if (product === 'bitbucket_cloud') return { method: resolved ? 'POST' : 'DELETE', path: `${path}/resolve`, body: {} }
-    if (product !== 'bitbucket_dc') return yield* refused('This host does not expose a supported resolution endpoint.')
-    const current = yield* api.request({ path })
-    const { version } = yield* decode(Schema.Struct({ version: Schema.Number }), current.body)
-    return { method: 'PUT', path, body: { version, state: resolved ? 'RESOLVED' : 'OPEN' } }
-  })
+/** A call the host can't take as asked, refused by Althar in its own words, as any refusal of a tool's: the host said nothing. */
+const asAlthar = (refusal: CallRefused) => Effect.fail(refused(refusal.message))
 
 /** The code hosts' tools beside the trackers' (IntegrationTools.ts), each one definition. */
 export const hostIntegrationTools = [
@@ -159,36 +82,13 @@ export const hostIntegrationTools = [
         const page = asked.page ?? 1
         const limit = Math.min(100, Math.max(1, asked.limit ?? 100))
         if (!Number.isSafeInteger(page) || page < 1) return yield* refused('page must be a positive integer.')
-        if (found.connection.product === 'github') {
-          if ((page - 1) * limit >= 1000)
-            return yield* refused(
-              'GitHub Search returns at most 1000 matches per query. Split by created or updated dates and search each range.',
-            )
-          const result = yield* found.api.request({
-            path: `/search/issues?q=${encodeURIComponent(`is:pr ${asked.query}`)}&sort=updated&order=desc&per_page=${limit}&page=${page}`,
-          })
-          const body = yield* decode(
-            Schema.Struct({ total_count: Schema.Number, incomplete_results: Schema.Boolean, items: Schema.Array(Record) }),
-            result.body,
+        // Each host searches its own way, where it can: GitHub within its thousand matches, GitLab page by page.
+        const search = productInfo(found.connection.product)?.hosting?.calls.search
+        if (search === undefined)
+          return yield* refused(
+            'Use code_host_api to page this host’s repositories and pull requests; global search is available on GitHub and GitLab.',
           )
-          const more = page * limit < body.total_count
-          return JSON.stringify({
-            ...body,
-            next_page: more && page * limit < 1000 ? page + 1 : null,
-            window_exhausted: more && page * limit >= 1000,
-            partition_required: body.total_count > 1000 || body.incomplete_results,
-          })
-        }
-        if (found.connection.product === 'gitlab') {
-          const result = yield* found.api.request({
-            path: `/merge_requests?scope=all&state=all&search=${encodeURIComponent(asked.query)}&per_page=${limit}&page=${page}&order_by=updated_at&sort=desc`,
-          })
-          const items = yield* decode(Schema.Array(Record), result.body)
-          return JSON.stringify({ items, next_page: result.next !== null || items.length === limit ? page + 1 : null })
-        }
-        return yield* refused(
-          'Use code_host_api to page this host’s repositories and pull requests; global search is available on GitHub and GitLab.',
-        )
+        return JSON.stringify(yield* search(found.api, asked.query, page, limit).pipe(Effect.catchTag('CallRefused', asAlthar)))
       }),
   }),
   defineTool({
@@ -211,9 +111,12 @@ export const hostIntegrationTools = [
       Effect.gen(function* () {
         if ((asked.reviewers?.length ?? 0) + (asked.teams?.length ?? 0) === 0) return yield* refused('Name at least one reviewer or team.')
         const found = yield* pullAt(access.projectId, asked.pull_request)
-        if (found.host.product !== 'github' && (asked.teams?.length ?? 0) > 0)
+        if (!found.host.hosting.teams && (asked.teams?.length ?? 0) > 0)
           return yield* refused('Team review requests are supported on GitHub; name individual reviewers on this host.')
-        const request = yield* reviewerRequest(found.host.product, found.api, found.base, asked.reviewers ?? [], asked.teams ?? [])
+        // Asked beside those asked for already, where the host replaces its list.
+        const request = yield* found.host.hosting.calls
+          .reviewers(found.api, found.base, asked.reviewers ?? [], asked.teams ?? [])
+          .pipe(Effect.catchTag('CallRefused', asAlthar))
         return yield* write(
           'request_pull_request_reviewers',
           access,
@@ -241,27 +144,10 @@ export const hostIntegrationTools = [
         if (asked.thread === undefined) return yield* refused('Name the review thread ID.')
         const found = yield* pullAt(access.projectId, asked.pull_request)
         const resolved = asked.resolved ?? true
-        if (found.host.product === 'github') {
-          const target = yield* found.api.request({
-            query: 'query($id: ID!) { node(id: $id) { ... on PullRequestReviewThread { pullRequest { url } } } }',
-            variables: { id: asked.thread },
-          })
-          const parsed = yield* decode(
-            Schema.Struct({ node: Schema.NullOr(Schema.Struct({ pullRequest: Schema.Struct({ url: Schema.String }) })) }),
-            target.body,
-          )
-          if (parsed.node?.pullRequest.url.toLowerCase() !== found.change.url.toLowerCase())
-            return yield* refused('That review thread belongs to another pull request.')
-        }
-        const request: ApiRequest =
-          found.host.product === 'github'
-            ? {
-                query: `mutation($id: ID!) { result: ${resolved ? 'resolve' : 'unresolve'}ReviewThread(input: { threadId: $id }) { thread { id isResolved } } }`,
-                variables: { id: asked.thread },
-              }
-            : found.host.product === 'gitlab'
-              ? { method: 'PUT', path: `${found.base}/discussions/${encodeURIComponent(asked.thread)}`, body: { resolved } }
-              : yield* bitbucketThreadRequest(found.host.product, found.api, found.base, asked.thread, resolved)
+        // A thread named by an id the host reads anywhere is read first, to be this pull request's.
+        const request = yield* found.host.hosting.calls
+          .resolve(found.api, found.base, found.change.url, asked.thread, resolved)
+          .pipe(Effect.catchTag('CallRefused', asAlthar))
         return yield* write(
           'resolve_review_thread',
           access,
@@ -285,26 +171,7 @@ export const hostIntegrationTools = [
         const found = yield* pullAt(access.projectId, asked.pull_request)
         if (found.change.state !== 'open') return yield* refused('Only an open pull request can become a draft.')
         if (!found.host.capabilities.drafts) return yield* refused('This host’s version does not support drafts.')
-        let request: ApiRequest
-        if (found.host.product === 'github') {
-          const raw = yield* found.api.request({ path: found.base })
-          const { node_id } = yield* decode(Schema.Struct({ node_id: Schema.String }), raw.body)
-          request = {
-            query: 'mutation($id: ID!) { result: convertPullRequestToDraft(input: { pullRequestId: $id }) { pullRequest { id isDraft } } }',
-            variables: { id: node_id },
-          }
-        } else if (found.host.product === 'gitlab')
-          request = {
-            method: 'PUT',
-            path: found.base,
-            body: { title: /^draft:/i.test(found.change.title) ? found.change.title : `Draft: ${found.change.title}` },
-          }
-        else if (found.host.product === 'bitbucket_cloud') request = { method: 'PUT', path: found.base, body: { draft: true } }
-        else {
-          const raw = yield* found.api.request({ path: found.base })
-          const { version } = yield* decode(Schema.Struct({ version: Schema.Number }), raw.body)
-          request = { method: 'PUT', path: found.base, body: { version, draft: true } }
-        }
+        const request = yield* found.host.hosting.calls.draft(found.api, found.base, found.change)
         const read = found.host
           .change(found.repository, found.change.number)
           .pipe(

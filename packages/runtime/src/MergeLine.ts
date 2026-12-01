@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto'
 
 import { checkFailuresIn } from '@althar/contracts'
-import { type ChangeRequest, type CodeHost, type ConnectorFailed, MergeMethod, type MergeWays, type Repository } from '@althar/connectors'
+import {
+  type ChangeRequest,
+  type CodeHost,
+  type ConnectorFailed,
+  MergeMethod,
+  type MergeWays,
+  productInfo,
+  type Repository,
+} from '@althar/connectors'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Cause, Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Schema, Scope } from 'effect'
@@ -207,8 +215,7 @@ const refused = (message: string) => new ToolRefused({ message })
 const asRefused = (error: unknown) => toolRefusalOf(error)
 const queueWords = (ways: MergeWays) => (ways.queue === 'merge_train' ? 'merge train' : 'merge queue')
 /** The host's own button that puts a pull request in its queue, as its pull request's page shows it. */
-const addButton = (host: CodeHost) =>
-  host.product === 'gitlab' ? 'Set to auto-merge' : host.product === 'github' ? 'Merge when ready' : 'Add to merge queue'
+const addButton = (host: CodeHost) => host.hosting.says.queueButton
 const ordinal = (n: number) => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`)
 
 /** One pull request in the line's card. */
@@ -821,9 +828,9 @@ export class MergeLine extends Context.Service<
           }
           return said(
             { state: merging === undefined ? 'ready' : 'absent', ...at, ...moved },
-            // A press merges only the head the person saw: Data Center's auto-merge takes no version of it, so a press merges
-            // plainly there, at its version, once green.
-            way.autoMerge && !(entry.pressed && host.product === 'bitbucket_dc') ? 'auto' : 'merge',
+            // A press merges only the head the person saw: where auto-merge takes no head (Data Center's takes no version of
+            // it), a press merges plainly, at its version, once green.
+            way.autoMerge && (!entry.pressed || host.hosting.autoMergesAtHead) ? 'auto' : 'merge',
             `green and up to date with ${entry.branch} at ${short(base)}`,
             base,
           )
@@ -1255,7 +1262,8 @@ export class MergeLine extends Context.Service<
       }) =>
         Effect.gen(function* () {
           const link = yield* linkOf(input.projectId, input.taskId, input.url)
-          if (link.product === 'bitbucket_cloud')
+          // A host whose merge takes no head would merge whatever was pushed since: only Bitbucket Cloud's.
+          if (productInfo(link.product)?.hosting?.mergesAtHead === false)
             return yield* refused('Bitbucket Cloud can’t hold a merge to the head you saw, so merge it once its checks pass.')
           const kept = JSON.parse(link.snapshot) as { state?: string; draft?: boolean; headSha?: string | null }
           if (kept.state !== 'open') return yield* refused('It isn’t open.')

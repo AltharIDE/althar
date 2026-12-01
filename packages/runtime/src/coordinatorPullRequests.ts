@@ -257,15 +257,8 @@ export const RerunAsked = Schema.Struct({
   check: Schema.optional(Schema.NullOr(Schema.String)),
 })
 
-/** Why a check can't be run again from here, where the host says false of it. */
-const whyNot = (host: CodeHost): string =>
-  host.product === 'github'
-    ? 'only a GitHub Actions job runs again from Althar, and it comes from another service'
-    : host.product === 'gitlab'
-      ? "only a pipeline's job runs again from Althar, and it isn't one"
-      : host.product === 'bitbucket_cloud'
-        ? 'only a Bitbucket pipeline runs again from Althar, and it isn’t one'
-        : `${hostName(host)}'s builds are another service's`
+/** Why a check can't be run again from here, where the host says false of it: none does where its builds are another service's. */
+const whyNot = (host: CodeHost): string => host.hosting.says.notRerun ?? `${hostName(host)}'s builds are another service's`
 
 /**
  * Runs the failed checks of a pull request, or of the default branch's
@@ -314,7 +307,7 @@ export const rerunChecks = (projectId: string, asked: typeof RerunAsked.Type) =>
       ...(again.length === 0
         ? []
         : [
-            `Running ${again.join(', ')} on ${name} again${host.product === 'bitbucket_cloud' ? ' (the whole pipeline, on the same commit)' : ''}. read_pull_request or read_checks shows how ${again.length === 1 ? 'it goes' : 'they go'}.`,
+            `Running ${again.join(', ')} on ${name} again${host.hosting.rerunsWhole ? ' (the whole pipeline, on the same commit)' : ''}. read_pull_request or read_checks shows how ${again.length === 1 ? 'it goes' : 'they go'}.`,
           ]),
       ...elsewhere.map(
         ({ check }) =>

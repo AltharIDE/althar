@@ -29,6 +29,7 @@ const noFutureDates = await rule('dates.js', 'noFutureDates')
 const callsInAreas = await rule('areas.js', 'callsInAreas')
 const callRules = await rule('areas.js', 'callRules')
 const statusWords = await rule('words.js', 'statusWords')
+const noHostNames = await rule('hosts.js', 'noHostNames')
 const layers = await rule('layers.js', 'layers')
 
 const tsx = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'tsx' } } })
@@ -561,6 +562,97 @@ check(ts, 'status-words', statusWords, {
     { code: `const status = { ...taskStatusText, [TaskStatus.Done]: 'Ready' }`, errors: [{ messageId: 'word' }] },
     { code: `const status = { [TaskStatus.Stopped]: \`Stopped by you\` }`, errors: [{ messageId: 'word' }] },
     { code: `const status = { [TaskStatus.Queued]: 'Waiting' as const }`, errors: [{ messageId: 'word' }] },
+  ],
+})
+
+check(ts, 'no-host-names', noHostNames, {
+  valid: [
+    // What differs is the adapter's to say.
+    `const ref = host.hosting.changeRef(pull.number) ?? \`refs/heads/\${pull.source}\``,
+    `if (!host.hosting.teams && teams.length > 0) refuse()`,
+    `const listed = trackerCapabilities(product)?.repositories === true`,
+    // A host named where nothing is decided by it: a value it is given, a default, a list of every product.
+    `fail(new NotConnected({ product: known?.product ?? 'github', what }))`,
+    `const copilot = { product: 'github', webUrl }`,
+    `const PRODUCTS = ['github', 'gitlab', 'bitbucket_cloud', 'linear'] as const`,
+    `const ids = [['github', given('ALTHAR_GITHUB_CLIENT_ID')], ['gitlab', given('ALTHAR_GITLAB_CLIENT_ID')]]`,
+    // Another name, and a host's name read off a value rather than compared.
+    `if (product === 'linear') read()`,
+    `const { github } = baked`,
+    `const url = \`https://github.com/\${path}\``,
+    `if (url.includes('github.com')) link()`,
+    // A start of no host's name alone, a regex naming none, a list nothing looks in, and lookups that name no host.
+    `if (program.startsWith('git-credential')) refuse()`,
+    `const ssh = remote.startsWith('git@')`,
+    `const yaml = /\\.ya?ml$/.test(file)`,
+    `const LISTED = ['.github/', 'docs/']\nconst listed = LISTED.includes(path)`,
+    `const known = Object.keys(table).includes(key)`,
+    // A host in a regex as an address, a scheme, what a server wrote or a token's start: where, not which host decides.
+    `const credit = /Opened by \\[Althar\\]\\(https:\\/\\/github\\.com\\/AltharIDE\\/althar\\)/`,
+    `const git = /^(git\\+|github:|gitlab:|bitbucket:)/`,
+    `const said = line.replace(/^(GitLab:|error:)\\s*/i, '')`,
+    `const secret = /\\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}/g`,
+  ],
+  invalid: [
+    { code: `if (host.product === 'github') teams()`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const words = 'gitlab' !== product ? a : b`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    {
+      code: `const two = product === 'github' || product === 'gitlab'`,
+      errors: [
+        { messageId: 'named', data: { name: 'github' } },
+        { messageId: 'named', data: { name: 'gitlab' } },
+      ],
+    },
+    { code: `if (link.product == 'bitbucket_cloud') refuse()`, errors: [{ messageId: 'named', data: { name: 'bitbucket_cloud' } }] },
+    { code: `const scm = product === \`bitbucket_dc\``, errors: [{ messageId: 'named', data: { name: 'bitbucket_dc' } }] },
+    // The service's name, and its name as the person reads it.
+    { code: `const tool = service === 'bitbucket' ? null : 'gh'`, errors: [{ messageId: 'named', data: { name: 'bitbucket' } }] },
+    { code: `if (name === 'GitHub') seal()`, errors: [{ messageId: 'named', data: { name: 'GitHub' } }] },
+    {
+      code: `const tool = (product) => {\n  switch (product) {\n    case 'github':\n      return 'gh'\n    default:\n      return null\n  }\n}`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    { code: `const bitbucket = product.startsWith('bitbucket')`, errors: [{ messageId: 'named', data: { name: 'bitbucket' } }] },
+    { code: `const host = ['github', 'gitlab'].includes(product)`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const host = new Set(['gitlab']).has(product)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    { code: `const host = HOSTED.has('github')`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    // Under a cast, through Object.is, by a start of its name, in a regex.
+    { code: `if (product === ('github' as Product)) teams()`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const lab = product === ('gitlab' satisfies Product)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    { code: `const hub = Object.is(product, 'github')`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const cloud = product.startsWith('bitbucket_')`, errors: [{ messageId: 'named', data: { name: 'bitbucket_' } }] },
+    { code: `const bitbucket = /^bitbucket/.test(product)`, errors: [{ messageId: 'named', data: { name: 'bitbucket' } }] },
+    { code: `const lab = product.match(/gitlab/)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    // A list under a cast, or held in a constant and looked in; a set or a map made of names.
+    {
+      code: `const host = (['github', 'gitlab'] as const).includes(product)`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    {
+      code: `const HOSTS = ['github', 'gitlab']\nconst host = HOSTS.includes(product)`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    {
+      code: `const host = (product) => HOSTS.includes(product)\nconst HOSTS = ['gitlab'] as const`,
+      errors: [{ messageId: 'named', data: { name: 'gitlab' } }],
+    },
+    {
+      code: `const HOSTS = new Set(['github'])\nconst host = HOSTS.has(product)`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    { code: `const ALLOWED = new Map([['github', 5_000]])`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    // A table by host decides by its name as a comparison does, however its key is written.
+    {
+      code: `const ALLOWED = { github: 5_000, 'gitlab': 3_600 }`,
+      errors: [
+        { messageId: 'keyed', data: { name: 'github' } },
+        { messageId: 'keyed', data: { name: 'gitlab' } },
+      ],
+    },
+    { code: `const ALLOWED = { ['github']: 5_000 }`, errors: [{ messageId: 'keyed', data: { name: 'github' } }] },
+    { code: `const ALLOWED = { GitHub: 5_000 }`, errors: [{ messageId: 'keyed', data: { name: 'GitHub' } }] },
+    // A key that only happens to be one is named otherwise.
+    { code: `const said = { github }`, errors: [{ messageId: 'keyed', data: { name: 'github' } }] },
   ],
 })
 

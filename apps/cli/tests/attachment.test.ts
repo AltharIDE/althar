@@ -3,12 +3,13 @@ import { PassThrough, Readable, Writable } from 'node:stream'
 import { ApiError, type ThreadSnapshot } from '@althar/contracts'
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Stream } from 'effect'
+import { Cause, Effect, Fiber, Stream } from 'effect'
 
 import { attachedSession, attachmentFailure, startCommand, type AttachedApi } from '../src/attachment'
 import { parseAttachmentOptions } from '../src/attachmentOptions'
 import { attachmentLines } from '../src/attachmentInput'
 import { attachmentPrinter, terminalText } from '../src/attachmentPrinter'
+import { messageOf } from '../src/local'
 import { exitWhenWritten, terminalWrite } from '../src/terminalWrite'
 
 const homeId = `home_${'1'.repeat(32)}`
@@ -149,6 +150,15 @@ describe('attached CLI', () => {
       assert.match((generated.calls[0]!.payload as { commandId: string }).commandId, /^cmd_[a-f0-9]{32}$/)
     }),
   )
+  it('says an API error by its reason and this release’s words for its code, else by the home’s words', () => {
+    // A home of another release said it its own way: the terminal says what this release says of the code.
+    const merged = new ApiError({ reason: 'TaskRefused', message: 'Task merged', code: { _tag: 'TaskRefused', why: 'merged' } })
+    assert.strictEqual(attachmentFailure(merged), 'TaskRefused: The task is merged.')
+    assert.strictEqual(messageOf(Cause.fail(merged)), 'TaskRefused: The task is merged.')
+    const unknown = new ApiError({ reason: 'PollClosed', message: 'That poll is closed.', code: { _tag: 'Unknown' } })
+    assert.strictEqual(attachmentFailure(unknown), 'PollClosed: That poll is closed.')
+    assert.strictEqual(messageOf(Cause.fail(new ApiError({ reason: 'Rejected', message: 'Try again' }))), 'Rejected: Try again')
+  })
   it.live('joins without starting an agent; /stop alone stops it, EOF only disconnects and command failures stay visible', () =>
     Effect.gen(function* () {
       const at = fixture({ Send: () => Effect.fail(new ApiError({ reason: 'Rejected', message: 'Try again' })) })

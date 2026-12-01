@@ -1,6 +1,7 @@
 import {
   apiVersionRefusal,
   AdminOnly,
+  codedError,
   BACKGROUND,
   LANE_HEADER,
   ClientAuthority,
@@ -139,8 +140,7 @@ export const handlers = apiLayer(
 )
 
 /** What a call only the person's own clients may make answers another with (`AdminOnly`). */
-const notAdmin = () =>
-  Effect.fail(new ApiError({ reason: 'Forbidden', message: 'Pair and remove devices from a window over SSH, or on the home itself.' }))
+const notAdmin = () => Effect.fail(codedError({ _tag: 'Forbidden', why: 'admin' }))
 
 /** How many reads nobody waits on run at once (`BACKGROUND`): a few, so a press always finds the thread all but free. */
 export const BEHIND_AT_ONCE = 2
@@ -234,10 +234,7 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
               yield* identities.check(identity)
               // Each call's rules, as the contract declares them on it (`packages/contracts/src/api/rpc.ts`).
               if (identity.role === 'socket' && !Context.get(rpc.annotations, SocketAllowed))
-                return yield* new ApiError({
-                  reason: 'PersonRequired',
-                  message: 'This home doesn’t take that from this connection yet.',
-                })
+                return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
               // Refused as the call's own failure, so a command's receipt keeps it as before.
               const allowed = Context.get(rpc.annotations, AdminOnly) && !isAdmin(identity, instance) ? notAdmin() : effect
               const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND

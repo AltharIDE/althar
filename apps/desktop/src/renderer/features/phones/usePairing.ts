@@ -1,4 +1,4 @@
-import type { ClientPage, PhoneAccess, RegisteredClient } from '@althar/contracts'
+import { ApiError, type ClientPage, codeWords, type PhoneAccess, type RegisteredClient } from '@althar/contracts'
 import type { PairedPhone, PairPhoneState } from '@althar/ui/setup'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -12,15 +12,23 @@ import { useNow } from '../../shared/time'
  * them in where this window can, a code made as it opens and asked after
  * until a phone uses it or its five minutes run out, and the phones paired.
  * Every press shows its result at once; the home catches up behind, and a
- * refusal comes back in the home's own words.
+ * refusal comes back in the window's words for its code, else in the home's.
  */
 
 const STATUS_EVERY = 1_500
 const ACCESS = ['phones', 'access'] as const
 const DEVICES = ['phones', 'devices'] as const
 
-const problemOf = (error: unknown) =>
-  error instanceof Error && error.message !== '' ? error.message : 'The home didn’t answer. Try again.'
+/** A refusal in the window's words for its code, else the home's; one that says nothing, as the home not answering. */
+const problemOf = (error: unknown) => {
+  const said =
+    error instanceof ApiError
+      ? ((error.code === undefined ? undefined : codeWords(error.code)) ?? error.message)
+      : error instanceof Error
+        ? error.message
+        : ''
+  return said !== '' ? said : 'The home didn’t answer. Try again.'
+}
 /** Refusals that trying again won't change: this window may not make codes. */
 const refused = (error: unknown) =>
   typeof error === 'object' && error !== null && 'reason' in error && (error as { reason: unknown }).reason === 'Forbidden'

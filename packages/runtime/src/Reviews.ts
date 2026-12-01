@@ -6,6 +6,7 @@ import {
   ConnectorFailed,
   fromOutside,
   parseRemote,
+  productInfo,
   reviewCommitMatches,
   type ChangeToReview,
   type CodeHost,
@@ -621,15 +622,10 @@ export class Reviews extends Context.Service<
       const fetchReviewRefs = (working: string, host: CodeHost, repository: Repository, pull: ChangeToReview, ref: string) =>
         Effect.gen(function* () {
           const target = yield* host.pushTarget(repository).pipe(Effect.mapError(hostWords))
-          const headRef =
-            host.product === 'github'
-              ? `refs/pull/${pull.number}/head`
-              : host.product === 'gitlab'
-                ? `refs/merge-requests/${pull.number}/head`
-                : host.product === 'bitbucket_cloud'
-                  ? `refs/heads/${pull.source}`
-                  : `refs/pull-requests/${pull.number}/from`
-          if (host.product === 'bitbucket_cloud' && pull.fork !== null) {
+          // The host's own ref for its head, which a fork's has too; where it keeps none, its branch, on the fork it is on.
+          const kept = host.hosting.changeRef(pull.number)
+          const headRef = kept ?? `refs/heads/${pull.source}`
+          if (kept === null && pull.fork !== null) {
             const source = yield* host.repository(pull.fork).pipe(Effect.mapError(hostWords))
             const signed = yield* host.pushTarget(source).pipe(Effect.mapError(hostWords))
             yield* fetchedRefs(working, signed, [{ from: headRef, into: `${ref}/head` }])
@@ -1276,7 +1272,8 @@ export class Reviews extends Context.Service<
           : !(error instanceof NotFound)
 
       const failureWords = (error: unknown, product: Product) => {
-        const service = product === 'github' ? 'GitHub' : product === 'gitlab' ? 'GitLab' : 'Bitbucket'
+        // Bitbucket's, as before, where the product has no hosting said.
+        const service = productInfo(product)?.hosting?.service ?? 'Bitbucket'
         if (uncertain(error))
           return `Its answer was lost, so Althar can’t tell whether ${service} took it. Look on the pull request before you post it again.`
         if (error instanceof ConnectorFailed)
@@ -1319,7 +1316,7 @@ export class Reviews extends Context.Service<
                   return Effect.fail(new ConnectorFailed({ product: row.product, reason: 'unauthorized', message: '' }))
                 // GitHub refuses approvals and change requests from the pull request's author. Preserve the chosen
                 // verdict in the review text, while posting the inline findings as a comment review.
-                const own = row.product === 'github' && row.author.toLowerCase() === adapters.info.account.login.toLowerCase()
+                const own = !host.hosting.ownVerdicts && row.author.toLowerCase() === adapters.info.account.login.toLowerCase()
                 const comment = own && verdict !== 'comment'
                 const summary = comment
                   ? `**${verdict === 'approve' ? 'Approved' : 'Changes requested'}** (posted as a comment because GitHub does not allow authors to approve or request changes on their own pull requests).\n\n${row.summary}`
@@ -1649,7 +1646,7 @@ export class Reviews extends Context.Service<
               if (ref == null)
                 return `${name} has no ${asked.queue === true ? 'merge-queue build' : 'commit'} to read.${fresh.queueError ? ` ${fresh.queueError}` : ''}`
               const resolved =
-                asked.ref !== undefined && host.product === 'gitlab' && !/^[0-9a-f]{40,64}$/i.test(ref)
+                asked.ref !== undefined && !host.hosting.branchChecks && !/^[0-9a-f]{40,64}$/i.test(ref)
                   ? yield* host.branchHead(repository, ref).pipe(Effect.mapError(hostWords))
                   : ref
               return yield* inspectChecks(host, repository, resolved, undefined, asked).pipe(

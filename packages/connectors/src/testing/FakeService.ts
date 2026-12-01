@@ -16,6 +16,7 @@ import type {
   CodeHost,
   Comment,
   Container,
+  Hosting,
   Issue,
   IssueChange,
   IssueComment,
@@ -54,6 +55,7 @@ import {
   unfindable,
   unstarted,
 } from '../model'
+import { products } from '../products'
 import { trackerCapabilities } from '../trackers'
 
 /** What a fake of a product without a tracker of its own finds by: as GitHub. */
@@ -400,6 +402,18 @@ export type FakeService = CodeHost & Tracker & FakeControls & FakeReleaseControl
 
 const START = Date.parse('2026-10-01T09:00:00.000Z')
 
+/**
+ * A tracker's fake read as a code host: it has no hosting, so whatever of it is read fails, saying so, rather than act as
+ * some host would. Nothing is read in spreading or printing it.
+ */
+const noHosting = (product: Product): Hosting =>
+  new Proxy({} as Hosting, {
+    get: (_, key) => {
+      if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return undefined
+      throw new Error(`${products[product].name} is a tracker, with no hosting: its fake read ${key} as a code host's`)
+    },
+  })
+
 export const makeFakeService = (options: FakeServiceOptions = {}): FakeService => {
   const product = options.product ?? 'github'
   const account: Account = options.account ?? { id: '1', login: 'you', name: 'You' }
@@ -456,6 +470,7 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
   const issueChanges: Array<{ readonly ref: string; readonly change: IssueChange }> = []
   const changesHere = options.changes ?? CHANGES_OF(product)
   const createsHere = (options.creates ?? CREATES_OF(product)).filter((field) => changesHere.includes(field))
+  const gaps = trackerCapabilities(product)?.gaps
   const capabilitiesHere = {
     links: true,
     starts: true,
@@ -464,6 +479,9 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
     assignees: product === 'linear' || product === 'jira_cloud' || product === 'jira_dc' ? ('one' as const) : ('many' as const),
     // It finds by what its product's adapter does, unless a test says: a code host without issues as GitHub.
     finds: options.finds ?? trackerCapabilities(product)?.finds ?? GITHUB_FINDS,
+    // Its issues are a repository's, and its gaps said, as its product's adapter says.
+    repositories: trackerCapabilities(product)?.repositories ?? false,
+    ...(gaps === undefined ? {} : { gaps }),
   }
   /** Its statuses: a repository's issue is open or closed; any other has a team's. */
   const statusesOf = (issue: Issue) => (issue.ref.includes('#') ? OPEN_CLOSED : STATUSES)
@@ -690,6 +708,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       rerun: product !== 'bitbucket_dc',
       ...capabilitiesHere,
     },
+    // What its product does its own way, as its adapter says; a tracker's alone has none, so a test of one never acts as a host.
+    hosting: products[product].hosting ?? noHosting(product),
     account: Effect.andThen(called('account'), Effect.succeed(account)),
     repository: (path) =>
       Effect.andThen(called('repository'), () => {

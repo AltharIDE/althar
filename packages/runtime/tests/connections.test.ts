@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { type Fetch, type ProductInfo, products } from '@althar/connectors'
+import { type Fetch, type Product, type ProductInfo, products } from '@althar/connectors'
 import { makeFakeService } from '@althar/connectors/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Duration, Effect, Fiber, Layer, Option } from 'effect'
@@ -1055,6 +1055,13 @@ describe('a repository’s page on its code host', () => {
     assert.strictEqual(pageOf('bitbucket_dc', 'https://example.org', ['~me', 'notes']).url, 'https://example.org/users/me/repos/notes')
     // An address that isn't one keeps the path whole.
     assert.strictEqual(pageOf('gitlab', 'not an address', ['ops', 'infra']).url, 'not an address/ops/infra')
+  })
+
+  it('is its path under the address on a host this build doesn’t know, as a newer Althar’s store can name', () => {
+    assert.deepStrictEqual(pageOf('gitea' as Product, 'https://example.org/git', ['git', 'scm', 'api']), {
+      path: ['scm', 'api'],
+      url: 'https://example.org/git/scm/api',
+    })
   })
 })
 

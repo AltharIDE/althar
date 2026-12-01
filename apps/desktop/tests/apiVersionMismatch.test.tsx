@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { connect } from '../src/renderer/data/client'
-import { openWindow } from '../src/renderer/data/open'
+import { failedOpenWords, openWindow } from '../src/renderer/data/open'
 import { HomeOpening } from '../src/renderer/features/homes/HomeOpening'
 import { ApiVersionMismatchView } from '../src/renderer/features/update/ApiVersionMismatchView'
 import { fakeHost, onLinuxHome } from './fixtures'
@@ -65,5 +65,17 @@ describe('a home on another computer of another major version', () => {
       expect(screen.queryByText('This window and its runtime don’t match')).toBeNull()
       view.unmount()
     }
+  })
+})
+
+describe('why the window didn’t open', () => {
+  it('says a refusal by its code in the window’s words, else as it was said', () => {
+    const gone = new ApiError({ reason: 'NotFound', message: 'Gone.', code: { _tag: 'NotFound', what: 'project' } })
+    expect(failedOpenWords(gone)).toBe("That project isn't there any more.")
+    expect(failedOpenWords(new ApiError({ reason: 'DatabaseInUse', message: 'Another copy of Althar is using this profile.' }))).toBe(
+      'Another copy of Althar is using this profile.',
+    )
+    expect(failedOpenWords(new Error('The port closed.'))).toBe('The port closed.')
+    expect(failedOpenWords('stopped')).toBe('stopped')
   })
 })

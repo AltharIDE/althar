@@ -3,12 +3,14 @@ import { open, realpath } from 'node:fs/promises'
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 
 import {
+  commentOnIssue,
   issueCommentRequest,
   LINEAR_RESOURCES,
   linearRelationChange,
   linearRelationsRequest,
   linearResourceRequest,
   readIssueDiscussion,
+  trackerCapabilities,
 } from '@althar/connectors'
 import { Context, Effect, Layer, Schema } from 'effect'
 
@@ -20,7 +22,6 @@ import { type ToolAccess, ToolServer } from './ToolServer'
 import {
   connected,
   connectionInput,
-  decode,
   ensureSuccess,
   integration,
   issueAt,
@@ -301,25 +302,9 @@ export class IntegrationTools extends Context.Service<IntegrationTools, { readon
             call: (asked, access) =>
               Effect.gen(function* () {
                 const found = yield* issueAt(access.projectId, asked.issue)
-                if (found.connection.product === 'linear') {
-                  const target = yield* found.api.request({
-                    query: 'query($id: String!) { comment(id: $id) { id issue { id } parent { id } } }',
-                    variables: { id: asked.comment },
-                  })
-                  const parsed = yield* decode(
-                    Schema.Struct({ comment: Schema.Struct({ issue: Schema.NullOr(Schema.Struct({ id: Schema.String })) }) }),
-                    target.body,
-                  )
-                  if (parsed.comment.issue?.id !== found.issue.id) return yield* refused('That comment belongs to another issue.')
-                } else if (found.connection.product === 'github') {
-                  const [repository = '', number = ''] = found.issue.ref.split('#')
-                  const target = yield* found.api.request({
-                    path: `/repos/${repository}/issues/comments/${encodeURIComponent(asked.comment)}`,
-                  })
-                  const parsed = yield* decode(Schema.Struct({ issue_url: Schema.String }), target.body)
-                  if (!new URL(parsed.issue_url).pathname.toLowerCase().endsWith(`/repos/${repository}/issues/${number}`.toLowerCase()))
-                    return yield* refused('That comment belongs to another issue.')
-                }
+                // A comment written to by its id alone is read first, to be this issue's.
+                if (!(yield* commentOnIssue(found.connection.product, found.api, found.issue, asked.comment)))
+                  return yield* refused('That comment belongs to another issue.')
                 const request = yield* issueCommentRequest(
                   found.connection.product,
                   found.issue,
@@ -359,7 +344,8 @@ export class IntegrationTools extends Context.Service<IntegrationTools, { readon
               // ClickUp gives a task's attachments with the task.
               if (found.connection.product === 'clickup')
                 return serialize(yield* found.api.request({ path: `/task/${encodeURIComponent(found.issue.id)}` }))
-              if (found.connection.product === 'github' || found.connection.product === 'gitlab')
+              // A repository's issues have their files linked in their comments.
+              if (trackerCapabilities(found.connection.product)?.repositories === true)
                 return JSON.stringify({
                   source: 'comments',
                   ...(yield* readIssueDiscussion(found.connection.product, found.api, found.issue, asked)),

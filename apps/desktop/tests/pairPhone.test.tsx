@@ -100,6 +100,32 @@ describe('pairing a phone from the homes menu', () => {
     expect(screen.getByText('Pixel 9')).toBeTruthy()
   })
 
+  it('says a refusal by its code in the window’s words, and one that says nothing as the home not answering', async () => {
+    const refusing = (error: ApiError) =>
+      fakeClient({
+        getPhoneAccess: vi.fn(async () => ({ origin: 'https://studio.example:6769', switchable: false, on: true })),
+        createPairingCode: vi.fn(async () => made()),
+        listClientDevices: vi.fn(async () => ({ clients: [pixel], next: null })),
+        revokeConnectionDevice: vi.fn(async () => {
+          throw error
+        }),
+      }).client
+    for (const [error, said] of [
+      [
+        new ApiError({ reason: 'Forbidden', message: 'Admins only.', code: { _tag: 'Forbidden', why: 'admin' } }),
+        'Pair and remove devices from a window over SSH, or on the home itself.',
+      ],
+      [new ApiError({ reason: 'Unavailable', message: '' }), 'The home didn’t answer. Try again.'],
+    ] as const) {
+      const view = withServices(<PhonesDialog home="studio" onClose={() => undefined} />, refusing(error))
+      await screen.findByText('Pixel 9')
+      await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
+      await userEvent.click(within(screen.getByRole('dialog', { name: 'Remove Pixel 9?' })).getByRole('button', { name: 'Remove' }))
+      expect(await screen.findByText(said)).toBeTruthy()
+      view.unmount()
+    }
+  })
+
   it('says why a window that may not make codes can’t, with nothing to try again', async () => {
     const { client } = fakeClient({
       getPhoneAccess: vi.fn(async () => {
