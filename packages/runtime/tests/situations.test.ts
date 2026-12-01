@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Fiber, Layer, Option } from 'effect'
+import { Deferred, Effect, Fiber, Layer, Option } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { FollowUps } from '../src/FollowUps'
@@ -104,6 +104,9 @@ const waiting = (threadId: string) =>
     if (call === undefined) return yield* Effect.die(new Error('no call'))
     return call
   })
+
+/** More turns of the scheduler than a fiber forked takes to reach the store. */
+const turnsOf = Effect.forEach(Array.from({ length: 12 }), () => Effect.yieldNow, { discard: true })
 
 const answer = (attentionId: string, decision: 'allow' | 'reject') =>
   Effect.gen(function* () {
@@ -242,6 +245,55 @@ describe('An ask that waits while the person is away', () => {
       // Owed with the answer, and done once its lead is told.
       yield* settle()
       assert.deepStrictEqual(yield* owedFor(call.id), [{ state: 'done', attempts: 1 }])
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('set aside as the person answers, tells its lead the answer: the two agree on which the store kept first', () =>
+    Effect.gen(function* () {
+      const permissions = yield* Permissions
+      const sql = yield* SqlClient.SqlClient
+      const met = yield* lead
+      const asked = yield* Effect.forkChild(met.ask('git status'))
+      const call = yield* waiting(met.created.threadId)
+      // The store is held, so each waits its turn for it: setting aside asks first, then the answer. Each reads the call
+      // where it writes it, so neither goes on from a call the other has changed since.
+      const gate = yield* Deferred.make<void>()
+      const held = yield* Effect.forkChild(sql.withTransaction(Deferred.await(gate)))
+      yield* turnsOf
+      const settingAside = yield* Effect.forkChild(permissions.setAside(call.id))
+      yield* turnsOf
+      const answering = yield* Effect.forkChild(answer(call.id, 'allow'))
+      yield* turnsOf
+      yield* Deferred.succeed(gate, undefined)
+      yield* Fiber.join(held)
+      yield* Fiber.join(answering)
+      // Set aside first, then answered: its lead is told the answer, as of any call set aside.
+      assert.isTrue(yield* Fiber.join(settingAside))
+      yield* Fiber.join(asked)
+      yield* settle()
+      const [row] = yield* sql<{ state: string; payload: string }>`SELECT state, payload FROM attention_requests WHERE id = ${call.id}`
+      assert.strictEqual(row?.state, 'answered')
+      assert.isTrue((JSON.parse(row?.payload ?? '{}') as { setAside?: boolean }).setAside)
+      assert.lengthOf(yield* toldAllowed(met.created.threadId), 1)
+    }).pipe(Effect.provide(withQueries())),
+  )
+
+  it.live('tells its lead the answer to a call set aside in the store, though the answer came before Althar noted it', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const met = yield* lead
+      const asked = yield* Effect.forkChild(met.ask('git status'))
+      const call = yield* waiting(met.created.threadId)
+      // Set aside as the store keeps it, as setting aside commits, before Althar notes it.
+      const [row] = yield* sql<{ payload: string }>`SELECT payload FROM attention_requests WHERE id = ${call.id}`
+      yield* sql`UPDATE attention_requests SET payload = ${JSON.stringify({ ...(JSON.parse(row?.payload ?? '{}') as object), setAside: true })}
+        WHERE id = ${call.id}`
+      yield* answer(call.id, 'allow')
+      yield* Fiber.join(asked)
+      yield* settle()
+      const told = yield* toldAllowed(met.created.threadId)
+      assert.lengthOf(told, 1)
+      assert.include(told[0]?.body ?? '', 'git status')
     }).pipe(Effect.provide(withQueries())),
   )
 

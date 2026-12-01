@@ -937,7 +937,8 @@ export class Permissions extends Context.Service<
                 result: Schema.Void,
                 handle: Effect.gen(function* () {
                   // Answered meanwhile by the rules, as when another answer kept a rule that covers it.
-                  const [attention] = yield* sql<{ state: string }>`SELECT state FROM attention_requests WHERE id = ${attentionId}`
+                  const [attention] = yield* sql<{ state: string; payload: string }>`
+                    SELECT state, payload FROM attention_requests WHERE id = ${attentionId}`
                   if (attention?.state !== 'open') return yield* new AttentionClosed({ attentionId })
                   // A rule the rules as they now are would override, as when the person has since kept it for themselves, isn't kept.
                   if (keep !== undefined) {
@@ -971,8 +972,9 @@ export class Permissions extends Context.Service<
                   yield* release(waiter.context.sessionId)
                   // The rule goes in with the answer, as a revision of the project's rules recorded as the person's.
                   if (keep !== undefined) yield* policies.remember(waiter.context.projectId, keep.rule, envelope.actorId)
-                  // Set aside by now, as the answer is kept: what follows, its lead told it, is owed with it.
-                  if (aside.has(attentionId)) {
+                  // Set aside by now, as the store says where the answer is kept, whatever Althar has noted: what follows, its
+                  // lead told it, is owed with it.
+                  if ((JSON.parse(attention.payload) as { setAside?: boolean }).setAside === true) {
                     closed = { ...closed, setAside: { title: plainTitle(waiter.request.title), decision } }
                     owed = yield* followUps.owe(waiter.context.projectId, closed)
                   }
@@ -1047,26 +1049,32 @@ export class Permissions extends Context.Service<
               const waiter = waiting.get(attentionId)
               if (waiter === undefined || aside.has(attentionId)) return false
               const sql = yield* SqlClient.SqlClient
-              const [row] = yield* sql<{ payload: string; state: string }>`
-                SELECT payload, state FROM attention_requests WHERE id = ${attentionId}`
-              if (row === undefined || row.state !== 'open') return false
-              yield* sql.withTransaction(
-                Effect.gen(function* () {
-                  const revision = yield* change('attention_requests', attentionId, {
-                    payload: JSON.stringify({ ...(JSON.parse(row.payload) as Record<string, unknown>), setAside: true }),
-                  })
-                  yield* fact({
-                    projectId: waiter.context.projectId,
-                    aggregateType: 'attention_request',
-                    aggregateId: attentionId,
-                    revision,
-                    type: 'attention_request.set_aside',
-                    actorId: instance.systemId,
-                  })
-                  // The session goes back to work: the request no longer holds its turn.
-                }),
-              )
-              aside.add(attentionId)
+              // Read where it is written: one answered meanwhile is closed, not set aside.
+              const setAside = yield* sql
+                .withTransaction(
+                  Effect.gen(function* () {
+                    const [row] = yield* sql<{ payload: string; state: string }>`
+                      SELECT payload, state FROM attention_requests WHERE id = ${attentionId}`
+                    if (row === undefined || row.state !== 'open') return false
+                    const revision = yield* change('attention_requests', attentionId, {
+                      payload: JSON.stringify({ ...(JSON.parse(row.payload) as Record<string, unknown>), setAside: true }),
+                    })
+                    yield* fact({
+                      projectId: waiter.context.projectId,
+                      aggregateType: 'attention_request',
+                      aggregateId: attentionId,
+                      revision,
+                      type: 'attention_request.set_aside',
+                      actorId: instance.systemId,
+                    })
+                    // Noted as it is written, so an answer kept after it finds it noted too.
+                    aside.add(attentionId)
+                    return true
+                  }),
+                )
+                .pipe(Effect.onError(() => Effect.sync(() => void aside.delete(attentionId))))
+              if (!setAside) return false
+              // The session goes back to work: the request no longer holds its turn.
               yield* Deferred.succeed(waiter.deferred, { decision: 'reject', reason: setAsideWords })
               yield* release(waiter.context.sessionId)
               return true
