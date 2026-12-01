@@ -16,6 +16,7 @@ import type {
   CodeHost,
   Comment,
   Container,
+  Hosting,
   Issue,
   IssueChange,
   IssueComment,
@@ -401,6 +402,18 @@ export type FakeService = CodeHost & Tracker & FakeControls & FakeReleaseControl
 
 const START = Date.parse('2026-10-01T09:00:00.000Z')
 
+/**
+ * A tracker's fake read as a code host: it has no hosting, so whatever of it is read fails, saying so, rather than act as
+ * some host would. Nothing is read in spreading or printing it.
+ */
+const noHosting = (product: Product): Hosting =>
+  new Proxy({} as Hosting, {
+    get: (_, key) => {
+      if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return undefined
+      throw new Error(`${products[product].name} is a tracker, with no hosting: its fake read ${key} as a code host's`)
+    },
+  })
+
 export const makeFakeService = (options: FakeServiceOptions = {}): FakeService => {
   const product = options.product ?? 'github'
   const account: Account = options.account ?? { id: '1', login: 'you', name: 'You' }
@@ -695,8 +708,8 @@ export const makeFakeService = (options: FakeServiceOptions = {}): FakeService =
       rerun: product !== 'bitbucket_dc',
       ...capabilitiesHere,
     },
-    // What its product does its own way, as its adapter says; a tracker's alone stands in as GitHub.
-    hosting: products[product].hosting ?? products.github.hosting!,
+    // What its product does its own way, as its adapter says; a tracker's alone has none, so a test of one never acts as a host.
+    hosting: products[product].hosting ?? noHosting(product),
     account: Effect.andThen(called('account'), Effect.succeed(account)),
     repository: (path) =>
       Effect.andThen(called('repository'), () => {

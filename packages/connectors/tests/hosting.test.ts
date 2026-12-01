@@ -69,6 +69,13 @@ describe('what a code host does its own way', () => {
     for (const product of HOSTS) assert.strictEqual(makeFakeService({ product }).hosting, products[product].hosting)
   })
 
+  it('is none for a tracker’s fake, which fails where it is read as a host’s rather than act as one', () => {
+    const linear = makeFakeService({ product: 'linear' })
+    assert.throws(() => linear.hosting.teams, 'Linear is a tracker, with no hosting')
+    // Spread, as a test does to change a capability, it reads nothing.
+    assert.strictEqual({ ...linear }.product, 'linear')
+  })
+
   it('says what each does otherwise than the others, as each did when the runtime compared their names', () => {
     const facts = (product: HostProduct) => {
       const {
