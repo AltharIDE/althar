@@ -24,7 +24,7 @@ tokio-rustls = { version = "=0.26.6", default-features = false, features = ["rin
 tokio-util = "=0.7.20"
 toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 tracing = "=0.1.44"
-tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "json", "std", "ansi"] }
+tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["ansi", "fmt", "json", "registry", "std"] }
 webpki-roots = "=1.0.12"
 
 [dev-dependencies]

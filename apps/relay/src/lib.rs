@@ -6,17 +6,27 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod admin;
 pub mod canonical;
 pub mod client_hello;
+pub mod config;
+pub mod drain;
 mod edwards;
+pub mod fetch;
 pub mod frames;
 pub mod h2io;
 pub mod keys;
 pub mod limits;
+pub mod link;
+pub mod listener;
+pub mod mesh;
 pub mod metrics;
 pub mod names;
+pub mod node;
 pub mod pass;
 pub mod proxy;
+pub mod router;
 pub mod splice;
 pub mod time;
+pub mod tls;
 pub mod trust;

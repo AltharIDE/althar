@@ -146,21 +146,15 @@ fn small(value: u64) -> Fe {
 struct Constants {
     /// The curve's d, -121665/121666.
     d: Fe,
-    /// 2d, for addition.
-    d2: Fe,
     /// A square root of -1.
     sqrt_m1: Fe,
 }
 
 fn constants() -> &'static Constants {
     static CONSTANTS: OnceLock<Constants> = OnceLock::new();
-    CONSTANTS.get_or_init(|| {
-        let d = mul(neg(small(121_665)), pow(small(121_666), P_MINUS_2));
-        Constants {
-            d,
-            d2: add(d, d),
-            sqrt_m1: pow(small(2), P_MINUS_1_OVER_4),
-        }
+    CONSTANTS.get_or_init(|| Constants {
+        d: mul(neg(small(121_665)), pow(small(121_666), P_MINUS_2)),
+        sqrt_m1: pow(small(2), P_MINUS_1_OVER_4),
     })
 }
 
@@ -170,6 +164,8 @@ pub(crate) struct Point {
     x: Fe,
     y: Fe,
     z: Fe,
+    // Kept up to date so the tests' addition can use it; doubling doesn't need it.
+    #[cfg_attr(not(test), allow(dead_code))]
     t: Fe,
 }
 
@@ -217,15 +213,6 @@ impl Point {
         })
     }
 
-    fn identity() -> Self {
-        Self {
-            x: ZERO,
-            y: ONE,
-            z: ONE,
-            t: ZERO,
-        }
-    }
-
     fn is_identity(&self) -> bool {
         canon(self.x) == ZERO && equal(self.y, self.z)
     }
@@ -248,11 +235,31 @@ impl Point {
         }
     }
 
+    /// Whether eight times the point is the identity: one of the eight points of the curve's small subgroup.
+    pub(crate) fn has_small_order(&self) -> bool {
+        self.double().double().double().is_identity()
+    }
+}
+
+/// Addition, multiplication by a scalar and encoding: what the tests use to check the arithmetic above against the
+/// curve's known points and order. The relay itself only decodes and doubles.
+#[cfg(test)]
+impl Point {
+    fn identity() -> Self {
+        Self {
+            x: ZERO,
+            y: ONE,
+            z: ONE,
+            t: ZERO,
+        }
+    }
+
     /// The sum of two points (add-2008-hwcd-3, a = -1).
     fn add(&self, other: &Self) -> Self {
+        let d2 = add(constants().d, constants().d);
         let a = mul(sub(self.y, self.x), sub(other.y, other.x));
         let b = mul(add(self.y, self.x), add(other.y, other.x));
-        let c = mul(mul(self.t, constants().d2), other.t);
+        let c = mul(mul(self.t, d2), other.t);
         let d = mul(add(self.z, self.z), other.z);
         let (e, f, g, h) = (sub(b, a), sub(d, c), add(d, c), add(b, a));
         Self {
@@ -261,11 +268,6 @@ impl Point {
             t: mul(e, h),
             z: mul(f, g),
         }
-    }
-
-    /// Whether eight times the point is the identity: one of the eight points of the curve's small subgroup.
-    pub(crate) fn has_small_order(&self) -> bool {
-        self.double().double().double().is_identity()
     }
 
     /// The point times a scalar written in 32 little-endian bytes.
