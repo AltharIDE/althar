@@ -30,7 +30,6 @@ import type { Questions } from './Questions'
 import type { Sessions } from './Sessions'
 import type { Setups } from './Setups'
 import type { Tried } from './stallWatch'
-import { ToolRefused } from './toolErrors'
 import type { ToolServer } from './ToolServer'
 
 /*
@@ -269,12 +268,6 @@ export const Hold = Schema.Struct({
 export type HoldWhy = NonNullable<typeof Hold.Type.why>
 
 export const decodeHold = Schema.decodeUnknownEffect(Schema.fromJsonString(Hold))
-
-/** Reads a tool's input, or refuses it with what was wrong, for the agent to try again. */
-export const read = <A>(schema: Schema.Codec<A, unknown>, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(
-    Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
-  )
 
 /** What the worktree holds now: whether settling changed anything. */
 export const digestOf = (worktree: string) => treeOf(worktree).pipe(Effect.orElseSucceed(() => ''))

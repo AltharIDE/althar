@@ -30,9 +30,9 @@ import { movesIssues, Policies } from './Policies'
 import { change, fact, type Move, move, timestamp } from './records'
 import { Sessions } from './Sessions'
 import { addItem, updateItem } from './threads'
-import { POOL, type Tool, type ToolAccess, ToolServer } from './ToolServer'
+import { defineTool, POOL } from './toolDefinition'
+import { type ToolAccess, ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
-import { toolRefusalOf } from './toolRefusal'
 
 /*
  * Changes to issues on the person's trackers (docs/architecture/06,
@@ -276,11 +276,6 @@ const wantedOf = (asked: typeof AskedChange.Type): Effect.Effect<Wanted, ToolRef
     ...(asked.title === undefined ? {} : { title: asked.title }),
     ...(asked.description === undefined ? {} : { description: asked.description }),
   }))
-
-const readInput = <A>(schema: Schema.Codec<A, unknown>, input: unknown) =>
-  Schema.decodeUnknownEffect(schema)(input).pipe(
-    Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
-  )
 
 /** What a card's agent hears once it is made: waiting on the person, or applied at once, and how; and what was left off or so already. */
 export const proposedWords = (proposed: Proposed): string => {
@@ -1053,27 +1048,14 @@ export class IssueChanges extends Context.Service<
         }).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not settle the issue changes left being applied', cause))),
       )
 
-      /** A tool: what it was asked, done, and anything that isn't a refusal said as Althar not managing it. */
-      const tool = (
-        name: string,
-        description: string,
-        input: Readonly<Record<string, unknown>>,
-        call: (access: ToolAccess, input: unknown) => Effect.Effect<string, unknown, Store>,
-      ): Tool => ({
-        name,
-        description,
-        input,
-        call: (value, access) =>
-          provide(call(access, value)).pipe(
-            Effect.catch((error) =>
-              error instanceof ToolRefused
-                ? Effect.fail(error)
-                : error instanceof IssueChangeRefused
-                  ? Effect.fail(new ToolRefused({ message: error.message }))
-                  : Effect.andThen(Effect.logWarning('An issue tool did not succeed', error), Effect.fail(toolRefusalOf(error))),
-            ),
+      /** An issue change refused, said to the agent in its own words; anything else fails as a tool's failure is said (defineTool). */
+      const said = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.catchIf(
+            (error): error is Extract<E, IssueChangeRefused> => error instanceof IssueChangeRefused,
+            (error) => Effect.fail(new ToolRefused({ message: error.message })),
           ),
-      })
+        )
 
       /** The issues a lead's task came from, in the order they were tied to it, or why it has none. */
       const ownIssues = (access: ToolAccess) =>
@@ -1175,9 +1157,8 @@ export class IssueChanges extends Context.Service<
         ]
       }
 
-      const commentTool = (access: ToolAccess, value: unknown) =>
+      const commentTool = (access: ToolAccess, asked: typeof CommentAsked.Type) =>
         Effect.gen(function* () {
-          const asked = yield* readInput(CommentAsked, value)
           const several = asked.issues !== undefined && asked.issues.length > 0
           if (access.role === 'coordinator' && !several && asked.issue === undefined)
             return yield* new ToolRefused({ message: 'Say which issue, by its key or link, as issue.' })
@@ -1219,9 +1200,11 @@ export class IssueChanges extends Context.Service<
           return [...commented, ...said].join('\n')
         })
 
-      const changeTool = (access: ToolAccess, value: unknown) =>
+      const changeTool = (
+        access: ToolAccess,
+        { issue, issues: several, changes: each, at_once: atOnce, ...asked }: typeof LeadChange.Type,
+      ) =>
         Effect.gen(function* () {
-          const { issue, issues: several, changes: each, at_once: atOnce, ...asked } = yield* readInput(LeadChange, value)
           const named = keysIn([...(issue === undefined ? [] : [issue]), ...(several ?? [])])
           const wanted = yield* wantedOf(asked)
           // None named: its task's own, as before.
@@ -1267,9 +1250,8 @@ export class IssueChanges extends Context.Service<
           return [...proposed, ...said].join('\n')
         })
 
-      const changesTool = (access: ToolAccess, value: unknown) =>
+      const changesTool = (access: ToolAccess, asked: typeof ChangesAsked.Type) =>
         Effect.gen(function* () {
-          const asked = yield* readInput(ChangesAsked, value)
           return proposedWords(
             yield* propose({
               projectId: access.projectId as ProjectId,
@@ -1320,89 +1302,88 @@ export class IssueChanges extends Context.Service<
         })
 
       const toolServer = yield* ToolServer
-      yield* toolServer.serve('lead', [
-        tool(
-          'comment_on_issue',
-          `Comments on an issue at once, in Markdown: what the person would want on it, such as what you found or what changed. The thread shows it as a line. The issue this task came from unless you name another, by key or link: any of the project's trackers'. The same comment on several as issues (keys, links, runs of keys), at most ${BATCH}, each said posted or not.`,
-          {
-            type: 'object',
-            properties: {
-              body: { type: 'string', description: 'Markdown.' },
-              issue: { type: 'string', description: 'Its key or link, where it isn’t this task’s own issue.' },
-              issues: { type: 'array', items: { type: 'string' }, description: `Several, by key, link or run of keys: at most ${BATCH}.` },
-            },
-            required: ['body'],
-          },
-          commentTool,
-        ),
-        tool(
-          'link_pull_request',
-          'Links this task’s pull request to the issue it came from, at once, where its tracker takes links (Linear, Jira, Trello; ClickUp by a comment on the task) and the project links them; GitHub and GitLab link a pull request that names the issue already. Althar links it itself as it opens it: for one opened another way, or one that wasn’t linked.',
-          { type: 'object', properties: {} },
-          (access) => linkTool(access),
-        ),
-        tool(
-          'change_issue',
-          `Changes an issue: its status (any of its tracker’s, such as In Review), closing it, its priority, assignees, labels, project, milestone, cycle, parent, estimate, type, components, due date, title or description. As a card the person applies in this thread, unless at_once: where the project’s notes say issues are changed at once, or the person just said to. You hear what they decide. The issue this task came from unless you name another, any of the project's trackers'. Several at once: the same change to each of issues (keys, links, runs of keys such as DEV-180..DEV-195, as find_issues finds them), or a change of its own to each in changes; at most ${BATCH}. Althar reads each name against its tracker, changes what it can, paces a big batch to the tracker’s limits, and says for each issue what changed, what didn’t and why.\n\n${changeTable()}`,
-          {
-            type: 'object',
-            properties: {
-              issue: { type: 'string', description: 'Its key or link, where it isn’t this task’s own issue.' },
-              issues: {
-                type: 'array',
-                items: { type: 'string' },
-                description: `Several to change alike, by key, link or run of keys: at most ${BATCH}.`,
-              },
-              ...changeFields,
-              changes: {
-                type: 'array',
-                description: 'Several, each changed its own way.',
-                items: {
-                  type: 'object',
-                  properties: { issue: { type: 'string', description: 'Its key or link.' }, ...changeFields },
-                  required: ['issue'],
+      yield* provide(
+        toolServer.serve([
+          defineTool({
+            name: 'link_pull_request',
+            roles: 'lead',
+            description:
+              'Links this task’s pull request to the issue it came from, at once, where its tracker takes links (Linear, Jira, Trello; ClickUp by a comment on the task) and the project links them; GitHub and GitLab link a pull request that names the issue already. Althar links it itself as it opens it: for one opened another way, or one that wasn’t linked.',
+            input: { type: 'object', properties: {} },
+            call: (_, access) => said(linkTool(access)),
+          }),
+          defineTool({
+            name: 'change_issue',
+            roles: 'lead',
+            description: `Changes an issue: its status (any of its tracker’s, such as In Review), closing it, its priority, assignees, labels, project, milestone, cycle, parent, estimate, type, components, due date, title or description. As a card the person applies in this thread, unless at_once: where the project’s notes say issues are changed at once, or the person just said to. You hear what they decide. The issue this task came from unless you name another, any of the project's trackers'. Several at once: the same change to each of issues (keys, links, runs of keys such as DEV-180..DEV-195, as find_issues finds them), or a change of its own to each in changes; at most ${BATCH}. Althar reads each name against its tracker, changes what it can, paces a big batch to the tracker’s limits, and says for each issue what changed, what didn’t and why.\n\n${changeTable()}`,
+            input: {
+              type: 'object',
+              properties: {
+                issue: { type: 'string', description: 'Its key or link, where it isn’t this task’s own issue.' },
+                issues: {
+                  type: 'array',
+                  items: { type: 'string' },
+                  description: `Several to change alike, by key, link or run of keys: at most ${BATCH}.`,
                 },
-              },
-              at_once: atOnceField,
-            },
-          },
-          changeTool,
-        ),
-      ])
-      // Leads and the coordinator alike (ADR-097).
-      yield* toolServer.serve(POOL, [
-        tool(
-          'change_issues',
-          `Changes issues on the person’s trackers, by key or link, several on one card: “move DEV-67 to Done, set DEV-142 to Low”. Each can change its status (any of its tracker’s), close it, or set its priority, assignees, labels, project, milestone, cycle, parent, estimate, type, components, due date, title or description. As a card the person applies in your thread, unless at_once: where the project’s notes say issues are changed at once, or the person just said to. You hear what they decide. Althar reads each name against its tracker, changes what it can, paces a big batch to the tracker’s limits, and says what it couldn’t and why: a name it hasn’t, with what it has, or a field that tracker hasn’t.\n\n${changeTable()}`,
-          {
-            type: 'object',
-            properties: {
-              changes: {
-                type: 'array',
-                items: {
-                  type: 'object',
-                  properties: { issue: { type: 'string', description: 'Its key or link: DEV-67, #12, a URL.' }, ...changeFields },
-                  required: ['issue'],
+                ...changeFields,
+                changes: {
+                  type: 'array',
+                  description: 'Several, each changed its own way.',
+                  items: {
+                    type: 'object',
+                    properties: { issue: { type: 'string', description: 'Its key or link.' }, ...changeFields },
+                    required: ['issue'],
+                  },
                 },
+                at_once: atOnceField,
               },
-              note: { type: 'string', description: 'Why, in a sentence, where it helps the person decide.' },
-              at_once: atOnceField,
             },
-            required: ['changes'],
-          },
-          changesTool,
-        ),
-        tool(
-          'comment_on_issue',
-          'Comments on an issue on the person’s trackers, at once, in Markdown, by its key or link. The thread shows it as a line. Only when the person asks for a comment, or agrees to one.',
-          {
-            type: 'object',
-            properties: { issue: { type: 'string', description: 'Its key or link.' }, body: { type: 'string', description: 'Markdown.' } },
-            required: ['issue', 'body'],
-          },
-          commentTool,
-        ),
-      ])
+            decode: LeadChange,
+            call: (asked, access) => said(changeTool(access, asked)),
+          }),
+          // Leads and the coordinator alike (ADR-097).
+          defineTool({
+            name: 'change_issues',
+            roles: POOL,
+            description: `Changes issues on the person’s trackers, by key or link, several on one card: “move DEV-67 to Done, set DEV-142 to Low”. Each can change its status (any of its tracker’s), close it, or set its priority, assignees, labels, project, milestone, cycle, parent, estimate, type, components, due date, title or description. As a card the person applies in your thread, unless at_once: where the project’s notes say issues are changed at once, or the person just said to. You hear what they decide. Althar reads each name against its tracker, changes what it can, paces a big batch to the tracker’s limits, and says what it couldn’t and why: a name it hasn’t, with what it has, or a field that tracker hasn’t.\n\n${changeTable()}`,
+            input: {
+              type: 'object',
+              properties: {
+                changes: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: { issue: { type: 'string', description: 'Its key or link: DEV-67, #12, a URL.' }, ...changeFields },
+                    required: ['issue'],
+                  },
+                },
+                note: { type: 'string', description: 'Why, in a sentence, where it helps the person decide.' },
+                at_once: atOnceField,
+              },
+              required: ['changes'],
+            },
+            decode: ChangesAsked,
+            call: (asked, access) => said(changesTool(access, asked)),
+          }),
+          // A lead's takes its task's own issue where it names none, and several (commentTool), though what it reads of it is the pool's.
+          defineTool({
+            name: 'comment_on_issue',
+            roles: POOL,
+            description:
+              'Comments on an issue on the person’s trackers, at once, in Markdown, by its key or link. The thread shows it as a line. Only when the person asks for a comment, or agrees to one.',
+            input: {
+              type: 'object',
+              properties: {
+                issue: { type: 'string', description: 'Its key or link.' },
+                body: { type: 'string', description: 'Markdown.' },
+              },
+              required: ['issue', 'body'],
+            },
+            decode: CommentAsked,
+            call: (asked, access) => said(commentTool(access, asked)),
+          }),
+        ]),
+      )
 
       return IssueChanges.of({ propose, comment, commentOnEach, link, apply, discard, followPullRequest })
     }),

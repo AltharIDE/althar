@@ -323,7 +323,7 @@ export const layers = {
       },
     },
     {
-      /* What every part writes and is told: records and their revisions, a state's moves along its lifecycle, a node attempt's, a task's, a run's and an attention request's state, this launch and reconciling the last, the runtime's config, what is live and what follows from a change, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, and failures. */
+      /* What every part writes and is told: records and their revisions, a state's moves along its lifecycle, a node attempt's, a task's, a run's and an attention request's state, this launch and reconciling the last, the runtime's config, what is live and what follows from a change, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, failures, and what a tool is and how a failed one is worded. */
       name: 'store',
       modules: [
         'records.ts',
@@ -369,6 +369,7 @@ export const layers = {
         'words.ts',
         'pushFailure.ts',
         'toolRefusal.ts',
+        'toolDefinition.ts',
         'device.ts',
       ],
     },

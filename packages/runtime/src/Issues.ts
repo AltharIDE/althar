@@ -34,6 +34,7 @@ import { projectTracker } from './projectTracker'
 import { DESCRIPTION_LENGTH, descriptionWords } from './pullRequestWords'
 import { indexTask } from './searchRows'
 import { addItem, updateItem } from './threads'
+import { defineTool } from './toolDefinition'
 import { ToolServer } from './ToolServer'
 import { ToolRefused } from './toolErrors'
 
@@ -327,7 +328,7 @@ const summaryOf = (product: Product, issue: Issue): IssueSummary => ({
 })
 
 /** What read_issue takes: an issue, or several; with or without their latest comments. */
-const ReadAsked = Schema.Struct({
+export const ReadIssueAsked = Schema.Struct({
   issue: Schema.optional(Schema.String),
   issues: Schema.optional(Schema.Array(Schema.String)),
   comments: Schema.optional(Schema.Boolean),
@@ -379,8 +380,8 @@ export class Issues extends Context.Service<
     read(text: string, projectId?: string): Effect.Effect<IssueRead, unknown>
     /** An issue read for an agent, with its latest comments: in words. */
     words(text: string, projectId: string): Effect.Effect<string, unknown>
-    /** read_issue, as a tool's input asks it: one issue or several, with their comments or without; a refusal said in words. */
-    readTool(input: unknown, projectId: string): Effect.Effect<string, ToolRefused>
+    /** read_issue, as its input asks it: one issue or several, with their comments or without; a refusal said in words. */
+    readTool(asked: typeof ReadIssueAsked.Type, projectId: string): Effect.Effect<string, ToolRefused>
     /** Issues found as an agent narrows them, on the project's trackers or one named; each tracker that couldn't be read said. */
     find(projectId: string, search: IssueSearch): Effect.Effect<IssuesFound, unknown>
     /**
@@ -983,12 +984,9 @@ export class Issues extends Context.Service<
           yield* touchCard(taskId)
         })
 
-      /** read_issue's input, read: one issue or several, a refusal said for what was asked. */
-      const readIssues = (value: unknown, projectId: string) =>
+      /** What read_issue asks for: one issue or several, a refusal said for what was asked. */
+      const readIssues = (asked: typeof ReadIssueAsked.Type, projectId: string) =>
         Effect.gen(function* () {
-          const asked = yield* Schema.decodeUnknownEffect(ReadAsked)(value).pipe(
-            Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't read that: ${error.message}` })),
-          )
           const wanted = [...(asked.issue === undefined ? [] : [asked.issue]), ...(asked.issues ?? [])]
           if (wanted.length === 0)
             return yield* new ToolRefused({ message: 'Say which issue, by its key or link, as issue; or several as issues.' })
@@ -1004,16 +1002,18 @@ export class Issues extends Context.Service<
         })
 
       // A task's lead and its reviewers can read the issue it came from, or any other; it only reads, so a review's lead too.
-      const readIssueTool = {
-        name: 'read_issue',
-        inReview: true,
-        description: READ_ISSUE,
-        input: READ_ISSUE_INPUT,
-        call: (value: unknown, access: { readonly projectId: string }) => provide(readIssues(value, access.projectId)),
-      }
-      const toolServer = yield* ToolServer
-      yield* toolServer.serve('lead', [readIssueTool])
-      yield* toolServer.serve('reviewer', [readIssueTool])
+      yield* (yield* ToolServer).serve([
+        defineTool({
+          name: 'read_issue',
+          roles: ['lead', 'reviewer'],
+          inReview: true,
+          inHelper: true,
+          description: READ_ISSUE,
+          input: READ_ISSUE_INPUT,
+          decode: ReadIssueAsked,
+          call: (asked, access) => readIssues(asked, access.projectId),
+        }),
+      ])
 
       return Issues.of({
         unfurlInput: (commandId) =>

@@ -251,7 +251,7 @@ const whose = (change: { readonly author: { readonly login: string } | null }) =
 
 // ---- Running checks again ---------------------------------------------------
 
-const RerunAsked = Schema.Struct({
+export const RerunAsked = Schema.Struct({
   pull_request: Schema.optional(Schema.NullOr(Schema.Union([Schema.Number, Schema.String]))),
   repository: Schema.optional(Schema.NullOr(Schema.String)),
   check: Schema.optional(Schema.NullOr(Schema.String)),
@@ -272,11 +272,8 @@ const whyNot = (host: CodeHost): string =>
  * latest commit, once more: the one named, or each that failed. A check the
  * host can't run again from here is said so, with its page.
  */
-export const rerunChecks = (projectId: string, input: unknown) =>
+export const rerunChecks = (projectId: string, asked: typeof RerunAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* Schema.decodeUnknownEffect(RerunAsked)(input).pipe(
-      Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-    )
     const target =
       asked.pull_request == null || String(asked.pull_request).trim() === ''
         ? yield* Effect.map(repositoryOf(projectId, asked.repository), (found) => ({
@@ -329,7 +326,7 @@ export const rerunChecks = (projectId: string, input: unknown) =>
 
 // ---- The default branch's checks -------------------------------------------
 
-const BaseAsked = Schema.Struct({
+export const BaseAsked = Schema.Struct({
   repository: Schema.optional(Schema.NullOr(Schema.String)),
   branch: Schema.optional(Schema.NullOr(Schema.String)),
 })
@@ -342,11 +339,8 @@ const LOGS = 2
  * the logs of the first that failed: to tell a failure that is a change's
  * from one that is broken already.
  */
-export const readDefaultBranchChecks = (projectId: string, input: unknown) =>
+export const readDefaultBranchChecks = (projectId: string, asked: typeof BaseAsked.Type) =>
   Effect.gen(function* () {
-    const asked = yield* Schema.decodeUnknownEffect(BaseAsked)(input).pipe(
-      Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-    )
     const { host, repository } = yield* repositoryOf(projectId, asked.repository)
     const base = asked.branch?.trim() || repository.defaultBranch
     const all = yield* viaHost(host.checks(repository, base))
@@ -369,31 +363,25 @@ export const readDefaultBranchChecks = (projectId: string, input: unknown) =>
 
 // ---- Marking ready, closing and reopening -----------------------------------
 
-const PullAsked = Schema.Struct({ pull_request: Schema.Union([Schema.Number, Schema.String]), message: MessageAsked })
-
-const decodePull = (input: unknown) =>
-  Schema.decodeUnknownEffect(PullAsked)(input).pipe(
-    Effect.map((asked) => ({ pull: String(asked.pull_request), message: asked.message })),
-    Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-  )
+/** A pull request by its link or number, and the person's message in this turn where its move needs their word. */
+export const PullAsked = Schema.Struct({ pull_request: Schema.Union([Schema.Number, Schema.String]), message: MessageAsked })
 
 /**
  * A pull request to mark ready, close or reopen: at once where Althar or the
  * person opened it, on the person's word where anyone else did.
  */
-const readToMove = (projectId: string, input: unknown, tool: string, word: PersonsWord) =>
+const readToMove = (projectId: string, { pull_request, message }: typeof PullAsked.Type, tool: string, word: PersonsWord) =>
   Effect.gen(function* () {
-    const { pull, message } = yield* decodePull(input)
-    const found = yield* readOne(projectId, pull)
+    const found = yield* readOne(projectId, String(pull_request))
     const mine = found.own || (yield* authoredByPerson(found.host, found.change.author))
     if (!mine) yield* onWord(word, tool, found.change.url, message, `${found.name} is ${whose(found.change)}`)
     return { ...found, message }
   })
 
 /** Marks a pull request ready for review. It can go back to a draft on the host. */
-export const markReady = (projectId: string, input: unknown, word: PersonsWord) =>
+export const markReady = (projectId: string, asked: typeof PullAsked.Type, word: PersonsWord) =>
   Effect.gen(function* () {
-    const { host, repository, change, name } = yield* readToMove(projectId, input, 'mark_ready', word)
+    const { host, repository, change, name } = yield* readToMove(projectId, asked, 'mark_ready', word)
     if (change.state !== 'open') return yield* refused(`${name} is ${change.state}, so it can't be marked ready.`)
     if (!change.draft) return `${name} is ready for review already.`
     if (!host.capabilities.drafts) return yield* refused(`${hostName(host)} has no drafts, so there's nothing to mark ready on ${name}.`)
@@ -404,9 +392,9 @@ export const markReady = (projectId: string, input: unknown, word: PersonsWord) 
   })
 
 /** Closes a pull request unmerged. On Bitbucket Cloud declining is final, so there it goes on the person's word, whoever opened it. */
-export const closePullRequest = (projectId: string, input: unknown, word: PersonsWord) =>
+export const closePullRequest = (projectId: string, asked: typeof PullAsked.Type, word: PersonsWord) =>
   Effect.gen(function* () {
-    const { host, repository, change, name, message } = yield* readToMove(projectId, input, 'close_pull_request', word)
+    const { host, repository, change, name, message } = yield* readToMove(projectId, asked, 'close_pull_request', word)
     if (change.state !== 'open') return `${name} is ${change.state} already.`
     // Declining can't be taken back where the host can't reopen (Bitbucket Cloud): on the irreversible list.
     if (!host.capabilities.reopen)
@@ -418,9 +406,9 @@ export const closePullRequest = (projectId: string, input: unknown, word: Person
   })
 
 /** Opens a closed pull request again, where the host can; else it says so in the host's own words. */
-export const reopenPullRequest = (projectId: string, input: unknown, word: PersonsWord) =>
+export const reopenPullRequest = (projectId: string, asked: typeof PullAsked.Type, word: PersonsWord) =>
   Effect.gen(function* () {
-    const { host, repository, change, name } = yield* readToMove(projectId, input, 'reopen_pull_request', word)
+    const { host, repository, change, name } = yield* readToMove(projectId, asked, 'reopen_pull_request', word)
     if (change.state === 'open') return `${name} is open already.`
     const opened = yield* viaHost(host.reopenChange(repository, change))
     return `${name} is open again.${opened.draft ? ' It is a draft.' : ''}`
@@ -447,9 +435,9 @@ const askAuthor = (target: string) =>
  * request, on the person's word. Shared by the coordinator's `update_branch` and, once row 15 gives
  * leads the call, theirs.
  */
-export const updateBranch = (projectId: string, input: unknown) =>
+export const updateBranch = (projectId: string, asked: typeof PullAsked.Type) =>
   Effect.gen(function* () {
-    const { host, repository, change, name } = yield* readOne(projectId, (yield* decodePull(input)).pull)
+    const { host, repository, change, name } = yield* readOne(projectId, String(asked.pull_request))
     if (change.state !== 'open') return yield* refused(`${name} is ${change.state}, so its branch isn't brought up to date.`)
     if (change.headSha === null) return yield* refused(`${name} has no commits to bring up to date.`)
     const target = change.target
@@ -478,7 +466,7 @@ export const updateBranch = (projectId: string, input: unknown) =>
 
 // ---- Replying -------------------------------------------------------------
 
-const ReplyAsked = Schema.Struct({
+export const ReplyAsked = Schema.Struct({
   pull_request: Schema.Union([Schema.Number, Schema.String]),
   body: Schema.String,
   thread_id: Schema.optional(Schema.NullOr(Schema.String)),
@@ -507,11 +495,8 @@ const authoredByOwn = (host: CodeHost, repository: Repository, number: number, a
  * connected account or one of the repository's people. A reply to an outside
  * author notifies them for good, so that one goes on the person's word.
  */
-export const replyOnPullRequest = (projectId: string, input: unknown, by: string | null, word: PersonsWord) =>
+export const replyOnPullRequest = (projectId: string, asked: typeof ReplyAsked.Type, by: string | null, word: PersonsWord) =>
   Effect.gen(function* () {
-    const asked = yield* Schema.decodeUnknownEffect(ReplyAsked)(input).pipe(
-      Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-    )
     if (asked.body.trim() === '') return yield* refused('Say what to reply.')
     const { host, repository, change, name, own } = yield* readOne(projectId, String(asked.pull_request))
     if (!own && !(yield* authoredByOwn(host, repository, change.number, change.author)))
@@ -524,7 +509,7 @@ export const replyOnPullRequest = (projectId: string, input: unknown, by: string
 
 // ---- Retitling and redescribing ---------------------------------------------
 
-const EditAsked = Schema.Struct({
+export const EditAsked = Schema.Struct({
   pull_request: Schema.Union([Schema.Number, Schema.String]),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   description: Schema.optional(Schema.NullOr(Schema.String)),
@@ -552,7 +537,7 @@ const taskFollowing = (projectId: string, url: string) =>
  */
 export const editPullRequest = <R>(
   projectId: string,
-  input: unknown,
+  asked: typeof EditAsked.Type,
   viaTask: (
     taskId: string,
     edit: { readonly title?: string; readonly body?: string; readonly url: string },
@@ -561,9 +546,6 @@ export const editPullRequest = <R>(
   word: PersonsWord,
 ) =>
   Effect.gen(function* () {
-    const asked = yield* Schema.decodeUnknownEffect(EditAsked)(input).pipe(
-      Effect.mapError((error) => refused(`Althar couldn't read that: ${error.message}`)),
-    )
     const given = {
       ...(asked.title == null ? {} : { title: asked.title }),
       ...(asked.description == null ? {} : { body: asked.description }),

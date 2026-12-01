@@ -14,23 +14,16 @@ import {
   connectionInput,
   decode,
   ensureSuccess,
-  type Needs,
+  integration,
   Record,
   refused,
   wordInput,
   Word,
   write,
 } from './integrationSupport'
-import type { Tool, ToolAccess } from './ToolServer'
+import { defineTool } from './toolDefinition'
 import { ActionNotPerformed } from './toolErrors'
 
-export type IntegrationTool = (
-  name: string,
-  description: string,
-  properties: Readonly<Record<string, unknown>>,
-  required: ReadonlyArray<string>,
-  call: (input: unknown, access: ToolAccess) => Effect.Effect<string, unknown, Needs>,
-) => Tool
 const PullAsked = Schema.Struct({
   pull_request: Schema.Union([Schema.String, Schema.Number]),
   reviewers: Schema.optional(Schema.Array(Schema.String)),
@@ -142,20 +135,26 @@ export const bitbucketThreadRequest = (
     return { method: 'PUT', path, body: { version, state: resolved ? 'RESOLVED' : 'OPEN' } }
   })
 
-export const hostIntegrationTools = (tool: IntegrationTool): ReadonlyArray<Tool> => [
-  tool(
-    'search_pull_requests',
-    'Searches GitHub pull requests across any repositories the connection can access, including an entire organisation. query is GitHub search syntax, e.g. org:acme is:open updated:>=2026-11-01; is:pr is added. Follow next_page with the same query and limit. GitHub Search has a 1000-result window: partition larger searches by created/updated dates. incomplete_results and window_exhausted never mean complete. GitLab uses global merge request search and pages it.',
-    {
-      connection: connectionInput,
-      query: { type: 'string' },
-      page: { type: 'integer', minimum: 1 },
-      limit: { type: 'integer', minimum: 1, maximum: 100 },
+/** The code hosts' tools beside the trackers' (IntegrationTools.ts), each one definition. */
+export const hostIntegrationTools = [
+  defineTool({
+    ...integration,
+    name: 'search_pull_requests',
+    description:
+      'Searches GitHub pull requests across any repositories the connection can access, including an entire organisation. query is GitHub search syntax, e.g. org:acme is:open updated:>=2026-11-01; is:pr is added. Follow next_page with the same query and limit. GitHub Search has a 1000-result window: partition larger searches by created/updated dates. incomplete_results and window_exhausted never mean complete. GitLab uses global merge request search and pages it.',
+    input: {
+      type: 'object',
+      properties: {
+        connection: connectionInput,
+        query: { type: 'string' },
+        page: { type: 'integer', minimum: 1 },
+        limit: { type: 'integer', minimum: 1, maximum: 100 },
+      },
+      required: ['query'],
     },
-    ['query'],
-    (input) =>
+    decode: SearchPullsAsked,
+    call: (asked) =>
       Effect.gen(function* () {
-        const asked = yield* decode(SearchPullsAsked, input)
         const found = yield* connected(asked.connection, 'host')
         const page = asked.page ?? 1
         const limit = Math.min(100, Math.max(1, asked.limit ?? 100))
@@ -191,20 +190,25 @@ export const hostIntegrationTools = (tool: IntegrationTool): ReadonlyArray<Tool>
           'Use code_host_api to page this host’s repositories and pull requests; global search is available on GitHub and GitLab.',
         )
       }),
-  ),
-  tool(
-    'request_pull_request_reviewers',
-    'Requests reviewers on the person’s word. GitHub takes reviewer logins and team slugs; GitLab numeric user IDs; Bitbucket Cloud UUIDs, Data Center user names. A full pull_request link can be outside this project. Requires message or errand and leaves a receipt.',
-    {
-      pull_request: { type: ['string', 'number'] },
-      reviewers: { type: 'array', items: { type: 'string' } },
-      teams: { type: 'array', items: { type: 'string' } },
-      ...wordInput,
+  }),
+  defineTool({
+    ...integration,
+    name: 'request_pull_request_reviewers',
+    description:
+      'Requests reviewers on the person’s word. GitHub takes reviewer logins and team slugs; GitLab numeric user IDs; Bitbucket Cloud UUIDs, Data Center user names. A full pull_request link can be outside this project. Requires message or errand and leaves a receipt.',
+    input: {
+      type: 'object',
+      properties: {
+        pull_request: { type: ['string', 'number'] },
+        reviewers: { type: 'array', items: { type: 'string' } },
+        teams: { type: 'array', items: { type: 'string' } },
+        ...wordInput,
+      },
+      required: ['pull_request'],
     },
-    ['pull_request'],
-    (input, access) =>
+    decode: PullAsked,
+    call: (asked, access) =>
       Effect.gen(function* () {
-        const asked = yield* decode(PullAsked, input)
         if ((asked.reviewers?.length ?? 0) + (asked.teams?.length ?? 0) === 0) return yield* refused('Name at least one reviewer or team.')
         const found = yield* pullAt(access.projectId, asked.pull_request)
         if (found.host.product !== 'github' && (asked.teams?.length ?? 0) > 0)
@@ -220,15 +224,20 @@ export const hostIntegrationTools = (tool: IntegrationTool): ReadonlyArray<Tool>
           found.host.change(found.repository, found.change.number).pipe(Effect.as({ state: 'ready' as const })),
         )
       }),
-  ),
-  tool(
-    'resolve_review_thread',
-    'Resolves or reopens a GitHub/GitLab review thread or a Bitbucket comment by its stable ID; resolved defaults to true. Requires the person’s message or errand and leaves a receipt. This resolves conversation, never approves code.',
-    { pull_request: { type: ['string', 'number'] }, thread: { type: 'string' }, resolved: { type: 'boolean' }, ...wordInput },
-    ['pull_request', 'thread'],
-    (input, access) =>
+  }),
+  defineTool({
+    ...integration,
+    name: 'resolve_review_thread',
+    description:
+      'Resolves or reopens a GitHub/GitLab review thread or a Bitbucket comment by its stable ID; resolved defaults to true. Requires the person’s message or errand and leaves a receipt. This resolves conversation, never approves code.',
+    input: {
+      type: 'object',
+      properties: { pull_request: { type: ['string', 'number'] }, thread: { type: 'string' }, resolved: { type: 'boolean' }, ...wordInput },
+      required: ['pull_request', 'thread'],
+    },
+    decode: PullAsked,
+    call: (asked, access) =>
       Effect.gen(function* () {
-        const asked = yield* decode(PullAsked, input)
         if (asked.thread === undefined) return yield* refused('Name the review thread ID.')
         const found = yield* pullAt(access.projectId, asked.pull_request)
         const resolved = asked.resolved ?? true
@@ -263,15 +272,16 @@ export const hostIntegrationTools = (tool: IntegrationTool): ReadonlyArray<Tool>
           found.host.change(found.repository, found.change.number).pipe(Effect.as({ state: 'ready' as const })),
         )
       }),
-  ),
-  tool(
-    'mark_pull_request_draft',
-    'Puts an open pull request back into draft on GitHub, GitLab or Bitbucket where drafts are supported. mark_ready does the reverse. Requires the person’s message or errand and leaves a receipt.',
-    { pull_request: { type: ['string', 'number'] }, ...wordInput },
-    ['pull_request'],
-    (input, access) =>
+  }),
+  defineTool({
+    ...integration,
+    name: 'mark_pull_request_draft',
+    description:
+      'Puts an open pull request back into draft on GitHub, GitLab or Bitbucket where drafts are supported. mark_ready does the reverse. Requires the person’s message or errand and leaves a receipt.',
+    input: { type: 'object', properties: { pull_request: { type: ['string', 'number'] }, ...wordInput }, required: ['pull_request'] },
+    decode: PullAsked,
+    call: (asked, access) =>
       Effect.gen(function* () {
-        const asked = yield* decode(PullAsked, input)
         const found = yield* pullAt(access.projectId, asked.pull_request)
         if (found.change.state !== 'open') return yield* refused('Only an open pull request can become a draft.')
         if (!found.host.capabilities.drafts) return yield* refused('This host’s version does not support drafts.')
@@ -312,30 +322,37 @@ export const hostIntegrationTools = (tool: IntegrationTool): ReadonlyArray<Tool>
           read,
         )
       }),
-  ),
-  tool(
-    'post_review',
-    'Posts a review the person asked for directly. To post an existing card, give draft (its ID), or omit it on a review task for its latest draft; optional verdict overrides its chosen or suggested verdict. The card is updated and the review task settles. For a new review without a card, give pull_request, verdict (approve/request_changes/comment), Markdown body and the exact commit SHA reviewed; optional comments address new-side paths and lines. The current head must match. An agent cannot approve its own work or a PR Althar opened. Requires the person’s message or errand and leaves a receipt.',
-    {
-      pull_request: { type: ['string', 'number'] },
-      draft: { type: 'string' },
-      verdict: { type: 'string', enum: ['approve', 'request_changes', 'comment'] },
-      body: { type: 'string' },
-      commit: { type: 'string' },
-      comments: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: { path: { type: 'string' }, line: { type: 'integer', minimum: 1 }, body: { type: 'string' } },
-          required: ['path', 'line', 'body'],
+  }),
+  defineTool({
+    ...integration,
+    // It drafts a review's own, so a review's lead has it too.
+    inReview: true,
+    name: 'post_review',
+    description:
+      'Posts a review the person asked for directly. To post an existing card, give draft (its ID), or omit it on a review task for its latest draft; optional verdict overrides its chosen or suggested verdict. The card is updated and the review task settles. For a new review without a card, give pull_request, verdict (approve/request_changes/comment), Markdown body and the exact commit SHA reviewed; optional comments address new-side paths and lines. The current head must match. An agent cannot approve its own work or a PR Althar opened. Requires the person’s message or errand and leaves a receipt.',
+    input: {
+      type: 'object',
+      properties: {
+        pull_request: { type: ['string', 'number'] },
+        draft: { type: 'string' },
+        verdict: { type: 'string', enum: ['approve', 'request_changes', 'comment'] },
+        body: { type: 'string' },
+        commit: { type: 'string' },
+        comments: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { path: { type: 'string' }, line: { type: 'integer', minimum: 1 }, body: { type: 'string' } },
+            required: ['path', 'line', 'body'],
+          },
         },
+        ...wordInput,
       },
-      ...wordInput,
+      required: [],
     },
-    [],
-    (input, access) =>
+    decode: ReviewAsked,
+    call: (asked, access) =>
       Effect.gen(function* () {
-        const asked = yield* decode(ReviewAsked, input)
         const sql = yield* SqlClient.SqlClient
         if (asked.draft !== undefined || (asked.pull_request === undefined && access.taskId !== null)) {
           if (asked.body !== undefined || asked.commit !== undefined || asked.comments !== undefined)
@@ -437,5 +454,5 @@ export const hostIntegrationTools = (tool: IntegrationTool): ReadonlyArray<Tool>
           read,
         )
       }),
-  ),
+  }),
 ]

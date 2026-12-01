@@ -75,18 +75,6 @@ const HOUR_EVERY = Duration.seconds(30)
 /** How much of a helper's result its lead's turn carries; the rest is in the file. */
 const RESULT_WORDS = 8000
 
-/** What a helper may call: reading and setting its folder up. Nothing that ships, asks or starts work. */
-const HELPERS_TOOLS = new Set([
-  'read_issue',
-  'read_pull_request',
-  'read_checks',
-  'read_check_log',
-  'screenshot',
-  'install_dependencies',
-  'find_issues',
-  'list_models',
-])
-
 export interface HelperRow {
   readonly id: string
   readonly name: string
@@ -609,15 +597,15 @@ export class Helpers extends Context.Service<
         among: { name: 'Helpers.heard', events: yield* live.subscribe, heard: (event) => listened(event) },
       })
 
-      // A helper reads and works in its folder; it ships nothing, asks nothing and starts no helpers. Its lead's report waits
-      // for its helpers: finish_step is refused while one works, naming each.
+      // A helper reads and works in its folder; it ships nothing, asks nothing and starts no helpers: it may call only what is
+      // defined for it (`inHelper`). Its lead's report waits for its helpers: finish_step is refused while one works, naming each.
       yield* toolServer.guard('lead', (tool, access) =>
         provide(
           Effect.gen(function* () {
             const sql = yield* SqlClient.SqlClient
             const [helper] = yield* sql<{ name: string }>`SELECT name FROM helpers WHERE thread_id = ${access.threadId}`
             if (helper !== undefined)
-              return HELPERS_TOOLS.has(tool.name)
+              return tool.inHelper === true
                 ? null
                 : `You are a helper: ${tool.name} isn't yours. Do what you were asked in your folder, and end your turn with your result.`
             if (tool.name !== 'finish_step' || access.taskId === null) return null
