@@ -109,8 +109,11 @@ export const PlansApi = RpcGroup.make(
   ),
   /** Files an issue the coordinator drafted, on its tracker; or one that wasn't filed, again. Its card says how it went. */
   command('FileIssueDraft', { draftId: Schema.String }, Schema.Void),
-  /** Discards an issue the coordinator drafted: nothing is filed. */
-  command('DiscardIssueDraft', { draftId: Schema.String }, Schema.Void, { socket: true }),
+  /**
+   * Discards an issue the coordinator drafted: nothing is filed. The person's own window's: one discarded while it waits
+   * for its tracker is never sent, so it would call off a filing they pressed.
+   */
+  command('DiscardIssueDraft', { draftId: Schema.String }, Schema.Void),
   /** Applies changes to issues on their trackers; or what didn't apply, again. Its card says how it went. */
   command('ApplyIssueChanges', { changesId: Schema.String }, Schema.Void),
   /**
@@ -123,8 +126,8 @@ export const PlansApi = RpcGroup.make(
   /** Whether a task does only part of its issue: its merge comments on the issue and leaves it open, rather than closing it. */
   /** Whether a task does only part of an issue it came from: the one named by its ref or key, or its first where none is. */
   command('SetTaskIssuePart', { taskId: Schema.String, partOf: Schema.Boolean, issue: Schema.optional(Schema.String) }, Schema.Void),
-  /** Discards changes to issues: nothing changes on the tracker. */
-  command('DiscardIssueChanges', { changesId: Schema.String }, Schema.Void, { socket: true }),
+  /** Discards changes to issues: nothing changes on the tracker. The person's own window's, as discarding a draft is. */
+  command('DiscardIssueChanges', { changesId: Schema.String }, Schema.Void),
   /** The person's open issues on the connected trackers, and in the project's repository. */
   call('ListIssues', { projectId: Schema.String }, IssueList),
 ).middleware(ClientAuthority)

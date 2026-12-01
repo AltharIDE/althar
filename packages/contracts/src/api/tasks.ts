@@ -174,8 +174,11 @@ export const TasksApi = RpcGroup.make(
     },
     MoveOutcome,
   ),
-  /** Calls off a move that waits: the task stays where it works. */
-  command('DropMove', { taskId: Schema.String }, Schema.Void, { socket: true }),
+  /**
+   * Calls off a move that waits: the task stays where it works. The person's own window's: it keeps an agent in their
+   * checkout after they asked to move it out.
+   */
+  command('DropMove', { taskId: Schema.String }, Schema.Void),
   /**
    * Moves a running task between the home and its workers, or between workers (ADR-103), from its ⋯ menu: between its
    * lead's turns, with its work; its lead starts afresh there, on `lead`'s model where its own isn't offered there. Moved,

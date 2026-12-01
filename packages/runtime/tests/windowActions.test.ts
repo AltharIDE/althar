@@ -1,3 +1,4 @@
+import { Api, socketCanCall } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 import { Effect } from 'effect'
 
@@ -81,4 +82,56 @@ describe('one tool set', () => {
       )
     }).pipe(Effect.provide(runtime())),
   )
+})
+
+/**
+ * The calls each action the person does themselves makes, by the contract's name: those of their own window alone
+ * (`person`), and those of any client of theirs (`theirs`). An action added to either without its calls here fails.
+ */
+const CALLS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  setGoal: ['SetThreadGoal'],
+  takeBack: ['TakeBack'],
+  sendQueuedNow: ['TakeBack', 'Send'],
+  undoTurn: ['UndoTurn'],
+  setAllowEverything: ['SetTaskAllowEverything'],
+  answer: ['Answer'],
+  fixWithCoordinator: ['FixWithCoordinator'],
+  answerCheckout: ['AnswerCheckout'],
+  move: ['MoveTask'],
+  dropMove: ['DropMove'],
+  runIt: ['RunIt'],
+  stopRunning: ['StopRunning'],
+  savePreset: ['SavePreset'],
+  stopHelper: ['StopHelper'],
+  answerQuestion: ['AnswerQuestion'],
+  replace: ['ReplacePullRequest'],
+  postReview: ['PostReviewDraft'],
+  postReviewsFromNow: ['SetAutomationPostsReviews', 'PostReviewDraft'],
+  discardIssueDraft: ['DiscardIssueDraft'],
+  discardIssueChanges: ['DiscardIssueChanges'],
+}
+
+describe('what the person does themselves', () => {
+  it('is no call a socket may make where it is their own window’s alone, and one it may where it is any client’s of theirs', () => {
+    const theirs = Object.entries(WINDOW_ACTIONS).flatMap(([name, action]: [string, WindowAction]) =>
+      'person' in action || 'theirs' in action ? [name] : [],
+    )
+    assert.sameMembers(Object.keys(CALLS), theirs)
+    assert.deepStrictEqual(
+      Object.values(CALLS)
+        .flat()
+        .filter((tag) => !Api.requests.has(tag)),
+      [],
+    )
+    const drifted = Object.entries(WINDOW_ACTIONS).flatMap(([name, action]: [string, WindowAction]) =>
+      (CALLS[name] ?? []).flatMap((tag) =>
+        'person' in action && socketCanCall(tag)
+          ? [`${name}: ${tag} is the person's own window's alone, and socket: true`]
+          : 'theirs' in action && !socketCanCall(tag)
+            ? [`${name}: ${tag} is any client's of theirs, and not socket: true`]
+            : [],
+      ),
+    )
+    assert.deepStrictEqual(drifted, [])
+  })
 })

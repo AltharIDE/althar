@@ -5,11 +5,13 @@
  * that does the same for the coordinator and the leads (ADR-097, "Matching
  * the window"). What has none says why: it can't be undone, so it stays on
  * the person's own word, or it is the person's alone (answering what an
- * agent asks them, their own message, their checkout); or it is the window's
- * own, such as reading further back or dismissing an error; or it is a
- * lead's on its own task. The desktop app's test checks this list against
- * the task model, so a button added there without a line here fails; the
- * runtime's checks each tool named is one both roles have.
+ * agent asks them, their checkout); or theirs from any client of theirs,
+ * as their own message is, but no agent's; or it is the window's own, such
+ * as reading further back or dismissing an error; or it is a lead's on its
+ * own task. The desktop app's test checks this list against the task model,
+ * so a button added there without a line here fails; the runtime's checks
+ * each tool named is one both roles have, and that what is the person's
+ * alone is no call a socket may make (the contract's `socket`).
  */
 
 export type WindowAction =
@@ -17,8 +19,10 @@ export type WindowAction =
   | { readonly tool: string }
   /** A tool that does it on the person's own message in the turn only: what can't be undone (ADR-081). */
   | { readonly word: string }
-  /** The person's alone, and why. */
+  /** The person's alone, from their own window: no agent's, nor a socket's (the contract's `socket`), and why. */
   | { readonly person: string }
+  /** The person's from any client of theirs, a socket too (a phone, a window on another computer), but no agent's, and why. */
+  | { readonly theirs: string }
   /** A lead's on its own task, by this tool. */
   | { readonly own: string }
   /** The window's own, and what it does there. */
@@ -34,8 +38,8 @@ export const WINDOW_ACTIONS = {
   setGoal: { person: 'sets and controls the objective for automatic goal turns' },
   send: { tool: 'message_lead' },
   sendNow: { tool: 'message_lead' },
-  takeBack: { person: 'takes back their own message before the lead reads it' },
-  sendQueuedNow: { person: 'sends their own message that waits its turn now, taken back from the queue first' },
+  takeBack: { theirs: 'takes back their own message before the lead reads it' },
+  sendQueuedNow: { theirs: 'sends their own message that waits its turn now, taken back from the queue first' },
   undoTurn: { person: 'restores a delivered chat turn’s files and conversation from a saved checkpoint' },
   interrupt: { tool: 'stop_task' },
   compact: { tool: 'compact_lead' },
@@ -75,12 +79,12 @@ export const WINDOW_ACTIONS = {
   moveTo: { tool: 'change_part' },
   workToward: { tool: 'work_toward' },
   runIt: { person: 'says how far to trust a pull request’s code: a lead’s run_it only relays their word' },
-  stopRunning: { person: 'takes back the trust they gave a pull request’s code: only they stop running it' },
+  stopRunning: { theirs: 'takes back the trust they gave a pull request’s code: only they stop running it, from wherever they are' },
   shelve: { tool: 'change_part' },
-  savePreset: { person: 'keeps a task’s parts as a preset of their own, in their settings' },
+  savePreset: { theirs: 'keeps a task’s parts as a preset of their own, in their settings' },
   joinChanges: { tool: 'join_changes' },
   dropChange: { tool: 'remove_part' },
-  stopHelper: { person: 'stops a helper its lead started: the lead stops its own with stop_helper' },
+  stopHelper: { theirs: 'stops a helper its lead started: the lead stops its own with stop_helper' },
   handOverHeld: { tool: 'change_lead' },
   answerQuestion: { person: 'answers what an agent asked them' },
   // The Change card.

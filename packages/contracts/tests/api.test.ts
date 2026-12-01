@@ -824,7 +824,9 @@ describe('the calls a socket may make', () => {
       'LeaveMergeLine',
       'PostReviewDraft',
       'FileIssueDraft',
+      'DiscardIssueDraft',
       'ApplyIssueChanges',
+      'DiscardIssueChanges',
       'RunIt',
       'TrustBot',
       'SetTaskAllowEverything',
@@ -836,6 +838,7 @@ describe('the calls a socket may make', () => {
       'ForgetConversation',
       'RemoveProject',
       'MoveTask',
+      'DropMove',
       'WorkToward',
       'SaveAcpConnection',
     ])

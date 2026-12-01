@@ -27741,7 +27741,7 @@
         "required": ["commandId", "changesId"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "type": "null"
       }
@@ -27766,7 +27766,7 @@
         "required": ["commandId", "draftId"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "type": "null"
       }
@@ -27901,7 +27901,7 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "type": "null"
       }
