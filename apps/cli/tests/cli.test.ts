@@ -307,6 +307,11 @@ describe('the printer', () => {
     assert.isTrue(out.holds(streaming('d', 'After', { sequence: 5 })))
     assert.isFalse(out.holds(streaming('c', 'Next', { sequence: 4 })))
     assert.isFalse(out.holds(streaming('d', 'Elsewhere', { sequence: 5, threadId: 'other' })))
+    // The first of a message no read has had waits for one, whatever it follows; what it has written of one doesn't.
+    said({ items: [next], turns: turns('u3') }, ['u3'])
+    assert.isTrue(out.holds(streaming('e', 'New', { sequence: 6 })))
+    out.heard(streaming('e', 'New', { sequence: 6 }))
+    assert.isFalse(out.holds(streaming('e', ' words', { sequence: 6, offset: 3 })))
   })
 
   it('says a turn’s end before the next turn’s message, read in the same page as it', () => {

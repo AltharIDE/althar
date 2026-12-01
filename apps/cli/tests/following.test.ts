@@ -13,6 +13,12 @@ const thread = (given: Record<string, unknown> = {}) =>
   ({ threadId: 't', session: null, attention: [], items: [], ...given }) as unknown as ThreadSnapshot
 const streaming = (itemId: string, text: string, more: Record<string, unknown> = {}) =>
   ({ _tag: 'Streaming', threadId: 't', itemId, sequence: 1, kind: 'agent_message', agentId: 'codex', text, ...more }) as WatchEvent
+/** The printer, having read the thread with these messages begun, so what streams of them is written as it comes. */
+const reading = (...itemIds: ReadonlyArray<string>) => {
+  const out = printer('t')
+  out.read(thread({ items: itemIds.map((id) => ({ id, kind: 'agent_message', sequence: 0, content: { text: '' } })) }))
+  return out
+}
 const changed = (cursor: number, threadId: string | null = 't') =>
   ({ _tag: 'Changed', cursor, aggregateType: 'thread_item', aggregateId: 'x', projectId: null, threadId }) as WatchEvent
 
@@ -20,7 +26,7 @@ describe('following the thread', () => {
   it.live('prints what it heard after a change once the change is read, and reads changes in a row once', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const out = printer('t')
+        const out = reading('m1')
         let said = ''
         let reads = 0
         const gate = yield* Deferred.make<void>()
@@ -68,7 +74,7 @@ describe('following the thread', () => {
   it.live('says a read that failed, and reads again at the next change', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const out = printer('t')
+        const out = reading('x')
         let said = ''
         let reads = 0
         const read = Effect.suspend(() =>
@@ -93,7 +99,7 @@ describe('following the thread', () => {
   it.live('says a read that keeps failing once, until one goes through', () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const out = printer('t')
+        const out = reading('x')
         let said = ''
         let reads = 0
         const read = Effect.suspend(() =>
@@ -171,6 +177,30 @@ describe('following the thread', () => {
         yield* TestClock.adjust(Duration.seconds(1))
         assert.strictEqual(reads, 3)
         assert.strictEqual(said, 'Done\n! RequestFailed: Althar could not complete this action.\n— completed\n')
+      }),
+    ),
+  )
+
+  it.effect('reads the thread before the first of a message it hasn’t read, so the turn before ends before it', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const out = printer('t')
+        let said = ''
+        let reads = 0
+        const done = { id: 'a', kind: 'agent_message', turn: 'u1', sequence: 1, content: { text: 'Done.' } }
+        // The turn has ended by the time the next one's first words are heard, but its change hasn't come yet.
+        const read = Effect.sync(() => {
+          reads += 1
+          return thread({ items: [done], turns: reads === 1 ? [] : [{ id: 'u1' }] })
+        })
+        const tell = yield* inOrder(out, read, (text) => (said += text), messageOf)
+        tell({ _tag: 'Changed' })
+        tell({ _tag: 'Heard', event: streaming('n', 'Next', { sequence: 2 }) })
+        tell({ _tag: 'Heard', event: streaming('n', ' goes on.', { sequence: 2, offset: 4 }) })
+        yield* TestClock.adjust(Duration.millis(1))
+        assert.strictEqual(said, 'Done.\n— completed\nNext goes on.')
+        // Read once for its first piece, not for the rest.
+        assert.strictEqual(reads, 2)
       }),
     ),
   )

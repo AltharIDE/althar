@@ -18,7 +18,11 @@ export interface Printer {
   read(thread: ThreadSnapshot, settle?: boolean | ReadonlyArray<string>): string
   /** The turns whose end waits for the thread to say how they went: read it again, to settle them, a moment after. */
   readonly holding: ReadonlyArray<string>
-  /** Whether what the watch heard comes after a turn whose end waits: read the thread, to settle, before it is written. */
+  /**
+   * Whether what the watch heard should wait for the thread to be read, to settle, before it is written: it comes after a
+   * turn whose end waits, or it is the first of an item no read has had, which may be a later turn's whose turn before
+   * ended unread, as the watch hears what streams before the change that ended it.
+   */
   holds(event: WatchEvent): boolean
   /** The text to write once the session was started here, on the agent and model asked for; none for one said already. */
   started(sessionId: string, agentId: string, model?: string): string
@@ -61,9 +65,10 @@ export const printer = (threadId: string): Printer => {
   let streaming = false
   let streamingItem: string | undefined
   let thinking = false
-  // How much of each message has been written, by its item; and the thoughts said already.
+  // How much of each message has been written, by its item; the thoughts said already; and the items a read has had.
   const written = new Map<string, number>()
   const thoughts = new Set<string>()
+  const seen = new Set<string>()
   // Each tool call said, whether its end was, and whether a rule's allowing it or its refusal was.
   const tools = new Map<string, { readonly ended: boolean; readonly allowed: boolean; readonly declined: boolean }>()
   // Each plan as it was last said, and the notices said.
@@ -287,7 +292,10 @@ export const printer = (threadId: string): Printer => {
     // A turn's end goes before what came after it: never inside the next turn's message, read with it. Its session's end
     // says how its turns went as the thread tells it.
     const endsBefore = ended(thread, (session !== undefined && now?.id !== session.id) || settle)
-    for (const one of thread.items) out += endsBefore(one.sequence) + item(one)
+    for (const one of thread.items) {
+      seen.add(one.id)
+      out += endsBefore(one.sequence) + item(one)
+    }
     out += endsBefore()
     if (session !== undefined && now?.id !== session.id) {
       // As the thread tells it: it went on its own, another session took the thread over, or it was stopped.
@@ -336,7 +344,12 @@ export const printer = (threadId: string): Printer => {
     get holding() {
       return [...held.keys()]
     },
-    holds: (event) => event._tag === 'Streaming' && event.threadId === threadId && [...held.values()].some((last) => event.sequence > last),
+    holds: (event) =>
+      event._tag === 'Streaming' &&
+      event.threadId === threadId &&
+      (event.kind === 'agent_message' || event.kind === 'agent_thought') &&
+      ([...held.values()].some((last) => event.sequence > last) ||
+        !(seen.has(event.itemId) || written.has(event.itemId) || thoughts.has(event.itemId))),
     started: (sessionId, agentId, model) => (sessionId === '' ? '' : started(sessionId, agentId, model ?? null)),
     answering: (attentionId, asked) => {
       if (asked) answers.add(attentionId)
