@@ -125,6 +125,36 @@ Guard the wire and remove the busywork that made every later step expensive.
   gate like every other file.
 - **1.5 Screen reads off the main thread (M, high risk).** To the read workers,
   with an eye on their 32-job queue. Its own item, because it changes timing.
+  Landed, its first slice: one way a read says it may go there, `onReaders`
+  (`queries/kit.ts`), on a client the store makes from the writer's
+  (`Database.ReadLane.client`): a statement outside a transaction goes to the
+  read-only worker `ReadPriority` names, and a transaction, with every
+  statement in it, to the writer. The screens' reads take it: a task's thread
+  and the coordinator's, their items, output and documents, the board and its
+  older settled cards, the home and the projects, the tasks, a card, and the
+  code a thread names, its diffs, findings and line comments. A full lane no
+  longer refuses a statement as busy: past 32 it waits for room, in order, and
+  never runs on the writer. A store in memory has no readers, so its reads run
+  on the writer with `query_only` on, and every test that reads a screen fails
+  one that writes. The timing: a read after a command sees what it did, as a
+  command answers once committed; a read during a write sees what was
+  committed before it, where it used to wait for the write, and the feed says
+  to read again. On a small store, idle, a board read took 107 ms on the
+  readers against 78 on the writer, and a thread 17 against 10, but the
+  runtime's thread was free throughout, where the writer held it throughout.
+  On the writer stay, each saying why: the change feed, the card watcher and
+  what Nudges counts, which the ledger wakes inside the transaction that
+  wrote, and the line comments a message keeps as it is sent; their count is
+  a measure. Left: what a screen's read reads through another service
+  (Changes, Busy, Sessions, Limits) runs on the writer still, as each holds
+  its own client, and so does the part of a read in a transaction (a thread's
+  gallery, kept as it is read); the feed and the watcher can move once the
+  ledger wakes them after the commit (`afterCommit`); each statement is a
+  round trip through the runtime's thread, so a read of many small statements
+  takes longer while that thread is busy, which the by-hand responsiveness run
+  should time on a store of the person's size, and the lane could send the
+  worker a few at once; and the coordinator's `list_tasks` and `read_task`
+  read pull requests on the writer.
 - **1.6 A desktop client derived from the RPC groups (M).** Hand-written code
   stays for the half-dozen calls that combine others; one feature at a time.
   Landed: the client makes a method of every call from the contract, and every
@@ -475,6 +505,7 @@ work in flight follows, rather than a refactor under it.
 | Listeners on Live in the runtime | 10 on 1 Dec, 7 after 2.2's second slice | `measures.json` |
 | Places that write a status | 27 node attempts on 1 Dec, 1 after 2.3's first slice; 21 attention requests, 12 tasks and 6 runs, 2, 1 and 1 after its second | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
+| Screens' reads on the writer | 27 on 1 Dec, 7 after 1.5's first slice | `measures.json` |
 | Presses in the window that wait on their answer | 151 (1 Dec), some on purpose; 140 after 1.8 | `measures.json` |
 | Tools defined outside `defineTool` | 170, of 162 names (1 Dec); none after 3.1, which the type holds; 9 still read their input as they go | the type, `tools.md` |
 | Quarantined tests | 12 | each run's summary |
@@ -523,7 +554,7 @@ work in flight follows, rather than a refactor under it.
   process's parts together. Left from it: the utility processes' messages,
   and schemas for what main is sent.
 - **Next:** 2.3's edges decided, so what the lifecycles forbid can be
-  refused; then 1.5, the rest of 2.2 and 2.4. 1.8 has landed, 2.3's
-  tasks, runs and attention requests, and 2.2's second slice: a session's
-  end and a call set aside on FollowUps, the coordinator's drafts kept, and
-  done work swept (above).
+  refused; then the rest of 1.5, of 2.2, and 2.4. 1.8 has landed, 1.5's
+  first slice, 2.3's tasks, runs and attention requests, and 2.2's second
+  slice: a session's end and a call set aside on FollowUps, the coordinator's
+  drafts kept, and done work swept (above).
