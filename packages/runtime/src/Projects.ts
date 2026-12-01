@@ -64,6 +64,7 @@ import { seedRules } from './Policies'
 import { linkTask } from './automated'
 import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
+import { moveRun } from './runStates'
 import { indexTask } from './searchRows'
 import { setupOf, Setups } from './Setups'
 import { recordedOf } from './recordedSetup'
@@ -1614,7 +1615,7 @@ export class Projects extends Context.Service<
                   SELECT id, 'run_attempts' AS kind FROM run_attempts WHERE run_id = ${runRow.id} AND state = 'active'
                   UNION ALL SELECT id, 'workflow_executions' AS kind FROM workflow_executions WHERE run_id = ${runRow.id} AND state = 'running'`
                 for (const row of live) yield* change(row.kind, row.id, { state: 'cancelled', endedAt: at })
-                const revision = yield* change('runs', runRow.id, { state: 'cancelled', endedAt: at })
+                const revision = yield* moveRun(runRow.id, { to: 'cancelled', set: { endedAt: at }, by: 'Projects.remove' })
                 yield* fact({
                   projectId: project.id,
                   aggregateType: 'run',

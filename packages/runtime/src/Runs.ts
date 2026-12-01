@@ -83,6 +83,7 @@ import {
 import { PlanParameters, type PlanStep, type TaskEnd, type TaskEnding } from './planParameters'
 import { type Placed, makeRunRecovery } from './runRecovery'
 import { makeRunShipping } from './runShipping'
+import { moveRun } from './runStates'
 import { makeRunTools } from './runTools'
 import { Sessions } from './Sessions'
 import { type GiveUp, watchStalls } from './Stalls'
@@ -695,7 +696,7 @@ export class Runs extends Context.Service<
           const at = yield* timestamp
           yield* change('run_attempts', run.runAttemptId, { state, endedAt: at })
           yield* change('workflow_executions', run.executionId, { state, endedAt: at })
-          const revision = yield* change('runs', run.runId, { state, endedAt: at })
+          const revision = yield* moveRun(run.runId, { to: state, set: { endedAt: at }, by: 'Runs.ends' })
           yield* fact({
             projectId: run.projectId,
             aggregateType: 'run',
@@ -3517,7 +3518,7 @@ export class Runs extends Context.Service<
             yield* change('run_attempts', current.runAttemptId, { state: 'interrupted', endedAt: at })
             yield* change('workflow_executions', current.executionId, { state: 'cancelled', endedAt: at })
             // Detached from its plan, which waits to be started: a start makes its run anew.
-            const revision = yield* change('runs', current.runId, { state: 'cancelled', endedAt: at, planId: null })
+            const revision = yield* moveRun(current.runId, { to: 'cancelled', set: { endedAt: at, planId: null }, by: 'Runs.unstart' })
             yield* fact({
               projectId: current.projectId,
               aggregateType: 'run',

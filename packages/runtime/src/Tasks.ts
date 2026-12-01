@@ -1,15 +1,5 @@
 import { pauseTaskGoal } from './threadGoals'
-import {
-  type CommandEnvelope,
-  Ids,
-  newId,
-  type ProjectId,
-  RunState,
-  runLifecycle,
-  TaskState,
-  taskLifecycle,
-  transition,
-} from '@althar/domain'
+import { type CommandEnvelope, Ids, newId, type ProjectId, RunState, TaskState, taskLifecycle, transition } from '@althar/domain'
 import type { OnePressAction } from '@althar/contracts'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
@@ -32,6 +22,7 @@ import { moveTask } from './taskStates'
 import { retitleTask } from './taskTitle'
 import { Runs } from './Runs'
 import type { Lead } from './runRecords'
+import { moveRun } from './runStates'
 import { PlanParameters } from './planParameters'
 import { Sessions } from './Sessions'
 import { LeftBehind } from './LeftBehind'
@@ -353,8 +344,7 @@ export class Tasks extends Context.Service<
           const active = yield* sql<{ id: string }>`SELECT id FROM run_attempts WHERE run_id = ${run.id} AND state = 'active'`
           for (const attempt of active) yield* change('run_attempts', attempt.id, { state: 'interrupted', endedAt: at })
           if (run.state !== 'running') return
-          const state = yield* transition(runLifecycle, 'running', 'suspended')
-          const revision = yield* change('runs', run.id, { state })
+          const revision = yield* moveRun(run.id, { to: 'suspended', by: 'Tasks.suspend' })
           yield* fact({
             projectId: run.projectId,
             aggregateType: 'run',

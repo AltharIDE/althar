@@ -45,6 +45,7 @@ import {
   unlessStopped,
 } from './runRecords'
 import { PlanParameters, type PlanStep, type TaskEnd, farOf } from './planParameters'
+import { moveRun } from './runStates'
 import type { Sessions } from './Sessions'
 import { type MergeStanding, mergeStandingOf, reviewsBeforeShip, taskShipRoute } from './shipRoute'
 import { moveTask } from './taskStates'
@@ -932,7 +933,7 @@ export const makeRunShipping = (dependencies: RunShippingDependencies) => {
               for (const attempt of active) yield* change('run_attempts', attempt.id, { state: 'interrupted', endedAt: at })
               const executions = yield* sql<{ id: string }>`SELECT id FROM workflow_executions WHERE run_id = ${last.id}`
               for (const execution of executions) yield* change('workflow_executions', execution.id, { state: 'cancelled', endedAt: at })
-              const revision = yield* change('runs', last.id, { state: 'cancelled', endedAt: at })
+              const revision = yield* moveRun(last.id, { to: 'cancelled', set: { endedAt: at }, by: 'runShipping.ship' })
               yield* fact({
                 projectId: task.projectId,
                 aggregateType: 'run',
