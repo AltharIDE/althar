@@ -65,7 +65,8 @@ const made = (error: unknown): unknown => {
   if ((BARE as ReadonlyArray<unknown>).includes(tag)) return { _tag: tag }
   switch (tag) {
     case 'NotFound': {
-      const what = gone[text(error, 'kind')]
+      const kind = text(error, 'kind')
+      const what = Object.hasOwn(gone, kind) ? gone[kind] : undefined
       return { _tag: tag, ...(what === undefined ? {} : { what }) }
     }
     case 'TaskRefused':
