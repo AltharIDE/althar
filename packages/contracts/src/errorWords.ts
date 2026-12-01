@@ -1,5 +1,7 @@
+import { Option, Schema } from 'effect'
+
 import { ApiError } from './api/shared'
-import type { ErrorCode } from './errorCodes'
+import { ErrorCode, type SentCode } from './errorCodes'
 
 /*
  * What a client says went wrong, from the code it was sent (errorCodes.ts), in the interface's words
@@ -200,5 +202,23 @@ type Besides = Partial<Pick<ApiError, 'reason' | 'why' | 'detail' | 'clientVersi
  * An error of a code, as a home or a client makes one: named by the code, or by the reason it had before codes, and
  * in the words a client says of it, for a client already released, which shows `message` as it is.
  */
-export const codedError = (code: ErrorCode, besides: Besides = {}): ApiError =>
+export const codedError = (code: SentCode, besides: Besides = {}): ApiError =>
   new ApiError({ reason: code._tag, ...besides, message: codeWords(code) ?? UNSAID, code })
+
+const encodesCode = Schema.encodeOption(ErrorCode)
+
+/**
+ * An error as it can be sent: without a code it can't send, as one read from a newer home's or a newer runtime's
+ * receipt that this release doesn't know, and with all else as it was, which its message says.
+ */
+export const sendable = (error: ApiError): ApiError =>
+  error.code === undefined || Option.isSome(encodesCode(error.code))
+    ? error
+    : new ApiError({
+        reason: error.reason,
+        message: error.message,
+        ...(error.why === undefined ? {} : { why: error.why }),
+        ...(error.detail === undefined ? {} : { detail: error.detail }),
+        ...(error.clientVersion === undefined ? {} : { clientVersion: error.clientVersion }),
+        ...(error.runtimeVersion === undefined ? {} : { runtimeVersion: error.runtimeVersion }),
+      })

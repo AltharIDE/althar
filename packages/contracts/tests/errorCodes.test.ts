@@ -15,6 +15,7 @@ import {
   errorWords,
   homeLacks,
   homeVersionRefusal,
+  sendable,
 } from '../src/index'
 import { clientProtocol, emitterPort, serverProtocol } from '../src/transport'
 
@@ -107,6 +108,30 @@ describe('an error across the wire', () => {
   it('is sent only as the contract lists it: never a code a client made of one it didn’t know', () => {
     assert.throws(() => Schema.encodeSync(ApiError)(new ApiError({ reason: 'x', message: 'y', code: { _tag: 'Unknown' } })))
     assert.throws(() => Schema.encodeSync(ErrorCode)({ _tag: 'TaskRefused', why: 'unknown' }))
+    // Nor can an error be made of one: its code is what can be sent.
+    const made = () => [
+      // @ts-expect-error a client's fallback for a code it didn't know is never sent
+      codedError({ _tag: 'Unknown' }),
+      // @ts-expect-error nor its fallback for a fact it didn't know
+      codedError({ _tag: 'TaskRefused', why: 'unknown' }),
+    ]
+    assert.isFunction(made)
+  })
+
+  it('goes without a code it can’t send, as one read from a newer home and not known here, and says the same', () => {
+    const read = Schema.decodeUnknownSync(ApiError)({
+      _tag: 'ApiError',
+      reason: 'PollClosed',
+      message: 'That poll is closed.',
+      detail: 'p1',
+      code: { _tag: 'PollClosed', poll: 'p1' },
+    })
+    assert.deepStrictEqual(read.code, { _tag: 'Unknown' })
+    const sent = Schema.encodeSync(ApiError)(sendable(read))
+    assert.deepStrictEqual(sent, { _tag: 'ApiError', reason: 'PollClosed', message: 'That poll is closed.', detail: 'p1' })
+    // One it can send goes as it is.
+    const merged = codedError({ _tag: 'TaskRefused', why: 'merged' })
+    assert.strictEqual(sendable(merged), merged)
   })
 })
 

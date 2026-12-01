@@ -152,6 +152,12 @@ export const ErrorCode = OpenUnion(
 )
 export type ErrorCode = typeof ErrorCode.Type
 
+/** A code with the fallbacks a client reads a code or a fact it doesn't know as taken out: what can be sent. */
+type Sent<C> = C extends unknown ? { readonly [K in keyof C]: Exclude<C[K], 'unknown'> } : never
+
+/** A code as a home or a client sends it: a member the contract lists, with facts it lists, never what a client made of one it didn't know. */
+export type SentCode = Sent<Exclude<ErrorCode, { readonly _tag: 'Unknown' }>>
+
 /**
  * A code as a client reads it in an error: one that doesn't read, as a known one with facts of another shape, is one
  * it doesn't know. A code never costs a client the error it comes in, which it says by its message.

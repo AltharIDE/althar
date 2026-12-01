@@ -1,4 +1,4 @@
-import { ErrorCode } from '@althar/contracts'
+import { ErrorCode, type SentCode } from '@althar/contracts'
 import { Option, Schema } from 'effect'
 
 /*
@@ -100,7 +100,7 @@ const listed = Schema.encodeUnknownOption(ErrorCode)
  * The code of an error a client is told of, where it has one. An error of a coded tag whose facts the contract doesn't
  * list (a why added to the runtime's error and not to the code) has none, and is said by its message.
  */
-export const codeOf = (error: unknown): ErrorCode | undefined => {
+export const codeOf = (error: unknown): SentCode | undefined => {
   const code = made(error)
-  return code !== undefined && Option.isSome(listed(code)) ? (code as ErrorCode) : undefined
+  return code !== undefined && Option.isSome(listed(code)) ? (code as SentCode) : undefined
 }
