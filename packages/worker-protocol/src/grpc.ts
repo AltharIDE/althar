@@ -42,6 +42,11 @@ interface HomeWorkerTransport {
   readonly workerForCertificate: (fingerprint: string) => string | undefined
   /** Whether the person removed the worker of this fingerprint, and it hasn't been added again since. */
   readonly workerRemoved?: (fingerprint: string) => boolean
+  /**
+   * Whether a call failed only because another connection held the ledger for a moment, as an operator's command does
+   * from its own process: the frame is taken again shortly, rather than end the exchange and a run it granted with it.
+   */
+  readonly busy?: (error: unknown) => boolean
   readonly agentWorkers?: AgentWorkerPool
   readonly diagnostics?: {
     readonly cancellationRequested?: (workerId: string, attemptId: string, fence: string) => boolean
@@ -63,6 +68,8 @@ const DIAGNOSTIC_RUNTIME_MS = 3_000
 const MAX_DIAGNOSTIC_RENEWALS = 8
 const MAX_DIAGNOSTIC_LOG_CHUNKS = 16
 const MAX_PROJECT_LOG_CHUNKS = 1024
+/** As often as an operator's command asks a busy ledger again. */
+const LEDGER_RETRY_MS = 25
 const frame = (payload: HomeFrame['payload']) => Buffer.from(toBinary(HomeFrameSchema, create(HomeFrameSchema, { payload })))
 
 export const workerCertificateFingerprint = (der: Uint8Array): string => createHash('sha256').update(der).digest('hex')
@@ -133,6 +140,10 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         let cancellationSent = false
         let execution: { until: number; budget: number; sequence: number } | undefined
         let finished = false
+        // The worker's frames in the order they came, and `undefined` once it ended its side; the first waits while the ledger is busy.
+        const waiting: Array<Buffer | undefined> = []
+        let retry: ReturnType<typeof setTimeout> | undefined
+        let busySince: number | undefined
         const reject = (code: status, message: string): void => {
           if (finished) return
           finished = true
@@ -148,6 +159,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         const clear = (): void => clearTimeout(timer)
         const release = (): void => {
           clear()
+          clearTimeout(retry)
           if (ownsStream && workerId !== undefined) connected.delete(workerId)
           ownsStream = false
         }
@@ -159,6 +171,7 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
         call.once('error', release)
         const receive = (bytes: Buffer): void => {
           if (finished) return
+          const hello = workerId === undefined
           try {
             const enrolled = enrolledNow()
             if (!enrolled || (workerId !== undefined && workerId !== enrolled)) {
@@ -208,10 +221,10 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
             }
             if (payload.case === 'diagnosticClaim') {
               if (askedToStart || offer.claimableForMs === 0) return reject(status.FAILED_PRECONDITION, 'This attempt cannot start again')
-              askedToStart = true
               const { attemptId, fence } = offer
               const at = performance.now()
               const runForMs = diagnostics.claim(workerId, attemptId, fence, supportsRenewal ? DIAGNOSTIC_RENEWAL_MS : undefined)
+              askedToStart = true
               if (runForMs === 0) return reject(status.FAILED_PRECONDITION, 'The start lease is no longer available')
               if (supportsRenewal)
                 execution = {
@@ -298,11 +311,36 @@ export const bindWorkerHandshake = async (address: string, home: HomeWorkerTrans
               reject(code, error.message)
               return
             }
+            // After the hello, a frame changes nothing before the ledger has answered it: one the ledger was busy for is
+            // taken again shortly, off the event loop, for as long as a grant lasts. Its own checks still end a grant that
+            // ran out meanwhile.
+            if (!hello && home.busy?.(error) && performance.now() - (busySince ??= performance.now()) < DIAGNOSTIC_RENEWAL_MS) {
+              retry = setTimeout(take, LEDGER_RETRY_MS)
+              return
+            }
             reject(status.INTERNAL, 'Could not complete the worker exchange')
           }
         }
-        call.on('data', receive)
-        call.once('end', () => reject(status.INVALID_ARGUMENT, 'The worker exchange ended before completion'))
+        const take = (): void => {
+          retry = undefined
+          while (!finished && waiting.length > 0) {
+            const bytes = waiting[0]
+            if (bytes === undefined) return reject(status.INVALID_ARGUMENT, 'The worker exchange ended before completion')
+            receive(bytes)
+            if (retry !== undefined) return
+            waiting.shift()
+            busySince = undefined
+          }
+        }
+        // In order: frames that come while one waits for the ledger wait behind it.
+        call.on('data', (bytes: Buffer) => {
+          waiting.push(bytes)
+          if (retry === undefined) take()
+        })
+        call.once('end', () => {
+          waiting.push(undefined)
+          if (retry === undefined) take()
+        })
       },
     },
   )

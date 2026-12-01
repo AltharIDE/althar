@@ -12,7 +12,7 @@ import { fileErrorCode, PrivateFileError, readPrivate, writePrivate } from '../p
 import { WorkerHomeError } from './errors'
 import { homeAddresses, SERVER_NAME, workerAuthority } from './authority'
 import { keyFingerprint, workerCodes, type WorkerGrant } from './codes'
-import { openWorkerStore, type EnrolledWorker } from './store'
+import { ledgerBusy, openWorkerStore, type EnrolledWorker } from './store'
 
 export interface WorkerHomePaths {
   readonly profile: string
@@ -205,6 +205,7 @@ const startListener = async (
         ...tls,
         workerForCertificate: store.workerForCertificate,
         workerRemoved: store.workerRemoved,
+        busy: ledgerBusy,
         diagnostics: store,
         agentWorkers,
       })

@@ -586,7 +586,8 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
   }
 }
 
-const ledgerBusy = (error: unknown): boolean =>
+/** Whether another connection held the ledger: the operator's call retries, and the live listener takes its frame again. */
+export const ledgerBusy = (error: unknown): boolean =>
   fileErrorCode(error) === 'ERR_SQLITE_ERROR' &&
   typeof error === 'object' &&
   error !== null &&
