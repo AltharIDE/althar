@@ -138,8 +138,13 @@ The link keeps itself up on Effect's clock. Each side pings every
 relinks with full-jitter backoff, anywhere up to 1 s and doubling to 60 s,
 reset once a link has held a minute. `draining` relinks at once, with the
 backoff reset, and stays off that node for five minutes; the drained link
-keeps the phones on it until the node closes it, or 90 s. `displaced` is
-told as an event and the home waits a minute. A GOAWAY is not a reason: HTTP/2
+keeps the phones on it until the node closes it, or 90 s, four such links at
+most. A link drained within ten seconds of its welcome counts as lost for
+the backoff, so no relay can keep a home relinking without a pause. A relay
+that opens no control stream within ten seconds is dropped. `displaced` is
+told as an event and the home waits a minute; a link's first ending stands,
+so `displaced` on a link already draining, which the home's own new link
+elsewhere causes, is nothing. A GOAWAY is not a reason: HTTP/2
 may send it ahead of the message that says why, so the link waits two
 seconds for that. Regions are tried in the pass's order. Closing the scope
 closes the link and anything retiring.
