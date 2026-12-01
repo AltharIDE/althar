@@ -27,8 +27,8 @@ import type { useAgentTools } from './useAgentTools'
 export const fromThisComputerText = {
   missing: (names: ReadonlyArray<string>, home: string) => `On ${device.this}, not on ${home}: ${namesOf(names)}`,
   adding: (names: ReadonlyArray<string>, home: string) => `Adding ${namesOf(names)} to ${home}`,
-  servers: 'Each goes as your agents keep it here, tokens included.',
-  skills: 'Each from GitHub, at the version you approved here.',
+  servers: (count: number) => `${count === 1 ? 'It goes' : 'Each goes'} as your agents keep it here, tokens included.`,
+  skills: (count: number) => `${count === 1 ? 'From' : 'Each from'} GitHub, at the version you approved here.`,
   add: (count: number, home: string) => (count === 1 ? `Add it to ${home}` : `Add them to ${home}`),
   /** A skill whose commit GitHub no longer gives as it was approved here. */
   changed: (name: string) => `${name} isn’t on GitHub as you approved it here, so it wasn’t added.`,
@@ -74,7 +74,15 @@ const useHere = <A,>(key: string, read: (() => Promise<ReadonlyArray<A>>) | unde
 }
 
 /** The line: what's here and not there, and adding it there, said at once as it goes and in words where one didn't. */
-function Line({ missing, about, add }: { missing: ReadonlyArray<string>; about: string; add: () => Promise<ReadonlyArray<string>> }) {
+function Line({
+  missing,
+  about,
+  add,
+}: {
+  missing: ReadonlyArray<string>
+  about: (count: number) => string
+  add: () => Promise<ReadonlyArray<string>>
+}) {
   const { name: home } = useHomeName()
   const [adding, setAdding] = useState<ReadonlyArray<string>>([])
   const [failed, setFailed] = useState<string | null>(null)
@@ -95,7 +103,7 @@ function Line({ missing, about, add }: { missing: ReadonlyArray<string>; about: 
       className={s.fromHere}
     >
       <span className={s.fromHereRow}>
-        <span>{failed ?? about}</span>
+        <span>{failed ?? about(names.length)}</span>
         {missing.length > 0 && adding.length === 0 && (
           <Button size="small" onClick={press}>
             {fromThisComputerText.add(missing.length, home)}
