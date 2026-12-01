@@ -6,8 +6,9 @@ import type { Worker } from 'node:worker_threads'
 
 import { until } from '@althar/testing/effect'
 import { assert, describe, it } from '@effect/vitest'
-import { Deferred, Duration, Effect, Fiber, Layer } from 'effect'
+import { Deferred, Duration, Effect, Fiber, Layer, Logger, References } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import * as Database from '../src/Database'
 import { lane, reader, type Readers } from '../src/readLane'
@@ -25,6 +26,18 @@ const onDisk = <A, E>(
   ).pipe(Effect.ensuring(Effect.sync(() => rmSync(folder, { recursive: true, force: true }))))
 }
 
+/** What was logged: each line's words and what it was annotated with. */
+const logged = () => {
+  const lines: Array<{ readonly message: string; readonly annotations: Readonly<Record<string, unknown>> }> = []
+  const logger = Logger.make((options) =>
+    lines.push({
+      message: Array.isArray(options.message) ? options.message.map(String).join(' ') : String(options.message),
+      annotations: { ...options.fiber.getRef(References.CurrentLogAnnotations) },
+    }),
+  )
+  return { lines, layer: Logger.layer([logger]) }
+}
+
 /** A statement that keeps a reader busy a while: it counts to three million. */
 const SLOW = 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3000000) SELECT count(*) AS n FROM c'
 
@@ -35,7 +48,7 @@ const ownLane = <A, E, R>(
 ) => {
   const workers: Array<Worker> = []
   const readers: Readers = { filename, busyTimeout: 5000, keep: 2000 }
-  const one = lane(readers, (given) => {
+  const one = lane('test', readers, (given) => {
     const started = reader(given)
     workers.push(started)
     return started
@@ -187,14 +200,21 @@ describe('the separate read connections', () => {
     onDisk((filename) =>
       ownLane(filename, (one) =>
         Effect.gen(function* () {
-          // A slow statement runs; one behind it is given up while it waits, then the slow one while it runs.
+          // A slow statement runs, with as many more sent to the worker behind it as it takes at once, and one past them
+          // waits in the lane: that one is given up while it waits, and the slow one while it runs.
           const slow = yield* Effect.forkChild(one.run(SLOW, []))
+          yield* Effect.yieldNow
+          const sent = yield* Effect.forEach([10, 11, 12, 13, 14, 15, 16], (n) => Effect.forkChild(one.run(`SELECT ${n} AS n`, [])))
           yield* Effect.yieldNow
           const behind = yield* Effect.forkChild(one.run('SELECT 2 AS n', []))
           yield* Effect.yieldNow
           yield* Fiber.interrupt(behind)
           yield* Fiber.interrupt(slow)
-          // The next is answered with its own rows, once the slow one's late answer has gone nowhere.
+          // Those sent are answered with their own rows, and so is the next, once the slow one's late answer has gone nowhere.
+          assert.deepEqual(
+            yield* Effect.forEach(sent, (fiber) => Effect.map(Fiber.join(fiber), ([row]) => row?.['n'])),
+            [10, 11, 12, 13, 14, 15, 16],
+          )
           assert.deepEqual(yield* one.run('SELECT 3 AS n', []), [{ n: 3 }])
           assert.deepEqual(yield* one.run('SELECT 4 AS n', []), [{ n: 4 }])
         }),
@@ -202,11 +222,13 @@ describe('the separate read connections', () => {
     ),
   )
 
-  it.live('fail a read whose worker stops under it, and start a new one for the next', () =>
-    onDisk((filename) =>
+  it.live('fail the reads whose worker stops under them, say so once, and start a new one for the next', () => {
+    const { lines, layer } = logged()
+    return onDisk((filename) =>
       ownLane(filename, (one, workers) =>
         Effect.gen(function* () {
           const slow = yield* Effect.forkChild(one.run(SLOW, []))
+          const behind = yield* Effect.forkChild(one.run('SELECT 2 AS n', []))
           yield* until(
             Effect.sync(() => workers.length),
             (started) => started === 1,
@@ -215,12 +237,49 @@ describe('the separate read connections', () => {
           yield* Effect.promise(() => workers[0]!.terminate())
           const stopped: SqlError.SqlError = yield* Effect.flip(Fiber.join(slow))
           assert.match(String(stopped.reason.cause), /stopped/)
+          assert.strictEqual((yield* Effect.flip(Fiber.join(behind)))._tag, 'SqlError')
           assert.deepEqual(yield* one.run('SELECT 1 AS n', []), [{ n: 1 }])
           assert.lengthOf(workers, 2)
+          assert.deepEqual(
+            lines.filter((line) => line.message.startsWith('A store reader stopped')).map((line) => line.annotations),
+            [{ lane: 'test' }],
+          )
         }),
       ),
-    ),
-  )
+    ).pipe(Effect.provide(layer))
+  })
+
+  it.effect('say in the log a read that waited long for room, once in a while', () => {
+    const { lines, layer } = logged()
+    const waits = () => lines.filter((line) => line.message === 'A read waited for room on a store reader').map((line) => line.annotations)
+    return onDisk((filename) =>
+      ownLane(filename, (one) =>
+        Effect.gen(function* () {
+          // The lane full behind a slow statement, a read past it waits for room, a second by the clock, then is answered.
+          const pastFull = (adjust: Duration.Input) =>
+            Effect.gen(function* () {
+              const full = yield* Effect.forEach(
+                Array.from({ length: 32 }, (_, index) => (index === 0 ? SLOW : `SELECT ${index} AS n`)),
+                (query) => Effect.forkChild(one.run(query, [])),
+              )
+              yield* Effect.yieldNow
+              const past = yield* Effect.forkChild(one.run('SELECT 0 AS n', []))
+              yield* Effect.yieldNow
+              yield* TestClock.adjust(adjust)
+              assert.deepEqual(yield* Fiber.join(past), [{ n: 0 }])
+              yield* Effect.forEach(full, Fiber.join, { discard: true })
+            })
+          yield* pastFull('1 second')
+          assert.deepEqual(waits(), [{ lane: 'test', waited_ms: 1000 }])
+          // Another a moment after isn't said again; one once a while has passed is.
+          yield* pastFull('1 second')
+          assert.lengthOf(waits(), 1)
+          yield* pastFull('5 seconds')
+          assert.deepEqual(waits().at(-1), { lane: 'test', waited_ms: 5000 })
+        }),
+      ),
+    ).pipe(Effect.provide(layer))
+  })
 
   it.live('say where the store stands, alike until something is committed, and wait as long for a lock as the writer', () =>
     onDisk(
