@@ -1,7 +1,8 @@
 import { join } from 'node:path'
 
-import { BrowserWindow, Menu, nativeImage, nativeTheme, type Rectangle, screen, Tray } from 'electron'
+import { app, BrowserWindow, Menu, nativeImage, nativeTheme, type Rectangle, screen, Tray } from 'electron'
 
+import { openFromEdge } from './bringForward'
 import { darkPanel, followDesktopScheme, readSystemUsesLightTheme, type Scheme } from './colorScheme'
 import { RAISED } from './windowOptions'
 import {
@@ -9,6 +10,7 @@ import {
   type EdgePlace,
   edgeIn,
   findNotch,
+  isEdgePlace,
   markFile,
   type Notch,
   pointerOn,
@@ -17,7 +19,7 @@ import {
   trayItems,
   writeEdge,
 } from './edge'
-import { tell } from './ipc'
+import { answer, hear, tell } from './ipc'
 
 /*
  * The edge of the screen, drawn (edge.ts holds the choice and finds the
@@ -423,5 +425,74 @@ export const startEdge = (host: EdgeHost): Edge => {
       inFront = front
       apply()
     },
+  }
+}
+
+/** How long focus settles, moving between Althar's windows, before the edge hears whether Althar is in front. */
+const FOCUS_SETTLE = 120
+
+export interface EdgeOptions {
+  /** Brings Althar's window forward on a thread, as the edge asks. */
+  readonly openThread: (threadId: string) => void
+  /** Brings Althar's window forward as it was. */
+  readonly bringForward: () => void
+  /** Whether one of Althar's windows has focus, on any screen. */
+  readonly inFront: () => boolean
+}
+
+/**
+ * The edge as main holds it: the window's channels for it from the start (where it shows, and its pages' own word on
+ * where they draw and what to open in the window), and the edge itself once the app is ready.
+ */
+export const holdEdge = (options: EdgeOptions) => {
+  let edge: Edge | undefined
+  // Where Althar shows while the person is in another app, and what this computer has room for: a notch to choose the island by, a tray.
+  answer('althar:edge', () => edge?.state() ?? null)
+  answer('althar:set-edge', async (_event, place: unknown) => {
+    if (!isEdgePlace(place)) throw new Error(`Althar can't show at ${String(place)}.`)
+    await edge?.choose(place)
+  })
+  // From an edge page: where the island draws, how tall the menu bar's sheet is, and what to open in the window.
+  hear('althar:edge-drawn', (event, rect: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (window === null || typeof rect !== 'object' || rect === null) return
+    const { x, y, width, height } = rect as Record<string, unknown>
+    if ([x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n)))
+      edge?.drawn(window, { x: x as number, y: y as number, width: width as number, height: height as number })
+  })
+  hear('althar:edge-size', (event, height: unknown) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (window !== null && typeof height === 'number') edge?.sized(window, height)
+  })
+  hear('althar:edge-open', (_event, threadId: unknown) => {
+    openFromEdge(
+      () => {
+        if (typeof threadId === 'string' && threadId !== '') options.openThread(threadId)
+        else options.bringForward()
+      },
+      () => edge?.settle(),
+    )
+  })
+  return {
+    /** Draws the edge, once the app is ready, and has it step aside while one of Althar's windows has focus. */
+    start: (host: EdgeHost) => {
+      edge = startEdge(host)
+      // The edge is for while the person is in another app: it steps aside while one of Althar's windows has focus, on any screen.
+      // Moving between Althar's windows blurs one before the other has focus, so it settles first.
+      let focusing: ReturnType<typeof setTimeout> | undefined
+      const focusChanged = () => {
+        clearTimeout(focusing)
+        focusing = setTimeout(() => {
+          edge?.front(options.inFront())
+        }, FOCUS_SETTLE)
+      }
+      app.on('browser-window-focus', focusChanged)
+      app.on('browser-window-blur', focusChanged)
+      focusChanged()
+    },
+    /** How many calls wait on the person: the menu bar's mark gets its dot. */
+    waiting: (count: number) => edge?.waiting(count),
+    /** Where it is, once it is drawn; nothing before. */
+    state: () => edge?.state(),
   }
 }

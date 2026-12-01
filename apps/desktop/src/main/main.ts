@@ -7,21 +7,17 @@ import { locations as locationsOf } from './locations'
 import { startHomeConnections } from './homes/main'
 
 import { FIRST_CHROME_WAIT } from './desktopChrome'
-import { keepingAwake } from './awake'
-import { openFromEdge } from './bringForward'
 import { startDictation } from './dictation'
-import { isEdgePlace } from './edge'
-import { type Edge, startEdge } from './edgeWindows'
+import { holdEdge } from './edgeWindows'
 import { startAtLogin, startedAtLogin, startLaunch } from './launch'
 import { startLogs } from './logs'
-import { setAppMenu } from './menu'
-import { dockCount, notificationsShown, soundOf, tells } from './notify'
+import { showMenu } from './menu'
 import { idle, isQuitAnswer, type QuitAnswer, type QuitQuestion, type Work, workIn } from './quitWork'
 import { writeAppPreference } from './preferences'
 import { holdPreferences } from './heldPreferences'
 import { followAppearance } from './appearance'
 import { PICTURE_SCHEME } from './pictureAddress'
-import { CANVAS_SCHEME, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
+import { CANVAS_SCHEME, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
 import { downloadBoard, downloadCanvas } from './canvases/download'
 import { handleCanvases } from './canvases/ipc'
 import { canvasTokens } from './canvases/tokens'
@@ -35,10 +31,11 @@ import type { Shot } from '@althar/runtime'
 import { pageWindow } from './screenshotWindow'
 import { takeScreenshot } from './screenshots'
 import { startReports } from './report/reports'
-import { checkNow, startUpdates } from './updater'
-import type { UpdateGlance, Updates } from './updates'
+import { holdUpdates } from './updater'
+import type { UpdateGlance } from './updates'
 import { startUsage } from './usage'
 import { startCrashReports } from './crashes'
+import { startAttention } from './attention'
 import { answerFolders } from './folders'
 import { answerPlaces, taskFoldersAtStart } from './places'
 import { answerSeals } from './sealing'
@@ -55,11 +52,9 @@ import {
   app,
   BrowserWindow,
   crashReporter,
-  Menu,
   globalShortcut,
   Notification,
   powerMonitor,
-  powerSaveBlocker,
   protocol,
   safeStorage,
   screen,
@@ -68,9 +63,8 @@ import {
   type UtilityProcess,
 } from 'electron'
 
-import { appMenu } from './windowOptions'
 import { startWindows } from './windows'
-import { answer, hear, hearOnce, stopHearing, tell } from './ipc'
+import { hearOnce, stopHearing, tell } from './ipc'
 import { protectConnectionCredential, passwordStore, sealsWithPortal, withPortalFeature } from './keyring'
 
 /*
@@ -106,8 +100,6 @@ import { protectConnectionCredential, passwordStore, sealsWithPortal, withPortal
 const here = import.meta.dirname
 
 const SHUTDOWN_GRACE = 20_000
-/** How long focus settles, moving between Althar's windows, before the edge hears whether Althar is in front. */
-const FOCUS_SETTLE = 120
 
 let quitting = false
 /* The person has said Quit, or nothing is at work: the runtime may be asked to stop. */
@@ -224,22 +216,6 @@ protocol.registerSchemesAsPrivileged([
   { scheme: WORKER_PREVIEW_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ])
 
-/* Notifications the person may still click: kept, so they aren't collected before then. */
-const shown = notificationsShown<Notification>()
-
-/* The Mac held awake while work runs, by the app-suspension blocker: the display may still sleep. */
-const awake = keepingAwake({
-  hold: () => powerSaveBlocker.start('prevent-app-suspension'),
-  release: (id) => powerSaveBlocker.stop(id),
-  onBattery: () => powerMonitor.isOnBatteryPower(),
-})
-
-/* Updates, in a packaged app only: its windows hear when one is ready to install. */
-let updates: Updates | undefined
-
-/* How many things wait, as the runtime last said, for the Dock's count as it is turned on and off. */
-let waiting = 0
-
 /* Light, dark or as the system is, and on Linux the desktop's scheme followed for it (appearance.ts). */
 const appearance = followAppearance(
   () => preferences.now().appearance,
@@ -251,19 +227,28 @@ const preferences = holdPreferences({
   profile: () => locations().profile,
   read: (kept) => {
     keepingOn = kept.keepWorkingOnClose
-    awake.wants(kept)
+    attention.wants(kept)
     appearance.apply()
     // A count the runtime gave before the file was read is shown again as the person has it.
-    if (waiting > 0) app.setBadgeCount(dockCount(waiting, kept))
+    if (attention.waiting() > 0) attention.count(kept)
   },
   changed: (key, now) => {
     if (key === 'openAtLogin') startAtLogin(now.openAtLogin)
     if (key === 'keepWorkingOnClose') keepingOn = now.keepWorkingOnClose
-    awake.wants(now)
+    attention.wants(now)
     if (key === 'appearance') appearance.apply()
     if (key === 'showLoad') runtime.meter()
-    app.setBadgeCount(dockCount(waiting, now))
+    attention.count(now)
   },
+})
+
+/* What the runtime says needs the person, outside the window, and the Mac kept awake while work runs (attention.ts). */
+const attention = startAttention({
+  preferences,
+  onThisComputer: (id) => onThisComputer(id),
+  openThread: (threadId) => windows.openThread(threadId),
+  working: (now) => updates.working(now),
+  waiting: (count) => edge.waiting(count),
 })
 
 /* Anonymous usage data from this launch, while the person's switch is on (usage.ts). */
@@ -307,7 +292,6 @@ const windows = startWindows({
   opened: usage.windowOpened,
   preview: (window, url) => worker.preview(window, url),
 })
-let edge: Edge | undefined
 
 /* The pages beside the conversations (browser/pages.ts), once the app is ready. */
 let pages: Pages | undefined
@@ -337,7 +321,7 @@ const runtime = runtimeProcess({
   mark: launch.mark,
   firstScreenDrawn: launch.drawn,
   preferences,
-  nudged: (event) => nudged(event),
+  nudged: attention.heard,
   usage: usage.record,
   crashed: crashes.report,
   sendersStopped: () => sendersStopped(),
@@ -393,48 +377,7 @@ for (const type of ['computer', 'computer-cancel', 'computer-turn-ended'])
       })
   })
 runtime.gone(() => computerConnection.stop('The task runtime stopped.'))
-// Nothing runs without the runtime; a new one says again.
-runtime.gone(() => {
-  awake.working(false)
-  updates?.working(false)
-})
-
-/**
- * What the runtime says needs the person: a notification of each kind they
- * want told, unless they are looking at the window, where it shows already;
- * and how many things wait, on the Dock while its count is on. Never for
- * progress. And whether any work runs, to keep the Mac awake by.
- */
-const nudged = (event: AttentionEvent) => {
-  if (event._tag === 'Working' && typeof event.working === 'boolean') {
-    // Nothing restarts into an update while work runs.
-    updates?.working(event.working)
-    return awake.working(event.working)
-  }
-  if (event._tag === 'Waiting' && typeof event.count === 'number') {
-    waiting = event.count
-    edge?.waiting(event.count)
-    return void app.setBadgeCount(dockCount(waiting, preferences.now()))
-  }
-  if (event._tag !== 'Nudge' || typeof event.title !== 'string' || typeof event.body !== 'string' || typeof event.threadId !== 'string')
-    return
-  const focused = BrowserWindow.getFocusedWindow()
-  if (
-    !tells(event.kind, preferences.now()) ||
-    (focused !== null && homes.state(focused.webContents.id).current.kind === 'local') ||
-    !Notification.isSupported()
-  )
-    return
-  const { threadId } = event
-  const notification = new Notification({ title: event.title, body: event.body, ...soundOf(preferences.now()) })
-  notification.on('click', () => {
-    shown.drop(threadId, notification)
-    windows.openThread(threadId)
-  })
-  notification.on('close', () => shown.drop(threadId, notification))
-  shown.add(threadId, notification)
-  notification.show()
-}
+runtime.gone(attention.stopped)
 
 /** Takes a screenshot an agent asked for, offscreen, and answers with it or why not (screenshots.ts). */
 const screenshot = (message: RuntimeMessage, child: UtilityProcess) => {
@@ -504,40 +447,14 @@ answerPlaces({
 /* What the window asks of the system around it: the Dock's icon, an editor's, alert sounds, a token on the clipboard (system.ts). */
 const system = answerSystem({ here, profile: () => locations().profile, onThisComputer })
 
-// An update ready to install, as a window shows it (null where the app doesn't update, as in development); and restarting into it, at the person's word, only while no work runs.
-answer('althar:update', () => updates?.glance() ?? null)
-answer('althar:update-restart', () => updates?.restart() ?? false)
-// About's Check for updates: the app menu's check, whose dialog says what it found.
-answer('althar:update-check', async () => {
-  if (updates !== undefined) await checkNow(updates)
-})
+/* Updates, in a packaged app only, once the app is ready (updater.ts). */
+const updates = holdUpdates()
 
-// Where Althar shows while the person is in another app, and what this computer has room for: a notch to choose the island by, a tray.
-answer('althar:edge', () => edge?.state() ?? null)
-answer('althar:set-edge', async (_event, place: unknown) => {
-  if (!isEdgePlace(place)) throw new Error(`Althar can't show at ${String(place)}.`)
-  await edge?.choose(place)
-})
-// From an edge page: where the island draws, how tall the menu bar's sheet is, and what to open in the window.
-hear('althar:edge-drawn', (event, rect: unknown) => {
-  const window = BrowserWindow.fromWebContents(event.sender)
-  if (window === null || typeof rect !== 'object' || rect === null) return
-  const { x, y, width, height } = rect as Record<string, unknown>
-  if ([x, y, width, height].every((n) => typeof n === 'number' && Number.isFinite(n)))
-    edge?.drawn(window, { x: x as number, y: y as number, width: width as number, height: height as number })
-})
-hear('althar:edge-size', (event, height: unknown) => {
-  const window = BrowserWindow.fromWebContents(event.sender)
-  if (window !== null && typeof height === 'number') edge?.sized(window, height)
-})
-hear('althar:edge-open', (_event, threadId: unknown) => {
-  openFromEdge(
-    () => {
-      if (typeof threadId === 'string' && threadId !== '') windows.openThread(threadId)
-      else windows.bringForward()
-    },
-    () => edge?.settle(),
-  )
+/* Althar at the edge of the screen, once the app is ready (edgeWindows.ts). */
+const edge = holdEdge({
+  openThread: (threadId) => windows.openThread(threadId),
+  bringForward: () => void windows.bringForward(),
+  inFront: windows.inFront,
 })
 
 void ready.then(() => {
@@ -631,38 +548,23 @@ void ready.then(() => {
   void preferences.read.then(() => pages?.moment('started')).catch(() => undefined)
   void system.showChosenIcon()
   // Plugged in or on battery changes whether the Mac is held awake.
-  powerMonitor.on('on-battery', awake.powerChanged)
-  powerMonitor.on('on-ac', awake.powerChanged)
-  // Linux may not say when the power source changes, so there it is looked at again each minute too.
-  if (process.platform === 'linux') setInterval(awake.powerChanged, 60_000).unref()
+  attention.followPower()
   if (!noRuntime) runtime.start()
   // A packaged app looks for updates, and tells every window as one is ready.
-  // electron-updater supports the Mac's zip, Windows' NSIS installer and the Linux AppImage; deb/rpm use their package managers.
-  if (
-    app.isPackaged &&
-    (process.platform === 'darwin' || process.platform === 'win32' || (process.platform === 'linux' && process.env.APPIMAGE !== undefined))
+  updates.start(
+    (glance: UpdateGlance) => {
+      for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:update', glance)
+    },
+    launch.background,
+    launch.mark,
   )
-    updates = startUpdates(
-      (glance: UpdateGlance) => {
-        for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) tell(window.webContents, 'althar:update', glance)
-      },
-      launch.background,
-      launch.mark,
-    )
-  // macOS keeps its system menu with the updater command, and Help → Report a Problem…, which opens the dialog in Althar's window, brought forward (report/reports.ts).
-  // Elsewhere the hidden app menu keeps zoom, full screen, quit and dev tools' accelerators; Report a problem is at the quick settings' foot and in Settings' About there.
-  if (process.platform === 'darwin') {
-    const checking = updates
-    setAppMenu({
-      name: app.name,
-      ...(checking === undefined ? {} : { checkForUpdates: () => void checkNow(checking) }),
-      report: () => tell(windows.bringForward().window.webContents, 'althar:report'),
-      homes: windows.showHomes,
-    })
-  } else {
-    const menu = appMenu(process.platform, !app.isPackaged, windows.showHomes)
-    if (menu !== null) Menu.setApplicationMenu(Menu.buildFromTemplate(menu))
-  }
+  showMenu({
+    name: app.name,
+    dev: !app.isPackaged,
+    checkForUpdates: updates.check(),
+    report: () => tell(windows.bringForward().window.webContents, 'althar:report'),
+    homes: windows.showHomes,
+  })
   // Opened at login, it starts in the background, with no window: the runtime and its automations run, and a window opens as the person asks.
   const background = startedAtLogin()
   if (background) launch.firstScreen()
@@ -688,7 +590,7 @@ void ready.then(() => {
     email: process.env.ALTHAR_REPORT_EMAIL ?? __ALTHAR_REPORT_EMAIL__,
     sent: () => usage.record({ name: 'problem_reported' }),
   })
-  edge = startEdge({
+  edge.start({
     profile: () => locations().profile,
     connect: runtime.connect,
     open: () => void windows.bringForward(),
@@ -699,18 +601,6 @@ void ready.then(() => {
     quiet,
     headless: process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'headless',
   })
-  // The edge is for while the person is in another app: it steps aside while one of Althar's windows has focus, on any screen.
-  // Moving between Althar's windows blurs one before the other has focus, so it settles first.
-  let focusing: ReturnType<typeof setTimeout> | undefined
-  const focusChanged = () => {
-    clearTimeout(focusing)
-    focusing = setTimeout(() => {
-      edge?.front(windows.inFront())
-    }, FOCUS_SETTLE)
-  }
-  app.on('browser-window-focus', focusChanged)
-  app.on('browser-window-blur', focusChanged)
-  focusChanged()
   app.on('activate', () => {
     if (windows.available().size === 0) windows.open()
   })
@@ -794,9 +684,9 @@ const askToQuit = async () => {
     if (early !== undefined) answer = early
     else if (!unknown && (work === null || idle(work))) answer = 'quit'
     else {
-      const place = await edge?.state()
+      const place = await edge.state()
       const background = place !== undefined && (place.place === 'island' || place.tray)
-      answer = await askInWindow({ work: work ?? NOT_COUNTED, background, update: updates?.glance().ready ?? null }, asked)
+      answer = await askInWindow({ work: work ?? NOT_COUNTED, background, update: updates.ready() }, asked)
     }
     if (answer === 'quit') {
       preferences.hold({ keepWorkingOnClose: false })
