@@ -89,7 +89,16 @@ The ways in:
 
 - **The service's own browser sign-in,** where Althar's app is set up for
   it: GitHub through Althar's GitHub App by device flow, GitLab by device
-  flow, Linear by OAuth with PKCE, Trello through its authorize page.
+  flow, Linear and Trello by OAuth with PKCE, back to the loopback address
+  `http://127.0.0.1:47821/callback`. Trello's is OAuth 2.0 on Atlassian's
+  sign-in, for Althar's app on Trello: a public client with no secret, its
+  id `ALTHAR_TRELLO_CLIENT_ID` as the others' are, and not a Power-Up, so
+  one sign-in reaches every workspace the person is in. It asks for
+  `read:board:trello`, `write:board:trello`, `read:member:trello` and
+  `offline_access`. Its token lasts an hour and renews itself; each
+  refresh token is spent once and lasts 90 days, so a connection unused
+  for 90 days, or whose refresh token was spent and its successor lost,
+  is signed in again.
 - **`gh`'s or `glab`'s sign-in, copied,** where the tool is signed in to
   that instance here and its token answers. Althar keeps its own copy in
   its keychain, so `gh auth logout` doesn't stop a task midway. Signing
@@ -99,7 +108,10 @@ The ways in:
   classic token on a company's own GitHub). The token is noticed on the
   clipboard as the window comes back, and pasting is always offered.
   Jira, Bitbucket, and a self-hosted server whose admin hasn't registered
-  Althar always go this way.
+  Althar always go this way. Trello's is the person's own Power-Up key
+  with a token made for it on Trello's authorize page: offered beside
+  Althar's app, and alone in a build without its id. Connections made this
+  way keep working as they are.
 - **A company's own server, by its address,** filled in from the projects'
   remotes. Each address is asked which product answers there; a Jira site
   says whether it is Cloud or Data Center.
@@ -112,14 +124,17 @@ like a service's token; anything else the person copied never reaches it.
 it reaches the projects' repositories there, and each thing Althar does
 there, line by line, with the token's expiry where the service says it.
 What only a write would tell, such as what a fine-grained token may
-change, is said to be unknown, never guessed. A check must never change
+change, is said to be unknown, never guessed. Trello has no call that
+says what an OAuth token may do, so its check reads the scopes Atlassian
+said it gave as it handed the token over, kept with the token. A check must never change
 anything. A line that can't be done says why and how to put it right on
 the service's own page, and the person can connect as it is.
 
 Signing in again keeps the connection's address and the email or key that
 went with its token, and takes a token only for the account it was.
 
-OAuth that needs the app's secret (Atlassian's) waits for Althar's cloud.
+OAuth that needs the app's secret (Jira's and Bitbucket's, on Atlassian)
+waits for Althar's cloud.
 
 ## Pushing a task's branch
 
@@ -803,6 +818,9 @@ The decisions above are current. These parts of them aren't built on main:
 
 ## Changes
 
+- 1 Dec 2026: Trello signs in by OAuth 2.0 with PKCE, through Althar's own
+  app (a public, non-Power-Up client), where a build has its id; the
+  Power-Up key and token stay beside it, and alone without one.
 - 28 Nov 2026: a lead merges and tags on the person's word in its own
   thread, through the coordinator's tool, errand and line, and the errands it
   keeps wake it, not the coordinator (#556's coordinator-only merge removed).

@@ -84,7 +84,7 @@ const withGitHub = (
           ...(more.more ?? []),
         ],
         fetch,
-        clientIds: { github: 'Iv1.althar', linear: 'lin-althar' },
+        clientIds: { github: 'Iv1.althar', linear: 'lin-althar', trello: 'trello-althar' },
         callbackPort: 0,
         cliToken: more.cliToken ?? (() => Effect.succeed(null)),
       }),
@@ -308,6 +308,85 @@ describe('a connection', () => {
     }).pipe(Effect.provide(withGitHub(fetch, { more: [products.trello] })))
   })
 
+  it.live('signs in to Trello in the browser, renews its single-use refresh token, and reads what its scopes let it do', () => {
+    const SCOPES = 'read:board:trello write:board:trello read:member:trello offline_access'
+    const TOKENS = 'https://auth.atlassian.com/oauth/token'
+    const { fetch, sent } = stub([
+      [
+        'POST',
+        TOKENS,
+        (body) =>
+          body.grant_type === 'authorization_code'
+            ? { json: { access_token: 'trello_1', refresh_token: 'refresh_1', expires_in: 60, scope: SCOPES } }
+            : body.refresh_token === 'refresh_1'
+              ? { json: { access_token: 'trello_2', refresh_token: 'refresh_2', expires_in: 3_600 } }
+              : { status: 403, json: { error: 'unauthorized_client', error_description: 'refresh_token is invalid' } },
+      ],
+      [
+        'GET',
+        'https://api.trello.com/1/members/me?fields=id,username,fullName',
+        { json: { id: 'm1', username: 'you', fullName: 'You Person' } },
+      ],
+      ['GET', 'https://api.trello.com/1/members/me/boards?fields=name&filter=open', { json: [{ id: 'b1', name: 'Roadmap' }] }],
+    ])
+    return Effect.gen(function* () {
+      const connections = yield* Connections
+      const instance = yield* Instance
+      const secrets = yield* Secrets
+      const started = yield* connections.startSignIn({ product: 'trello', actorId: instance.personId })
+      const url = new URL(started.kind === 'browser' ? started.url : '')
+      // Atlassian's sign-in, for every scope Althar uses and a refresh token, its consent asked each time.
+      assert.strictEqual(url.origin + url.pathname, 'https://auth.atlassian.com/authorize')
+      assert.deepInclude(Object.fromEntries(url.searchParams), {
+        client_id: 'trello-althar',
+        scope: SCOPES,
+        response_type: 'code',
+        prompt: 'consent',
+        code_challenge_method: 'S256',
+      })
+      const back = new URL(url.searchParams.get('redirect_uri') ?? '')
+      const signedIn = yield* Effect.promise(() =>
+        globalThis.fetch(`http://127.0.0.1:${back.port}/callback?code=the-code&state=${url.searchParams.get('state') ?? ''}`),
+      )
+      assert.include(yield* Effect.promise(() => signedIn.text()), 'Signed in to Trello')
+      const [done] = yield* until(flowEnded(started.flowId), (states) => states[0]?.state !== 'waiting')
+      assert.strictEqual(done?.state, 'done')
+      // A public client: the code and its verifier, and no secret.
+      const exchanged = sent.find((request) => request.body.grant_type === 'authorization_code')?.body ?? {}
+      assert.deepInclude(exchanged, { client_id: 'trello-althar', code: 'the-code' })
+      assert.notProperty(exchanged, 'client_secret')
+      assert.isAtLeast(exchanged.code_verifier?.length ?? 0, 43)
+      const [connection] = yield* connections.list
+      assert.deepInclude(connection, { product: 'trello', auth: 'pkce', state: 'ready' })
+      const id = connection?.id ?? ''
+
+      // The token runs out within the minute: the check renews it first, with the refresh token, which Trello spends and replaces.
+      const check = yield* connections.check(id)
+      assert.deepStrictEqual(
+        check.lines.map((line) => [line.need, line.state, line.fact ?? line.count]),
+        [
+          ['account', 'ok', 'you'],
+          ['read', 'ok', 1],
+          ['comment', 'ok', null],
+          ['move', 'ok', null],
+        ],
+      )
+      assert.isTrue(check.renews)
+      assert.strictEqual(sent.at(-1)?.authorization, 'Bearer trello_2')
+      const kept = JSON.parse((yield* secrets.get(id)) ?? '{}') as Record<string, unknown>
+      // Renewed without its scopes said, it keeps those it was given.
+      assert.deepInclude(kept, { accessToken: 'trello_2', refreshToken: 'refresh_2', scope: SCOPES })
+
+      // A refresh token spent, or past its 90 days: Atlassian refuses it, and the connection needs signing in again.
+      yield* secrets.set(id, JSON.stringify({ ...kept, expiresAt: new Date(0).toISOString() }))
+      const { tracker } = yield* connections.adapters(id)
+      const refused = yield* Effect.flip(tracker?.account ?? Effect.void)
+      assert.strictEqual(refused instanceof Error && 'reason' in refused ? refused.reason : '', 'unauthorized')
+      yield* Effect.flip(tracker?.account ?? Effect.void)
+      assert.strictEqual((yield* connections.list)[0]?.state, 'reauth_required')
+    }).pipe(Effect.provide(withGitHub(fetch, { more: [products.trello] })))
+  })
+
   it.live('needs signing in again when the service refuses its token, and again on a second look, and says why', () => {
     let refused = false
     const { fetch, sent } = stub([
@@ -431,7 +510,7 @@ describe('a connection', () => {
   )
 
   it('takes Althar’s apps’ ids as the build baked them, each under the environment’s, and keeps Copilot’s own', () => {
-    const baked = { github: 'Iv23.built', githubApp: 'althar', gitlab: '', linear: 'lin-built', copilot: 'Ov23.copilot' }
+    const baked = { github: 'Iv23.built', githubApp: 'althar', gitlab: '', linear: 'lin-built', trello: '', copilot: 'Ov23.copilot' }
     assert.deepStrictEqual(signInsOf(baked, {}), {
       clientIds: { github: 'Iv23.built', linear: 'lin-built' },
       githubApp: 'althar',
@@ -439,15 +518,24 @@ describe('a connection', () => {
     })
     // A value at run time wins, an empty one leaves the build's, and the GitHub App's id never stands in for Copilot's.
     assert.deepStrictEqual(
-      signInsOf(baked, { ALTHAR_GITHUB_CLIENT_ID: 'Iv23.here', ALTHAR_GITLAB_CLIENT_ID: 'gl-here', ALTHAR_LINEAR_CLIENT_ID: '' }),
-      { clientIds: { github: 'Iv23.here', gitlab: 'gl-here', linear: 'lin-built' }, githubApp: 'althar', copilotClientId: 'Ov23.copilot' },
+      signInsOf(baked, {
+        ALTHAR_GITHUB_CLIENT_ID: 'Iv23.here',
+        ALTHAR_GITLAB_CLIENT_ID: 'gl-here',
+        ALTHAR_LINEAR_CLIENT_ID: '',
+        ALTHAR_TRELLO_CLIENT_ID: 'trello-here',
+      }),
+      {
+        clientIds: { github: 'Iv23.here', gitlab: 'gl-here', linear: 'lin-built', trello: 'trello-here' },
+        githubApp: 'althar',
+        copilotClientId: 'Ov23.copilot',
+      },
     )
     // A build given none offers no browser sign-in, and no install page.
-    assert.deepStrictEqual(signInsOf({ github: '', githubApp: '', gitlab: '', linear: '', copilot: '' }, {}), { clientIds: {} })
+    assert.deepStrictEqual(signInsOf({ github: '', githubApp: '', gitlab: '', linear: '', trello: '', copilot: '' }, {}), { clientIds: {} })
   })
 
   it.live('offers a home only the sign-ins by a code typed in any browser, its loopback being no browser’s', () => {
-    const clientIds = { github: 'Iv23.althar', gitlab: 'gl-althar', linear: 'lin-althar' }
+    const clientIds = { github: 'Iv23.althar', gitlab: 'gl-althar', linear: 'lin-althar', trello: 'trello-althar' }
     const offered = (loopbackSignIn?: boolean) =>
       Effect.gen(function* () {
         const connections = yield* Connections
@@ -469,8 +557,8 @@ describe('a connection', () => {
         ),
       )
     return Effect.gen(function* () {
-      assert.deepStrictEqual(yield* offered(), { github: true, gitlab: true, linear: true })
-      assert.deepStrictEqual(yield* offered(false), { github: true, gitlab: true, linear: false })
+      assert.deepStrictEqual(yield* offered(), { github: true, gitlab: true, linear: true, trello: true })
+      assert.deepStrictEqual(yield* offered(false), { github: true, gitlab: true, linear: false, trello: false })
     })
   })
 

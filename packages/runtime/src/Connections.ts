@@ -221,6 +221,8 @@ const Stored = Schema.Union([
     accessToken: Schema.String,
     refreshToken: Schema.NullOr(Schema.String),
     expiresAt: Schema.NullOr(Schema.String),
+    // The scopes the service said it gave, where it said; none in those kept before.
+    scope: Schema.optional(Schema.NullOr(Schema.String)),
   }),
   Schema.Struct({
     kind: Schema.Literal('token'),
@@ -245,6 +247,10 @@ export const credentialFor = (kind: Credential['kind'], kept: Stored): Credentia
       ? { kind, key: kept.key ?? '', token: kept.token }
       : { kind, token: kept.token }
 }
+
+/** The scopes a kept OAuth token was given, as its service said them, space or comma between; null where it didn't say. */
+const scopesOf = (kept: Stored): ReadonlyArray<string> | null =>
+  kept.kind !== 'oauth' || kept.scope == null ? null : kept.scope.split(/[\s,]+/).filter((scope) => scope !== '')
 
 interface Row {
   readonly id: string
@@ -584,7 +590,8 @@ export class Connections extends Context.Service<
                 clientId,
                 refreshToken: again.refreshToken,
               })
-              yield* keep(row.credentialRef, renewed)
+              // A renewal that doesn't say its scopes keeps those the sign-in was given.
+              yield* keep(row.credentialRef, { ...renewed, scope: renewed.scope ?? again.scope ?? null })
               const sql = yield* SqlClient.SqlClient
               yield* sql`UPDATE connections SET expires_at = ${renewed.expiresAt}, updated_at = ${yield* timestamp} WHERE id = ${row.id}`
               return credentialFrom(row.product, { kind: 'oauth', ...renewed })
@@ -1111,7 +1118,7 @@ export class Connections extends Context.Service<
        * code, answering it with a page to close; listening before the address
        * is handed out, so a quick browser finds it there.
        */
-      const listenForCode = (port: number, state: string, productName: string) =>
+      const listenForCode = (port: number, state: string, info: Pick<ProductInfo, 'product' | 'name'>) =>
         Effect.callback<
           { readonly code: Deferred.Deferred<string>; readonly port: number; readonly close: Effect.Effect<void> },
           ConnectorFailed
@@ -1125,7 +1132,7 @@ export class Connections extends Context.Service<
             res.writeHead(ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' })
             res.end(
               `<!doctype html><meta charset="utf-8"><title>Althar</title><body style="font:15px system-ui;margin:3rem">${
-                ok ? `Signed in to ${productName}. You can close this tab and go back to Althar.` : 'That sign-in didn’t come from Althar.'
+                ok ? `Signed in to ${info.name}. You can close this tab and go back to Althar.` : 'That sign-in didn’t come from Althar.'
               }</body>`,
             )
             if (ok) Deferred.doneUnsafe(code, Exit.succeed(given))
@@ -1133,7 +1140,7 @@ export class Connections extends Context.Service<
           server.once('error', (error) =>
             resume(
               Effect.fail(
-                new ConnectorFailed({ product: 'linear', reason: 'unreachable', message: `Port ${port} is busy: ${error.message}` }),
+                new ConnectorFailed({ product: info.product, reason: 'unreachable', message: `Port ${port} is busy: ${error.message}` }),
               ),
             ),
           )
@@ -1210,7 +1217,7 @@ export class Connections extends Context.Service<
           }
           const browser = info.browser
           const pkce = makePkce()
-          const listening = yield* listenForCode(connectors.callbackPort, pkce.state, info.name)
+          const listening = yield* listenForCode(connectors.callbackPort, pkce.state, info)
           const redirectUri = `http://127.0.0.1:${listening.port}/callback`
           yield* follow(
             flowId,
@@ -1441,6 +1448,7 @@ export class Connections extends Context.Service<
         auth: ConnectionInfo['auth'],
         repositories: ReadonlyArray<ReadonlyArray<string>>,
         pushes?: ReadonlyArray<ReadonlyArray<string>>,
+        scopes?: ReadonlyArray<string> | null,
       ) =>
         Effect.gen(function* () {
           const info = infoOf(product)
@@ -1473,6 +1481,7 @@ export class Connections extends Context.Service<
             auth,
             repositories,
             ...(pushes === undefined ? {} : { pushes }),
+            ...(scopes === undefined ? {} : { scopes }),
             ...(connectors.appSlug === undefined ? {} : { appSlug: connectors.appSlug }),
           })
         })
@@ -1717,7 +1726,7 @@ export class Connections extends Context.Service<
           const repositories = here.flatMap((entry) => entry.place.repositories.map((path) => path.split('/')))
           const unique = [...new Map(repositories.map((path) => [path.join('/'), path])).values()]
           const pushes = [...new Map(here.flatMap((entry) => entry.pushes).map((path) => [path.join('/'), path])).values()]
-          const report = yield* accessOf(row.product, row.webUrl, row.apiUrl, now, row.auth, unique, pushes)
+          const report = yield* accessOf(row.product, row.webUrl, row.apiUrl, now, row.auth, unique, pushes, scopesOf(kept))
           if (report.account?.workspace !== undefined && report.account.id === row.accountId)
             yield* learnWorkspace(row, report.account.workspace)
           return {

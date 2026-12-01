@@ -681,13 +681,15 @@ export interface BakedSignIns {
   readonly githubApp: string
   readonly gitlab: string
   readonly linear: string
+  /** Trello's app, for its OAuth 2.0. */
+  readonly trello: string
   readonly copilot: string
 }
 
 /**
  * The runtime's sign-in options from what the build baked, each under a value the environment gives at run time:
- * ALTHAR_GITHUB_CLIENT_ID, ALTHAR_GITHUB_APP, ALTHAR_GITLAB_CLIENT_ID, ALTHAR_LINEAR_CLIENT_ID and
- * ALTHAR_COPILOT_CLIENT_ID. Copilot keeps its own app: the GitHub App's tokens aren't the OAuth app's it takes.
+ * ALTHAR_GITHUB_CLIENT_ID, ALTHAR_GITHUB_APP, ALTHAR_GITLAB_CLIENT_ID, ALTHAR_LINEAR_CLIENT_ID,
+ * ALTHAR_TRELLO_CLIENT_ID and ALTHAR_COPILOT_CLIENT_ID. Copilot keeps its own app: the GitHub App's tokens aren't the OAuth app's it takes.
  */
 export const signInsOf = (
   baked: BakedSignIns,
@@ -700,6 +702,7 @@ export const signInsOf = (
         ['github', given('ALTHAR_GITHUB_CLIENT_ID', baked.github)],
         ['gitlab', given('ALTHAR_GITLAB_CLIENT_ID', baked.gitlab)],
         ['linear', given('ALTHAR_LINEAR_CLIENT_ID', baked.linear)],
+        ['trello', given('ALTHAR_TRELLO_CLIENT_ID', baked.trello)],
       ] as const
     ).filter(([, id]) => id !== ''),
   )

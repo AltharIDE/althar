@@ -12,7 +12,7 @@ import { accessLinear, makeLinear } from './linear'
 import type { KnownHosts } from './links'
 import type { CodeHost, Hosting, Product, Service, Tracker } from './model'
 import { jiraCloudSiteOf } from './servers'
-import { accessTrello, makeTrello } from './trello'
+import { accessTrello, makeTrello, TRELLO_SCOPES } from './trello'
 import { accessClickUp, makeClickUp } from './clickup'
 
 /*
@@ -327,8 +327,16 @@ export const products: Readonly<Record<Product, ProductInfo>> = {
     hosted: { webUrl: 'https://trello.com', apiUrl: 'https://api.trello.com/1' },
     selfHosted: false,
     apiFor: () => 'https://api.trello.com/1',
-    browser: null,
-    // The person's own Power-Up key, with a token made for it, until Althar's Power-Up is registered.
+    // OAuth 2.0 on Atlassian's sign-in, for Althar's app on Trello: a public client, so no secret, and not a Power-Up, so a
+    // sign-in reaches every workspace the person is in. Cards are on boards; the account is a member; a refresh token is
+    // given only with offline_access, and each is spent once.
+    browser: {
+      kind: 'pkce',
+      authorizeUrl: 'https://auth.atlassian.com/authorize',
+      tokenUrl: 'https://auth.atlassian.com/oauth/token',
+      scope: TRELLO_SCOPES.join(' '),
+    },
+    // Without Althar's app, the person's own Power-Up key, with a token made for it.
     token: {
       kind: 'app',
       needs: 'key',

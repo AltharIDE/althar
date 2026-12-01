@@ -10,7 +10,7 @@ import type { Product } from './model'
  * Signing in to a service without a secret (docs/architecture/06, "Signing
  * in"). The device flow (RFC 8628, GitHub and GitLab): the person types a
  * short code on the service's own page while Althar waits. And OAuth with
- * PKCE (RFC 7636, Linear): the person approves in their browser, which comes
+ * PKCE (RFC 7636, Linear and Trello): the person approves in their browser, which comes
  * back to a loopback address with a code only this process can redeem.
  * Either way the service hands over a token, and maybe a refresh token; no
  * secret of Althar's is involved.
@@ -89,12 +89,19 @@ const post = <A>(product: Product, fetch: Fetch, url: string, form: Readonly<Rec
     )
   })
 
+/**
+ * The errors that say a grant can't be redeemed again, so the person signs in
+ * again: OAuth's own, and Atlassian's for a refresh token spent or run out
+ * (Trello's are single-use, and last 90 days).
+ */
+const SPENT = new Set(['invalid_grant', 'unauthorized_client'])
+
 const tokenSet = (product: Product, answer: typeof TokenAnswer.Type, now: number): Effect.Effect<TokenSet, ConnectorFailed> =>
   answer.access_token === undefined
     ? Effect.fail(
         new ConnectorFailed({
           product,
-          reason: answer.error === 'invalid_grant' ? 'unauthorized' : 'rejected',
+          reason: answer.error !== undefined && SPENT.has(answer.error) ? 'unauthorized' : 'rejected',
           message: answer.error_description ?? answer.error ?? 'No token in the answer',
         }),
       )
@@ -195,7 +202,7 @@ export const refreshToken = (input: {
       TokenAnswer,
     )
     const set = yield* tokenSet(input.product, answer, yield* Clock.currentTimeMillis)
-    // A service that doesn't rotate refresh tokens keeps the one it had.
+    // A service that doesn't rotate refresh tokens keeps the one it had; one that does (Trello's are single-use) hands over the next.
     return set.refreshToken === null ? { ...set, refreshToken: input.refreshToken } : set
   })
 
