@@ -429,17 +429,20 @@ Its first slices start beside Phase 1.
   Landed, its first slice: each kind of thread item keeps what its schema
   says (`packages/runtime/src/itemContent.ts`), one a kind, the cards Althar
   writes whole being the contract's. `addItem` and `updateItem` take the kind
-  and its content, typed by that schema and written through it; the screens'
-  read of items (`queries/items.ts`), the recorder of tool calls, a lead's
-  line of skills and the automation and question cards decode with
-  `contentOf`, not field by field. A field an older release kept of another
+  and its content, typed by that schema; the screens' read of items
+  (`queries/items.ts`), the recorder of tool calls, a lead's line of skills
+  and the automation and question cards decode with `contentOf`, not field
+  by field. A field an older release kept of another
   shape, or didn't keep, reads as absent, as it did; an entry of a list that
-  doesn't read is left out, not the list; a field the schema doesn't name is
-  kept, so a row read and written back loses nothing; and a write that doesn't
-  match (a card an older release kept part of, written back) is kept as given,
-  never refused. Decoding costs about 26 µs an item where reading its fields
-  by hand cost a few, so a page of 200 items about 5 ms more; writing one,
-  10 µs. The keys out of JSON, in one migration (0110): the record a card
+  doesn't read is left out, not the list; a field the schema doesn't name, at
+  any depth, is kept, so a row read and written back loses nothing; and a card
+  an older release kept part of, read and written back, is kept as it was,
+  never refused. A write is kept as its writer gave it: the schemas change
+  nothing as they encode but the order of fields, which code compares as text
+  (a line not said twice, a merge line not written again), so encoding runs
+  for none yet, a decision until those compare decoded content. Decoding costs
+  about 15 µs an item where parsing it costs 2, so a page of 200 items about
+  3 ms more. The keys out of JSON, in one migration (0110): the record a card
   stands for (a task's card's or an artifact's task, a draft, issue changes,
   an automation, a question's call) is its row's `subject_id`, written from
   its schema's key, indexed in place of the index on a task card's JSON, and
@@ -453,6 +456,9 @@ Its first slices start beside Phase 1.
   decision: the search reads a tool call's kind by the window's name for it
   (`toolKind`) and a refusal its item never keeps (`declined`), so no task is
   found by the files its lead edited; its test writes the window's shape.
+  Fixed on the way, as the writes were typed: a message whose links Althar
+  unfurled kept only its words and the links, losing who sent it and the
+  pictures, files and line comments it went with (`Issues.unfurlInput`).
   Left: the change feed carrying the task and thread of each change, which
   its read and the card watcher work out by SQL for every change
   (`taskOf.ts`, `queries/feed.ts`): the feed is never trimmed, so filling

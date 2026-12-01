@@ -306,7 +306,11 @@ export const itemOf = (row: ItemRow): ThreadItem | undefined => {
           ...(isRole(role) ? { role } : {}),
           ...(role === 'compacted' ? compactionOf(content.compaction) : {}),
           ...(failure === undefined || failure === '' ? {} : { failure }),
-          ...(content.task === undefined ? {} : { task: content.task }),
+          ...(content.task === undefined
+            ? {}
+            : {
+                task: { taskId: content.task.taskId, slug: content.task.slug, title: content.task.title, threadId: content.task.threadId },
+              }),
           ...Option.match(decodeNoticeOffer(content.offer), {
             onNone: () => ({}),
             onSome: (offer) => (offer === undefined ? {} : { offer }),
