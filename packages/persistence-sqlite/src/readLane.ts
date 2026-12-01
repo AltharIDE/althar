@@ -1,12 +1,22 @@
 import { Worker } from 'node:worker_threads'
 
-import { Context, Effect, Layer, Semaphore, Stream } from 'effect'
+import { Clock, Context, Effect, Layer, Semaphore, Stream } from 'effect'
 import { Reactivity } from 'effect/reactivity'
 import { SqlClient, type SqlConnection, SqlError, Statement } from 'effect/sql'
 import { camelToSnake, snakeToCamel } from 'effect/String'
 
-/** How many statements a lane holds, the one its worker runs among them. One past that waits for room, in the order it came. */
+/** How many statements a lane holds, those sent to its worker among them. One past that waits for room, in the order it came. */
 const MAX_WAITING = 32
+
+/**
+ * How many statements a lane sends its worker at once. The worker reads them one after another, in the order sent, so it
+ * needn't wait for the runtime's thread to take each answer before it reads the next: a busy thread takes several at once.
+ */
+const SENT_AT_ONCE = 8
+
+/** How long a read may wait for room before the log says so, as the app logs a window's call that long; once in a while at most. */
+const WAITED_LONG = 250
+const TOLD_EVERY = 5_000
 
 // Shared by the desktop, host and CLI bundles. The worker opens a read-only
 // connection and never borrows the writer connection or its transaction. It
@@ -70,77 +80,108 @@ const errorOf = (cause: unknown) =>
 // Names as the writer's client takes and gives them (Database.ts): snake_case in SQL, camelCase in TypeScript.
 const camel = Statement.defaultTransforms(snakeToCamel).array
 
-/** One lane: a worker that reads one statement at a time, started again as the next statement comes if it stopped. */
-export const lane = (readers: Readers, start: (readers: Readers) => Worker = reader) => {
+/**
+ * One lane, `name`'s: a worker that reads the statements sent to it one after another, started again as the next
+ * statement comes if it stopped.
+ */
+export const lane = (name: string, readers: Readers, start: (readers: Readers) => Worker = reader) => {
   let worker: Worker | undefined
   let started = 0
-  let running: Job | undefined
+  // Those sent to the worker and not answered yet, in the order sent, which is the order it answers them.
+  const sent = new Map<number, Job>()
   let next = 0
   const waiting: Job[] = []
   // Held from the moment a statement joins the lane until it is answered: so the lane never holds more than MAX_WAITING.
   const room = Semaphore.makeUnsafe(MAX_WAITING)
   let closed = false
+  // Why its worker last stopped, until a read the stop failed has said so; and when a wait for room was last said.
+  let stopped: unknown
+  let toldWaited = -Infinity
 
   const failed = (source: Worker | undefined, error: unknown) => {
     if (source !== worker) return
     worker = undefined
+    if (!closed) stopped = error
     const cause = Effect.fail(errorOf(error))
-    const jobs = waiting.splice(0)
-    if (running !== undefined) jobs.unshift(running)
-    running = undefined
+    const jobs = [...sent.values(), ...waiting.splice(0)]
+    sent.clear()
     for (const job of jobs) job.finish(cause)
     return source?.terminate()
   }
 
   const send = () => {
-    if (closed || running !== undefined) return
-    const job = waiting.shift()
-    if (job === undefined) return
-    running = job
-    try {
-      if (worker === undefined) {
-        const one = start(readers)
-        const number = (started += 1)
-        worker = one
-        one.on('error', (error) => void failed(one, error))
-        one.on('exit', () => void failed(one, new Error('The database reader stopped.')))
-        one.on('message', (reply: Reply) => {
-          const current = running
-          if (worker !== one || current?.id !== reply.id) return
-          running = undefined
-          current.finish('failed' in reply ? Effect.fail(errorOf(reply.failed)) : Effect.succeed({ rows: reply.rows, worker: number }))
-          if (waiting.length === 0) one.unref()
-          send()
-        })
+    while (!closed && sent.size < SENT_AT_ONCE) {
+      const job = waiting.shift()
+      if (job === undefined) return
+      sent.set(job.id, job)
+      try {
+        if (worker === undefined) {
+          const one = start(readers)
+          const number = (started += 1)
+          worker = one
+          one.on('error', (error) => void failed(one, error))
+          one.on('exit', () => void failed(one, new Error('The database reader stopped.')))
+          one.on('message', (reply: Reply) => {
+            const answered = sent.get(reply.id)
+            if (worker !== one || answered === undefined) return
+            sent.delete(reply.id)
+            answered.finish('failed' in reply ? Effect.fail(errorOf(reply.failed)) : Effect.succeed({ rows: reply.rows, worker: number }))
+            if (sent.size === 0 && waiting.length === 0) one.unref()
+            send()
+          })
+        }
+        worker.ref()
+        worker.postMessage({ id: job.id, query: job.query, params: job.params })
+      } catch (error) {
+        void failed(worker, error)
+        return
       }
-      worker.ref()
-      worker.postMessage({ id: job.id, query: job.query, params: job.params })
-    } catch (error) {
-      void failed(worker, error)
     }
   }
+
+  /** A read that waited long for room, said in the log, at most once in a while. */
+  const waited = (asked: number) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) => {
+      if (now - asked < WAITED_LONG || now - toldWaited < TOLD_EVERY) return Effect.void
+      toldWaited = now
+      return Effect.logWarning('A read waited for room on a store reader').pipe(Effect.annotateLogs({ lane: name, waited_ms: now - asked }))
+    })
+
+  /** A worker that stopped under the reads it had, said in the log once, by the first of them to hear it. */
+  const told = Effect.suspend(() => {
+    if (stopped === undefined) return Effect.void
+    const why = stopped
+    stopped = undefined
+    return Effect.logWarning('A store reader stopped; the next read starts another', why).pipe(Effect.annotateLogs({ lane: name }))
+  })
 
   /*
    * A statement read on the lane's worker, after those before it. A full lane never refuses one, nor sends it to the
    * writer: it waits for room, so however many reads come at once, each is answered, and the thread that answers the
-   * person runs none of them. One whose caller stops waiting meanwhile leaves the lane.
+   * person runs none of them. One whose caller stops waiting before it is sent leaves the lane; one sent is read, and its
+   * answer goes nowhere.
    */
   const ask = (query: string, params: ReadonlyArray<unknown>) =>
-    room.withPermit(
-      Effect.callback<Answer, SqlError.SqlError>((resume) => {
-        if (closed) {
-          resume(Effect.fail(errorOf(new Error('The database reader closed.'))))
-          return
-        }
-        const id = (next += 1)
-        waiting.push({ id, query, params, finish: resume })
-        send()
-        return Effect.sync(() => {
-          const index = waiting.findIndex((job) => job.id === id)
-          if (index >= 0) waiting.splice(index, 1)
-        })
-      }),
-    )
+    Effect.flatMap(Clock.currentTimeMillis, (asked) =>
+      room.withPermit(
+        Effect.andThen(
+          waited(asked),
+          Effect.callback<Answer, SqlError.SqlError>((resume) => {
+            if (closed) {
+              resume(Effect.fail(errorOf(new Error('The database reader closed.'))))
+              return
+            }
+            const id = (next += 1)
+            waiting.push({ id, query, params, finish: resume })
+            send()
+            return Effect.sync(() => {
+              const index = waiting.findIndex((job) => job.id === id)
+              if (index >= 0) waiting.splice(index, 1)
+            })
+          }),
+        ),
+      ),
+    ).pipe(Effect.tapError(() => told))
 
   return {
     run: ((query, params) => Effect.map(ask(query, params), (answer) => answer.rows)) satisfies Run,
@@ -243,7 +284,7 @@ export class ReadLane extends Context.Service<ReadLane, Reader>()('@althar/persi
       readers === null
         ? Effect.succeed(null)
         : Effect.acquireRelease(
-            Effect.sync(() => ({ interactive: lane(readers), background: lane(readers) })),
+            Effect.sync(() => ({ interactive: lane('interactive', readers), background: lane('background', readers) })),
             (both) => Effect.promise(() => Promise.all([both.interactive.close(), both.background.close()])),
           ),
     )
