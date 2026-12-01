@@ -1228,16 +1228,16 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     openInEditor: vi.fn(async () => true),
     openCode: vi.fn(async () => true),
     // Names no code, unless a test says what they name.
-    findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<unknown>) => ({
+    findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
       place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/retry-the-checkout' }] },
       messages: messages.map(() => ({ found: [] })),
     })),
-    readCode: vi.fn(async (_threadId: string, path: string) => ({ path, text: 'const tries = 5\n', from: 1, total: 1, cut: false })),
+    readCode: vi.fn(async ({ path }: { path: string }) => ({ path, text: 'const tries = 5\n', from: 1, total: 1, cut: false })),
     getAgentCatalog: vi.fn(async () => ({ revision: 0, items: [], connections: [], problem: null, refreshing: false })),
     saveAcpConnection: vi.fn(async () => 1),
     checkAcpConnection: vi.fn(async () => 1),
     removeAcpConnection: vi.fn(async () => 1),
-    getFileDiff: vi.fn(async (_taskId: string, path: string) => ({
+    getFileDiff: vi.fn(async ({ path }: { path: string }) => ({
       file: { path, from: null, status: 'modified' as const, add: 1, del: 1, binary: false, uncommitted: false },
       lines: [
         { kind: 'hunk' as const, text: '@@ -1 +1 @@' },
@@ -1246,8 +1246,8 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       ],
       truncated: false,
     })),
-    getTaskFindings: vi.fn(async (_taskId: string, _review?: string): Promise<TaskFindings> => ({ findings: [], review: null })),
-    getLineComments: vi.fn(async (_taskId: string): Promise<TaskLineComments> => ({ comments: [] })),
+    getTaskFindings: vi.fn(async (): Promise<TaskFindings> => ({ findings: [], review: null })),
+    getLineComments: vi.fn(async (): Promise<TaskLineComments> => ({ comments: [] })),
     startSession: vi.fn(async () => 's1'),
     switchAgent: vi.fn(async () => 's2'),
     getModels: vi.fn(async () => models),

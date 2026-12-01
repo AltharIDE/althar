@@ -62,7 +62,7 @@ describe('asides in the project’s conversation', () => {
         task: { ...thread.task, id: aside.taskId, scratch: true },
         items: [items.says('Read `index.md`.')],
       })),
-      findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<unknown>) => ({
+      findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
         place: { kind: 'task' as const, repositories: [] },
         messages: messages.map(() => ({ found: [file] })),
       })),

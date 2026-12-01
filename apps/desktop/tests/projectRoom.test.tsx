@@ -793,11 +793,11 @@ describe('the conversation beside the board', () => {
     }
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.says('The retry is in `src/retry.ts:2`.')] })),
-      findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<unknown>) => ({
+      findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
         place: { kind: 'default' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'main' }] },
         messages: messages.map(() => ({ found: [retry] })),
       })),
-      readCode: vi.fn(async (_threadId: string, path: string) => ({
+      readCode: vi.fn(async ({ path }: { path: string }) => ({
         path,
         text: 'export function retry() {\n  return 3\n}\n',
         from: 1,

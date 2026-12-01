@@ -103,7 +103,7 @@ describe('undo in the task chat', () => {
     expect(screen.getByRole('button', { name: 'Undo from here' }).hasAttribute('disabled')).toBe(true)
     await user.click(screen.getByRole('button', { name: 'Review edits' }))
     const changes = await screen.findByRole('dialog', { name: 'Changes' })
-    await waitFor(() => expect(client.getFileDiff).toHaveBeenCalledWith('t1', 'src/retry.ts'))
+    await waitFor(() => expect(client.getFileDiff).toHaveBeenCalledWith({ taskId: 't1', path: 'src/retry.ts' }))
     expect(within(changes).getByRole('button', { name: /retry.ts/ })).toBeTruthy()
     await user.keyboard('{Escape}')
     await screen.findByRole('dialog', { name: 'Undo from here?' })

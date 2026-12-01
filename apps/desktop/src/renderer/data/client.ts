@@ -30,15 +30,9 @@ import {
   clientProtocol,
   LANE_HEADER,
   THREAD_ITEMS_AT_ONCE,
-  type CodeFound,
-  type CodePlace,
-  type CodeText,
   type DomMessagePort,
   domPort,
   untraced,
-  type FileDiff,
-  type TaskFindings,
-  type TaskLineComments,
   type FolderHeld,
   type FoldersFreed,
   type FolderWait,
@@ -156,23 +150,6 @@ interface Written {
    * returns, as it returned it.
    */
   readonly behind: <A>(start: () => A) => A
-  /** One file a task changed, as a diff from its base to its worktree; with `untouched`, one it left as it was, every line unchanged. */
-  readonly getFileDiff: (taskId: string, path: string, untouched?: boolean) => Promise<FileDiff>
-  /** What the reviews of a task's run found, each where it is in the change now: the run of the review reported in `review`, else the latest. */
-  readonly getTaskFindings: (taskId: string, review?: string) => Promise<TaskFindings>
-  /** The comments the person sent on lines of a task's diff, each where it is now and whether a commit since addressed it (decisions: desktop-app § Comments on the diff). */
-  readonly getLineComments: (taskId: string) => Promise<TaskLineComments>
-  /** What the names in a thread's messages name where its agent works, each message by its item where it has one. */
-  readonly findCode: (
-    threadId: string,
-    messages: ReadonlyArray<{ readonly itemId?: string; readonly names: ReadonlyArray<string> }>,
-  ) => Promise<{ readonly place: CodePlace; readonly messages: ReadonlyArray<{ readonly found: ReadonlyArray<CodeFound> }> }>
-  /** A file a thread's agent named, by its path as findCode named it: as it is now, or at the commit it was when a message was said. */
-  readonly readCode: (
-    threadId: string,
-    path: string,
-    at?: { readonly commit?: string; readonly line?: number; readonly image?: boolean },
-  ) => Promise<CodeText>
   /** A project's board: its tasks, by card, and the calls that wait on the person. */
   readonly getBoard: (projectId: string) => Promise<BoardSnapshot>
   /** The next page of a project's settled tasks, older than the one settled at `before` (`taskId` breaking a tie). */
@@ -533,20 +510,6 @@ export const connect = async (
         behindNow -= 1
       }
     },
-    getFileDiff: (taskId, path, untouched) => settle(api.GetFileDiff({ taskId, path, ...(untouched === true ? { untouched } : {}) })),
-    getTaskFindings: (taskId, review) => settle(api.GetTaskFindings({ taskId, ...(review === undefined ? {} : { review }) })),
-    getLineComments: (taskId) => settle(api.GetLineComments({ taskId })),
-    findCode: (threadId, messages) => settle(api.FindCode({ threadId, messages })),
-    readCode: (threadId, path, at = {}) =>
-      settle(
-        api.ReadCode({
-          threadId,
-          path,
-          ...(at.commit === undefined ? {} : { commit: at.commit }),
-          ...(at.line === undefined ? {} : { line: at.line }),
-          ...(at.image === true ? { image: true } : {}),
-        }),
-      ),
     getBoard: (projectId) => settle(api.GetBoard({ projectId, cached: true })),
     getOlderSettled: (projectId, before, taskId) => settle(api.GetOlderSettled({ projectId, before, taskId })).then((older) => older.tasks),
     getHome: (since) => settle(api.GetHome(since === undefined ? { cached: true } : { since, cached: true })),

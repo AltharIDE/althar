@@ -29,13 +29,13 @@ const runs: CodeFound = { ...retry, name: 'Runs.ts', path: 'src/runs/Runs.ts', b
 
 /** What the runtime finds: the two files above, by name, and nothing else. */
 const finding = () =>
-  vi.fn(async (_threadId: string, messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }>) => ({
+  vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }> }) => ({
     place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/add-a-retry' }] },
     messages: messages.map((message) => ({ found: [retry, runs].filter((one) => message.names.includes(one.name)) })),
   }))
 
 const reading = () =>
-  vi.fn(async (_threadId: string, path: string) => ({
+  vi.fn(async ({ path }: { path: string }) => ({
     path,
     text: 'export function retry() {\n  return 3\n}\n',
     from: 1,
@@ -61,13 +61,13 @@ describe('the code a lead names, on a task’s screen', () => {
 
     const chip = await screen.findByRole('button', { name: 'Open src/retry.ts:2' })
     // Each message asks once, by the item it is, for its names that may be code.
-    expect(findCode).toHaveBeenCalledWith('th1', [{ itemId: said.id, names: ['src/retry.ts:2', 'Runs.ts'] }])
+    expect(findCode).toHaveBeenCalledWith({ threadId: 'th1', messages: [{ itemId: said.id, names: ['src/retry.ts:2', 'Runs.ts'] }] })
     expect(screen.getByText('npm test').tagName).toBe('CODE')
 
     await userEvent.click(chip)
     const panel = await screen.findByRole('complementary', { name: 'retry.ts' })
     await waitFor(() => expect(panel.textContent).toContain('return 3'))
-    expect(readCode).toHaveBeenCalledWith('th1', 'src/retry.ts', { line: 2 })
+    expect(readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'src/retry.ts', line: 2 })
     expect(within(panel).getByText('althar/add-a-retry')).toBeTruthy()
     expect(chip.hasAttribute('data-open')).toBe(true)
 
@@ -75,7 +75,7 @@ describe('the code a lead names, on a task’s screen', () => {
     expect(client.openCode).toHaveBeenCalledWith({ threadId: 'th1', editor: 'zed', path: 'src/retry.ts', line: 2 })
     // What the task changed in it, from git.
     await userEvent.click(within(panel).getByRole('radio', { name: /Change \+3 −0/ }))
-    await waitFor(() => expect(client.getFileDiff).toHaveBeenCalledWith('t1', 'src/retry.ts'))
+    await waitFor(() => expect(client.getFileDiff).toHaveBeenCalledWith({ taskId: 't1', path: 'src/retry.ts' }))
   })
 
   it('steps to the thread’s next name with ⌥↓, and closes the one open with a press on it', async () => {
@@ -118,7 +118,7 @@ describe('the code a lead names, on a task’s screen', () => {
     const { client } = fakeClient({
       getThread: vi.fn(async () => snapshot({ items: [items.you('Where?'), first, items.you('And?'), second] })),
       // Each message's folder tells its model.ts apart.
-      findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<{ readonly itemId?: string }>) => ({
+      findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly itemId?: string }> }) => ({
         place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/add-a-retry' }] },
         messages: messages.map((message) => ({ found: [message.itemId === first.id ? inDesktop : inKit] })),
       })),
@@ -134,7 +134,7 @@ describe('the code a lead names, on a task’s screen', () => {
     expect(kit.hasAttribute('data-open')).toBe(false)
     // The other one opens in its place, rather than closing the one open.
     await userEvent.click(kit)
-    await waitFor(() => expect(readCode).toHaveBeenCalledWith('th1', 'packages/ui/src/model.ts', { line: 2 }))
+    await waitFor(() => expect(readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'packages/ui/src/model.ts', line: 2 }))
     expect(screen.getByRole('complementary', { name: 'model.ts' })).toBeTruthy()
     expect(kit.hasAttribute('data-open')).toBe(true)
     expect(desktop.hasAttribute('data-open')).toBe(false)
@@ -156,19 +156,19 @@ describe('the code a lead names, on a task’s screen', () => {
       changed: { add: 1, del: 1 },
       since: null,
     }
-    const readCode = vi.fn(async (_threadId: string, path: string, at?: { readonly image?: boolean }) =>
-      at?.image === true
+    const readCode = vi.fn(async ({ path, image }: { path: string; readonly image?: boolean }) =>
+      image === true
         ? { path, text: '', from: 1, total: 0, cut: false, image: { type: 'image/png', data: 'iVBORw0KGgo=' } }
         : { path, text: '# Retries\n\nTried **3** times.\n\n![flow](docs/flow.png)\n', from: 1, total: 5, cut: false },
     )
     const { client } = fakeClient({
       getThread: vi.fn(async () => snapshot({ items: [items.you('Notes?'), items.says('See `README.md`.')] })),
-      findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }>) => ({
+      findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }> }) => ({
         place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/add-a-retry' }] },
         messages: messages.map(() => ({ found: [readme] })),
       })),
       readCode,
-      getFileDiff: vi.fn(async (_taskId: string, path: string) => ({
+      getFileDiff: vi.fn(async ({ path }: { path: string }) => ({
         file: { path, from: null, status: 'modified' as const, add: 1, del: 1, binary: false, uncommitted: false },
         lines: [
           { kind: 'hunk' as const, text: '@@ -1,5 +1,5 @@' },
@@ -194,11 +194,11 @@ describe('the code a lead names, on a task’s screen', () => {
     ).toBe('true')
     expect(within(panel).getByRole('group', { name: 'Added' })).toBeTruthy()
     expect(within(panel).getByRole('group', { name: 'Removed' }).textContent).toContain('Tried 2 times.')
-    expect(client.getFileDiff).toHaveBeenCalledWith('t1', 'README.md')
+    expect(client.getFileDiff).toHaveBeenCalledWith({ taskId: 't1', path: 'README.md' })
     // Its picture is the task's own file, drawn where it was read.
     const picture = await within(panel).findByRole('img', { name: 'flow' })
     expect(picture.getAttribute('src')).toBe('data:image/png;base64,iVBORw0KGgo=')
-    expect(readCode).toHaveBeenCalledWith('th1', 'docs/flow.png', { image: true })
+    expect(readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'docs/flow.png', image: true })
 
     fireEvent.keyDown(panel, { key: 'm' })
     await waitFor(() => expect(within(panel).getByRole('radio', { name: 'Source' }).getAttribute('aria-checked')).toBe('true'))
@@ -226,7 +226,7 @@ describe('the code a lead names, on a task’s screen', () => {
       changed: { add: 1, del: 0 },
       since: null,
     }
-    const readCode = vi.fn(async (_threadId: string, path: string) => ({
+    const readCode = vi.fn(async ({ path }: { path: string }) => ({
       path,
       text: '# Notes\n\nStill here.\n',
       from: 1,
@@ -238,7 +238,7 @@ describe('the code a lead names, on a task’s screen', () => {
     })
     const { client } = fakeClient({
       getThread: vi.fn(async () => snapshot({ items: [items.you('Notes?'), items.says('See `NOTES.md`.')] })),
-      findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }>) => ({
+      findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<{ readonly names: ReadonlyArray<string> }> }) => ({
         place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/add-a-retry' }] },
         messages: messages.map(() => ({ found: [notes] })),
       })),
@@ -255,7 +255,7 @@ describe('the code a lead names, on a task’s screen', () => {
     ).toBe('true')
     expect(await within(panel).findByRole('heading', { name: 'Notes' })).toBeTruthy()
     expect(getFileDiff).toHaveBeenCalled()
-    expect(readCode).toHaveBeenCalledWith('th1', 'NOTES.md', {})
+    expect(readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'NOTES.md' })
     expect(document.querySelector('[aria-busy="true"]')).toBeNull()
   })
 
@@ -353,7 +353,7 @@ describe('a long file the coordinator named', () => {
       byName: false,
       since: { commit: 'abc1234', said: '2026-10-18T16:40:00.000Z', now: { line: 11_000 } },
     }
-    const readCode = vi.fn(async (_threadId: string, path: string) => ({
+    const readCode = vi.fn(async ({ path }: { path: string }) => ({
       path,
       text: '// a line\n',
       from: 10_990,
@@ -361,7 +361,7 @@ describe('a long file the coordinator named', () => {
       cut: true,
     }))
     const { client } = fakeClient({
-      findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<unknown>) => ({
+      findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
         place: { kind: 'default' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'main' }] },
         messages: messages.map(() => ({ found: [moved] })),
       })),
@@ -370,9 +370,11 @@ describe('a long file the coordinator named', () => {
     withServices(<Coordinator />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Open src/runs/Runs.ts:10000' }))
     const panel = await screen.findByRole('complementary', { name: 'Runs.ts' })
-    await waitFor(() => expect(readCode).toHaveBeenCalledWith('th1', 'src/runs/Runs.ts', { line: 11_000 }))
+    await waitFor(() => expect(readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'src/runs/Runs.ts', line: 11_000 }))
     await userEvent.click(within(panel).getByRole('radio', { name: 'When said' }))
-    await waitFor(() => expect(readCode).toHaveBeenCalledWith('th1', 'src/runs/Runs.ts', { commit: 'abc1234', line: 10_000 }))
+    await waitFor(() =>
+      expect(readCode).toHaveBeenCalledWith({ threadId: 'th1', path: 'src/runs/Runs.ts', commit: 'abc1234', line: 10_000 }),
+    )
   })
 })
 

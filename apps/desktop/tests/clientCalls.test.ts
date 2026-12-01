@@ -228,25 +228,32 @@ describe('what the client sends', () => {
   it('reads working changes by default and named revisions or untouched files on request', async () => {
     const { client, heard } = await standIn()
     const path = 'src/index.ts'
-    expect(await sent(heard, client.getFileDiff('t1', path, false))).toEqual({
+    expect(await sent(heard, client.getFileDiff({ taskId: 't1', path }))).toEqual({
       tag: 'GetFileDiff',
       payload: { taskId: 't1', path },
     })
-    expect((await sent(heard, client.getFileDiff('t1', path, true))).payload).toEqual({ taskId: 't1', path, untouched: true })
-    expect(await sent(heard, client.readCode('th1', path))).toEqual({ tag: 'ReadCode', payload: { threadId: 'th1', path } })
-    expect((await sent(heard, client.readCode('th1', path, { commit: 'abc', line: 42 }))).payload).toEqual({
+    expect((await sent(heard, client.getFileDiff({ taskId: 't1', path, untouched: true }))).payload).toEqual({
+      taskId: 't1',
+      path,
+      untouched: true,
+    })
+    expect(await sent(heard, client.readCode({ threadId: 'th1', path }))).toEqual({ tag: 'ReadCode', payload: { threadId: 'th1', path } })
+    expect((await sent(heard, client.readCode({ threadId: 'th1', path, commit: 'abc', line: 42 }))).payload).toEqual({
       threadId: 'th1',
       path,
       commit: 'abc',
       line: 42,
     })
-    expect((await sent(heard, client.readCode('th1', 'icon.png', { image: true }))).payload).toEqual({
+    expect((await sent(heard, client.readCode({ threadId: 'th1', path: 'icon.png', image: true }))).payload).toEqual({
       threadId: 'th1',
       path: 'icon.png',
       image: true,
     })
-    expect(await sent(heard, client.getTaskFindings('t1'))).toEqual({ tag: 'GetTaskFindings', payload: { taskId: 't1' } })
-    expect((await sent(heard, client.getTaskFindings('t1', 'review_2'))).payload).toEqual({ taskId: 't1', review: 'review_2' })
+    expect(await sent(heard, client.getTaskFindings({ taskId: 't1' }))).toEqual({ tag: 'GetTaskFindings', payload: { taskId: 't1' } })
+    expect((await sent(heard, client.getTaskFindings({ taskId: 't1', review: 'review_2' }))).payload).toEqual({
+      taskId: 't1',
+      review: 'review_2',
+    })
   })
 
   it('lists archived artifacts only on request and sets a project default only when saving asks for it', async () => {

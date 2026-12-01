@@ -1330,7 +1330,7 @@ describe('a task’s pull request', () => {
       uncommitted: false,
       ...more,
     })
-    const getFileDiff = vi.fn(async (_taskId: string, path: string) => {
+    const getFileDiff = vi.fn(async ({ path }: { path: string }) => {
       if (path === 'notes.md') throw new ApiError({ reason: 'NotFound', message: 'It went away' })
       return {
         file: file(path),
@@ -1368,7 +1368,7 @@ describe('a task’s pull request', () => {
     const line = (words: string) => (_: string, element: Element | null) =>
       element?.tagName === 'SPAN' && element.textContent === words && element.querySelector('mark') !== null
     expect(await within(view).findByText(line('const tries = 5'))).toBeTruthy()
-    expect(getFileDiff).toHaveBeenLastCalledWith('t1', 'src/limit.ts')
+    expect(getFileDiff).toHaveBeenLastCalledWith({ taskId: 't1', path: 'src/limit.ts' })
     // An editor here opens the task's folder at the file and its first change; the others are a menu away.
     await userEvent.click(await within(view).findByRole('button', { name: 'Open in Zed' }))
     expect(client.openInEditor).toHaveBeenLastCalledWith({ taskId: 't1', editor: 'zed', path: 'src/limit.ts', line: 1 })

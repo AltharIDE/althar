@@ -85,7 +85,7 @@ const useCodeRead = (threadId: string, found: FoundCode, mode: CodeMode, fresh: 
   const read = useQuery({
     queryKey: codeKeys.text(threadId, file?.path ?? '', commit, line),
     queryFn: () =>
-      client.readCode(threadId, file?.path ?? '', { ...(commit === null ? {} : { commit }), ...(line === null ? {} : { line }) }),
+      client.readCode({ threadId, path: file?.path ?? '', ...(commit === null ? {} : { commit }), ...(line === null ? {} : { line }) }),
     // A markdown file's Changes is drawn from its diff, but is the page as it is where that can't be read: its lines are read too.
     enabled: file !== null && (mode !== 'change' || isMarkdown(file)),
     staleTime: CODE_FRESH,
@@ -119,7 +119,7 @@ export const useChangedFile = (
   const read = useQuery({
     queryKey: [...codeKeys.change(taskId ?? '', path), again],
     queryFn: async () => {
-      const diff = await client.getFileDiff(taskId ?? '', path)
+      const diff = await client.getFileDiff({ taskId: taskId ?? '', path })
       // Whole only where the runtime says so: a diff in hunks starts at line one too, and ends before the file does.
       return {
         lines: diff.lines.map((line) => ({ ...line, kind: KINDS[line.kind] }) as DiffLine),
