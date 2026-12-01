@@ -105,7 +105,7 @@ describe('a persistent headless home', () => {
     ),
   )
 
-  it.live('signs a window in to GitHub and GitLab by a code typed in any browser, and never by Linear’s loopback', () =>
+  it.live('signs a window in to GitHub and GitLab by a code typed in any browser, and never by Linear’s or Trello’s loopback', () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { options, dependencies } = fixture()
@@ -114,6 +114,7 @@ describe('a persistent headless home', () => {
           ALTHAR_GITHUB_CLIENT_ID: 'Iv23.fake-github',
           ALTHAR_GITLAB_CLIENT_ID: 'fake-gitlab',
           ALTHAR_LINEAR_CLIENT_ID: 'fake-linear',
+          ALTHAR_TRELLO_CLIENT_ID: 'fake-trello',
         }
         const before = Object.fromEntries(Object.keys(given).map((name) => [name, process.env[name]]))
         yield* Effect.acquireRelease(
@@ -159,7 +160,7 @@ describe('a persistent headless home', () => {
         })
         const api = yield* client(options.profile)
         const offered = Object.fromEntries((yield* api.ListConnections()).products.map((option) => [option.product, option.browserSignIn]))
-        assert.deepInclude(offered, { github: true, gitlab: true, linear: false })
+        assert.deepInclude(offered, { github: true, gitlab: true, linear: false, trello: false })
 
         // Each code as the window shows it, approved elsewhere: the connection made, kept on the home, and working there.
         const signIn = (product: 'github' | 'gitlab', commandId: string) =>

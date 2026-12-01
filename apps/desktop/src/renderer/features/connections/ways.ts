@@ -108,7 +108,7 @@ export const waysOf = (
   if (service === 'gitlab') for (const place of servers) ways.push(serverWay(place.product, place, serverSteps(place.product)))
   if (hosted?.browserSignIn === true && hosted.hostedUrl !== null) ways.push(browserWay(hosted, hosted.hostedUrl))
   for (const cli of clis) if (cli.webUrl === hosted?.hostedUrl) ways.push(cliWay(cli))
-  // A token made on the hosted service's page; Trello's for a Power-Up key of the person's.
+  // A token made on the hosted service's page; Trello's for a Power-Up key of the person's, beside Althar's app or without it.
   if (hosted !== undefined && hosted.hostedUrl !== null) ways.push(tokenWay(hosted.product, hosted.hostedUrl, products))
   // gh or glab signed in to a server a remote names is a way to that server too.
   for (const cli of clis) if (cli.webUrl !== hosted?.hostedUrl) ways.push(cliWay(cli))
@@ -143,9 +143,13 @@ const browserWay = (option: ProductOption, webUrl: string): Way => ({
   kind: 'browser',
   product: option.product,
   webUrl,
-  // GitHub's sign-in is its app's, which is then let in to the projects' owner.
+  // GitHub's sign-in is its app's, which is then let in to the projects' owner; Linear's and Trello's are approved on a page that comes back here.
   steps:
-    option.product === 'github' ? ['code', 'install', 'check'] : option.product === 'linear' ? ['approve', 'check'] : ['code', 'check'],
+    option.product === 'github'
+      ? ['code', 'install', 'check']
+      : option.product === 'linear' || option.product === 'trello'
+        ? ['approve', 'check']
+        : ['code', 'check'],
 })
 
 const cliWay = (cli: CliSignIn): Way => ({
