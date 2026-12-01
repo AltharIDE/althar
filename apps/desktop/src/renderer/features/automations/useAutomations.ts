@@ -80,7 +80,7 @@ export const useAutomations = (projectId: string): AutomationsModel => {
         was === undefined ? was : { ...was, allPaused: paused },
       )
       cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, automationsPaused: paused }))
-      client.setAutomationsPaused(paused).then(
+      client.setAutomationsPaused({ paused }).then(
         () => void cache.invalidateQueries({ queryKey: ['automation'] }),
         (failure: unknown) => {
           setError(failed(failure))

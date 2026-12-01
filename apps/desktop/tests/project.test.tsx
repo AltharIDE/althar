@@ -280,7 +280,7 @@ describe('the project’s bar', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Keep as a preset' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Don’t offer again' }))
-    await waitFor(() => expect(client.declinePresetOffer).toHaveBeenCalledWith('t1'))
+    await waitFor(() => expect(client.declinePresetOffer).toHaveBeenCalledWith({ taskId: 't1' }))
   })
 
   it('says what a task’s card kept as a preset, and Undo removes it', async () => {
@@ -298,7 +298,7 @@ describe('the project’s bar', () => {
     withServices(<WithSettings />, client)
     expect(await screen.findByText('Kept as Codex alone')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    await waitFor(() => expect(client.removePreset).toHaveBeenCalledWith('pst_1'))
+    await waitFor(() => expect(client.removePreset).toHaveBeenCalledWith({ id: 'pst_1' }))
   })
 
   it('draws a review the coordinator offered as its line, naming the task, and Add puts its reviewer on', async () => {

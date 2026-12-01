@@ -748,7 +748,7 @@ export const useProject = (projectId: string): ProjectModel => {
             : client.changePlan(planId, steps, end, worksIn),
       ),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    applyPreset: (planId, preset) => act(() => client.applyPreset(planId, preset)),
+    applyPreset: (planId, preset) => act(() => client.applyPreset({ planId, preset })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changePlanToNewBranch: (planId, steps, end, repositoryId, branch) =>
       act(async () => {

@@ -26,7 +26,7 @@ export const useAutomationsPaused = (): AutomationsPausedModel | null => {
     (on: boolean) =>
       change(
         (was) => ({ ...was, automationsPaused: on }),
-        () => client.setAutomationsPaused(on),
+        () => client.setAutomationsPaused({ paused: on }),
         // Every project's automations say whether they are all paused.
         () => void cache.invalidateQueries({ queryKey: ['automations'] }),
       ),

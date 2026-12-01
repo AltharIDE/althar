@@ -1820,7 +1820,7 @@ describe('a project, reaching outside', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Change' }))
     expect(screen.queryByRole('menuitemradio', { name: /Review a PR/ })).toBeNull()
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /Prototype/ }))
-    await waitFor(() => expect(client.applyPreset).toHaveBeenCalledWith('pln1', 'Prototype'))
+    await waitFor(() => expect(client.applyPreset).toHaveBeenCalledWith({ planId: 'pln1', preset: 'Prototype' }))
   })
 })
 

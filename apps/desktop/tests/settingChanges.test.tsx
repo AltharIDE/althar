@@ -61,10 +61,10 @@ describe('an agent’s change to a setting', () => {
     expect(document.body.textContent).toContain('Make this change in Meridian › Rules?')
     expect(document.body.textContent).toContain('Allow everything: off → on')
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    expect(client.undoSettingChange).toHaveBeenCalledWith('set1')
+    expect(client.undoSettingChange).toHaveBeenCalledWith({ itemId: 'set1' })
     expect(screen.getByText('Builds keep stopping to ask.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Change' }))
-    expect(client.answerSettingChange).toHaveBeenCalledWith('set2', true)
+    expect(client.answerSettingChange).toHaveBeenCalledWith({ itemId: 'set2', yes: true })
   })
 
   it('says what changed in a list, never the list, and folds many changes to a count', async () => {

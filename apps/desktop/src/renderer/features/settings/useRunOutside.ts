@@ -28,7 +28,7 @@ export const useRunOutside = (): RunOutsideModel | null => {
     (to: RunOutside) =>
       change(
         (was) => ({ ...was, runOutside: to }),
-        () => client.setRunOutside(to),
+        () => client.setRunOutside({ to }),
       ),
     [change, client],
   )

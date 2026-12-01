@@ -24,7 +24,7 @@ export const useSendMidTurn = (): SendMidTurnModel | null => {
     (to: SendMidTurn) =>
       change(
         (was) => ({ ...was, sendMidTurn: to }),
-        () => client.setSendMidTurn(to),
+        () => client.setSendMidTurn({ to }),
       ),
     [change, client],
   )

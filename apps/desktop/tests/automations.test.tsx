@@ -101,14 +101,14 @@ describe('the Automations tab', () => {
     withServices(<Room />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'More' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Pause all automations' }))
-    expect(client.setAutomationsPaused).toHaveBeenCalledWith(true)
+    expect(client.setAutomationsPaused).toHaveBeenCalledWith({ paused: true })
     const band = await screen.findByRole('status', { name: 'Every automation is paused' })
     expect(within(band).getByText('Every automation is paused')).toBeTruthy()
     expect(within(band).getByText('Runs under way finish.')).toBeTruthy()
     // Every one of them stands paused, at once.
     expect(screen.getByText('Paused')).toBeTruthy()
     await userEvent.click(within(band).getByRole('button', { name: 'Resume all' }))
-    expect(client.setAutomationsPaused).toHaveBeenLastCalledWith(false)
+    expect(client.setAutomationsPaused).toHaveBeenLastCalledWith({ paused: false })
     await waitFor(() => expect(screen.queryByText(/Every automation is paused/)).toBeNull())
   })
 

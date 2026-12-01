@@ -23,8 +23,6 @@ import {
   type CanvasSummary,
   type CanvasText,
   type RepositoryFolders,
-  type Preset,
-  type PresetTuning,
   type WorksIn,
   type AccountSignInState,
   type SignInEnding,
@@ -46,7 +44,6 @@ import {
   type ProjectNote,
   type ProjectRulesView,
   type SandboxEdits,
-  type SealStyle,
   Api,
   ApiError,
   BACKGROUND,
@@ -110,7 +107,6 @@ import {
   type Launch,
   type OfferedRefs,
   type RepositoryScript,
-  type SettingChanged,
   PictureApi,
   WorkerPreviewApi,
   WorkerSnapshotApi,
@@ -357,10 +353,6 @@ interface Written {
   readonly pickToolWay: (kind: 'server' | 'skill', name: string, way: SyncedAgent | 'apart') => Promise<void>
   readonly undoToolSync: (id: string) => Promise<void>
   readonly signInToolServer: (agent: SyncedAgent, name: string) => Promise<void>
-  /** Althar as co-author of the commits and pull requests it sends, or not. */
-  readonly setCoAuthor: (on: boolean) => Promise<void>
-  /** How many agents work at once on this machine: the person's number, or null for the default again. */
-  readonly setAgentsAtOnce: (count: number | null) => Promise<void>
   /** When finished tasks' folders go from now on (ADR-056). */
   readonly setFolderWait: (wait: FolderWait) => Promise<void>
   /** What a place Althar keeps data in takes on disk (About › Storage), kept for the session by the runtime, or measured again on a refresh; `signal` gives up on it, which stops the walk when no one else waits. */
@@ -373,13 +365,6 @@ interface Written {
   readonly lineOldestFirst: (projectId: string) => Promise<void>
   /** Starts what of a task waits for a place now, whatever is free, as the person's own start; false where nothing of it waits. */
   readonly startAnyway: (taskId: string) => Promise<boolean>
-  /** Whether a review of the person's team's pull request posts itself once drafted; an outside one always waits. */
-  readonly setPostTeamReviews: (on: boolean) => Promise<void>
-  /** What "Run it" on code from outside the team does without asking. */
-  readonly setRunOutside: (to: 'ask' | 'safe' | 'full') => Promise<void>
-  readonly setSendMidTurn: (to: 'queue' | 'steer') => Promise<void>
-  /** Makes a route the person's default for every Ship; null goes back to each task's own. */
-  readonly setShipRoute: (route: ShipRoute | null) => Promise<void>
   /** Puts a task on Scratch, or on the board with null. */
   readonly shelveTask: (taskId: string, shelf: 'scratch' | null) => Promise<void>
   /** Stops a helper the task's lead started. */
@@ -388,18 +373,6 @@ interface Written {
   readonly joinChanges: (taskId: string, change: string, into?: string) => Promise<void>
   /** Drop it: a change's folder goes, its branch stays. */
   readonly dropChange: (taskId: string, change: string) => Promise<void>
-  /** The presets the person has, in a project where one is named. */
-  readonly listPresets: (projectId?: string) => Promise<ReadonlyArray<Preset>>
-  /** Picks another preset for a plan before it starts: its parts change to match. The preset's name. */
-  readonly applyPreset: (planId: string, preset: string) => Promise<string>
-  /** Removes one of the person's presets. */
-  readonly removePreset: (id: string) => Promise<void>
-  /** Tunes a built-in preset as the person's own: its lead and reviewer, their efforts, and its brief. */
-  readonly tunePreset: (id: string, tuning: PresetTuning) => Promise<void>
-  /** Takes a built-in preset back to its default. */
-  readonly resetPreset: (id: string) => Promise<void>
-  /** Says not to offer a task's parts as a preset again. */
-  readonly declinePresetOffer: (taskId: string) => Promise<void>
   /** "Run it" on the pull request a review task reviews, as far as `how` trusts it; `asks` where nothing says how far. */
   readonly runIt: (
     taskId: string,
@@ -407,10 +380,6 @@ interface Written {
   ) => Promise<{ readonly kind: 'ran'; readonly trust: 'safe' | 'full'; readonly said: string } | { readonly kind: 'asks' }>
   /** Stop running it: its copy read only again, and its lead a reader. What it did, in words. */
   readonly stopRunning: (taskId: string) => Promise<string>
-  /** Whether a pull request Althar opens says how its change was reviewed: the seal and the folded review. */
-  readonly setReviewSeal: (on: boolean) => Promise<void>
-  /** How the review seal looks. */
-  readonly setReviewSealStyle: (style: SealStyle) => Promise<void>
   /** A project's automations, for its Automations tab. */
   readonly getAutomations: (projectId: string) => Promise<AutomationsSnapshot>
   /** One automation, for its own page: its definition, its limits and its runs. */
@@ -441,16 +410,8 @@ interface Written {
   readonly deleteAutomation: (automationId: string) => Promise<void>
   /** Puts back what the coordinator changed an automation from, as its card in the thread shows it. */
   readonly undoAutomationChange: (itemId: string) => Promise<void>
-  /** Answers an agent's card asking to change a setting that loosens what asks: yes makes it. */
-  readonly answerSettingChange: (itemId: string, yes: boolean) => Promise<void>
-  /** Puts back what an agent changed a setting from, as its line shows it. */
-  readonly undoSettingChange: (itemId: string) => Promise<void>
-  /** The settings an agent changed that stay as it left them, with who and when: a project's, or (null) Althar's own. */
-  readonly getSettingChanges: (projectId: string | null) => Promise<ReadonlyArray<SettingChanged>>
   /** Whether an automation's reviews post themselves once drafted; an outside pull request's still waits. */
   readonly setAutomationPostsReviews: (automationId: string, on: boolean) => Promise<void>
-  /** Pauses every automation, or lets them run again. Runs under way finish. */
-  readonly setAutomationsPaused: (paused: boolean) => Promise<void>
   /** Installs the version on a card the person read. */
   readonly approveSkill: (card: SkillReviewCard, replace: boolean) => Promise<InstalledSkill>
   readonly rollBackSkill: (id: string) => Promise<InstalledSkill>
@@ -1048,26 +1009,13 @@ export const connect = async (
     pickToolWay: (kind, name, way) => command((commandId) => api.PickToolWay({ commandId, kind, name, way })),
     undoToolSync: (id) => command((commandId) => api.UndoToolSync({ commandId, id })),
     signInToolServer: (agent, name) => command((commandId) => api.SignInToolServer({ commandId, agent, name })),
-    setCoAuthor: (on) => command((commandId) => api.SetCoAuthor({ commandId, on })),
-    setPostTeamReviews: (on) => command((commandId) => api.SetPostTeamReviews({ commandId, on })),
-    setRunOutside: (to) => command((commandId) => api.SetRunOutside({ commandId, to })),
-    setSendMidTurn: (to) => command((commandId) => api.SetSendMidTurn({ commandId, to })),
-    setShipRoute: (route) => command((commandId) => api.SetShipRoute({ commandId, route })),
     shelveTask: (taskId, shelf) => command((commandId) => api.ShelveTask({ commandId, taskId, shelf })),
     stopHelper: (taskId, helper) => command((commandId) => api.StopHelper({ commandId, taskId, helper })),
     joinChanges: (taskId, change, into) =>
       command((commandId) => api.JoinChanges({ commandId, taskId, change, ...(into === undefined ? {} : { into }) })),
     dropChange: (taskId, change) => command((commandId) => api.DropChange({ commandId, taskId, change })),
-    listPresets: (projectId) => settle(api.ListPresets(projectId === undefined ? {} : { projectId })),
-    applyPreset: (planId, preset) => command((commandId) => api.ApplyPreset({ commandId, planId, preset })),
-    removePreset: (id) => command((commandId) => api.RemovePreset({ commandId, id })),
-    tunePreset: (id, tuning) => command((commandId) => api.TunePreset({ commandId, id, tuning })),
-    resetPreset: (id) => command((commandId) => api.ResetPreset({ commandId, id })),
-    declinePresetOffer: (taskId) => command((commandId) => api.DeclinePresetOffer({ commandId, taskId })),
     runIt: (taskId, how) => command((commandId) => api.RunIt({ commandId, taskId, ...(how === undefined ? {} : { how }) })),
     stopRunning: (taskId) => command((commandId) => api.StopRunning({ commandId, taskId })),
-    setReviewSeal: (on) => command((commandId) => api.SetReviewSeal({ commandId, on })),
-    setReviewSealStyle: (style) => command((commandId) => api.SetReviewSealStyle({ commandId, style })),
     getAutomations: (projectId) => settle(api.GetAutomations({ projectId })),
     getAutomation: (automationId) => settle(api.GetAutomation({ automationId })),
     makeAutomation: ({ projectId, definition, on }) =>
@@ -1086,11 +1034,7 @@ export const connect = async (
     keepTheModel: (itemId) => command((commandId) => api.KeepTheModel({ commandId, itemId })),
     undoTheModelMove: (itemId) => command((commandId) => api.UndoTheModelMove({ commandId, itemId })),
     undoAutomationChange: (itemId) => command((commandId) => api.UndoAutomationChange({ commandId, itemId })),
-    answerSettingChange: (itemId, yes) => command((commandId) => api.AnswerSettingChange({ commandId, itemId, yes })),
-    undoSettingChange: (itemId) => command((commandId) => api.UndoSettingChange({ commandId, itemId })),
-    getSettingChanges: (projectId) => settle(api.GetSettingChanges({ projectId })),
     setAutomationPostsReviews: (automationId, on) => command((commandId) => api.SetAutomationPostsReviews({ commandId, automationId, on })),
-    setAutomationsPaused: (paused) => command((commandId) => api.SetAutomationsPaused({ commandId, paused })),
     approveSkill: (card, replace) =>
       command((commandId) => {
         const { repo, ref, sha, subpath } = card.source
@@ -1098,7 +1042,6 @@ export const connect = async (
       }),
     rollBackSkill: (id) => command((commandId) => api.RollBackSkill({ commandId, id })),
     uninstallSkill: (id) => command((commandId) => api.UninstallSkill({ commandId, id })),
-    setAgentsAtOnce: (count) => command((commandId) => api.SetAgentsAtOnce({ commandId, count })),
     setFolderWait: (wait) => command((commandId) => api.SetFolderWait({ commandId, wait })),
     getStorageSize: (place, refresh, signal) => settle(api.GetStorageSize({ place, refresh }), signal),
     removeTaskFolder: (taskId, seen) => command((commandId) => api.RemoveTaskFolder({ commandId, taskId, seen })),

@@ -45,7 +45,7 @@ it('shows a default immediately, removes it on reset, and reads the saved route 
   const route = { review: false, far: 'merge' as const }
   act(() => hook.result.current!.set(route))
   await waitFor(() => expect(hook.result.current?.route).toEqual(route))
-  expect(client.setShipRoute).toHaveBeenCalledWith(route)
+  expect(client.setShipRoute).toHaveBeenCalledWith({ route })
   await act(async () => reject(new Error('Refused')))
   await waitFor(() => expect(hook.result.current?.failed).toBe(true))
   await waitFor(() => expect(hook.result.current?.route).toBeNull())
@@ -53,7 +53,7 @@ it('shows a default immediately, removes it on reset, and reads the saved route 
   act(() => hook.result.current!.set(null))
   await waitFor(() => expect(hook.result.current?.failed).toBe(false))
   expect(hook.result.current?.route).toBeNull()
-  expect(client.setShipRoute).toHaveBeenLastCalledWith(null)
+  expect(client.setShipRoute).toHaveBeenLastCalledWith({ route: null })
 })
 
 it('ignores a refusal of an older choice after a newer default has been chosen', async () => {

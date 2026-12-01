@@ -477,7 +477,7 @@ describe('the client’s calls', () => {
     await client.listCanvases('p1', true)
     expect(await client.listArtifactsDrawing('p1')).toEqual([])
     await client.listPresets()
-    await client.listPresets('p1')
+    await client.listPresets({ projectId: 'p1' })
     await client.getTaskFindings('t1')
     await client.getTaskFindings('t1', 'review1')
     expect((await client.readCode('th1', 'src/retry.ts')).text).toBe('const tries = 3')
@@ -659,7 +659,7 @@ describe('the client’s calls', () => {
     await client.deleteAutomation('auto1')
     await client.undoAutomationChange('item3')
     await client.setAutomationPostsReviews('auto1', true)
-    await client.setAutomationsPaused(true)
+    await client.setAutomationsPaused({ paused: true })
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([
       ['GetAutomations', { projectId: 'p1' }],
       ['GetAutomation', { automationId: 'auto1' }],

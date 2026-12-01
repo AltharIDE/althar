@@ -28,7 +28,7 @@ export const useShipRoute = (): ShipRouteModel | null => {
           const { shipRoute: _was, ...rest } = was
           return route === null ? rest : { ...rest, shipRoute: route }
         },
-        () => client.setShipRoute(route),
+        () => client.setShipRoute({ route }),
       ),
     [change, client],
   )

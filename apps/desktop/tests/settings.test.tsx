@@ -244,7 +244,7 @@ describe('the quick settings', () => {
     const count = within(panel).getByRole('slider', { name: 'Agents at once' })
     count.focus()
     await userEvent.keyboard('{ArrowLeft}{ArrowLeft}')
-    expect(vi.mocked(client.setAgentsAtOnce).mock.calls.map(([n]) => n)).toEqual([3, 2])
+    expect(vi.mocked(client.setAgentsAtOnce).mock.calls.map(([given]) => given)).toEqual([{ count: 3 }, { count: 2 }])
     expect(services.cache.getQueryData(keys.places)).toMatchObject({ configured: 2 })
     // Both refused, in order: the popover goes back to what was kept, not to the first change's 3.
     for (const refuse of refusals) refuse()
@@ -284,7 +284,7 @@ describe('the quick settings', () => {
     const count = await within(panel).findByRole('slider', { name: 'Agents at once' })
     count.focus()
     await userEvent.keyboard('{ArrowRight}{ArrowRight}')
-    expect(client.setAgentsAtOnce).toHaveBeenLastCalledWith(6)
+    expect(client.setAgentsAtOnce).toHaveBeenLastCalledWith({ count: 6 })
     await waitFor(() => expect(count.getAttribute('aria-valuetext')).toBe('6'))
 
     vi.mocked(client.setAgentsAtOnce).mockRejectedValue(new Error('disk full'))
@@ -674,11 +674,11 @@ describe('the Settings tab', () => {
     expect(within(page).queryByRole('button', { name: 'Use the default' })).toBeNull()
     count.focus()
     await userEvent.keyboard('{ArrowRight}{ArrowRight}')
-    expect(client.setAgentsAtOnce).toHaveBeenLastCalledWith(6)
+    expect(client.setAgentsAtOnce).toHaveBeenLastCalledWith({ count: 6 })
     await waitFor(() => expect(count.getAttribute('aria-valuenow')).toBe('6'))
     expect(within(page).getByText(/^Tests may slow down/)).toBeTruthy()
     await userEvent.click(within(page).getByRole('button', { name: 'Use the default' }))
-    expect(client.setAgentsAtOnce).toHaveBeenLastCalledWith(null)
+    expect(client.setAgentsAtOnce).toHaveBeenLastCalledWith({ count: null })
     await waitFor(() => expect(count.getAttribute('aria-valuenow')).toBe('4'))
 
     // How hard the Mac works shows in the bar until it is turned off, for every window.
@@ -1735,7 +1735,7 @@ describe('the Settings tab', () => {
     const paused = await within(page).findByRole('switch', { name: 'Pause all automations' })
     expect(paused.getAttribute('aria-checked')).toBe('false')
     await userEvent.click(paused)
-    expect(client.setAutomationsPaused).toHaveBeenLastCalledWith(true)
+    expect(client.setAutomationsPaused).toHaveBeenLastCalledWith({ paused: true })
     await waitFor(() => expect(paused.getAttribute('aria-checked')).toBe('true'))
     // One the runtime couldn't keep says so, and shows what it kept.
     vi.mocked(client.setAutomationsPaused).mockRejectedValueOnce(new Error('disk full'))
@@ -1766,7 +1766,7 @@ describe('the Settings tab', () => {
     expect(posts.getAttribute('aria-checked')).toBe('false')
     expect(screen.getByText('Pull requests from outside the team still wait for you.')).toBeTruthy()
     await userEvent.click(posts)
-    expect(client.setPostTeamReviews).toHaveBeenLastCalledWith(true)
+    expect(client.setPostTeamReviews).toHaveBeenLastCalledWith({ on: true })
     await waitFor(() => expect(posts.getAttribute('aria-checked')).toBe('true'))
     vi.mocked(client.setPostTeamReviews).mockRejectedValue(new Error('disk full'))
     const reads = vi.mocked(client.getSettings).mock.calls.length
@@ -1789,12 +1789,12 @@ describe('the Settings tab', () => {
 
     // Turned off: the ask, on a card of its own, which puts it back in one press.
     await userEvent.click(credit)
-    expect(client.setCoAuthor).toHaveBeenCalledWith(false)
+    expect(client.setCoAuthor).toHaveBeenCalledWith({ on: false })
     expect(credit.getAttribute('aria-checked')).toBe('false')
     const ask = screen.getByRole('region', { name: 'Althar is free, and we have no marketing budget.' })
     expect(within(ask).getByText(/how most developers hear about it/)).toBeTruthy()
     await userEvent.click(within(ask).getByRole('button', { name: 'Put Althar back on your commits' }))
-    expect(client.setCoAuthor).toHaveBeenLastCalledWith(true)
+    expect(client.setCoAuthor).toHaveBeenLastCalledWith({ on: true })
     expect(credit.getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByRole('region', { name: /no marketing budget/ })).toBeNull()
 
@@ -1840,19 +1840,19 @@ describe('the Settings tab', () => {
     expect(screen.getByRole('radio', { name: 'Ring' }).getAttribute('aria-checked')).toBe('true')
 
     await userEvent.click(screen.getByRole('radio', { name: 'Colophon' }))
-    expect(client.setReviewSealStyle).toHaveBeenCalledWith('colophon')
+    expect(client.setReviewSealStyle).toHaveBeenCalledWith({ style: 'colophon' })
     expect(screen.getByRole('radio', { name: 'Colophon' }).getAttribute('aria-checked')).toBe('true')
 
     // Off: no seal and no looks, and what goes out instead.
     await userEvent.click(seal)
-    expect(client.setReviewSeal).toHaveBeenCalledWith(false)
+    expect(client.setReviewSeal).toHaveBeenCalledWith({ on: false })
     expect(within(screen.getByRole('figure', { name: 'A pull request as GitHub shows it' })).queryByRole('img')).toBeNull()
     expect(screen.queryByRole('radio', { name: 'Colophon' })).toBeNull()
     expect(screen.getByText('Pull requests go out with only their description.')).toBeTruthy()
 
     // On again, as it was picked.
     await userEvent.click(seal)
-    expect(client.setReviewSeal).toHaveBeenLastCalledWith(true)
+    expect(client.setReviewSeal).toHaveBeenLastCalledWith({ on: true })
     expect(screen.getByRole('radio', { name: 'Colophon' }).getAttribute('aria-checked')).toBe('true')
   })
 

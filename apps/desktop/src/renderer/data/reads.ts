@@ -193,7 +193,7 @@ export const reads = (client: Client) => ({
     }),
   settings: () => queryOptions({ queryKey: keys.settings, queryFn: () => client.getSettings() }),
   settingChanges: (projectId: string | null) =>
-    queryOptions({ queryKey: keys.settingChanges(projectId), queryFn: () => client.getSettingChanges(projectId) }),
+    queryOptions({ queryKey: keys.settingChanges(projectId), queryFn: () => client.getSettingChanges({ projectId }) }),
   // The runtime sends it whole on the feed whenever it changes, so it is read once a window, and again only by asking.
   planUsage: () => queryOptions({ queryKey: keys.planUsage, queryFn: () => client.getPlanUsage() }),
   automations: (projectId: string) =>
