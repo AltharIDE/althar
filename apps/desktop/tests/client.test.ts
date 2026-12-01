@@ -716,6 +716,13 @@ describe('messages', () => {
       message: 'This home doesn’t take that from a window on another computer yet.',
       code: { _tag: 'HomeKeeps', call: 'ListEditors' },
     })
+    // One only the person's own clients make, which no home takes from a window on another computer: where it's made.
+    expect(refusedHere('GetPhoneAccess')).toMatchObject({
+      reason: 'Forbidden',
+      detail: 'GetPhoneAccess',
+      message: 'Pair and remove devices from a window over SSH, or on the home itself.',
+      code: { _tag: 'Forbidden', why: 'admin' },
+    })
   })
 
   it('makes command ids as the contract has them', () => {

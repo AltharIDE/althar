@@ -7,6 +7,7 @@ import {
   homeTooOldFor,
   homeVersionRefusal,
   IsCommand,
+  ownClientsOnly,
   refusingCalls,
   socketCanCall,
   type ClientIdentity,
@@ -512,9 +513,13 @@ export const receivePort = (
 
 /**
  * A call the window's home doesn't take from it, refused before it goes: with a code of its own, so a screen can say
- * calmly what isn't shown here rather than an error.
+ * calmly what isn't shown here rather than an error. One only the person's own clients make, as pairing a device, no
+ * home takes from this window, now or later (`ownClientsOnly`): refused as its home refuses it, saying where it's made.
  */
-export const refusedHere = (tag: string) => codedError({ _tag: 'HomeKeeps', call: tag }, { detail: tag })
+export const refusedHere = (tag: string) =>
+  ownClientsOnly(tag)
+    ? codedError({ _tag: 'Forbidden', why: 'admin' }, { detail: tag })
+    : codedError({ _tag: 'HomeKeeps', call: tag }, { detail: tag })
 
 /**
  * Whether this window may make a call: any, on this computer's own runtime;

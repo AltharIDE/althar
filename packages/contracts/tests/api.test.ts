@@ -14,6 +14,7 @@ import {
   apiVersionRefusal,
   PAGE,
   SOCKET_CALLS,
+  ownClientsOnly,
   socketCallsOf,
   socketCanCall,
 } from '../src/Api'
@@ -789,6 +790,9 @@ describe('the calls a socket may make', () => {
     const admin = ['IssueDevicePairing', 'CreatePairingCode', 'ListClientDevices', 'AddWorker', 'RemoveWorker', 'SetWorkerProjects']
     for (const tag of admin) assert.include(socketCallsOf(true), tag)
     for (const tag of admin) assert.notInclude(socketCallsOf(false), tag)
+    // Which no home takes from one, of any release: what a window refuses for good, rather than until its home updates.
+    for (const tag of admin) assert.isTrue(ownClientsOnly(tag), tag)
+    for (const tag of ['UpdateWorker', 'ListProjects', 'Answer']) assert.isFalse(ownClientsOnly(tag), tag)
     assert.deepStrictEqual(socketCallsOf(true), SOCKET_CALLS)
     // Updating a worker only runs its own updater: any of the home's clients may ask.
     assert.include(socketCallsOf(false), 'UpdateWorker')
