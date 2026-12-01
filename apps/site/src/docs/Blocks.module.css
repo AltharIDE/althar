@@ -53,6 +53,17 @@
 .figure img { display: block; width: 100%; height: auto; border-radius: 14px; background: #0d0c12; box-shadow: 0 0 0 1px rgba(20, 20, 28, 0.12), var(--lift-2); }
 .figure figcaption { margin-top: 10px; font-size: 13.5px; line-height: 1.45; color: var(--t-2); }
 
+/* Words on screen, each with what it means: the word on the left, as the window sets it, in a card of rows. */
+.terms { margin: 8px 0 18px; border-radius: 14px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), var(--lift-card); }
+.terms > div { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; padding: 12px 18px; }
+.terms > div + div { border-top: 1px solid var(--line); }
+.terms dt { font-size: 15px; font-weight: 620; line-height: 1.55; color: var(--t-1); }
+.terms dd { margin: 0; font-size: 15px; line-height: 1.55; color: var(--t-2); text-wrap: pretty; }
+
+@media (max-width: 640px) {
+  .terms > div { grid-template-columns: minmax(0, 1fr); gap: 2px; padding: 12px 16px; }
+}
+
 /* The agents: a card each, its mark on a quiet tile, then where it comes from and how it signs in. */
 .agents { list-style: none; margin: 8px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .agent { display: grid; gap: 12px; align-content: start; padding: 14px 16px 12px; border-radius: 14px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), var(--lift-card); }

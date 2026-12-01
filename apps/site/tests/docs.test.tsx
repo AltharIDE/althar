@@ -107,6 +107,20 @@ describe('the docs', () => {
     expect(second.filter((a) => a.href === DOC_PAGES[0]!.path).length).toBeGreaterThan(1)
   })
 
+  it('takes every link to another docs page to that page, and to a section on it', () => {
+    for (const page of DOC_PAGES)
+      for (const { href } of render(page.path).hrefs.filter((a) => a.href.startsWith('/docs'))) {
+        const [path, id] = href.split('#')
+        const to = DOC_PAGES.find((other) => other.path === path)
+        expect(to, href).toBeDefined()
+        if (id)
+          expect(
+            to!.sections.map((section) => section.id),
+            href,
+          ).toContain(id)
+      }
+  })
+
   it('sets a settings path as one, a button as one, a command as code, and a link out as one', () => {
     const line = renderToString(
       <Inline text="In **Settings › About Althar**, press [[Sign in]], run `brew` or read [the guide](https://example.com/guide)." />,

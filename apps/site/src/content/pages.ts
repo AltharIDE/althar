@@ -80,6 +80,33 @@ export const PAGE_META = {
     image: '/og/home.jpg',
     index: true,
   },
+  '/docs/projects': {
+    path: '/docs/projects',
+    name: 'Projects',
+    title: 'Projects · Althar docs',
+    description:
+      'Making a project in Althar, what it reads first, its repositories, views and settings, what agents may do in it, and removing it.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/coordinator': {
+    path: '/docs/coordinator',
+    name: 'The coordinator',
+    title: 'The coordinator · Althar docs',
+    description:
+      'The agent you tell what you want: what it knows, the plans it proposes, starting or holding them, and how it directs the tasks.',
+    image: '/og/home.jpg',
+    index: true,
+  },
+  '/docs/tasks': {
+    path: '/docs/tasks',
+    name: 'Tasks and their lead',
+    title: 'Tasks and their lead · Althar docs',
+    description:
+      'What a task is, the lead that owns it, its steps and review, talking to it while it works, the calls it raises, and accepting its work.',
+    image: '/og/home.jpg',
+    index: true,
+  },
   '/office-hours': {
     path: '/office-hours',
     name: 'Office hours',

@@ -3,12 +3,16 @@ import { Code, CopyButton } from '@althar/ui/primitives'
 import { Fragment } from 'react'
 
 import { AGENTS } from '../content/agents'
-import { AGENT_DOCS, type AgentDoc, type Block } from '../content/docs'
+import { AGENT_DOCS, type AgentDoc, type Block, type Shot } from '../content/docs'
 import { LINKS } from '../content/facts'
 import { AgentMark } from '../shared/AgentMark'
 import { OS_NAME, OsMark } from '../shared/OsMark'
 import { Out } from '../shared/Out'
 import firstRun from './pictures/first-run.webp'
+import graph from './pictures/graph.webp'
+import plan from './pictures/plan.webp'
+import projectHome from './pictures/project-home.webp'
+import review from './pictures/review.webp'
 import s from './Blocks.module.css'
 
 /*
@@ -22,7 +26,13 @@ const RUNS = /(\*\*[^*]+\*\*|\[\[[^\]]+\]\]|`[^`]+`|\[[^\]]+\]\([^)\s]+\))/g
 const LINK = /^\[([^\]]+)\]\(([^)\s]+)\)$/
 
 /** The brand pack's framed screens, made for the docs as WebP (src/docs/pictures/). */
-const SHOTS = { 'first-run': { src: firstRun, width: 1440, height: 1116 } } as const
+const SHOTS: Record<Shot, { src: string; width: number; height: number }> = {
+  'first-run': { src: firstRun, width: 1440, height: 1116 },
+  'project-home': { src: projectHome, width: 1440, height: 945 },
+  plan: { src: plan, width: 1440, height: 1075 },
+  graph: { src: graph, width: 1440, height: 727 },
+  review: { src: review, width: 1440, height: 957 },
+}
 
 /** A word on screen: a settings path, as its parts with the gear before them; anything else, bold. */
 function OnScreen({ text }: { text: string }) {
@@ -168,6 +178,19 @@ export function Blocks({ blocks }: { blocks: readonly Block[] }) {
             </figure>
           )
         }
+        if ('terms' in block)
+          return (
+            <dl key={i} className={s.terms}>
+              {block.terms.map((term) => (
+                <div key={term.term}>
+                  <dt>{term.term}</dt>
+                  <dd>
+                    <Inline text={term.says} />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )
         if ('agents' in block)
           return (
             <ul key={i} className={s.agents}>
