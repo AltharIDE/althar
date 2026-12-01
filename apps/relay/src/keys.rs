@@ -229,6 +229,119 @@ mod tests {
         assert!(!verify(&key, message, &malleated));
     }
 
+    /// `value` (little-endian, any length) reduced mod ℓ, bit by bit.
+    fn mod_order(value: &[u8]) -> [u64; 4] {
+        let order = {
+            let mut limbs = [0u64; 4];
+            for (index, limb) in limbs.iter_mut().enumerate() {
+                let mut word = [0u8; 8];
+                word.copy_from_slice(&crate::edwards::ORDER[index * 8..index * 8 + 8]);
+                *limb = u64::from_le_bytes(word);
+            }
+            limbs
+        };
+        let at_least = |a: &[u64; 4]| {
+            (0..4)
+                .rev()
+                .find(|&i| a[i] != order[i])
+                .is_none_or(|i| a[i] > order[i])
+        };
+        let subtract = |a: &mut [u64; 4]| {
+            let mut borrow = false;
+            for index in 0..4 {
+                let (difference, first) = a[index].overflowing_sub(order[index]);
+                let (difference, second) = difference.overflowing_sub(u64::from(borrow));
+                a[index] = difference;
+                borrow = first || second;
+            }
+        };
+        let mut result = [0u64; 4];
+        for bit in (0..value.len() * 8).rev() {
+            // ℓ < 2^253, so doubling a value below it can't overflow four limbs.
+            let mut carry = (value[bit / 8] >> (bit % 8)) & 1 == 1;
+            for limb in &mut result {
+                let next = *limb >> 63 == 1;
+                *limb = (*limb << 1) | u64::from(carry);
+                carry = next;
+            }
+            if at_least(&result) {
+                subtract(&mut result);
+            }
+        }
+        result
+    }
+
+    /// `value` mod ℓ, as 32 little-endian bytes.
+    fn reduce(value: &[u8]) -> [u8; 32] {
+        let mut bytes = [0u8; 32];
+        for (index, limb) in mod_order(value).iter().enumerate() {
+            bytes[index * 8..index * 8 + 8].copy_from_slice(&limb.to_le_bytes());
+        }
+        bytes
+    }
+
+    /// `a * b mod ℓ`, by doubling and adding over `b`'s bits.
+    fn multiply_mod_order(a: &[u8], b: &[u8]) -> [u8; 32] {
+        let a = reduce(a);
+        let mut product = [0u8; 32];
+        for bit in (0..b.len() * 8).rev() {
+            let mut doubled = [0u8; 33];
+            let mut carry = 0u8;
+            for index in 0..32 {
+                doubled[index] = (product[index] << 1) | carry;
+                carry = product[index] >> 7;
+            }
+            doubled[32] = carry;
+            product = reduce(&doubled);
+            if (b[bit / 8] >> (bit % 8)) & 1 == 1 {
+                let mut sum = [0u8; 33];
+                let mut carry = 0u16;
+                for index in 0..32 {
+                    let total = u16::from(product[index]) + u16::from(a[index]) + carry;
+                    sum[index] = total as u8;
+                    carry = total >> 8;
+                }
+                sum[32] = carry as u8;
+                product = reduce(&sum);
+            }
+        }
+        product
+    }
+
+    #[test]
+    fn refuses_a_valid_equation_with_a_small_order_r() {
+        // With the private key, R = the identity and S = k·a satisfy [S]B = R + [k]A for any message: a
+        // cofactorless verifier such as ring accepts it, a strict one refuses R.
+        use ring::digest::{SHA512, digest};
+        let vectors = vectors();
+        let seed = decode(vectors["keys"]["home"]["seed"].as_str().unwrap_or_default())
+            .unwrap_or_default();
+        let Some(key) = public_key(
+            vectors["keys"]["home"]["publicKey"]
+                .as_str()
+                .unwrap_or_default(),
+        ) else {
+            panic!("the vectors' home key");
+        };
+        let mut scalar = [0u8; 32];
+        scalar.copy_from_slice(&digest(&SHA512, &seed).as_ref()[..32]);
+        scalar[0] &= 248;
+        scalar[31] &= 127;
+        scalar[31] |= 64;
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        let message = b"signed by the key holder, with a small-order R";
+        let challenge = digest(&SHA512, &[&identity[..], key.as_bytes(), message].concat());
+        let s = multiply_mod_order(challenge.as_ref(), &scalar);
+        let mut signature = [0u8; 64];
+        signature[..32].copy_from_slice(&identity);
+        signature[32..].copy_from_slice(&s);
+        let ring_alone =
+            UnparsedPublicKey::new(&ED25519, key.as_bytes()).verify(message, &signature);
+        assert!(ring_alone.is_ok(), "the equation holds");
+        assert!(!verify(&key, message, &signature));
+    }
+
     #[test]
     fn makes_ids_of_the_althar_shape() {
         let id = random_id("lnk_").unwrap_or_default();

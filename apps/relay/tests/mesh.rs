@@ -260,6 +260,28 @@ async fn mesh_client(
     Ok(sender)
 }
 
+async fn post_link(
+    sender: h2::client::SendRequest<Bytes>,
+    body: String,
+) -> Result<StatusCode, String> {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("https://eu-1/v1/links")
+        .body(())
+        .map_err(|error| error.to_string())?;
+    let mut sender = sender.ready().await.map_err(|error| error.to_string())?;
+    let (response, mut send) = sender
+        .send_request(request, false)
+        .map_err(|error| error.to_string())?;
+    send.send_data(Bytes::from(body), true)
+        .map_err(|error| error.to_string())?;
+    let response = tokio::time::timeout(Duration::from_secs(5), response)
+        .await
+        .map_err(|_| "no answer".to_owned())?
+        .map_err(|error| error.to_string())?;
+    Ok(response.status())
+}
+
 async fn look_up(sender: h2::client::SendRequest<Bytes>) -> Result<StatusCode, String> {
     let request = Request::builder()
         .method(Method::GET)
@@ -286,11 +308,47 @@ async fn the_mesh_port_answers_only_configured_peers() {
     };
     // A configured peer is answered: eu-1 holds no link for the home.
     let peer = mesh_client(&world, mesh, Some(world.mesh.issue(&["eu-2"]))).await;
-    let status = match peer {
-        Ok(sender) => look_up(sender).await,
-        Err(error) => Err(error),
+    let Ok(peer) = peer else {
+        panic!("a peer connects: {:?}", peer.err());
     };
-    assert_eq!(status, Ok(StatusCode::NOT_FOUND));
+    assert_eq!(look_up(peer.clone()).await, Ok(StatusCode::NOT_FOUND));
+    // A peer announces only its own links.
+    let announce = |node: &str| {
+        serde_json::json!({
+            "home": home_id().to_string(),
+            "link": format!("lnk_{}", "ab".repeat(16)),
+            "node": node,
+            "epoch": 1,
+        })
+        .to_string()
+    };
+    assert_eq!(
+        post_link(peer.clone(), announce("eu-3")).await,
+        Ok(StatusCode::FORBIDDEN)
+    );
+    assert_eq!(
+        post_link(peer.clone(), "{\"home\": 1}".into()).await,
+        Ok(StatusCode::BAD_REQUEST)
+    );
+    assert_eq!(
+        post_link(peer.clone(), announce("eu-2")).await,
+        Ok(StatusCode::NO_CONTENT)
+    );
+    assert_eq!(
+        a.metric("althar_relay_table_entries{table=\"announcements\"}")
+            .await,
+        Some(1.0)
+    );
+    // What a peer announced lasts as long as the connection it announced on.
+    drop(peer);
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            a.metric("althar_relay_table_entries{table=\"announcements\"}")
+                .await
+                == Some(0.0)
+        })
+        .await
+    );
     // A certificate from the region's authority for a node that isn't a peer is not.
     let stranger = mesh_client(&world, mesh, Some(world.mesh.issue(&["eu-9"]))).await;
     let status = match stranger {

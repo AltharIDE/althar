@@ -227,6 +227,41 @@ async fn with_proxy_protocol_required_the_header_names_the_client_and_nothing_el
 }
 
 #[tokio::test]
+async fn proxy_headers_are_taken_only_from_the_balancers_addresses() {
+    let world = World::new();
+    let mut options = NodeOptions::named("eu-1");
+    options.proxy = true;
+    options.top = "proxy_protocol_from = [\"10.0.0.0/8\"]".into();
+    let node = world.start(options, bind(false).await, bundle());
+    let claimed: SocketAddr = "203.0.113.9:51234"
+        .parse()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let balancer: SocketAddr = "10.0.0.1:443"
+        .parse()
+        .unwrap_or_else(|error| panic!("{error}"));
+    // This connection comes from 127.0.0.1, which isn't the balancer: its header names no one.
+    let error = client(
+        &world,
+        node.public,
+        &home_name("eu"),
+        &[b"h2"],
+        Some(proxy_header(claimed, balancer)),
+    )
+    .await
+    .err();
+    assert!(error.is_some());
+    assert_eq!(error.as_ref().and_then(alert_of), None);
+    assert!(
+        eventually(Duration::from_secs(5), || async {
+            node.metric("althar_relay_connections_total{outcome=\"proxy\"}")
+                .await
+                == Some(1.0)
+        })
+        .await
+    );
+}
+
+#[tokio::test]
 async fn the_admin_port_answers_health_readiness_and_metrics() {
     let world = World::new();
     let node = world.start(NodeOptions::named("eu-1"), bind(false).await, bundle());
