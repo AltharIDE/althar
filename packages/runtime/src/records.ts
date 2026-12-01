@@ -48,8 +48,9 @@ export interface Move<S extends string> {
  * Moves a row's state from where `from` says to `to`, with what else `set`
  * changes and its next revision, in one statement: nothing comes between
  * where it stood and its move, so of two moves from one state only one is
- * made, as Plans', Reviews', IssueDrafts' and IssueChanges' guarded changes
- * and the worker ledger's fenced compare-and-set each do their own way.
+ * made, as Plans', Reviews' and IssueDrafts' guarded changes and the worker
+ * ledger's fenced compare-and-set each do their own way, and IssueChanges'
+ * through this.
  * Each edge is checked against the row's lifecycle, from `@althar/domain`;
  * staying where it stands is none. One the lifecycle forbids is said in the
  * log, with where the row stood and whose move it was, and made all the
@@ -85,11 +86,13 @@ export const move = <S extends string>(
       Effect.gen(function* () {
         const [row] = yield* sql<{ state: string }>`SELECT state FROM ${sql(table)} WHERE id = ${id}`
         if (row === undefined || (named !== undefined && !named.includes(row.state))) return undefined
+        const revision = yield* write([row.state])
+        // Said once it is made: a move the store refuses (a check, say) fails as it did, and says nothing of an edge.
         if (!drawn(row.state))
           yield* Effect.logWarning(`A ${lifecycle.name} moved along an edge its lifecycle forbids`).pipe(
             Effect.annotateLogs({ id, from: row.state, to: edge.to, by: edge.by }),
           )
-        return yield* write([row.state])
+        return revision
       }),
     )
   }).pipe(Effect.withSpan('move'))

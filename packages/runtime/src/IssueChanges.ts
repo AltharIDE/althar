@@ -464,7 +464,7 @@ export class IssueChanges extends Context.Service<
                 from,
                 to,
                 set: { ...set(row, at), updatedAt: at },
-                by: `IssueChanges, ${type}`,
+                by: `IssueChanges.${type}`,
               })
               if (revision === undefined) return { changed: false as const, row }
               const after = yield* load(changesId)

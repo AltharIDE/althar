@@ -229,6 +229,8 @@ Its first slices start beside Phase 1.
   - **admitted or waiting_attention to succeeded**: a step's report kept while
     it waits on the person, or before it ran (`Runs.ended`, from `finish_step`,
     a review's verdict, and a round or an aside that ends quietly).
+  - **Where an attempt starts**: it is made `admitted` (`admitAttempt`), where
+    doc 05 draws it starting at `ready`, which nothing writes.
 - **2.4 Typed JSON and real columns (M).** A schema per thread-item kind, the
   task and thread on the change feed, join keys out of JSON.
 
