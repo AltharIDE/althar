@@ -9,7 +9,7 @@ import { SqlClient } from 'effect/sql'
 import type { Account, Accounts } from '../Accounts'
 import { Artifacts } from '../Artifacts'
 import { FileRefused, NotFound } from '../errors'
-import { contained, Failures } from '../Failures'
+import { CALL_FAILED, contained, Failures } from '../Failures'
 import { Agents, RuntimeConfig } from '../Config'
 import { bringBackThen } from '../bringBack'
 import { Folders } from '../Folders'
@@ -199,7 +199,7 @@ export const apiKit = Effect.gen(function* () {
           Option.isSome(error) && expected.has(said.reason)
             ? Effect.void
             : Effect.andThen(
-                Effect.logWarning('A call from the window did not succeed', cause),
+                Effect.logWarning(CALL_FAILED, cause),
                 Effect.flatMap(callName, (call) => failures.report(cause, call)),
               )
         return Effect.andThen(told, Effect.fail(new ApiError(said)))
