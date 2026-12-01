@@ -95,9 +95,10 @@ export class Ledger extends Context.Service<
       /*
        * A change on the feed, with its checkpoint made in the same statement:
        * the trigger that would set one after it (0086) is left nothing to do,
-       * so a change costs one write, not a second to its row and index. What
-       * it is of, its task and its thread, is kept beside it, worked out from
-       * the rows it names as they stand now (`changeOf.ts`).
+       * so a change costs one write to its row and index, not two. What it is
+       * of, its task and its thread, is kept beside it, in a row of its own
+       * worked out from the rows it names as they stand now (`changeOf.ts`):
+       * one a reader meets before that row is worked out as it reads it.
        */
       const feed = (change: ChangeInput, changedAt: string) =>
         Effect.gen(function* () {

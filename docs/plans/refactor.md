@@ -523,7 +523,7 @@ Its first slices start beside Phase 1.
   a loop started by name (`Feed.history`) fills the changes before it a batch
   of 2,000 at a time, newest first, about 7 ms of the writer's time a batch
   (8 s in all, under two minutes, for two million), and the card watcher and
-  the feed's read work out what isn't filled yet as they did
+  the feed's read work out a change with nothing kept yet as they did
   (`taskOfChange`, `threadOfChange`); adding a change costs SQLite about 8 µs
   more.
   An external link's snapshot has one writer, `linkSnapshots.ts`

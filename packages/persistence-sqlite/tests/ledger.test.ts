@@ -333,6 +333,9 @@ describe('Ledger', () => {
       assert.deepStrictEqual(yield* read, [...expected, { taskId, threadId }])
       // Nothing left, nothing to do.
       assert.isFalse(yield* ledger.fillHistory(2))
+      // A change a reader meets before what it is of is kept is worked out as it is read.
+      yield* sql`INSERT INTO change_log ${sql.insert({ projectId, aggregateType: 'run', aggregateId: runId, aggregateRevision: 2, changedAt: '2026-12-01T10:00:00.000Z' })}`
+      assert.deepStrictEqual((yield* read).at(-1), { taskId, threadId })
     }).pipe(Effect.provide(Env)),
   )
 

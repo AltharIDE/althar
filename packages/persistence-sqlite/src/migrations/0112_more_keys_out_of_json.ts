@@ -7,10 +7,11 @@
  * The feed is never trimmed, so nothing here reads its history: working it out for every change a store ever had
  * would make the window wait for it at launch, and so would a column added to `change_log`, which SQLite checks every
  * row of a STRICT table with checks against as it adds one (2.2 s for each column on a feed of two million changes).
- * They are kept beside it instead, in `change_log_of`, a row a change, by its cursor. Where the feed stood is kept in
- * `change_log_history`: the changes before `unfilled_before` have no row yet, and are worked out as they are read, as
- * they always were. The runtime fills them in the background, a batch at a time from the newest down, moving
- * `unfilled_before` down with each, and takes the row away once none is left. A store with no changes has none.
+ * They are kept beside it instead, in `change_log_of`, a row a change, by its cursor; a change with no row yet is
+ * worked out as it is read, as every change was. Where the feed stood is kept in `change_log_history`: the changes
+ * before `unfilled_before` have none, and the runtime fills them in the background, a batch at a time from the newest
+ * down, moving `unfilled_before` down with each, and takes the row away once none is left. A store with no changes
+ * has none.
  *
  * A change's row is found by its cursor, its key; no read finds changes by their task or thread, so neither has an
  * index.

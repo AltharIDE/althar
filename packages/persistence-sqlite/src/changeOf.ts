@@ -6,9 +6,10 @@ import type { AggregateType } from '@althar/domain'
  * says it here, by SQL on the change `c` (a row of change_log), or that it is of none: a kind added to the feed doesn't
  * type-check until it says, so no change to what a card or a thread shows can go unread.
  *
- * The ledger writes both as it adds a change (`change_log_of`, 0112), worked out from the rows it names as they stand
- * then. The feed's history from before that is filled in the background, newest first (`Ledger.fillHistory`): a
- * change before where the fill has reached (`change_log_history`) is worked out as it is read, as every change was.
+ * The ledger keeps both as it adds a change (`change_log_of`, 0112), worked out from the rows it names as they stand
+ * then. The feed's history from before that is kept in the background, newest first (`Ledger.fillHistory`). A change
+ * with nothing kept of it yet, of that history, or one a reader meets between the ledger's two writes, is worked out
+ * as it is read, as every change was.
  */
 
 /** The task a run's step's try is of. */
@@ -144,12 +145,10 @@ const workedOutTask = `CASE WHEN c.project_id IS NULL THEN NULL ELSE ${byKind(TA
 /** The thread a change `c` is of, worked out from the rows it names. */
 const workedOutThread = byKind(THREAD_OF)
 
-/** Where the fill of the feed's history has reached: changes before it are worked out as they are read. */
-const UNFILLED_BEFORE = 'coalesce((SELECT unfilled_before FROM change_log_history), 0)'
-
-/** SQL for one of what a change `c` of change_log is of, or NULL: as the ledger kept it, or worked out where it didn't yet. */
+/** SQL for one of what a change `c` of change_log is of, or NULL: as it was kept, or worked out where nothing is yet. */
 const kept = (column: 'task_id' | 'thread_id', workedOut: string) =>
-  `CASE WHEN c.cursor < ${UNFILLED_BEFORE} THEN ${workedOut} ELSE (SELECT o.${column} FROM change_log_of o WHERE o.cursor = c.cursor) END`
+  `CASE WHEN EXISTS (SELECT 1 FROM change_log_of o WHERE o.cursor = c.cursor)
+    THEN (SELECT o.${column} FROM change_log_of o WHERE o.cursor = c.cursor) ELSE ${workedOut} END`
 
 /** SQL for the task a change `c` of change_log is of, or NULL. */
 export const taskOfChange = kept('task_id', workedOutTask)
