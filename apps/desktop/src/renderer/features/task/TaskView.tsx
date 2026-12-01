@@ -126,7 +126,7 @@ import { ConnectPanel } from '../connections/ConnectPanel'
 import { serviceOfProduct } from '../connections/ways'
 import { reads } from '../../data/reads'
 import { hostChoices, PutOnHost, thingOn } from '../../shared/PutOnHost'
-import { canCall } from '../../data/client'
+import { setsGoals as goalsSet } from '../../data/client'
 import { useServices } from '../../data/services'
 import { text as reportText } from '../report/reportWords'
 import { BackgroundOutput } from './BackgroundOutput'
@@ -619,7 +619,7 @@ export function TaskView({
   const [goalNote, setGoalNote] = useState<string | null>(null)
   // Goals are set from any window of the person's, one on another computer too, where its home says it takes them: one of
   // an older release took none from it.
-  const setsGoals = canCall(client, 'SetThreadGoal')
+  const setsGoals = goalsSet(client)
   // Who leads it, as the picker says it (shared/conversation), and what the composer sends it.
   const who = useLead(model.snapshot?.session ?? null, model.choose)
   const composing = useComposer(kept, images, who, model)

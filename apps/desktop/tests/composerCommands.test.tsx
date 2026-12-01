@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-import { socketCallsOf } from '@althar/contracts'
+import { API_CALLS, socketCallsOf } from '@althar/contracts'
 
 import type { Client } from '../src/renderer/data/client'
 import { useBoard } from '../src/renderer/features/board/useBoard'
@@ -151,10 +151,15 @@ describe('the coordinator’s composer', () => {
 })
 
 describe('a composer in a window on another computer', () => {
-  // Over SSH, as its home's operator: every call a socket may make, a goal among them.
-  const connection = remoteConnection(socketCallsOf(true))
-  // A home of an older release, which took no goal from a socket, and doesn't list it.
-  const older = remoteConnection(socketCallsOf(true).filter((tag) => tag !== 'SetThreadGoal'))
+  // Over SSH, as its home's operator: every call a socket may make, a goal among them, on a home that says what it has.
+  const connection = remoteConnection(socketCallsOf(true), API_CALLS)
+  // A released home, as v0.11.0: it lists a goal for a socket, as its contract marked it, yet refuses it, and says no `has`.
+  const released = remoteConnection(socketCallsOf(true))
+  // One built between, which refused a socket's goal and didn't list it.
+  const between = remoteConnection(
+    socketCallsOf(true).filter((tag) => tag !== 'SetThreadGoal'),
+    API_CALLS,
+  )
 
   it('offers /goal to a task’s lead where its home takes goals from it, and sets it as this computer’s window does', async () => {
     const { client } = fakeClient({ getThread: vi.fn(async () => snapshot()), setThreadGoal: vi.fn(async () => null), connection })
@@ -177,17 +182,21 @@ describe('a composer in a window on another computer', () => {
     expect(names()).toContain('/goal')
   })
 
-  it('offers no /goal to a task’s lead or the coordinator where its home is older', async () => {
-    const task = fakeClient({ getThread: vi.fn(async () => snapshot()), connection: older })
-    const { unmount } = withServices(<Task />, task.client)
-    await userEvent.type(await screen.findByRole('textbox', { name: /Tell .* something/ }), '/')
-    expect(names()).not.toContain('/goal')
-    expect(names()).toContain('/model')
-    unmount()
-    const coordinator = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()), connection: older })
-    withServices(<Project />, coordinator.client)
-    await userEvent.type(await screen.findByRole('textbox', { name: /Tell the coordinator something/ }), '/')
-    expect(names()).not.toContain('/goal')
-    expect(names()).toContain('/aside')
-  })
+  for (const [which, older] of [
+    ['released', released],
+    ['built between', between],
+  ] as const)
+    it(`offers no /goal to a task’s lead or the coordinator where its home is older, ${which}`, async () => {
+      const task = fakeClient({ getThread: vi.fn(async () => snapshot()), connection: older })
+      const { unmount } = withServices(<Task />, task.client)
+      await userEvent.type(await screen.findByRole('textbox', { name: /Tell .* something/ }), '/')
+      expect(names()).not.toContain('/goal')
+      expect(names()).toContain('/model')
+      unmount()
+      const coordinator = fakeClient({ getCoordinator: vi.fn(async () => coordinatorSnapshot()), connection: older })
+      withServices(<Project />, coordinator.client)
+      await userEvent.type(await screen.findByRole('textbox', { name: /Tell the coordinator something/ }), '/')
+      expect(names()).not.toContain('/goal')
+      expect(names()).toContain('/aside')
+    })
 })

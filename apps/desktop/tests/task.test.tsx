@@ -5,6 +5,7 @@ import { Activity } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  API_CALLS,
   type AgentStatus,
   ApiError,
   type LimitCall,
@@ -1706,14 +1707,18 @@ describe('a task', () => {
   })
 
   it('offers a goal’s controls where its home takes goals from a window on another computer', async () => {
-    // Over SSH as its operator: its home lists every call a socket may make, a goal among them.
+    // Over SSH as its operator: its home lists every call a socket may make, a goal among them, and says what it has.
     let now = thread({ task: { ...thread().task, goal: nextGoal(null, { action: 'set', objective: 'Verify staging' }) } })
     const setThreadGoal = vi.fn<Client['setThreadGoal']>(async ({ control }) => {
       const goal = nextGoal(now.task.goal ?? null, control)
       now = { ...now, task: { ...now.task, goal } }
       return goal
     })
-    const { client } = fakeClient({ getThread: vi.fn(async () => now), setThreadGoal, connection: remoteConnection(socketCallsOf(true)) })
+    const { client } = fakeClient({
+      getThread: vi.fn(async () => now),
+      setThreadGoal,
+      connection: remoteConnection(socketCallsOf(true), API_CALLS),
+    })
     withServices(<Task />, client)
     const shown = within(await screen.findByRole('region', { name: 'Goal' }))
     await userEvent.click(shown.getByRole('button', { name: 'Pause' }))
@@ -1727,13 +1732,13 @@ describe('a task', () => {
   })
 
   it('offers no goal where its home is too old to take one from this window, shows the one there is, and says where they’re set', async () => {
-    // A window on another computer, over SSH as its operator, on a home of an older release: it lists every call a socket
-    // could make then, which a goal wasn't, and says where goals are set.
+    // A window on another computer, over SSH as its operator, on a released home, as v0.11.0: it lists a goal among the
+    // calls a socket may make, as its contract marked it, yet refuses it, and says no `has`.
     const goal = nextGoal(null, { action: 'set', objective: 'Verify staging' })
     const { client } = fakeClient({
       getThread: vi.fn(async () => thread({ task: { ...thread().task, goal } })),
       setThreadGoal: vi.fn<Client['setThreadGoal']>(async () => goal),
-      connection: remoteConnection(socketCallsOf(true).filter((tag) => tag !== 'SetThreadGoal')),
+      connection: remoteConnection(socketCallsOf(true)),
     })
     withServices(<Task />, client)
     const composer = (await screen.findByRole('textbox', { name: 'Tell Claude Code something' })) as HTMLTextAreaElement
