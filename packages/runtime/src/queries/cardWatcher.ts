@@ -202,10 +202,21 @@ export const watchCards = (
             ),
           )
         })
+        // A round that fails before it reaches the cards, as where the feed can't be read, waits as a card that failed does,
+        // so it never goes round again at once, though a card is due or a board asks for one.
+        let stalled: number | undefined
         yield* Effect.forever(
           round.pipe(
+            Effect.andThen(Effect.sync(() => void (stalled = undefined))),
             Effect.catchCause((cause) =>
-              Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not work out the cards that changed', cause),
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.interrupt
+                : Effect.gen(function* () {
+                    stalled =
+                      stalled === undefined ? Duration.toMillis(FAILED_WAIT) : Math.min(stalled * 2, Duration.toMillis(FAILED_WAIT_MOST))
+                    yield* Effect.logWarning('Could not work out the cards that changed: they are tried again in a while', cause)
+                    yield* loop.sleep(Duration.millis(stalled))
+                  }),
             ),
           ),
         )
