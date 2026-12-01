@@ -82,10 +82,10 @@ export interface PassSigner {
   readonly publicKey: KeyObject
 }
 
-/** A pass-signing key, as Althar Cloud holds one. */
-export const passSigner = (): PassSigner => {
+/** A pass-signing key, as Althar Cloud holds one, or a self-hosted relay's signer with an id of its own choosing. */
+export const passSigner = (kid = `rk_${randomBytes(16).toString('hex')}`): PassSigner => {
   const { privateKey, publicKey } = generateKeyPairSync('ed25519')
-  return { kid: `rk_${randomBytes(16).toString('hex')}`, privateKey, publicKey }
+  return { kid, privateKey, publicKey }
 }
 
 export interface PassFields {
@@ -165,8 +165,10 @@ export interface NodeLink {
   pings: number
   /** A message to the home on the control stream. */
   send(message: { readonly type: string } & Readonly<Record<string, unknown>>): void
-  /** Says draining and sends GOAWAY, as a node going away does, keeping the link open. */
+  /** Says draining, as a node going away does, keeping the link open for the phones on it. */
   drain(): void
+  /** Opens the control stream, where it was held back. */
+  openControl(): void
   close(): void
   readonly closed: Promise<void>
 }
@@ -188,6 +190,8 @@ export interface RelayNode {
   assert: string | undefined
   /** How the home answered each phone's stream. */
   readonly answered: Array<number>
+  /** The RST_STREAM code of each phone's stream the home reset, as it closed. */
+  readonly reset: Array<number>
   close(): Promise<void>
 }
 
@@ -205,6 +209,8 @@ export interface RelayNodeOptions {
   readonly openFirst?: OutgoingHttpHeaders
   /** It opens no control stream at all, as no relay should. */
   readonly withholdControl?: boolean
+  /** It opens its control stream only when told (`openControl`), as a slow relay might. */
+  readonly holdControl?: boolean
 }
 
 const listening = (server: Server, port: number, host: string) =>
@@ -232,6 +238,7 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
   const refusals: Array<string> = []
   const links: Array<NodeLink> = []
   const answered: Array<number> = []
+  const reset: Array<number> = []
   const sockets = new Set<Socket>()
 
   /** What the relay says to a hello: a refusal's reason, or the home and pass to welcome. */
@@ -267,13 +274,18 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
     session.on('error', () => session.destroy())
     const received: Array<Record<string, unknown>> = []
     if (options.openFirst !== undefined) session.request(options.openFirst).on('error', () => undefined)
-    const control: ClientHttp2Stream | undefined =
-      options.withholdControl === true ? undefined : session.request({ ':method': 'CONNECT', ':authority': 'control.althar-link:0' })
-    control?.on('error', () => control.destroy())
+    let control: ClientHttp2Stream | undefined
     const read = frames()
-    control?.on('data', (chunk: Buffer) => {
-      for (const message of read(chunk)) received.push(message)
-    })
+    const openControl = () => {
+      if (control !== undefined) return
+      const opened = session.request({ ':method': 'CONNECT', ':authority': 'control.althar-link:0' })
+      opened.on('error', () => opened.destroy())
+      opened.on('data', (chunk: Buffer) => {
+        for (const message of read(chunk)) received.push(message)
+      })
+      control = opened
+    }
+    if (options.withholdControl !== true && options.holdControl !== true) openControl()
     const link: NodeLink = {
       home,
       serial,
@@ -285,8 +297,8 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
       },
       drain: () => {
         control?.write(frame({ type: 'draining' }))
-        session.goaway(http2.NGHTTP2_NO_ERROR)
       },
+      openControl,
       close: () => {
         session.destroy()
         socket.destroy()
@@ -374,8 +386,17 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
         'althar-client': relay.assert ?? phone.remoteAddress ?? '',
         'althar-relay-node': options.node,
       })
+      // Whose reset it was: the home's, where the stream closed while the phone was still there.
+      let phoneGone = false
       stream.on('error', () => phone.destroy())
-      phone.once('close', () => stream.close(http2.NGHTTP2_CANCEL))
+      stream.once('close', () => {
+        if (!phoneGone && stream.rstCode !== undefined && stream.rstCode !== http2.NGHTTP2_NO_ERROR) reset.push(stream.rstCode)
+        phone.destroy()
+      })
+      phone.once('close', () => {
+        phoneGone = true
+        stream.close(http2.NGHTTP2_CANCEL)
+      })
       stream.once('response', (headers) => {
         const status = Number(headers[':status'])
         answered.push(status)
@@ -401,6 +422,7 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
     links,
     assert: undefined,
     answered,
+    reset,
     close: async () => {
       for (const link of links) link.close()
       for (const socket of sockets) socket.destroy()

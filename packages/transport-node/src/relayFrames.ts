@@ -98,13 +98,12 @@ export const RelayRefused = Schema.Struct({ type: Schema.Literal('refused'), rea
 export const RelayAnswer = Schema.Union([RelayWelcome, RelayRefused])
 
 /** What the relay says on the control stream. A type the home doesn't know is ignored, so either side can add some. */
-export const RelayExpiring = Schema.Struct({ type: Schema.Literal('expiring'), notAfter: Schema.String.check(Schema.isMaxLength(64)) })
+/** An instant as the protocol writes every one (PROTOCOL.md 3.1): UTC, to the millisecond at most. Anything else is malformed. */
+const Instant = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/))
+export const RelayExpiring = Schema.Struct({ type: Schema.Literal('expiring'), notAfter: Instant })
 export const RelayDraining = Schema.Struct({ type: Schema.Literal('draining') })
-/** `at` is read only to be told: the protocol gives it no format, so the home depends on nothing in it. */
-export const RelayDisplaced = Schema.Struct({
-  type: Schema.Literal('displaced'),
-  at: Schema.optional(Schema.Union([Schema.String.check(Schema.isMaxLength(64)), Schema.Finite])),
-})
+/** The newer link's epoch, told and never relied on: a displaced without it is still one. */
+export const RelayDisplaced = Schema.Struct({ type: Schema.Literal('displaced'), at: Schema.optional(Instant) })
 
 const KnownRefusal = Schema.Literals(['protocol', 'pass', 'expired', 'revoked', 'region', 'proof', 'trust', 'busy'])
 /** Why the relay turned a link away (PROTOCOL.md 3.2); `other` for a reason this home doesn't know yet. */
