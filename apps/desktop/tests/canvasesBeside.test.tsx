@@ -930,6 +930,52 @@ describe('the project’s Artifacts view', () => {
     expect(notes()).toEqual(['For later'])
   })
 
+  it('sends a first message with the pictures of the parts pointed at, as its chat sends every message after it', async () => {
+    let ready: (started: { id: string; threadId: string }) => void = () => {}
+    const startTask = vi.fn(() => new Promise<never>((resolve) => (ready = resolve as never)))
+    const { client } = canvasClient({ listCanvases: vi.fn(async () => listed), startTask })
+    withServices(<ArtifactsView projectId={PROJECT} threadId={THREAD} lead={LEAD} />, client)
+    await userEvent.click(await screen.findByRole('radio', { name: 'Cards' }))
+    await userEvent.click(
+      within(await screen.findByRole('list', { name: 'The project’s artifacts' })).getByRole('button', { name: /^Sign-in flow/ }),
+    )
+    const field = await screen.findByPlaceholderText('Ask about it, or say what to change')
+    act(() =>
+      gather(ARTIFACT_DRAFT, {
+        id: 'loud',
+        note: 'Too loud',
+        on: {
+          kind: 'canvas',
+          canvasId: CANVAS,
+          name: 'sign-in-flow',
+          title: 'Sign-in flow, take 3',
+          version: 3,
+          anchor: { kind: 'whole' },
+        },
+        crop: {
+          name: 'Too loud.png',
+          mediaType: 'image/png',
+          data: 'iVBORw0KGgo=',
+          digest: 'a'.repeat(64),
+          bytes: 8,
+          width: 40,
+          height: 20,
+          src: 'data:image/png;base64,iVBORw0KGgo=',
+        },
+      }),
+    )
+    await userEvent.type(field, 'Make it calmer{Enter}')
+    await act(async () => ready({ id: 'task_new', threadId: 'thr_new' }))
+    await waitFor(() => expect(client.send).toHaveBeenCalledTimes(1))
+    expect(client.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thr_new',
+        images: [{ data: 'iVBORw0KGgo=', name: 'Too loud.png' }],
+        canvasComments: [expect.objectContaining({ body: 'Too loud' })],
+      }),
+    )
+  })
+
   it('gives a first message’s words and parts back to the draft where its chat couldn’t start, beside one pointed at since', async () => {
     let refuse: (why: unknown) => void = () => {}
     const startTask = vi.fn(() => new Promise<never>((_, reject) => (refuse = reject)))
