@@ -127,13 +127,9 @@ export const ownSkills = Effect.gen(function* () {
   const config = yield* RuntimeConfig
   if (config.skills === undefined) return []
   const { skills } = yield* listSkills(config.skills).pipe(Effect.orElseSucceed(() => ({ enabled: true, skills: [] })))
+  // One added from where it can be fetched again is the one with where it came from and its commit.
   return skills.flatMap((skill) =>
-    skill.source === 'github' &&
-    skill.active &&
-    !('problem' in skill) &&
-    skill.repo !== null &&
-    skill.subpath !== null &&
-    skill.sha !== null
+    skill.active && !('problem' in skill) && skill.repo !== null && skill.subpath !== null && skill.sha !== null
       ? [{ name: skill.id, repo: skill.repo, subpath: skill.subpath, sha: skill.sha }]
       : [],
   )
