@@ -48,8 +48,9 @@ export interface Move<S extends string> {
  * Whether `move` refuses an edge its lifecycle forbids: under the tests, as
  * their setup says (`ALTHAR_REFUSE_FORBIDDEN_MOVES`), so a move nobody drew
  * fails the test that makes it rather than drifting from the lifecycle;
- * never in a release, where it is said in the log and made all the same, so
- * an edge nobody foresaw never breaks the person's work.
+ * never in a release, which a packaged app starts its runtime as (`release`,
+ * whatever the environment says), where it is said in the log and made all
+ * the same, so an edge nobody foresaw never breaks the person's work.
  */
 export const RefuseForbidden = Context.Reference<boolean>('@althar/runtime/records/RefuseForbidden', {
   defaultValue: () => process.env.ALTHAR_REFUSE_FORBIDDEN_MOVES === '1',
