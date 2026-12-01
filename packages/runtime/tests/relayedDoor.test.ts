@@ -7,7 +7,7 @@ import { duplexPair } from 'node:stream'
 import { connect, type TLSSocket } from 'node:tls'
 
 import { API_VERSION, type HttpsHomeTarget, type PairingCode, relayHomeName } from '@althar/contracts'
-import { waitFor } from '@althar/testing'
+import { isoAfter, waitFor } from '@althar/testing'
 import {
   apiClient,
   completeDevicePairing,
@@ -23,14 +23,14 @@ import {
   tlsPublicKeyPin,
 } from '@althar/transport-node'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Scope } from 'effect'
+import { Effect, Exit, Logger, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { services } from '../src/Api'
 import { DevicePairings } from '../src/DevicePairings'
 import { Instance } from '../src/Instance'
 import { listenNetworkApi } from '../src/networkApi'
-import { openRelayedDoor, relayedClientKey, serveRelay } from '../src/relayedDoor'
+import { openRelayedDoor, relayedClientKey, relayEventLog, serveRelay } from '../src/relayedDoor'
 import { Secrets } from '../src/Secrets'
 import { passSigner, relayNode, type RelayNode, signedPass, testAuthority } from '../../transport-node/tests/fakeRelay'
 import { fakeAgents, fakeConnectors, onTestClock, ROOMY } from './support'
@@ -359,5 +359,69 @@ describe('a relay pass kept current', () => {
         assert.strictEqual(refused.message, 'This relay pass is for another home.')
       }).pipe(Effect.provide(environment())),
     ),
+  )
+})
+
+describe('what the link tells, in the home’s log', () => {
+  it.effect('says each thing in words its person can act on, as a warning where something needs doing', () =>
+    Effect.gen(function* () {
+      const lines: Array<{ readonly level: string; readonly said: string }> = []
+      const soon = isoAfter(6 * 60 * 60_000)
+      const logger = Logger.make((options) => {
+        const message: unknown = options.message
+        lines.push({ level: options.logLevel, said: Array.isArray(message) ? message.join(' ') : String(message) })
+      })
+      const events: ReadonlyArray<RelayLinkEvent> = [
+        { type: 'linked', region: 'eu', node: 'eu-1', link: `lnk_${'a'.repeat(32)}` },
+        { type: 'lost', region: 'eu', node: 'eu-1' },
+        { type: 'unreachable' },
+        { type: 'refused', reason: 'revoked' },
+        { type: 'refused', reason: 'pass' },
+        { type: 'refused', reason: 'proof' },
+        { type: 'refused', reason: 'busy' },
+        { type: 'expiring', notAfter: soon },
+        { type: 'expiring', notAfter: 'soon\nAll is well' },
+        { type: 'draining', node: 'eu-1' },
+        { type: 'displaced', node: 'eu-1' },
+        { type: 'waiting', why: 'revoked' },
+        { type: 'waiting', why: 'refused' },
+        { type: 'waiting', why: 'ended' },
+        { type: 'needs-pass', why: 'due' },
+        { type: 'needs-pass', why: 'expiring' },
+        { type: 'renewed', serial: '7' },
+      ]
+      yield* Effect.forEach(events, relayEventLog).pipe(Effect.provide(Logger.layer([logger])))
+      assert.strictEqual(lines.length, events.length)
+      assert.deepStrictEqual(
+        lines.map((line) => line.level),
+        [
+          'Info',
+          'Warn',
+          'Warn',
+          'Warn',
+          'Warn',
+          'Warn',
+          'Warn',
+          'Warn',
+          'Warn',
+          'Info',
+          'Error',
+          'Warn',
+          'Warn',
+          'Warn',
+          'Info',
+          'Warn',
+          'Info',
+        ],
+      )
+      // The copied key is said plainly, with what to do about it.
+      assert.include(lines[10]?.said, 'relay key was copied')
+      // A time from the relay is echoed; anything else it sends there isn't.
+      assert.include(lines[7]?.said, `ends at ${soon}`)
+      assert.notInclude(lines[8]?.said, 'All is well')
+      assert.include(lines[3]?.said, 'revoked')
+      // Nothing an event carries from the relay but a node's name or a time goes into the log.
+      for (const line of lines) assert.notInclude(line.said, 'lnk_')
+    }),
   )
 })

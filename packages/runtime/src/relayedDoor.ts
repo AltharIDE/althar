@@ -120,11 +120,9 @@ export const openRelayedDoor = (given: RelayedDoorOptions): Effect.Effect<Relaye
         if (connection !== undefined) relayed.set(socket, { ...connection, at: Number.POSITIVE_INFINITY })
       },
     })
-    // Never bound: the link hands it each relayed connection once its TLS is through.
-    const server = createServer(
-      { maxHeaderSize: MAX_BODY, requestTimeout: 10_000, headersTimeout: 10_000, keepAliveTimeout: 5_000 },
-      doors.request,
-    )
+    // Never bound: the link hands it each relayed connection once its TLS is through. A server that isn't listening
+    // keeps none of its own request deadlines, so the sweep below is what bounds a slow request; a quiet one closes here.
+    const server = createServer({ maxHeaderSize: MAX_BODY, keepAliveTimeout: 5_000 }, doors.request)
     server.timeout = 10_000
     server.maxHeadersCount = 32
     server.maxRequestsPerSocket = 4
@@ -237,8 +235,11 @@ export const relayEventLog = (event: RelayLinkEvent): Effect.Effect<void> => {
               ? 'The relay refused this home’s relay key: it doesn’t match the pass. Trying again.'
               : 'The relay turned the link away for now. Trying again.',
       )
-    case 'expiring':
-      return Effect.logWarning(`This home’s relay pass ends at ${event.notAfter}, and the relay hasn’t had a renewal. Looking for one now.`)
+    case 'expiring': {
+      // The relay's words for when: echoed only where they read as a time, so it can't write lines of its own here.
+      const when = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(event.notAfter) ? `at ${event.notAfter}` : 'soon'
+      return Effect.logWarning(`This home’s relay pass ends ${when}, and the relay hasn’t had a renewal. Looking for one now.`)
+    }
     case 'draining':
       return Effect.logInfo(`The relay node ${event.node} is going away. Linking to another.`)
     case 'displaced':

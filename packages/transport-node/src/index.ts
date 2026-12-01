@@ -43,6 +43,8 @@ export {
   type RelayLink,
   type RelayLinkEvent,
   type RelayLinkOptions,
+  type RelayNodeAddress,
+  type PassNeed,
 } from './relayLink'
 export { RELAY_FRAME_LIMIT, relayKey, relayLinkProof, type RelayKey, type RelayRefusal } from './relayFrames'
 

@@ -110,7 +110,7 @@ describe('a home checks its relay pass before linking', () => {
       { key: 'short' },
       { notAfter: '2026-12-03 14:20:00Z' },
       { notAfter: '2026-11-30T14:15:00.000Z' },
-      { issuedAt: '2026-12-04T00:00:00.000Z' },
+      { notAfter: '2026-11-30T14:17:00.000Z' },
       { owner: { kind: 'team', id: 'org_5d1e0b9a7c3f42e8b6a1d0c9e8f7a6b5' } },
     ])
       expect(altered(pass)).toEqual({ ok: false, reason: 'malformed' })
