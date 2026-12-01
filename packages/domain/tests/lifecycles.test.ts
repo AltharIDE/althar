@@ -5,6 +5,7 @@ import {
   canTransition,
   InvalidTransition,
   isTerminal,
+  issueChangeLifecycle,
   type Lifecycle,
   NodeAttemptState,
   nodeAttemptLifecycle,
@@ -14,13 +15,14 @@ import {
   taskLifecycle,
   transition,
 } from '../src/lifecycles'
-import { RunState, TaskState } from '../src/vocabulary'
+import { IssueChangeState, RunState, TaskState } from '../src/vocabulary'
 
 const lifecycles = [
   { lifecycle: nodeAttemptLifecycle as Lifecycle<string>, states: NodeAttemptState.literals as ReadonlyArray<string> },
   { lifecycle: providerSessionLifecycle as Lifecycle<string>, states: ProviderSessionState.literals as ReadonlyArray<string> },
   { lifecycle: taskLifecycle as Lifecycle<string>, states: TaskState.literals as ReadonlyArray<string> },
   { lifecycle: runLifecycle as Lifecycle<string>, states: RunState.literals as ReadonlyArray<string> },
+  { lifecycle: issueChangeLifecycle as Lifecycle<string>, states: IssueChangeState.literals as ReadonlyArray<string> },
 ]
 
 describe('lifecycles', () => {
@@ -91,6 +93,13 @@ describe('lifecycles', () => {
     assert.isTrue(canTransition(runLifecycle, 'suspended', 'running'))
     assert.isFalse(canTransition(runLifecycle, 'suspended', 'succeeded'))
     assert.isFalse(canTransition(runLifecycle, 'cancelled', 'running'))
+  })
+
+  it('applies issue changes again only where they failed, and never once applied or discarded', () => {
+    assert.isTrue(canTransition(issueChangeLifecycle, 'failed', 'applying'))
+    assert.isFalse(canTransition(issueChangeLifecycle, 'pending', 'applied'))
+    assert.isTrue(isTerminal(issueChangeLifecycle, 'applied'))
+    assert.isTrue(isTerminal(issueChangeLifecycle, 'discarded'))
   })
 
   it('reconciles an uncertain attempt before deciding its outcome', () => {
