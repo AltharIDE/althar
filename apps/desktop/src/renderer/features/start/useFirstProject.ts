@@ -223,7 +223,9 @@ export const useFirstProject = (): FirstProjectModel => {
     toggle,
     name,
     rename: setNamed,
+    // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once; what is in the folder, once read.
     add,
+    // oxlint-disable-next-line althar/press-at-once -- What was dropped is a folder only once the main process grants it; what is in it, once read.
     addDropped,
     make,
     making,

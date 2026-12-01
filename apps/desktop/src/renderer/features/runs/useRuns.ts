@@ -99,6 +99,7 @@ export function useRuns({
   }, [])
 
   return {
+    /* oxlint-disable althar/press-at-once -- A form the runtime checks: it stays open, busy, until kept, so a refusal lands at its field. */
     keep: (input) => act(() => client.keepRunnable({ projectId, ...input })),
     keepScripts: (picked) =>
       act(async () => {
@@ -111,6 +112,7 @@ export function useRuns({
             repository: script.repository,
           })
       }),
+    /* oxlint-enable althar/press-at-once */
     drop: (runnableId) => {
       setError(null)
       gone.hide([runnableId])
@@ -120,6 +122,7 @@ export function useRuns({
       })
     },
     shown: gone.shown ?? null,
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: the new order shows once the runtime has kept it and it is read again.
     order: (ids) => act(() => client.orderRunnables(projectId, ids)),
     scripts,
     // Read behind the dialog, which says it is reading: nothing in it waits on them but their own list.

@@ -5,6 +5,7 @@ import type { AgentsAtOnce, AppSettings, Places } from '@althar/contracts'
 
 import { keys, reads } from '../../data/reads'
 import { canCall } from '../../data/client'
+import { usePress } from '../../data/press'
 import { useServices } from '../../data/services'
 import { placesAfter } from '../../shared/usePlaces'
 
@@ -36,7 +37,7 @@ export const useAgentsAtOnce = (): AgentsAtOnceModel | null => {
   const settings = useQuery(reads(client).settings()).data
   const [failed, setFailed] = useState(false)
   // Changes in the order they were made: only the latest failing reads again.
-  const made = useRef(0)
+  const press = usePress({ latest: true })
   // While changes are on their way: how many, the popover's agents before the first, and the latest kept of them.
   const going = useRef<{ count: number; before: Places | undefined; kept: { at: number; number: number } | undefined }>({
     count: 0,
@@ -46,36 +47,41 @@ export const useAgentsAtOnce = (): AgentsAtOnceModel | null => {
 
   const set = useCallback(
     (count: number | null) => {
-      const at = ++made.current
-      cache.setQueryData<AppSettings>(keys.settings, (was) =>
-        was === undefined
-          ? was
-          : { ...was, agentsAtOnce: { ...was.agentsAtOnce, own: count, count: count ?? was.agentsAtOnce.machine.count } },
-      )
-      // The load popover's number moves with it.
-      if (going.current.count === 0) going.current = { count: 0, before: cache.getQueryData<Places>(keys.places), kept: undefined }
-      going.current.count += 1
-      const number = cache.getQueryData<AppSettings>(keys.settings)?.agentsAtOnce.count
-      if (number !== undefined) cache.setQueryData<Places>(keys.places, (was) => (was === undefined ? was : placesAfter(was, number)))
-      setFailed(false)
-      client.setAgentsAtOnce(count).then(
-        () => {
+      let number: number | undefined
+      void press({
+        show: () => {
+          cache.setQueryData<AppSettings>(keys.settings, (was) =>
+            was === undefined
+              ? was
+              : { ...was, agentsAtOnce: { ...was.agentsAtOnce, own: count, count: count ?? was.agentsAtOnce.machine.count } },
+          )
+          // The load popover's number moves with it.
+          if (going.current.count === 0) going.current = { count: 0, before: cache.getQueryData<Places>(keys.places), kept: undefined }
+          going.current.count += 1
+          const moved = cache.getQueryData<AppSettings>(keys.settings)?.agentsAtOnce.count
+          if (moved !== undefined) cache.setQueryData<Places>(keys.places, (was) => (was === undefined ? was : placesAfter(was, moved)))
+          number = moved
+          setFailed(false)
+        },
+        // Answered, kept or not and the latest or not, it is on its way no more.
+        send: () =>
+          client.setAgentsAtOnce(count).finally(() => {
+            going.current.count -= 1
+          }),
+        kept: (_, at) => {
           const now = going.current
-          now.count -= 1
           if (number !== undefined && (now.kept === undefined || at > now.kept.at)) now.kept = { at, number }
         },
-        () => {
+        back: () => {
           const { before, kept } = going.current
-          going.current.count -= 1
-          if (at !== made.current) return
           void cache.refetchQueries({ queryKey: keys.settings })
           if (before !== undefined) cache.setQueryData<Places>(keys.places, kept === undefined ? before : placesAfter(before, kept.number))
           void cache.refetchQueries({ queryKey: keys.places })
           setFailed(true)
         },
-      )
+      })
     },
-    [cache, client],
+    [cache, client, press],
   )
 
   return settings === undefined ? null : { atOnce: settings.agentsAtOnce, failed, set, canSet: canCall(client, 'SetAgentsAtOnce') }

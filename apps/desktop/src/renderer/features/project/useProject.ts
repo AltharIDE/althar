@@ -612,13 +612,19 @@ export const useProject = (projectId: string): ProjectModel => {
         if (!said && taken) unsent?.()
       })
     },
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     interrupt: () => act(async () => (threadId === null ? undefined : client.interrupt(threadId))),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     tryAgain: () => act(async () => (threadId === null ? undefined : client.tryAgain(threadId))),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     compact: () => act(async () => (threadId === null ? undefined : client.compact(threadId))),
     clearView: () => rewrite((id) => client.clearView(id), true),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     showEarlier: (open) => rewrite((id) => client.showEarlier(id, open)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     undoClearView: () => rewrite((id) => client.undoClearView(id)),
     forgetConversation: () => rewrite((id) => client.forgetConversation(id), true),
+    // oxlint-disable-next-line althar/press-at-once -- Runs shows it starting from the press; this answers whether it went.
     runProject: async (taskId = null, runnableId = null, ref) => {
       let went = true
       await act(async () => {
@@ -633,6 +639,7 @@ export const useProject = (projectId: string): ProjectModel => {
       })
       return went
     },
+    // oxlint-disable-next-line althar/press-at-once -- Runs shows it fetching from the press; this answers once the runtime has it, or why not.
     runRef: async (runnableId, ref) => {
       try {
         await client.runProject(projectId, null, threadId, runnableId, ref)
@@ -640,8 +647,11 @@ export const useProject = (projectId: string): ProjectModel => {
         await readHead()
       }
     },
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     stopLaunch: (id) => act(() => client.stopLaunch(id)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     clearLaunch: (id) => act(() => client.clearLaunch(id)),
+    // oxlint-disable-next-line althar/press-at-once -- The picker shows the pick from the press, held until this answers whether it was taken.
     choose: async (choice) => {
       setError(null)
       let taken = true
@@ -691,6 +701,7 @@ export const useProject = (projectId: string): ProjectModel => {
       ),
     workers,
     workersRead,
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     startPlan: async (planId, workerId) => {
       let accepted = false
       await act(async () => {
@@ -699,14 +710,18 @@ export const useProject = (projectId: string): ProjectModel => {
       })
       return accepted
     },
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     stopWaiting: (taskId, on) => act(() => client.stopWaiting(taskId, on)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     reopenTask: (taskId) => act(() => client.reopenTask(taskId)),
     discardTask: (taskId) =>
       client.abandonTask(taskId).catch((failure: unknown) => {
         fail(failure)
         throw failure
       }),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     holdPlan: (planId) => act(() => client.holdPlan(planId)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     placePlan: async (planId, workerId, chosenAt) => {
       let placed = false
       await act(async () => {
@@ -721,7 +736,9 @@ export const useProject = (projectId: string): ProjectModel => {
         fail(failure)
         throw failure
       }),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     stopBackground: (threadId, id) => act(() => client.stopBackground(threadId, id)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changePlan: (planId, steps, end, worksIn, toward) =>
       act(() =>
         toward !== undefined
@@ -730,7 +747,9 @@ export const useProject = (projectId: string): ProjectModel => {
             ? client.changePlan(planId, steps, end)
             : client.changePlan(planId, steps, end, worksIn),
       ),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     applyPreset: (planId, preset) => act(() => client.applyPreset(planId, preset)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changePlanToNewBranch: (planId, steps, end, repositoryId, branch) =>
       act(async () => {
         // Held first, so its countdown can't start it toward the old branch while the host makes the new one; it then
@@ -739,11 +758,17 @@ export const useProject = (projectId: string): ProjectModel => {
         const made = await client.createBranch({ projectId, repositoryId, branch })
         await client.changePlan(planId, steps, end, undefined, made)
       }),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     fileIssueDraft: (draftId) => act(() => client.fileIssueDraft(draftId)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft(draftId, edit)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     discardIssueDraft: (draftId) => act(() => client.discardIssueDraft(draftId)),
+    // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     applyIssueChanges: (changesId) => act(() => client.applyIssueChanges(changesId)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     discardIssueChanges: (changesId) => act(() => client.discardIssueChanges(changesId)),
+    // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     preferIssueCards: (atOnce) => act(() => (threadId === null ? Promise.resolve() : client.preferIssueCards(threadId, atOnce))),
     dismissError: () => setError(null),
   }

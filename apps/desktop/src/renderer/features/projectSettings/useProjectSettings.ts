@@ -349,6 +349,7 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
     closeRemove,
     busy,
     error,
+    // oxlint-disable-next-line althar/press-at-once -- A dialog the runtime answers: it stays open, busy, so a refusal lands in it; read gone, the window goes on.
     remove,
   }
 }

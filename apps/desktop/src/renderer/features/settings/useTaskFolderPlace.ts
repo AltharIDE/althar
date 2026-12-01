@@ -68,6 +68,7 @@ export const useTaskFolderPlace = (): TaskFolderPlaceModel | null => {
   return {
     state,
     error,
+    // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once.
     choose: () => {
       setError(null)
       latest(

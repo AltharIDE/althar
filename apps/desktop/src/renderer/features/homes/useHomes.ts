@@ -144,6 +144,7 @@ export const useHomeUpdating = (
             { state: 'failed', problem: running.problem, ...(connected ? {} : { offline: true }) }
   return {
     offer: { command, installed, run },
+    // oxlint-disable-next-line althar/press-at-once -- Long work, shown under way from the press (running): what it did is only the home's to say.
     onUpdate: () => {
       if (running === 'running' || running === 'done') return
       const accepted = typeof running === 'object' && 'confirm' in running ? running.confirm.to : undefined

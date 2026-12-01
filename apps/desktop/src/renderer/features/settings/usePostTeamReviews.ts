@@ -1,10 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback } from 'react'
 
-import type { AppSettings } from '@althar/contracts'
-
-import { keys, reads } from '../../data/reads'
 import { useServices } from '../../data/services'
+import { useSetting } from './useSetting'
 
 /*
  * Whether a review of the person's team's pull request posts itself as soon
@@ -23,27 +20,15 @@ export interface PostTeamReviewsModel {
 
 /** Null until the settings are read. */
 export const usePostTeamReviews = (): PostTeamReviewsModel | null => {
-  const { client, cache } = useServices()
-  const settings = useQuery(reads(client).settings()).data
-  const [failed, setFailed] = useState(false)
-  // Changes in the order they were made: only the latest failing reads again.
-  const made = useRef(0)
-
+  const { client } = useServices()
+  const { settings, failed, change } = useSetting()
   const set = useCallback(
-    (on: boolean) => {
-      const at = ++made.current
-      cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, postTeamReviews: on }))
-      setFailed(false)
-      client.setPostTeamReviews(on).then(
-        () => undefined,
-        () => {
-          if (at !== made.current) return
-          void cache.refetchQueries({ queryKey: keys.settings })
-          setFailed(true)
-        },
-      )
-    },
-    [cache, client],
+    (on: boolean) =>
+      change(
+        (was) => ({ ...was, postTeamReviews: on }),
+        () => client.setPostTeamReviews(on),
+      ),
+    [change, client],
   )
 
   return settings === undefined ? null : { on: settings.postTeamReviews, failed, set }

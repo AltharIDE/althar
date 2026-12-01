@@ -147,6 +147,21 @@ Its first slices start beside Phase 1.
   changes no behaviour. Tests get `settle()` and `tick(name)`, then a runtime
   test kit replaces module-level recorders, `process.env` writes and
   synchronous git. This takes over Phase 4 of [Tests that hold](tests-that-hold.md).
+  Landed, its first slice: the thin registry (`packages/runtime/src/Background.ts`),
+  each runtime's own, through which 37 loops of 25 modules start by name, forked
+  in the scope they were, failing and stopping as they did: those on a timer
+  (`every`, on the Clock) and those that wait on a queue, the record or a stream
+  (`run`). Each marks its rounds: a stream's loop, each event it handles; a woken
+  loop, from the moment it gathers in. What a round hands to a fiber of its own
+  goes through `fork` where it ends by itself (a settled task's stop, a stall's
+  action, the end of a review after a merge). `settle()` and `tick(name)` are in
+  the runtime's `tests/support.ts`: they wait on the registry, not the clock, and
+  give up by the test's own time. Two tests that slept a second for a loop tick it
+  instead. Forks that don't start by name are a measure. Left: the plans'
+  countdown, the usage-limit holds and the host's pressure, whose rounds have to
+  be told from their waits first; what each request, session and launch's start
+  forks for itself, and what a round forks deeper down, which `settle` doesn't
+  wait for (136 forks in all); and the test kit.
 - **2.2 Durable reactions (L).** Follow-ups written in the same transaction as
   the change, as an outbox on `work_items` or cursors over `record_events`;
   `Live` goes back to streaming the window. First: the reaction to a turn's end.
@@ -189,8 +204,10 @@ work in flight follows, rather than a refactor under it.
 | `json_extract` calls in the runtime | 372 | `measures.json` |
 | Code-host and agent name comparisons in the runtime | 62 and 58 | `measures.json` |
 | Runtime tests that sleep on the real clock | 166 (2,646 `it.live` against 467 `it.effect`) | `measures.json` |
+| Runtime forks that don't start by name | 178 on 1 Dec, 136 after 2.1's first slice | `measures.json` |
 | Places that write a status | 26 node attempts, 21 attention requests, 12 tasks | `measures.json` |
 | Imports from one of the window's features into another's | 212 (30 Nov) | `measures.json` |
+| Presses in the window that wait on their answer | 151 (1 Dec), some on purpose | `measures.json` |
 | Quarantined tests | 12 | each run's summary |
 | Post-merge incidents | 3 in 21–25 Nov, the longest about 45 hours red | by hand |
 | Lines with no coverage gate | about 43k | by hand |

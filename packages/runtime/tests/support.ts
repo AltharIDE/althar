@@ -1,4 +1,4 @@
-import { realPath, removeTreeSync, slashPath } from '@althar/testing'
+import { deadline, realPath, removeTreeSync, slashPath } from '@althar/testing'
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,6 +27,7 @@ import {
   type SetupOptions,
   type StallOptions,
 } from '../src/Config'
+import { Background } from '../src/Background'
 import type { CliUnanswered } from '../src/errors'
 import { Instance } from '../src/Instance'
 import { Policies } from '../src/Policies'
@@ -581,6 +582,67 @@ export const onTestClock = <A, E, R>(test: Effect.Effect<A, E, R>) =>
       return yield* test
     }),
   )
+
+/** Where in a test a helper of this file was asked for: the first frame outside it, the testing package and dependencies. */
+const askedFrom = () => {
+  const frames = (new Error().stack ?? '').split('\n').slice(1)
+  const outside = frames.find(
+    (frame) =>
+      /:\d+:\d+\)?$/.test(frame) && !/[\\/]tests[\\/]support\.ts:|[\\/](packages[\\/]testing[\\/]src|node_modules)[\\/]/.test(frame),
+  )
+  return outside === undefined ? undefined : (/\((.+)\)$/.exec(outside)?.[1] ?? outside.trim().replace(/^at /, ''))
+}
+
+/**
+ * `waiting` on the runtime's background work, given until its test's own time is nearly up (@althar/testing's
+ * `deadline`), told by a real timer, so a test on a TestClock it doesn't move gives up too. Giving up, it says what it
+ * waited for, where the test asked, and what the registry knew then.
+ */
+const inTime = <A, E>(waiting: Effect.Effect<A, E>, what: string, where: string | undefined) =>
+  Effect.flatMap(Background, (background) =>
+    Effect.raceFirst(
+      waiting,
+      Effect.callback<never>((resume) => {
+        const late = Effect.flatMap(background.running, (running) =>
+          Effect.die(
+            new Error(`Timed out waiting for ${what}${where === undefined ? '' : ` (at ${where})`}; last saw ${JSON.stringify(running)}`),
+          ),
+        )
+        // The test's own time is the real clock's, which a TestClock doesn't move.
+        const timer = setTimeout(() => resume(late), Math.max(0, deadline() - Date.now()))
+        return Effect.sync(() => clearTimeout(timer))
+      }),
+    ),
+  )
+
+/**
+ * Waits until nothing the runtime's registry knows (Background.ts) is in a round: a loop's rounds, each with the
+ * moment a woken loop gathers in, and what a round hands on through `fork`. What a round forks any other way isn't
+ * waited for (`runtime-unnamed-forks` counts it): a test waits for what that work does instead. A gather sleeps on the
+ * Clock: on the test's clock, a test that woke a loop moves the clock on (`TestClock.adjust`) or ticks the loop, or
+ * this waits to its deadline.
+ */
+export const settle = () => {
+  const where = askedFrom()
+  return inTime(
+    Effect.flatMap(Background, (background) => background.settled),
+    'background work to settle',
+    where,
+  )
+}
+
+/**
+ * Runs the named loop's next round now, cutting its sleep short (between rounds, or the moment a woken round gathers
+ * in), and waits until that round is over. It fails as that round failed, or as the loop ended before it.
+ */
+export const tick = (name: string) => {
+  const where = askedFrom()
+  return inTime(
+    Effect.flatMap(Background, (background) => background.tick(name)),
+    `a round of ${name}`,
+    where,
+  )
+}
 
 /** The thread's items, oldest first, with their content parsed. */
 export const items = (threadId: string) =>

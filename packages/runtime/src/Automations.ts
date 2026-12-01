@@ -14,6 +14,7 @@ import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Queue, Sc
 import { SqlClient } from 'effect/sql'
 
 import { definitionOf, partsOf } from './automated'
+import { Background, type Loop } from './Background'
 import { RuntimeConfig } from './Config'
 import { Connections } from './Connections'
 import { envelope } from './envelope'
@@ -1365,16 +1366,16 @@ export class Automations extends Context.Service<
           }).pipe(contained('Automations.recover', () => undefined))
       })
 
-      const clock = Effect.gen(function* () {
-        yield* recover
-        for (;;) {
-          const next = yield* look
-          yield* watch
-          const wait = Math.max(1_000, Math.min(next - nowOf(), tick))
-          yield* Effect.raceFirst(Queue.take(wake), Effect.sleep(Duration.millis(wait)))
-        }
-      })
-      yield* Effect.forkScoped(provide(keptGoing('Automations.clock', clock)))
+      const clock = (loop: Loop) =>
+        Effect.gen(function* () {
+          yield* loop.round(recover)
+          for (;;) {
+            const next = yield* loop.round(Effect.tap(look, () => watch))
+            const wait = Math.max(1_000, Math.min(next - nowOf(), tick))
+            yield* Effect.raceFirst(Queue.take(wake), loop.sleep(Duration.millis(wait)))
+          }
+        })
+      yield* (yield* Background).run('Automations.clock', (loop) => provide(keptGoing('Automations.clock', clock(loop))))
 
       /* ---- Reading ---- */
 

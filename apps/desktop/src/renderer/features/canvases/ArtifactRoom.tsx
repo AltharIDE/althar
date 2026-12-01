@@ -244,9 +244,11 @@ export function ArtifactRoom({
               choice={choice}
               onChoose={setPick}
               queued={waiting}
+              // oxlint-disable-next-line althar/press-at-once -- Opening what only the answer names: the chat's thread. Words written meanwhile wait for it (sendSoon).
               onStart={() => void start()}
               onSend={sendSoon}
               failed={failed}
+              // oxlint-disable-next-line althar/press-at-once -- Opening what only the answer names: the chat's thread, as onStart.
               onAgain={() => void start()}
             />
           )}

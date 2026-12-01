@@ -48,6 +48,7 @@ export const useForkOffer = (projectId: string, repositories: ReadonlyArray<Proj
     },
     [cache, client, key, projectId],
   )
+  // oxlint-disable-next-line althar/press-at-once -- Not instant yet (answer): the offer goes once the runtime has the answer.
   return { offering, error, answer }
 }
 

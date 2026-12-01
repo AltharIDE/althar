@@ -4,10 +4,11 @@ import { basename, dirname, join } from 'node:path'
 import { Ids, newId, type ProjectId } from '@althar/domain'
 import type { Ledger } from '@althar/persistence-sqlite'
 import { removeFully } from '@althar/provider-adapters'
-import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Schedule, Stream } from 'effect'
+import { Clock, Context, type Crypto, Duration, Effect, Layer, Option, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import type { Accounts } from './Accounts'
+import { Background } from './Background'
 import { touchTask } from './cards'
 import { type Agents, RuntimeConfig } from './Config'
 import { Connectivity } from './Connectivity'
@@ -518,11 +519,12 @@ export class Helpers extends Context.Service<
         for (const helper of late)
           yield* failedForGood(helper, 'it worked for its hour, its most, and was stopped. What it said is on its thread.')
       })
-      yield* Effect.forkScoped(
-        provide(overTime).pipe(
-          Effect.catchCause((cause) => Effect.logWarning('Could not look at helpers’ hours', cause)),
-          Effect.repeat(Schedule.spaced(HOUR_EVERY)),
-        ),
+      const background = yield* Background
+      yield* background.every(
+        'Helpers.hours',
+        HOUR_EVERY,
+        provide(overTime).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not look at helpers’ hours', cause))),
+        { first: 'now' },
       )
 
       /**
@@ -567,9 +569,10 @@ export class Helpers extends Context.Service<
         ),
       )
 
-      yield* Effect.forkScoped(
-        Stream.runForEach(yield* live.subscribe, (event) =>
-          provide(heard(event)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause))),
+      const events = yield* live.subscribe
+      yield* background.run('Helpers.heard', (loop) =>
+        Stream.runForEach(events, (event) =>
+          loop.round(provide(heard(event)).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not hear a helper', cause)))),
         ),
       )
 
