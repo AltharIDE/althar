@@ -1,5 +1,5 @@
 import type { HttpsHomeTarget } from '@althar/transport-node'
-import type { ClientIdentity, NewServer, PermissionApproval } from '@althar/contracts'
+import type { ClientIdentity, PermissionApproval, SyncedAgent } from '@althar/contracts'
 
 /** Connection settings only. Credentials stay with system OpenSSH; these are never person-authority device keys. */
 export interface SshHomeTarget {
@@ -29,6 +29,11 @@ export interface CheckedHome {
   readonly apiVersion: number
   readonly version: string
   readonly target: string
+}
+/** One of this computer's MCP servers, as a window on a home is told of it: its name, and the variables it reads where it runs. */
+export interface ServerHere {
+  readonly name: string
+  readonly reads: ReadonlyArray<string>
 }
 /** A skill the person added on this computer from GitHub: by its name, where it came from, and the commit they approved. */
 export interface OwnSkill {
@@ -246,10 +251,19 @@ export interface HomesHost {
   /** The projects this window reads on its home, for every window's Manage homes. */
   readonly report: (projects: ReadonlyArray<HomeProject>) => void
   /**
-   * This computer's own MCP servers, as its agents keep them, for a window on another computer's home to add there; none
-   * in this computer's own window, or where this computer's runtime can't say.
+   * This computer's own MCP servers, for a window on another computer's home to offer there: each by its name and the
+   * variables it reads, never what its settings write out; none in this computer's own window, or where its runtime can't say.
    */
-  readonly thisComputerServers?: () => Promise<ReadonlyArray<NewServer>>
+  readonly thisComputerServers?: () => Promise<ReadonlyArray<ServerHere>>
+  /**
+   * Adds those of this computer's servers named to the window's home, into the agents given, once the person says so in a
+   * dialog of the system's: main adds them through a connection of its own, so what their settings write out never reaches
+   * the window. What went wrong with any, in words; `cancelled` where the person said no.
+   */
+  readonly addThisComputerServers?: (
+    names: ReadonlyArray<string>,
+    agents: ReadonlyArray<SyncedAgent>,
+  ) => Promise<{ readonly cancelled?: boolean; readonly failed: ReadonlyArray<string> }>
   /** And the skills the person added here from GitHub, each at the commit they approved, the same way. */
   readonly thisComputerSkills?: () => Promise<ReadonlyArray<OwnSkill>>
   readonly onState: (listener: (state: HomeState) => void) => () => void

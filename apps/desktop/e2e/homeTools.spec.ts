@@ -161,9 +161,27 @@ test('a home’s MCP servers name this computer’s it hasn’t, and add them th
     await expect(main.getByRole('button', { name: /^linear/ })).toBeVisible()
     const line = main.getByRole('note')
     await expect(line).toContainText('not on runner-1: github')
+    // The variable it reads where it runs is named, for the home to have too; what its settings write out never shows.
+    await expect(line).toContainText('github reads GITHUB_TOKEN: set it on runner-1 too.')
     await still(remote)
     await main.screenshot({ path: 'test-results/home-tools-offered.png', scale: 'css' })
+    // Main asks the person in a dialog of the system's, which no page can press; they say Add.
+    const asked = await electronApp.evaluate(({ dialog }) => {
+      const said: Array<{ message: string; detail: string }> = []
+      dialog.showMessageBox = (async (_window: unknown, options: { message: string; detail?: string }) => {
+        said.push({ message: options.message, detail: options.detail ?? '' })
+        ;(globalThis as { asked?: typeof said }).asked = said
+        return { response: 0, checkboxChecked: false }
+      }) as unknown as typeof dialog.showMessageBox
+      return said.length
+    })
+    expect(asked).toBe(0)
     await line.getByRole('button', { name: 'Add it to runner-1' }).click()
+    await expect
+      .poll(() =>
+        electronApp.evaluate(() => (globalThis as { asked?: ReadonlyArray<{ message: string }> }).asked?.map((one) => one.message)),
+      )
+      .toEqual(['Add github to runner-1?'])
 
     // Added there, into the home's agents' own settings, as this computer's keep it: the line goes, and its tile is there.
     await expect(main.getByRole('button', { name: /^github/ })).toBeVisible()

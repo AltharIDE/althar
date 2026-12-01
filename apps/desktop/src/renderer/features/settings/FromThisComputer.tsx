@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import type { NewServer, SyncedAgent } from '@althar/contracts'
+import type { SyncedAgent } from '@althar/contracts'
 import { Button, Notice } from '@althar/ui'
 
-import type { OwnSkill } from '../../../homes'
+import type { OwnSkill, ServerHere } from '../../../homes'
 import { messageOf } from '../../data/client'
 import { useServices } from '../../data/services'
 import { device } from '../../shared/device'
@@ -18,16 +18,25 @@ import type { useAgentTools } from './useAgentTools'
  * went without what a task here has. A window on the home names, at the head
  * of its MCP servers and of its skills, those this computer has that the
  * home hasn't, and adds them there in one press: a server into the home's
- * agents' own settings as this computer's agents keep it, tokens too; a
- * skill added here from GitHub, at the very commit the person approved
- * here. Added, the home's list has them and the line goes. Nothing shows in
- * this computer's own window, or where nothing's missing.
+ * agents' own settings as this computer's agents keep it, which main adds
+ * once the person says so in a dialog of the system's (main/homes/servers.ts),
+ * saying which variables the home needs set too; a skill added here from
+ * GitHub, at the very commit the person approved here. Added, the home's
+ * list has them and the line goes. Nothing shows in this computer's own
+ * window, or where nothing's missing.
  */
 
 export const fromThisComputerText = {
   missing: (names: ReadonlyArray<string>, home: string) => `On ${device.this}, not on ${home}: ${namesOf(names)}`,
   adding: (names: ReadonlyArray<string>, home: string) => `Adding ${namesOf(names)} to ${home}`,
-  servers: (count: number) => `${count === 1 ? 'It goes' : 'Each goes'} as your agents keep it here, tokens included.`,
+  /** What goes with a server, and the variables the home needs set too, where any reads one. */
+  servers: (servers: ReadonlyArray<ServerHere>, home: string) =>
+    [
+      `${servers.length === 1 ? 'It goes' : 'Each goes'} as your agents keep it here.`,
+      ...servers
+        .filter((one) => one.reads.length > 0)
+        .map((one) => `${one.name} reads ${namesOf(one.reads)}: set ${one.reads.length === 1 ? 'it' : 'them'} on ${home} too.`),
+    ].join(' '),
   skills: (count: number) => `${count === 1 ? 'From' : 'Each from'} GitHub, at the version you approved here.`,
   add: (count: number, home: string) => (count === 1 ? `Add it to ${home}` : `Add them to ${home}`),
   /** A skill whose commit GitHub no longer gives as it was approved here. */
@@ -58,11 +67,21 @@ export const addedTo = (agents: ReadonlyArray<{ readonly id: string; readonly si
   return signedIn.length > 0 ? signedIn : ['opencode']
 }
 
-/** Each in turn, as each writes the home's settings or store: what went wrong with any, in words. */
-const inTurn = <A,>(all: ReadonlyArray<A>, each: (one: A) => Promise<string | null>) =>
-  all.reduce<Promise<ReadonlyArray<string>>>(
-    (before, one) => before.then(async (said) => [...said, ...[await each(one)].filter((why): why is string => why !== null)]),
-    Promise.resolve([]),
+/** What adding them did: those added, and what went wrong with the rest, in words; or nothing, where the person said no. */
+interface Added {
+  readonly added: ReadonlyArray<string>
+  readonly failed: ReadonlyArray<string>
+}
+
+/** Each in turn, as each writes the home's store: those added, and what went wrong with any, in words. */
+const inTurn = <A extends { readonly name: string }>(all: ReadonlyArray<A>, each: (one: A) => Promise<string | null>) =>
+  all.reduce<Promise<Added>>(
+    (before, one) =>
+      before.then(async (so) => {
+        const why = await each(one)
+        return why === null ? { ...so, added: [...so.added, one.name] } : { ...so, failed: [...so.failed, why] }
+      }),
+    Promise.resolve({ added: [], failed: [] }),
   )
 
 /** What this computer has, read for a window on a home; nothing in this computer's own window. */
@@ -73,29 +92,36 @@ const useHere = <A,>(key: string, read: (() => Promise<ReadonlyArray<A>>) | unde
   return remote ? (here.data ?? []) : []
 }
 
-/** The line: what's here and not there, and adding it there, said at once as it goes and in words where one didn't. */
+/**
+ * The line: what's here and not there, and adding it there, said at once as it goes and in words where one didn't. What
+ * was added stays out of it, so a read from before the press doesn't offer it again.
+ */
 function Line({
   missing,
   about,
   add,
 }: {
   missing: ReadonlyArray<string>
-  about: (count: number) => string
-  add: () => Promise<ReadonlyArray<string>>
+  about: (names: ReadonlyArray<string>) => string
+  add: (names: ReadonlyArray<string>) => Promise<Added>
 }) {
   const { name: home } = useHomeName()
   const [adding, setAdding] = useState<ReadonlyArray<string>>([])
+  const [added, setAdded] = useState<ReadonlySet<string>>(new Set())
   const [failed, setFailed] = useState<string | null>(null)
-  if (missing.length === 0 && adding.length === 0 && failed === null) return null
+  // Held out for as long as the section is open: once the home's list has one, it isn't missing anyway.
+  const offered = missing.filter((name) => !added.has(name))
+  if (offered.length === 0 && adding.length === 0 && failed === null) return null
   const press = () => {
     setFailed(null)
-    setAdding(missing)
-    void add().then((said) => {
+    setAdding(offered)
+    void add(offered).then((so) => {
+      setAdded((was) => new Set([...was, ...so.added]))
       setAdding([])
-      setFailed(said.length === 0 ? null : said.join(' '))
+      setFailed(so.failed.length === 0 ? null : so.failed.join(' '))
     })
   }
-  const names = adding.length > 0 ? adding : missing
+  const names = adding.length > 0 ? adding : offered
   return (
     <Notice
       icon="computer"
@@ -103,10 +129,10 @@ function Line({
       className={s.fromHere}
     >
       <span className={s.fromHereRow}>
-        <span>{failed ?? about(names.length)}</span>
-        {missing.length > 0 && adding.length === 0 && (
+        <span>{failed ?? about(names)}</span>
+        {offered.length > 0 && adding.length === 0 && (
           <Button size="small" onClick={press}>
-            {fromThisComputerText.add(missing.length, home)}
+            {fromThisComputerText.add(offered.length, home)}
           </Button>
         )}
       </span>
@@ -114,7 +140,10 @@ function Line({
   )
 }
 
-/** At the head of a home's MCP servers: this computer's the home's agents don't have. */
+/**
+ * At the head of a home's MCP servers: this computer's the home's agents don't have, by name. Main adds them, after the
+ * person says so in a dialog of the system's, so what their settings write out never reaches this window.
+ */
 export function ServersFromThisComputer({
   model,
   agents,
@@ -123,7 +152,8 @@ export function ServersFromThisComputer({
   agents: ReadonlyArray<{ readonly id: string; readonly signedIn?: boolean }>
 }) {
   const { host } = useServices()
-  const here = useHere<NewServer>('this-computer-servers', host.homes?.thisComputerServers)
+  const { name: home } = useHomeName()
+  const here = useHere<ServerHere>('this-computer-servers', host.homes?.thisComputerServers)
   const missing =
     model.tools === undefined
       ? []
@@ -131,13 +161,21 @@ export function ServersFromThisComputer({
           here,
           model.tools.servers.filter((one) => one.repository === null),
         )
+  const adds = host.homes?.addThisComputerServers
   return (
     <Line
       missing={missing.map((one) => one.name)}
-      about={fromThisComputerText.servers}
-      add={() => {
-        const to = addedTo(agents)
-        return inTurn(missing, (server) => model.add(server, to))
+      about={(names) =>
+        fromThisComputerText.servers(
+          missing.filter((one) => names.includes(one.name)),
+          home,
+        )
+      }
+      add={async (names) => {
+        if (adds === undefined) return { added: [], failed: [] }
+        const so = await adds(names, addedTo(agents)).catch((failure: unknown) => ({ cancelled: false, failed: [messageOf(failure)] }))
+        model.reload()
+        return so.cancelled === true || so.failed.length > 0 ? { added: [], failed: so.failed } : { added: names, failed: [] }
       }}
     />
   )
@@ -148,28 +186,38 @@ export function SkillsFromThisComputer({
   there,
   reload,
 }: {
-  there: ReadonlyArray<{ readonly name: string }> | undefined
+  there: ReadonlyArray<{ readonly name: string; readonly repository: string | null }> | undefined
   reload: () => void
 }) {
   const { client, host } = useServices()
   const here = useHere<OwnSkill>('this-computer-skills', host.homes?.thisComputerSkills)
-  const missing = there === undefined ? [] : missingOn(here, there)
+  // The person's own there: one of a project's repositories of the same name isn't the same skill.
+  const missing =
+    there === undefined
+      ? []
+      : missingOn(
+          here,
+          there.filter((one) => one.repository === null),
+        )
   return (
     <Line
       missing={missing.map((one) => one.name)}
-      about={fromThisComputerText.skills}
-      add={() =>
-        inTurn(missing, async (skill): Promise<string | null> => {
-          try {
-            // At the commit approved here, which the home's card must be of before it is approved there.
-            const card = await client.stageSkill({ repo: skill.repo, ref: skill.sha, subpath: skill.subpath })
-            if (card.source.sha !== skill.sha || !card.installable) return fromThisComputerText.changed(skill.name)
-            await client.approveSkill(card, false)
-            return null
-          } catch (failure) {
-            return messageOf(failure)
-          }
-        }).finally(reload)
+      about={(names) => fromThisComputerText.skills(names.length)}
+      add={(names) =>
+        inTurn(
+          missing.filter((one) => names.includes(one.name)),
+          async (skill): Promise<string | null> => {
+            try {
+              // At the commit approved here, which the home's card must be of before it is approved there.
+              const card = await client.stageSkill({ repo: skill.repo, ref: skill.sha, subpath: skill.subpath })
+              if (card.source.sha !== skill.sha || !card.installable) return fromThisComputerText.changed(skill.name)
+              await client.approveSkill(card, false)
+              return null
+            } catch (failure) {
+              return messageOf(failure)
+            }
+          },
+        ).finally(reload)
       }
     />
   )

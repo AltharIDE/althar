@@ -180,7 +180,8 @@ const socketCalls = new Set<string>([
   // Everything else the person does in a window that isn't their word, as in this computer's own (1 Dec 2026): what a
   // project's rules, notes, tracker, automations and runnables are; what changed since they looked and what they've seen;
   // naming and drawing projects and tasks; settling, keeping, reopening, shelving and reshaping tasks, their line and where
-  // they run; stopping what runs; a plan's team and preset before it starts, and drafts kept unsent; trying a failed turn
+  // they run; stopping what runs; a plan's team, preset and end before it starts, as StartTask's already were (acting on a
+  // finished task's change, OpenChange, Push, Ship, Merge, stays the person's), and drafts kept unsent; trying a failed turn
   // again and compacting; models' default effort and which are off; and installing an agent Althar downloads and checks,
   // as the home's welcome offers. An agent there can do as much. What stays with the person's word is answering, pushing,
   // merging, posting, publishing, running outside code, turning an automation on or running it, loosening what agents may

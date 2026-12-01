@@ -5,9 +5,9 @@ import { canCall, type Client, receivePort } from './client'
 import type { Host } from './services'
 
 /**
- * Local-only capabilities cannot interpret paths or localhost URLs originating on a remote home. What works on this
- * computer whatever home the window is on stays: dictation, whose words are made here before they're sent, and a token
- * on the clipboard while the window connects the home's code host.
+ * Local-only capabilities cannot interpret paths or localhost URLs originating on a remote home, and nothing of this
+ * computer's own (its files, its clipboard's tokens) reaches a window drawing what a home sends. What works on this
+ * computer whatever home the window is on stays: dictation, whose words are made here before they're sent.
  */
 export const hostForHome = (host: Host, state: HomeState): Host => {
   if (state.current.kind === 'local') return host
@@ -26,6 +26,7 @@ export const hostForHome = (host: Host, state: HomeState): Host => {
     findRepositories: unavailable,
     showBackup: unavailable,
     tryAgain: unavailable,
+    clipboardToken: () => Promise.resolve(null),
     editorPicture: () => Promise.resolve(null),
   }
 }

@@ -466,10 +466,10 @@ it('removes desktop-local capabilities from a remote window without calling nati
   await expect(host.pickFolder()).rejects.toThrow('not available')
   await expect(host.attachPasted()).rejects.toThrow('not available')
   expect(original.pickFolder).not.toHaveBeenCalled()
-  // What works on this computer whatever home the window is on stays: dictation, and a token on the clipboard while the
-  // window connects the home's code host.
+  // What works on this computer whatever home the window is on stays: dictation. Its clipboard's tokens don't.
   expect(host.dictation).toBe(original.dictation)
-  expect(host.clipboardToken).toBe(original.clipboardToken)
+  expect(await host.clipboardToken()).toBeNull()
+  expect(original.clipboardToken).not.toHaveBeenCalled()
   // A file added to a message says why it isn't, where the window has it, in words: pictures go, files don't yet.
   const file = await host.attach(new File(['# notes'], 'notes.md'))
   expect(file).toEqual({ ok: false, name: 'notes.md', why: 'elsewhere' })

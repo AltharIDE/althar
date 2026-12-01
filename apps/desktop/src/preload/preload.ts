@@ -240,6 +240,8 @@ contextBridge.exposeInMainWorld('althar', {
     restore: (id: string) => ipcRenderer.invoke('althar:homes-restore', id),
     report: (projects: ReadonlyArray<HomeProject>): void => ipcRenderer.send('althar:homes-report', projects),
     thisComputerServers: () => ipcRenderer.invoke('althar:homes-this-computer-servers'),
+    addThisComputerServers: (names: ReadonlyArray<string>, agents: ReadonlyArray<string>) =>
+      ipcRenderer.invoke('althar:homes-add-this-computer-servers', names, agents),
     thisComputerSkills: () => ipcRenderer.invoke('althar:homes-this-computer-skills'),
     cancelCheck: () => ipcRenderer.invoke('althar:homes-cancel'),
     setup: () => ipcRenderer.invoke('althar:homes-setup'),

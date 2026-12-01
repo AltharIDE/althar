@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { decodePairingCode, prepareApprovalKeyEnrollment, preparePermissionApproval, signDeviceMessage } from '@althar/transport-node'
-import { ClientIdentity, PermissionApproval } from '@althar/contracts'
+import { ClientIdentity, type NewServer, PermissionApproval, type SyncedAgent } from '@althar/contracts'
 import { connectionCredentials, type ProtectCredential } from './credentials'
 import { Effect, Schema } from 'effect'
 import { app, BrowserWindow, ipcMain, MessageChannelMain, shell, utilityProcess, type IpcMainInvokeEvent, type WebContents } from 'electron'
@@ -13,6 +13,7 @@ import type { WindowHome } from '../../homes'
 import { homeController, type HomeUsageEvent } from './controller'
 import { homeGlances } from './glances'
 import { homeAttention, type HomeAttentionEvents } from './attention'
+import { addThrough } from './servers'
 import { homePictures } from './pictures'
 import { connectHomeProcess, inspectHomeProcess, pairHomeProcess } from './process'
 import { homePartition, homeWindowAllows } from './policy'
@@ -523,6 +524,9 @@ export const startHomeConnections = ({
     previewPort,
     /** A picture the home keeps, by its digest: what main serves a window on the home (pictures.ts). */
     readPicture: pictures.read,
+    /** This computer's servers, added to the home a window is on through a connection of main's own (servers.ts). */
+    addServers: async (owner: number, servers: ReadonlyArray<NewServer>, agents: ReadonlyArray<SyncedAgent>) =>
+      addThrough(await previewPort(owner, new AbortController().signal), servers, agents),
     stopAll: async () => {
       controller.stopping()
       pictures.stop()

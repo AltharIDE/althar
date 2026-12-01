@@ -13,6 +13,7 @@ import { outsideAddress, threadLinkAddress } from './externalLink'
 import { locations as locationsOf } from './locations'
 import { checkPick, earlierWith, makeFolder, stateOf } from './taskFolders'
 import { APP_VERSION_ARG, NO_SETUP_ARG, type WindowHome } from '../homes'
+import { askText, shownOf } from './homes/servers'
 import { startHomeConnections } from './homes/main'
 import { canSetUp } from './homes/setup'
 import { homePartition, localServicesUnavailable, remoteExternalUrl } from './homes/policy'
@@ -41,7 +42,16 @@ import { idle, isQuitAnswer, type QuitAnswer, type QuitQuestion, type Work, work
 import { readAppPreferences, writeAppPreference } from './preferences'
 import { claimOnce } from './claimOnce'
 import { PICTURE_SCHEME } from './pictureAddress'
-import { CANVAS_SCHEME, emitterPort, THREAD_LINK_FEATURE, type AttentionEvent, WORKER_PREVIEW_SCHEME } from '@althar/contracts'
+import { Option, Schema } from 'effect'
+import {
+  CANVAS_SCHEME,
+  emitterPort,
+  NewServer,
+  type SyncedAgent,
+  THREAD_LINK_FEATURE,
+  type AttentionEvent,
+  WORKER_PREVIEW_SCHEME,
+} from '@althar/contracts'
 import { watchRuntimeAttention } from './runtimeAttention'
 import { downloadBoard, downloadCanvas } from './canvases/download'
 import { handleCanvases } from './canvases/ipc'
@@ -1507,20 +1517,53 @@ handleLocal('althar:editor-picture', async (_event, id: unknown) => {
 ipcMain.handle('althar:sounds', () => alertSounds())
 ipcMain.handle('althar:play-sound', (_event, name: unknown) => playSound(name, undefined, () => shell.beep()))
 
-// This computer's own MCP servers, and the skills the person added here from GitHub, for a window on another computer's
-// home, which offers to add those it hasn't there: the person's own, as this computer keeps them, and only to Althar's
-// own windows on a home.
-const ownToHome = (asker: typeof ownServers) => async (event: IpcMainInvokeEvent) => {
-  if (!mine(event.sender) || homes.state(event.sender.id).current.kind === 'local') return []
-  const value = await asker.ask(runtime, null)
-  return Array.isArray(value) ? value : []
+/*
+ * This computer's own MCP servers, and the skills the person added here from GitHub, for a window on another computer's
+ * home, which offers to add those it hasn't there; only to Althar's own windows on a home. A server reaches the window
+ * by its name and the variables it reads, never what its settings write out: main adds it to the home itself, once the
+ * person says so in a dialog of the system's (homes/servers.ts). A skill is public, by where it came from and its commit.
+ */
+const homeOf = (event: IpcMainInvokeEvent) => {
+  if (!mine(event.sender)) return null
+  const { current } = homes.state(event.sender.id)
+  return current.kind === 'local' ? null : current.home
 }
-ipcMain.handle('althar:homes-this-computer-servers', ownToHome(ownServers))
-ipcMain.handle('althar:homes-this-computer-skills', ownToHome(ownSkills))
+const ownServersHere = async (): Promise<ReadonlyArray<NewServer>> => {
+  const value = await ownServers.ask(runtime, null)
+  return Schema.decodeUnknownOption(Schema.Array(NewServer))(value).pipe(Option.getOrElse((): ReadonlyArray<NewServer> => []))
+}
+ipcMain.handle('althar:homes-this-computer-servers', async (event) => (homeOf(event) === null ? [] : shownOf(await ownServersHere())))
+ipcMain.handle('althar:homes-this-computer-skills', async (event) => {
+  if (homeOf(event) === null) return []
+  const value = await ownSkills.ask(runtime, null)
+  return Array.isArray(value) ? value : []
+})
+ipcMain.handle('althar:homes-add-this-computer-servers', async (event, names: unknown, agents: unknown) => {
+  const home = homeOf(event)
+  const window = BrowserWindow.fromWebContents(event.sender)
+  if (home === null || window === null || !Array.isArray(names) || !Array.isArray(agents)) return { failed: [] }
+  const chosen = (await ownServersHere()).filter((server) => names.includes(server.name))
+  const to = agents.filter((agent): agent is SyncedAgent => agent === 'claude' || agent === 'codex' || agent === 'opencode')
+  if (chosen.length === 0 || to.length === 0) return { failed: [] }
+  const words = askText(
+    chosen.map((server) => server.name),
+    home.name,
+  )
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'question',
+    message: words.message,
+    detail: words.detail,
+    buttons: [words.add, words.cancel],
+    defaultId: 0,
+    cancelId: 1,
+  })
+  if (response !== 0) return { cancelled: true, failed: [] }
+  return { failed: await homes.addServers(event.sender.id, chosen, to) }
+})
 
-// A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone. A home's
-// window asks too, as it connects that home's code host: the token goes where the person is connecting it.
-ipcMain.handle('althar:clipboard-token', async (event) => (mine(event.sender) ? tokenIn(await clipboard.readText()) : null))
+// A token on the clipboard, while connecting a service waits for one; anything else stays on the clipboard alone. Only this
+// computer's own windows read it: a window on a home draws what the home sends, and the person pastes there.
+handleLocal('althar:clipboard-token', async () => tokenIn(await clipboard.readText()))
 
 // An update ready to install, as a window shows it (null where the app doesn't update, as in development); and restarting into it, at the person's word, only while no work runs.
 ipcMain.handle('althar:update', () => updates?.glance() ?? null)
