@@ -114,23 +114,25 @@ describe('the home’s login environment', () => {
       const root = temporary()
       const pid = join(root, 'left.pid')
       const shell = join(root, 'shell')
-      // It runs what it was given, then keeps going with its output open, as a startup that left an agent running might.
+      // It says who it is, runs what it was given, then keeps going with its output open, as a startup that left an agent
+      // running might.
       writeFileSync(
         shell,
-        `#!/bin/sh\nexport SAID=yes\nwhile [ "$1" != "-c" ]; do shift; done\nshift\n/bin/sh -c "$1"\necho $$ > ${pid}\nwhile true; do sleep 1; done\n`,
+        `#!/bin/sh\nexport SAID=yes\necho $$ > ${pid}\nwhile [ "$1" != "-c" ]; do shift; done\nshift\n/bin/sh -c "$1"\nwhile true; do sleep 1; done\n`,
       )
       chmodSync(shell, 0o755)
       const taken = yield* loginEnvironment({ node: process.execPath, shell, env: { PATH: '/usr/bin:/bin' } })
       assert.strictEqual(taken['SAID'], 'yes')
-      if (existsSync(pid)) {
-        const left = Number(readFileSync(pid, 'utf8'))
-        yield* Effect.promise(() =>
-          waitFor(
-            () => alive(left),
-            (living) => !living,
-          ),
-        )
-      }
+      // What it said is taken, and the shell, still going, is stopped: nothing it left runs on.
+      assert.isTrue(existsSync(pid))
+      const left = Number(readFileSync(pid, 'utf8'))
+      assert.isAbove(left, 0)
+      yield* Effect.promise(() =>
+        waitFor(
+          () => alive(left),
+          (living) => !living,
+        ),
+      )
     }),
   )
 
