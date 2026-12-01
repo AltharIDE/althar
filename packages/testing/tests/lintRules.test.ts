@@ -581,6 +581,17 @@ check(ts, 'no-host-names', noHostNames, {
     `const { github } = baked`,
     `const url = \`https://github.com/\${path}\``,
     `if (url.includes('github.com')) link()`,
+    // A start of no host's name alone, a regex naming none, a list nothing looks in, and lookups that name no host.
+    `if (program.startsWith('git-credential')) refuse()`,
+    `const ssh = remote.startsWith('git@')`,
+    `const yaml = /\\.ya?ml$/.test(file)`,
+    `const LISTED = ['.github/', 'docs/']\nconst listed = LISTED.includes(path)`,
+    `const known = Object.keys(table).includes(key)`,
+    // A host in a regex as an address, a scheme, what a server wrote or a token's start: where, not which host decides.
+    `const credit = /Opened by \\[Althar\\]\\(https:\\/\\/github\\.com\\/AltharIDE\\/althar\\)/`,
+    `const git = /^(git\\+|github:|gitlab:|bitbucket:)/`,
+    `const said = line.replace(/^(GitLab:|error:)\\s*/i, '')`,
+    `const secret = /\\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}/g`,
   ],
   invalid: [
     { code: `if (host.product === 'github') teams()`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
@@ -605,14 +616,43 @@ check(ts, 'no-host-names', noHostNames, {
     { code: `const host = ['github', 'gitlab'].includes(product)`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
     { code: `const host = new Set(['gitlab']).has(product)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
     { code: `const host = HOSTED.has('github')`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
-    // A table by host decides by its name as a comparison does.
+    // Under a cast, through Object.is, by a start of its name, in a regex.
+    { code: `if (product === ('github' as Product)) teams()`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const lab = product === ('gitlab' satisfies Product)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    { code: `const hub = Object.is(product, 'github')`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const cloud = product.startsWith('bitbucket_')`, errors: [{ messageId: 'named', data: { name: 'bitbucket_' } }] },
+    { code: `const bitbucket = /^bitbucket/.test(product)`, errors: [{ messageId: 'named', data: { name: 'bitbucket' } }] },
+    { code: `const lab = product.match(/gitlab/)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    // A list under a cast, or held in a constant and looked in; a set or a map made of names.
+    {
+      code: `const host = (['github', 'gitlab'] as const).includes(product)`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    {
+      code: `const HOSTS = ['github', 'gitlab']\nconst host = HOSTS.includes(product)`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    {
+      code: `const host = (product) => HOSTS.includes(product)\nconst HOSTS = ['gitlab'] as const`,
+      errors: [{ messageId: 'named', data: { name: 'gitlab' } }],
+    },
+    {
+      code: `const HOSTS = new Set(['github'])\nconst host = HOSTS.has(product)`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    { code: `const ALLOWED = new Map([['github', 5_000]])`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    // A table by host decides by its name as a comparison does, however its key is written.
     {
       code: `const ALLOWED = { github: 5_000, 'gitlab': 3_600 }`,
       errors: [
-        { messageId: 'named', data: { name: 'github' } },
-        { messageId: 'named', data: { name: 'gitlab' } },
+        { messageId: 'keyed', data: { name: 'github' } },
+        { messageId: 'keyed', data: { name: 'gitlab' } },
       ],
     },
+    { code: `const ALLOWED = { ['github']: 5_000 }`, errors: [{ messageId: 'keyed', data: { name: 'github' } }] },
+    { code: `const ALLOWED = { GitHub: 5_000 }`, errors: [{ messageId: 'keyed', data: { name: 'GitHub' } }] },
+    // A key that only happens to be one is named otherwise.
+    { code: `const said = { github }`, errors: [{ messageId: 'keyed', data: { name: 'github' } }] },
   ],
 })
 
