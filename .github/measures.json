@@ -32,13 +32,13 @@
       "what": "Runtime tests on the real clock that sleep: an `it.live` in packages/runtime/tests whose body, up to the next `it.live` or `it.effect`, calls Effect.sleep, sleep( or setTimeout(. What waits for time to pass belongs on the test's clock (`it.effect` with onTestClock). Not every `it.live`: a test of real processes and git needs the real clock, and a new one would raise it. detail counts each kind of test.",
       "baseline": 181,
       "detail": {
-        "it.live": 3222,
-        "it.effect": 556
+        "it.live": 3223,
+        "it.effect": 565
       }
     },
     "runtime-node-attempt-writers": {
-      "what": "Places in packages/runtime/src that write a node attempt's state: a `change('node_attempts', id, { … })` whose object sets state, or an `UPDATE node_attempts SET …` that sets state or status before its WHERE. Rough: a write through a variable or an INSERT … ON CONFLICT isn't seen, and a ternary's two states count once.",
-      "baseline": 27
+      "what": "Places in packages/runtime/src that write a node attempt's state: a `change('node_attempts', id, { … })` whose object sets state, an `UPDATE node_attempts SET …` that sets state or status before its WHERE, or a `move(…, 'node_attempts', …)` along its lifecycle (records.ts). The one left is the attempts' own module, nodeAttempts.ts, which every other place calls (docs/plans/refactor.md, 2.3). Rough: a write through a variable or an INSERT … ON CONFLICT isn't seen, and a ternary's two states count once.",
+      "baseline": 1
     },
     "runtime-attention-writers": {
       "what": "Places in packages/runtime/src that write an attention request's state, counted as for runtime-node-attempt-writers, of attention_requests.",
@@ -50,7 +50,7 @@
     },
     "desktop-client-methods": {
       "what": "Methods written by hand in the window's client: the properties of the object `connect` writes (`const written`) in apps/desktop/src/renderer/data/client.ts, one a line as its formatter puts them, comments and strings apart. Every other call of the API the window makes comes from the contract, with nothing written (`Calls`). One written takes its arguments its own way, has another name or does more than pass them on; a call that only passes its payload on, written again, raises it.",
-      "baseline": 233
+      "baseline": 12
     },
     "desktop-cross-feature-imports": {
       "what": "Imports in a feature of the window, apps/desktop/src/renderer/features/<feature>, of a module of another feature: `import … from '../<other>/…'`, types too, `export … from` and `import('…')`, tests and stories apart. Each ties one feature to another's insides, so a change to one meets the other; what two features share belongs in shared/ or the kit. Rough: a path built at run time isn't seen.",

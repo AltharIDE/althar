@@ -27,7 +27,7 @@ export const useCoAuthor = (): CoAuthorModel | null => {
     (on: boolean) =>
       change(
         (was) => ({ ...was, coAuthor: { ...was.coAuthor, on } }),
-        () => client.setCoAuthor(on),
+        () => client.setCoAuthor({ on }),
       ),
     [change, client],
   )

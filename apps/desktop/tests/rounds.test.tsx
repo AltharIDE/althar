@@ -490,7 +490,7 @@ describe('a task’s lead that is signed out', () => {
   it('tries the turn again, once signed in, from Try again', async () => {
     const { client } = show()
     await userEvent.click(await screen.findByRole('button', { name: 'Try again' }))
-    expect(client.tryAgain).toHaveBeenCalledWith('th1')
+    expect(client.tryAgain).toHaveBeenCalledWith({ threadId: 'th1' })
   })
 
   it('leaves the ways on to its step’s call, where the step waits on the person', async () => {

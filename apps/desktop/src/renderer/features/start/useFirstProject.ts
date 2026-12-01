@@ -106,7 +106,7 @@ export const useFirstProject = (): FirstProjectModel => {
       if (grant === null) return
       setError(null)
       try {
-        const reading = await client.readFolder(grant)
+        const reading = await client.readFolder({ grant })
         // A repository, or a folder inside one, is opened as itself when it is the only one; a folder of several adds each.
         const alone = reading.kind !== 'folder'
         const more = reading.repositories.map((repository): Candidate => ({
@@ -182,7 +182,7 @@ export const useFirstProject = (): FirstProjectModel => {
           if (candidate.added !== null) return candidate.added
           const grant = candidate.found === null ? null : await host.grantFound(candidate.found)
           if (grant === null) throw new Unopened(`Althar couldn’t open ${candidate.name}. Add it with Add a folder.`)
-          const reading = await client.readFolder(grant)
+          const reading = await client.readFolder({ grant })
           const [root] = reading.kind === 'repository' ? reading.repositories : []
           if (root === undefined) throw new Unopened(`${candidate.name} isn’t a git repository any more.`)
           return { grant, path: root.path, alone: true, insideOf: null, ...(root.commits === false ? { lacks: 'commit' as const } : {}) }
@@ -191,7 +191,7 @@ export const useFirstProject = (): FirstProjectModel => {
       // What isn't ready to be a project's repository is made so: git, or a first commit, each where it is.
       for (const [at, repository] of repositories.entries()) {
         if (repository.lacks === undefined) continue
-        const prepared = await client.prepareFolder(repository.grant, repository.path)
+        const prepared = await client.prepareFolder({ grant: repository.grant, path: repository.path })
         repositories[at] = { ...repository, path: prepared.path }
       }
       const [first] = repositories
@@ -200,8 +200,11 @@ export const useFirstProject = (): FirstProjectModel => {
       // One repository added as itself opens as the folder it was, a package of a monorepo included.
       const made =
         repositories.length === 1 && first.alone
-          ? await (title === undefined ? client.openProject(first.grant) : client.openProject(first.grant, { name: title }))
-          : await client.openProject(first.grant, {
+          ? await (title === undefined
+              ? client.openProject({ grant: first.grant })
+              : client.openProject({ grant: first.grant, name: title }))
+          : await client.openProject({
+              grant: first.grant,
               ...(title === undefined ? {} : { name: title }),
               repositories: repositories.map(({ grant, path }) => ({ grant, path })),
             })

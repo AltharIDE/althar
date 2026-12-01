@@ -76,7 +76,9 @@ export function ArtifactsGroup({ projectId }: { projectId: string }) {
       home: { ...next, repository },
       guess: was?.guess ?? null,
     }))
-    void client.setArtifactsHome(projectId, next).catch(() => cache.invalidateQueries({ queryKey: keys.artifactsPlace(projectId) }))
+    void client
+      .setArtifactsHome({ projectId, home: next })
+      .catch(() => cache.invalidateQueries({ queryKey: keys.artifactsPlace(projectId) }))
   }
   const how: ArtifactsHow = shown?.how ?? 'pr'
   return (

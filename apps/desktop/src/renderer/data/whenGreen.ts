@@ -75,8 +75,8 @@ export const useWhenGreen = (): WhenGreen => {
     mutationKey: KEY,
     mutationFn: (asked: Asked) =>
       asked.head === undefined
-        ? client.leaveMergeLine(asked.taskId, asked.url, asked.press ?? '')
-        : client.mergeWhenGreen(asked.taskId, asked.url, asked.head, asked.press ?? ''),
+        ? client.leaveMergeLine({ taskId: asked.taskId, url: asked.url, press: asked.press ?? '' })
+        : client.mergeWhenGreen({ taskId: asked.taskId, url: asked.url, head: asked.head, press: asked.press ?? '' }),
   })
   const presses = useMutationState({ filters: { mutationKey: KEY }, select: pressedOf })
   const last = useMemo(() => new Map(presses.map((one) => [one.url, one] as const)), [presses])

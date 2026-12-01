@@ -61,7 +61,7 @@ export function usePairedPhones() {
       const all: RegisteredClient[] = []
       let after: string | undefined
       for (let page = 0; page < 10; page++) {
-        const got = await client.pairedDevices(after)
+        const got = await client.listClientDevices({ limit: 100, ...(after === undefined ? {} : { after }) })
         all.push(...pairedOnly(got))
         if (got.next === null) break
         after = got.next
@@ -76,7 +76,7 @@ export function usePairedPhones() {
       return next
     })
   const removal = useMutation({
-    mutationFn: (id: string) => client.removePairedDevice(id),
+    mutationFn: (deviceId: string) => client.revokeConnectionDevice({ deviceId }),
     onMutate: (id) => {
       setProblem(null)
       setRemoving((was) => new Set([...was, id]))
@@ -113,7 +113,7 @@ export function usePairing(onPaired: (deviceId: string) => void) {
   const [round, setRound] = useState(0)
   const [paired, setPaired] = useState<{ round: number; device: string } | null>(null)
   const [ranOut, setRanOut] = useState<number | null>(null)
-  const access = useQuery({ queryKey: ACCESS, queryFn: () => client.phoneAccess(), staleTime: 0, retry: false })
+  const access = useQuery({ queryKey: ACCESS, queryFn: () => client.getPhoneAccess(), staleTime: 0, retry: false })
   const reachable = access.data !== undefined && access.data.origin !== null
   const made = useQuery({
     queryKey: ['phones', 'code', round],
@@ -131,13 +131,13 @@ export function usePairing(onPaired: (deviceId: string) => void) {
     refetchOnReconnect: false,
   })
   const letting = useMutation({
-    mutationFn: () => client.setPhoneAccess(true),
+    mutationFn: () => client.setPhoneAccess({ on: true }),
     onSuccess: (now) => queries.setQueryData(ACCESS, now),
   })
   // Stop letting phones in: closed at once, open again with the home's reason if it refuses.
   const [shutProblem, setShutProblem] = useState<string | null>(null)
   const shutting = useMutation({
-    mutationFn: () => client.setPhoneAccess(false),
+    mutationFn: () => client.setPhoneAccess({ on: false }),
     onMutate: () => {
       setShutProblem(null)
       const was = queries.getQueryData<PhoneAccess>(ACCESS)
@@ -168,7 +168,7 @@ export function usePairing(onPaired: (deviceId: string) => void) {
     gcTime: 0,
     queryFn: async () => {
       if (waiting === null) return null
-      const status = await client.pairingStatus(waiting.tokenHash)
+      const status = await client.getPairingStatus({ tokenHash: waiting.tokenHash })
       if (status.state === 'paired') {
         setPaired({ round, device: status.device.name })
         onPaired(status.device.deviceId)

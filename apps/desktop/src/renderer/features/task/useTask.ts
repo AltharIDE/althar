@@ -485,18 +485,18 @@ export const useTask = (threadId: string): TaskModel => {
 
   // A task with a pull request asks its host for news as it opens, rather than at the next turn of listening.
   useEffect(() => {
-    if (taskId !== null && hasChange) client.refreshTask(taskId).catch(() => undefined)
+    if (taskId !== null && hasChange) client.refreshTask({ taskId }).catch(() => undefined)
   }, [client, taskId, hasChange])
 
   // Its screen open, the task is seen: when, kept. It moves nothing: a task that finished waits for the person to settle it.
   useEffect(() => {
-    if (taskId !== null) client.seeTask(taskId).catch(() => undefined)
+    if (taskId !== null) client.seeTask({ taskId }).catch(() => undefined)
   }, [client, taskId])
 
   // And as it becomes ready in front of the person, however quickly it got there: it has been seen finishing.
   const phase = snapshot?.task.phase ?? null
   useEffect(() => {
-    if (phase === 'ready' && taskId !== null && document.visibilityState === 'visible') client.seeTask(taskId).catch(() => undefined)
+    if (phase === 'ready' && taskId !== null && document.visibilityState === 'visible') client.seeTask({ taskId }).catch(() => undefined)
   }, [client, taskId, phase])
 
   // Hidden while its screen is kept (`KeptScreens`) as well as gone: the read it gathered for goes, and so does the timer,
@@ -570,12 +570,12 @@ export const useTask = (threadId: string): TaskModel => {
     (also: Iterable<string> = []) =>
       newest(
         'head',
-        client.getThread(threadId, { limit: 0 }).finally(() => readItems(new Set([...also, ...waiting(held())]))),
+        client.getThread({ threadId, limit: 0 }).finally(() => readItems(new Set([...also, ...waiting(held())]))),
         (head) => {
           const current = cache.getQueryData<ThreadSnapshot>(keys.thread(threadId))
           if ((head.conversationVersion ?? 1) < (current?.conversationVersion ?? 1)) return
           if (current !== undefined && head.conversationVersion !== current.conversationVersion) {
-            void newest('head', client.getThread(threadId), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
+            void newest('head', client.getThread({ threadId }), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
             return
           }
           cache.setQueryData<ThreadSnapshot>(
@@ -601,7 +601,7 @@ export const useTask = (threadId: string): TaskModel => {
   /** Whether its pull request at `url` has merged, as the runtime has it now. */
   /** Whether its pull request at `url` has merged, as its host reads it now; merged, the task's head shown says so at once. */
   const landed = async (url: string) => {
-    const head = await client.getThread(threadId, { limit: 0 })
+    const head = await client.getThread({ threadId, limit: 0 })
     const merged = head.task.changes.some((change) => change.url === url && change.state === 'merged')
     if (merged)
       cache.setQueryData<ThreadSnapshot>(keys.thread(threadId), (current) =>
@@ -614,7 +614,7 @@ export const useTask = (threadId: string): TaskModel => {
     () =>
       void newest(
         'head',
-        client.getThread(threadId, { limit: 0, fresh: true }),
+        client.getThread({ threadId, limit: 0, fresh: true }),
         (head) =>
           cache.setQueryData<ThreadSnapshot>(keys.thread(threadId), (current) =>
             current === undefined ? head : { ...head, items: current.items, earlier: current.earlier },
@@ -684,7 +684,7 @@ export const useTask = (threadId: string): TaskModel => {
       if (first === undefined || !snapshot?.earlier) return Promise.resolve()
       setLoadingEarlier(true)
       const request = client
-        .getThread(threadId, { before: first.sequence, limit: PAGE })
+        .getThread({ threadId, before: first.sequence, limit: PAGE })
         .then((page) => {
           setSnapshot((current) =>
             current.threadId === page.threadId && current.conversationVersion === page.conversationVersion
@@ -865,9 +865,9 @@ export const useTask = (threadId: string): TaskModel => {
     act(
       async () => {
         if (snapshot === null) return
-        await (how === 'done' ? client.markTaskDone(snapshot.task.id) : client.keepTaskForLater(snapshot.task.id))
+        await (how === 'done' ? client.markTaskDone({ taskId: snapshot.task.id }) : client.keepTaskForLater({ taskId: snapshot.task.id }))
         // Not moved, as an aside's Clear finds: read afresh after the answer, never what the cache holds, and say why.
-        const after = await client.getThread(threadId, { limit: 0 })
+        const after = await client.getThread({ threadId, limit: 0 })
         if (after.task.phase !== (how === 'done' ? 'settled' : 'kept'))
           throw new ApiError({
             reason: 'Unchanged',
@@ -920,14 +920,14 @@ export const useTask = (threadId: string): TaskModel => {
         async (accepted) => {
           // Abandoned, what the person says reopens it first, as its menu would; refused, nothing is sent.
           const reopening = snapshot?.task.actions.includes('reopen') === true
-          if (reopening && snapshot !== null) await client.reopenTask(snapshot.task.id)
+          if (reopening && snapshot !== null) await client.reopenTask({ taskId: snapshot.task.id })
           // Queued first, so the lead that starts reads it in its first turn rather than after one of its own.
           await client.send({ threadId, body, disposition: 'after_current', ...sentWith(images) })
           // Althar has it now: a lead that doesn't start is said, and what was said waits in the queue for the next.
           accepted(start !== undefined || snapshot?.session?.held === true)
           if (start === undefined || snapshot === null) return
           // Reopened, it stands where it was, which only the runtime knows: read again.
-          const actions = reopening ? (await client.getThread(threadId, { limit: 0 })).task.actions : snapshot.task.actions
+          const actions = reopening ? (await client.getThread({ threadId, limit: 0 })).task.actions : snapshot.task.actions
           // Stopped in the middle of its step, the task carries that step on, with what the person said first.
           if (actions.includes('resume'))
             await client.resumeTask({ taskId: snapshot.task.id, agentId: start.agentId, model: start.model, effort: start.effort })
@@ -972,11 +972,11 @@ export const useTask = (threadId: string): TaskModel => {
     undoTurn: async (itemId) => {
       mark(presses.undo, 1)
       try {
-        const result = await client.undoTurn(itemId)
+        const result = await client.undoTurn({ itemId })
         // Undone: the turn and what came after go from the thread at once, and its newest page is read again behind it.
         const from = snapshot?.items.find((item) => item.id === itemId)?.sequence
         if (from !== undefined) setSnapshot((current) => ({ ...current, items: current.items.filter((item) => item.sequence < from) }))
-        void newest('head', client.getThread(threadId, { limit: PAGE }), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
+        void newest('head', client.getThread({ threadId, limit: PAGE }), (fresh) => cache.setQueryData(keys.thread(threadId), fresh), fail)
         return result
       } finally {
         mark(presses.undo, -1)
@@ -988,7 +988,7 @@ export const useTask = (threadId: string): TaskModel => {
       setError(null)
       // Out of the queue from the press until a read of it says so, whatever lands before: the runtime's word of it reads it.
       withdraw(itemId)
-      client.takeBack(itemId).catch((failure: unknown) => {
+      client.takeBack({ itemId }).catch((failure: unknown) => {
         restore(itemId)
         fail(failure)
         refused?.()
@@ -1006,7 +1006,7 @@ export const useTask = (threadId: string): TaskModel => {
         'interrupt_and_continue',
         async () => {
           try {
-            await client.takeBack(itemId)
+            await client.takeBack({ itemId })
           } catch (failure) {
             restore(itemId)
             throw failure
@@ -1020,15 +1020,15 @@ export const useTask = (threadId: string): TaskModel => {
       })
     },
     interrupt: () =>
-      act(() => client.interrupt(threadId), presses.act, {
+      act(() => client.interrupt({ threadId }), presses.act, {
         setting: 'goal',
         show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, { action: 'pause' }) }),
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    compact: () => act(() => client.compact(threadId)),
+    compact: () => act(() => client.compactContext({ threadId })),
     // On its way as a send is: what it sends again shows as going at once, not as not sent.
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    tryAgain: () => act(() => client.tryAgain(threadId), presses.send),
+    tryAgain: () => act(() => client.tryAgain({ threadId }), presses.send),
     // oxlint-disable-next-line althar/press-at-once -- The picker shows the pick from the press, held until this answers whether it was taken.
     choose: async (choice) => {
       setError(null)
@@ -1065,14 +1065,14 @@ export const useTask = (threadId: string): TaskModel => {
     handOver: (choice, body, images) =>
       shown(body, 'after_current', () => client.switchAgent({ ...startOf(threadId, choice), body, ...sentWith(images) }), images, false),
     stop: () =>
-      onTask((taskId) => client.stopTask(taskId), presses.act, {
+      onTask((taskId) => client.stopTask({ taskId }), presses.act, {
         setting: 'goal',
         show: (task) => ({ ...task, goal: nextGoal(task.goal ?? null, { action: 'pause' }) }),
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    skipReview: () => onTask((taskId) => client.skipReview(taskId)),
+    skipReview: () => onTask((taskId) => client.skipReview({ taskId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    makeChange: () => onTask((taskId) => client.shapeTask(taskId, 'Change')),
+    makeChange: () => onTask((taskId) => client.shapeTask({ taskId, preset: 'Change' })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     resume: () => onTask((taskId) => client.resumeTask({ taskId })),
     setResolveConflicts: (on) =>
@@ -1081,7 +1081,7 @@ export const useTask = (threadId: string): TaskModel => {
         show: (task) => ({ ...task, resolveConflicts: { ...task.resolveConflicts, task: on } }),
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    resolveConflictsNow: () => onTask((taskId) => client.resolveConflictsNow(taskId)),
+    resolveConflictsNow: () => onTask((taskId) => client.resolveConflictsNow({ taskId })),
     setAllowEverything: (on) =>
       onTask((taskId) => client.setTaskAllowEverything({ taskId, allowEverything: on }), presses.act, {
         setting: 'allowEverything',
@@ -1095,7 +1095,7 @@ export const useTask = (threadId: string): TaskModel => {
       // Merged, the runtime offers leaving out what came after in its place: the person abandons either way.
       const merged = snapshot?.task.actions.includes('leaveOut') === true
       await onTask(async (taskId) => {
-        await (merged ? client.leaveOutCommits(taskId) : client.abandonTask(taskId))
+        await (merged ? client.leaveOutCommits({ taskId }) : client.abandonTask({ taskId }))
         abandoned = true
         // One at a time, each on its own: one its host refuses doesn't keep the next open.
         for (const one of close) {
@@ -1112,25 +1112,25 @@ export const useTask = (threadId: string): TaskModel => {
       return { abandoned, open }
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    reopen: () => onTask((taskId) => client.reopenTask(taskId)),
+    reopen: () => onTask((taskId) => client.reopenTask({ taskId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    rename: (title) => onTask((taskId) => client.renameTask(taskId, title)),
+    rename: (title) => onTask((taskId) => client.renameTask({ taskId, title })),
     // oxlint-disable-next-line althar/press-at-once -- A dialog the host answers: it stays open, busy, so a refusal lands in it.
     attach: async (pullRequest, start) => {
       let done = null as Attachment | null
       await onTask(async (taskId) => {
-        done = await client.attachPullRequest(taskId, pullRequest, start)
+        done = await client.attachPullRequest({ taskId, pullRequest, start })
       }, presses.attach)
       return done
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    startPlan: (planId) => act(() => client.startPlan(planId)),
+    startPlan: (planId) => act(() => client.startPlan({ planId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopWaiting: (on) => onTask((taskId) => client.stopWaiting(taskId, on)),
+    stopWaiting: (on) => onTask((taskId) => client.stopWaiting({ taskId, on })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    reopenBlocker: (taskId) => act(() => client.reopenTask(taskId)),
+    reopenBlocker: (taskId) => act(() => client.reopenTask({ taskId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    holdPlan: (planId) => act(() => client.holdPlan(planId)),
+    holdPlan: (planId) => act(() => client.holdPlan({ planId })),
     // oxlint-disable-next-line althar/press-at-once -- The kit's card shows the answer from the press; this says whether it went through.
     answer: async (attentionId, decision, reason, always) => {
       // Whether it went through: a call whose answer didn't is answerable again.
@@ -1165,7 +1165,7 @@ export const useTask = (threadId: string): TaskModel => {
     fixWithCoordinator: async (attentionId) => {
       let through = true
       await act(() =>
-        client.fixWithCoordinator(attentionId).catch((failure: unknown) => {
+        client.fixWithCoordinator({ attentionId }).catch((failure: unknown) => {
           through = false
           throw failure
         }),
@@ -1177,14 +1177,14 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     move: (to, consent) => onTask((taskId) => client.moveTask({ taskId, to, ...(consent === undefined ? {} : { consent }) })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    dropMove: () => onTask((taskId) => client.dropMove(taskId)),
+    dropMove: () => onTask((taskId) => client.dropMove({ taskId })),
     // A refusal goes back to the field it was asked from, with the name kept there, rather than to the composer.
     // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks: a refusal goes back to the field it was asked from.
     workToward: async (toward) => {
       let refused = null as string | null
       await onTask(async (taskId) => {
         try {
-          await client.workToward(taskId, toward)
+          await client.workToward({ taskId, toward })
         } catch (failure) {
           refused = messageOf(failure)
         }
@@ -1192,16 +1192,16 @@ export const useTask = (threadId: string): TaskModel => {
       return refused
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    runIt: (how) => onTask((taskId) => client.runIt(taskId, how)),
+    runIt: (how) => onTask((taskId) => client.runIt({ taskId, ...(how === undefined ? {} : { how }) })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopRunning: () => onTask((taskId) => client.stopRunning(taskId)),
+    stopRunning: () => onTask((taskId) => client.stopRunning({ taskId })),
     shelve: (shelf) =>
-      onTask((taskId) => client.shelveTask(taskId, shelf), presses.act, {
+      onTask((taskId) => client.shelveTask({ taskId, shelf }), presses.act, {
         setting: 'shelf',
         show: (task) => ({ ...task, scratch: shelf === 'scratch' }),
       }),
     moveTo: (place, lead) =>
-      onTask((taskId) => client.moveTaskTo(taskId, place as TaskPlace, lead), presses.act, {
+      onTask((taskId) => client.moveTaskTo({ taskId, to: place as TaskPlace, ...(lead === undefined ? {} : { lead }) }), presses.act, {
         setting: 'place',
         // Going there at once; the runtime's word says whether it is there or waits for its lead's turn.
         show: (task) =>
@@ -1212,11 +1212,11 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     savePreset: (name) => onTask((taskId) => client.savePreset({ name, taskId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopHelper: (helper) => onTask((taskId) => client.stopHelper(taskId, helper)),
+    stopHelper: (helper) => onTask((taskId) => client.stopHelper({ taskId, helper })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    joinChanges: (change) => onTask((taskId) => client.joinChanges(taskId, change)),
+    joinChanges: (change) => onTask((taskId) => client.joinChanges({ taskId, change })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    dropChange: (change) => onTask((taskId) => client.dropChange(taskId, change)),
+    dropChange: (change) => onTask((taskId) => client.dropChange({ taskId, change })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     handOverHeld: (to) => onTask((taskId) => client.handOverHeld({ taskId, ...to })),
     answerQuestion: (attentionId, answers) =>
@@ -1226,7 +1226,10 @@ export const useTask = (threadId: string): TaskModel => {
       ),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     markReady: (url) =>
-      act(async () => (snapshot === null ? undefined : client.markReady(snapshot.task.id, url)), doing.markReady(url ?? '')),
+      act(
+        async () => (snapshot === null ? undefined : client.markReady({ taskId: snapshot.task.id, ...(url === undefined ? {} : { url }) })),
+        doing.markReady(url ?? ''),
+      ),
     postScreenshots: (url, leftOut) =>
       snapshot === null
         ? Promise.resolve(null)
@@ -1238,7 +1241,7 @@ export const useTask = (threadId: string): TaskModel => {
     markAllReady: (urls) =>
       act(async () => {
         if (snapshot === null) return
-        for (const url of urls) await client.markReady(snapshot.task.id, url)
+        for (const url of urls) await client.markReady({ taskId: snapshot.task.id, url })
       }, doing.markAllReady),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     openChange: () =>
@@ -1247,8 +1250,8 @@ export const useTask = (threadId: string): TaskModel => {
           snapshot === null
             ? undefined
             : commitsToShip(snapshot.task) > 0
-              ? client.ship(snapshot.task.id)
-              : client.openChange(snapshot.task.id),
+              ? client.ship({ taskId: snapshot.task.id })
+              : client.openChange({ taskId: snapshot.task.id }),
         snapshot !== null && commitsToShip(snapshot.task) > 0 ? doing.ship : doing.openChange,
       ),
     ship: () => {
@@ -1258,7 +1261,7 @@ export const useTask = (threadId: string): TaskModel => {
       if (route !== undefined) setShipPressed({ route, at: route.review ? 'review' : 'push' })
       const taskId = snapshot.task.id
       return act(async () => {
-        await client.ship(taskId, undefined, shipChoice ?? undefined)
+        await client.ship({ taskId, ...(shipChoice === null ? {} : { route: shipChoice }) })
         // Shipped: the choice was this Ship's. Refused, it stays, for the next press.
         setShipChoice(null)
       }, doing.ship).finally(() => setShipPressed(null))
@@ -1270,21 +1273,34 @@ export const useTask = (threadId: string): TaskModel => {
       if (snapshot === null) return Promise.resolve()
       setShipRerouted(route)
       const taskId = snapshot.task.id
-      return act(async () => client.routeShip(taskId, route)).finally(() => setShipRerouted(null))
+      return act(async () => client.routeShip({ taskId, route })).finally(() => setShipRerouted(null))
     },
     shipRerouted,
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    shipChange: (change) => act(async () => (snapshot === null ? undefined : client.ship(snapshot.task.id, change)), doing.ship),
+    shipChange: (change) =>
+      act(async () => (snapshot === null ? undefined : client.ship({ taskId: snapshot.task.id, change })), doing.ship),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     fixAfterMerge: () =>
       act(
-        async () => (snapshot === null ? undefined : client.fixAfterMerge(snapshot.task.id, snapshot.task.afterMerge?.url)),
+        async () =>
+          snapshot === null
+            ? undefined
+            : client.fixAfterMerge({
+                taskId: snapshot.task.id,
+                ...(snapshot.task.afterMerge?.url === undefined ? {} : { url: snapshot.task.afterMerge.url }),
+              }),
         doing.fixAfterMerge,
       ),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     leaveAfterMerge: () =>
       act(
-        async () => (snapshot === null ? undefined : client.leaveAfterMerge(snapshot.task.id, snapshot.task.afterMerge?.url)),
+        async () =>
+          snapshot === null
+            ? undefined
+            : client.leaveAfterMerge({
+                taskId: snapshot.task.id,
+                ...(snapshot.task.afterMerge?.url === undefined ? {} : { url: snapshot.task.afterMerge.url }),
+              }),
         doing.leaveAfterMerge,
       ),
     markDone: () => settle('done', doing.markDone),
@@ -1295,7 +1311,7 @@ export const useTask = (threadId: string): TaskModel => {
         setConflict(null)
         if (snapshot === null) return
         try {
-          await client.mergeHere(snapshot.task.id, headsOf(snapshot.task.here))
+          await client.mergeHere({ taskId: snapshot.task.id, heads: headsOf(snapshot.task.here) })
         } catch (failure) {
           // Conflicting with the default branch is the lead's to settle: the window offers to ask it.
           if (failure instanceof ApiError && failure.reason === 'CantMerge' && failure.why === 'conflicts')
@@ -1304,7 +1320,7 @@ export const useTask = (threadId: string): TaskModel => {
         }
       }, doing.mergeHere),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    pushHere: () => act(async () => (snapshot === null ? undefined : client.pushHere(snapshot.task.id)), doing.pushHere),
+    pushHere: () => act(async () => (snapshot === null ? undefined : client.pushHere({ taskId: snapshot.task.id })), doing.pushHere),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     pushBranch: () =>
       act(async () => {
@@ -1313,7 +1329,7 @@ export const useTask = (threadId: string): TaskModel => {
         const heads = snapshot.task.here.flatMap((repo) =>
           repo.remote == null || repo.head === null ? [] : [{ repository: repo.repository, head: repo.head }],
         )
-        await client.pushBranch(snapshot.task.id, heads)
+        await client.pushBranch({ taskId: snapshot.task.id, heads })
       }, doing.pushBranch),
     accept: (pressed) => {
       // One already under way, wherever it was pressed, isn't merged again.
@@ -1375,7 +1391,7 @@ export const useTask = (threadId: string): TaskModel => {
           setRefused(null)
           if (snapshot === null) return
           try {
-            await client.push(snapshot.task.id, head, url)
+            await client.push({ taskId: snapshot.task.id, head, ...(url === undefined ? {} : { url }) })
           } catch (failure) {
             // Commits on it the branch doesn't have are the lead's to bring in: the card says so, and offers to ask it, in place of an error.
             if (failure instanceof ApiError && failure.reason === 'PushRefused' && failure.why === 'behind') {
@@ -1390,7 +1406,7 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     replace: (head, replaces, url) =>
       act(
-        async () => (snapshot === null ? undefined : client.replacePullRequest(snapshot.task.id, head, replaces, url)),
+        async () => (snapshot === null ? undefined : client.replacePullRequest({ taskId: snapshot.task.id, head, replaces, url })),
         doing.replace(url),
       ),
     // oxlint-disable-next-line althar/press-at-once -- A read: what the note says is what the fetch finds; the card is busy from the press.
@@ -1404,39 +1420,39 @@ export const useTask = (threadId: string): TaskModel => {
       return note
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopListening: (url) => onTask((taskId) => client.stopListening(taskId, url)),
+    stopListening: (url) => onTask((taskId) => client.stopListening({ taskId, url })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    changeReview: (draftId, edit) => act(() => client.changeReviewDraft(draftId, edit)),
+    changeReview: (draftId, edit) => act(() => client.changeReviewDraft({ draftId, ...edit })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    postReview: (draftId) => act(() => client.postReviewDraft(draftId)),
+    postReview: (draftId) => act(() => client.postReviewDraft({ draftId })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     postReviewsFromNow: (draftId, automationId) =>
       act(async () => {
-        await client.setAutomationPostsReviews(automationId, true)
-        await client.postReviewDraft(draftId)
+        await client.setAutomationPostsReviews({ automationId, on: true })
+        await client.postReviewDraft({ draftId })
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardReview: (draftId) => act(() => client.discardReviewDraft(draftId)),
+    discardReview: (draftId) => act(() => client.discardReviewDraft({ draftId })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    fileIssueDraft: (draftId) => act(() => client.fileIssueDraft(draftId)),
+    fileIssueDraft: (draftId) => act(() => client.fileIssueDraft({ draftId })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
     fileIssueDrafts: (draftIds) =>
       act(async () => {
-        for (const draftId of draftIds) await client.fileIssueDraft(draftId)
+        for (const draftId of draftIds) await client.fileIssueDraft({ draftId })
       }, presses.fileIssues),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft(draftId, edit)),
+    changeIssueDraft: (draftId, edit) => act(() => client.changeIssueDraft({ draftId, ...edit })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardIssueDraft: (draftId) => act(() => client.discardIssueDraft(draftId)),
+    discardIssueDraft: (draftId) => act(() => client.discardIssueDraft({ draftId })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    applyIssueChanges: (changesId) => act(() => client.applyIssueChanges(changesId)),
+    applyIssueChanges: (changesId) => act(() => client.applyIssueChanges({ changesId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    discardIssueChanges: (changesId) => act(() => client.discardIssueChanges(changesId)),
+    discardIssueChanges: (changesId) => act(() => client.discardIssueChanges({ changesId })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    preferIssueCards: (atOnce) => act(() => client.preferIssueCards(threadId, atOnce)),
+    preferIssueCards: (atOnce) => act(() => client.preferIssueCards({ threadId, atOnce })),
     // Shown at once on the issue it names, by the task's tie to it or its key; with none named, on the task's first.
     setIssuePart: (partOf, issue) =>
-      onTask((taskId) => client.setTaskIssuePart(taskId, partOf, issue), presses.act, {
+      onTask((taskId) => client.setTaskIssuePart({ taskId, partOf, ...(issue === undefined ? {} : { issue }) }), presses.act, {
         setting: `issuePartOf:${issue ?? ''}`,
         show: (task) => {
           const named = (one: { readonly link?: string | undefined; readonly ref: string }, at: number) =>
@@ -1452,26 +1468,31 @@ export const useTask = (threadId: string): TaskModel => {
         },
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopBackground: (id) => act(() => client.stopBackground(threadId, id)),
+    stopBackground: (id) => act(() => client.stopBackground({ threadId, id })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopHolding: (holder, id) => act(() => client.stopBackground(holder, id)),
+    stopHolding: (holder, id) => act(() => client.stopBackground({ threadId: holder, id })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    moveToFront: () => onTask((taskId) => client.moveInLine(taskId, 0)),
+    moveToFront: () => onTask((taskId) => client.moveInLine({ taskId, to: 0 })),
     startAnyway: () =>
       onTask(
-        (taskId) => client.startAnyway(taskId),
+        (taskId) => client.startAnyway({ taskId }),
         presses.act,
         (task) => ({ ...task, queued: null }),
       ),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    clearBackground: (id) => act(() => client.clearBackground(threadId, id)),
+    clearBackground: (id) => act(() => client.clearBackground({ threadId, id })),
     // oxlint-disable-next-line althar/press-at-once -- Runs shows it starting from the press; this answers whether it went.
     runProject: async (runnableId = null) => {
       let went = true
       await act(async () => {
         try {
           if (snapshot !== null)
-            await client.runProject(snapshot.project.id, snapshot.task.id, threadId, ...(runnableId === null ? [] : [runnableId]))
+            await client.runProject({
+              projectId: snapshot.project.id,
+              taskId: snapshot.task.id,
+              threadId,
+              ...(runnableId === null ? {} : { runnableId }),
+            })
         } catch (failure) {
           went = false
           throw failure
@@ -1480,9 +1501,9 @@ export const useTask = (threadId: string): TaskModel => {
       return went
     },
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    stopLaunch: (id) => act(() => client.stopLaunch(id)),
+    stopLaunch: (id) => act(() => client.stopLaunch({ id })),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
-    clearLaunch: (id) => act(() => client.clearLaunch(id)),
+    clearLaunch: (id) => act(() => client.clearLaunch({ id })),
     dismissError: () => setError(null),
   }
 }

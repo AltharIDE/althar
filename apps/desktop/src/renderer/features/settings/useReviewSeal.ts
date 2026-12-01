@@ -30,7 +30,7 @@ export const useReviewSeal = (): ReviewSealModel | null => {
     (on: boolean) =>
       change(
         (was) => ({ ...was, reviewSeal: { ...was.reviewSeal, on } }),
-        () => client.setReviewSeal(on),
+        () => client.setReviewSeal({ on }),
       ),
     [change, client],
   )
@@ -38,7 +38,7 @@ export const useReviewSeal = (): ReviewSealModel | null => {
     (style: SealStyle) =>
       change(
         (was) => ({ ...was, reviewSeal: { ...was.reviewSeal, style } }),
-        () => client.setReviewSealStyle(style),
+        () => client.setReviewSealStyle({ style }),
       ),
     [change, client],
   )

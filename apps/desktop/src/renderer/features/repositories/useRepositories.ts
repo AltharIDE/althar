@@ -161,7 +161,7 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
         return Promise.resolve()
       }
       return queued(async () => {
-        const folder = await client.readFolder(grant)
+        const folder = await client.readFolder({ grant })
         const have = new Set((cache.getQueryData<ReadonlyArray<ProjectRepository>>(key) ?? []).map((repository) => repository.path))
         // Each comes whole, by its own name, as the runtime adds it: a folder inside one adds the repository it is in.
         setReading(
@@ -169,7 +169,7 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
             .filter((repository) => !have.has(repository.path))
             .map((repository) => ({ id: repository.path, name: repository.name, where: shortFolder(repository.path) })),
         )
-        await client.addRepositories(projectId, grant)
+        await client.addRepositories({ projectId, grant })
       })
     },
     [client, cache, key, projectId, queued],
@@ -189,13 +189,13 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
       return queued(async () => {
         setReading([shown])
         if ('checkout' in to) {
-          await client.addRepositories(projectId, to.checkout)
+          await client.addRepositories({ projectId, grant: to.checkout })
           return
         }
-        const cloned = await client.cloneRepository(to.grant, choice.from)
+        const cloned = await client.cloneRepository({ grant: to.grant, from: choice.from })
         // An empty repository clones too, with no commit to branch from: it gets its first, as a folder with no commit does.
-        await client.prepareFolder(cloned.grant, cloned.path)
-        await client.addRepositories(projectId, cloned.grant)
+        await client.prepareFolder({ grant: cloned.grant, path: cloned.path })
+        await client.addRepositories({ projectId, grant: cloned.grant })
       })
     },
     [client, projectId, queued],
@@ -211,8 +211,8 @@ export const useRepositories = (projectId: string): RepositoriesModel => {
     error,
     setTarget: (repositoryId, target) => change(repositoryId, { target }),
     /* oxlint-disable althar/press-at-once -- Not instant yet: the repository changes once the runtime has it and they are read again. */
-    leaveOut: (repositoryId) => doing(() => client.leaveOutRepository(projectId, repositoryId)),
-    addParentRemote: (repositoryId) => doing(() => client.addParentRemote(projectId, repositoryId)),
+    leaveOut: (repositoryId) => doing(() => client.leaveOutRepository({ projectId, repositoryId })),
+    addParentRemote: (repositoryId) => doing(() => client.addParentRemote({ projectId, repositoryId })),
     /* oxlint-enable althar/press-at-once */
     // oxlint-disable-next-line althar/press-at-once -- The system's folder picker is what the press shows, at once; each repository in it shows coming as it is read.
     add: async () => addGranted(await host.pickFolder('project')),

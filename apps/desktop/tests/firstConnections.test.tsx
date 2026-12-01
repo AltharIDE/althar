@@ -82,7 +82,7 @@ describe('a new project’s card', () => {
     const [github] = await screen.findAllByRole('button', { name: 'Connect' })
     if (github === undefined) throw new Error('No Connect for GitHub')
     await userEvent.click(github)
-    await waitFor(() => expect(client.getConnectGuide).toHaveBeenCalledWith('github'))
+    await waitFor(() => expect(client.getConnectGuide).toHaveBeenCalledWith({ service: 'github' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Back' }))
     expect(await screen.findByText('northwind/meridian-api')).toBeTruthy()
   })
@@ -197,8 +197,8 @@ describe('a new project whose host is connected but can’t push there', () => {
         { product: 'github' as const, webUrl: 'https://git.b.test', project: 'meridian', remote: null, repositories: ['b/api'] },
       ],
     }
-    const checkConnection = vi.fn(async (id: string) => refusing([id === 'conn_a' ? 'a/api' : 'b/api']))
-    const getConnectGuide = vi.fn(async () => ({ ...(await fakeClient().client.getConnectGuide('github')) }))
+    const checkConnection = vi.fn(async ({ connectionId: id }: { connectionId: string }) => refusing([id === 'conn_a' ? 'a/api' : 'b/api']))
+    const getConnectGuide = vi.fn(async () => ({ ...(await fakeClient().client.getConnectGuide({ service: 'github' })) }))
     const { client } = fakeClient({ checkConnection, getConnectGuide, listConnections: vi.fn(async () => list) })
     render(
       <ServicesProvider value={servicesFor(client)}>
@@ -206,8 +206,8 @@ describe('a new project whose host is connected but can’t push there', () => {
       </ServicesProvider>,
     )
     expect(await screen.findByText('Can’t push to b/api')).toBeTruthy()
-    expect(checkConnection).toHaveBeenCalledWith('conn_a', 'meridian')
-    expect(checkConnection).toHaveBeenCalledWith('conn_b', 'meridian')
+    expect(checkConnection).toHaveBeenCalledWith({ connectionId: 'conn_a', project: 'meridian' })
+    expect(checkConnection).toHaveBeenCalledWith({ connectionId: 'conn_b', project: 'meridian' })
     const [, second] = screen.getAllByRole('button', { name: 'Connect again' })
     await userEvent.click(second!)
     // Signing in again to the second server's connection, at its own address.
@@ -244,9 +244,9 @@ describe('a new project whose host is connected but can’t push there', () => {
     const card = await screen.findByRole('region', { name: 'Before the first pull request' })
     expect(await screen.findByText('Can’t push to northwind/meridian-api')).toBeTruthy()
     expect(card.textContent).toContain('won’t take a push there')
-    expect(client.checkConnection).toHaveBeenCalledWith(githubConnection.id, 'meridian')
+    expect(client.checkConnection).toHaveBeenCalledWith({ connectionId: githubConnection.id, project: 'meridian' })
     await userEvent.click(screen.getByRole('button', { name: 'Connect again' }))
-    await waitFor(() => expect(client.getConnectGuide).toHaveBeenCalledWith('github'))
+    await waitFor(() => expect(client.getConnectGuide).toHaveBeenCalledWith({ service: 'github' }))
   })
 
   it('asks nothing more of a project whose host can push, with its tracker connected', async () => {

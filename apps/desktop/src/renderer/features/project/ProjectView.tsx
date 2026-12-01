@@ -642,7 +642,7 @@ export function ProjectView({
   const { client } = useServices()
   const presets = useQuery({
     queryKey: ['presets', about ?? null],
-    queryFn: () => client.listPresets(about ?? undefined),
+    queryFn: () => client.listPresets(about === null ? {} : { projectId: about }),
   }).data
 
   // The team of a task, open from its row up next or from a small change's card, while it can still change.

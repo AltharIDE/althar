@@ -35,7 +35,7 @@ export const useConnections = (): ConnectionsModel => {
       setError(null)
       hide([connectionId])
       try {
-        await client.disconnect(connectionId)
+        await client.disconnect({ connectionId })
         await cache.refetchQueries({ queryKey: keys.connections })
       } catch (failure) {
         back(connectionId)

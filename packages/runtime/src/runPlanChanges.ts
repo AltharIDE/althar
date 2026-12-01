@@ -11,6 +11,7 @@ import { envelope } from './envelope'
 import { type GitFailed, NotFound, ShipRefused, TaskRefused } from './errors'
 import type { Instance, InstanceInfo } from './Instance'
 import type { MergeReviews } from './MergeReviews'
+import { moveAttempt } from './nodeAttempts'
 import { PlanParameters, type PlanStep, type TaskEnd, endingOf } from './planParameters'
 import { roundsNow } from './plansAndReviews'
 import { touchQuestion } from './Questions'
@@ -615,11 +616,10 @@ export const makeRunPlanChanges = (dependencies: RunPlanChangesDependencies) => 
                   AND a.state IN ('admitted', 'running', 'waiting_attention', 'held')`
           const at = yield* timestamp
           for (const attempt of reviews) {
-            const ended = yield* change('node_attempts', attempt.id, {
-              state: 'cancelled',
-              holdReason: null,
-              output: JSON.stringify({ skipped: true }),
-              endedAt: at,
+            const ended = yield* moveAttempt(attempt.id, {
+              to: 'cancelled',
+              set: { holdReason: null, output: JSON.stringify({ skipped: true }), endedAt: at },
+              by: 'runPlanChanges.skipReview',
             })
             yield* change('nodes', attempt.nodeId, { state: 'cancelled' })
             yield* fact({

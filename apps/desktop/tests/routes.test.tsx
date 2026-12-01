@@ -46,7 +46,9 @@ describe('going from one task to another', () => {
     const second = new Promise<ThreadSnapshot>((resolve) => {
       answer = resolve
     })
-    const getThread = vi.fn(async (threadId: string) => (threadId === 'tha' ? taskIn('tha', 'p1', 'Ready one', 'ready') : second))
+    const getThread = vi.fn(async ({ threadId }: { threadId: string }) =>
+      threadId === 'tha' ? taskIn('tha', 'p1', 'Ready one', 'ready') : second,
+    )
     const { client } = fakeClient({
       getThread,
       listProjects: vi.fn(async () => ({ cursor: 3, projects: [project, { ...project, id: 'p2', name: 'halyard', slug: 'halyard' }] })),
@@ -115,7 +117,7 @@ describe('a coordinator’s thread', () => {
 describe('back from a task', () => {
   const windowAt = (path: string) => {
     const { client } = fakeClient({
-      getThread: vi.fn(async (threadId: string) =>
+      getThread: vi.fn(async ({ threadId }: { threadId: string }) =>
         threadId === 'th9' ? taskIn('th9', 'p2', 'Halyard’s', 'running') : taskIn('th1', 'p1', 'Add a retry', 'running'),
       ),
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.card(card({ phase: 'running', plan: null }), 'c0')] })),

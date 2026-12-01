@@ -45,8 +45,8 @@ export function SettingChangeOf({ change, itemId }: { change: SettingChangeConte
         {...(change.why === null ? {} : { why: change.why })}
         {...(change.said === null ? {} : { said: change.said })}
         busy={busy === change}
-        onAnswer={(yes) => run(client.answerSettingChange(itemId, yes))}
-        {...(busy === change ? {} : { onUndo: () => run(client.undoSettingChange(itemId)) })}
+        onAnswer={(yes) => run(client.answerSettingChange({ itemId, yes }))}
+        {...(busy === change ? {} : { onUndo: () => run(client.undoSettingChange({ itemId })) })}
       />
       {error !== null && <Problem size="small">{text.failed(error)}</Problem>}
     </>

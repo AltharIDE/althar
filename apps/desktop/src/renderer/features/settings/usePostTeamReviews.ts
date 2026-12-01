@@ -26,7 +26,7 @@ export const usePostTeamReviews = (): PostTeamReviewsModel | null => {
     (on: boolean) =>
       change(
         (was) => ({ ...was, postTeamReviews: on }),
-        () => client.setPostTeamReviews(on),
+        () => client.setPostTeamReviews({ on }),
       ),
     [change, client],
   )

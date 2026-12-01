@@ -119,7 +119,7 @@ const held: CanvasDetail = {
 const canvasClient = (overrides: Parameters<typeof fakeClient>[0] = {}) =>
   fakeClient({
     getCanvas: vi.fn(async () => held),
-    readCanvasText: vi.fn(async (_canvasId: string, number: number) => {
+    readCanvasText: vi.fn(async ({ version: number }: { version: number }) => {
       const text = `# Take ${number}\n\nThe form.\n`
       return { path: 'README.md', text, bytes: text.length }
     }),
@@ -129,7 +129,7 @@ const canvasClient = (overrides: Parameters<typeof fakeClient>[0] = {}) =>
 it('marks drafts on pruned or deleted canvas versions and preserves drafts when a read is unavailable', async () => {
   const unavailable = 'unavailable-canvas'
   const { client } = canvasClient({
-    getCanvas: vi.fn(async (id) => {
+    getCanvas: vi.fn(async ({ canvasId: id }) => {
       if (id === OTHER) throw new ApiError({ reason: 'NotFound', message: 'Canvas was removed' })
       if (id === unavailable) throw new ApiError({ reason: 'Unavailable', message: 'Could not reach the home' })
       return { ...held, versions: [version(2), version(3)] }
@@ -431,7 +431,7 @@ describe('the project’s Artifacts view', () => {
     const table = await screen.findByRole('table', { name: 'The project’s artifacts' })
     expect(within(table).getByText('Coordinator')).toBeTruthy()
     expect(within(table).getByText('Lead of Redesign sign-in')).toBeTruthy()
-    expect(client.listCanvases).toHaveBeenCalledWith(PROJECT)
+    expect(client.listCanvases).toHaveBeenCalledWith({ projectId: PROJECT })
 
     await userEvent.click(within(table).getByRole('button', { name: 'Sign-in flow, take 3' }))
     const panel = await panelOf('Sign-in flow, take 3')
@@ -474,7 +474,7 @@ describe('the project’s Artifacts view', () => {
     const { client } = canvasClient({
       listCanvases: vi.fn(async () => fresh()),
       getCanvas: vi.fn(async () => ({ ...held, summary: fresh()[0]! })),
-      seeCanvas: vi.fn(async (_id: string, version: number) => {
+      seeCanvas: vi.fn(async ({ version }: { version: number }) => {
         seen = version
       }),
     })
@@ -486,7 +486,7 @@ describe('the project’s Artifacts view', () => {
 
     await userEvent.click(within(table).getByRole('button', { name: 'Sign-in flow, take 3, v3 new' }))
     await panelOf('Sign-in flow, take 3')
-    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith({ canvasId: CANVAS, version: 3 }))
     await userEvent.click(screen.getByRole('button', { name: 'Back to Artifacts' }))
     const back = await screen.findByRole('table', { name: 'The project’s artifacts' })
     expect(within(back).getByRole('button', { name: 'Sign-in flow, take 3' })).toBeTruthy()
@@ -495,7 +495,7 @@ describe('the project’s Artifacts view', () => {
     const plan = within(screen.getByRole('list', { name: 'The project’s artifacts' })).getAllByRole('listitem')[1]!
     await userEvent.click(within(plan).getByRole('button', { name: 'More' }))
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark as seen' }))
-    expect(client.seeCanvas).toHaveBeenCalledWith(OTHER, 1)
+    expect(client.seeCanvas).toHaveBeenCalledWith({ canvasId: OTHER, version: 1 })
     expect(screen.queryByRole('heading', { name: 'The plan' })).toBeNull()
   })
 
@@ -545,7 +545,7 @@ describe('the project’s Artifacts view', () => {
     await waitFor(() => expect(listeners.size).toBeGreaterThan(0))
     expect(client.seeCanvas).not.toHaveBeenCalled()
     act(() => tell(THREAD, { kind: 'shown', canvasId: CANVAS, version: 3 }))
-    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith({ canvasId: CANVAS, version: 3 }))
   })
 
   it('takes a deleted one off at once, and brings it back with why where it couldn’t be deleted', async () => {
@@ -570,7 +570,7 @@ describe('the project’s Artifacts view', () => {
     await waitFor(() => expect(cards()).toHaveLength(2))
     fail = false
     await remove()
-    await waitFor(() => expect(client.deleteCanvas).toHaveBeenLastCalledWith(CANVAS))
+    await waitFor(() => expect(client.deleteCanvas).toHaveBeenLastCalledWith({ canvasId: CANVAS }))
     expect(screen.queryByText('The home is away')).toBeNull()
   })
 
@@ -586,7 +586,7 @@ describe('the project’s Artifacts view', () => {
     const picture = await screen.findByRole('img', { name: drawing.title })
     expect(client.seeCanvas).not.toHaveBeenCalled()
     fireEvent.load(picture)
-    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith({ canvasId: CANVAS, version: 3 }))
   })
 
   it('sees boards only once their view has drawn them, not as their list of boards is read', async () => {
@@ -616,7 +616,7 @@ describe('the project’s Artifacts view', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(client.seeCanvas).not.toHaveBeenCalled()
     act(() => listeners.forEach((one) => one(THREAD, { kind: 'shown', canvasId: CANVAS, version: 3 })))
-    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith(CANVAS, 3))
+    await waitFor(() => expect(client.seeCanvas).toHaveBeenCalledWith({ canvasId: CANVAS, version: 3 }))
   })
 
   it('says one whose chat stopped before a first version isn’t drawn, in its room too', async () => {
@@ -651,7 +651,7 @@ describe('the project’s Artifacts view', () => {
     // Another artifact, by its name: one that has a chat opens it, and starts nothing.
     await userEvent.click(screen.getByRole('button', { name: /Sign-in flow, take 3/ }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'The plan' }))
-    await waitFor(() => expect(client.getCanvas).toHaveBeenCalledWith(OTHER))
+    await waitFor(() => expect(client.getCanvas).toHaveBeenCalledWith({ canvasId: OTHER }))
     await waitFor(() => expect(screen.queryByPlaceholderText('Ask about it, or say what to change')).toBeNull())
     expect(client.startTask).toHaveBeenCalledTimes(1)
   })

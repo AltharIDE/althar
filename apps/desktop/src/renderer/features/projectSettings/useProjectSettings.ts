@@ -148,11 +148,11 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
   )
 
   const rename = useCallback(
-    (name: string) => change('name', name, () => client.renameProject(projectId, name)),
+    (name: string) => change('name', name, () => client.renameProject({ projectId, name })),
     [change, client, projectId],
   )
   const setInk = useCallback(
-    (ink: ProjectInk) => change('ink', ink, () => client.setProjectInk(projectId, ink)),
+    (ink: ProjectInk) => change('ink', ink, () => client.setProjectInk({ projectId, ink })),
     [change, client, projectId],
   )
 
@@ -216,7 +216,7 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
   const [looked, setLooked] = useState<ProjectSettingsModel['looked']>(null)
   const lookForConflicts = useCallback(() => {
     setLooked('asked')
-    client.lookForConflicts(projectId).catch((failure: unknown) => setLooked({ failed: messageOf(failure) }))
+    client.lookForConflicts({ projectId }).catch((failure: unknown) => setLooked({ failed: messageOf(failure) }))
   }, [client, projectId])
   const setPushCommits = useCallback((on: boolean) => setRule('pushCommits', on), [setRule])
   const setPostScreenshots = useCallback((on: boolean) => setRule('postScreenshots', on), [setRule])
@@ -267,7 +267,7 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
       setNoteFailed(null)
       cache.setQueryData<ReadonlyArray<ProjectNote>>(keys.notes(projectId), (was) => was?.filter((note) => note.id !== noteId))
       try {
-        await client.dropProjectNote(projectId, noteId)
+        await client.dropProjectNote({ projectId, noteId })
       } catch (failure) {
         setNoteFailed(messageOf(failure))
       }
@@ -282,7 +282,7 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
         was?.map((note) => (note.id === noteId ? { ...note, body } : note)),
       )
       try {
-        await client.editProjectNote(projectId, noteId, body)
+        await client.editProjectNote({ projectId, noteId, body })
       } catch (failure) {
         setNoteFailed(messageOf(failure))
       }
@@ -307,7 +307,7 @@ export const useProjectSettings = (projectId: string, onRemoved: () => void): Pr
     setBusy(true)
     setError(null)
     try {
-      await client.removeProject(projectId)
+      await client.removeProject({ projectId })
       await cache.refetchQueries({ queryKey: keys.projects })
       setRemoving(false)
     } catch (failure) {

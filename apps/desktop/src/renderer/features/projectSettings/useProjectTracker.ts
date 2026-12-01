@@ -90,7 +90,7 @@ export const useProjectTracker = (projectId: string, list: ConnectionList | null
       setFailed(null)
       const was = cache.getQueryData<ProjectTracker | null>(key)
       cache.setQueryData<ProjectTracker | null>(key, next)
-      void client.setProjectTracker(projectId, next).then(
+      void client.setProjectTracker({ projectId, tracker: next }).then(
         () => cache.invalidateQueries({ queryKey: key, exact: true }),
         (error: unknown) => {
           cache.setQueryData(key, was ?? null)

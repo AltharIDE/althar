@@ -116,20 +116,20 @@ export function useRuns({
     drop: (runnableId) => {
       setError(null)
       gone.hide([runnableId])
-      client.dropRunnable(projectId, runnableId).catch((failure: unknown) => {
+      client.dropRunnable({ projectId, id: runnableId }).catch((failure: unknown) => {
         gone.back(runnableId)
         setError(messageOf(failure))
       })
     },
     shown: gone.shown ?? null,
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: the new order shows once the runtime has kept it and it is read again.
-    order: (ids) => act(() => client.orderRunnables(projectId, ids)),
+    order: (ids) => act(() => client.orderRunnables({ projectId, ids })),
     scripts,
     // Read behind the dialog, which says it is reading: nothing in it waits on them but their own list.
     readScripts: async () => {
       setScripts(null)
       try {
-        setScripts(await client.getRepositoryScripts(projectId))
+        setScripts(await client.getRepositoryScripts({ projectId }))
       } catch (failure) {
         setError(messageOf(failure))
       }

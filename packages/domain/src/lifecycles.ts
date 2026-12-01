@@ -1,11 +1,11 @@
 import { Effect, Schema } from 'effect'
 
-import type { RunState, TaskState } from './vocabulary'
+import type { IssueChangeState, RunState, TaskState } from './vocabulary'
 
 /*
  * The lifecycles drawn in docs/architecture/03 (provider session) and 05 (node
- * attempt, run and task), as data. A state may move only along an edge listed
- * here; a state with no edges is terminal.
+ * attempt, run and task), and the issue changes of 06, as data. A state may
+ * move only along an edge listed here; a state with no edges is terminal.
  */
 
 export const NodeAttemptState = Schema.Literals([
@@ -126,6 +126,24 @@ export const runLifecycle: Lifecycle<RunState> = {
     succeeded: [],
     failed: [],
     cancelled: [],
+  },
+}
+
+/**
+ * Changes to issues wait on the person, who applies them or discards them
+ * (docs/architecture/06, "Changing issues"). Applying ends applied, or
+ * failed where not every issue changed, and a failed card is applied again
+ * or discarded; one being applied as Althar closed is failed on its next
+ * start.
+ */
+export const issueChangeLifecycle: Lifecycle<IssueChangeState> = {
+  name: 'issue change',
+  edges: {
+    pending: ['applying', 'discarded'],
+    applying: ['applied', 'failed'],
+    failed: ['applying', 'discarded'],
+    applied: [],
+    discarded: [],
   },
 }
 

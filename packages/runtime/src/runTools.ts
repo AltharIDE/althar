@@ -37,6 +37,7 @@ import { branchOnFirstWrite, unbranched } from './firstWrite'
 import { commitsAhead, uncommittedFiles } from './git'
 import type { Instance, InstanceInfo } from './Instance'
 import type { MergeReviews } from './MergeReviews'
+import { moveAttempt } from './nodeAttempts'
 import { roundsOutNow } from './plansAndReviews'
 import { unreviewedLine } from './pullRequestReview'
 import { DESCRIPTION_SHAPE, type Undescribed, descriptionAsk, filesLine } from './pullRequestWords'
@@ -381,10 +382,13 @@ export const makeRunTools = (dependencies: RunToolsDependencies) =>
               return yield* new ToolRefused({ message: 'The step changed while the wait was prepared. Read the task again.' })
             if ((yield* externalInstructions(current.threadId)).total !== instructions.total)
               return yield* new ToolRefused({ message: 'The instruction changed while the wait was prepared. Read it before waiting.' })
-            const revision = yield* change('node_attempts', attempt.id, {
-              state: 'held',
-              holdReason: 'external',
-              output: JSON.stringify({ externalWait: { ...wait, conditions, instructionCount: instructions.total } }),
+            const revision = yield* moveAttempt(attempt.id, {
+              to: 'held',
+              set: {
+                holdReason: 'external',
+                output: JSON.stringify({ externalWait: { ...wait, conditions, instructionCount: instructions.total } }),
+              },
+              by: 'runTools.waitForExternal',
             })
             yield* fact({
               projectId: current.projectId,

@@ -46,8 +46,8 @@ export function ModelMoveOf({ move, itemId, named }: { move: ModelMoveContent; i
         resetsAt={move.why.resetsAt}
         kept={choice ?? move.kept}
         busy={busy}
-        onKeep={() => act(true, () => client.keepTheModel(itemId))}
-        onUndo={() => act(false, () => client.undoTheModelMove(itemId))}
+        onKeep={() => act(true, () => client.keepTheModel({ itemId }))}
+        onUndo={() => act(false, () => client.undoTheModelMove({ itemId }))}
       />
       {error !== null && <Problem className={s.failure}>That didn’t go through. {error}</Problem>}
     </>

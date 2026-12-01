@@ -485,7 +485,7 @@ export const useAddWorker = ({
   useEffect(() => {
     if (!open || way !== 'code' || (code !== null && !expired) || codeFailed !== null) return
     let live = true
-    client.createWorkerCode('Worker').then(
+    client.createWorkerCode({ name: 'Worker' }).then(
       (made) => {
         if (!live) return
         setCode(made)
@@ -612,7 +612,7 @@ export const useAddWorker = ({
       // The home's code is asked again too, where it couldn't make one: its error and Checking… stay until it answers.
       const asked = ++codeAsked.current
       setCodeAsking(true)
-      client.createWorkerCode('Worker').then(
+      client.createWorkerCode({ name: 'Worker' }).then(
         (made) => {
           if (codeAsked.current !== asked) return
           setCode(made)

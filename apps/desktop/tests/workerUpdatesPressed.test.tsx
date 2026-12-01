@@ -107,7 +107,7 @@ describe('what was pressed, over the reads', () => {
     const asks = { a: later<void>(), b: later<void>() }
     const { client } = fakeClient({
       getWorkers: vi.fn(() => (reads[call++] ?? later<HomeWorkers>()).promise),
-      updateWorker: vi.fn((id: string) => asks[id as 'a' | 'b'].promise),
+      updateWorker: vi.fn(({ workerId: id }: { workerId: string }) => asks[id as 'a' | 'b'].promise),
     })
     withServices(<Probe />, client)
     act(() => reads[0]?.settle(home(worker('a'), worker('b'))))

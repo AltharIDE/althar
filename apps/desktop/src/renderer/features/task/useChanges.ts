@@ -102,7 +102,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   useEffect(() => {
     if (!open || taskId === null) return
     let current = true
-    client.getTaskFindings(taskId, asked).then(
+    client.getTaskFindings({ taskId, ...(asked === undefined ? {} : { review: asked }) }).then(
       (answer) => {
         if (current) setFound({ taskId, moved, review: answer.review, findings: answer.findings })
       },
@@ -131,7 +131,7 @@ export const useChanges = (taskId: string | null, first: string | null, moved = 
   useEffect(() => {
     if (!open || waiting || taskId === null || path === null) return
     let current = true
-    const diff = whole ? client.getFileDiff(taskId, path, true) : client.getFileDiff(taskId, path)
+    const diff = whole ? client.getFileDiff({ taskId, path, untouched: true }) : client.getFileDiff({ taskId, path })
     diff.then(
       (read) => {
         if (current)

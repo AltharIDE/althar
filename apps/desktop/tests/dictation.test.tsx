@@ -499,7 +499,7 @@ describe('writing down as it is said', () => {
     }
     await waitFor(() => expect(field()).toHaveProperty('value', 'open useEffect in the RefundLedger open useEffect in the RefundLedger'))
     expect(client.getVocabulary).toHaveBeenCalledTimes(1)
-    expect(client.getVocabulary).toHaveBeenCalledWith('p1')
+    expect(client.getVocabulary).toHaveBeenCalledWith({ projectId: 'p1' })
   })
 
   it('goes on without the project’s names when they can’t be read', async () => {

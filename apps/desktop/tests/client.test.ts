@@ -108,30 +108,30 @@ describe('the client', () => {
       ['Codex', 'signed_in'],
     ])
     expect((await client.status({ recheck: true })).agents).toHaveLength(2)
-    const project = await client.openProject(await grant(repository()))
+    const project = await client.openProject({ grant: await grant(repository()) })
     const listed = await client.listProjects()
     expect(listed.projects).toHaveLength(1)
     const events: Array<WatchEvent> = []
     const unwatch = client.watch((event) => events.push(event), listed.cursor)
 
     const task = await client.createTask({ projectId: project.id, title: 'Say hello' })
-    expect((await client.listTasks(project.id)).tasks.map((each) => each.title)).toEqual(['Say hello'])
+    expect((await client.listTasks({ projectId: project.id })).tasks.map((each) => each.title)).toEqual(['Say hello'])
     // Found by a word begun, in its project and across every one.
     expect((await client.searchTasks({ projectId: project.id, text: 'hel' })).tasks.map((each) => each.title)).toEqual(['Say hello'])
     expect((await client.searchTasks({ text: 'goodbye' })).tasks).toEqual([])
     await client.startSession({ threadId: task.threadId, agentId: 'claude-code' })
     await waitFor(
-      () => client.getThread(task.threadId),
+      () => client.getThread({ threadId: task.threadId }),
       (thread) => thread.session?.turnRunning === false && thread.items.length > 0,
     )
     await client.send({ threadId: task.threadId, body: 'hello', disposition: 'after_current' })
     const thread = await waitFor(
-      () => client.getThread(task.threadId),
+      () => client.getThread({ threadId: task.threadId }),
       (snapshot) => snapshot.items.some((item) => 'text' in item.content && item.content.text === 'Hello'),
     )
     expect(thread.session?.agentName).toBe('Claude Code')
     const reply = thread.items.at(-1)
-    expect(await client.getThreadItem(task.threadId, reply?.id ?? '')).toEqual(reply)
+    expect(await client.getThreadItem({ threadId: task.threadId, itemId: reply?.id ?? '' })).toEqual(reply)
     await waitFor(
       async () => events,
       (seen) => seen.some((event) => event._tag === 'Changed' && event.threadId === task.threadId),
@@ -145,17 +145,17 @@ describe('the client', () => {
       (agents) => agents.some((agent) => agent.agentId === 'claude-code' && agent.model === 'large' && agent.effort === 'high'),
     )
     expect(offered.find((agent) => agent.agentId === 'claude-code')).toMatchObject({ model: 'large', effort: 'high' })
-    await client.interrupt(task.threadId)
+    await client.interrupt({ threadId: task.threadId })
     await client.switchAgent({ threadId: task.threadId, agentId: 'codex', model: 'small', effort: 'low' })
     // Stopped as a task: every agent on it stops, and nothing is left to stop.
-    await client.stopTask(task.id)
-    expect((await client.getThread(task.threadId, { limit: 0 })).session).toBeNull()
-    await client.renameTask(task.id, 'A better title')
-    expect((await client.getThread(task.threadId, { limit: 0 })).task.title).toBe('A better title')
-    await client.abandonTask(task.id)
-    expect((await client.getThread(task.threadId, { limit: 0 })).task.actions).toEqual(['reopen'])
-    await client.reopenTask(task.id)
-    expect((await client.getThread(task.threadId, { limit: 0 })).task.actions).toEqual(['abandon'])
+    await client.stopTask({ taskId: task.id })
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).session).toBeNull()
+    await client.renameTask({ taskId: task.id, title: 'A better title' })
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).task.title).toBe('A better title')
+    await client.abandonTask({ taskId: task.id })
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).task.actions).toEqual(['reopen'])
+    await client.reopenTask({ taskId: task.id })
+    expect((await client.getThread({ threadId: task.threadId, limit: 0 })).task.actions).toEqual(['abandon'])
     unwatch()
     await client.close()
   })
@@ -166,39 +166,39 @@ describe('the client', () => {
     const folder = realpathSync.native(mkdtempSync(join(tmpdir(), 'althar-folder-')))
     const root = repository(folder)
     const chosen = await grant(folder)
-    const reading = await client.readFolder(chosen)
+    const reading = await client.readFolder({ grant: chosen })
     expect([reading.kind, reading.repositories.map((found) => found.path)]).toEqual(['folder', [root]])
-    const project = await client.openProject(chosen, { name: 'Meridian', repositories: [{ grant: chosen, path: root }] })
+    const project = await client.openProject({ grant: chosen, name: 'Meridian', repositories: [{ grant: chosen, path: root }] })
     expect([project.name, project.repositories]).toEqual(['Meridian', ['meridian']])
     // Each action on a pull request can name which; a task without one hears there's none.
     const task = await client.createTask({ projectId: project.id, title: 'Nothing' })
     const elsewhere = 'https://github.com/meridian/web/pull/4'
-    await expect(client.markReady(task.id, elsewhere)).rejects.toThrow()
-    await expect(client.push(task.id, 'abc', elsewhere)).rejects.toThrow()
-    await expect(client.merge(task.id, 'abc', elsewhere)).rejects.toThrow()
+    await expect(client.markReady({ taskId: task.id, url: elsewhere })).rejects.toThrow()
+    await expect(client.push({ taskId: task.id, head: 'abc', url: elsewhere })).rejects.toThrow()
+    await expect(client.merge({ taskId: task.id, head: 'abc', url: elsewhere })).rejects.toThrow()
     await client.close()
   })
 
   it('asks the coordinator for a task, holds, changes and starts its plan, and starts one the person planned', async () => {
     const { client, grant } = await connected()
-    const project = await client.openProject(await grant(repository()))
-    const coordinator = await client.getCoordinator(project.id)
+    const project = await client.openProject({ grant: await grant(repository()) })
+    const coordinator = await client.getCoordinator({ projectId: project.id })
     expect(coordinator.suggested?.agentId).toBe('claude-code')
     await client.send({ threadId: coordinator.threadId, body: 'Add a retry. [coordinator:plan]', disposition: 'after_current' })
     const planned = await waitFor(
-      () => client.getCoordinator(project.id, { limit: 50 }),
+      () => client.getCoordinator({ projectId: project.id, limit: 50 }),
       // Its plan, not only its card: the card is there from when the task is drafted, before its plan comes.
       (snapshot) => snapshot.items.some((item) => item.kind === 'task' && item.content.plan != null),
     )
     const card = planned.items.find((item) => item.kind === 'task')
     const planId = card?.kind === 'task' ? (card.content.plan?.id ?? '') : ''
-    await client.holdPlan(planId)
-    await client.changePlan(planId, [{ key: 'implement', agentId: 'codex', model: null, skipped: false }])
-    const held = await client.getThreadItem(coordinator.threadId, card?.id ?? '')
+    await client.holdPlan({ planId })
+    await client.changePlan({ planId, steps: [{ key: 'implement', agentId: 'codex', model: null, skipped: false }] })
+    const held = await client.getThreadItem({ threadId: coordinator.threadId, itemId: card?.id ?? '' })
     expect(held?.kind === 'task' && [held.content.phase, held.content.plan?.steps.map((step) => step.agentId)]).toEqual(['held', ['codex']])
-    await client.startPlan(planId)
+    await client.startPlan({ planId })
     await waitFor(
-      () => client.getThreadItem(coordinator.threadId, card?.id ?? ''),
+      () => client.getThreadItem({ threadId: coordinator.threadId, itemId: card?.id ?? '' }),
       (item) => item?.kind === 'task' && item.content.phase === 'running',
     )
 
@@ -213,33 +213,35 @@ describe('the client', () => {
 
   it('rejects with what went wrong, in words', async () => {
     const { client } = await connected()
-    const failure = await client.openProject('grant_nobody_gave').catch((error: unknown) => error)
+    const failure = await client.openProject({ grant: 'grant_nobody_gave' }).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(ApiError)
     expect(messageOf(failure)).toBe("That folder isn't there any more.")
     await expect(client.answer({ attentionId: 'nothing', decision: 'allow' })).rejects.toBeInstanceOf(ApiError)
-    expect(messageOf(await client.openChange('task_none').catch((error: unknown) => error))).toBe("That task isn't there any more.")
+    expect(messageOf(await client.openChange({ taskId: 'task_none' }).catch((error: unknown) => error))).toBe(
+      "That task isn't there any more.",
+    )
     await client.close()
   })
 
   it('asks what connecting starts from, and is told what it can’t do, in words', async () => {
     const { client } = await connected()
-    const guide = await client.getConnectGuide('linear')
+    const guide = await client.getConnectGuide({ service: 'linear' })
     expect([guide.places, guide.clis, guide.tokenPages.map((page) => page.product)]).toEqual([[], [], ['linear']])
-    expect(await client.findServer('jira', 'not a host')).toMatchObject({ product: null, reason: 'invalid' })
+    expect(await client.findServer({ service: 'jira', webUrl: 'not a host' })).toMatchObject({ product: null, reason: 'invalid' })
     // gh's sign-in goes nowhere but over HTTPS to an instance Althar knows.
-    expect(messageOf(await client.connectCli('github', 'http://github.com').catch((error: unknown) => error))).toBe(
+    expect(messageOf(await client.connectCli({ product: 'github', webUrl: 'http://github.com' }).catch((error: unknown) => error))).toBe(
       "Althar only gives gh's sign-in to a server it knows, over HTTPS. http://github.com isn't one.",
     )
     // A connection to sign in again, or to check, that isn't there.
     await Promise.all(
       [
-        client.connectCli('github', 'https://github.com', 'conn_gone'),
-        client.startSignIn('github', 'https://github.com', 'conn_gone'),
-        client.checkConnection('conn_gone'),
+        client.connectCli({ product: 'github', webUrl: 'https://github.com', connectionId: 'conn_gone' }),
+        client.startSignIn({ product: 'github', webUrl: 'https://github.com', connectionId: 'conn_gone' }),
+        client.checkConnection({ connectionId: 'conn_gone' }),
         client.connectToken({ product: 'linear', token: 'lin_api_x', connectionId: 'conn_gone' }),
       ].map((call) => expect(call).rejects.toBeInstanceOf(ApiError)),
     )
-    await expect(client.startSignIn('trello')).rejects.toBeInstanceOf(ApiError)
+    await expect(client.startSignIn({ product: 'trello' })).rejects.toBeInstanceOf(ApiError)
     await client.close()
   })
 
@@ -276,7 +278,7 @@ describe('the client', () => {
     expect(await client.startSession({ threadId: 'th1', agentId: 'codex' })).toBe('s1')
     expect(commands).toHaveLength(2)
     expect(commands[0]).toBe(commands[1])
-    await expect(client.interrupt('th1')).rejects.toBeInstanceOf(ApiError)
+    await expect(client.interrupt({ threadId: 'th1' })).rejects.toBeInstanceOf(ApiError)
     expect(commands).toHaveLength(3)
 
     const heard: Array<WatchEvent> = []
@@ -473,24 +475,24 @@ describe('the client’s calls', () => {
       GetModelRooms: [],
       GetRunnableRefs: [],
     })
-    expect(await client.listCanvases('p1')).toEqual([])
-    await client.listCanvases('p1', true)
-    expect(await client.listArtifactsDrawing('p1')).toEqual([])
+    expect(await client.listCanvases({ projectId: 'p1' })).toEqual([])
+    await client.listCanvases({ projectId: 'p1', archived: true })
+    expect(await client.listArtifactsDrawing({ projectId: 'p1' })).toEqual([])
     await client.listPresets()
-    await client.listPresets('p1')
-    await client.getTaskFindings('t1')
-    await client.getTaskFindings('t1', 'review1')
-    expect((await client.readCode('th1', 'src/retry.ts')).text).toBe('const tries = 3')
-    await client.readCode('th1', 'src/retry.ts', { commit: 'abc123', line: 7 })
-    await client.readCode('th1', 'docs/flow.png', { image: true })
-    await client.getFileDiff('t1', 'src/retry.ts')
-    await client.getFileDiff('t1', 'src/retry.ts', true)
+    await client.listPresets({ projectId: 'p1' })
+    await client.getTaskFindings({ taskId: 't1' })
+    await client.getTaskFindings({ taskId: 't1', review: 'review1' })
+    expect((await client.readCode({ threadId: 'th1', path: 'src/retry.ts' })).text).toBe('const tries = 3')
+    await client.readCode({ threadId: 'th1', path: 'src/retry.ts', commit: 'abc123', line: 7 })
+    await client.readCode({ threadId: 'th1', path: 'docs/flow.png', image: true })
+    await client.getFileDiff({ taskId: 't1', path: 'src/retry.ts' })
+    await client.getFileDiff({ taskId: 't1', path: 'src/retry.ts', untouched: true })
     await client.getPlanUsage()
     await client.getPlanUsage({ refresh: true })
-    await client.getModelRooms(null)
-    await client.getModelRooms('p1')
-    await client.getRunnableRefs('p1')
-    await client.getRunnableRefs('p1', 'retry')
+    await client.getModelRooms()
+    await client.getModelRooms({ projectId: 'p1' })
+    await client.getRunnableRefs({ projectId: 'p1' })
+    await client.getRunnableRefs({ projectId: 'p1', text: 'retry' })
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([
       ['ListCanvases', { projectId: 'p1' }],
       ['ListCanvases', { projectId: 'p1', archived: true }],
@@ -516,19 +518,19 @@ describe('the client’s calls', () => {
 
   it('targets Ship, findings, tool roles and joined changes, with a distinct receipt id for each action', async () => {
     const { client, sent } = await recording({ RunIt: { kind: 'asks' } })
-    await client.ship('t1')
-    await client.ship('t1', 'API')
-    await client.fixAfterMerge('t1')
-    await client.fixAfterMerge('t1', 'https://github.com/meridian/api/pull/12')
-    await client.leaveAfterMerge('t1')
-    await client.leaveAfterMerge('t1', 'https://github.com/meridian/api/pull/12')
-    await client.joinChanges('t1', 'API')
-    await client.joinChanges('t1', 'API', 'Web')
-    await client.setToolRoles('skill', 'release-notes', ['lead'], null)
-    await client.setToolRoles('skill', 'release-notes', ['reviewer'], 'p1', 'api')
-    expect(await client.runIt('t1')).toEqual({ kind: 'asks' })
-    await client.runIt('t1', 'safe')
-    await client.merge('t1', 'abc123', undefined, 'review')
+    await client.ship({ taskId: 't1' })
+    await client.ship({ taskId: 't1', change: 'API' })
+    await client.fixAfterMerge({ taskId: 't1' })
+    await client.fixAfterMerge({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
+    await client.leaveAfterMerge({ taskId: 't1' })
+    await client.leaveAfterMerge({ taskId: 't1', url: 'https://github.com/meridian/api/pull/12' })
+    await client.joinChanges({ taskId: 't1', change: 'API' })
+    await client.joinChanges({ taskId: 't1', change: 'API', into: 'Web' })
+    await client.setToolRoles({ kind: 'skill', name: 'release-notes', roles: ['lead'], projectId: null })
+    await client.setToolRoles({ kind: 'skill', name: 'release-notes', roles: ['reviewer'], projectId: 'p1', repository: 'api' })
+    expect(await client.runIt({ taskId: 't1' })).toEqual({ kind: 'asks' })
+    await client.runIt({ taskId: 't1', how: 'safe' })
+    await client.merge({ taskId: 't1', head: 'abc123', how: 'review' })
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([
       ['Ship', { taskId: 't1' }],
       ['Ship', { taskId: 't1', change: 'API' }],
@@ -553,17 +555,17 @@ describe('the client’s calls', () => {
   it('says a read nobody waits on goes behind, while what it starts runs; and nothing else', async () => {
     const { client, lanes } = await recording({
       ListProjects: { cursor: 1, projects: [] },
-      GetBoard: { cursor: 1, tasks: [], calls: [], settledTotal: 0 },
+      GetThreadItems: [],
     })
     await client.listProjects()
-    // `getBoard` written by hand and `listProjects` made from the contract, alike.
-    const reading = client.behind(() => Promise.all([client.getBoard('p1'), client.listProjects()]))
+    // `getThreadItems` written by hand and `listProjects` made from the contract, alike.
+    const reading = client.behind(() => Promise.all([client.getThreadItems('th1', ['i1']), client.listProjects()]))
     // Started after it returns, a read is the person's again.
-    await client.getBoard('p1')
+    await client.getThreadItems('th1', ['i1'])
     await reading
     expect(lanes.toSorted(([a], [b]) => a.localeCompare(b))).toEqual([
-      ['GetBoard', BACKGROUND],
-      ['GetBoard', undefined],
+      ['GetThreadItems', BACKGROUND],
+      ['GetThreadItems', undefined],
       ['ListProjects', undefined],
       ['ListProjects', BACKGROUND],
     ])
@@ -574,8 +576,8 @@ describe('the client’s calls', () => {
         throw new Error('no')
       }),
     ).toThrow('no')
-    await client.getBoard('p1')
-    expect(lanes.at(-1)).toEqual(['GetBoard', undefined])
+    await client.getThreadItems('th1', ['i1'])
+    expect(lanes.at(-1)).toEqual(['GetThreadItems', undefined])
     await client.close()
   })
 
@@ -646,20 +648,20 @@ describe('the client’s calls', () => {
 
   it('reads a project’s automations and one of them, and sends each change by its id, with the card’s item where one asks', async () => {
     const { client, sent, definition } = await recording()
-    expect((await client.getAutomations('p1')).automations.map((one) => one.name)).toEqual(['Morning review'])
-    expect((await client.getAutomation('auto1')).automation.definition.zone).toBe('Europe/London')
+    expect((await client.getAutomations({ projectId: 'p1' })).automations.map((one) => one.name)).toEqual(['Morning review'])
+    expect((await client.getAutomation({ automationId: 'auto1' })).automation.definition.zone).toBe('Europe/London')
     expect(await client.makeAutomation({ projectId: 'p1', definition })).toBe('auto2')
     expect(await client.makeAutomation({ projectId: 'p1', definition, on: true })).toBe('auto2')
-    await client.changeAutomation('auto1', { ...definition, minutes: 30 })
-    await client.turnOnAutomation('auto1')
-    await client.turnOnAutomation('auto1', 'item1')
-    await client.pauseAutomation('auto1')
-    await client.runAutomationNow('auto1')
-    await client.runAutomationNow('auto1', 'item2')
-    await client.deleteAutomation('auto1')
-    await client.undoAutomationChange('item3')
-    await client.setAutomationPostsReviews('auto1', true)
-    await client.setAutomationsPaused(true)
+    await client.changeAutomation({ automationId: 'auto1', definition: { ...definition, minutes: 30 } })
+    await client.turnOnAutomation({ automationId: 'auto1' })
+    await client.turnOnAutomation({ automationId: 'auto1', itemId: 'item1' })
+    await client.pauseAutomation({ automationId: 'auto1' })
+    await client.runAutomationNow({ automationId: 'auto1' })
+    await client.runAutomationNow({ automationId: 'auto1', itemId: 'item2' })
+    await client.deleteAutomation({ automationId: 'auto1' })
+    await client.undoAutomationChange({ itemId: 'item3' })
+    await client.setAutomationPostsReviews({ automationId: 'auto1', on: true })
+    await client.setAutomationsPaused({ paused: true })
     expect(sent.map(([tag, payload]) => [tag, without(payload)])).toEqual([
       ['GetAutomations', { projectId: 'p1' }],
       ['GetAutomation', { automationId: 'auto1' }],

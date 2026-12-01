@@ -62,7 +62,7 @@ describe('asides in the project’s conversation', () => {
         task: { ...thread.task, id: aside.taskId, scratch: true },
         items: [items.says('Read `index.md`.')],
       })),
-      findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<unknown>) => ({
+      findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
         place: { kind: 'task' as const, repositories: [] },
         messages: messages.map(() => ({ found: [file] })),
       })),
@@ -91,7 +91,7 @@ describe('asides in the project’s conversation', () => {
     await userEvent.type(composer, 'Why twice?{Enter}')
     expect((await screen.findAllByText('The aside is here.')).length).toBeGreaterThan(0)
     expect(client.send).toHaveBeenCalledWith({ threadId: 'tha', body: 'Why twice?', disposition: 'after_current' })
-    expect(client.renameTask).toHaveBeenCalledWith(expect.stringMatching(/^task_/), 'Why twice?')
+    expect(client.renameTask).toHaveBeenCalledWith({ taskId: expect.stringMatching(/^task_/), title: 'Why twice?' })
     await userEvent.click(screen.getByRole('tab', { name: 'Coordinator' }))
     expect(await screen.findByText('The coordinator is here.')).toBeTruthy()
     expect(screen.queryByText('The aside is here.')).toBeNull()

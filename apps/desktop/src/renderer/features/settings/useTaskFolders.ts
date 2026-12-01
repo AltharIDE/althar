@@ -81,7 +81,7 @@ export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFolders
           cache.setQueryData<AppSettings>(keys.settings, (was) => (was === undefined ? was : { ...was, folderWait: wait }))
           setError(null)
         },
-        send: () => client.setFolderWait(wait),
+        send: () => client.setFolderWait({ wait }),
         kept: () => void cache.invalidateQueries({ queryKey: keys.folders }),
         back: () => {
           void cache.refetchQueries({ queryKey: keys.settings })
@@ -143,7 +143,9 @@ export const useTaskFolders = (onTask?: (threadId: string) => void): TaskFolders
           /* oxlint-disable althar/press-at-once -- Not instant yet: busy from the press, the folders go once the runtime has removed them and they are read again. */
           cleanUp: () => removing('clean', () => client.cleanUpFolders()),
           remove: (taskId: string) =>
-            removing(taskId, () => client.removeTaskFolder(taskId, folders.folders.find((one) => one.taskId === taskId)?.held ?? null)),
+            removing(taskId, () =>
+              client.removeTaskFolder({ taskId, seen: folders.folders.find((one) => one.taskId === taskId)?.held ?? null }),
+            ),
           /* oxlint-enable althar/press-at-once */
         }
       : {}),

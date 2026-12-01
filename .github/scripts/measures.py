@@ -45,6 +45,8 @@ SLEEPS = re.compile(r'Effect\.sleep\(|\bsleep\(|setTimeout\(')
 STATES = {'node_attempts': 'runtime-node-attempt-writers', 'attention_requests': 'runtime-attention-writers', 'tasks': 'runtime-task-writers'}
 CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
+# A move of a row's state along its lifecycle (records.ts), which always writes it.
+MOVE = re.compile(r"\bmove\(\s*[\w.]+\s*,\s*'(%s)'\s*," % '|'.join(STATES))
 # A comment, or a string's words, which can hold a bracket or a colon that isn't code.
 LITERALS = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
 # A press `althar/press-at-once` lets wait on its answer, as the line before it says why.
@@ -192,9 +194,11 @@ def keys(source, start):
 
 
 def state_writers(sources):
-    """Per table, the places that write its state: through `change('<table>', id, {…})` or an UPDATE's SET."""
+    """Per table, the places that write its state: through `change('<table>', id, {…})`, an UPDATE's SET or a `move`."""
     counts = dict.fromkeys(STATES.values(), 0)
     for source in sources.values():
+        for match in MOVE.finditer(source):
+            counts[STATES[match.group(1)]] += 1
         for match in CHANGE.finditer(source):
             if re.search(r'(?<![\w.])state\s*[:,}]', keys(source, match.end())):
                 counts[STATES[match.group(1)]] += 1

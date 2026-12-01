@@ -124,12 +124,15 @@ function PresetTuner({ preset, agents, onDone }: { preset: Preset; agents: Reado
   const ids = useId()
   const save = async () => {
     try {
-      await client.tunePreset(preset.id, {
-        lead: lead === null ? null : namedOf(lead),
-        effort: lead?.effort ?? null,
-        reviewer: reviewer === null ? null : namedOf(reviewer),
-        reviewerEffort: reviewer?.effort ?? null,
-        brief,
+      await client.tunePreset({
+        id: preset.id,
+        tuning: {
+          lead: lead === null ? null : namedOf(lead),
+          effort: lead?.effort ?? null,
+          reviewer: reviewer === null ? null : namedOf(reviewer),
+          reviewerEffort: reviewer?.effort ?? null,
+          brief,
+        },
       })
       await cache.invalidateQueries({ queryKey: PRESETS })
       onDone()
@@ -318,7 +321,7 @@ export function PresetsSection({ agents = [] }: { agents?: ReadonlyArray<AgentSt
                       setEditing(null)
                       reset.hold(preset.id)
                       void client
-                        .resetPreset(preset.id)
+                        .resetPreset({ id: preset.id })
                         .catch((error: unknown) => {
                           reset.back(preset.id)
                           setFailed(error instanceof Error ? error.message : String(error))
@@ -344,7 +347,7 @@ export function PresetsSection({ agents = [] }: { agents?: ReadonlyArray<AgentSt
                       setFailed(null)
                       gone.hide([preset.id])
                       void client
-                        .removePreset(preset.id)
+                        .removePreset({ id: preset.id })
                         .catch((error: unknown) => {
                           gone.back(preset.id)
                           setFailed(error instanceof Error ? error.message : String(error))

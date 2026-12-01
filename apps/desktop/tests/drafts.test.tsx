@@ -48,7 +48,7 @@ function Task({ threadId = 'th1' }: { threadId?: string }) {
 /** Two tasks of the project, each its own thread. */
 const tasks = () =>
   fakeClient({
-    getThread: vi.fn(async (threadId: string) =>
+    getThread: vi.fn(async ({ threadId }: { threadId: string }) =>
       threadId === 'th2' ? snapshot({ threadId: 'th2', task: { ...snapshot().task, id: 't2', title: 'Second' } }) : snapshot(),
     ),
   })
@@ -165,7 +165,7 @@ describe('a draft', () => {
     })
     const view = withServices(<Task />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Edit' }))
-    expect(client.takeBack).toHaveBeenCalledWith(queued.id)
+    expect(client.takeBack).toHaveBeenCalledWith({ itemId: queued.id })
     // Behind a running turn, the field adds to the queue.
     const queueBox = () => screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Add to the queue, or interrupt the lead' })
     await waitFor(async () => expect((await queueBox()).value).toBe('Use the helper'))
