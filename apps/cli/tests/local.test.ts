@@ -62,7 +62,7 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
       const session = yield* Effect.forkScoped(
         localSession(
           started,
-          { folder: repository, task: 'Say hello', agent: 'claude-code' },
+          { folder: repository, task: 'Say hello', agent: 'claude-code', model: 'large' },
           {
             lines,
             write: (text) => {
@@ -72,7 +72,7 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
           (agentId) => (agentId === 'claude-code' ? Effect.void : Effect.fail(`There is no agent ${agentId}.`)),
         ),
       )
-      yield* until(saying, (text) => text.includes('● claude-code'), 'the session to start')
+      yield* until(saying, (text) => text.includes('● claude-code (large) started.'), 'the session to start')
       assert.match(said, /Project meridian, .*meridian\n/)
       assert.match(said, /Task "Say hello" in .+, on .+\n/)
 
@@ -87,6 +87,9 @@ it.live('opens the folder, starts the task and its agent through the API, and sa
       yield* until(saying, (text) => text.includes('● The session ended.'), 'the session to end')
       Queue.offerUnsafe(lines, '/interrupt anyone there?')
       yield* until(saying, (text) => text.includes('No agent is running; your message waits for one.'), 'the message to wait')
+      // Another agent, or the same one again, takes the task and reads what waits.
+      Queue.offerUnsafe(lines, '/agent claude-code')
+      yield* until(saying, (text) => text.split('● claude-code').length > 2, 'the session to start again')
       Queue.offerUnsafe(lines, '/quit')
       yield* Fiber.join(session)
     }),
