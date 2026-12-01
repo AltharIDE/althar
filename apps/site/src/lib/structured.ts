@@ -1,4 +1,5 @@
 import { CURRENT, isOut, RELEASES, releaseUrl } from '../content/changelog'
+import type { DocPath } from '../content/docs'
 import { LINKS } from '../content/facts'
 import { PAGE_META, type PagePath } from '../content/pages'
 import { SHIFTS } from '../content/shifts'
@@ -177,7 +178,7 @@ function thesis(origin: string): object[] {
 
 /** A plain page: its name, description and preview, and its place in the site. */
 const webPage =
-  (path: '/wallpaper' | '/office-hours' | '/privacy' | '/docs') =>
+  (path: '/wallpaper' | '/office-hours' | '/privacy' | DocPath) =>
   (origin: string): object[] => {
     const page = PAGE_META[path]
     const url = urlOf(origin, page.path)
@@ -205,6 +206,10 @@ const BY_PATH: Partial<Record<PagePath, (origin: string) => object[]>> = {
   '/office-hours': webPage('/office-hours'),
   '/privacy': webPage('/privacy'),
   '/docs': webPage('/docs'),
+  '/docs/agents': webPage('/docs/agents'),
+  '/docs/projects': webPage('/docs/projects'),
+  '/docs/coordinator': webPage('/docs/coordinator'),
+  '/docs/tasks': webPage('/docs/tasks'),
 }
 
 /** A page's schema.org data, with absolute addresses from `origin`. None for a page kept out of search. */
