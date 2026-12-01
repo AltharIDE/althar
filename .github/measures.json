@@ -71,6 +71,10 @@
     "runtime-live-listeners": {
       "what": "Listeners on Live in packages/runtime/src: `live.subscribe` or `live.events`, the service's own too, in code and comments alike, Live.ts apart. Live says what happens now, and a crash between a change and a listener's reaction to it loses the reaction: what follows from a change is owed with it on FollowUps instead (docs/plans/refactor.md, 2.2). Those left look while work runs (a stall, a place among the agents at work, an overlap, the wait on a review's turn), send it to a window's watch, or react to what doesn't move yet. One that moves to FollowUps lowers it; a new one raises it.",
       "baseline": 7
+    },
+    "runtime-writer-reads": {
+      "what": "Reads in packages/runtime/src/queries that run on the store's writer: a `run(…)` not given `onReaders(…)` at once (queries/kit.ts), in code and comments alike. A screen's read runs on the store's readers, off the thread that answers the person (docs/plans/refactor.md, 1.5); one on the writer says why on its line: what the ledger wakes inside the transaction that wrote (the change feed, the card watcher, what Nudges counts), what a command reads, and what no screen reads. A new read written on the writer raises it.",
+      "baseline": 7
     }
   },
   "tracked": {

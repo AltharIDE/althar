@@ -80,6 +80,14 @@ RUNTIME = {
         "yield* live.publish({ _tag: 'Connection', online })",
     ]),
     'packages/runtime/src/Live.ts': "subscribe: Effect.map(PubSub.subscribe(pubsub), Stream.fromSubscription),\nevents: live.events",
+    # Two reads on the writer; one given to the readers, a loop started by name, and a read outside the queries don't count.
+    'packages/runtime/src/queries/feed.ts': "\n".join([
+        "changesSince: (after, limit) => run(changesSince(after, limit)),",
+        "cursor: run(cursor),",
+        "thread: (threadId) =>\n  run(\n    onReaders(thread(threadId)),\n  ),",
+        "yield* (yield* Background).run('Queries.cards', (loop) => loop)",
+    ]),
+    'packages/runtime/src/Coordinator.ts': "yield* reading((taskId) => run(pullRequestsOf(taskId)))",
     'packages/runtime/tests/clock.test.ts': "\n".join([
         "it.live('waits a moment', () => Effect.gen(function* () { yield* Effect.sleep('10 millis') }))",
         "it.live.skipIf(windows)('runs git', () => run('git status'))",
@@ -146,6 +154,7 @@ class Counts(unittest.TestCase):
             'desktop-presses-that-wait': 0,
             'runtime-unnamed-forks': 2,
             'runtime-live-listeners': 2,
+            'runtime-writer-reads': 2,
         })
 
     def test_counts_an_import_of_another_feature_that_goes_out_of_the_features_and_back(self):

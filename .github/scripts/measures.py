@@ -4,8 +4,8 @@ Each counted measure in .github/measures.json is something a refactor brings dow
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
 that sleep on the real clock, the places that write a node attempt's, an attention request's, a task's or a run's
 state, its forks that don't start by name through its registry of background work, its listeners on Live, the
-desktop client's methods written by hand, the window's features' imports of each other, and the window's presses that
-still wait on an answer
+reads in its queries that run on the store's writer, the desktop client's methods written by hand, the window's
+features' imports of each other, and the window's presses that still wait on an answer
 (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue group
 as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may lower a
 baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the tree
@@ -67,6 +67,9 @@ REGISTRY = 'Background.ts'
 # A listener on what happens now, in the runtime: Live's own file apart, which makes it.
 LISTENS = re.compile(r'\b[lL]ive\)?\.(?:subscribe|events)\b')
 LIVE = 'Live.ts'
+# A read of the queries' that runs on the store's writer: `run(…)`, not given `onReaders(…)` at once (queries/kit.ts).
+WRITER_READ = re.compile(r'(?<![\w.$])run\((?!\s*onReaders\()')
+QUERIES = 'queries/'
 
 
 def compared(names):
@@ -239,6 +242,7 @@ def count(tree):
         'runtime-live-sleeps': (sleeping, {'it.live': live, 'it.effect': effect}),
         'runtime-unnamed-forks': (sum(len(FORK.findall(source)) for path, source in runtime.items() if path != REGISTRY), {}),
         'runtime-live-listeners': (sum(len(LISTENS.findall(source)) for path, source in runtime.items() if path != LIVE), {}),
+        'runtime-writer-reads': (sum(len(WRITER_READ.findall(source)) for path, source in runtime.items() if path.startswith(QUERIES)), {}),
     }
     found.update({name: (value, {}) for name, value in state_writers(runtime).items()})
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
