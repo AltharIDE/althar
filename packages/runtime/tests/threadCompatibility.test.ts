@@ -44,6 +44,38 @@ describe('thread entries kept by earlier versions', () => {
     assert.deepStrictEqual(saved('artifact', { ...related, version: 2 })?.content, { ...related, version: 2 })
   })
 
+  it('reads a field kept of another shape as absent, an entry of a list that doesn’t read as left out, and content that isn’t an object as empty', () => {
+    const call = saved('tool_call', {
+      title: 'Run the tests',
+      kind: 3,
+      status: 'completed',
+      exit: '1',
+      locations: [{ path: 'src/a.ts', line: 2 }, null, { line: 4 }],
+    })
+    assert.deepInclude(call?.content, {
+      title: 'Run the tests',
+      toolKind: 'other',
+      status: 'completed',
+      exit: null,
+      locations: [{ path: 'src/a.ts', line: 2 }],
+    })
+    const step = saved('step_result', { step: 'review', round: '2', summary: 'Fine.', verdict: 'pass', model: 7 })
+    assert.deepInclude(step?.content, { step: 'review', round: 0, summary: 'Fine.', verdict: 'pass' })
+    assert.notProperty(step?.content, 'model')
+    assert.deepInclude(saved('notice', { source: 'runtime', severity: 'loud', title: 'Merged.', description: 5 })?.content, {
+      source: 'runtime',
+      severity: 'info',
+      title: 'Merged.',
+      description: null,
+    })
+    assert.deepInclude(saved('run', { launchId: 'launch-1', command: 'bun dev', ended: 'soon' })?.content, {
+      launchId: 'launch-1',
+      command: 'bun dev',
+      ended: null,
+    })
+    assert.deepInclude(saved('agent_message', 'Said.')?.content, { text: '', pictures: [], files: [] })
+  })
+
   it('keeps explicit answers, a subagent’s model and the skills a call reported using', () => {
     assert.deepInclude(saved('agent_message', { text: 'Answer', answer: true })?.content, { text: 'Answer', answer: true })
     assert.deepInclude(saved('agent_thought', { text: 'Still thinking', answer: false })?.content, {
