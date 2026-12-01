@@ -1219,11 +1219,6 @@ const playRole = async (
         ],
       })
     }
-    // A lead woken by Althar's news for an errand's step, `[lead:take-steps]` (in its brief, as a settled task's lead keeps it),
-    // takes the step the news names, `Take it now: <tool> with <json>.`, as a lead does what it is told to take.
-    const step = session.markers.has('[lead:take-steps]') ? /Take it now: ([a-z_]+) with (\{[^\n]*\})\./.exec(text) : null
-    if (step?.[1] !== undefined && step[2] !== undefined && available.has(step[1]))
-      return await call(step[1], JSON.parse(step[2]) as Record<string, unknown>)
     if (available.has('finish_step')) {
       // A lead that takes a while over what it was asked, `[lead:slowly]`: long enough to be seen at work.
       if (text.includes('[lead:slowly]')) await takesAWhile(session, '[lead:slowly]', 6_000)
@@ -1617,23 +1612,11 @@ const playRole = async (
         if (/\band tidy\b/i.test(text)) await commitIn(session.cwd, 'tidied.txt', 'Tidy up')
         return 'Merged main in, and committed the merge.'
       }
-      // Sent back by the merge queue and told an update from main is update_branch's, it calls that, and nothing of its plan again.
-      const sentBack = /The merge queue took (PR #\d+) out/.exec(text)?.[1]
-      if (session.markers.has('[lead:update-branch]') && sentBack !== undefined && text.includes('call update_branch'))
-        return await call('update_branch', { pull_request: sentBack.slice(3) })
       // Asked to tidy up, it commits and ends its turn: what goes up, and when, isn't its to say.
       if (session.markers.has('[lead:commit]') && /\btidy pls\b/i.test(text)) {
         // Within its turn, as a lead commits before it answers: what the turn's end looks at has it.
         await commitIn(session.cwd, 'tidied.txt', 'Tidy up')
         return 'Tidied up, and committed it.'
-      }
-      // What people said on the task's pull request, and its checks.
-      if (available.has('reply_on_pull_request') && session.markers.has('[lead:answer]') && / commented on /.test(text)) {
-        const thread = /\(thread (\S+)\)/.exec(text)?.[1]
-        return await call('reply_on_pull_request', {
-          body: 'Seconds, the same as charges.',
-          ...(thread === undefined ? {} : { thread_id: thread }),
-        })
       }
       // Asked to resolve a conflict with the branch its own goes into: merged and settled, or not.
       const merging = /Bring the branch up to date: merge (\S+) into it/.exec(text)?.[1]

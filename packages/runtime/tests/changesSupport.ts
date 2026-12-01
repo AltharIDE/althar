@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 
 import { ConnectorFailed } from '@althar/connectors'
 import { type FakeService } from '@althar/connectors/testing'
+import type { Script } from '@althar/provider-adapters/testing'
 import { Duration, Effect, Layer } from 'effect'
 
 import { Connections } from '../src/Connections'
@@ -29,10 +30,16 @@ export const runtimeWith = (
   listenEvery: Duration.Duration = Duration.millis(100),
   /** Agents on a key, paid per use, which Althar won't hand a step on to by itself. */
   perUse?: ReadonlyArray<string>,
+  /** What the test says its agents do, turn by turn. */
+  agent?: Script,
 ) =>
   Queries.layer.pipe(
     Layer.provideMerge(
-      runtime(file, {}, { connectors: fakeConnectors(services), listenEvery, ...(perUse === undefined ? {} : { perUse }) }),
+      runtime(file, agent === undefined ? {} : { script: agent }, {
+        connectors: fakeConnectors(services),
+        listenEvery,
+        ...(perUse === undefined ? {} : { perUse }),
+      }),
     ),
   )
 

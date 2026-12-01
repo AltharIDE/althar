@@ -8,6 +8,7 @@ import type { ThreadItem } from '@althar/contracts'
 import { type FakeService, type FakeServiceOptions, makeFakeService } from '@althar/connectors/testing'
 import { Ids, newId } from '@althar/domain'
 import { Ledger } from '@althar/persistence-sqlite'
+import { type Script, script } from '@althar/provider-adapters/testing'
 import { assert, describe, it } from '@effect/vitest'
 import { Duration, Effect, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -142,17 +143,13 @@ const takeStep = (access: ToolAccess, errand: string) =>
   })
 
 /** The runtime, the coordinator's agent signed out so a wake waits as news, and the line swept only by hand. */
-const layer = (service: FakeService, database = ':memory:', keychain?: Map<string, string>) =>
-  runtime(
-    database,
-    {},
-    {
-      connectors: fakeConnectors({ github: service }),
-      signedOut: ['claude-code'],
-      mergeLineEvery: Duration.infinity,
-      ...(keychain === undefined ? {} : { keychain }),
-    },
-  )
+const layer = (service: FakeService, database = ':memory:', keychain?: Map<string, string>, agent?: Script) =>
+  runtime(database, agent === undefined ? {} : { script: agent }, {
+    connectors: fakeConnectors({ github: service }),
+    signedOut: ['claude-code'],
+    mergeLineEvery: Duration.infinity,
+    ...(keychain === undefined ? {} : { keychain }),
+  })
 
 describe('the coordinator’s merge line', () => {
   it.live('refuses a draft or a closed one, holds one whose checks failed, and merges one into its own branch', () => {
@@ -1260,6 +1257,7 @@ describe('a lead merging its own task’s pull request, on the person’s word i
   it.live('its task settled on the merge, the tag step starts its lead again, which takes it: the coordinator hears none of it', () => {
     const { service, pull, did } = leadsHost()
     const { working } = hosted(['meridian', 'api'])
+    const agent = script()
     return Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient
       const coordinator = yield* opened(working)
@@ -1287,7 +1285,7 @@ describe('a lead merging its own task’s pull request, on the person’s word i
       yield* sql`UPDATE turn_deliveries SET state = 'completed', ended_at = ${yield* timestamp} WHERE thread_id = ${lead.threadId}`
       yield* sql`UPDATE user_inputs SET state = 'delivered' WHERE thread_id = ${lead.threadId} AND state = 'queued'`
       // A lead started again reads its brief, then the news: it takes the step the news names, as a lead does.
-      yield* sql`UPDATE tasks SET description = '[lead:take-steps]' WHERE id = ${lead.taskId}`
+      agent.lead.push([{ call: 'push_tag', input: { tag: 'v1.0.0', commit: `task:${slug}`, errand: tagging, step: 'tag' } }])
       yield* sweep(coordinator)
       assert.include((yield* news(lead)).at(-1), `Errand ${tagging}, step tag`)
       yield* until(
@@ -1306,7 +1304,7 @@ describe('a lead merging its own task’s pull request, on the person’s word i
         `Errand ${tagging}, step tag`,
       )
       assert.deepStrictEqual(yield* news(coordinator), [])
-    }).pipe(Effect.provide(layer(service)))
+    }).pipe(Effect.provide(layer(service, ':memory:', undefined, agent)))
   })
 
   it.live('a merge its lead kept wakes that lead after a restart, starting it again', () => {
