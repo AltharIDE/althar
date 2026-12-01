@@ -492,6 +492,8 @@ describe('a link keeps itself up', () => {
         assert.strictEqual(first.links.length, 1)
         const say = yield* heldPhone(first, relayHomeName(home.homeId, 'eu', DOMAIN))
         assert.strictEqual(yield* say('before'), 'before')
+        // Drained after ten seconds up, as a node going away drains a link it has held.
+        yield* TestClock.adjust('10 seconds')
         second.refusals.push('busy')
         first.links[0]?.drain()
         // Off to the other node with no wait at all, where a refusal now waits up to 1 s: the backoff started again.
@@ -546,6 +548,60 @@ describe('a link keeps itself up', () => {
           (count) => count === 4,
         )
         assert.isTrue(events.some((event) => event.type === 'draining' && event.node === 'eu-1'))
+      }).pipe(Effect.provideService(Random.Random, half)),
+    ),
+  )
+
+  it.effect('pauses before linking again with a relay that drains a link as soon as it makes it', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.now())
+        const node = yield* aNode({ pingSeconds: 300 })
+        const { looked, told } = yield* linked(aHome(), echoDoor().door, () => [at(node)])
+        yield* until(
+          () => told('linked'),
+          (count) => count === 1,
+        )
+        node.links[0]?.drain()
+        yield* until(
+          () => told('draining'),
+          (count) => count === 1,
+        )
+        // Not at once, but after half of up to 1 s, as after any loss; and not to that node, which is avoided.
+        assert.strictEqual(looked.length, 1)
+        yield* TestClock.adjust(500)
+        assert.strictEqual(looked.length, 2)
+        yield* until(
+          () => told('unreachable'),
+          (count) => count === 1,
+        )
+        yield* TestClock.adjust(999)
+        assert.strictEqual(looked.length, 2)
+        yield* TestClock.adjust(1)
+        assert.strictEqual(looked.length, 3)
+        assert.strictEqual(node.hellos.length, 1)
+      }).pipe(Effect.provideService(Random.Random, half)),
+    ),
+  )
+
+  it.effect('drops a link whose relay opens no control stream within ten seconds', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.now())
+        const node = yield* aNode({ pingSeconds: 300, withholdControl: true })
+        const { told } = yield* linked(aHome(), echoDoor().door, () => [at(node)])
+        yield* until(
+          () => told('linked'),
+          (count) => count === 1,
+        )
+        yield* TestClock.adjust(9_999)
+        assert.strictEqual(told('lost'), 0)
+        yield* TestClock.adjust(1)
+        yield* until(
+          () => told('lost'),
+          (count) => count === 1,
+        )
+        yield* Effect.promise(() => node.links[0]?.closed ?? Promise.resolve())
       }).pipe(Effect.provideService(Random.Random, half)),
     ),
   )

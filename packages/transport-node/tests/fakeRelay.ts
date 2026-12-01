@@ -173,6 +173,8 @@ export interface RelayNodeOptions {
   readonly revoked?: { readonly homes?: ReadonlyArray<string>; readonly serials?: ReadonlyArray<string> }
   /** A stream it opens before its control stream, as no relay should. */
   readonly openFirst?: OutgoingHttpHeaders
+  /** It opens no control stream at all, as no relay should. */
+  readonly withholdControl?: boolean
 }
 
 const listening = (server: Server, port: number, host: string) =>
@@ -235,10 +237,11 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
     session.on('error', () => session.destroy())
     const received: Array<Record<string, unknown>> = []
     if (options.openFirst !== undefined) session.request(options.openFirst).on('error', () => undefined)
-    const control: ClientHttp2Stream = session.request({ ':method': 'CONNECT', ':authority': 'control.althar-link:0' })
-    control.on('error', () => control.destroy())
+    const control: ClientHttp2Stream | undefined =
+      options.withholdControl === true ? undefined : session.request({ ':method': 'CONNECT', ':authority': 'control.althar-link:0' })
+    control?.on('error', () => control.destroy())
     const read = relayFrameReader()
-    control.on('data', (chunk: Buffer) => {
+    control?.on('data', (chunk: Buffer) => {
       for (const message of read(chunk)) received.push(message)
     })
     const link: NodeLink = {
@@ -248,10 +251,10 @@ export const relayNode = async (options: RelayNodeOptions): Promise<RelayNode> =
       received,
       pings: 0,
       send: (message) => {
-        control.write(relayFrame(message))
+        control?.write(relayFrame(message))
       },
       drain: () => {
-        control.write(relayFrame({ type: 'draining' }))
+        control?.write(relayFrame({ type: 'draining' }))
         session.goaway(http2.NGHTTP2_NO_ERROR)
       },
       close: () => {

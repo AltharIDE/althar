@@ -73,6 +73,10 @@ const GOAWAY_REASON = '2 seconds'
 /** What the home queues on the control stream before it gives up on a relay that doesn't read it. */
 const CONTROL_BACKLOG = 4 * RELAY_FRAME_LIMIT
 const AVOIDED_MOST = 64
+/** A link drained sooner than this after its welcome counts as lost: a relay can't keep a home relinking without a pause. */
+const DRAINED_TOO_SOON = 10_000
+/** Drained links kept for their phones at once; past this, a drained link closes at once. */
+const RETIRING_LINKS_MOST = 4
 const STREAM_WINDOW = 1024 * 1024
 const CONNECTION_WINDOW = 16 * 1024 * 1024
 
@@ -272,6 +276,8 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
     let control: ((frame: Buffer) => void) | undefined
     /** Nodes that said they are draining, by address and port, until when. */
     const avoided = new Map<string, number>()
+    /** Drained links still open for their phones. */
+    let retiring = 0
 
     const renew = (raw: unknown) =>
       Effect.gen(function* () {
@@ -549,6 +555,20 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
           opened.scope,
         )
 
+        // The relay opens its control stream first, and at once: a link without one can't be told anything, or renewed.
+        yield* Effect.forkIn(
+          Effect.sleep(LINK_DEADLINE).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                if (controlOpen) return
+                end(LOST)
+                session.destroy()
+              }),
+            ),
+          ),
+          opened.scope,
+        )
+
         const linkedAt = yield* Clock.currentTimeMillis
         told({ type: 'linked', region, node: welcome.node, link: welcome.link })
         const ending = yield* Effect.raceFirst(
@@ -564,7 +584,8 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
         )
         control = undefined
         const upFor = (yield* Clock.currentTimeMillis) - linkedAt
-        if (ending.kind === 'draining' || (ending.kind === 'lost' && ending.retire))
+        if ((ending.kind === 'draining' || (ending.kind === 'lost' && ending.retire)) && retiring < RETIRING_LINKS_MOST) {
+          retiring += 1
           // Kept for the phones on it until the node closes them, as it does after 60 s, or the home does after 90.
           yield* Effect.forkIn(
             Effect.raceFirst(
@@ -574,10 +595,17 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
                 session.once('close', () => resume(Effect.void))
               }),
               Effect.sleep(RETIRING_MOST),
-            ).pipe(Effect.ensuring(Scope.close(opened.scope, Exit.void))),
+            ).pipe(
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  retiring -= 1
+                  return Scope.close(opened.scope, Exit.void)
+                }),
+              ),
+            ),
             scope,
           )
-        else yield* Scope.close(opened.scope, Exit.void)
+        } else yield* Scope.close(opened.scope, Exit.void)
         return { ending, upFor, node: welcome.node, where: opened.where }
       })
 
@@ -624,7 +652,9 @@ export const relayLink = (options: RelayLinkOptions): Effect.Effect<RelayLink, T
             told({ type: 'draining', node })
             const now = yield* Clock.currentTimeMillis
             if (avoided.size < AVOIDED_MOST) avoided.set(outcome.where, now + AVOID_DRAINING)
-            attempt = 0
+            // Off to another node at once, the backoff started again; but not for a link drained as soon as it was made.
+            if (outcome.upFor >= DRAINED_TOO_SOON) attempt = 0
+            else yield* backoff
             break
           }
           case 'displaced':
