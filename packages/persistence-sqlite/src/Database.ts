@@ -193,24 +193,29 @@ export const layer = (
   const live = Layer.unwrap(
     Effect.gen(function* () {
       yield* checkMaintenance(options.filename, options.maintenanceToken)
-      if (options.filename === ':memory:') return opened(options.filename, false).pipe(Layer.provideMerge(ReadLane.layer(null)))
+      // The readers' client is made from the writer's, once the store is open and migrated.
+      if (options.filename === ':memory:') return ReadLane.layer(null).pipe(Layer.provideMerge(opened(options.filename, false)))
       const filename = yield* canonicalDatabase(options.filename)
       yield* ownDatabase(filename)
       yield* checkMaintenance(filename, options.maintenanceToken)
-      if (!readable) return opened(filename, true).pipe(Layer.provideMerge(ReadLane.layer(null)))
+      if (!readable) return ReadLane.layer(null).pipe(Layer.provideMerge(opened(filename, true)))
 
       // Acquire the original SQLite lock on upgrades so an older executable cannot
       // start against the old schema. Once migrated, older executables reject the
       // new schema and this process holds the separate ownership lock until exit.
       yield* Effect.scoped(Layer.build(opened(filename, true)))
-      return Layer.effectDiscard(
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          yield* sql`PRAGMA synchronous = NORMAL`
-          yield* sql`PRAGMA foreign_keys = ON`
-          yield* checkMaintenance(filename, options.maintenanceToken)
-        }),
-      ).pipe(Layer.provideMerge(connection(filename)), Layer.provideMerge(ReadLane.layer(filename)))
+      return ReadLane.layer(filename).pipe(
+        Layer.provideMerge(
+          Layer.effectDiscard(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient
+              yield* sql`PRAGMA synchronous = NORMAL`
+              yield* sql`PRAGMA foreign_keys = ON`
+              yield* checkMaintenance(filename, options.maintenanceToken)
+            }),
+          ).pipe(Layer.provideMerge(connection(filename))),
+        ),
+      )
     }),
   )
   return live.pipe(
