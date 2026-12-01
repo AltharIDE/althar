@@ -1,4 +1,4 @@
-import { ApiError, type ApiHandlers, type GoalControl, PICTURE_BYTES, goalCommand, pictureType } from '@althar/contracts'
+import { ApiError, type ApiHandlers, codedError, type GoalControl, PICTURE_BYTES, goalCommand, pictureType } from '@althar/contracts'
 import type { Commands, Ledger } from '@althar/persistence-sqlite'
 import { type Crypto, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
@@ -47,8 +47,7 @@ export const threadsHandlers = ({
       lead?: { readonly agentId: string; readonly model?: string | undefined; readonly effort?: string | undefined },
     ) =>
       Effect.gen(function* () {
-        if (!personSetsGoal)
-          return yield* new ApiError({ reason: 'Forbidden', message: 'Set goals from Althar’s window or a paired device.' })
+        if (!personSetsGoal) return yield* codedError({ _tag: 'Forbidden', why: 'goals' })
         const choice =
           lead === undefined
             ? undefined
@@ -123,8 +122,7 @@ export const threadsHandlers = ({
               if (goal !== undefined) {
                 const task = yield* goalThread(threadId)
                 if (task !== undefined) {
-                  if (!personSetsGoal)
-                    return yield* new ApiError({ reason: 'Forbidden', message: 'Set goals from Althar’s window or a paired device.' })
+                  if (!personSetsGoal) return yield* codedError({ _tag: 'Forbidden', why: 'goals' })
                   if ([images, files, comments, canvasComments].some((parts) => (parts?.length ?? 0) > 0))
                     return yield* new ApiError({ reason: 'Invalid', message: 'Send attachments in a message alongside the goal.' })
                   if (goal.action !== 'show') yield* setThreadGoal(threadId, goal)

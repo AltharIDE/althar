@@ -8,6 +8,7 @@ import { SqlClient } from 'effect/sql'
 
 import type { Account, Accounts } from '../Accounts'
 import { Artifacts } from '../Artifacts'
+import { codeOf } from '../errorCodes'
 import { FileRefused, NotFound } from '../errors'
 import { CALL_FAILED, contained, Failures } from '../Failures'
 import { Agents, RuntimeConfig } from '../Config'
@@ -194,7 +195,8 @@ export const apiKit = Effect.gen(function* () {
         const error = Cause.findErrorOption(cause)
         // Refused by the call itself, in the window's own words already: as it is, and nothing went wrong.
         if (Option.isSome(error) && error.value instanceof ApiError) return Effect.fail(error.value)
-        const said = words(Option.getOrUndefined(error), agentName)
+        const failed = Option.getOrUndefined(error)
+        const said = words(failed, agentName)
         const told =
           Option.isSome(error) && expected.has(said.reason)
             ? Effect.void
@@ -202,7 +204,9 @@ export const apiKit = Effect.gen(function* () {
                 Effect.logWarning(CALL_FAILED, cause),
                 Effect.flatMap(callName, (call) => failures.report(cause, call)),
               )
-        return Effect.andThen(told, Effect.fail(new ApiError(said)))
+        // Its code, where it has one, for a client to say it in its own words; the words are for a client already released.
+        const code = codeOf(failed)
+        return Effect.andThen(told, Effect.fail(new ApiError(code === undefined ? said : { ...said, code })))
       }),
       queryContext,
     )
