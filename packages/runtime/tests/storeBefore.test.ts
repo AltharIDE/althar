@@ -12,6 +12,7 @@ import { postCard } from '../src/cards'
 import { Coordinator } from '../src/Coordinator'
 import { Projects } from '../src/Projects'
 import { Queries } from '../src/Queries'
+import { touchQuestion } from '../src/Questions'
 import * as Runtime from '../src/Runtime'
 import { repository, runtime } from './support'
 
@@ -117,6 +118,11 @@ describe('a store the release before made', () => {
               calls.map((call) => ({ id: call.id, threadId: call.threadId })),
               { id: attentionId, threadId: made.threadId },
             )
+            // Written again as its call moves on, it keeps what it kept of another shape.
+            yield* touchQuestion(attentionId)
+            const [question] = yield* sql<{ revision: number; toolCallId: unknown }>`
+              SELECT revision, json_extract(content, '$.toolCallId') AS tool_call_id FROM thread_items WHERE id = ${`item_${'b'.repeat(32)}`}`
+            assert.deepStrictEqual(question, { revision: 2, toolCallId: 7 })
           }).pipe(Effect.provide(Layer.fresh(layer())))
         }),
       (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),

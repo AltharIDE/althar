@@ -1,5 +1,6 @@
 import { assert, describe, it } from '@effect/vitest'
 
+import { contentOf, storedOf } from '../src/itemContent'
 import { itemOf } from '../src/queries/items'
 
 const saved = (kind: string, content: unknown) =>
@@ -74,6 +75,24 @@ describe('thread entries kept by earlier versions', () => {
       ended: null,
     })
     assert.deepInclude(saved('agent_message', 'Said.')?.content, { text: '', pictures: [], files: [] })
+  })
+
+  it('writes back as it was kept what it read otherwise, unless its writer changes it', () => {
+    const kept = {
+      title: 'Run the tests',
+      kind: 'execute',
+      status: 'in_progress',
+      exit: '1',
+      locations: [{ path: 'src/a.ts', line: '3' }, 5],
+      skill: { names: ['testing', 2], reported: true },
+      cut: ['output', 1],
+    }
+    const read = contentOf('tool_call', JSON.stringify(kept)) ?? {}
+    // Read as the old readers read it: a list without what isn't a name.
+    assert.deepInclude(read, { skill: { names: ['testing'], reported: true }, cut: ['output'], locations: [{ path: 'src/a.ts' }] })
+    assert.notProperty(read, 'exit')
+    assert.deepStrictEqual(JSON.parse(storedOf('tool_call', { ...read, status: 'completed' })), { ...kept, status: 'completed' })
+    assert.deepInclude(JSON.parse(storedOf('tool_call', { ...read, cut: ['input'] })), { cut: ['input'], exit: '1' })
   })
 
   it('keeps explicit answers, a subagent’s model and the skills a call reported using', () => {

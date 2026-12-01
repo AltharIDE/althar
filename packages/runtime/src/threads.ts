@@ -34,7 +34,7 @@ import { diagnosticIn, diagnosticOf, printedFields } from './diagnostics'
 import { commandIn, essentials, stoppedIn } from './toolCalls'
 import { changeLinesWords } from './issueChangeWords'
 import { change, timestamp } from './records'
-import { contentOf, type ItemContent, storedOf, subjectOf } from './itemContent'
+import { asKept, contentOf, type ItemContent, storedOf, subjectOf } from './itemContent'
 import { indexThread } from './searchRows'
 import { mcpActOf } from './mcpActs'
 import { toolCallMoved } from './toolMoves'
@@ -298,7 +298,9 @@ export const keepAltharCall = (
         input,
         ...(call.error === undefined ? {} : { error: shown(call.error) }),
       }
-      const before = content.althar ?? []
+      // The calls it kept as it kept them, those of another shape too.
+      const had = asKept(content, 'althar')
+      const before = (Array.isArray(had) ? had : []) as NonNullable<ToolCallContent['althar']>
       return yield* updateItem(place.projectId, row.id, 'tool_call', { ...content, althar: [...before, kept] })
     }
   })

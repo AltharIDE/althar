@@ -432,12 +432,14 @@ Its first slices start beside Phase 1.
   and its content, typed by that schema; the screens' read of items
   (`queries/items.ts`), the recorder of tool calls, a lead's line of skills
   and the automation and question cards decode with `contentOf`, not field
-  by field. A field an older release kept of another
-  shape, or didn't keep, reads as absent, as it did; an entry of a list that
-  doesn't read is left out, not the list; a field the schema doesn't name, at
-  any depth, is kept, so a row read and written back loses nothing; and a card
-  an older release kept part of, read and written back, is kept as it was,
-  never refused. A write is kept as its writer gave it: the schemas change
+  by field. A field an older release kept of another shape, or didn't keep,
+  reads as absent, as it did; an entry of a list that doesn't read is left out,
+  not the list, as the old readers filtered it. A field the schema doesn't name,
+  at any depth, is kept; one it names that read otherwise is written back as it
+  was kept, unless its writer changes it (`storedOf`), so a row read and
+  written back loses only what its writer changed. A card an older release
+  kept part of, read and written back, is kept as it was, never refused. A
+  write is otherwise kept as its writer gave it: the schemas change
   nothing as they encode but the order of fields, which code compares as text
   (a line not said twice, a merge line not written again), so encoding runs
   for none yet, a decision until those compare decoded content. Decoding costs

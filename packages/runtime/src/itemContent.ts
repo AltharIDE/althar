@@ -12,6 +12,7 @@ import {
   TaskAskItem,
 } from '@althar/contracts'
 import type { ThreadItemKind } from '@althar/domain'
+import { canonicalJson } from '@althar/persistence-sqlite'
 import { Effect, Option, Schema, SchemaTransformation } from 'effect'
 
 /*
@@ -23,8 +24,11 @@ import { Effect, Option, Schema, SchemaTransformation } from 'effect'
  *
  * A row an older release wrote is read as it was written: a field it kept of
  * another shape, or didn't keep, is read as absent, and a reader says what
- * absent means, as it did. A field a schema doesn't name, at any depth, is
- * kept as it is, so a row read and written back loses nothing.
+ * absent means, as it did; a list reads without an entry of another shape. A
+ * field a schema doesn't name, at any depth, is kept as it is; one it names
+ * but read otherwise is written back as it was kept, unless its writer
+ * changes it (`storedOf`). So a row read and written back loses nothing its
+ * writer didn't change.
  * Cards Althar writes whole from a record (a draft's, an automation's) are
  * the contract's cards, read whole or not at all, as the window reads them.
  */
@@ -120,8 +124,8 @@ const ToolCall = Schema.Struct({
   rawInput: kept(Schema.Unknown),
   locations: kept(Each(Kept({ path: Text, line: kept(Schema.NullOr(Schema.Number)) }))),
   /** What was left out of it, as it says. */
-  cut: kept(Schema.Array(Schema.String)),
-  skill: kept(Kept({ names: kept(Schema.Array(Schema.String)), reported: Flag })),
+  cut: kept(Each(Schema.String)),
+  skill: kept(Kept({ names: kept(Each(Schema.String)), reported: Flag })),
   mcp: kept(Kept({ server: Text, tool: Text, acts: Flag, did: Text, words: Text, link: Text })),
   server: kept(Kept({ name: Text, down: Text, agentId: Text })),
   web: kept(Kept({ action: Text, query: Text, url: Text })),
@@ -394,16 +398,57 @@ export const subjectOf = <K extends ThreadItemKind>(kind: K, content: ItemConten
 }
 
 /**
- * An item's content as the store keeps it: as its writer gave it, which its
- * kind's schema types. The schemas change nothing as they encode but the
- * order of a content's fields, which code compares as text (a line not said
- * twice in `changeShipping.ts`, a merge line not written again in
- * `MergeLine.ts`), so no encoding runs here yet: a kind whose schema comes to
- * change a field as it is written encodes here. A card an older release kept
- * part of, read and written back, is kept as it was: a write never fails for
- * its shape.
+ * The fields of a content read from the store that its schema read otherwise
+ * than they were kept: each as it was read (absent where it didn't read at
+ * all) and as it was kept. It rides on the content, and on what is spread
+ * from it, so a field its writer leaves as it was read is written back as it
+ * was kept (`storedOf`), and nothing is lost by a read and a write.
  */
-export const storedOf = <K extends ThreadItemKind>(_kind: K, content: ItemContent<K>): string => JSON.stringify(content)
+const AS_KEPT = Symbol('asKept')
+
+interface ReadOtherwise {
+  readonly read: unknown
+  readonly kept: unknown
+}
+
+type Carrying = { readonly [AS_KEPT]?: ReadonlyMap<string, ReadOtherwise> }
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/** A content as it was read, with the fields it read otherwise than they were kept. */
+const carrying = <A>(read: A, kept: unknown, json: string): A => {
+  // The same text, whatever the order of its fields: nothing read otherwise.
+  if (!isRecord(read) || !isRecord(kept) || JSON.stringify(read).length === json.length) return read
+  const otherwise = new Map<string, ReadOtherwise>()
+  for (const [key, value] of Object.entries(kept))
+    if (!(key in read) || canonicalJson(read[key]) !== canonicalJson(value)) otherwise.set(key, { read: read[key], kept: value })
+  return otherwise.size === 0 ? read : Object.assign(read, { [AS_KEPT]: otherwise })
+}
+
+/** A field of a content read from the store as the store kept it, where its schema read it otherwise. */
+export const asKept = <K extends ThreadItemKind, F extends string>(content: ItemContent<K>, field: F): unknown => {
+  const otherwise = (content as Carrying)[AS_KEPT]?.get(field)
+  return otherwise === undefined ? (content as Readonly<Record<string, unknown>>)[field] : otherwise.kept
+}
+
+/**
+ * An item's content as the store keeps it: as its writer gave it, which its
+ * kind's schema types, with each field read from the store that its writer
+ * left as it was read written as it was kept (`AS_KEPT`). The schemas change
+ * nothing as they encode but the order of a content's fields, which code
+ * compares as text (a line not said twice in `changeShipping.ts`, a merge line
+ * not written again in `MergeLine.ts`), so no encoding runs here yet: a kind
+ * whose schema comes to change a field as it is written encodes here.
+ */
+export const storedOf = <K extends ThreadItemKind>(_kind: K, content: ItemContent<K>): string => {
+  const otherwise = (content as Carrying)[AS_KEPT]
+  if (otherwise === undefined) return JSON.stringify(content)
+  const given = content as Readonly<Record<string, unknown>>
+  const written: Record<string, unknown> = { ...given }
+  for (const [key, { read, kept }] of otherwise) if (read === undefined ? !(key in given) : given[key] === read) written[key] = kept
+  return JSON.stringify(written)
+}
 
 const parsed = (json: string): unknown => {
   try {
@@ -414,14 +459,18 @@ const parsed = (json: string): unknown => {
 }
 
 /**
- * An item's content, read from the store through its kind's schema. A card
- * written whole that doesn't read whole is none, as the window leaves it
- * out; any other kind reads what it can, and as nothing where its JSON isn't
- * an object at all.
+ * An item's content, read from the store through its kind's schema. A field
+ * of another shape reads as absent, and a list without the entries that
+ * don't read; each is written back as it was kept, unless its writer changes
+ * it (`storedOf`). A card written whole that doesn't read whole is none, as
+ * the window leaves it out; any other kind reads as nothing where its JSON
+ * isn't an object at all.
  */
 export const contentOf = <K extends ThreadItemKind>(kind: K, json: string): ItemContent<K> | undefined => {
   const codec = codecs[kind] as Schema.Codec<ItemContent<K>>
-  const read = Schema.decodeUnknownOption(codec)(parsed(json))
-  if (Option.isSome(read) || WHOLE.has(kind)) return Option.getOrUndefined(read)
+  const kept = parsed(json)
+  const read = Schema.decodeUnknownOption(codec)(kept)
+  if (Option.isSome(read)) return carrying(read.value, kept, json)
+  if (WHOLE.has(kind)) return undefined
   return Option.getOrUndefined(Schema.decodeUnknownOption(codec)({}))
 }
