@@ -151,6 +151,8 @@ test('a home’s MCP servers name this computer’s it hasn’t, and add them th
     await remote.setViewportSize({ width: 1280, height: 840 })
     await expect(remote.getByRole('button', { name: 'runner-1, over SSH. Computers', exact: true })).toBeVisible()
 
+    // Its project read, as the window's keys wait for one before they open Settings.
+    await expect(remote.getByRole('complementary', { name: 'Projects' }).getByRole('button', { name: /^remote-project/ })).toBeVisible()
     // Its MCP servers: linear, its own; github, this computer's alone, named at their head with a way to add it.
     await remote.keyboard.press('ControlOrMeta+Shift+Comma')
     await remote
