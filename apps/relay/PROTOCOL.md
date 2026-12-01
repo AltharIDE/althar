@@ -55,7 +55,9 @@ A node listens on TCP 443 for both clients and links.
    and `h2`. Any other protocol (for example `acme-tls/1`) is refused with a
    fatal alert `no_application_protocol` (120). This keeps the relay from
    carrying anything but the home's HTTPS, and from answering a certificate
-   authority's TLS-ALPN-01 challenge.
+   authority's TLS-ALPN-01 challenge. A home serves HTTP/1.1 only, so a client
+   that offers ALPN MUST include `http/1.1`; the relay lets `h2` through for a
+   later home.
 
 Clients MUST NOT read meaning into an alert: it is unauthenticated and
 anyone on the path could forge it. Every relay failure reads as "can't be
@@ -73,7 +75,21 @@ Before HTTP/2 starts, and on the control stream, both sides speak in frames:
 a four-byte big-endian length, then that many bytes of UTF-8 JSON. A frame
 MUST be at most 65,536 bytes. A frame that's too long, malformed or of an
 unknown `type` closes the link (on the control stream, unknown types are
-ignored, so either side can add messages).
+ignored, so either side can add messages). Unknown fields are ignored
+everywhere, in frames, passes and bundles alike.
+
+Fields have one form wherever they appear, and anything else makes its frame
+malformed:
+
+| Field | Form |
+| --- | --- |
+| An instant (`notAfter`, `at`, a pass's or a bundle's times) | `YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DDTHH:MM:SS.sssZ`, in UTC |
+| A node (`node`, `althar-relay-node`) | `[A-Za-z0-9._-]{1,64}` |
+| A pass's `serial` | Decimal, no leading zero, at most 20 digits |
+| `pingSeconds` | An integer from 1 to 300 |
+| `software` | Optional. The relay keeps at most 64 printable characters of it, for logs |
+
+HTTP/2 header lists on the link stay under 16 KiB (`MAX_HEADER_LIST_SIZE`).
 
 ### 3.2 Hello and welcome
 
@@ -88,12 +104,15 @@ Immediately after the TLS handshake, the home sends the 14 bytes
 - `proof` is the unpadded base64url Ed25519 signature, by the pass's key, over
   the bytes `althar.relay-link.v1\n` followed by 32 bytes of TLS keying
   material exported with label `EXPORTER-althar-relay-link` and no context
-  (RFC 8446 §7.5). The proof is bound to this TLS session: it can't be replayed
-  on another connection, and no challenge round trip is needed.
+  (RFC 8446 §7.5). In TLS 1.3 no context and an empty context are the same
+  value, so a library that insists on a context is given an empty one. The
+  proof is bound to this TLS session: it can't be replayed on another
+  connection, and no challenge round trip is needed.
 
 The relay checks, in order: the protocol range includes 1; the pass's
-signature, `kid` and window against its trust bundle; the pass isn't revoked;
-this node's region is in `pass.regions`; the proof. It answers with one frame:
+signature, `kid` and window against its trust bundle (section 5); the pass
+isn't revoked; this node's region is in `pass.regions`; the proof. It answers
+with one frame:
 
 ```json
 { "type": "welcome", "protocol": 1, "link": "lnk_<32 hex>", "node": "eu-2", "pingSeconds": 15 }
@@ -102,8 +121,9 @@ this node's region is in `pass.regions`; the proof. It answers with one frame:
 or `{ "type": "refused", "reason": "<reason>" }` and closes. Reasons:
 `protocol`, `pass`, `expired`, `revoked`, `region`, `proof`, `trust`
 (this node's trust bundle has lapsed), `busy`. A home SHOULD NOT relink
-sooner than its backoff after a refusal, and MUST NOT relink after `revoked`
-until it holds a new pass.
+sooner than its backoff after a refusal. After `pass`, `expired` or `revoked`
+it asks Althar Cloud for a new pass at once, and it MUST NOT link with the
+refused pass again.
 
 ### 3.3 HTTP/2, with the roles turned round
 
@@ -116,8 +136,10 @@ far from its region: 1 MiB over a 100 ms round trip carries 10 MB/s.
 
 ### 3.4 The control stream
 
-The relay's first stream is `CONNECT` with `:authority` `control.althar-link:0`.
-The home answers `200`. Then both sides send frames on it:
+The relay's first stream, opened at once after the welcome, is `CONNECT` with
+`:authority` `control.althar-link:0`. The home answers `200`, and drops a link
+that has no control stream 10 seconds after its welcome. Then both sides send
+frames on it:
 
 | From | `type` | Fields | Meaning |
 | --- | --- | --- | --- |
@@ -125,11 +147,21 @@ The home answers `200`. Then both sides send frames on it:
 | relay | `expiring` | `notAfter` | The pass ends within 6 hours and no renewal has arrived |
 | relay | `draining` | | This node is going away: link again elsewhere now |
 | relay | `displaced` | `at` | A newer link for this home has authenticated; this one closes |
+| relay | `refused` | `reason` | The link closes, for a reason of section 3.2 (`expired`, `revoked`, `pass`) |
+
+`draining`, `displaced` and `refused` end a link. HTTP/2 sends its own frames
+ahead of queued data, so `GOAWAY` can overtake the message that explains it:
+the relay MUST have written the message out before it sends `GOAWAY`, and a
+home reads no reason into `GOAWAY` alone. It waits up to 2 seconds for the
+message, then treats the link as lost. A link's first ending stands: a node
+doesn't send `displaced` on a link it has told `draining`, and a home ignores
+one that comes.
 
 ### 3.5 Client streams
 
 For each client connection, the relay opens `CONNECT` with `:authority`
-`h-<home>.<region>.<domain>:443` and these headers:
+`h-<home>.<region>.<domain>:443`, the home's name in the link's region, and
+these headers, both required:
 
 - `althar-client`: the client's address, IPv4 dotted or IPv6, as the relay
   sees it. The home treats it as asserted by the relay, for limits and logs,
@@ -137,7 +169,9 @@ For each client connection, the relay opens `CONNECT` with `:authority`
 - `althar-relay-node`: the node the client reached.
 
 The home answers `200` to take the connection, `429` when this client is over
-its limits, or `503` when it is full. After `200`, DATA frames carry the
+its limits, `503` when it is full, `400` when a header is missing or
+malformed, or `404` for any other authority. The relay treats every answer
+but `200` alike. After `200`, DATA frames carry the
 client's TLS bytes both ways, starting with the ClientHello the relay already
 read. `END_STREAM` half-closes a direction; `RST_STREAM` (`CANCEL`) aborts.
 When the home refuses, the relay closes the client's TCP connection.
@@ -154,8 +188,9 @@ mid-connect fails and retries.
 The relay checks the pass's `notAfter` while the link is up. Six hours
 before it, it sends `expiring`; at it, unless a `pass` message has arrived,
 it closes the link with the `refused` reason `expired`, sent as a final
-control frame. When a node learns that a pass was revoked (section 6), it
-closes that home's links at once.
+control frame. When a new trust bundle refuses a live link's pass (section
+6), the node closes that link at once with `refused`: `revoked` for a home or
+serial listed as revoked, `pass` for a signing key no longer listed.
 
 ### 3.8 One link per home
 
@@ -175,7 +210,11 @@ for 60 seconds, and on `draining`. A draining node first fails its readiness
 check and, after `drain_grace` (20 s, so DNS and any balancer have stopped
 sending to it), sends `draining` and HTTP/2 `GOAWAY` on every link and stops
 taking new connections. After `drain_timeout` (60 s) it closes what's left.
-A home that was told `draining` avoids that node's address for 5 minutes.
+A home that was told `draining` avoids that node's address for 5 minutes, and
+keeps the drained link open for the clients still on it until the node closes
+it (a home keeps at most 4 such links). A link told `draining` within 10
+seconds of its welcome counts as lost for backoff, so a node that drains every
+link at once can't hold its homes in a tight loop.
 
 ## 4. Passthrough
 
@@ -215,14 +254,29 @@ A pass is Althar Cloud's statement that a home may hold its relay name.
   whitespace, strings and numbers as `JSON.stringify` writes them (the same
   encoding as `@althar/access`'s signed access lists).
 - `owner.kind` is `organization` or `person` (`act_` id).
-- `regions` lists where the home may link, in the order its clients try them.
-  An organization that keeps its traffic in its region lists one.
-- A pass lasts 72 hours and the home renews it every 12 hours. It renews with
-  its own Althar Cloud credential, never with the relay key, so a copied relay
-  key can't renew itself. The 72 hours let links survive a long outage of
-  Althar Cloud; revocation (section 6) is what removes a home quickly.
+- `regions` lists where the home may link, in the order its clients try them:
+  the organization's region, then the other one, unless the organization keeps
+  its traffic in its region and lists one alone. Choosing that revokes the
+  passes that name another region, so its homes relink in its region.
+- A pass is valid from `notBefore` up to, not including, `notAfter`. Every
+  window in this protocol includes its start and excludes its end.
+- `kid` is opaque: a relay compares it for equality and reads nothing into its
+  form (`rk_<32 hex>` is Althar Cloud's choice). The key it names must have
+  been valid when the pass was issued: `from <= issuedAt < until`, as in
+  section 6.
+- A pass lasts 72 hours and the home renews it every 12 hours, when the relay
+  says `expiring`, and when a relay refuses it. It renews with its own Althar
+  Cloud credential, never with the relay key, so a copied relay key can't
+  renew itself. The 72 hours let links survive a long outage of Althar Cloud;
+  revocation (section 6) is what removes a home quickly.
 - The relay key's private half stays on the home, in the system's keychain
   where there is one.
+
+**Ed25519, strictly.** Every signature in this protocol (passes, bundles, the
+link's proof) is verified as RFC 8032 §5.1.7 says, with `S` below the group
+order and both encodings canonical, and refused when the public key or `R` is
+a point of small order. Althar Cloud refuses such a key when a home registers
+it, and the home refuses it as a relay key.
 
 ## 6. Trust
 
@@ -246,16 +300,26 @@ bundles**:
 - `sig` is the root's Ed25519 signature over `althar.relay-trust.v1\n`
   followed by `canonical(bundle)`.
 - `keys` are the pass-signing keys a pass's `kid` may name, each valid for
-  passes issued in its window. A rotation lists the old and new keys together
-  for at least 72 hours, the passes' lifetime.
+  passes issued in its window, `from <= issuedAt < until`. A rotation lists
+  the old and new keys together for at least 72 hours, the passes' lifetime. A
+  key that may have leaked is left out of the next bundle at once, so every
+  pass it signed is refused and its homes renew under another.
 - `revoked.homes` refuses every pass for a home: a removed computer, or a plan
   that lapsed. `revoked.serials` refuses single passes: a key rotation on the
-  home.
+  home. Each stays listed for as long as a pass it refuses could still be
+  taken (its `notAfter`, plus a few minutes for clocks), then drops out.
+- A bundle is in force from `issuedAt` up to, not including, `expiresAt`, and
+  lasts 7 days.
 - A node fetches the bundle from its configured URL every 30 seconds, accepts
   only a higher `seq` with a valid signature, and writes it atomically to disk
   before using it. It loads the stored bundle on start, so a restart never
-  forgets a revocation. A bundle lasts 7 days. With no unexpired bundle, a
-  node refuses new links (`trust`) and keeps serving the links it has.
+  forgets a revocation. With no bundle in force, a node refuses new links
+  (`trust`) and keeps serving the links it has.
+- `seq` only grows. Bundles are numbered one at a time, and a bundle lists
+  every change made before it was numbered. If Althar Cloud's database is ever
+  restored from a backup, its head is first set above the highest `seq` any
+  relay may hold (the highest published, plus a margin), or nodes refuse every
+  bundle until the count catches up.
 
 ## 7. Between nodes
 
@@ -300,8 +364,8 @@ authentication as its own listener, but they are not the same door:
   answer `404`. Pairing happens on the home's own network, or later through a
   confirmation on a device already trusted; the relay never introduces a
   device.
-- `Host` must be the home's relay name.
-- Limits are keyed by `althar-client`.
+- The TLS server name and `Host` must be one of the home's relay names.
+- Limits are keyed by `althar-client`, an IPv6 address by its /64.
 - The home tells its authenticated clients its relay names, in order, in
   `ConnectionInfo` and in new pairing codes, so devices paired before the
   relay was on learn them too.
