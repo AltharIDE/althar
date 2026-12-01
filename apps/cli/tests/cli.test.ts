@@ -1,4 +1,4 @@
-import type { LiveEvent } from '@althar/runtime'
+import type { ThreadSnapshot, WatchEvent } from '@althar/contracts'
 import { assert, describe, it } from '@effect/vitest'
 
 import { parseLine } from '../src/input'
@@ -88,138 +88,160 @@ describe('input', () => {
 })
 
 describe('the printer', () => {
-  const agent = (event: Extract<LiveEvent, { _tag: 'Agent' }>['event']): LiveEvent => ({ _tag: 'Agent', threadId: 't', event })
+  /** The thread as the API reads it, with only what the printer looks at. */
+  const thread = (given: { readonly session?: unknown; readonly attention?: unknown; readonly items?: unknown } = {}) =>
+    ({ threadId: 't', session: null, attention: [], items: [], ...given }) as unknown as ThreadSnapshot
+  const session = (more: Record<string, unknown> = {}) => ({ id: 's', agentId: 'codex', model: 'gpt-6-sol', turnEndedAt: null, ...more })
+  const streaming = (itemId: string, text: string, more: Record<string, unknown> = {}) =>
+    ({ _tag: 'Streaming', threadId: 't', itemId, sequence: 1, kind: 'agent_message', agentId: 'codex', text, ...more }) as WatchEvent
+  const thinking = (itemId: string, text: string) => streaming(itemId, text, { kind: 'agent_thought' })
+  const message = (id: string, text: string) => ({ id, kind: 'agent_message', content: { text } })
+  const tool = (id: string, title: string, status: string, declined = false) => ({
+    id,
+    kind: 'tool_call',
+    content: { title, status, declined },
+  })
+  const notice = (id: string, title: string, source: 'agent' | 'runtime', severity: 'info' | 'warning' | 'error') => ({
+    id,
+    kind: 'notice',
+    content: { source, severity, title, description: null },
+  })
+  const background = (left: ReadonlyArray<Record<string, unknown>>) =>
+    ({ _tag: 'Background', threadId: 't', background: left }) as WatchEvent
 
   it('streams the message, and gives everything else a line of its own', () => {
     const out = printer('t')
-    const events: ReadonlyArray<LiveEvent> = [
-      { _tag: 'SessionStarted', threadId: 't', sessionId: 's', agentId: 'codex', model: 'gpt-6-sol' },
-      { _tag: 'TurnStarted', threadId: 't', turnId: 'u' },
-      agent({ _tag: 'AgentThought', text: 'Hmm' }),
-      agent({ _tag: 'AgentThought', text: 'more' }),
-      agent({ _tag: 'AgentMessage', text: 'Hel' }),
-      agent({ _tag: 'AgentMessage', text: 'lo' }),
-      agent({ _tag: 'ToolCall', toolCallId: 'c', title: 'bun test', kind: 'execute', status: 'pending' }),
-      agent({ _tag: 'ToolCallUpdate', toolCallId: 'c', status: 'in_progress' }),
-      agent({ _tag: 'ToolCallUpdate', toolCallId: 'c', status: 'completed' }),
-      agent({ _tag: 'ToolCallUpdate', toolCallId: 'd', status: 'failed', title: 'make deploy' }),
-      agent({
-        _tag: 'Plan',
+    const plan = {
+      id: 'p',
+      kind: 'plan',
+      content: {
         entries: [
           { content: 'Write it', status: 'completed' },
           { content: 'Test it', status: 'pending' },
         ],
-      }),
-      agent({ _tag: 'Notice', severity: 'warning', title: 'Context is filling up' }),
-      agent({ _tag: 'AgentFailure', severity: 'error', classified: { failure: 'usage_limit', message: 'Out of quota' } }),
-      agent({ _tag: 'PermissionAnswered', toolCallId: 'd', decision: 'reject', optionId: 'decline', scope: 'once', stopsTurn: false }),
-      agent({ _tag: 'PermissionAnswered', toolCallId: 'e', decision: 'allow', optionId: null, scope: null, stopsTurn: true }),
-      agent({ _tag: 'Resumed', reason: 'x' }),
-      agent({ _tag: 'ModeChanged', modeId: 'plan', byAgent: true }),
-      agent({ _tag: 'ModeChanged', modeId: 'ask', byAgent: false }),
-      agent({ _tag: 'ContextUsage', used: 1, size: 2 }),
-      { _tag: 'TurnEnded', threadId: 't', turnId: 'u', state: 'failed', errorClass: 'usage_limit' },
-      { _tag: 'TurnEnded', threadId: 'other', turnId: 'v', state: 'completed' },
-      { _tag: 'Background', threadId: 't', background: [{ id: 'b', command: 'bun dev', url: null, startedAt: 'x', ended: null }] },
-      {
-        _tag: 'Background',
-        threadId: 't',
-        background: [{ id: 'b', command: 'bun dev', url: 'http://localhost:5173/', startedAt: 'x', ended: null }],
       },
-      {
-        _tag: 'Background',
-        threadId: 't',
-        background: [{ id: 'b', command: 'bun dev', url: 'http://localhost:5173/', startedAt: 'x', ended: null }],
-      },
-      {
-        _tag: 'Background',
-        threadId: 't',
-        background: [{ id: 'b', command: 'bun dev', url: 'http://localhost:5173/', startedAt: 'x', ended: { at: 'y', code: 1 } }],
-      },
-      {
-        _tag: 'Background',
-        threadId: 't',
-        background: [{ id: 'c', command: 'bun run seed', url: null, startedAt: 'x', ended: { at: 'y', code: null } }],
-      },
-      { _tag: 'SessionEnded', threadId: 't', sessionId: 's', state: 'completed' },
+    }
+    const done = [
+      { id: 'th', kind: 'agent_thought', content: { text: 'Hmm more' } },
+      message('m', 'Hello'),
+      tool('c', 'bun test', 'completed'),
+      tool('d', 'make deploy', 'failed', true),
+      plan,
+      notice('n1', 'Context is filling up', 'agent', 'warning'),
+      notice('n2', 'Out of quota', 'agent', 'error'),
+      notice('n3', 'The agent moved to its plan mode.', 'runtime', 'info'),
+      { id: 'u', kind: 'user_message', content: { text: 'go on' } },
+    ]
+    const said = [
+      out.read(thread({ session: session() })),
+      out.heard(thinking('th', 'Hmm')),
+      out.heard(thinking('th', ' more')),
+      out.heard(streaming('m', 'Hel')),
+      out.heard(streaming('m', 'lo', { offset: 3 })),
+      out.read(thread({ session: session(), items: [message('m', 'Hel'), tool('c', 'bun test', 'in_progress')] })),
+      out.read(thread({ session: session(), items: done })),
+      out.read(thread({ session: session(), items: done })),
+      out.read(thread({ session: session({ turnEndedAt: '2024-05-01T10:00:00.000Z' }), items: done })),
+      out.heard({ _tag: 'Changed', threadId: 't' } as WatchEvent),
+      out.heard({ _tag: 'PlanUsage' } as WatchEvent),
+      out.heard(streaming('elsewhere', 'Not here', { threadId: 'other' })),
+      out.heard(streaming('x', 'Not known', { kind: 'unknown' })),
+      out.heard(background([{ id: 'b', command: 'bun dev', url: null, startedAt: 'x', ended: null }])),
+      out.heard(background([{ id: 'b', command: 'bun dev', url: 'http://localhost:5173/', startedAt: 'x', ended: null }])),
+      out.heard(background([{ id: 'b', command: 'bun dev', url: 'http://localhost:5173/', startedAt: 'x', ended: null }])),
+      out.heard(background([{ id: 'b', command: 'bun dev', url: 'http://localhost:5173/', startedAt: 'x', ended: { at: 'y', code: 1 } }])),
+      out.heard(background([{ id: 'c', command: 'bun run seed', url: null, startedAt: 'x', ended: { at: 'y', code: null } }])),
+      out.read(thread({ items: done })),
+      out.read({ ...thread({ session: session({ id: 'other' }) }), threadId: 'other' }),
     ]
     assert.strictEqual(
-      events.map((event) => out.print(event)).join(''),
+      said.join(''),
       [
         '● codex (gpt-6-sol) started.',
         '· thinking',
         'Hello',
         '→ bun test',
         '  ✓ bun test',
+        '→ make deploy',
+        '  rejected',
         '  ✗ make deploy',
         'Plan:\n  ✓ Write it\n  · Test it',
         '! Context is filling up',
         '! Out of quota',
-        '  rejected (decline)',
-        '  allowed',
-        '  resumed after the rejection',
         '● The agent moved to its plan mode.',
-        '— failed (usage_limit)',
+        '— turn ended',
         '● bun dev answers at http://localhost:5173/',
         '● bun dev exited 1',
         '● bun run seed ended',
-        '● The session ended: completed.',
+        '● The session ended.',
         '',
       ].join('\n'),
     )
   })
 
+  it('writes each part of a message once, however it comes, and says another session taking over', () => {
+    const out = printer('t')
+    assert.strictEqual(out.read(thread({ items: [message('m', 'Hello world')] })), 'Hello world')
+    assert.strictEqual(out.heard(streaming('m', ' world')), '')
+    assert.strictEqual(out.heard(streaming('m', ' world!', { offset: 5 })), '!')
+    assert.strictEqual(out.read(thread({ session: session() })), '\n● codex (gpt-6-sol) started.\n')
+    assert.strictEqual(
+      out.read(thread({ session: session({ id: 'next', agentId: 'claude-code', model: null }) })),
+      '● The session ended.\n● claude-code started.\n',
+    )
+  })
+
+  it('says a session started here once, on the agent and model asked for', () => {
+    const out = printer('t')
+    assert.strictEqual(out.started('', 'codex'), '')
+    assert.strictEqual(out.started('s', 'codex', 'gpt-6-sol'), '● codex (gpt-6-sol) started.\n')
+    assert.strictEqual(out.read(thread({ session: session({ model: 'gpt-6-sol-2026' }) })), '')
+    assert.strictEqual(out.started('s', 'codex'), '')
+  })
+
   it('remembers the question waiting, until it is answered or withdrawn', () => {
     const out = printer('t')
+    const asked = { id: 'a', kind: 'permission', title: 'make deploy', reason: 'Deploying or publishing always asks.' }
     assert.strictEqual(
-      out.print({
-        _tag: 'AttentionNeeded',
-        threadId: 't',
-        attentionId: 'a',
-        title: 'make deploy',
-        reason: 'Deploying or publishing always asks.',
-      }),
+      out.read(thread({ attention: [asked] })),
       '? make deploy\n  Deploying or publishing always asks. Answer with /allow or /reject [reason].\n',
     )
     assert.strictEqual(out.waiting, 'a')
-    assert.strictEqual(out.print({ _tag: 'AttentionClosed', threadId: 't', attentionId: 'b', outcome: 'answered' }), '')
+    assert.strictEqual(out.read(thread({ attention: [asked] })), '')
     assert.strictEqual(out.waiting, 'a')
-    assert.strictEqual(
-      out.print({ _tag: 'AttentionClosed', threadId: 't', attentionId: 'a', outcome: 'withdrawn' }),
-      '? The question was withdrawn.\n',
-    )
+    assert.strictEqual(out.read(thread()), '? The question was withdrawn.\n')
     assert.isUndefined(out.waiting)
-    out.print({ _tag: 'AttentionNeeded', threadId: 't', attentionId: 'c', title: 'x', reason: 'y' })
-    assert.strictEqual(out.print({ _tag: 'AttentionClosed', threadId: 't', attentionId: 'c', outcome: 'answered' }), '')
+    out.read(thread({ attention: [{ ...asked, id: 'c' }] }))
+    assert.strictEqual(out.answered('c', 'allow'), '  allowed\n')
+    assert.strictEqual(out.read(thread()), '')
     assert.isUndefined(out.waiting)
+    out.read(thread({ attention: [{ ...asked, id: 'd' }] }))
+    assert.strictEqual(out.answered('d', 'reject'), '')
+    assert.strictEqual(out.read(thread()), '')
   })
 
   it('tracks unanswered calls when several arrive in the same thread', () => {
     const out = printer('t')
-    const ask = (attentionId: string) =>
-      out.print({ _tag: 'AttentionNeeded', threadId: 't', attentionId, title: `Check ${attentionId}`, reason: 'This action asks.' })
-    const close = (attentionId: string, outcome: 'answered' | 'withdrawn') =>
-      out.print({ _tag: 'AttentionClosed', threadId: 't', attentionId, outcome })
-
-    ask('first')
-    ask('second')
-    ask('third')
-    close('second', 'withdrawn')
+    const ask = (id: string) => ({ id, kind: 'permission', title: `Check ${id}`, reason: 'This action asks.' })
+    out.read(thread({ attention: [ask('first'), ask('second'), ask('third')] }))
+    out.read(thread({ attention: [ask('first'), ask('third')] }))
     assert.strictEqual(out.waiting, 'third')
-    assert.include(close('third', 'answered'), 'Check first')
+    out.answered('third', 'allow')
+    assert.include(out.read(thread({ attention: [ask('first')] })), 'Check first')
     assert.strictEqual(out.waiting, 'first')
-    close('first', 'answered')
+    out.answered('first', 'allow')
+    out.read(thread())
     assert.isUndefined(out.waiting)
   })
 
   it('starts a line after a streamed message, and says the session started without a model', () => {
     const out = printer('t')
-    out.print(agent({ _tag: 'AgentMessage', text: 'Done' }))
-    assert.strictEqual(out.print(agent({ _tag: 'AgentThought', text: 'Hmm' })), '\n· thinking')
-    assert.strictEqual(out.print(agent({ _tag: 'AgentMessage', text: 'Ok' })), '\nOk')
-    assert.strictEqual(out.print({ _tag: 'SessionStarted', threadId: 't', sessionId: 's', agentId: 'codex' }), '\n● codex started.\n')
-    out.print(agent({ _tag: 'AgentThought', text: 'Hmm' }))
-    assert.strictEqual(out.print(agent({ _tag: 'ToolCall', toolCallId: 'x', title: 'ls', kind: 'execute', status: 'pending' })), '\n→ ls\n')
+    out.heard(streaming('m', 'Done'))
+    assert.strictEqual(out.heard(thinking('th', 'Hmm')), '\n· thinking')
+    assert.strictEqual(out.heard(streaming('m2', 'Ok')), '\nOk')
+    assert.strictEqual(out.read(thread({ session: session({ model: null }) })), '\n● codex started.\n')
+    assert.strictEqual(out.heard(thinking('th2', 'Hmm')), '· thinking')
+    assert.strictEqual(out.read(thread({ session: session({ model: null }), items: [tool('x', 'ls', 'pending')] })), '\n→ ls\n')
   })
 })
 import { join } from 'node:path'

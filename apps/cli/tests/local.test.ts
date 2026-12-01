@@ -1,0 +1,94 @@
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { agents, type AgentDefinition } from '@althar/provider-adapters'
+import { codexLikeMeanings, fakeAgent } from '@althar/provider-adapters/testing'
+import { Agents } from '@althar/runtime'
+import { removeTreeSync } from '@althar/testing'
+import { until } from '@althar/testing/effect'
+import { assert, it } from '@effect/vitest'
+import { Effect, Fiber, Layer, Queue } from 'effect'
+
+import { localSession, startLocal } from '../src/local'
+
+/** Claude Code's entry, signed in, led by the scripted fake agent in this process, with no sandbox or service of its own to look for. */
+const claude = (home: string): AgentDefinition => {
+  const { service: _service, contains: _contains, ready: _ready, upFront: _upFront, ...real } = agents['claude-code']
+  return {
+    ...real,
+    modes: { ask: 'ask', readOnly: 'read-only', reader: 'read-only' },
+    options: { mode: 'mode', model: 'model', effort: 'effort' },
+    signIn: { status: () => ({ command: 'true', args: [] }), read: () => true, paidBy: () => 'plan', login: real.signIn.login },
+    home: { variable: 'ALTHAR_FAKE_HOME', usual: () => home, shared: () => [] },
+    permissions: codexLikeMeanings,
+    permissionJudge: { sessionMeta: { fake: { tools: [] } } },
+  }
+}
+
+it.live('opens the folder, starts the task and its agent through the API, and says what happens as the person talks to it', () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const root = mkdtempSync(join(tmpdir(), 'althar-cli-local-'))
+      yield* Effect.addFinalizer(() => Effect.sync(() => removeTreeSync(root)))
+      const repository = join(root, 'meridian')
+      execFileSync('git', ['init', '--quiet', '-b', 'main', repository])
+      execFileSync('git', [
+        '-C',
+        repository,
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@althar.test',
+        'commit',
+        '--allow-empty',
+        '-qm',
+        'Start',
+      ])
+      const started = yield* startLocal({
+        database: ':memory:',
+        worktreeRoot: join(root, 'worktrees'),
+        appVersion: 'test',
+        deviceName: 'fixture',
+        agents: Layer.succeed(
+          Agents,
+          Agents.from([{ definition: claude(join(root, 'home')), transport: () => ({ _tag: 'InProcess', agent: fakeAgent() }) }]),
+        ),
+      })
+      const lines = yield* Queue.unbounded<string>()
+      let said = ''
+      const saying = Effect.sync(() => said)
+      const session = yield* Effect.forkScoped(
+        localSession(
+          started,
+          { folder: repository, task: 'Say hello', agent: 'claude-code' },
+          {
+            lines,
+            write: (text) => {
+              said += text
+            },
+          },
+          (agentId) => (agentId === 'claude-code' ? Effect.void : Effect.fail(`There is no agent ${agentId}.`)),
+        ),
+      )
+      yield* until(saying, (text) => text.includes('● claude-code'), 'the session to start')
+      assert.match(said, /Project meridian, .*meridian\n/)
+      assert.match(said, /Task "Say hello" in .+, on .+\n/)
+
+      Queue.offerUnsafe(lines, 'hello')
+      yield* until(saying, (text) => text.includes('Hello'), 'the agent to answer')
+      for (const line of ['', '/help', '/dance', '/allow', '/agent nobody', '/model large']) Queue.offerUnsafe(lines, line)
+      yield* until(saying, (text) => text.includes('! There is no agent nobody.'), 'the lines to be read')
+      assert.include(said, 'There is no /dance.')
+      assert.include(said, 'No question is waiting.')
+
+      Queue.offerUnsafe(lines, '/stop')
+      yield* until(saying, (text) => text.includes('● The session ended.'), 'the session to end')
+      Queue.offerUnsafe(lines, '/interrupt anyone there?')
+      yield* until(saying, (text) => text.includes('No agent is running; your message waits for one.'), 'the message to wait')
+      Queue.offerUnsafe(lines, '/quit')
+      yield* Fiber.join(session)
+    }),
+  ),
+)
