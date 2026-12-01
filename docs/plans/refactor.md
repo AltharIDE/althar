@@ -620,10 +620,10 @@ process (3.7).
   `tests/serverKeepers.test.ts` hold per agent, as the runtime took each
   branch by its id. `althar/no-agent-ids` refuses an agent's id, as the
   registry writes it or `claude`, compared, asked with `in`, looked for in
-  a list or a set, or keyed on in the runtime's `src`, but in other tools'
-  work, whose ids (`OtherTool`) name the tools whose stores Althar reads;
-  the names agents credit themselves by in commits say why on their two
-  lines. A regex and a string's start or end are left alone, as a model's
+  a list or a set, or keyed on in the runtime's `src`; the lines that name
+  Claude Code and Codex as other tools, whose stores Althar reads
+  (`OtherTool`, in `elsewhere/`), and the names agents credit themselves by
+  in commits say why on their own. A regex and a string's start or end are left alone, as a model's
   name and a program's path share an agent's. Along the way, a sign-in to
   another host forgets that account's agent's models, where it named
   Copilot. Left: OpenCode's providers' plans in the runtime, which compares

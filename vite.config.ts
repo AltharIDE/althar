@@ -82,11 +82,6 @@ export default defineConfig({
         files: ['packages/runtime/src/**'],
         rules: { 'althar/no-agent-ids': 'error' },
       },
-      /* Other tools' work names the tools whose stores Althar reads, Codex and Claude Code among them, by their own ids (`OtherTool`). */
-      {
-        files: ['packages/runtime/src/elsewhere/**', 'packages/runtime/src/Elsewhere.ts'],
-        rules: { 'althar/no-agent-ids': 'off' },
-      },
       /*
        * The kit's modules import down its layers, and its areas of parts don't import each other (packages/ui/ARCHITECTURE.md,
        * "Layers"; lint/layers.js, packages/ui/layers.js).

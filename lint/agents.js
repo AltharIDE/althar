@@ -18,10 +18,9 @@ import { defineRule } from 'vite-plus/lint/plugins'
  * as often as not (`claude-…`, `codex-mini`), and a program's path names its package. Where an id is no agent's
  * difference, the line says why with `oxlint-disable-next-line althar/no-agent-ids`:
  *
- * - the names agents credit themselves by in commits (credit.ts), any agent's, whether Althar runs it or not.
- *
- * Other tools' work (`Elsewhere.ts`, `elsewhere/`) names the tools whose stores Althar reads, Codex and Claude Code
- * among them, by the contract's `OtherTool`: it is left out where the rule is turned on (vite.config.ts).
+ * - the names agents credit themselves by in commits (credit.ts), any agent's, whether Althar runs it or not;
+ * - Claude Code and Codex as other tools, whose stores Althar reads and whose worktrees it brings in, by the contract's
+ *   `OtherTool` (`elsewhere/places.ts`, `elsewhere/look.ts`): where each keeps its store, and Codex naming its worktrees.
  */
 
 /** The agents' ids, as the registry names them (packages/provider-adapters/src/registry.ts), and `claude`, the person's Claude Code. */
