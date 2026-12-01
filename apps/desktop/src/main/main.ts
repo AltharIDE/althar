@@ -200,6 +200,7 @@ const attention = startAttention({
   homeOf: (id) => homeKeyOf(id),
   openThread: (threadId) => windows.openThread(threadId),
   openHomeThread: (homeId, threadId) => windows.openHomeThread(homeId, threadId),
+  homeName: (homeId) => windows.homeName(homeId),
   working: (now) => updates.working(now),
   waiting: (count) => edge.waiting(count),
 })

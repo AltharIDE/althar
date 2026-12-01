@@ -26,6 +26,8 @@ export interface AttentionOptions {
   readonly openThread: (threadId: string) => void
   /** Brings a home's window forward on a thread of the home's, as a notification of the home's clicked asks. */
   readonly openHomeThread: (homeId: string, threadId: string) => void
+  /** A home's name, as the person keeps it here, by its identity: what its notifications start with. */
+  readonly homeName: (homeId: string) => string | undefined
   /** Whether work runs, for updates: nothing restarts into one while it does. */
   readonly working: (now: boolean) => void
   /** How many things wait, for the edge's mark. */
@@ -53,6 +55,8 @@ export const startAttention = (options: AttentionOptions) => {
   /**
    * A notification of what a runtime says needs the person, of a kind they want told: unless they are looking at a window
    * on that runtime's home (`local` for this computer's), where it shows already. Pressed, it opens the thread there.
+   * One of a home's starts with the home's name as the person keeps it, which the home doesn't say: a home can't pass one
+   * of its own off as this computer's.
    */
   const notify = (event: AttentionEvent, home: string, open: (threadId: string) => void) => {
     if (event._tag !== 'Nudge' || typeof event.title !== 'string' || typeof event.body !== 'string' || typeof event.threadId !== 'string')
@@ -65,7 +69,8 @@ export const startAttention = (options: AttentionOptions) => {
     )
       return
     const { threadId } = event
-    const notification = new Notification({ title: event.title, body: event.body, ...soundOf(preferences.now()) })
+    const title = home === 'local' ? event.title : `${options.homeName(home) ?? 'Another computer'}: ${event.title}`
+    const notification = new Notification({ title, body: event.body, ...soundOf(preferences.now()) })
     notification.on('click', () => {
       shown.drop(threadId, notification)
       open(threadId)
