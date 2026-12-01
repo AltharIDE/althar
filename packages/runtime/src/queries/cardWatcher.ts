@@ -3,6 +3,7 @@ import { Cause, Deferred, Duration, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { Ledger } from '@althar/persistence-sqlite'
 
+import { Background } from '../Background'
 import { putProjection } from '../boardProjections'
 import { callsIn } from './calls'
 import { type Cards, onHome } from './cards'
@@ -127,10 +128,11 @@ export const watchCards = (
     let at = yield* Effect.orElseSucceed(run(cursor), () => 0)
     // What moved before is no kept card's: none was kept yet.
     feed.readTo = at
-    yield* Effect.forkScoped(
+    yield* (yield* Background).run('Queries.cards', (loop) =>
       Effect.gen(function* () {
         // Where each task stands, read whole once before any change is worked out: what counts what waits waits for it.
         yield* run(Effect.map(homeTasks(true), (read) => read.tasks.forEach((task) => standing.set(task.taskId, task)))).pipe(
+          loop.round,
           Effect.catchCause((cause) =>
             Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning('Could not read where the tasks stand', cause),
           ),
@@ -139,8 +141,8 @@ export const watchCards = (
         // Changes are gathered for a moment, so a burst works each card out once.
         const round = Effect.gen(function* () {
           yield* projections.wait(grown)
-          yield* Effect.sleep(CARDS_GATHER)
-          at = yield* run(cardsMoved(ledger, at))
+          yield* loop.sleep(CARDS_GATHER)
+          at = yield* loop.round(run(cardsMoved(ledger, at)))
         })
         yield* Effect.forever(
           round.pipe(
