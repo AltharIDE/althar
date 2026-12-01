@@ -4,12 +4,12 @@ Each counted measure in .github/measures.json is something a refactor brings dow
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
 that sleep on the real clock, the places that write a node attempt's, an attention request's, a task's or a run's
 state, its forks that don't start by name through its registry of background work, its listeners on Live, the
-reads in its queries that run on the store's writer, the places the fake agent reads Althar's own words to know what
-to do, the desktop client's methods written by hand, the window's features' imports of each other, and the window's
-presses that still wait on an answer (docs/decisions/foundations.md, "What CI gates"). Run on a pull request as
-merged with main, and on a merge-queue group as it will land, this refuses a count above main's baseline, and a
-baseline the file raises: a pull request may lower a baseline, never raise it. A count below its baseline is a
-warning, which `--update` settles. It reads only the tree and, for the baselines, main's file.
+reads in its queries that run on the store's writer, the errors it sends with no code, the places the fake agent reads
+Althar's own words to know what to do, the desktop client's methods written by hand, the window's features' imports of
+each other, and the window's presses that still wait on an answer (docs/decisions/foundations.md, "What CI gates").
+Run on a pull request as merged with main, and on a merge-queue group as it will land, this refuses a count above
+main's baseline, and a baseline the file raises: a pull request may lower a baseline, never raise it. A count below its
+baseline is a warning, which `--update` settles. It reads only the tree and, for the baselines, main's file.
 
   python3 .github/scripts/measures.py [--base REV] [--update]
 
@@ -61,6 +61,11 @@ WAITS = re.compile(r'(?:eslint|oxlint)-disable(?:-next-line|-line)?\s+[^\n]*\bal
 WRITTEN = re.compile(r'\bconst\s+written\b[^=]*=\s*')
 # A property at the start of its line, as the formatter puts each of a long object's.
 PROPERTY = re.compile(r'^\s*[A-Za-z_$][\w$]*\s*:', re.M)
+# An error the runtime makes for a client itself; and where it says the errors the person can put right, and their codes.
+API_ERROR = re.compile(r'\bnew\s+ApiError\(')
+EXPECTED = re.compile(r'\bexport\s+const\s+expected\s*=\s*new\s+Set\(\[(.*?)\]\)', re.S)
+WORDS_FILE = 'words.ts'
+CODES_FILE = 'errorCodes.ts'
 # A fork of the runtime's own, called or passed to pipe; those in the registry that starts background work by name don't count.
 FORK = re.compile(r'\bEffect\.(?:fork(?:Scoped|In|Child|Detach)|runFork(?:With)?)\b')
 REGISTRY = 'Background.ts'
@@ -213,6 +218,29 @@ def keys(source, start):
     return ''.join(said) + '}'
 
 
+def arguments(source, start):
+    """What the call whose `(` is at `start` is given: all of it, to its closing parenthesis."""
+    depth = 0
+    for at in range(start, len(source)):
+        depth += {'(': 1, ')': -1}.get(source[at], 0)
+        if depth == 0:
+            return source[start + 1:at]
+    return source[start + 1:]
+
+
+def uncoded(sources):
+    """The ApiErrors the runtime makes with no code, and the errors the person can put right that it gives none."""
+    made = 0
+    for source in sources.values():
+        # Strings and comments apart: `code` in words isn't a code given.
+        bare = LITERALS.sub(lambda literal: "''" if literal.group(0)[0] in '\'"`' else '', source)
+        made += sum(not re.search(r'\bcode\b', arguments(bare, match.end() - 1)) for match in API_ERROR.finditer(bare))
+    expected = EXPECTED.search(sources.get(WORDS_FILE, ''))
+    reasons = set(re.findall(r"'(\w+)'", expected.group(1))) if expected else set()
+    coded = set(re.findall(r"'([A-Z]\w*)'", sources.get(CODES_FILE, '')))
+    return made, len(reasons - coded)
+
+
 def state_writers(sources):
     """Per table, the places that write its state: through `change('<table>', id, {…})`, an UPDATE's SET or a `move`."""
     counts = dict.fromkeys(STATES.values(), 0)
@@ -253,6 +281,7 @@ def count(tree):
     sizes = cycles(runtime)
     live, effect, sleeping = live_tests(tree.sources(RUNTIME_TESTS, tests=True))
     hosts, agents = compared(CODE_HOSTS), compared(AGENTS)
+    made, worded = uncoded(runtime)
     found = {
         'runtime-cycle-files': (sum(sizes), {'sizes': sizes}),
         'runtime-largest-cycle': (sizes[0] if sizes else 0, {}),
@@ -263,6 +292,7 @@ def count(tree):
         'runtime-unnamed-forks': (sum(len(FORK.findall(source)) for path, source in runtime.items() if path != REGISTRY), {}),
         'runtime-live-listeners': (sum(len(LISTENS.findall(source)) for path, source in runtime.items() if path != LIVE), {}),
         'runtime-writer-reads': (sum(len(WRITER_READ.findall(source)) for path, source in runtime.items() if path.startswith(QUERIES)), {}),
+        'runtime-uncoded-errors': (made + worded, {'made': made, 'worded': worded}),
         'fake-agent-reads': (reads(tree.sources(FAKE), [*runtime.values(), *(source for path, source in tree.sources(ADAPTERS).items()
                                                                               if not path.startswith('testing/'))]), {}),
     }

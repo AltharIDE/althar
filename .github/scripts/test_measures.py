@@ -170,6 +170,7 @@ class Counts(unittest.TestCase):
             'runtime-unnamed-forks': 2,
             'runtime-live-listeners': 2,
             'runtime-writer-reads': 2,
+            'runtime-uncoded-errors': 0,
             'fake-agent-reads': 0,
         })
 
@@ -188,6 +189,23 @@ class Counts(unittest.TestCase):
 
     def test_counts_where_the_fake_agent_reads_althars_words(self):
         self.assertEqual(Tree({**RUNTIME, **FAKE}).count()['fake-agent-reads'], 3)
+
+    def test_counts_the_errors_the_runtime_sends_with_no_code(self):
+        tree = {
+            # Of three reasons the person can put right, two have codes.
+            'packages/runtime/src/words.ts': "export const expected = new Set([\n  'NotFound',\n  'TaskRefused',\n  'NotARepository',\n])",
+            'packages/runtime/src/errorCodes.ts': "switch (tag) { case 'NotFound': return {} }\nconst BARE = ['TaskRefused'] as const",
+            # Two made with none, a code only in words among them; one given its code, one made of one, and a comment's, don't count.
+            'packages/runtime/src/api/home.ts': "\n".join([
+                "return yield* new ApiError({ reason: 'Invalid', message: 'Say which (one).' })",
+                "Effect.fail(new ApiError(code === undefined ? said : { ...said, code }))",
+                "// A comment of a new ApiError( made otherwise.",
+                "return yield* codedError({ _tag: 'Forbidden', why: 'admin' })",
+                "const told = new ApiError({ reason: 'Other', message: 'Its code is wrong.' })",
+            ]),
+        }
+        found = measures.count(measures.Tree(Tree(tree).root))
+        self.assertEqual(found['runtime-uncoded-errors'], (3, {'made': 2, 'worded': 1}))
 
     def test_counts_the_methods_the_desktop_client_writes_by_hand(self):
         self.assertEqual(Tree({**RUNTIME, **CLIENT}).count()['desktop-client-methods'], 4)
