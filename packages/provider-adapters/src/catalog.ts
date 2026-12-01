@@ -3,7 +3,7 @@ import { basename, join } from 'node:path'
 
 import { z } from 'zod'
 
-import type { AgentDefinition } from './registry'
+import { type AgentDefinition, PLAIN_STRATEGY } from './registry'
 
 /** A connection chosen by the person. Commands are executable/argv pairs, never shell text. */
 export interface AcpConnection {
@@ -245,5 +245,6 @@ export const externalDefinition = (connection: AcpConnection): AgentDefinition =
       'One existing sign-in; sign in with the agent’s own tools.',
       'Althar-selected skills and permission judging are unavailable.',
     ],
+    strategy: PLAIN_STRATEGY,
   }
 }
