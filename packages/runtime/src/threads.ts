@@ -34,7 +34,7 @@ import { diagnosticIn, diagnosticOf, printedFields } from './diagnostics'
 import { commandIn, essentials, stoppedIn } from './toolCalls'
 import { changeLinesWords } from './issueChangeWords'
 import { change, timestamp } from './records'
-import { contentOf, type ItemContent, storedOf } from './itemContent'
+import { contentOf, type ItemContent, storedOf, subjectOf } from './itemContent'
 import { indexThread } from './searchRows'
 import { mcpActOf } from './mcpActs'
 import { toolCallMoved } from './toolMoves'
@@ -175,11 +175,11 @@ export const addItem = <K extends ItemKind>(
     yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* sql`
-          INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, delivery_id, provider_session_id, tool_call_id, content, created_at)
+          INSERT INTO thread_items (id, project_id, thread_id, sequence, kind, user_input_id, delivery_id, provider_session_id, tool_call_id, content, subject_id, created_at)
           VALUES (${id}, ${place.projectId}, ${place.threadId},
             (SELECT coalesce(max(sequence), 0) + 1 FROM thread_items WHERE thread_id = ${place.threadId}),
             ${kind}, ${links.userInputId ?? null}, ${place.deliveryId ?? null}, ${place.sessionId ?? null}, ${links.toolCallId ?? null},
-            ${storedOf(kind, content)}, ${yield* timestamp})`
+            ${storedOf(kind, content)}, ${subjectOf(kind, content)}, ${yield* timestamp})`
         yield* ledger.notify({ projectId: place.projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: 1 })
         // What the person asks of a task, and what its lead reports, are what it is found by.
         if (kind === 'user_message' || kind === 'step_result') yield* indexThread(place.threadId)
@@ -227,7 +227,7 @@ export const updateItem = <K extends ItemKind>(projectId: ProjectId, id: string,
             ? []
             : yield* sql<{ threadId: string; kind: string; status: unknown }>`
                 SELECT thread_id, kind, json_extract(content, '$.status') AS status FROM thread_items WHERE id = ${id}`
-        const revision = yield* change('thread_items', id, { content: storedOf(kind, content) })
+        const revision = yield* change('thread_items', id, { content: storedOf(kind, content), subjectId: subjectOf(kind, content) })
         yield* ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: id, aggregateRevision: revision })
         return was !== undefined && was.kind === 'tool_call' && was.status !== status ? was.threadId : null
       }),
@@ -1166,16 +1166,16 @@ export const transcriptLines = (threadId: string, options: Saying = {}) =>
       askedState: string | null
     }>`
       SELECT i.kind, i.content, s.agent_id,
-        (SELECT k.slug || ': ' || k.title FROM tasks k WHERE k.id = json_extract(i.content, '$.taskId')) AS task,
+        (SELECT k.slug || ': ' || k.title FROM tasks k WHERE i.kind = 'task' AND k.id = i.subject_id) AS task,
         (SELECT d.title || ' (' || d.state || CASE WHEN d.issue_key IS NULL THEN '' ELSE ', ' || d.issue_key || ' ' || d.issue_url END || ')'
-          FROM issue_drafts d WHERE d.id = json_extract(i.content, '$.draftId')) AS draft,
+          FROM issue_drafts d WHERE i.kind = 'issue_draft' AND d.id = i.subject_id) AS draft,
         (SELECT 'of #' || r.number || ', suggesting ' || r.suggested || ' (' || r.state || CASE WHEN r.review_url IS NULL THEN '' ELSE ', ' || r.review_url END || ')'
-          FROM review_drafts r WHERE i.kind = 'review_draft' AND r.id = json_extract(i.content, '$.draftId')) AS review,
-        (SELECT c.state FROM issue_changes c WHERE i.kind = 'issue_changes' AND c.id = json_extract(i.content, '$.changesId')) AS changes,
+          FROM review_drafts r WHERE i.kind = 'review_draft' AND r.id = i.subject_id) AS review,
+        (SELECT c.state FROM issue_changes c WHERE i.kind = 'issue_changes' AND c.id = i.subject_id) AS changes,
         a.payload AS asked, a.state AS asked_state
       FROM thread_items i
       LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
-      LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = json_extract(i.content, '$.attentionId')
+      LEFT JOIN attention_requests a ON i.kind = 'question' AND a.id = i.subject_id
       WHERE i.thread_id = ${threadId} AND i.undone_at IS NULL${
         options.waiting === false
           ? sql` AND NOT EXISTS (SELECT 1 FROM user_inputs u WHERE u.id = i.user_input_id AND u.state IN ('queued', 'noted'))`

@@ -702,8 +702,8 @@ export const threadReads = (
         askerAgentId: string | null
         askerModel: string | null
       }>`
-        SELECT a.id, a.kind, a.payload, a.created_at, (SELECT agent_id FROM provider_sessions WHERE id = json_extract(a.payload, '$.sessionId')) AS asker_agent_id,
-          (SELECT model FROM provider_sessions WHERE id = json_extract(a.payload, '$.sessionId')) AS asker_model
+        SELECT a.id, a.kind, a.payload, a.created_at, (SELECT agent_id FROM provider_sessions WHERE id = a.provider_session_id) AS asker_agent_id,
+          (SELECT model FROM provider_sessions WHERE id = a.provider_session_id) AS asker_model
         FROM attention_requests a WHERE a.task_id = ${head.taskId} AND a.state = 'open' ORDER BY a.created_at`
       // Since when the step it is on has run, or been held.
       const [onStep] = yield* sql<{ admittedAt: string }>`

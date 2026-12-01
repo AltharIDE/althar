@@ -202,7 +202,7 @@ export const releaseSession = (sessionId: string, options: { readonly questions:
     const [open] = yield* sql<{ count: number }>`
       SELECT count(*) AS count FROM attention_requests a LEFT JOIN permission_requests r ON r.id = a.permission_request_id
       WHERE a.state = 'open' AND coalesce(json_extract(a.payload, '$.setAside'), 0) != 1 AND (r.provider_session_id = ${sessionId}
-        OR (${options.questions ? 1 : 0} = 1 AND a.kind = 'question' AND json_extract(a.payload, '$.sessionId') = ${sessionId}))`
+        OR (${options.questions ? 1 : 0} = 1 AND a.kind = 'question' AND a.provider_session_id = ${sessionId}))`
     if ((open?.count ?? 0) === 0) yield* moveSession(sessionId, 'active')
   })
 

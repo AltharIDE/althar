@@ -1,0 +1,125 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import type { ProjectId } from '@althar/domain'
+import { Database } from '@althar/persistence-sqlite'
+import { assert, describe, it } from '@effect/vitest'
+import { Duration, Effect, Layer } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { postCard } from '../src/cards'
+import { Coordinator } from '../src/Coordinator'
+import { Projects } from '../src/Projects'
+import { Queries } from '../src/Queries'
+import * as Runtime from '../src/Runtime'
+import { repository, runtime } from './support'
+
+/*
+ * A store the release before this made, read by this one: its keys kept only
+ * in JSON, which migration 0110 moves to columns as it opens, and its items
+ * read through their kinds' schemas (itemContent.ts).
+ */
+
+/** What 0110 added, taken away again, as the store stood before it ran. */
+const BEFORE_0110 = [
+  'DROP INDEX thread_items_by_subject',
+  'ALTER TABLE thread_items DROP COLUMN subject_id',
+  "CREATE INDEX thread_items_task_cards ON thread_items (json_extract(content, '$.taskId')) WHERE kind = 'task'",
+  'DROP INDEX attention_requests_by_thread',
+  'DROP INDEX attention_requests_by_session',
+  'ALTER TABLE attention_requests DROP COLUMN thread_id',
+  'ALTER TABLE attention_requests DROP COLUMN provider_session_id',
+  'DELETE FROM schema_migrations WHERE migration_id = 110',
+]
+
+describe('a store the release before made', () => {
+  it.live('shows its task’s card and the question in the coordinator’s thread, and the call that waits on the person', () =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => mkdtempSync(join(tmpdir(), 'althar-before-'))),
+      (directory) =>
+        Effect.gen(function* () {
+          const database = join(directory, 'profile.sqlite')
+          const layer = () => Queries.layer.pipe(Layer.provideMerge(runtime(database, {}, { countdown: Duration.hours(1) })))
+          // A project, its coordinator's thread and a draft, whose card the thread shows.
+          const made = yield* Effect.gen(function* () {
+            const projects = yield* Projects
+            const project = yield* projects.open({ envelope: yield* Runtime.envelope('project.open', {}), path: repository() })
+            const threadId = yield* (yield* Coordinator).thread(project.projectId)
+            const task = yield* projects.createTask({
+              envelope: yield* Runtime.envelope('task.create', {}),
+              projectId: project.projectId,
+              title: 'Retry checkout',
+              draft: true,
+            })
+            yield* postCard(project.projectId as ProjectId, task.taskId)
+            return { projectId: project.projectId, threadId, taskId: task.taskId }
+          }).pipe(Effect.provide(Layer.fresh(layer())))
+
+          // As the release before kept it: the card's task, and a question's call, thread and session, only in their JSON.
+          const attentionId = `attn_${'a'.repeat(32)}`
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            for (const statement of BEFORE_0110) yield* sql.unsafe(statement)
+            const [last] = yield* sql<{ sequence: number; createdAt: string }>`
+              SELECT max(sequence) AS sequence, max(created_at) AS created_at FROM thread_items WHERE thread_id = ${made.threadId}`
+            const createdAt = last?.createdAt ?? '2026-11-30T10:00:00.000Z'
+            const fields = [{ id: 'region', question: 'Which region?', type: 'text', options: [], multiple: false, required: true }]
+            const itemId = `item_${'b'.repeat(32)}`
+            yield* sql`INSERT INTO thread_items ${sql.insert({
+              id: itemId,
+              projectId: made.projectId,
+              threadId: made.threadId,
+              sequence: (last?.sequence ?? 0) + 1,
+              kind: 'question',
+              // A field it kept of another shape is read as absent, not as a broken question.
+              content: JSON.stringify({ attentionId, message: 'Where should it run?', toolCallId: 7, fields }),
+              createdAt,
+            })}`
+            yield* sql`INSERT INTO attention_requests ${sql.insert({
+              id: attentionId,
+              projectId: made.projectId,
+              kind: 'question',
+              payload: JSON.stringify({
+                threadId: made.threadId,
+                sessionId: '',
+                itemId,
+                toolCallId: null,
+                message: 'Where should it run?',
+                fields,
+              }),
+              state: 'open',
+              createdAt,
+            })}`
+          }).pipe(Effect.provide(Layer.fresh(Database.layer({ filename: database }))))
+
+          // This release opens it, and reads what it finds by the columns the keys moved to.
+          yield* Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const queries = yield* Queries
+            const [card] = yield* sql<{ subjectId: string | null }>`
+              SELECT subject_id FROM thread_items WHERE thread_id = ${made.threadId} AND kind = 'task'`
+            assert.strictEqual(card?.subjectId, made.taskId)
+            const { items } = yield* queries.coordinator(made.projectId)
+            const shown = items.flatMap((item): ReadonlyArray<Readonly<Record<string, unknown>>> =>
+              item.kind === 'task'
+                ? [{ kind: item.kind, taskId: item.content.taskId }]
+                : item.kind === 'question'
+                  ? [{ kind: item.kind, state: item.content.state, message: item.content.message, toolCallId: item.content.toolCallId }]
+                  : [],
+            )
+            assert.deepStrictEqual(shown, [
+              { kind: 'task', taskId: made.taskId },
+              { kind: 'question', state: 'open', message: 'Where should it run?', toolCallId: null },
+            ])
+            const { calls } = yield* queries.waiting
+            assert.deepInclude(
+              calls.map((call) => ({ id: call.id, threadId: call.threadId })),
+              { id: attentionId, threadId: made.threadId },
+            )
+          }).pipe(Effect.provide(Layer.fresh(layer())))
+        }),
+      (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
+    ),
+  )
+})

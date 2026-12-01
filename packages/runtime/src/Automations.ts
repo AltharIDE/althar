@@ -331,7 +331,7 @@ export class Automations extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const items = yield* sql<{ id: string; projectId: ProjectId; content: string }>`
-            SELECT id, project_id, content FROM thread_items WHERE kind = 'automation' AND json_extract(content, '$.automationId') = ${automationId}`
+            SELECT id, project_id, content FROM thread_items WHERE kind = 'automation' AND subject_id = ${automationId}`
           if (items.length === 0) return
           const [row] = yield* sql<Row>`
             SELECT a.id, a.project_id, a.device_id, a.state, a.paused_by, a.pause_reason, a.definition, a.posts_reviews, a.since,
@@ -1071,6 +1071,8 @@ export class Automations extends Context.Service<
                 taskId: null,
                 kind: 'question',
                 addresseeActorId: instance.personId,
+                // Althar asks, in no session: its payload keeps the thread too, for a release (migration 0110).
+                threadId: thread.id,
                 payload: JSON.stringify({
                   threadId: thread.id,
                   sessionId: '',
@@ -1101,7 +1103,7 @@ export class Automations extends Context.Service<
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
           const open = yield* sql<{ id: string; projectId: ProjectId; payload: string; threadId: string }>`
-            SELECT id, project_id, payload, json_extract(payload, '$.threadId') AS thread_id FROM attention_requests
+            SELECT id, project_id, payload, thread_id FROM attention_requests
             WHERE kind = 'question' AND state = 'open' AND json_extract(payload, '$.automationId') = ${automationId}`
           for (const call of open) {
             const taken = yield* sql.withTransaction(

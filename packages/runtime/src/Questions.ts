@@ -170,7 +170,7 @@ export const touchQuestion = (attentionId: string) =>
     const sql = yield* SqlClient.SqlClient
     const [row] = yield* sql<{ projectId: ProjectId; itemId: string; content: string }>`
       SELECT a.project_id, i.id AS item_id, i.content FROM attention_requests a
-      JOIN thread_items i ON i.id = json_extract(a.payload, '$.itemId')
+      JOIN thread_items i ON i.subject_id = a.id AND i.kind = 'question'
       WHERE a.id = ${attentionId} AND a.kind = 'question'`
     if (row !== undefined) yield* updateItem(row.projectId, row.itemId, 'question', contentOf('question', row.content) ?? {})
   })
@@ -274,6 +274,9 @@ export class Questions extends Context.Service<
                 kind: 'question',
                 addresseeActorId: instance.personId,
                 payload: JSON.stringify(payload),
+                // Its payload keeps them too, for a release (migration 0110).
+                threadId: askContext.threadId,
+                providerSessionId: askContext.sessionId === '' ? null : askContext.sessionId,
                 state: 'open',
                 createdAt: yield* timestamp,
               })}`

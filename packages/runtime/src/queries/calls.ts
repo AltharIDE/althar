@@ -168,17 +168,17 @@ export const callRows = (projectId: string | null) =>
       askerModel: string | null
     }>`
       SELECT id, kind, payload, created_at, project_id, task_id, thread_id, task_title, task_slug, project_name,
-        (SELECT agent_id FROM provider_sessions WHERE id = json_extract(payload, '$.sessionId')) AS asker_agent_id,
-        (SELECT model FROM provider_sessions WHERE id = json_extract(payload, '$.sessionId')) AS asker_model
+        (SELECT agent_id FROM provider_sessions WHERE id = asker) AS asker_agent_id,
+        (SELECT model FROM provider_sessions WHERE id = asker) AS asker_model
       FROM (
         SELECT a.id, a.kind, a.payload, a.created_at, a.project_id, k.id AS task_id, t.id AS thread_id, k.title AS task_title, k.slug AS task_slug,
-          p.name AS project_name
+          p.name AS project_name, a.provider_session_id AS asker
         FROM attention_requests a JOIN tasks k ON k.id = a.task_id JOIN threads t ON t.task_id = k.id AND t.kind = 'task'
         JOIN projects p ON p.id = a.project_id
         WHERE ${where} AND a.state = 'open'
         UNION ALL
-        SELECT a.id, a.kind, a.payload, a.created_at, a.project_id, NULL, t.id, NULL, NULL, p.name
-        FROM attention_requests a JOIN threads t ON t.id = json_extract(a.payload, '$.threadId') AND t.kind = 'coordinator'
+        SELECT a.id, a.kind, a.payload, a.created_at, a.project_id, NULL, t.id, NULL, NULL, p.name, a.provider_session_id
+        FROM attention_requests a JOIN threads t ON t.id = a.thread_id AND t.kind = 'coordinator'
         JOIN projects p ON p.id = a.project_id
         WHERE ${where} AND a.state = 'open' AND a.task_id IS NULL AND a.kind = 'question')
       ORDER BY created_at, id`

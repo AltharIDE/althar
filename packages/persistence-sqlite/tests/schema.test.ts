@@ -590,6 +590,90 @@ describe('schema', () => {
     ),
   )
 
+  it.effect(
+    'opens a store from before keys came out of JSON with each card’s subject, and each question’s thread and session, as columns',
+    () =>
+      withFile((filename) =>
+        Effect.gen(function* () {
+          const before = migrations.findIndex((migration) => migration.key === '0110_keys_out_of_json')
+          const made = Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const { projectId, actorId, createdAt } = yield* seed
+            const taskId = yield* newId(Ids.task)
+            yield* sql`INSERT INTO tasks ${sql.insert({ id: taskId, projectId, title: 'Retry', slug: 'retry', state: 'open', createdByActorId: actorId, createdAt })}`
+            const threadId = yield* newId(Ids.thread)
+            yield* sql`INSERT INTO threads ${sql.insert({ id: threadId, projectId, kind: 'coordinator', ownerActorId: actorId, createdAt })}`
+            const asked = yield* newId(Ids.attentionRequest)
+            const althars = yield* newId(Ids.attentionRequest)
+            const stuck = yield* newId(Ids.attentionRequest)
+            // As the release before kept them: each key only in the JSON.
+            const items = [
+              ['task', { taskId }],
+              ['question', { attentionId: asked, message: 'Which region?', toolCallId: null, fields: [] }],
+              ['issue_draft', { draftId: 'idft_kept', title: 'Retry on timeouts' }],
+              ['automation', { automationId: 'auto_kept', ask: null }],
+              ['agent_message', { text: 'Done.', taskId }],
+              // A card whose key is missing, empty or not text stands for nothing.
+              ['task', {}],
+              ['task', { taskId: '' }],
+              ['task', { taskId: 7 }],
+            ] as const
+            for (const [index, [kind, content]] of items.entries())
+              yield* sql`INSERT INTO thread_items ${sql.insert({
+                id: yield* newId(Ids.threadItem),
+                projectId,
+                threadId,
+                sequence: index + 1,
+                kind,
+                content: JSON.stringify(content),
+                createdAt,
+              })}`
+            const call = (id: string, kind: string, payload: unknown) =>
+              sql`INSERT INTO attention_requests ${sql.insert({ id, projectId, kind, payload: JSON.stringify(payload), state: 'open', createdAt })}`
+            yield* call(asked, 'question', { threadId, sessionId: 'sess_asking', message: 'Which region?' })
+            // Althar asks in no session, which it kept as nothing said.
+            yield* call(althars, 'question', { threadId, sessionId: '', message: 'Resume it?' })
+            yield* call(stuck, 'stuck', { step: 'implement', why: 'failed_to_start' })
+            return { taskId, threadId, asked, althars, stuck }
+          }).pipe(Effect.provide(WebCrypto))
+          const ids = yield* Effect.provide(made, Layer.fresh(Database.layer({ filename, migrations: migrations.slice(0, before) })))
+          const read = Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient
+            const items = yield* sql<{
+              kind: string
+              subjectId: string | null
+            }>`SELECT kind, subject_id FROM thread_items ORDER BY sequence`
+            const calls = yield* sql<{ id: string; threadId: string | null; providerSessionId: string | null }>`
+            SELECT id, thread_id, provider_session_id FROM attention_requests ORDER BY created_at, id`
+            // Found by the column, through its index, not the JSON.
+            const plan = yield* sql<{ detail: string }>`
+            EXPLAIN QUERY PLAN SELECT id FROM thread_items WHERE kind = 'task' AND subject_id = ${ids.taskId}`
+            return { items, calls, plan }
+          })
+          const { items, calls, plan } = yield* Effect.provide(read, Layer.fresh(Database.layer({ filename })))
+          assert.deepStrictEqual(items, [
+            { kind: 'task', subjectId: ids.taskId },
+            { kind: 'question', subjectId: ids.asked },
+            { kind: 'issue_draft', subjectId: 'idft_kept' },
+            { kind: 'automation', subjectId: 'auto_kept' },
+            { kind: 'agent_message', subjectId: null },
+            { kind: 'task', subjectId: null },
+            { kind: 'task', subjectId: null },
+            { kind: 'task', subjectId: null },
+          ])
+          assert.sameDeepMembers(
+            [...calls],
+            [
+              { id: ids.asked, threadId: ids.threadId, providerSessionId: 'sess_asking' },
+              { id: ids.althars, threadId: ids.threadId, providerSessionId: null },
+              { id: ids.stuck, threadId: null, providerSessionId: null },
+            ],
+          )
+          assert.match(plan.map((step) => step.detail).join('\n'), /USING INDEX thread_items_by_subject/)
+        }),
+      ),
+  )
+
   it.effect('refuses to open a database whose rows point at nothing', () =>
     withFile((filename) =>
       Effect.gen(function* () {

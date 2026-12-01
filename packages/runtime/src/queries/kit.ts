@@ -318,7 +318,7 @@ export const queriesKit = Effect.gen(function* () {
         LEFT JOIN (SELECT provider_session_id, json_extract(content, '$.toolCallId') AS tool_call_id FROM thread_items
           WHERE thread_id = ${threadId} AND kind = 'question') x
           ON i.kind = 'tool_call' AND x.provider_session_id = i.provider_session_id AND x.tool_call_id = i.tool_call_id
-        LEFT JOIN attention_requests q ON i.kind = 'question' AND q.id = json_extract(i.content, '$.attentionId')
+        LEFT JOIN attention_requests q ON i.kind = 'question' AND q.id = i.subject_id
         LEFT JOIN turn_deliveries d ON d.id = i.delivery_id
         LEFT JOIN provider_sessions s ON s.id = i.provider_session_id
         LEFT JOIN user_inputs u ON u.id = i.user_input_id

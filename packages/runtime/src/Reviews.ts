@@ -928,7 +928,7 @@ export class Reviews extends Context.Service<
           const row = yield* load(draftId)
           const card = yield* cardFor(row)
           const items = yield* sql<{ id: string }>`
-            SELECT id FROM thread_items WHERE thread_id = ${row.threadId} AND kind = 'review_draft' AND json_extract(content, '$.draftId') = ${draftId}`
+            SELECT id FROM thread_items WHERE thread_id = ${row.threadId} AND kind = 'review_draft' AND subject_id = ${draftId}`
           for (const item of items) yield* updateItem(row.projectId, item.id, 'review_draft', card)
           return card
         })
@@ -1157,7 +1157,7 @@ export class Reviews extends Context.Service<
                     // Its card moves to the end of the thread, as if drafted now, so the person finds the amended review
                     // below the lead's words rather than far up; the one card, so there is only one to post.
                     const cards = yield* sql<{ id: string }>`
-                      SELECT id FROM thread_items WHERE thread_id = ${access.threadId} AND kind = 'review_draft' AND json_extract(content, '$.draftId') = ${latest.id}`
+                      SELECT id FROM thread_items WHERE thread_id = ${access.threadId} AND kind = 'review_draft' AND subject_id = ${latest.id}`
                     for (const card of cards) yield* moveToEnd(access.projectId as ProjectId, access.threadId, card.id, [])
                     return { draftId: latest.id }
                   }

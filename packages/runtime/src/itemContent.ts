@@ -361,6 +361,31 @@ const codecs = Object.fromEntries(
 ) as unknown as { readonly [K in ThreadItemKind]: Schema.Codec<ItemContent<K>> }
 
 /**
+ * The record an item of a kind stands for, by the field of its content that
+ * names it, kept beside it in `thread_items.subject_id` (migration 0110): what
+ * finds the card of a task, a draft or a question finds it by that column, not
+ * by every item's JSON. A task's card and an artifact stand for their task, a
+ * draft's card for its draft, a question for its call. A kind not here stands
+ * for nothing.
+ */
+const SUBJECTS = {
+  task: 'taskId',
+  artifact: 'taskId',
+  issue_draft: 'draftId',
+  review_draft: 'draftId',
+  issue_changes: 'changesId',
+  automation: 'automationId',
+  question: 'attentionId',
+} as const satisfies { readonly [K in ThreadItemKind]?: keyof ItemContent<K> }
+
+/** The record an item stands for, as `SUBJECTS` names it; null for a kind that stands for none. */
+export const subjectOf = <K extends ThreadItemKind>(kind: K, content: ItemContent<K>): string | null => {
+  const key = (SUBJECTS as Readonly<Partial<Record<ThreadItemKind, string>>>)[kind]
+  const subject = key === undefined ? undefined : (content as Readonly<Record<string, unknown>>)[key]
+  return typeof subject === 'string' && subject !== '' ? subject : null
+}
+
+/**
  * An item's content as the store keeps it, through its kind's schema. One
  * that doesn't match it, as a card an older release kept part of, read and
  * written back, is kept as given: a write never fails for its shape.
