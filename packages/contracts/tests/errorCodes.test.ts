@@ -136,6 +136,24 @@ describe('what a client has no words for', () => {
     assert.strictEqual(errorWords(new ApiError({ reason: 'Other', message: ' ', code: { _tag: 'Unknown' } })), 'Althar couldn’t do that.')
   })
 
+  it('reads a code it knows with facts of another shape as Unknown, and never loses the error for it', () => {
+    // As a home of another release might send them: a field left out, given another type, or out of its range.
+    const crafted = [
+      { _tag: 'CantMerge', why: 'conflicts', detail: 'a.ts' },
+      { _tag: 'NoChangeToOpen', why: 'uncommitted', files: ['a.ts'] },
+      { _tag: 'ApiVersionMismatch', runtimeVersion: 1.5 },
+      { _tag: 'NotFound', what: 7 },
+      'TaskRefused',
+    ]
+    for (const code of crafted) {
+      const error = Schema.decodeUnknownSync(ApiError)({ _tag: 'ApiError', reason: 'Refused', message: 'The home said no.', code })
+      assert.deepStrictEqual(error.code, { _tag: 'Unknown' }, JSON.stringify(code))
+      assert.strictEqual(errorWords(error), 'The home said no.')
+    }
+    // What isn't a code at all is still refused: only the code is read leniently, not the error around it.
+    assert.throws(() => Schema.decodeUnknownSync(ApiError)({ _tag: 'ApiError', reason: 'Refused', code: { _tag: 'NotFound' } }))
+  })
+
   it('leaves to the home what names the home’s own computer', () => {
     const code = decode({ _tag: 'CantMerge', why: 'missing', files: [], detail: 'main' })
     assert.isUndefined(codeWords(code))

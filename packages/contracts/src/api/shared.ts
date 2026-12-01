@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { AutomationCard, FromAutomation } from '../automations'
 import { CanvasKind } from '../canvases'
-import { ErrorCode } from '../errorCodes'
+import { HeardCode } from '../errorCodes'
 import { MESSAGE_FILES } from '../files'
 import { SentLineComment } from '../lineComments'
 import { KnownArray, OpenLiterals } from '../open'
@@ -27,7 +27,7 @@ export class ApiError extends Schema.TaggedError<ApiError>()('ApiError', {
    * What went wrong as a code, with the facts its words need, which a client says in its own words (`errorWords`):
    * left out by a home from before codes, and for what has none yet, which a client says by `message`.
    */
-  code: Schema.optional(ErrorCode),
+  code: Schema.optional(HeardCode),
 }) {}
 
 /** A command's id, made by the client: `cmd_` and 32 hex digits. The same id twice is a retry. */

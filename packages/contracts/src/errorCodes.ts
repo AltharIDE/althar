@@ -1,4 +1,4 @@
-import { Schema } from 'effect'
+import { Effect, Option, Schema } from 'effect'
 
 import { OpenLiterals, OpenUnion } from './open'
 
@@ -8,7 +8,8 @@ import { OpenLiterals, OpenUnion } from './open'
  * stable name with the facts its words need, which a client of this release says in its own words (errorWords.ts),
  * so what it shows is its own release's, whatever release its home is. Each code is a struct told apart by `_tag`.
  * The set is open: a code a newer home adds reads as `Unknown`, and a fact of a known code that a client doesn't
- * know (a why) as `unknown`; a client says either by the home's message.
+ * know (a why) as `unknown`; a client says either by the home's message. A code that doesn't read at all, as one
+ * whose facts are of another shape, reads as `Unknown` too: it costs a client the code's words, never the error.
  */
 
 /** Why a task wasn't changed as asked, as the runtime's TaskRefused says it. */
@@ -82,8 +83,8 @@ export const ErrorCode = OpenUnion(
     /**
      * A client and a home of different major versions: the one the home serves (`runtimeVersion`), and the one the
      * client said it speaks, left out where it said none. The same where the client refuses its home as it connects.
-     * Read by clients of every major version, as they refuse each other, so its fields never change, whatever
-     * `API_VERSION` says: a client that can't read a code can't read the error it comes in.
+     * Read by clients of every major version, as they refuse each other, so its fields stay as they are, whatever
+     * `API_VERSION` says: changed, a client of another major would say it by the home's message, not its own words.
      */
     Schema.Struct({
       _tag: Schema.Literal('ApiVersionMismatch'),
@@ -150,3 +151,9 @@ export const ErrorCode = OpenUnion(
   'Unknown',
 )
 export type ErrorCode = typeof ErrorCode.Type
+
+/**
+ * A code as a client reads it in an error: one that doesn't read, as a known one with facts of another shape, is one
+ * it doesn't know. A code never costs a client the error it comes in, which it says by its message.
+ */
+export const HeardCode = ErrorCode.pipe(Schema.catchDecoding(() => Effect.succeed(Option.some({ _tag: 'Unknown' as const }))))
