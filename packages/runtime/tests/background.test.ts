@@ -1,14 +1,14 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Cause, Deferred, Duration, Effect, Exit, Fiber, Scope } from 'effect'
+import { Cause, Deferred, Duration, Effect, Exit, Fiber, Queue, Scope } from 'effect'
 import { TestClock } from 'effect/testing'
 
 import { Background, backgroundLayer } from '../src/Background'
-import { onTestClock, settle, tick } from './support'
+import { settle, tick } from './support'
 
 /*
  * Background work by name (Background.ts): each loop forked where it always was, in its scope, failing and stopping
  * as it did, and known by name to a test, which can wait until no round is under way and run a timer loop's next
- * round now, rather than wait for its time to pass.
+ * round now, rather than wait for its time to pass. Neither needs the test's clock to move.
  */
 
 /** What the registry says of the work of that name. */
@@ -95,68 +95,117 @@ describe('background work by name', () => {
   )
 
   it.effect('runs a timer loop’s next round now on a tick, and sleeps its whole interval after it', () =>
-    onTestClock(
-      Effect.gen(function* () {
-        const background = yield* Background
-        let rounds = 0
-        yield* background.every(
-          'Sweep',
-          Duration.hours(1),
-          Effect.sync(() => (rounds += 1)),
-        )
-        yield* tick('Sweep')
-        assert.strictEqual(rounds, 1)
-        yield* tick('Sweep')
-        assert.strictEqual(rounds, 2)
-        // The tick is spent: the next round comes an interval after the last.
-        yield* TestClock.adjust(Duration.minutes(59))
-        assert.strictEqual(rounds, 2)
-        yield* TestClock.adjust(Duration.hours(1))
-        assert.strictEqual(rounds, 3)
-      }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
-    ),
+    Effect.gen(function* () {
+      const background = yield* Background
+      let rounds = 0
+      yield* background.every(
+        'Sweep',
+        Duration.hours(1),
+        Effect.sync(() => (rounds += 1)),
+      )
+      yield* tick('Sweep')
+      assert.strictEqual(rounds, 1)
+      yield* tick('Sweep')
+      assert.strictEqual(rounds, 2)
+      // The tick is spent: the next round comes an interval after the last.
+      yield* TestClock.adjust(Duration.minutes(59))
+      assert.strictEqual(rounds, 2)
+      yield* TestClock.adjust(Duration.minutes(1))
+      assert.strictEqual(rounds, 3)
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
   )
 
   it.effect('waits for a round under way, then runs the one a tick asked for meanwhile', () =>
-    onTestClock(
-      Effect.gen(function* () {
-        const background = yield* Background
-        const open = yield* Deferred.make<void>()
-        let rounds = 0
-        const round = Effect.andThen(
-          Effect.sync(() => (rounds += 1)),
-          Effect.suspend(() => (rounds === 1 ? Deferred.await(open) : Effect.void)),
-        )
-        yield* background.every('Held', Duration.hours(1), round, { first: 'now' })
-        const settled = yield* Effect.forkChild(settle)
-        const ticked = yield* Effect.forkChild(tick('Held'))
-        yield* Effect.yieldNow
-        assert.deepStrictEqual(yield* named('Held'), { name: 'Held', busy: true, rounds: 0, ticked: true })
-        assert.isUndefined(settled.pollUnsafe(), 'a round is under way')
-        yield* Deferred.succeed(open, undefined)
-        yield* Fiber.join(ticked)
-        yield* Fiber.join(settled)
-        assert.strictEqual(rounds, 2)
-        assert.deepStrictEqual(yield* named('Held'), { name: 'Held', busy: false, rounds: 2, ticked: false })
-      }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
-    ),
+    Effect.gen(function* () {
+      const background = yield* Background
+      const open = yield* Deferred.make<void>()
+      let rounds = 0
+      const round = Effect.andThen(
+        Effect.sync(() => (rounds += 1)),
+        Effect.suspend(() => (rounds === 1 ? Deferred.await(open) : Effect.void)),
+      )
+      yield* background.every('Held', Duration.hours(1), round, { first: 'now' })
+      const settled = yield* Effect.forkChild(settle())
+      const ticked = yield* Effect.forkChild(tick('Held'))
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(yield* named('Held'), { name: 'Held', busy: true, rounds: 0, ticked: true })
+      assert.isUndefined(settled.pollUnsafe(), 'a round is under way')
+      yield* Deferred.succeed(open, undefined)
+      yield* Fiber.join(ticked)
+      yield* Fiber.join(settled)
+      assert.strictEqual(rounds, 2)
+      assert.deepStrictEqual(yield* named('Held'), { name: 'Held', busy: false, rounds: 2, ticked: false })
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
   )
 
   it.effect('marks the rounds of a loop that waits on something else, and cuts its sleep short on a tick', () =>
-    onTestClock(
-      Effect.gen(function* () {
-        const background = yield* Background
-        const seen: Array<string> = []
-        yield* background.run('Listening', (loop) =>
-          Effect.forever(Effect.andThen(loop.sleep(Duration.hours(1)), loop.round(Effect.sync(() => seen.push('looked'))))),
-        )
-        yield* settle
-        assert.deepStrictEqual(seen, [])
-        yield* tick('Listening')
-        assert.deepStrictEqual(seen, ['looked'])
-        assert.strictEqual((yield* named('Listening'))?.rounds, 1)
-      }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
-    ),
+    Effect.gen(function* () {
+      const background = yield* Background
+      const seen: Array<string> = []
+      yield* background.run('Listening', (loop) =>
+        Effect.forever(Effect.andThen(loop.sleep(Duration.hours(1)), loop.round(Effect.sync(() => seen.push('looked'))))),
+      )
+      yield* settle()
+      assert.deepStrictEqual(seen, [])
+      yield* tick('Listening')
+      assert.deepStrictEqual(seen, ['looked'])
+      assert.strictEqual((yield* named('Listening'))?.rounds, 1)
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
+  it.effect('waits for the gathering a woken loop’s round begins with, which a tick cuts short', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      const wake = yield* Queue.unbounded<void>()
+      const seen: Array<string> = []
+      yield* background.run('Woken', (loop) =>
+        Effect.forever(
+          Effect.andThen(
+            Queue.take(wake),
+            loop.round(
+              Effect.andThen(
+                loop.sleep(Duration.minutes(5)),
+                Effect.sync(() => seen.push('gathered')),
+              ),
+            ),
+          ),
+        ),
+      )
+      yield* Queue.offer(wake, undefined)
+      const settled = yield* Effect.forkChild(settle())
+      yield* Effect.yieldNow
+      assert.isUndefined(settled.pollUnsafe(), 'the round gathers')
+      yield* tick('Woken')
+      yield* Fiber.join(settled)
+      assert.deepStrictEqual(seen, ['gathered'])
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
+  it.effect('waits for what a round hands to a fiber of its own through fork, and knows it no more once it ends', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      const open = yield* Deferred.make<void>()
+      yield* background.run('Handing', (loop) => Effect.andThen(loop.round(background.fork('Handed', Deferred.await(open))), Effect.never))
+      const settled = yield* Effect.forkChild(settle())
+      yield* Effect.yieldNow
+      assert.deepStrictEqual(yield* named('Handed'), { name: 'Handed', busy: true, rounds: 0, ticked: false })
+      assert.isUndefined(settled.pollUnsafe(), 'what the round handed on is under way')
+      yield* Deferred.succeed(open, undefined)
+      yield* Fiber.join(settled)
+      assert.isUndefined(yield* named('Handed'))
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
+  )
+
+  it.effect('fails a tick as its round failed, or as the loop ended before it', () =>
+    Effect.gen(function* () {
+      const background = yield* Background
+      yield* background.every('Dies', Duration.hours(1), Effect.die(new RangeError('Out of range')))
+      const died = yield* Effect.exit(tick('Dies'))
+      assert.isTrue(Exit.isFailure(died) && Cause.squash(died.cause) instanceof RangeError, 'died as its round did')
+      yield* background.run('Ends', (loop) => Effect.andThen(loop.sleep(Duration.hours(1)), Effect.fail('unreadable')))
+      const ended = yield* Effect.exit(tick('Ends'))
+      assert.isTrue(Exit.isFailure(ended) && Cause.squash(ended.cause) === 'unreadable', 'failed as the loop did')
+    }).pipe(Effect.scoped, Effect.provide(backgroundLayer)),
   )
 
   it.effect('knows only what is started in its own runtime: work outside one is the process’s', () =>
