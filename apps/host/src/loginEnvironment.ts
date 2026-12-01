@@ -1,8 +1,8 @@
-import { execFile } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { userInfo } from 'node:os'
 import { isAbsolute } from 'node:path'
 
-import { Effect } from 'effect'
+import { Duration, Effect, Option } from 'effect'
 
 /*
  * The environment a terminal on the home has. The home runs as a systemd user
@@ -92,17 +92,38 @@ export const loginEnvironment = (options: LoginEnvironmentOptions) =>
     const print = `NODE_OPTIONS= ${quoted(options.node)} -e ${quoted(`process.stdout.write(${JSON.stringify(MARK)}+JSON.stringify(process.env)+${JSON.stringify(MARK)})`)}`
     const env = Object.fromEntries(Object.entries(options.env).filter((entry): entry is [string, string] => entry[1] !== undefined))
     const printed = yield* Effect.callback<string | null>((resume) => {
-      const child = execFile(
-        shell,
-        ['-i', '-l', '-c', print],
-        { env, timeout: options.within ?? WITHIN_MS, maxBuffer: MOST, windowsHide: true },
-        // What it printed is read whether or not it ended well: a startup file that leaves something running (an
-        // ssh-agent started there) holds its output open until the time is up, after it said all there is to say.
-        (_error, stdout) => resume(Effect.succeed(typeof stdout === 'string' ? stdout : null)),
-      )
-      // Nothing to read from: an interactive shell waits on none.
-      child.stdin?.end()
-    })
+      let said = ''
+      let done = false
+      // Its own process group, so the shell and whatever its startup files started go together: an interactive shell
+      // takes no notice of SIGTERM, and a startup file can start something that keeps its output open.
+      const child = spawn(shell, ['-i', '-l', '-c', print], { env, detached: true, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+      const stop = () => {
+        try {
+          if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL')
+        } catch {
+          // Gone already.
+        }
+      }
+      const end = (value: string | null) => {
+        if (done) return
+        done = true
+        stop()
+        resume(Effect.succeed(value))
+      }
+      child.stdout.on('data', (chunk: Buffer) => {
+        said += chunk.toString('utf8')
+        if (said.length > MOST) return end(null)
+        // All there is to say is said: what follows, and whatever its startup left running, isn't waited for.
+        if (said.indexOf(MARK) !== said.lastIndexOf(MARK)) end(said)
+      })
+      child.once('error', () => end(null))
+      child.once('close', () => end(said))
+      // Not answered in time, or the home stopping meanwhile: the shell and what it started go.
+      return Effect.sync(() => {
+        done = true
+        stop()
+      })
+    }).pipe(Effect.timeoutOption(Duration.millis(options.within ?? WITHIN_MS)), Effect.map(Option.getOrNull))
     const read = printed === null ? null : readPrinted(printed)
     if (read === null) {
       yield* Effect.logWarning('The home runs with its service’s environment: its login shell didn’t say its own').pipe(

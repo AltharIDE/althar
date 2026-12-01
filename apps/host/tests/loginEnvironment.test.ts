@@ -1,8 +1,10 @@
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { waitFor } from '@althar/testing'
+import { Effect, Fiber } from 'effect'
+import { TestClock } from 'effect/testing'
 
 import { loginEnvironment, loginShell, readPrinted, takenFrom } from '../src/loginEnvironment'
 import { temporary } from './support'
@@ -24,6 +26,16 @@ const shellWith = (root: string, startup: string) => {
   )
   chmodSync(shell, 0o755)
   return shell
+}
+
+/** Whether a process is still there. */
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
 }
 
 describe('the home’s login environment', () => {
@@ -72,6 +84,53 @@ describe('the home’s login environment', () => {
       chmodSync(shell, 0o755)
       const taken = yield* loginEnvironment({ node: process.execPath, shell, env: { PATH: '/usr/bin:/bin' } })
       assert.strictEqual(taken['SAID'], 'yes')
+    }),
+  )
+
+  it.effect.skipIf(process.platform === 'win32')(
+    'gives up on a startup that hangs and ignores being asked to stop, and stops it, by the Effect clock',
+    () =>
+      Effect.gen(function* () {
+        const root = temporary()
+        const pid = join(root, 'startup.pid')
+        // A startup file that waits for ever, as one waiting on a network or a lock does, and ignores SIGTERM.
+        const shell = shellWith(root, `trap '' TERM\necho $$ > ${pid}\nwhile true; do sleep 1; done`)
+        const fiber = yield* Effect.forkChild(loginEnvironment({ node: process.execPath, shell, env: { PATH: '/usr/bin:/bin' } }))
+        const started = yield* Effect.promise(() => waitFor(() => (existsSync(pid) ? Number(readFileSync(pid, 'utf8')) : 0)))
+        yield* TestClock.adjust('10 seconds')
+        assert.deepStrictEqual(yield* Fiber.join(fiber), {})
+        // It and what it started are gone.
+        yield* Effect.promise(() =>
+          waitFor(
+            () => alive(started),
+            (living) => !living,
+          ),
+        )
+      }),
+  )
+
+  it.effect.skipIf(process.platform === 'win32')('takes what the shell said at once, though its startup leaves something running', () =>
+    Effect.gen(function* () {
+      const root = temporary()
+      const pid = join(root, 'left.pid')
+      const shell = join(root, 'shell')
+      // It runs what it was given, then keeps going with its output open, as a startup that left an agent running might.
+      writeFileSync(
+        shell,
+        `#!/bin/sh\nexport SAID=yes\nwhile [ "$1" != "-c" ]; do shift; done\nshift\n/bin/sh -c "$1"\necho $$ > ${pid}\nwhile true; do sleep 1; done\n`,
+      )
+      chmodSync(shell, 0o755)
+      const taken = yield* loginEnvironment({ node: process.execPath, shell, env: { PATH: '/usr/bin:/bin' } })
+      assert.strictEqual(taken['SAID'], 'yes')
+      if (existsSync(pid)) {
+        const left = Number(readFileSync(pid, 'utf8'))
+        yield* Effect.promise(() =>
+          waitFor(
+            () => alive(left),
+            (living) => !living,
+          ),
+        )
+      }
     }),
   )
 
