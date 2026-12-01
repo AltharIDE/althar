@@ -26,6 +26,7 @@ import {
 import { Context, type Crypto, Effect, Layer, Option, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
+import { moveAttention } from './attentionRequests'
 import { postCard } from './cards'
 import { RuntimeConfig } from './Config'
 import { branchFor, conventionsOnBase, ruleOf } from './conventions'
@@ -62,7 +63,9 @@ import {
 import { Instance } from './Instance'
 import { seedRules } from './Policies'
 import { linkTask } from './automated'
+import { moveAttempt } from './nodeAttempts'
 import { change, fact, timestamp } from './records'
+import { moveRun } from './runStates'
 import { indexTask } from './searchRows'
 import { setupOf, Setups } from './Setups'
 import { recordedOf } from './recordedSetup'
@@ -1590,7 +1593,7 @@ export class Projects extends Context.Service<
               const calls = yield* sql<{ id: string }>`
                 SELECT id FROM attention_requests WHERE project_id = ${project.id} AND state = 'open'`
               for (const call of calls) {
-                const revision = yield* change('attention_requests', call.id, { state: 'withdrawn' })
+                const revision = yield* moveAttention(call.id, { to: 'withdrawn', by: 'Projects.remove' })
                 yield* fact({
                   projectId: project.id,
                   aggregateType: 'attention_request',
@@ -1607,12 +1610,13 @@ export class Projects extends Context.Service<
                 const attempts = yield* sql<{ id: string }>`
                   SELECT a.id FROM node_attempts a JOIN nodes n ON n.id = a.node_id JOIN workflow_executions e ON e.id = n.execution_id
                   WHERE e.run_id = ${runRow.id} AND a.state IN ('ready', 'admitted', 'running', 'waiting_attention', 'verifying', 'held', 'reconciling')`
-                for (const attempt of attempts) yield* change('node_attempts', attempt.id, { state: 'cancelled', endedAt: at })
+                for (const attempt of attempts)
+                  yield* moveAttempt(attempt.id, { to: 'cancelled', set: { endedAt: at }, by: 'Projects.remove' })
                 const live = yield* sql<{ id: string; kind: 'run_attempts' | 'workflow_executions' }>`
                   SELECT id, 'run_attempts' AS kind FROM run_attempts WHERE run_id = ${runRow.id} AND state = 'active'
                   UNION ALL SELECT id, 'workflow_executions' AS kind FROM workflow_executions WHERE run_id = ${runRow.id} AND state = 'running'`
                 for (const row of live) yield* change(row.kind, row.id, { state: 'cancelled', endedAt: at })
-                const revision = yield* change('runs', runRow.id, { state: 'cancelled', endedAt: at })
+                const revision = yield* moveRun(runRow.id, { to: 'cancelled', set: { endedAt: at }, by: 'Projects.remove' })
                 yield* fact({
                   projectId: project.id,
                   aggregateType: 'run',

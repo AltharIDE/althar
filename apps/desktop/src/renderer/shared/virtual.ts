@@ -1,4 +1,4 @@
-import { Delivery } from '@althar/ui'
+import { Delivery } from '@althar/ui/foundations'
 
 /*
  * What a thread drawn in part (the kit's VirtualBlocks) asks of its blocks

@@ -8,6 +8,7 @@ import { startupLayer } from './startup'
 import { Accounts } from './Accounts'
 import { AgentCatalog } from './AgentCatalog'
 import { Artifacts } from './Artifacts'
+import { backgroundLayer } from './Background'
 import { Automations } from './Automations'
 import { AccountSignIns } from './AccountSignIns'
 import { Copilot } from './Copilot'
@@ -24,6 +25,7 @@ import { IssueDrafts } from './IssueDrafts'
 import { Issues } from './Issues'
 import { IntegrationTools } from './IntegrationTools'
 import { Fetches } from './Fetches'
+import { FollowUps } from './FollowUps'
 import { Launches } from './Launches'
 import { PtySpawner, Terminals } from './Terminals'
 import { Live } from './Live'
@@ -140,6 +142,8 @@ export const layer = (options: RuntimeLayerOptions) => {
       ),
     ),
     Layer.provideMerge(WebCrypto),
+    // What runs in the background, by name: this runtime's own (Background.ts).
+    Layer.provideMerge(backgroundLayer),
   )
   const base = Layer.mergeAll(
     ToolServer.layer.pipe(
@@ -199,6 +203,9 @@ export const layer = (options: RuntimeLayerOptions) => {
     ),
   )
   const judging = startupLayer('permissionjudge', PermissionJudge.layer).pipe(Layer.provideMerge(able))
+  // What follows from a turn's or a session's end, or a call set aside that the person answered, owed as it is made and done
+  // by name, after a restart too (FollowUps.ts).
+  const owing = FollowUps.layer.pipe(Layer.provideMerge(judging))
   // A task's worktrees are set up as they are made, and its lead's first turn waits for them.
   // Runs fetch the branch or pull request they run through the person's connections to code hosts, as leads ask Althar to (ADR-066).
   const core = Layer.mergeAll(
@@ -213,7 +220,7 @@ export const layer = (options: RuntimeLayerOptions) => {
         Permissions.layer,
         Setups.layer.pipe(Layer.provideMerge(Questions.layer)),
         startupLayer('connections', Connections.layer),
-      ).pipe(Layer.provideMerge(judging)),
+      ).pipe(Layer.provideMerge(owing)),
     ),
   )
   // How many tasks are at work at once on this machine, and what waits for a place among them; and a task that settles stops all it left running.
@@ -273,7 +280,8 @@ export const layer = (options: RuntimeLayerOptions) => {
     ),
     Layer.tap((services) => {
       const sessions = Context.get(services, Sessions)
-      return Effect.andThen(sessions.recoverQueued, sessions.recoverGoals)
+      // What an earlier launch owed after an end and didn't finish comes first, now every reaction to it listens.
+      return Effect.andThen(Context.get(services, FollowUps).resume, Effect.andThen(sessions.recoverQueued, sessions.recoverGoals))
     }),
   )
 }

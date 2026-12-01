@@ -1,5 +1,5 @@
 import type { ThreadSnapshot } from '@althar/contracts'
-import { NoOutputs } from '@althar/ui'
+import { NoOutputs } from '@althar/ui/outputs'
 
 /*
  * A task's outputs before it has made anything (its Outputs face is always

@@ -8,6 +8,18 @@
   margin: 0;
 }
 
+/* ---- a home's window: this computer's MCP servers its agents don't have, at the head of the section ---- */
+.fromHere {
+  margin-block-end: 14px;
+}
+.fromHereRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
 /* ---- the quick settings, from the window's bar ---- */
 .quick {
   display: grid;

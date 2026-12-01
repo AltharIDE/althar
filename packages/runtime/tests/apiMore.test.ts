@@ -945,6 +945,14 @@ describe('a normal task assigned to a worker', () => {
           ['Forbidden', 'Forbidden', 'Forbidden', 'Forbidden'],
         )
         assert.strictEqual(added.length, 1)
+        // Nor is it told it may: what its window offers follows from the calls it's told, and updating stays any client's.
+        const said = yield* paired.GetConnectionInfo({})
+        const offered = said.calls ?? []
+        for (const tag of ['AddWorker', 'CreateWorkerCode', 'SetWorkerProjects', 'RemoveWorker', 'IssueDevicePairing'])
+          assert.notInclude(offered, tag)
+        // Though the home has them, and says so: so a window tells a call it keeps from one it hasn't, being older.
+        for (const tag of ['AddWorker', 'IssueDevicePairing']) assert.include(said.has ?? [], tag)
+        assert.include(offered, 'UpdateWorker')
 
         // A home with no authority of its own enrolls by its operator's command only.
         const { client: operators } = yield* connected({
@@ -1485,8 +1493,9 @@ describe('a normal task assigned to a worker', () => {
         assert.strictEqual(remoteRunShell.id, 'term_worker_run')
         assert.deepStrictEqual(terminals, [{ cols: 80, rows: 24 }])
         previewMode = 'refuse'
-        assert.include((yield* Effect.flip(client.ReadLaunchPreview(readPreview))).message, 'couldn’t reach the app')
-        yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))
+        assert.include((yield* Effect.flip(client.ReadLaunchPreview(readPreview))).message, 'couldn’t reach the app on port')
+        // The run is going: what the window says is that nothing answered on its port, not that it stopped.
+        assert.include((yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))).message, 'couldn’t reach the app on port')
         previewMode = 'closed'
         yield* Effect.flip(client.OpenLaunchPreviewSocket(previewRun))
         previewMode = 'live'

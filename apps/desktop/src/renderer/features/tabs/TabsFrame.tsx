@@ -1,7 +1,8 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useEffectEvent, useState, useSyncExternalStore } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 
-import { commandDown, LoadMeter, modKey, Offline, primaryDown, ProjectTabs, Room, TitleBar } from '@althar/ui'
+import { LoadMeter, Offline, ProjectTabs, TitleBar } from '@althar/ui/chrome'
+import { commandDown, modKey, primaryDown, Room } from '@althar/ui/foundations'
 
 import { useServices } from '../../data/services'
 import { HomeButton } from '../homes/HomeConnections'

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ThreadItem } from '@althar/contracts'
-import { logLines } from '@althar/ui'
+import { logLines } from '@althar/ui/thread'
 import { turnsById } from '../src/renderer/shared/turnTime'
 
 import { heardVerb, ThreadBlocks } from '../src/renderer/shared/ThreadBlocks'
@@ -230,7 +230,7 @@ describe('a turn’s work', () => {
     await userEvent.click(screen.getByRole('button', { name: /orked/ }))
     await userEvent.click(screen.getByRole('button', { name: /bun run test/ }))
     expect(await screen.findByText(/refunds\/router/)).toBeTruthy()
-    expect(client.readOutput).toHaveBeenCalledWith('th1', expect.any(String))
+    expect(client.readOutput).toHaveBeenCalledWith({ threadId: 'th1', itemId: expect.any(String) })
     expect(screen.getByText(long)).toBeTruthy()
   })
 

@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import type { ConnectionList, ConnectionSummary, Product, RepositoryOwner, Service } from '@althar/contracts'
-import { type Brand, type HostedRepository, type SetupHost, type SetupLimited, type SetupStatus, type SetupWay } from '@althar/ui'
+import { type Brand } from '@althar/ui/foundations'
+import { type HostedRepository, type SetupHost, type SetupLimited, type SetupStatus, type SetupWay } from '@althar/ui/setup'
 import { repositoryFolder } from '@althar/ui/screens'
 
 import { canCall } from '../../data/client'

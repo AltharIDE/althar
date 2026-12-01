@@ -1,5 +1,5 @@
 import { SETTINGS_SECTIONS, settingsSectionOf } from '@althar/contracts'
-import type { IconName } from '@althar/ui'
+import type { IconName } from '@althar/ui/foundations'
 
 import { device } from '../../shared/device'
 

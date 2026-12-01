@@ -1,5 +1,5 @@
 import type { Picture, ThreadItem } from '@althar/contracts'
-import { ToolKind, ToolState } from '@althar/ui'
+import { ToolKind, ToolState } from '@althar/ui/foundations'
 import { describe, expect, it } from 'vitest'
 
 import {

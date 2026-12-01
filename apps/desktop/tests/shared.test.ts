@@ -1,6 +1,6 @@
 import { isoAfter } from '@althar/testing'
 import { act, renderHook } from '@testing-library/react'
-import { Brand } from '@althar/ui'
+import { Brand } from '@althar/ui/foundations'
 import { describe, expect, it, vi } from 'vitest'
 
 import { agentLineOf, brandOf, inLineWords, pinnedOf, signInCautionOf, signInWordsOf } from '../src/renderer/shared/agents'

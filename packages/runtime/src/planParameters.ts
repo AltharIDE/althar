@@ -162,6 +162,18 @@ export const PlanParameters = Schema.Struct({
 
 export type PlanParameters = typeof PlanParameters.Type
 
+/**
+ * Whether taking a task's review off before it ships does what only the person's word does, which a socket never gives
+ * (SkipReview and SetReviewAfterMerge are theirs): stop the review its run under way has, or, with `afterMergeToo`, drop
+ * the review it has after the merge. ShapeTask and ChangeTeam ask it of a socket's change before anything of it is made.
+ */
+export const reviewOffTakesWord = (
+  plan: { readonly state: string; readonly parameters: Pick<PlanParameters, 'steps' | 'reviewAfterMerge'> },
+  afterMergeToo: boolean,
+): boolean =>
+  (afterMergeToo && plan.parameters.reviewAfterMerge === true) ||
+  (plan.state === 'accepted' && plan.parameters.steps.some((step) => step.key === 'review' && !step.skipped))
+
 /** How far a Ship's route goes, as its run keeps it: a Ship admitted before routes says merging alone, and nothing else. */
 export const farOf = (ships: PlanParameters['ships']): ShipRoute['far'] | undefined =>
   ships?.route?.far ?? (ships?.merges === true ? 'merge' : undefined)

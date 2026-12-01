@@ -1,5 +1,6 @@
 import type { BoardCall, BoardTask, ChangeSummary } from '@althar/contracts'
-import { TaskStatus, taskStatusText, type StartedTone } from '@althar/ui'
+import { TaskStatus, taskStatusText } from '@althar/ui/foundations'
+import { type StartedTone } from '@althar/ui/thread'
 
 import { callKindOf } from '../../shared/calls'
 import { factsOf } from '../../shared/standing'

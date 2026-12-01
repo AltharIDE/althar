@@ -1,5 +1,5 @@
 import type { ThreadSnapshot } from '@althar/contracts'
-import { ShipButton } from '@althar/ui'
+import { ShipButton } from '@althar/ui/outputs'
 
 import { useModelNames } from '../../shared/modelNames'
 import { commitsToShip } from '../../shared/shipping'

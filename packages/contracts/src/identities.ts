@@ -95,5 +95,12 @@ export const ConnectionInfo = Schema.Struct({
    * socket less: no making projects there, say.
    */
   calls: Schema.optional(Schema.Array(Schema.String)),
+  /**
+   * Every call this home has, whatever this connection may make of them: a
+   * client of a newer release makes none it doesn't list (`homeHas`).
+   * Absent from homes before 1 Dec 2026, which a client takes to have every
+   * call it knows.
+   */
+  has: Schema.optional(Schema.Array(Schema.String)),
 })
 export type ConnectionInfo = typeof ConnectionInfo.Type

@@ -20,7 +20,7 @@ describe('an MCP server’s status, as claude-agent-acp reports it', () => {
       description: 'Its tools are unavailable until the server is authenticated.',
       _meta: { claudeCode: { kind: 'mcpServerStatus', server: 'linear', status: 'needs-auth' } },
     } as never)
-    expect(event).toMatchObject({ _tag: 'Notice', server: { name: 'linear', status: 'needs-auth' } })
+    expect(event).toMatchObject({ _tag: 'Notice', server: { name: 'linear', status: 'needs-auth', keeper: 'claude' } })
   })
 
   it('names the server a tool call goes to, by its title or its _meta, and never Althar’s own', () => {

@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react'
 
 import type { ChangeTarget, ProjectRepository } from '@althar/contracts'
-import { UpstreamOffer } from '@althar/ui'
+import { UpstreamOffer } from '@althar/ui/setup'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
@@ -48,6 +48,7 @@ export const useForkOffer = (projectId: string, repositories: ReadonlyArray<Proj
     },
     [cache, client, key, projectId],
   )
+  // oxlint-disable-next-line althar/press-at-once -- Not instant yet (answer): the offer goes once the runtime has the answer.
   return { offering, error, answer }
 }
 

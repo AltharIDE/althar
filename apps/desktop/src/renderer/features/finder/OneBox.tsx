@@ -3,7 +3,8 @@ import './morph.css'
 import { type KeyboardEvent, type ReactNode, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { FinderQuery, SearchDocument } from '@althar/contracts'
-import { Button, Icon, type IconName, Kbd } from '@althar/ui'
+import { Icon, type IconName } from '@althar/ui/foundations'
+import { Button, Kbd } from '@althar/ui/primitives'
 
 import type { Go } from './model'
 import {

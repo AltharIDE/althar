@@ -1,5 +1,6 @@
 import type { CommandOutput, FileMention, Picture } from '@althar/contracts'
-import { type ImageRef, ToolKind, ToolState } from '@althar/ui'
+import { ToolKind, ToolState } from '@althar/ui/foundations'
+import { type ImageRef } from '@althar/ui/thread'
 
 import { pictureUrl } from '../../main/pictureAddress'
 

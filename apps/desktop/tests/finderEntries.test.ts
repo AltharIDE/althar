@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { SearchDocument } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { entriesFor, withTaskActions } from '../src/renderer/features/finder/entries'
 import type { Context } from '../src/renderer/features/finder/model'

@@ -1,8 +1,8 @@
 import { Schema } from 'effect'
-import { Rpc, RpcGroup } from 'effect/rpc'
+import { RpcGroup } from 'effect/rpc'
 import { CodeLine } from './internal'
-import { call, ClientAuthority, command, SocketAllowed, socketCanCall } from './rpc'
-import { ApiError, Launch, OutputText, ShownTerminal } from './shared'
+import { call, ClientAuthority, command, stream } from './rpc'
+import { Launch, OutputText, ShownTerminal } from './shared'
 
 /** An open pull request the Run menu offers to run (ADR-066). */
 export const OfferedPullRequest = Schema.Struct({
@@ -62,7 +62,7 @@ const TerminalSize = Schema.Int.check(Schema.isBetween({ minimum: 2, maximum: 2_
  */
 export const LaunchesApi = RpcGroup.make(
   /** What a command a thread's session left running has printed so far, while its session lives. */
-  call('ReadBackgroundOutput', { threadId: Schema.String, id: Schema.String }, OutputText),
+  call('ReadBackgroundOutput', { threadId: Schema.String, id: Schema.String }, OutputText, { socket: true }),
   /** The editors on this device a task's files open in, by the name people know them. */
   call('ListEditors', {}, Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String }))),
   /** Opens a task's folder in an editor, at one of its files and a line where given; whether it could. The path is the task's, as its changes list it. */
@@ -83,9 +83,9 @@ export const LaunchesApi = RpcGroup.make(
     Schema.Boolean,
   ),
   /** Stops a command the session on a thread left running; it goes from the list. */
-  command('StopBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void),
+  command('StopBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void, { socket: true }),
   /** Clears one that ended by itself from the list. */
-  command('ClearBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void),
+  command('ClearBackground', { threadId: Schema.String, id: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Runs one of the project's runnables with no agent, its default without
    * one: what the task built, in its worktree, or, with no task, a copy of the
@@ -107,6 +107,7 @@ export const LaunchesApi = RpcGroup.make(
       repository: Schema.optional(Schema.String),
     },
     Launch,
+    { socket: true },
   ),
   /**
    * What the project's repositories offer to run besides their default
@@ -114,7 +115,7 @@ export const LaunchesApi = RpcGroup.make(
    * With words, only the open pull requests whose titles have them, searched
    * on the host, for one past those a first listing had room for.
    */
-  call('GetRunnableRefs', { projectId: Schema.String, text: Schema.optional(Schema.String) }, Schema.Array(OfferedRefs)),
+  call('GetRunnableRefs', { projectId: Schema.String, text: Schema.optional(Schema.String) }, Schema.Array(OfferedRefs), { socket: true }),
   /**
    * Keeps something for the project to run (ADR-044): a new one, at the end
    * of the list, or, by id, a change to one. A null command is the
@@ -131,19 +132,20 @@ export const LaunchesApi = RpcGroup.make(
       repository: Schema.optional(Schema.String),
     },
     Schema.Struct({ id: Schema.String }),
+    { socket: true },
   ),
   /** Drops one of the project's runnables; one running goes on until stopped. */
-  command('DropRunnable', { projectId: Schema.String, id: Schema.String }, Schema.Void),
+  command('DropRunnable', { projectId: Schema.String, id: Schema.String }, Schema.Void, { socket: true }),
   /** Puts the project's runnables in the person's order: the first is its default. */
-  command('OrderRunnables', { projectId: Schema.String, ids: Schema.Array(Schema.String) }, Schema.Void),
+  command('OrderRunnables', { projectId: Schema.String, ids: Schema.Array(Schema.String) }, Schema.Void, { socket: true }),
   /** The scripts in the project's package.json files, to pick something to run from; its repositories as they are here. */
-  call('GetRepositoryScripts', { projectId: Schema.String }, Schema.Array(RepositoryScript)),
+  call('GetRepositoryScripts', { projectId: Schema.String }, Schema.Array(RepositoryScript), { socket: true }),
   /** Stops a run of the project; it goes from the list. */
-  command('StopLaunch', { id: Schema.String }, Schema.Void),
+  command('StopLaunch', { id: Schema.String }, Schema.Void, { socket: true }),
   /** Clears a run that ended by itself from the list. */
-  command('ClearLaunch', { id: Schema.String }, Schema.Void),
+  command('ClearLaunch', { id: Schema.String }, Schema.Void, { socket: true }),
   /** What a run of the project has printed so far, the end of it; readable a while after it leaves the list, while Althar runs. */
-  call('ReadLaunchOutput', { id: Schema.String }, OutputText),
+  call('ReadLaunchOutput', { id: Schema.String }, OutputText, { socket: true }),
   /**
    * Opens a terminal, by the id the client gave it, so the client shows it
    * at once: in the folder the run named ran in, else in the task's
@@ -161,20 +163,18 @@ export const LaunchesApi = RpcGroup.make(
       rows: TerminalSize,
     },
     ShownTerminal,
+    { socket: true },
   ),
   /** The project's terminals, in the order they opened. */
-  call('ListTerminals', { projectId: Schema.String }, Schema.Array(ShownTerminal)),
+  call('ListTerminals', { projectId: Schema.String }, Schema.Array(ShownTerminal), { socket: true }),
   /** What Althar runs of the project itself, its tasks' too, in the order they started. */
-  call('ListLaunches', { projectId: Schema.String }, Schema.Array(Launch)),
+  call('ListLaunches', { projectId: Schema.String }, Schema.Array(Launch), { socket: true }),
   /** What a terminal prints: what it printed so far, kept to its end, then each piece as it comes, until it ends or is closed. */
-  Rpc.make('AttachTerminal', { payload: { id: Schema.String }, success: TerminalChunk, error: ApiError, stream: true }).annotate(
-    SocketAllowed,
-    socketCanCall('AttachTerminal'),
-  ),
+  stream('AttachTerminal', { id: Schema.String }, TerminalChunk, { socket: true }),
   /** What the person typed or pasted into a terminal, as its keys send it. */
-  call('WriteTerminal', { id: Schema.String, data: Schema.String.check(Schema.isMaxLength(1_000_000)) }, Schema.Void),
+  call('WriteTerminal', { id: Schema.String, data: Schema.String.check(Schema.isMaxLength(1_000_000)) }, Schema.Void, { socket: true }),
   /** A terminal's new size, in characters. */
-  call('ResizeTerminal', { id: Schema.String, cols: TerminalSize, rows: TerminalSize }, Schema.Void),
+  call('ResizeTerminal', { id: Schema.String, cols: TerminalSize, rows: TerminalSize }, Schema.Void, { socket: true }),
   /** Closes a terminal, stopping its shell and whatever runs in it. */
-  command('CloseTerminal', { id: Schema.String }, Schema.Void),
+  command('CloseTerminal', { id: Schema.String }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)

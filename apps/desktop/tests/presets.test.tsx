@@ -75,12 +75,15 @@ describe('presets in Settings', () => {
     await userEvent.type(screen.getByLabelText(/Brief/), 'Three directions.')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.tunePreset).toHaveBeenCalledWith('builtin:change', {
-        lead: expect.stringMatching(/^codex\//) as unknown as string,
-        effort: null,
-        reviewer: null,
-        reviewerEffort: null,
-        brief: 'Three directions.',
+      expect(client.tunePreset).toHaveBeenCalledWith({
+        id: 'builtin:change',
+        tuning: {
+          lead: expect.stringMatching(/^codex\//) as unknown as string,
+          effort: null,
+          reviewer: null,
+          reviewerEffort: null,
+          brief: 'Three directions.',
+        },
       }),
     )
   })
@@ -127,7 +130,7 @@ describe('presets in Settings', () => {
     withServices(<PresetsSection agents={agents} />, client)
     expect(await screen.findByText('Tuned')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
-    expect(resetPreset).toHaveBeenCalledWith('builtin:change')
+    expect(resetPreset).toHaveBeenCalledWith({ id: 'builtin:change' })
     expect((await screen.findByRole('alert')).textContent).toBe('Althar couldn’t reset it.')
     expect(screen.getByText('Tuned')).toBeTruthy()
   })
@@ -138,7 +141,7 @@ describe('presets in Settings', () => {
     const lists = [[builtIn, own, other], [builtIn, own, other], [builtIn, other], [builtIn]]
     const listPresets = vi.fn(async () => lists.shift() ?? [builtIn])
     const removals = new Map<string, () => void>()
-    const removePreset = vi.fn((id: string) => new Promise<void>((done) => removals.set(id, done)))
+    const removePreset = vi.fn(({ id }: { id: string }) => new Promise<void>((done) => removals.set(id, done)))
     const { client } = fakeClient({ listPresets, removePreset })
     withServices(<PresetsSection />, client)
     expect(await screen.findByText('Spike')).toBeTruthy()
@@ -199,12 +202,15 @@ describe('presets in Settings', () => {
     expect(screen.queryByText('Picked for each task')).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() =>
-      expect(client.tunePreset).toHaveBeenCalledWith('builtin:change', {
-        lead: 'codex/default',
-        effort: 'high',
-        reviewer: `${agents[0]!.id}/default`,
-        reviewerEffort: null,
-        brief: '',
+      expect(client.tunePreset).toHaveBeenCalledWith({
+        id: 'builtin:change',
+        tuning: {
+          lead: 'codex/default',
+          effort: 'high',
+          reviewer: `${agents[0]!.id}/default`,
+          reviewerEffort: null,
+          brief: '',
+        },
       }),
     )
   })

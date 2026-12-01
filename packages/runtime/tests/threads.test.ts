@@ -425,7 +425,7 @@ describe('the thread recorder', () => {
       )
       // A push the lead asked for says how it stands, so the next lead doesn't ask again for what went.
       const push = (count: number, state: string) =>
-        addItem({ projectId, threadId: where.threadId }, 'push_request', { where: 'PR #12', count, state })
+        addItem({ projectId, threadId: where.threadId }, 'push_request', { where: 'PR #12', count, state } as never)
       yield* push(1, 'pushed')
       yield* push(2, 'replaced')
       yield* push(3, 'closed')

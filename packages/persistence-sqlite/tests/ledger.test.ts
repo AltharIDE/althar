@@ -1,5 +1,5 @@
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Exit, Layer } from 'effect'
+import { Deferred, Effect, Exit, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 import { TestClock } from 'effect/testing'
 
@@ -71,6 +71,58 @@ describe('Ledger', () => {
         // Several changes since it last looked wake it once, not once each.
         yield* grown
         assert.isTrue(Exit.isFailure(yield* Effect.exit(Effect.timeout(grown, '10 millis'))))
+      }),
+    ).pipe(Effect.provide(Env)),
+  )
+
+  it.live('wakes a listener once what grew the feed is committed, and never for what was rolled back', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ledger = yield* Ledger
+        const sql = yield* SqlClient.SqlClient
+        const { projectId } = yield* seed
+        const grown = yield* ledger.listen
+        const asleep = Effect.map(Effect.exit(Effect.timeout(grown, '10 millis')), Exit.isFailure)
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 1 })
+            // Grown, not committed: a reader on another connection couldn't read it yet, so nobody is told.
+            assert.isTrue(yield* asleep)
+          }),
+        )
+        yield* grown
+        const undone = sql.withTransaction(
+          Effect.andThen(
+            ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 2 }),
+            Effect.fail('undone'),
+          ),
+        )
+        assert.strictEqual(yield* Effect.flip(undone), 'undone')
+        assert.isTrue(yield* asleep)
+      }),
+    ).pipe(Effect.provide(Env)),
+  )
+
+  it.live('wakes a listener at once for what a fiber left going by a transaction adds after it ended', () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const ledger = yield* Ledger
+        const sql = yield* SqlClient.SqlClient
+        const { projectId } = yield* seed
+        const grown = yield* ledger.listen
+        const ended = yield* Deferred.make<void>()
+        // Forked inside a transaction, it adds to the feed once the transaction is over: nothing is left to wait for.
+        const late = yield* sql.withTransaction(
+          Effect.forkChild(
+            Effect.andThen(
+              Deferred.await(ended),
+              ledger.notify({ projectId, aggregateType: 'thread_item', aggregateId: 'item_1', aggregateRevision: 1 }),
+            ),
+          ),
+        )
+        yield* Deferred.succeed(ended, undefined)
+        yield* Fiber.join(late)
+        yield* grown
       }),
     ).pipe(Effect.provide(Env)),
   )

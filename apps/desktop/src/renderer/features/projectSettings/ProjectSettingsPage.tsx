@@ -1,7 +1,8 @@
 import { useState } from 'react'
 
 import type { ConnectionList, ProjectRepository, Runnable } from '@althar/contracts'
-import { RemoveProject, SettingsLayout, SettingsNav } from '@althar/ui'
+import { RemoveProject } from '@althar/ui/chrome'
+import { SettingsLayout, SettingsNav } from '@althar/ui/setup'
 
 import { canCall } from '../../data/client'
 import { useServices } from '../../data/services'

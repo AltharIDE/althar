@@ -85,6 +85,7 @@ export const ModelsApi = RpcGroup.make(
       comments: Schema.optional(LineComments),
     },
     Schema.String,
+    { socket: true },
   ),
   /**
    * The person's pick of the thread's model, taken at once: the thread's session shows it as who leads from its next turn
@@ -92,28 +93,32 @@ export const ModelsApi = RpcGroup.make(
    * said in the thread, and the lead stays as it was. `agentId` is the agent whose model it is, as the picker showed it: the
    * one on the thread where left out; while another takes the thread over, the one going out takes it back.
    */
-  command('SetModel', { threadId: Schema.String, agentId: Schema.optional(Schema.String), model: Schema.String }, Schema.Void),
+  command('SetModel', { threadId: Schema.String, agentId: Schema.optional(Schema.String), model: Schema.String }, Schema.Void, {
+    socket: true,
+  }),
   /** How hard the thread's agent thinks, picked as `SetModel` is: taken at once, set on the agent in the background. */
-  command('SetEffort', { threadId: Schema.String, agentId: Schema.optional(Schema.String), effort: Schema.String }, Schema.Void),
+  command('SetEffort', { threadId: Schema.String, agentId: Schema.optional(Schema.String), effort: Schema.String }, Schema.Void, {
+    socket: true,
+  }),
   /**
    * The thread's agent picked with nothing of its model or effort chosen, as `SetModel` is: the one on the thread picked back
    * over another waiting to take over keeps the thread, as it is; the one going out, picked while another takes over, takes it back.
    */
-  command('SetAgent', { threadId: Schema.String, agentId: Schema.String }, Schema.Void),
+  command('SetAgent', { threadId: Schema.String, agentId: Schema.String }, Schema.Void, { socket: true }),
   /** Every agent's models and efforts, as far as Althar knows them. */
-  call('GetModels', {}, Schema.Array(AgentModels)),
+  call('GetModels', {}, Schema.Array(AgentModels), { socket: true }),
   /** The person's default effort for one of an agent's models, kept for the profile. */
-  command('SetDefaultEffort', { agentId: Schema.String, model: Schema.String, effort: Schema.String }, Schema.Void),
+  command('SetDefaultEffort', { agentId: Schema.String, model: Schema.String, effort: Schema.String }, Schema.Void, { socket: true }),
   /** Switches one of an agent's models off, or on again: one switched off is never planned, and no picker offers it. */
-  command('SetModelBlocked', { agentId: Schema.String, model: Schema.String, blocked: Schema.Boolean }, Schema.Void),
+  command('SetModelBlocked', { agentId: Schema.String, model: Schema.String, blocked: Schema.Boolean }, Schema.Void, { socket: true }),
   /** Keeps the heavier model for this task, as the line Auto moved the lead with offers: Auto moves nothing more here. */
-  command('KeepTheModel', { itemId: Schema.String }, Schema.Void),
+  command('KeepTheModel', { itemId: Schema.String }, Schema.Void, { socket: true }),
   /** Puts the move Auto made again, after Keep: the task's lead may move back to the lighter model. */
-  command('UndoTheModelMove', { itemId: Schema.String }, Schema.Void),
+  command('UndoTheModelMove', { itemId: Schema.String }, Schema.Void, { socket: true }),
   /** Each model's room where work on it would start, in the project where given (its rule for moving work through accounts): read again as plan usage changes. */
-  call('GetModelRooms', { projectId: Schema.optional(Schema.String) }, Schema.Array(ModelRoom)),
+  call('GetModelRooms', { projectId: Schema.optional(Schema.String) }, Schema.Array(ModelRoom), { socket: true }),
   /** Downloads an agent's latest release for the person, checks it against the digest its release publishes, and keeps it for Althar to run; done once it is ready. */
-  command('InstallAgent', { agentId: Schema.String }, Schema.Void),
+  command('InstallAgent', { agentId: Schema.String }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)
 
 /** External ACP connections share the API's authority boundary, with a small handler group of their own. */

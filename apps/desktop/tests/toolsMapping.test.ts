@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { AgentStatus, ServerDetail, SyncView, ToolRow } from '@althar/contracts'
-import { Brand } from '@althar/ui'
+import { Brand } from '@althar/ui/foundations'
 
 import { agentsOf, filesOf, serverTileOf, skillTileOf, syncOf, toolId } from '../src/renderer/features/settings/tools'
 import { agentTools, status } from './fixtures'

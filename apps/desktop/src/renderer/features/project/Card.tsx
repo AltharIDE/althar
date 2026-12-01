@@ -1,21 +1,10 @@
 import { useRef, useState } from 'react'
 
 import type { AgentStatus, ChangeSummary, PlanStep, Product, ProjectWorker, TaskEnd as End, WorksIn as Where } from '@althar/contracts'
-import {
-  AsideCard,
-  AsideState,
-  device,
-  type IssueRefProps,
-  type LaunchStep,
-  LinkButton,
-  PresetOffer,
-  TaskCard,
-  TaskEnd,
-  TaskLaunch,
-  TaskStatus,
-  taskStatusText,
-  WorksIn,
-} from '@althar/ui'
+import { AsideCard, AsideState, type IssueRefProps, type LaunchStep, PresetOffer, TaskCard, TaskLaunch } from '@althar/ui/coordinator'
+import { device } from '@althar/ui/device'
+import { TaskEnd, TaskStatus, taskStatusText, WorksIn } from '@althar/ui/foundations'
+import { LinkButton } from '@althar/ui/primitives'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { useServices } from '../../data/services'
@@ -193,10 +182,10 @@ function Offer({ card }: { card: TaskCardContent }) {
       {...(offer.near === undefined ? {} : { near: offer.near })}
       {...(offer.kept === undefined
         ? {}
-        : { kept: offer.kept.name, onUndo: () => void client.removePreset(offer.kept?.id ?? '').then(listed) })}
+        : { kept: offer.kept.name, onUndo: () => void client.removePreset({ id: offer.kept?.id ?? '' }).then(listed) })}
       // oxlint-disable-next-line althar/press-at-once -- A form the runtime checks (a name another preset has): it stays, busy, until kept, so a refusal lands at its field.
       onKeep={(name) => client.savePreset({ name, parts: offer.parts, taskId: card.taskId, asNew: true }).then(listed)}
-      onDecline={() => void client.declinePresetOffer(card.taskId)}
+      onDecline={() => void client.declinePresetOffer({ taskId: card.taskId })}
     />
   )
 }

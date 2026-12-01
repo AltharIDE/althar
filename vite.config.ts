@@ -72,6 +72,24 @@ export default defineConfig({
           'typescript/no-import-type-side-effects': 'error',
         },
       },
+      /* The runtime asks a code host's adapter what differs between hosts, never compares a host's name (lint/hosts.js). */
+      {
+        files: ['packages/runtime/src/**'],
+        rules: { 'althar/no-host-names': 'error' },
+      },
+      /* The runtime asks an agent's strategy, or the person's agent's keeper, what differs between agents, never compares its id (lint/agents.js). */
+      {
+        files: ['packages/runtime/src/**'],
+        rules: { 'althar/no-agent-ids': 'error' },
+      },
+      /*
+       * The kit's modules import down its layers, and its areas of parts don't import each other (packages/ui/ARCHITECTURE.md,
+       * "Layers"; lint/layers.js, packages/ui/layers.js).
+       */
+      {
+        files: ['packages/ui/src/**'],
+        rules: { 'althar/layers': 'error' },
+      },
       /*
        * A call is made in its area, and each package's Api.ts only puts the areas together (lint/areas.js; AGENTS.md,
        * "Where a change goes").
@@ -80,9 +98,15 @@ export default defineConfig({
         files: ['packages/contracts/src/Api.ts', 'packages/runtime/src/Api.ts'],
         rules: { 'althar/calls-in-areas': 'error' },
       },
-      /* A press in the window or the kit shows its result at once, never after a call answers (lint/press.js). */
+      /* Each call says its rules as it is made, never annotated on after (lint/areas.js; packages/contracts/src/api/rpc.ts). */
       {
-        files: ['apps/desktop/src/renderer/**/*.tsx', 'packages/ui/src/**/*.tsx'],
+        files: ['packages/contracts/src/api/**/*.ts'],
+        excludeFiles: ['packages/contracts/src/api/rpc.ts'],
+        rules: { 'althar/call-rules': 'error' },
+      },
+      /* A press in the window or the kit shows its result at once, never after a call answers, and so does a view model's intent (lint/press.js). */
+      {
+        files: ['apps/desktop/src/renderer/**/*.{ts,tsx}', 'packages/ui/src/**/*.tsx'],
         rules: { 'althar/press-at-once': 'error' },
       },
       /* A test takes its size's time, never one of its own (lint/budget.js). */

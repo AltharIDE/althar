@@ -1,4 +1,4 @@
-import { Brand, BrandMark, Icon } from '@althar/ui'
+import { Brand, BrandMark, Icon } from '@althar/ui/foundations'
 import type { ReactNode } from 'react'
 
 import { AGENTS } from '../../../content/agents'

@@ -55,7 +55,7 @@ export type BoardSnapshot = typeof BoardSnapshot.Type
  * Where it stands in line and where it works (Up next, start anyway, worktree or Local), and its shape.
  */
 export const TasksApi = RpcGroup.make(
-  call('ListTasks', { projectId: Schema.String }, TaskList),
+  call('ListTasks', { projectId: Schema.String }, TaskList, { socket: true }),
   command(
     'CreateTask',
     {
@@ -69,20 +69,25 @@ export const TasksApi = RpcGroup.make(
       repositories: Schema.optional(Schema.Array(Schema.String)),
     },
     TaskSummary,
+    { socket: true },
   ),
   /** A project's board: its tasks, by card, and the calls that wait on the person. */
-  call('GetBoard', { projectId: Schema.String, cached: Schema.optional(Schema.Boolean) }, BoardSnapshot),
+  call('GetBoard', { projectId: Schema.String, cached: Schema.optional(Schema.Boolean) }, BoardSnapshot, {
+    socket: true,
+    lane: 'background',
+  }),
   /** The next page of a project's settled tasks, as cards, older than the one settled at `before` (`taskId` breaking a tie), most recent first. */
   call(
     'GetOlderSettled',
     { projectId: Schema.String, before: Schema.String, taskId: Schema.String },
     Schema.Struct({ tasks: Schema.Array(BoardTask) }),
+    { socket: true },
   ),
   /**
    * The person opened a task's screen. A plain task that finished, with
    * nothing to accept and nothing waiting on them, is done once seen.
    */
-  command('SeeTask', { taskId: Schema.String }, Schema.Void),
+  command('SeeTask', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * The person settled a card in Needs you with one press where it shows, the
    * board or the home, not its task's screen (DEV-173): kept on this computer,
@@ -93,12 +98,13 @@ export const TasksApi = RpcGroup.make(
     'SettledWithOnePress',
     { taskId: Schema.optional(Schema.String), attentionId: Schema.optional(Schema.String), action: OnePressAction },
     Schema.Void,
+    { socket: true },
   ),
   /**
    * Takes a small change out of the fast lane: its change is reviewed before it merges, by the reviewer its plan named,
    * instead of after. The card folds to the line saying what was made.
    */
-  command('MakeItAFullTask', { taskId: Schema.String }, Schema.Void),
+  command('MakeItAFullTask', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Puts a task in its project's Up next at a place, from 0 the front, the
    * rest keeping their order; past the end is its end. What continues and
@@ -107,17 +113,17 @@ export const TasksApi = RpcGroup.make(
    * a restart; a task that joins later goes to its end. Nothing moves for a
    * task that isn't up next.
    */
-  command('MoveInLine', { taskId: Schema.String, to: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }, Schema.Void),
+  command('MoveInLine', { taskId: Schema.String, to: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)) }, Schema.Void, { socket: true }),
   /** Puts a project's line back in the order its tasks began waiting: the oldest first. */
-  command('LineOldestFirst', { projectId: Schema.String }, Schema.Void),
+  command('LineOldestFirst', { projectId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Starts what of a task waits for a place now, whatever is free, as the person's own start, which never waits (ADR-037):
    * Start anyway, on a task held back while this computer lets fewer agents work than the number. False, and nothing
    * changes, where nothing of it waits any more.
    */
-  command('StartAnyway', { taskId: Schema.String }, Schema.Boolean),
+  command('StartAnyway', { taskId: Schema.String }, Schema.Boolean, { socket: true }),
   /** Stops a task: every agent on it stops, and the step it was on waits until the person resumes it. */
-  command('StopTask', { taskId: Schema.String }, Schema.Void),
+  command('StopTask', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /** Allows everything its agents ask on one task, short of what its project never allows; turned on, what waits on the person is decided again. */
   command('SetTaskAllowEverything', { taskId: Schema.String, allowEverything: Schema.Boolean }, Schema.Void),
   /**
@@ -135,23 +141,24 @@ export const TasksApi = RpcGroup.make(
       effort: Schema.optional(Schema.NullOr(Schema.String)),
     },
     Schema.Void,
+    { socket: true },
   ),
   /** Settles a task without its change: its agents stop and its plan doesn't start; its worktree and branch stay as they are. */
-  command('AbandonTask', { taskId: Schema.String }, Schema.Void),
+  command('AbandonTask', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Settles a finished task that isn't a change, as Done: what its agents
    * left running, such as a page, stops. Nothing for a change, or one at work.
    */
-  command('MarkTaskDone', { taskId: Schema.String }, Schema.Void),
+  command('MarkTaskDone', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Takes a finished task that isn't a change out of Needs you as it is,
    * kept for later: nothing stops. Writing to it again brings it back.
    */
-  command('KeepTaskForLater', { taskId: Schema.String }, Schema.Void),
+  command('KeepTaskForLater', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /** Gives a task another title, in any state. Its slug, branch, worktree folder, and the title of a pull request or issue already opened, stay as they are. */
-  command('RenameTask', { taskId: Schema.String, title: Schema.String }, Schema.Void),
+  command('RenameTask', { taskId: Schema.String, title: Schema.String }, Schema.Void, { socket: true }),
   /** Opens an abandoned task again, on the same worktree and branch; nothing runs until the person says so. Never a merged one. */
-  command('ReopenTask', { taskId: Schema.String }, Schema.Void),
+  command('ReopenTask', { taskId: Schema.String }, Schema.Void, { socket: true }),
   /**
    * Moves a running task between a worktree and Local, between its lead's turns (a task is a conversation plus parts): moved
    * at once, or waiting, and why, tried again until it can; or asking first, about a checkout on a branch of the person's own,
@@ -167,7 +174,10 @@ export const TasksApi = RpcGroup.make(
     },
     MoveOutcome,
   ),
-  /** Calls off a move that waits: the task stays where it works. */
+  /**
+   * Calls off a move that waits: the task stays where it works. The person's own window's: it keeps an agent in their
+   * checkout after they asked to move it out.
+   */
   command('DropMove', { taskId: Schema.String }, Schema.Void),
   /**
    * Moves a running task between the home and its workers, or between workers (ADR-103), from its ⋯ menu: between its
@@ -184,12 +194,13 @@ export const TasksApi = RpcGroup.make(
       fromLastTurn: Schema.optional(Schema.Boolean),
     },
     PlaceOutcome,
+    { socket: true },
   ),
   /** Puts a task on Scratch, or on the board with null (a task is a conversation plus parts, "Chats and Scratch"). */
-  command('ShelveTask', { taskId: Schema.String, shelf: Schema.NullOr(Schema.Literal('scratch')) }, Schema.Void),
+  command('ShelveTask', { taskId: Schema.String, shelf: Schema.NullOr(Schema.Literal('scratch')) }, Schema.Void, { socket: true }),
   /**
    * Gives a task another preset's parts at once, as its menu's Make it a change does (a task is a conversation plus parts):
    * its review, its ending, a worktree with its branch where it had none, and where it sits; its lead stays.
    */
-  command('ShapeTask', { taskId: Schema.String, preset: Schema.String }, Schema.Void),
+  command('ShapeTask', { taskId: Schema.String, preset: Schema.String }, Schema.Void, { socket: true }),
 ).middleware(ClientAuthority)

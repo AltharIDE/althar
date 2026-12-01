@@ -295,7 +295,11 @@ interface Reader {
  * only the app.
  */
 const reads = ({ prefix, file: reader }: Reader, file: string) =>
-  file.startsWith(prefix) && (TESTLIKE.test(reader) || (APP.test(reader) ? APP.test(file) : !TESTLIKE.test(file)))
+  // From the repository's root by a path built as it runs, a source names nothing to follow (provider-adapters' pin
+  // script reads bun.lock so): taken as reading every file, it reached every test of every package building on its own.
+  (prefix !== '' || TESTLIKE.test(reader)) &&
+  file.startsWith(prefix) &&
+  (TESTLIKE.test(reader) || (APP.test(reader) ? APP.test(file) : !TESTLIKE.test(file)))
 
 export interface Graph {
   readonly files: ReadonlySet<string>

@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
 import type { AcpCatalog, AcpSavedConnection } from '@althar/contracts'
-import { AgentCatalog, type AcpConnectionDraft } from '@althar/ui'
+import { AgentCatalog, type AcpConnectionDraft } from '@althar/ui/setup'
 
 import { messageOf } from '../../data/client'
 import { keys } from '../../data/reads'
@@ -82,7 +82,12 @@ export function AgentCatalogSection({ start, active = true }: { start: StartMode
   }
   const save = (connection: AcpConnectionDraft, done?: () => void) => {
     setSaving(true)
-    change(connection.id, { connection, state: 'unchecked', version: null, reason: null }, () => client.saveAcpConnection(connection), done)
+    change(
+      connection.id,
+      { connection, state: 'unchecked', version: null, reason: null },
+      () => client.saveAcpConnection({ connection }),
+      done,
+    )
   }
   return (
     <AgentCatalog
@@ -96,14 +101,15 @@ export function AgentCatalogSection({ start, active = true }: { start: StartMode
       onSave={save}
       onCheck={(id) => {
         const value = connections.get(id)
-        if (value !== undefined) change(id, { ...value, state: 'checking', reason: null, version: null }, () => client.startAcpCheck(id))
+        if (value !== undefined)
+          change(id, { ...value, state: 'checking', reason: null, version: null }, () => client.checkAcpConnection({ agentId: id }))
       }}
-      onRemove={(id) => change(id, null, () => client.removeAcpConnection(id))}
+      onRemove={(id) => change(id, null, () => client.removeAcpConnection({ agentId: id }))}
       onRefresh={() => {
         setRefreshing(true)
         setError(null)
         void client
-          .getAgentCatalog(true)
+          .getAgentCatalog({ refresh: true })
           .then(
             (next) => {
               cache.setQueryData(key, take(next))

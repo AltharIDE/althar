@@ -15,7 +15,7 @@ import {
   workerUnfit,
   workerUnfitWords,
 } from '@althar/contracts'
-import type { LaunchPlace } from '@althar/ui'
+import type { LaunchPlace } from '@althar/ui/coordinator'
 
 /*
  * Where a plan runs (ADR-103), as its card offers it while it counts down or is held: the home, any free

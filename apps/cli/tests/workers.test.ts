@@ -4,11 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { Agents, listenLocalApi, Projects, Runtime, Secrets, services } from '@althar/runtime'
+import { Agents, Secrets } from '@althar/runtime'
+import { startHost } from '@althar/runtime/host'
 import { openWorkerStore } from '@althar/runtime/workerHome'
 import { removeTreeSync } from '@althar/testing'
 import { assert, it } from '@effect/vitest'
-import { Context, Effect, Layer } from 'effect'
+import { Effect, Layer } from 'effect'
 
 import { workerCertificates } from '../../../packages/worker-protocol/integration/worker-certificates'
 import { attachedClient } from '../src/attachment'
@@ -72,22 +73,17 @@ it.live('configures a local worker listener and grants a certificate access to a
       '-qm',
       'Base',
     ])
-    const context = yield* Layer.build(
-      services({
-        database: join(defaults.profile, 'althar.sqlite'),
-        worktreeRoot: defaults.worktrees,
-        accountsRoot: join(root, 'accounts'),
-        agents: Layer.succeed(Agents, Agents.from([])),
-        secrets: Secrets.memory(),
-        appVersion: 'test',
-        deviceName: 'fixture',
-      }),
-    )
-    const project = yield* Effect.gen(function* () {
-      const envelope = yield* Runtime.envelope('project.open', { path: repository })
-      return yield* Context.get(context, Projects).open({ path: repository, envelope })
-    }).pipe(Effect.provideContext(context))
-    const endpoint = yield* listenLocalApi(defaults.profile).pipe(Effect.provideContext(context))
+    const host = yield* startHost({
+      database: join(defaults.profile, 'althar.sqlite'),
+      worktreeRoot: defaults.worktrees,
+      accountsRoot: join(root, 'accounts'),
+      agents: Layer.succeed(Agents, Agents.from([])),
+      secrets: Secrets.memory(),
+      appVersion: 'test',
+      deviceName: 'fixture',
+    })
+    const project = yield* host.openProject(repository)
+    const endpoint = yield* host.listenLocal(defaults.profile)
     const { api } = yield* attachedClient({ kind: 'local', profile: defaults.profile, homeId: endpoint.homeId })
     const task = yield* api.CreateTask({
       commandId: `cmd_${'8'.repeat(32)}`,

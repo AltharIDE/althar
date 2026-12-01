@@ -10,7 +10,9 @@ import {
   modelName as namedAmongAgents,
   standsFor,
 } from '@althar/contracts'
-import { Brand, Lab, labBrand, type ModelInfo, type RuntimeInfo } from '@althar/ui'
+import { type RuntimeInfo } from '@althar/ui/composer'
+import { Brand, Lab, labBrand } from '@althar/ui/foundations'
+import { type ModelInfo } from '@althar/ui/primitives'
 
 import type { Client, Start } from '../data/client'
 import { device } from './device'

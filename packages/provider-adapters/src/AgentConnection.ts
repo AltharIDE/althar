@@ -54,7 +54,7 @@ export type Transport =
       /** External connections are checked again when their reported version changes. */
       readonly expectedVersion?: string
       readonly capture?: (frame: CapturedFrame) => void
-      readonly stderr?: (chunk: string, pid: number) => void
+      readonly stderr?: (chunk: string, pid: number, ended?: boolean) => void
     }
   | { readonly _tag: 'InProcess'; readonly agent: InProcessAgent }
   | {

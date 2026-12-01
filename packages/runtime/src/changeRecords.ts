@@ -18,6 +18,7 @@ import { type Connections, NotConnected } from './Connections'
 import type { Errands } from './Errands'
 import { type GitFailed, NotFound } from './errors'
 import type { FastLane } from './fastLane'
+import type { FollowUps } from './FollowUps'
 import { type GitFailure, gitFailureOf, gitLine, gitSummary } from './gitSaid'
 import type { Instance } from './Instance'
 import type { IssueChanges } from './IssueChanges'
@@ -87,6 +88,11 @@ export const Snapshot = Schema.Struct({
   queued: Schema.optional(Schema.Boolean),
   /** How many times the merge queue took it out unmerged: a merge after each is another, at the same head too. */
   leftQueue: Schema.optional(Schema.Number),
+  /**
+   * How many reads a send-back by the merge queue has waited for its host to confirm the queue's build: it is told once the
+   * build is confirmed, or after QUEUE_WAITS reads without, judged then on nothing. Absent where none waits.
+   */
+  queueWaits: Schema.optional(Schema.Number),
   /**
    * The repository its branch is on, as its host last said, where its
    * commits are pushed: a fork's path, or null for a branch of its own
@@ -456,6 +462,7 @@ export type Store =
   | Agents
   | Policies
   | Live
+  | FollowUps
   | Busy
   | IssueChanges
   | FastLane

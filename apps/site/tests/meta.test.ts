@@ -57,8 +57,8 @@ describe('page meta', () => {
     }
   })
 
-  it('keeps the docs placeholder and the enterprise page out of search', () => {
-    expect(pages.filter((p) => !p.index).map((p) => p.path)).toEqual(['/docs', '/pair', '/enterprise'])
+  it('keeps the pairing page and the enterprise page out of search', () => {
+    expect(pages.filter((p) => !p.index).map((p) => p.path)).toEqual(['/pair', '/enterprise'])
   })
 
   it('finds a page by path, ignoring a trailing slash; any other path is the page that isn’t there', () => {

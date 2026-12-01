@@ -2,11 +2,14 @@
 
 Each counted measure in .github/measures.json is something a refactor brings down and nothing should bring back up:
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
-that sleep on the real clock, and the places that write a node attempt's, an attention request's or a task's state
-(docs/decisions/foundations.md, "What CI gates"). Run on a pull request as merged with main, and on a merge-queue
-group as it will land, this refuses a count above main's baseline, and a baseline the file raises: a pull request may
-lower a baseline, never raise it. A count below its baseline is a warning, which `--update` settles. It reads only the
-tree and, for the baselines, main's file.
+that sleep on the real clock, the places that write a node attempt's, an attention request's, a task's or a run's
+state, its forks that don't start by name through its registry of background work, its listeners on Live, the
+reads in its queries that run on the store's writer, the errors it sends with no code, the places the fake agent reads
+Althar's own words to know what to do, the desktop client's methods written by hand, the window's features' imports of
+each other, and the window's presses that still wait on an answer (docs/decisions/foundations.md, "What CI gates").
+Run on a pull request as merged with main, and on a merge-queue group as it will land, this refuses a count above
+main's baseline, and a baseline the file raises: a pull request may lower a baseline, never raise it. A count below its
+baseline is a warning, which `--update` settles. It reads only the tree and, for the baselines, main's file.
 
   python3 .github/scripts/measures.py [--base REV] [--update]
 
@@ -26,18 +29,61 @@ from dataclasses import dataclass
 FILE = '.github/measures.json'
 RUNTIME = 'packages/runtime/src'
 RUNTIME_TESTS = 'packages/runtime/tests'
+CLIENT = 'apps/desktop/src/renderer/data/client.ts'
+FEATURES = 'apps/desktop/src/renderer/features'
+WINDOW = 'apps/desktop/src/renderer'
 
 # A value import or re-export of a file beside it: not `import type` or `export type`, which nothing runs.
 VALUE_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?from\s+['"](\.[^'"]+)['"]""", re.S)
+# Any import of a file beside it, types too: `import … from`, `export … from`, `import '…'` and `import('…')`.
+ANY_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s[^'"]*?from\s*['"](\.[^'"]+)['"]|(?:^|\n)\s*import\s*['"](\.[^'"]+)['"]|\bimport\(\s*['"](\.[^'"]+)['"]\s*\)""")
 JSON_EXTRACT = re.compile(r'\bjson_extract\b', re.I)
 CODE_HOSTS = ('github', 'gitlab', 'bitbucket')
 # The agent registry's ids (packages/provider-adapters/src/registry.ts), and `claude`, the runtime's name for Claude Code.
-AGENTS = ('claude-code', 'claude', 'codex', 'opencode', 'copilot', 'junie', 'grok', 'kimi', 'mistral-vibe', 'qwen-code', 'antigravity')
+AGENTS = ('claude-code', 'claude', 'codex', 'opencode', 'copilot', 'copilot-direct', 'junie', 'grok', 'kimi', 'mistral-vibe', 'qwen-code',
+          'antigravity')
 TEST = re.compile(r'\bit\.(live|effect)(?:\.\w+(?:\([^)]*\))?)?\(')
 SLEEPS = re.compile(r'Effect\.sleep\(|\bsleep\(|setTimeout\(')
-STATES = {'node_attempts': 'runtime-node-attempt-writers', 'attention_requests': 'runtime-attention-writers', 'tasks': 'runtime-task-writers'}
+STATES = {
+    'node_attempts': 'runtime-node-attempt-writers',
+    'attention_requests': 'runtime-attention-writers',
+    'tasks': 'runtime-task-writers',
+    'runs': 'runtime-run-writers',
+}
 CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
+# A move of a row's state along its lifecycle (records.ts), which always writes it.
+MOVE = re.compile(r"\bmove\(\s*[\w.]+\s*,\s*'(%s)'\s*," % '|'.join(STATES))
+# A comment, or a string's words, which can hold a bracket or a colon that isn't code.
+LITERALS = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
+# A press `althar/press-at-once` lets wait on its answer, as the line before it says why.
+WAITS = re.compile(r'(?:eslint|oxlint)-disable(?:-next-line|-line)?\s+[^\n]*\balthar/press-at-once\b')
+# The client's object of calls written by hand, in `connect`.
+WRITTEN = re.compile(r'\bconst\s+written\b[^=]*=\s*')
+# A property at the start of its line, as the formatter puts each of a long object's.
+PROPERTY = re.compile(r'^\s*[A-Za-z_$][\w$]*\s*:', re.M)
+# An error the runtime makes for a client itself; and where it says the errors the person can put right, and their codes.
+API_ERROR = re.compile(r'\bnew\s+ApiError\(')
+EXPECTED = re.compile(r'\bexport\s+const\s+expected\s*=\s*new\s+Set\(\[(.*?)\]\)', re.S)
+WORDS_FILE = 'words.ts'
+CODES_FILE = 'errorCodes.ts'
+# A fork of the runtime's own, called or passed to pipe; those in the registry that starts background work by name don't count.
+FORK = re.compile(r'\bEffect\.(?:fork(?:Scoped|In|Child|Detach)|runFork(?:With)?)\b')
+REGISTRY = 'Background.ts'
+# A listener on what happens now, in the runtime: Live's own file apart, which makes it.
+LISTENS = re.compile(r'\b[lL]ive\)?\.(?:subscribe|events)\b')
+LIVE = 'Live.ts'
+# A read of the queries' that runs on the store's writer: `run(…)`, not given `onReaders(…)` at once (queries/kit.ts).
+WRITER_READ = re.compile(r'(?<![\w.$])run\((?!\s*onReaders\()')
+QUERIES = 'queries/'
+# The fake agent, in the adapters' package: Althar's words an agent reads are the runtime's and the adapters' but for it.
+ADAPTERS = 'packages/provider-adapters/src'
+FAKE = f'{ADAPTERS}/testing'
+# A regex literal, after what can't end a value (so not a division), or a string a text is searched for.
+REGEX = re.compile(r"""(?:^|[=(,:?!&|{}\[;]|\breturn)\s*/(?![/*])((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+)/[dgimsuy]*""", re.M)
+SEARCHED = re.compile(r"""\.(?:includes|startsWith|endsWith|indexOf|lastIndexOf)\(\s*(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)")""")
+# Two words or more in a row, of what a literal says between its regex's syntax.
+WORDS = re.compile(r"[A-Za-z']+(?: [A-Za-z']+)+")
 
 
 def compared(names):
@@ -64,6 +110,14 @@ class Tree:
                 with open(path, encoding='utf-8') as handle:
                     found[os.path.relpath(path, top).replace(os.sep, '/')] = handle.read()
         return found
+
+    def read(self, path):
+        """What one file holds; nothing where there is none."""
+        try:
+            with open(os.path.join(self.root, path), encoding='utf-8') as handle:
+                return handle.read()
+        except FileNotFoundError:
+            return ''
 
 
 def cycles(sources):
@@ -116,6 +170,20 @@ def cycles(sources):
     return sorted(sizes, reverse=True)
 
 
+def across_features(sources):
+    """Imports in one of the window's features of a module in another: each feature is the first folder of its path."""
+    found = 0
+    for path, source in sources.items():
+        feature = path.split('/')[0]
+        for match in ANY_IMPORT.finditer(source):
+            target = os.path.normpath(os.path.join(os.path.dirname(path), next(group for group in match.groups() if group))).replace(os.sep, '/')
+            # Out of the features' folder and back in is an import of a feature too.
+            target = target.removeprefix('../features/')
+            if not target.startswith('../') and target.split('/')[0] != feature:
+                found += 1
+    return found
+
+
 def live_tests(sources):
     """The runtime's tests on the real clock and on the test's, and of the former those that sleep."""
     live = effect = sleeping = 0
@@ -151,10 +219,35 @@ def keys(source, start):
     return ''.join(said) + '}'
 
 
+def arguments(source, start):
+    """What the call whose `(` is at `start` is given: all of it, to its closing parenthesis."""
+    depth = 0
+    for at in range(start, len(source)):
+        depth += {'(': 1, ')': -1}.get(source[at], 0)
+        if depth == 0:
+            return source[start + 1:at]
+    return source[start + 1:]
+
+
+def uncoded(sources):
+    """The ApiErrors the runtime makes with no code, and the errors the person can put right that it gives none."""
+    made = 0
+    for source in sources.values():
+        # Strings and comments apart: `code` in words isn't a code given.
+        bare = LITERALS.sub(lambda literal: "''" if literal.group(0)[0] in '\'"`' else '', source)
+        made += sum(not re.search(r'\bcode\b', arguments(bare, match.end() - 1)) for match in API_ERROR.finditer(bare))
+    expected = EXPECTED.search(sources.get(WORDS_FILE, ''))
+    reasons = set(re.findall(r"'(\w+)'", expected.group(1))) if expected else set()
+    coded = set(re.findall(r"'([A-Z]\w*)'", sources.get(CODES_FILE, '')))
+    return made, len(reasons - coded)
+
+
 def state_writers(sources):
-    """Per table, the places that write its state: through `change('<table>', id, {…})` or an UPDATE's SET."""
+    """Per table, the places that write its state: through `change('<table>', id, {…})`, an UPDATE's SET or a `move`."""
     counts = dict.fromkeys(STATES.values(), 0)
     for source in sources.values():
+        for match in MOVE.finditer(source):
+            counts[STATES[match.group(1)]] += 1
         for match in CHANGE.finditer(source):
             if re.search(r'(?<![\w.])state\s*[:,}]', keys(source, match.end())):
                 counts[STATES[match.group(1)]] += 1
@@ -164,12 +257,32 @@ def state_writers(sources):
     return counts
 
 
+def written(source):
+    """The desktop client's methods written by hand: the properties of its object `written`, one a line."""
+    code = LITERALS.sub(lambda literal: "''" if literal.group(0)[0] in '\'"`' else '', source)
+    match = WRITTEN.search(code)
+    return len(PROPERTY.findall(keys(code, match.end()))) if match else 0
+
+
+def reads(fake, says):
+    """The fake's regexes and searched strings that hold two words in a row Althar's own sources say."""
+    said = '\0'.join(says).replace('\u2019', "'")
+    found = 0
+    for source in fake.values():
+        for match in [*REGEX.finditer(source), *SEARCHED.finditer(source)]:
+            literal = re.sub(r'\\[dDsSwWbBnrt]', '\0', next(group for group in match.groups() if group is not None))
+            phrases = [phrase.strip() for part in re.split(r"[^A-Za-z' ]+", literal) for phrase in WORDS.findall(part)]
+            found += any(phrase in said for phrase in phrases)
+    return found
+
+
 def count(tree):
     """Each counted measure's count over the tree, and what more it says, by name."""
     runtime = tree.sources(RUNTIME)
     sizes = cycles(runtime)
     live, effect, sleeping = live_tests(tree.sources(RUNTIME_TESTS, tests=True))
     hosts, agents = compared(CODE_HOSTS), compared(AGENTS)
+    made, worded = uncoded(runtime)
     found = {
         'runtime-cycle-files': (sum(sizes), {'sizes': sizes}),
         'runtime-largest-cycle': (sizes[0] if sizes else 0, {}),
@@ -177,8 +290,17 @@ def count(tree):
         'runtime-code-host-names': (sum(len(hosts.findall(source)) for source in runtime.values()), {}),
         'runtime-agent-ids': (sum(len(agents.findall(source)) for source in runtime.values()), {}),
         'runtime-live-sleeps': (sleeping, {'it.live': live, 'it.effect': effect}),
+        'runtime-unnamed-forks': (sum(len(FORK.findall(source)) for path, source in runtime.items() if path != REGISTRY), {}),
+        'runtime-live-listeners': (sum(len(LISTENS.findall(source)) for path, source in runtime.items() if path != LIVE), {}),
+        'runtime-writer-reads': (sum(len(WRITER_READ.findall(source)) for path, source in runtime.items() if path.startswith(QUERIES)), {}),
+        'runtime-uncoded-errors': (made + worded, {'made': made, 'worded': worded}),
+        'fake-agent-reads': (reads(tree.sources(FAKE), [*runtime.values(), *(source for path, source in tree.sources(ADAPTERS).items()
+                                                                              if not path.startswith('testing/'))]), {}),
     }
     found.update({name: (value, {}) for name, value in state_writers(runtime).items()})
+    found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
+    found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
+    found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})
     return found
 
 

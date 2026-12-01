@@ -22,7 +22,7 @@ import { Sessions } from '../src/Sessions'
 import { Tasks } from '../src/Tasks'
 import { callTool, callToolWhole, fakeConnectors, HOST, hosted, items, runtime, until } from './support'
 import { identify } from '@althar/testing'
-import type { Holds } from '@althar/provider-adapters/testing'
+import { type Holds, played, type Script, script } from '@althar/provider-adapters/testing'
 
 /*
  * Talking to a lead once its plan is done (a task is a conversation plus
@@ -34,9 +34,14 @@ import type { Holds } from '@althar/provider-adapters/testing'
  * commits up: to the open pull request, or a new one after the last merged.
  */
 
-const runtimeWith = (github: FakeService) =>
+const runtimeWith = (github: FakeService, agent?: Script) =>
   Queries.layer.pipe(
-    Layer.provideMerge(runtime(':memory:', {}, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })),
+    Layer.provideMerge(
+      runtime(':memory:', agent === undefined ? {} : { script: agent }, {
+        connectors: fakeConnectors({ github }),
+        listenEvery: Duration.hours(1),
+      }),
+    ),
   )
 
 /** As `runtimeWith`, its agents holding at what `held` names until the test lets them go on. */
@@ -1331,10 +1336,13 @@ describe('a merge of main into the task’s branch after its pull request opened
             ? [{ name: 'test', state: 'passed' }]
             : undefined,
     })
+    const agent = script()
     return Effect.gen(function* () {
       const changes = yield* Changes
       github.mergeQueue()
-      const task = yield* opened(working, '[review:pass] [lead:update-branch]')
+      const task = yield* opened(working, '[review:pass]')
+      // Sent back, told an update from main is update_branch's, it calls that, and nothing of its plan again.
+      agent.lead.push([{ call: 'update_branch', input: { pull_request: '#1' } }])
       const pushed = git(bare, 'rev-parse', BRANCH)
       const [card] = yield* cards(task.projectId)
       yield* changes.merge(task.taskId, card?.change?.head ?? '')
@@ -1354,6 +1362,15 @@ describe('a merge of main into the task’s branch after its pull request opened
         github.branchesUpdated.map((one) => one.number),
         [1],
       )
+      assert.deepStrictEqual(
+        agent.answered.flatMap((one) => (one.call === 'update_branch' ? [one.refused] : [])),
+        [false],
+      )
+      // As it was told in the turn it called it: out of the queue for its checks, and an update from main is update_branch's.
+      played(agent)
+      const [told] = agent.given
+      assert.include(told?.prompt, 'The merge queue took PR #1 out')
+      assert.include(told?.prompt, 'call update_branch')
       assert.strictEqual(git(task.path, 'rev-parse', 'HEAD'), pushed)
       assert.isNull(yield* heldAt(task.taskId))
       assert.deepStrictEqual(
@@ -1361,7 +1378,7 @@ describe('a merge of main into the task’s branch after its pull request opened
         [['succeeded', false]],
       )
       assert.deepStrictEqual(yield* stepsSaid(task.threadId), ['implement', 'review', 'publish'])
-    }).pipe(Effect.provide(runtimeWith(github)))
+    }).pipe(Effect.provide(runtimeWith(github, agent)))
   })
 
   it.live('held for Ship before, as #773 was, Ship sends it up with no review and no round', () => {

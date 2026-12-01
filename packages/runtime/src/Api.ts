@@ -1,9 +1,12 @@
 import {
   apiVersionRefusal,
+  AdminOnly,
+  codedError,
   BACKGROUND,
-  BEHIND_CALLS,
   LANE_HEADER,
   ClientAuthority,
+  IsCommand,
+  Lane,
   SocketAllowed,
   type MessageSender,
   type ClientIdentity,
@@ -17,7 +20,6 @@ import {
 import { Database } from '@althar/persistence-sqlite'
 import { Context, Effect, Layer, type Schema, Semaphore } from 'effect'
 import { RpcServer, type RpcMiddleware } from 'effect/rpc'
-import { SqlClient } from 'effect/sql'
 
 import { failuresLayer } from './Failures'
 import { Folders } from './Folders'
@@ -25,7 +27,7 @@ import { Instance } from './Instance'
 import { Nudges } from './Nudges'
 import { ApiCommands } from './ApiCommands'
 import { ClientIdentities } from './ClientIdentities'
-import { CurrentClient } from './ClientContext'
+import { CurrentClient, isAdmin } from './ClientContext'
 import { UsageData } from './UsageData'
 import { Queries } from './Queries'
 import { Foreground } from './spawner'
@@ -137,6 +139,9 @@ export const handlers = apiLayer(
   }),
 )
 
+/** What a call only the person's own clients may make answers another with (`AdminOnly`). */
+const notAdmin = () => Effect.fail(codedError({ _tag: 'Forbidden', why: 'admin' }))
+
 /** How many reads nobody waits on run at once (`BACKGROUND`): a few, so a press always finds the thread all but free. */
 export const BEHIND_AT_ONCE = 2
 
@@ -166,7 +171,13 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
       const instance = yield* Instance
       const identities = yield* ClientIdentities
       const commands = yield* ApiCommands
-      const sql = yield* SqlClient.SqlClient
+      /*
+       * Where an answer stands in the feed is read on the store's readers, so a write under way never holds a read up
+       * after it is done: the cursor an answer gives is committed by then (read on a reader, or by a handler outside any
+       * transaction), and a reader sees everything committed before its statement, so it finds the cursor's row where
+       * the writer would, and not where the writer wouldn't either.
+       */
+      const reads = (yield* Database.ReadLane).client
       const behind = yield* Behind
       const identity: ClientIdentity = Object.freeze({
         ...(authenticated ?? {
@@ -221,22 +232,18 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
               const refusal = apiVersionRefusal(headers)
               if (refusal !== undefined) return yield* refusal
               yield* identities.check(identity)
+              // Each call's rules, as the contract declares them on it (`packages/contracts/src/api/rpc.ts`).
               if (identity.role === 'socket' && !Context.get(rpc.annotations, SocketAllowed))
-                return yield* new ApiError({
-                  reason: 'PersonRequired',
-                  message: 'This home doesn’t take that from this connection yet.',
-                })
-              const background = headers[LANE_HEADER] === BACKGROUND && BEHIND_CALLS.has(rpc._tag)
-              const prioritized = effect.pipe(
-                Effect.provideService(Foreground, !background),
-                Effect.provideService(Database.ReadPriority, background ? 'background' : 'interactive'),
-              )
-              const positioned = Effect.flatMap(prioritized, (value) => {
+                return yield* codedError({ _tag: 'PersonRequired', why: 'socket' })
+              // Refused as the call's own failure, so a command's receipt keeps it as before.
+              const allowed = Context.get(rpc.annotations, AdminOnly) && !isAdmin(identity, instance) ? notAdmin() : effect
+              const background = headers[LANE_HEADER] === BACKGROUND && Context.get(rpc.annotations, Lane) === BACKGROUND
+              const positioned = Effect.flatMap(allowed, (value) => {
                 if (typeof value !== 'object' || value === null || !('cursor' in value) || typeof value.cursor !== 'number')
                   return Effect.succeed(value)
                 const cursor = value.cursor
                 return Effect.gen(function* () {
-                  const [entry] = yield* sql<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${cursor}`.pipe(
+                  const [entry] = yield* reads<{ checkpoint: string }>`SELECT checkpoint FROM change_log WHERE cursor = ${cursor}`.pipe(
                     Effect.mapError(
                       () =>
                         new ApiError({ reason: 'SnapshotRequired', message: 'Althar could not confirm this snapshot’s history position.' }),
@@ -249,10 +256,15 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
                     })
                   return { ...value, position: { homeId: instance.homeId, cursor, checkpoint: entry?.checkpoint ?? null } }
                 })
-              })
-              if (typeof payload !== 'object' || payload === null || !('commandId' in payload) || typeof payload.commandId !== 'string')
+              }).pipe(
+                Effect.provideService(Foreground, !background),
+                Effect.provideService(Database.ReadPriority, background ? 'background' : 'interactive'),
+              )
+              if (!Context.get(rpc.annotations, IsCommand))
                 // A large read nobody waits on goes behind, a few at a time. Never a watch, which would keep its place for good.
                 return yield* background ? behind.withPermits(1)(positioned) : positioned
+              // A command's payload has its id: the contract's `command` puts it there, and the payload is decoded by now.
+              const { commandId } = payload as { readonly commandId: string }
               // Effect RPC erases the handler's success type in middleware. The schema and effect come from the same validated RPC definition.
               const result = rpc.successSchema as Schema.Codec<RpcMiddleware.SuccessValue, unknown>
               const handle = Effect.andThen(identities.check(identity), positioned).pipe(
@@ -264,7 +276,7 @@ export const connection = (port: PortLike, sender: MessageSender, authenticated?
                   ),
                 ),
               )
-              return yield* commands.execute({ identity, commandId: payload.commandId, method: rpc._tag, payload, result, handle })
+              return yield* commands.execute({ identity, commandId, method: rpc._tag, payload, result, handle })
             }),
           ),
         ),

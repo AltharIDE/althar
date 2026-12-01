@@ -369,6 +369,8 @@ export const LINEAR_TRACKING: TrackerCapabilities = {
     updatedSince: 'search',
     keys: 'search',
   },
+  repositories: false,
+  gaps: { type: 'Linear has no issue types: a label says what kind it is' },
 }
 
 /**

@@ -1,11 +1,12 @@
-import { type ActorId, type AggregateType, type CommandId, now, type ProjectId } from '@althar/domain'
+import { type ActorId, type AggregateType, canTransition, type CommandId, type Lifecycle, now, type ProjectId } from '@althar/domain'
 import { Ledger, type RevisionConflict, type RevisionedTable, RowNotFound } from '@althar/persistence-sqlite'
 import { Effect } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 /*
  * The small write helpers every module shares. A changed row gets its next
- * revision; a fact goes to the record with that revision.
+ * revision; a row's state moves along its lifecycle; a fact goes to the
+ * record with that revision.
  */
 
 /**
@@ -31,6 +32,70 @@ export const change: (
   if (row === undefined) return yield* new RowNotFound({ table, id })
   return row.revision
 })
+
+/** A move of a row's state along its lifecycle (`move`). */
+export interface Move<S extends string> {
+  /** Where it may move from: a row that stands anywhere else is left as it is. Left out, from wherever it stands. */
+  readonly from?: S | ReadonlyArray<S>
+  readonly to: S
+  /** What else changes with its state, never the state itself. */
+  readonly set?: Readonly<Record<string, unknown>> & { readonly state?: never }
+  /** Whose move it is, said with an edge its lifecycle forbids: the module and function that make it, as `Runs.started`. */
+  readonly by: string
+}
+
+/**
+ * Moves a row's state from where `from` says to `to`, with what else `set`
+ * changes and its next revision, in one statement: nothing comes between
+ * where it stood and its move, so of two moves from one state only one is
+ * made, as Plans', Reviews' and IssueDrafts' guarded changes and the worker
+ * ledger's fenced compare-and-set each do their own way, and IssueChanges'
+ * through this.
+ * Each edge is checked against the row's lifecycle, from `@althar/domain`;
+ * staying where it stands is none. One the lifecycle forbids is said in the
+ * log, with where the row stood and whose move it was, and made all the
+ * same: for a release, before such moves are refused (docs/plans/refactor.md,
+ * 2.3). Only that costs a read, in a transaction with the move. Its new
+ * revision, or none where the row stood elsewhere or isn't there.
+ */
+export const move = <S extends string>(
+  lifecycle: Lifecycle<S>,
+  table: RevisionedTable,
+  id: string,
+  edge: Move<S>,
+): Effect.Effect<number | undefined, SqlError.SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const named: ReadonlyArray<string> | undefined = typeof edge.from === 'string' ? [edge.from] : edge.from
+    // A state the lifecycle doesn't know, as one a newer release wrote, has no edge it draws.
+    const drawn = (from: string) =>
+      from === edge.to || (Object.hasOwn(lifecycle.edges, from) && canTransition(lifecycle, from as S, edge.to))
+    const write = (from: ReadonlyArray<string>) =>
+      from.length === 0
+        ? Effect.succeed(undefined)
+        : Effect.map(
+            sql<{ revision: number }>`
+              UPDATE ${sql(table)} SET ${sql.update({ ...edge.set, state: edge.to })}, revision = revision + 1
+              WHERE id = ${id} AND state IN ${sql.in(from)} RETURNING revision`,
+            ([row]) => row?.revision,
+          )
+    const moved = yield* write((named ?? Object.keys(lifecycle.edges)).filter(drawn))
+    if (moved !== undefined || named?.every(drawn) === true) return moved
+    // It stood where no edge the lifecycle draws starts, or elsewhere than `from`, or isn't there: where it stands says which.
+    return yield* sql.withTransaction(
+      Effect.gen(function* () {
+        const [row] = yield* sql<{ state: string }>`SELECT state FROM ${sql(table)} WHERE id = ${id}`
+        if (row === undefined || (named !== undefined && !named.includes(row.state))) return undefined
+        const revision = yield* write([row.state])
+        // Said once it is made: a move the store refuses (a check, say) fails as it did, and says nothing of an edge.
+        if (!drawn(row.state))
+          yield* Effect.logWarning(`A ${lifecycle.name} moved along an edge its lifecycle forbids`).pipe(
+            Effect.annotateLogs({ id, from: row.state, to: edge.to, by: edge.by }),
+          )
+        return revision
+      }),
+    )
+  }).pipe(Effect.withSpan('move'))
 
 export interface Fact {
   readonly projectId?: ProjectId | null

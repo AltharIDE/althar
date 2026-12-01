@@ -1,4 +1,5 @@
-import { PushBlocked, PushRequest, PushState } from '@althar/ui'
+import { PushBlocked, PushState } from '@althar/ui/foundations'
+import { PushRequest } from '@althar/ui/thread'
 
 import type { PushRequestContent } from './thread'
 

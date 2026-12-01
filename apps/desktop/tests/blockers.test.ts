@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { TaskBlocker } from '@althar/contracts'
-import { TaskStatus } from '@althar/ui'
+import { TaskStatus } from '@althar/ui/foundations'
 
 import { blockerWords, openBlockers } from '../src/renderer/shared/blockers'
 import { taskStatusOf } from '../src/renderer/shared/taskStatus'

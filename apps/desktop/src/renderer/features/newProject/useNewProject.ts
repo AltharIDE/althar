@@ -2,7 +2,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 
 import type { ConnectionList, ProjectSummary } from '@althar/contracts'
-import type { ProjectInk } from '@althar/ui'
+import type { ProjectInk } from '@althar/ui/foundations'
 import type { NewProjectFinding, NewProjectFolder, NewProjectFound, NewProjectSuggestion } from '@althar/ui/screens'
 
 import { reads } from '../../data/reads'

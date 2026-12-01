@@ -246,6 +246,14 @@ export const TRELLO_TRACKING: TrackerCapabilities = {
   assignees: 'many',
   // Its search takes words, labels and a list's name; what it can't narrow by, Althar does with the cards it gives; cards by key are read one by one. A card has no priority, project, milestone, cycle or parent.
   finds: { text: 'search', labels: 'search', status: 'after', assignee: 'after', updatedSince: 'after', keys: 'search' },
+  repositories: false,
+  gaps: {
+    project: 'a Trello card’s project is its board',
+    milestone: 'a Trello card has no milestone',
+    parent: 'a Trello card has no parent',
+    estimate: 'a Trello card has no estimate',
+    type: 'a Trello card has no type',
+  },
 }
 const CAPABILITIES = TRELLO_TRACKING
 

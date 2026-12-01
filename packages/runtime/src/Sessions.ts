@@ -9,6 +9,7 @@ import { type Account, Accounts } from './Accounts'
 import type { Accepting } from './admission'
 import { syncIo } from './agentTools'
 import { Artifacts } from './Artifacts'
+import { Background } from './Background'
 import { bringBackFor } from './bringBack'
 import { keepComments } from './canvasComments'
 import { touchTask } from './cards'
@@ -29,6 +30,7 @@ import {
   type UnknownAgent,
 } from './errors'
 import { Failures } from './Failures'
+import { FollowUps } from './FollowUps'
 import { git } from './git'
 import { makeInputBatches } from './inputBatches'
 import { Instance } from './Instance'
@@ -174,6 +176,11 @@ export class Sessions extends Context.Service<
     ): Effect.Effect<boolean, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
     /** Whether Try again can act now: the same rule the window uses for its error's action. */
     retryable(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
+    /**
+     * Whether Try again would send again only the thread's latest turn, which failed, with nothing the person said on the
+     * thread since: all a socket may try again, as what goes again counts as the person's word (`tryAgain`).
+     */
+    retriesLastFailedAlone(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
     /** Serializes preparation and acceptance in arrival order, holding delivery until the whole burst is ready. */
     accepting<A, E, R>(threadId: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>
     /**
@@ -473,6 +480,7 @@ export class Sessions extends Context.Service<
       const context = yield* Effect.context<Store>()
       const instance = yield* Instance
       const live = yield* Live
+      const followUps = yield* FollowUps
       const policies = yield* Policies
       const permissions = yield* Permissions
       const questions = yield* Questions
@@ -509,14 +517,14 @@ export class Sessions extends Context.Service<
           ),
         )
       }
-      // What a session says of one of the person's servers, kept for Settings' tiles (mcpHealth.ts); Claude Code is who says it.
+      // What a session says of one of the person's servers, kept for Settings' tiles (mcpHealth.ts), under the agent the notice says keeps it.
       const heardServer = (event: SessionEvent) => {
         const server = event._tag === 'Notice' ? event.server : undefined
         if (event._tag !== 'Notice' || server === undefined) return Effect.void
         return Effect.gen(function* () {
           const io = yield* syncIo.pipe(Effect.provideService(RuntimeConfig, runtimeConfig))
           const why = [event.title, event.description ?? ''].filter((words) => words.trim() !== '').join(' ')
-          if (io !== undefined) noteServerStatus(io, 'claude', server.name, server.status, why)
+          if (io !== undefined) noteServerStatus(io, server.keeper, server.name, server.status, why)
         }).pipe(Effect.ignore)
       }
       /**
@@ -1500,6 +1508,7 @@ export class Sessions extends Context.Service<
         get afterCompaction(): SessionTurnsDependencies['afterCompaction'] {
           return afterCompaction
         },
+        followUps,
         // Callbacks can be registered after the layer starts. Turns use the current callback.
         get gate(): SessionTurnsDependencies['gate'] {
           return gate
@@ -1589,6 +1598,7 @@ export class Sessions extends Context.Service<
         betweenAgents,
         deliveries,
         failures,
+        followUps,
         heardBackground,
         heardPlan,
         heardWork,
@@ -3169,35 +3179,31 @@ export class Sessions extends Context.Service<
             return true
           }),
         )
-      yield* Effect.forkIn(
-        Effect.forever(
-          Effect.sleep(idleSweep).pipe(
-            Effect.andThen(
-              Effect.flatMap(Clock.currentTimeMillis, (now) =>
-                Effect.forEach(
-                  [...threads.values()],
-                  (one) =>
-                    run(
-                      Effect.gen(function* () {
-                        if (one.turnRunning || one.leadHeld) return
-                        if (canCompactWhileIdle(one)) {
-                          // A full coordinator stays awake through the cache window so it can compact before retiring.
-                          if (!idleCompactionDue(one, now, compactionIdle)) return
-                          if (one.thread.role !== 'coordinator' || Option.isNone(yield* limits.outAccount(one.account.id))) {
-                            yield* Queue.offer(one.wake, undefined)
-                            return
-                          }
-                        }
-                        if (one.thread.role === 'coordinator') yield* retire(one)
-                      }),
-                    ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not check an idle session', cause))),
-                  { concurrency: 'unbounded', discard: true },
-                ),
-              ),
-            ),
+      yield* (yield* Background).every(
+        'Sessions.idle',
+        idleSweep,
+        Effect.flatMap(Clock.currentTimeMillis, (now) =>
+          Effect.forEach(
+            [...threads.values()],
+            (one) =>
+              run(
+                Effect.gen(function* () {
+                  if (one.turnRunning || one.leadHeld) return
+                  if (canCompactWhileIdle(one)) {
+                    // A full coordinator stays awake through the cache window so it can compact before retiring.
+                    if (!idleCompactionDue(one, now, compactionIdle)) return
+                    if (one.thread.role !== 'coordinator' || Option.isNone(yield* limits.outAccount(one.account.id))) {
+                      yield* Queue.offer(one.wake, undefined)
+                      return
+                    }
+                  }
+                  if (one.thread.role === 'coordinator') yield* retire(one)
+                }),
+              ).pipe(Effect.catchCause((cause) => Effect.logWarning('Could not check an idle session', cause))),
+            { concurrency: 'unbounded', discard: true },
           ),
         ),
-        sessionsScope,
+        { scope: sessionsScope },
       )
 
       const wakeGoal = (running: Running, revision: number, lead?: GoalLead) =>
@@ -3313,6 +3319,22 @@ export class Sessions extends Context.Service<
           return { last, retryable: ready && (last?.state === 'failed' || running === undefined || running.deliveryHeld === 'recovery') }
         })
 
+      const retriesLastFailedAlone = (threadId: string) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient
+          const [last] = yield* sql<{ id: string; state: string; requestedAt: string }>`
+            SELECT id, state, requested_at FROM turn_deliveries WHERE thread_id = ${threadId}
+            ORDER BY requested_at DESC, rowid DESC LIMIT 1`
+          if (last?.state !== 'failed') return false
+          // What the person said since, or waits to go beside it: none of its own inputs, nor news, nor one taken back.
+          const [since] = yield* sql<{ id: string }>`
+            SELECT i.id FROM user_inputs i WHERE i.thread_id = ${threadId} AND i.input_origin != 'news'
+              AND i.state NOT IN ('withdrawn', 'superseded') AND (i.accepted_at >= ${last.requestedAt} OR i.state = 'queued')
+              AND i.id NOT IN (SELECT user_input_id FROM turn_delivery_inputs WHERE delivery_id = ${last.id})
+            LIMIT 1`
+          return since === undefined
+        })
+
       /** What the thread's last start that failed was started on, as its notice says (sessionConnections.ts, `unstarted`). */
       const failedStartOf = (threadId: string) =>
         Effect.gen(function* () {
@@ -3410,6 +3432,7 @@ export class Sessions extends Context.Service<
         startLast: (threadId) => run(startLast(threadId)),
         tryAgain: (threadId) => run(tryAgain(threadId)),
         retryable: (threadId) => run(Effect.map(retryOf(threadId), (retry) => retry.retryable)),
+        retriesLastFailedAlone: (threadId) => run(retriesLastFailedAlone(threadId)),
         accepting: inputBatches.accepting,
         placement: (threadId) => run(placement(threadId)),
         send: (input) => run(send(input)),

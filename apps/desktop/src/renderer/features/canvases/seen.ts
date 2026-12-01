@@ -33,7 +33,7 @@ export function useSeeCanvas() {
         canvas.id === summary.id ? { ...canvas, seen: Math.max(canvas.seen ?? 0, version) } : canvas
       cache.setQueryData<ReadonlyArray<CanvasSummary>>(list, (all) => all?.map(seen))
       cache.setQueryData<CanvasDetail>(one, (detail) => (detail === undefined ? detail : { ...detail, summary: seen(detail.summary) }))
-      void client.seeCanvas(summary.id, version).catch(() => {
+      void client.seeCanvas({ canvasId: summary.id, version }).catch(() => {
         void cache.invalidateQueries({ queryKey: list })
         void cache.invalidateQueries({ queryKey: one })
       })

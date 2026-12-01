@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite'
 import { Clock, Effect, Schedule } from 'effect'
 
 import {
@@ -25,6 +25,12 @@ import { fileErrorCode, privateDirectory, writePrivate } from '../privateFiles'
 import { WorkerHomeError } from './errors'
 
 const id = (prefix: string) => `${prefix}_${randomUUID().replaceAll('-', '')}`
+/**
+ * The row a write returns, once the write has committed. `get` steps it once and commits it as the statement resets,
+ * where node:sqlite drops the error of a ledger another connection holds and SQLite takes the write back: it would
+ * return the row of a write that never happened. `all` runs it to its end, so a busy ledger throws, as `run` does.
+ */
+const written = (statement: StatementSync, ...values: SQLInputValue[]) => statement.all(...values)[0]
 const invalid = (message: string) => new WorkerHomeError('InvalidConfig', message)
 
 const schema = `
@@ -290,12 +296,12 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       WHERE r.worker_id = ? AND r.id = ? AND r.state = 'active' AND w.revoked = 0
         AND NOT EXISTS (SELECT 1 FROM agent_worker_withdrawn WHERE run_id = r.id)`)
     const agents: AgentRunLedger = {
-      bind: (workerId, journalId) => journal.get(journalId, workerId) !== undefined,
+      bind: (workerId, journalId) => written(journal, journalId, workerId) !== undefined,
       permits: (workerId, projectId) => permits.get(workerId, projectId) !== undefined,
       permitsRun: (workerId, runId) => permitsRun.get(workerId, runId) !== undefined,
       outstanding: (workerId) => runningAgent.all(workerId) as unknown as ReturnType<AgentRunLedger['outstanding']>,
-      begin: (workerId, run) =>
-        beginAgent.get(run.runId, run.projectId, run.providerId, run.workspaceId, workerId, run.projectId, run.workspaceId) !== undefined,
+      begin: (workerId, { runId, projectId, providerId, workspaceId }) =>
+        written(beginAgent, runId, projectId, providerId, workspaceId, workerId, projectId, workspaceId) !== undefined,
       finish: (workerId, result) => {
         const state =
           result.outcome === AgentRunOutcome.EXITED
@@ -305,10 +311,19 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
               : result.outcome === AgentRunOutcome.START_FAILED
                 ? 'start_failed'
                 : undefined
-        if (state === undefined || finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes !== 1) return false
-        // One its worker stopped keeping is kept, to say the home's copy is behind until its task opens there again.
-        endFolder.run(result.runId)
-        return true
+        if (state === undefined) return false
+        // Both or neither: a busy ledger leaves the run as it was, for its frame to be taken again.
+        db.exec('BEGIN IMMEDIATE')
+        try {
+          const finished = finishAgent.run(state, result.exitCode ?? null, result.runId, workerId).changes === 1
+          // One its worker stopped keeping is kept, to say the home's copy is behind until its task opens there again.
+          if (finished) endFolder.run(result.runId)
+          db.exec('COMMIT')
+          return finished
+        } catch (error) {
+          db.exec('ROLLBACK')
+          throw error
+        }
       },
     }
     /**
@@ -477,20 +492,21 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
         const fence = id('wfn')
         const row =
           command === undefined
-            ? enqueueDiagnostic.get(attemptId, fence, workerId)
-            : enqueueProject.get(attemptId, fence, command.projectId, command.commandName, workerId)
+            ? written(enqueueDiagnostic, attemptId, fence, workerId)
+            : written(enqueueProject, attemptId, fence, command.projectId, command.commandName, workerId)
         if (row === undefined) throw invalid('Choose an enrolled worker with no outstanding attempt')
         return attemptId
       },
       cancel(attemptId: string) {
-        const row = db
-          .prepare(`
+        const row = written(
+          db.prepare(`
           UPDATE project_attempt
           SET state = CASE WHEN state IN ('queued', 'offered') THEN 'cancelled' ELSE state END,
               cancel_requested = CASE WHEN state = 'claimed' THEN 1 ELSE cancel_requested END
           WHERE id = ? RETURNING state, cancel_requested
-        `)
-          .get(attemptId)
+        `),
+          attemptId,
+        )
         if (row === undefined || typeof row.state !== 'string') throw invalid('No project run has that attempt identity')
         return { attemptId, state: row.state, cancellationRequested: row.cancel_requested === 1 }
       },
@@ -512,7 +528,7 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       next(workerId: string, supportsProjectCommands = false): Omit<DiagnosticOffer, '$typeName'> | undefined {
         const at = now()
         const next = (store: typeof diagnostic) =>
-          (store.offer.get(at + DIAGNOSTIC_LEASE_MS, workerId) ?? store.active.get(workerId)) as Active | undefined
+          (written(store.offer, at + DIAGNOSTIC_LEASE_MS, workerId) ?? store.active.get(workerId)) as Active | undefined
         const row = next(diagnostic) ?? (supportsProjectCommands ? next(project) : undefined)
         if (row === undefined) return
         return {
@@ -528,12 +544,13 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
       },
       claim(workerId: string, attemptId: string, fence: string, maximumMs = DIAGNOSTIC_LEASE_MS) {
         const at = now()
-        const row = forAttempt(attemptId).claim.get(at + maximumMs, attemptId, workerId, fence, at, workerId)
+        const row = written(forAttempt(attemptId).claim, at + maximumMs, attemptId, workerId, fence, at, workerId)
         return row === undefined ? 0 : Math.max(0, Math.min(DIAGNOSTIC_LEASE_MS, Number(row.lease_until) - now()))
       },
       renew(workerId: string, attemptId: string, fence: string, maximumMs: number) {
         const at = now()
-        const row = forAttempt(attemptId).renew.get(
+        const row = written(
+          forAttempt(attemptId).renew,
           at + Math.min(DIAGNOSTIC_RENEWAL_MS, maximumMs),
           attemptId,
           workerId,
@@ -586,7 +603,8 @@ export const openWorkerStore = async (profile: string, homeId: string, now: () =
   }
 }
 
-const ledgerBusy = (error: unknown): boolean =>
+/** Whether another connection held the ledger: the operator's call retries, and the live listener takes its frame again. */
+export const ledgerBusy = (error: unknown): boolean =>
   fileErrorCode(error) === 'ERR_SQLITE_ERROR' &&
   typeof error === 'object' &&
   error !== null &&

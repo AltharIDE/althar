@@ -10,7 +10,6 @@ import {
   type ReviewBrief,
 } from '@althar/contracts'
 import {
-  AbandonTask,
   Board,
   BoardCard as KitBoardCard,
   boardCardText,
@@ -19,40 +18,28 @@ import {
   BoardDivider,
   BoardEmpty,
   type BoardFolds,
-  BoardLane,
   BoardList,
   BranchChip,
-  Button,
   CallCard,
   Fact,
   FactLine,
   FileChips,
   Findings,
   FoldedRow,
-  heldBackWords,
   KeptRow as KitKeptRow,
-  LinkButton,
-  MenuItem,
-  MergeButton,
   NextLine,
   NextRow as KitNextRow,
-  NextStep,
-  Outcome,
   PullChip,
   SettledRow as KitSettledRow,
   ScratchShelf,
   SettleWays,
   StartedBy,
-  TaskKind,
-  TaskStatus,
-  taskStatusText,
   Thumbs,
-  trackOf as trackItems,
   type ChangeMarkTone,
-  unreachable,
-  Wait,
-  Problem,
-} from '@althar/ui'
+} from '@althar/ui/board'
+import { AbandonTask, heldBackWords } from '@althar/ui/chrome'
+import { BoardLane, Outcome, TaskKind, TaskStatus, taskStatusText, unreachable, Wait } from '@althar/ui/foundations'
+import { Button, LinkButton, MenuItem, MergeButton, NextStep, trackOf as trackItems, Problem } from '@althar/ui/primitives'
 import { type ComponentProps, createContext, Fragment, type ReactNode, useContext, useEffect, useState } from 'react'
 
 import { pictureUrl } from '../../../main/pictureAddress'
@@ -100,6 +87,7 @@ import { type Lanes, movesInLine, type RunningOrder, type Waiting, yoursOf } fro
 import { useRunningOrder } from './runningOrder'
 import type { LineActions } from './useBoard'
 import type { WorkActions } from './useWorkActions'
+import { useHomeName } from '../../shared/homeName'
 
 /*
  * The project's work, as the kit's board lays it out: up next, running,
@@ -1457,6 +1445,8 @@ export function BoardView({
     }
   }
 
+  // Who holds work back, by the window's name for it: This Mac, or the home's.
+  const { title: home } = useHomeName()
   return (
     <Workers.Provider value={workers}>
       <Board
@@ -1537,7 +1527,7 @@ export function BoardView({
                 )
               }
             >
-              <span className={s.held} title={heldWhyWords(heldBy)}>
+              <span className={s.held} title={heldWhyWords(heldBy, home)}>
                 {heldBackWords(heldBy.held)}
               </span>
             </BoardDivider>

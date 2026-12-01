@@ -4,8 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { Account } from '../src/Accounts'
-import { causeGone, causeKnown, causeOf, codexHomeOf, localFoundIn, localWords } from '../src/startCause'
+import { causeGone, causeKnown, causeOf, localFoundIn, localWords } from '../src/startCause'
 
 /*
  * A local cause in the window's words (DEV-285): each kind, with the path in the way where the agent named one and its
@@ -61,21 +60,6 @@ describe('local causes in words', () => {
     assert.deepStrictEqual(causeOf({ key: 'k', path: 3, askedAt: null }), {})
     assert.deepStrictEqual(causeOf({ key: 'k', path: '~/p', askedAt: 'now' }), { path: '~/p', askedAt: 'now' })
   })
-
-  it.effect('reads an account’s Codex home, else the usual one', () =>
-    Effect.gen(function* () {
-      const account = { id: 'a' } as unknown as Account
-      const homeOf = codexHomeOf({
-        get: (id) => (id === 'a' ? Effect.succeed(account) : Effect.fail('missing')),
-        env: (one) => (one === account ? { CODEX_HOME: '/accounts/a/codex' } : {}),
-      })
-      assert.strictEqual(yield* homeOf('a'), '/accounts/a/codex')
-      const usual = yield* homeOf(null)
-      assert.strictEqual(yield* homeOf('gone'), usual)
-      const plain = codexHomeOf({ get: () => Effect.succeed(account), env: () => ({}) })
-      assert.strictEqual(yield* plain('a'), usual)
-    }),
-  )
 
   it('knows a cause gone only where the checkout can show it: a file or a folder in the way, no longer there', async () => {
     assert.isTrue(causeKnown('not_a_folder:.codex'))

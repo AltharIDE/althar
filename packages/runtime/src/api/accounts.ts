@@ -63,8 +63,12 @@ export const accountsHandlers = ({ actorId, api, accountStatus }: ApiKit) =>
       SignInAccount: ({ accountId, host }) =>
         api(
           Effect.gen(function* () {
+            // The agent whose models a sign-in to another host has asked afresh, read before it signs in, as an account removed
+            // meanwhile leaves nothing to forget once it has.
+            const hosted = host === undefined ? undefined : (yield* accounts.get(accountId)).agentId
             const line = yield* accounts.login(accountId, host)
-            if (host !== undefined) yield* models.forget('copilot')
+            // Signed in to another host, it is another sign-in, whose models are asked afresh.
+            if (hosted !== undefined) yield* models.forget(hosted)
             // Signed in again in Terminal, it may be someone else's sign-in, offered other models: asked afresh, and again as
             // its sign-in is checked for a while, as Althar can't see the sign-in end there.
             else yield* models.signingIn(accountId)

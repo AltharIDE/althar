@@ -42,6 +42,11 @@ export interface HostIO extends ServiceCommands {
   /** What the worker's sandbox needs beside Codex's package, built for the release (bundle.ts `workerTools`). */
   readonly workerTools?: string | undefined
   readonly updates?: ControllerDependencies & SetupDependencies
+  /**
+   * What the account's login shell sets, read as the home starts serving, for its agents and the MCP servers they start
+   * (`loginEnvironment.ts`): main.ts reads it; a test's home runs with its own environment.
+   */
+  readonly login?: Effect.Effect<Readonly<Record<string, string>>>
 }
 
 /** Only the host keeps these service capabilities. They are not agent environment variables. */
@@ -371,6 +376,8 @@ ${readable}`,
         )
       }
       case 'serve': {
+        // The home's agents run with what a terminal on it has, not the unit's bare PATH (loginEnvironment.ts).
+        if (io.login !== undefined) Object.assign(process.env, yield* io.login)
         let hostDependencies = dependencies
         if (options.installation !== undefined) {
           const installation = yield* update(() => assertManagedProgram(options.installation ?? '', io.entry, releaseInfo(), 'serve'))

@@ -1,4 +1,4 @@
-import { SOCKET_CODE_HOSTS, SOCKET_CODE_SERVICES, type ApiHandlers, ApiError } from '@althar/contracts'
+import { SOCKET_CODE_HOSTS, SOCKET_CODE_SERVICES, type ApiHandlers, codedError } from '@althar/contracts'
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
@@ -20,7 +20,7 @@ export const connectionsHandlers = ({ identity, actorId, api }: ApiKit) =>
      */
     const socketSetUp = identity.role === 'socket'
     const signInsStarted = new Set<string>()
-    const notTrackers = () => new ApiError({ reason: 'PersonRequired', message: 'Connect or remove a tracker in the person’s own window.' })
+    const notTrackers = () => codedError({ _tag: 'PersonRequired', why: 'trackers' })
     const codeHostOnly = (product: string) => (socketSetUp && !SOCKET_CODE_HOSTS.has(product) ? Effect.fail(notTrackers()) : Effect.void)
     const codeServiceOnly = (service: string) =>
       socketSetUp && !SOCKET_CODE_SERVICES.has(service) ? Effect.fail(notTrackers()) : Effect.void

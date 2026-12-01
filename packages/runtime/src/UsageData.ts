@@ -1,8 +1,9 @@
 import { MODEL_FAMILIES, Product } from '@althar/contracts'
 import { Ledger } from '@althar/persistence-sqlite'
-import { Clock, Context, Duration, Effect, Layer, Option, PubSub, Schema, Stream } from 'effect'
+import { Cause, Clock, Context, Duration, Effect, Layer, Option, PubSub, Schema, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
 
+import { Background } from './Background'
 import { Instance } from './Instance'
 import { PlanParameters } from './planParameters'
 import { SignIns } from './SignIns'
@@ -421,39 +422,54 @@ export class UsageData extends Context.Service<
         })
 
       // The record is read as it grows, from where it stood as this launch began.
-      yield* Effect.forkScoped(
+      const background = yield* Background
+      yield* background.run('UsageData.record', (loop) =>
         Effect.gen(function* () {
           const grown = yield* ledger.listen
           const latest = Effect.map(sql<{ sequence: number }>`SELECT coalesce(max(sequence), 0) AS sequence FROM record_events`, (rows) =>
             Math.max(0, ...rows.map((row) => row.sequence)),
           )
           let cursor = yield* latest
+          // Gathered for a moment, so a burst is read once: from the change that woke it, its round.
           const round = Effect.gen(function* () {
             yield* grown
-            yield* Effect.sleep(GATHER)
-            const to = yield* latest
-            const heard = yield* sql<Heard>`
-              SELECT sequence, type, aggregate_id, actor_id, payload, occurred_at FROM record_events
-              WHERE sequence > ${cursor} AND sequence <= ${to} AND type IN ${sql.in(HEARD)} ORDER BY sequence`
-            cursor = to
-            for (const one of heard) {
-              const events = yield* eventsOf(one).pipe(
-                Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not read what usage data says', cause), [])),
-              )
-              for (const event of events) yield* PubSub.publish(published, { event, at: Date.parse(one.occurredAt) })
-            }
+            yield* loop.round(
+              Effect.gen(function* () {
+                yield* loop.sleep(GATHER)
+                const to = yield* latest
+                const heard = yield* sql<Heard>`
+                  SELECT sequence, type, aggregate_id, actor_id, payload, occurred_at FROM record_events
+                  WHERE sequence > ${cursor} AND sequence <= ${to} AND type IN ${sql.in(HEARD)} ORDER BY sequence`
+                cursor = to
+                for (const one of heard) {
+                  const events = yield* eventsOf(one).pipe(
+                    Effect.catchCause((cause) => Effect.as(Effect.logWarning('Could not read what usage data says', cause), [])),
+                  )
+                  for (const event of events) yield* PubSub.publish(published, { event, at: Date.parse(one.occurredAt) })
+                }
+              }),
+            )
           })
           yield* Effect.forever(
-            round.pipe(Effect.catchCause((cause) => Effect.logWarning('Could not read the record for usage data', cause))),
+            // Stopped as the runtime stops is no failure to read: only what went wrong is said.
+            round.pipe(
+              Effect.catchCause((cause) =>
+                Cause.hasInterruptsOnly(cause)
+                  ? Effect.failCause(cause)
+                  : Effect.logWarning('Could not read the record for usage data', cause),
+              ),
+            ),
           )
         }),
       )
 
       // An agent signing in is never recorded: SignIns says it.
-      yield* Effect.forkScoped(
+      yield* background.run('UsageData.signedIn', (loop) =>
         Stream.runForEach(signIns.signedIn, ({ agentId, how }) =>
-          Effect.flatMap(Clock.currentTimeMillis, (at) =>
-            PubSub.publish(published, { event: { name: 'agent_signed_in', properties: { agent: agentId, how } }, at }),
+          loop.round(
+            Effect.flatMap(Clock.currentTimeMillis, (at) =>
+              PubSub.publish(published, { event: { name: 'agent_signed_in', properties: { agent: agentId, how } }, at }),
+            ),
           ),
         ),
       )

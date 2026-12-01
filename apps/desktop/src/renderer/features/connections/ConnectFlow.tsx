@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
 
 import type { AccessLine, AccessReason, ConnectionCheck, ConnectPlace, Product, Service } from '@althar/contracts'
+import { CanState } from '@althar/ui/foundations'
+import { Button, CopyButton, LinkButton, Skeleton } from '@althar/ui/primitives'
 import {
-  Button,
-  CanState,
   ConnectActions,
   type ConnectCan,
   ConnectCard,
@@ -19,12 +19,9 @@ import {
   ConnectWaiting,
   type ConnectWayOption,
   ConnectWays,
-  CopyButton,
-  LinkButton,
-  Skeleton,
-} from '@althar/ui'
+} from '@althar/ui/setup'
 
-import { device } from '../../shared/device'
+import { useHomeName } from '../../shared/homeName'
 import s from './Connections.module.css'
 import type { ConnectModel } from './useConnect'
 import { hostOf, hostsCode, ownerOf, placesAt, serviceBrand, serviceName, type StepKind, type Way } from './ways'
@@ -102,7 +99,7 @@ export const text = {
   forMany: (projects: ReadonlyArray<string>, count: number) => `For ${projectsWords(projects)}: ${count} repositories`,
   hostsFor: 'Pull requests, their checks and review comments',
   trackersFor: 'Issues become tasks, and tasks move their issues',
-  kept: `Kept encrypted on ${device.this}`,
+  kept: (where: string) => `Kept encrypted on ${where}`,
   stopped: 'Its token stopped working.',
   anotherWay: 'Another way',
   ownServer: 'On a company’s own server',
@@ -114,7 +111,7 @@ export const text = {
   approve: 'Approve in your browser',
   inYourBrowser: (host: string) => `${host}, in your browser`,
   useCli: (tool: string) => `Use ${tool}’s sign-in`,
-  cliHere: (account: string) => `Signed in as ${account} on ${device.this}`,
+  cliHere: (account: string, where: string) => `Signed in as ${account} on ${where}`,
   cliAt: (host: string, account: string) => `Signed in to ${host} as ${account}`,
   makeToken: 'Make a token',
   tokenPage: (service: string) => `On ${service}’s token page, opened filled in`,
@@ -247,7 +244,7 @@ export const text = {
   emailFrom: (project: string | null) => (project === null ? 'From your git config' : `From ${project}’s git config`),
   orPaste: 'Or paste it',
   check: 'Check',
-  keptToken: `Kept encrypted on ${device.this}.`,
+  keptToken: (where: string) => `Kept encrypted on ${where}.`,
   looksLike: (service: string, product: Product) =>
     product === 'bitbucket_cloud' || product === 'jira_cloud'
       ? 'An Atlassian token'
@@ -394,7 +391,8 @@ const forLine = (service: Service, places: ReadonlyArray<ConnectPlace>): string 
 }
 
 /** A way in, as the card offers it. */
-const wayOption = (way: Way, model: ConnectModel): ConnectWayOption => {
+/** One way in, as its option says it; `where` is the computer the window's home is on, where a sign-in is kept. */
+const wayOption = (way: Way, model: ConnectModel, where: string): ConnectWayOption => {
   const service = serviceName(model.service)
   const places = model.guide?.places ?? []
   const host = way.webUrl === null ? '' : hostOf(way.webUrl)
@@ -412,7 +410,7 @@ const wayOption = (way: Way, model: ConnectModel): ConnectWayOption => {
       return { id: way.id, title: text.continueWith(service), line, brand: serviceBrand(model.service) }
     }
     case 'cli': {
-      const line = way.webUrl === 'https://github.com' ? text.cliHere(way.cli.account) : text.cliAt(host, way.cli.account)
+      const line = way.webUrl === 'https://github.com' ? text.cliHere(way.cli.account, where) : text.cliAt(host, way.cli.account)
       return { id: way.id, title: text.useCli(way.cli.tool), line, icon: 'terminal' }
     }
     case 'token':
@@ -704,6 +702,8 @@ export interface ConnectFlowProps {
 
 /** The walk in to a service, as a sign-in card. */
 export function ConnectFlow({ model, compact = false, align = 'centre' }: ConnectFlowProps) {
+  // Where what connects it is kept: this computer, or the home the window is on.
+  const { name: where } = useHomeName()
   const service = serviceName(model.service)
   const brand = serviceBrand(model.service)
   const places = model.guide?.places ?? []
@@ -721,8 +721,8 @@ export function ConnectFlow({ model, compact = false, align = 'centre' }: Connec
 
   if (model.way === null || model.step === null) {
     return (
-      <ConnectCard brand={brand} title={text.connect(service)} line={forLine(model.service, places)} foot={text.kept} align={align}>
-        <ConnectWays label={text.ways(service)} ways={model.ways.map((way) => wayOption(way, model))} onChoose={model.choose} />
+      <ConnectCard brand={brand} title={text.connect(service)} line={forLine(model.service, places)} foot={text.kept(where)} align={align}>
+        <ConnectWays label={text.ways(service)} ways={model.ways.map((way) => wayOption(way, model, where))} onChoose={model.choose} />
         {model.serverWay !== null && (
           <ConnectActions align="start">
             <LinkButton onClick={model.chooseServer}>{text.ownServer}</LinkButton>
@@ -736,7 +736,7 @@ export function ConnectFlow({ model, compact = false, align = 'centre' }: Connec
   const step = model.step
   const first = model.at === 0
   const line =
-    model.again !== null && first ? text.stopped : !many && first && model.again === null ? wayOption(way, model).line : undefined
+    model.again !== null && first ? text.stopped : !many && first && model.again === null ? wayOption(way, model, where).line : undefined
   const done = step === 'check' && model.check !== null && firstNo(model) === undefined && model.refused === null
   return (
     <ConnectCard
@@ -1137,6 +1137,7 @@ function MakeBody({
 }
 
 function PasteBody({ model, product, service }: { model: ConnectModel; product: Product; service: string }) {
+  const { name: where } = useHomeName()
   const clip = model.clip
   const wantsEmail = (product === 'bitbucket_cloud' || product === 'jira_cloud') && model.again === null
   const email = model.guide?.email ?? null
@@ -1179,7 +1180,7 @@ function PasteBody({ model, product, service }: { model: ConnectModel; product: 
         {...(placeholder === undefined ? {} : { placeholder })}
         {...(model.token.error === null ? {} : { error: model.token.error })}
       />
-      <ConnectText tone="note">{text.keptToken}</ConnectText>
+      <ConnectText tone="note">{text.keptToken(where)}</ConnectText>
     </>
   )
 }

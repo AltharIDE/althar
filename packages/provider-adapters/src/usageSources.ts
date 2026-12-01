@@ -621,6 +621,10 @@ export const readOpenCodeCredentials = (
 /** OpenCode Go's plan, as Plan usage names it. */
 export const OPENCODE_GO = 'OpenCode Go'
 
+/** Whether OpenCode's own server can read Go's limits for an account with these sign-ins: Go's key, or an OpenCode Console sign-in. */
+export const goReadable = (credentials: ReadonlyArray<{ readonly provider: string }>): boolean =>
+  credentials.some((credential) => credential.provider === 'opencode-go' || credential.provider === 'opencode')
+
 /** One of Go's windows: `{status: 'ok' | 'rate-limited', percent, resetsAt}`, the reset in epoch ms (or ISO). Rate-limited is out. */
 const goWindow = (raw: unknown, kind: UsageWindow['kind'], minutes?: number): UsageWindow | null => {
   if (raw === null || raw === undefined) return null

@@ -1,7 +1,7 @@
 import { MessageChannel } from 'node:worker_threads'
 
 import { assert, describe, it } from '@effect/vitest'
-import { Effect, Layer, Schema, Stream } from 'effect'
+import { Context, Effect, Layer, Schema, SchemaAST, Stream } from 'effect'
 import { RpcClient, RpcSchema, RpcServer } from 'effect/rpc'
 
 import {
@@ -14,10 +14,13 @@ import {
   apiVersionRefusal,
   PAGE,
   SOCKET_CALLS,
+  ownClientsOnly,
+  socketCallsOf,
+  socketCanCall,
 } from '../src/Api'
 import { Load, WatchEvent } from '../src/api/home'
 import { NewProjectId } from '../src/api/projects'
-import { ClientAuthority, socketCanCall } from '../src/api/rpc'
+import { AdminOnly, ClientAuthority, IsCommand, Lane, SocketAllowed } from '../src/api/rpc'
 import { FOUND_MOST } from '../src/api/search'
 import { AgentsAtOnce, AtOnceCount } from '../src/api/settings'
 import { ApiError, CommandId, Product, type SentImage, SentFiles, SentImages, TaskCard, ThreadItem } from '../src/api/shared'
@@ -743,7 +746,8 @@ describe('the API', () => {
         assert.strictEqual(refused.reason, API_VERSION_MISMATCH)
         assert.strictEqual(refused.clientVersion, API_VERSION + 1)
         assert.strictEqual(refused.runtimeVersion, API_VERSION)
-        assert.include(refused.message, `version ${API_VERSION + 1}`)
+        // In the words a client says of a home of another version: the client's is the newer.
+        assert.strictEqual(refused.message, 'This home runs an older Althar than this one. Update Althar on the home, then connect again.')
 
         // Not saying is refused too, and the same for every call.
         assert.strictEqual(apiVersionRefusal({})?.reason, API_VERSION_MISMATCH)
@@ -767,9 +771,11 @@ describe('the calls a socket may make', () => {
     // A home's status line: its runs, and terminals opened there, read and typed into, the stream of what they print too.
     for (const tag of ['ListLaunches', 'StopLaunch', 'OpenTerminal', 'ListTerminals', 'AttachTerminal', 'WriteTerminal', 'CloseTerminal'])
       assert.include(SOCKET_CALLS, tag)
-    // Putting a repository on a host, a project's tracker, and the person's word stay with the person's own window.
-    for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'SetProjectTracker', 'ListContainers', 'Answer'])
+    // Putting a repository on a host, a project's tracker, and the person's word stay with the person's own window: an
+    // answer, and a goal, which a socket's /goal to a lead doesn't set either, though it talks to leads.
+    for (const tag of ['PublishRepository', 'ListRepositoryOwners', 'SetProjectTracker', 'ListContainers', 'Answer', 'SetThreadGoal'])
       assert.notInclude(SOCKET_CALLS, tag)
+    assert.include(SOCKET_CALLS, 'Send')
     // Where a plan runs is chosen and started from any window, a remote home's too.
     for (const tag of ['StartPlan', 'PlacePlan']) assert.include(SOCKET_CALLS, tag)
     // The home's own settings change from its window; a project's rules stay with the project's own settings.
@@ -780,5 +786,102 @@ describe('the calls a socket may make', () => {
     // Its MCP servers and skills show and change there too; a server's sign-in opens a browser where it runs, so stays.
     for (const tag of ['GetAgentTools', 'ListSkills', 'AddServer', 'ApproveSkill']) assert.include(SOCKET_CALLS, tag)
     assert.notInclude(SOCKET_CALLS, 'SignInToolServer')
+    // Everything else a window does that isn't the person's word works there as in this computer's own: reading a project's
+    // rules, notes and automations, what's been seen, naming and settling tasks, stopping what runs, plans and drafts kept
+    // unsent, trying again, models' defaults, and installing an agent the home runs.
+    for (const tag of [
+      'GetProjectRules',
+      'GetProjectNotes',
+      'GetAutomations',
+      'SeeTask',
+      'LeftHome',
+      'RenameTask',
+      'MarkTaskDone',
+      'AbandonTask',
+      'ReopenTask',
+      'StopBackground',
+      'ReadBackgroundOutput',
+      'ChangePlan',
+      'ChangeReviewDraft',
+      'TryAgain',
+      'SetDefaultEffort',
+      'InstallAgent',
+      'PauseAutomation',
+    ])
+      assert.include(SOCKET_CALLS, tag)
+    // What stays the person's word: answering, pushing, merging, posting, publishing, running outside code, turning an
+    // automation on or running it, loosening what agents may do, and what can't be undone.
+    for (const tag of [
+      'Answer',
+      'AnswerQuestion',
+      'HandOverHeld',
+      'Push',
+      'Ship',
+      'OpenChange',
+      'MarkReady',
+      'SkipReview',
+      'Merge',
+      'MergeWhenGreen',
+      'LeaveMergeLine',
+      'PostReviewDraft',
+      'FileIssueDraft',
+      'DiscardIssueDraft',
+      'ApplyIssueChanges',
+      'DiscardIssueChanges',
+      'RunIt',
+      'TrustBot',
+      'SetTaskAllowEverything',
+      'AnswerSettingChange',
+      'UndoSettingChange',
+      'TurnOnAutomation',
+      'RunAutomationNow',
+      'UndoTurn',
+      'ForgetConversation',
+      'RemoveProject',
+      'MoveTask',
+      'DropMove',
+      'WorkToward',
+      'SaveAcpConnection',
+    ])
+      assert.notInclude(SOCKET_CALLS, tag)
+  })
+
+  it("leave out what only the person's own clients may make, for a socket that isn't one of them", () => {
+    const admin = ['IssueDevicePairing', 'CreatePairingCode', 'ListClientDevices', 'AddWorker', 'RemoveWorker', 'SetWorkerProjects']
+    for (const tag of admin) assert.include(socketCallsOf(true), tag)
+    for (const tag of admin) assert.notInclude(socketCallsOf(false), tag)
+    // Which no home takes from one, of any release: what a window refuses for good, rather than until its home updates.
+    for (const tag of admin) assert.isTrue(ownClientsOnly(tag), tag)
+    for (const tag of ['UpdateWorker', 'ListProjects', 'Answer']) assert.isFalse(ownClientsOnly(tag), tag)
+    assert.deepStrictEqual(socketCallsOf(true), SOCKET_CALLS)
+    // Updating a worker only runs its own updater: any of the home's clients may ask.
+    assert.include(socketCallsOf(false), 'UpdateWorker')
+  })
+})
+
+describe("each call's rules", () => {
+  const rpcs = [...Api.requests.values()]
+
+  it('make a command of each call whose payload carries a command id, and of no other', () => {
+    for (const rpc of rpcs) {
+      const ast = rpc.payloadSchema.ast
+      const carries = SchemaAST.isObjects(ast) && ast.propertySignatures.some((field) => field.name === 'commandId')
+      assert.strictEqual(Context.get(rpc.annotations, IsCommand), carries, rpc._tag)
+    }
+  })
+
+  it("put behind only reads that answer once, and say only the person's own of what a socket may make", () => {
+    for (const rpc of rpcs) {
+      if (Context.get(rpc.annotations, Lane) === 'background') {
+        assert.isFalse(Context.get(rpc.annotations, IsCommand), rpc._tag)
+        assert.isFalse(RpcSchema.isStreamSchema(rpc.successSchema), rpc._tag)
+      }
+      // A call no socket may make is the person's own already: saying so of it would only mislead.
+      if (Context.get(rpc.annotations, AdminOnly)) assert.isTrue(Context.get(rpc.annotations, SocketAllowed), rpc._tag)
+    }
+    assert.deepStrictEqual(
+      rpcs.filter((rpc) => Context.get(rpc.annotations, Lane) === 'background').map((rpc) => rpc._tag),
+      ['GetHome', 'ListProjects', 'GetBoard', 'GetThread', 'GetThreadItem', 'GetThreadItems', 'GetCoordinator'],
+    )
   })
 })

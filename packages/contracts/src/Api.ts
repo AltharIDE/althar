@@ -15,7 +15,7 @@ import { AcpApi, ModelsApi } from './api/models'
 import { PlansApi } from './api/plans'
 import { ProjectsApi } from './api/projects'
 import { ReviewsApi } from './api/reviews'
-import { SocketAllowed } from './api/rpc'
+import { AdminOnly, SocketAllowed } from './api/rpc'
 import { SearchApi } from './api/search'
 import { SessionsApi } from './api/sessions'
 import { SettingsApi } from './api/settings'
@@ -25,6 +25,8 @@ import { TasksApi } from './api/tasks'
 import { PictureApi, ThreadsApi } from './api/threads'
 import { ToolsApi } from './api/tools'
 import { WorkerPreviewApi, WorkersApi, WorkerSnapshotApi } from './api/workers'
+import { codedError, versionWords } from './errorWords'
+import type { ConnectionInfo } from './identities'
 
 /*
  * What a client can ask the runtime (docs/architecture/02): commands that
@@ -45,61 +47,72 @@ export type MessageSender =
   | { readonly kind: 'socket' }
   | { readonly kind: 'internal' }
 
-/** Bumped when a change would break a client built against an older API. */
+/**
+ * The API's major version. A client and a home of the same one work together, whichever is the newer: an older client
+ * reads what a newer home adds through the contract's open unions, and a newer client makes no call its home doesn't
+ * say it has (`homeHas`). It goes up only for a change no client of another release survives, which the wire check
+ * finds (`.github/scripts/wire.py`); a client and a home of another one refuse each other as they connect, saying which
+ * to update (`homeVersionWords`).
+ */
 export const API_VERSION = 1
 
-/** The header every client request carries, naming the API version the client speaks. Compatibility is an exact match. */
+/** The header every client request carries, naming the API version the client speaks. Compatibility is the same major version. */
 export const API_VERSION_HEADER = 'x-althar-api-version'
 
 /**
  * The header a read carries when nobody waits on it: one the change feed
  * started, to keep what a screen holds current (`BACKGROUND`). The runtime
  * runs those a few at a time, behind everything else, so a burst of them
- * never holds up a press. Without it, a call is answered as it comes.
+ * never holds up a press, where the call's rules put it in that lane
+ * (`lane: 'background'`). Without it, a call is answered as it comes.
  */
 export const LANE_HEADER = 'x-althar-lane'
 export const BACKGROUND = 'background'
-
-/**
- * The reads a runtime puts behind when their request says `BACKGROUND`: the
- * store's large ones, which the window's feed reads again on almost every
- * change and which hold the runtime's thread while they run. A read that waits
- * on a process or the network holds nothing meanwhile, so it would only keep a
- * place in the lane from the reads that need it: it is answered as it comes,
- * marked or not, and so is any other call.
- */
-export const BEHIND_CALLS: ReadonlySet<string> = new Set([
-  'ListProjects',
-  'GetHome',
-  'GetBoard',
-  'GetCoordinator',
-  'GetThread',
-  'GetThreadItem',
-  'GetThreadItems',
-])
 
 /** The reason of the error a runtime answers a client of another API version with. */
 export const API_VERSION_MISMATCH = 'ApiVersionMismatch'
 
 /**
+ * What a client says where its home speaks another major version than it does: which of the two runs the older
+ * Althar, and so which to update (`versionWords`, as a client says it of an error's code). The phone says it in its
+ * own words.
+ */
+export const homeVersionWords = (homeVersion: number, clientVersion: number = API_VERSION): string =>
+  versionWords(homeVersion, clientVersion)
+
+/** A home of another major version, as a client refuses it or it refuses the client: its code, with both versions. */
+export const homeVersionRefusal = (homeVersion: number, clientVersion: number = API_VERSION): ApiError =>
+  codedError(
+    { _tag: 'ApiVersionMismatch', runtimeVersion: homeVersion, clientVersion },
+    { reason: API_VERSION_MISMATCH, clientVersion, runtimeVersion: homeVersion },
+  )
+
+/**
  * What a runtime answers a request with when its client speaks another API
- * version than it serves (exact match), or didn't say; nothing when it matches.
+ * version than it serves, or didn't say; nothing when it matches. Where the
+ * client said one, in the words a client says of its home
+ * (`homeVersionWords`), so it is said the same wherever a client hears it.
  * `headers` are the request's, as the RPC middleware has them.
  */
 export const apiVersionRefusal = (headers: Readonly<Record<string, string | undefined>>): ApiError | undefined => {
   const said = headers[API_VERSION_HEADER]
   const spoken = said !== undefined && /^\d+$/.test(said) ? Number(said) : undefined
   if (spoken === API_VERSION) return undefined
-  return new ApiError({
-    reason: API_VERSION_MISMATCH,
-    message:
-      spoken === undefined
-        ? `This client didn’t say which API version it speaks; this runtime serves version ${API_VERSION}.`
-        : `This client speaks API version ${spoken}; this runtime serves version ${API_VERSION}.`,
-    runtimeVersion: API_VERSION,
-    ...(spoken === undefined ? {} : { clientVersion: spoken }),
-  })
+  if (spoken !== undefined) return homeVersionRefusal(API_VERSION, spoken)
+  return codedError(
+    { _tag: 'ApiVersionMismatch', runtimeVersion: API_VERSION },
+    { reason: API_VERSION_MISMATCH, runtimeVersion: API_VERSION },
+  )
 }
+
+/** The reason a client refuses a call with, before it goes, where its home doesn't have it: a home of an older release. */
+export const HOME_LACKS = 'HomeLacks'
+
+/** A call the client's home doesn't have, refused before it goes: its code, with the call's name. */
+export const homeLacks = (tag: string): ApiError => codedError({ _tag: 'HomeLacks', call: tag }, { reason: HOME_LACKS, detail: tag })
+
+/** Whether a client's home has a call, as it said when the client connected; a home from before it said has every one the client knows. */
+export const homeHas = (info: Pick<ConnectionInfo, 'has'>, tag: string): boolean => info.has?.includes(tag) ?? true
 
 /** The percent of a plan left at which a warning is told. */
 export const USAGE_WARN_AT = [50, 25, 10, 5] as const
@@ -181,10 +194,34 @@ export const Api = HomeApi.merge(
 )
 export type Api = typeof Api
 
+/** Every call of the API, by name: what a home of this release has, as `GetConnectionInfo` tells each client (`has`). */
+export const API_CALLS: ReadonlyArray<string> = [...Api.requests.keys()]
+
 /** The calls a socket connection may make, as `GetConnectionInfo` tells it: what its window offers follows from them. */
 export const SOCKET_CALLS: ReadonlyArray<string> = [...Api.requests.values()]
   .filter((rpc) => Context.get(rpc.annotations, SocketAllowed))
   .map((rpc) => rpc._tag)
+const socketCalls: ReadonlySet<string> = new Set(SOCKET_CALLS)
+/** Whether a socket may make a call, by each call's rules (`SocketAllowed`): for a client of a home that doesn't say. */
+export const socketCanCall = (tag: string): boolean => socketCalls.has(tag)
+const adminCalls: ReadonlySet<string> = new Set(
+  [...Api.requests.values()].filter((rpc) => Context.get(rpc.annotations, AdminOnly)).map((rpc) => rpc._tag),
+)
+/**
+ * Whether only the person's own clients may make a call (`AdminOnly`), as pairing a device: a socket from another
+ * computer can't on any home, of any release, so a home that keeps it from one keeps it for good.
+ */
+export const ownClientsOnly = (tag: string): boolean => adminCalls.has(tag)
+/**
+ * Whether a client's home lacks a call this connection could make there, being of an older release: what updating it
+ * would give. One a socket can't make by this client's contract, a socket's connection couldn't make on a newer home
+ * either, so the home's age isn't why.
+ */
+export const homeTooOldFor = (info: Pick<ConnectionInfo, 'has' | 'identity'>, tag: string): boolean =>
+  !homeHas(info, tag) && (info.identity.role !== 'socket' || socketCanCall(tag))
+/** The calls one socket may make: those only the person's own clients may make (`AdminOnly`) too, where it's one of them. */
+export const socketCallsOf = (admin: boolean): ReadonlyArray<string> =>
+  admin ? SOCKET_CALLS : SOCKET_CALLS.filter((tag) => !adminCalls.has(tag))
 /** Closed handlers capture their services when built; callers cannot accidentally require another client's context. */
 export type ApiHandlers = { readonly [R in RpcGroup.Rpcs<Api> as R['_tag']]: Rpc.ToHandlerFn<R, never> }
 

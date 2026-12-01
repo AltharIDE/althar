@@ -3,7 +3,9 @@ import { useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type { CanvasAnchor, CanvasBoards, CanvasDetail, CanvasVersionFacts } from '@althar/contracts'
-import { CanvasPagePlace, CanvasPanel, type CanvasPanelComment, CanvasPicture, CommentBox, Markdown, Room } from '@althar/ui'
+import { CommentBox } from '@althar/ui/browser'
+import { Room } from '@althar/ui/foundations'
+import { CanvasPagePlace, CanvasPanel, type CanvasPanelComment, CanvasPicture, Markdown } from '@althar/ui/thread'
 
 import { sized } from '../../../main/browser/elementWords'
 import type { CanvasPointed } from '../../../main/canvases/boards'

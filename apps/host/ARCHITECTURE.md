@@ -4,7 +4,7 @@
 
 ## Ownership and flow
 
-`options.ts` validates command input. `commands.ts` executes commands through an injectable output/service interface. `main.ts` captures delivered credential paths, strips supervisor-only environment capabilities, routes structured runtime logs to stderr and owns signal interruption. `home.ts` builds `services` with durable per-profile paths and the host's `Secrets` layer. The default runtime startup has no desktop first-screen gate, GUI callbacks or desktop telemetry dependencies.
+`options.ts` validates command input. `commands.ts` executes commands through an injectable output/service interface. `main.ts` captures delivered credential paths, strips supervisor-only environment capabilities, routes structured runtime logs to stderr and owns signal interruption. Serving, it first takes its account's login shell's environment (`loginEnvironment.ts`: asked once, asynchronously and bounded to ten seconds, keeping the service's identity, systemd's handles, Althar's own controls and Node's options), so agents and the MCP servers they start find what a terminal there finds; agents' stderr goes to the journal (`agentLog.ts`). `home.ts` starts the runtime through its Host port (`startHost` in `@althar/runtime/host`) with durable per-profile paths and the host's `Secrets` layer, and opens projects and listens through the `Host` it gets, never a service inside. The default runtime startup has no desktop first-screen gate, GUI callbacks or desktop telemetry dependencies.
 
 ```mermaid
 flowchart LR

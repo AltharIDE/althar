@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { HomeCall, HomeSnapshot, HomeTask, ProjectSummary } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { draftsOf } from '../src/renderer/features/newProject/draft'
 import { TabsFrame, useLastRoom, useNewTab, useVisit } from '../src/renderer/features/tabs/TabsFrame'
@@ -470,7 +470,7 @@ describe('the window’s tabs', () => {
     }
     expect(row().textContent).toContain('hermes-box can update to 0.3.0')
     await userEvent.click(within(row()).getByRole('button', { name: 'Update' }))
-    expect(client.updateWorker).toHaveBeenCalledWith('wrk_hermes')
+    expect(client.updateWorker).toHaveBeenCalledWith({ workerId: 'wrk_hermes' })
     // Asked, it shows at once, before the home says.
     expect(row().textContent).toContain('Updating hermes-box')
   })

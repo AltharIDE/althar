@@ -1,11 +1,10 @@
 import { Schema } from 'effect'
-import { Rpc, RpcGroup } from 'effect/rpc'
+import { RpcGroup } from 'effect/rpc'
 import { FeedPosition } from '../identities'
 import { KnownArray, OpenLiterals, OpenUnion } from '../open'
-import { call, ClientAuthority, command, SocketAllowed } from './rpc'
+import { call, ClientAuthority, command, stream } from './rpc'
 import {
   AccountStatus,
-  ApiError,
   BackgroundCommand,
   BoardCall,
   BoardTask,
@@ -360,33 +359,28 @@ export type Load = typeof Load.Type
  * Machine, load, places and missed reports; leaving the home screen.
  */
 export const HomeApi = RpcGroup.make(
-  Rpc.make('WatchFrom', { payload: { position: FeedPosition }, success: HeardEvent, error: ApiError, stream: true }).annotate(
-    SocketAllowed,
-    true,
-  ),
+  stream('WatchFrom', { position: FeedPosition }, HeardEvent, { socket: true }),
   /** The runtime's version and the agents on this machine. Sign-in is checked at most once a minute, unless `recheck`. */
-  call('Status', { recheck: Schema.optional(Schema.Boolean) }, Status),
+  call('Status', { recheck: Schema.optional(Schema.Boolean) }, Status, { socket: true }),
   /** What the home's computer is: its system, cores, memory, room and git. */
-  call('GetMachine', {}, Machine),
+  call('GetMachine', {}, Machine, { socket: true }),
   /** The home, across every project; what the loop did, from `since` where the window says, else from when the person last left the home. */
-  call('GetHome', { since: Schema.optional(Schema.String), cached: Schema.optional(Schema.Boolean) }, HomeSnapshot),
+  call('GetHome', { since: Schema.optional(Schema.String), cached: Schema.optional(Schema.Boolean) }, HomeSnapshot, {
+    socket: true,
+    lane: 'background',
+  }),
   /** The person left the home: what the loop does from now on is new to them. */
-  command('LeftHome', {}, Schema.Void),
+  command('LeftHome', {}, Schema.Void, { socket: true }),
   /** How hard this computer works now, and Althar's work's part, for the window's bar while it shows it. */
-  call('GetLoad', {}, Load),
+  call('GetLoad', {}, Load, { socket: true }),
   /** The agents this computer runs at once as they stand: at work, the number, fewer for now and why, what waits. */
-  call('GetPlaces', {}, Places),
+  call('GetPlaces', {}, Places, { socket: true }),
   /** Each model that ended steps without its report in the last week, once reminded, with how often. */
-  call('GetMissedReports', {}, Schema.Array(MissedReports)),
+  call('GetMissedReports', {}, Schema.Array(MissedReports), { socket: true }),
   /**
    * What changes after `since`, or from now without it. With `deltas`, an
    * agent's message as it streams comes as what was added since this watch
    * last sent it (`Streaming`'s `offset`), not whole each time.
    */
-  Rpc.make('Watch', {
-    payload: { since: Schema.optional(Cursor), deltas: Schema.optional(Schema.Boolean) },
-    success: HeardEvent,
-    error: ApiError,
-    stream: true,
-  }).annotate(SocketAllowed, true),
+  stream('Watch', { since: Schema.optional(Cursor), deltas: Schema.optional(Schema.Boolean) }, HeardEvent, { socket: true }),
 ).middleware(ClientAuthority)

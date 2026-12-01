@@ -4,7 +4,7 @@ import { Activity, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type CodeFound, type CoordinatorSnapshot, PAGE, type WatchEvent } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import type { Client } from '../src/renderer/data/client'
 import { ServicesProvider } from '../src/renderer/data/services'
@@ -80,8 +80,8 @@ function Project({ onTask = vi.fn(), room }: { onTask?: (threadId: string) => vo
 describe('the Talk room’s model, before the coordinator’s thread is read', () => {
   it('says, stops, compacts and takes back nothing, and shows the thread from the first head it reads', async () => {
     // The thread's first read never comes back; a read of its head does.
-    const getCoordinator = vi.fn((_projectId: string, options?: { readonly limit?: number }) =>
-      options === undefined ? new Promise<CoordinatorSnapshot>(() => undefined) : Promise.resolve(coordinatorSnapshot()),
+    const getCoordinator = vi.fn(({ limit }: { readonly limit?: number }) =>
+      limit === undefined ? new Promise<CoordinatorSnapshot>(() => undefined) : Promise.resolve(coordinatorSnapshot()),
     )
     const { client, emit } = fakeClient({ getCoordinator })
     const { result } = modelOf(client)
@@ -103,12 +103,12 @@ describe('the Talk room’s model, before the coordinator’s thread is read', (
       ])
     })
     expect(client.interrupt).not.toHaveBeenCalled()
-    expect(client.compact).not.toHaveBeenCalled()
+    expect(client.compactContext).not.toHaveBeenCalled()
     expect(client.send).not.toHaveBeenCalled()
     expect(client.startSession).not.toHaveBeenCalled()
     expect(client.switchAgent).not.toHaveBeenCalled()
     expect(client.getThreadItem).not.toHaveBeenCalled()
-    expect(getCoordinator).toHaveBeenCalledWith('p1', { limit: 0 })
+    expect(getCoordinator).toHaveBeenCalledWith({ projectId: 'p1', limit: 0 })
     expect(result.current.coordinator?.threadId).toBe('thc')
   })
 })
@@ -140,7 +140,7 @@ describe('the Talk room’s model, once the thread is read', () => {
     rerender()
     vi.mocked(client.getCoordinator).mockClear()
     act(() => emit(changed('session', 's1', 'thc', 'p1')))
-    await waitFor(() => expect(client.getCoordinator).toHaveBeenCalledWith('p1', { limit: 0 }))
+    await waitFor(() => expect(client.getCoordinator).toHaveBeenCalledWith({ projectId: 'p1', limit: 0 }))
   })
 
   describe('what the coordinator was still saying when the window stopped hearing it', () => {
@@ -248,7 +248,7 @@ describe('the Talk room’s model, once the thread is read', () => {
     const { client, result } = read({ session })
     await waitFor(() => expect(result.current.coordinator).not.toBeNull())
     await act(async () => result.current.compact())
-    expect(client.compact).toHaveBeenCalledWith('thc')
+    expect(client.compactContext).toHaveBeenCalledWith({ threadId: 'thc' })
   })
 
   it('leaves runs of other projects, and context said of other threads or before a session, alone', async () => {
@@ -372,7 +372,7 @@ describe('a task’s card in the Talk room', () => {
     expect((await theCard()).getByText('Needs you')).toBeTruthy()
     expect((await theCard()).getByRole('button', { name: /Answer/ })).toBeTruthy()
     // Answered, it went on to its checks, which its lead brought to the person as nothing it can fix: the card reads it again.
-    vi.mocked(client.getThreadItem).mockImplementation(async (_threadId, id) =>
+    vi.mocked(client.getThreadItem).mockImplementation(async ({ itemId: id }) =>
       items.card(card({ phase: 'ready', step: 'review', plan: null, change: change({ draft: false }), checksBack: why }), id),
     )
     act(() => emit(changed('task', 't1', 'th1', 'p1')))
@@ -394,7 +394,7 @@ describe('a task’s card in the Talk room', () => {
     expect((await theCard()).getByText('Needs you')).toBeTruthy()
     // The same pull request, as each look at it says it stands now.
     const moved = async (checks: ReturnType<typeof change>['checks'], gone: string) => {
-      vi.mocked(client.getThreadItem).mockImplementation(async (_threadId, id) =>
+      vi.mocked(client.getThreadItem).mockImplementation(async ({ itemId: id }) =>
         items.card(
           card({ phase: 'ready', step: 'review', plan: null, summary: 'Fixed the evals.', change: change({ draft: false, checks }) }),
           id,
@@ -469,7 +469,7 @@ describe('a task’s card in the Talk room', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Keeping a place/ }))
     const list = within(await screen.findByRole('dialog', { name: 'Keeping a place' }))
     await userEvent.click(list.getByRole('button', { name: 'Stop bun test --watch' }))
-    await waitFor(() => expect(client.stopBackground).toHaveBeenCalledWith('th9', 'bg1'))
+    await waitFor(() => expect(client.stopBackground).toHaveBeenCalledWith({ threadId: 'th9', id: 'bg1' }))
   })
 
   it('names who holds the places once, under the newest of several waiting tasks', async () => {
@@ -501,7 +501,7 @@ describe('a task’s card in the Talk room', () => {
     await userEvent.click(pills[0]!)
     const list = within(await screen.findByRole('dialog', { name: 'Keeping a place' }))
     await userEvent.click(list.getByRole('button', { name: 'Stop bun dev' }))
-    await waitFor(() => expect(client.stopBackground).toHaveBeenCalledWith('th9', 'bg1'))
+    await waitFor(() => expect(client.stopBackground).toHaveBeenCalledWith({ threadId: 'th9', id: 'bg1' }))
   })
 
   it('names active holders in the card without offering background stop controls', async () => {
@@ -521,7 +521,7 @@ describe('a task’s card in the Talk room', () => {
     const client = await talking(card({ plan: { ...card().plan!, end } }))
     await userEvent.click(await screen.findByRole('button', { name: shown }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: picked }))
-    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith('pln1', expect.any(Array), to))
+    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith({ planId: 'pln1', steps: expect.any(Array), end: to }))
   })
 
   it('shows where a plan works, why, and who works Local now, and moves it as the person picks (ADR-091)', async () => {
@@ -535,7 +535,9 @@ describe('a task’s card in the Talk room', () => {
     expect(within(where).getByRole('radio', { name: 'Worktree' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByText('Local is taken by Dark mode for Settings.')).toBeTruthy()
     await userEvent.click(within(where).getByRole('radio', { name: 'Local' }))
-    await waitFor(() => expect(client.changePlan).toHaveBeenLastCalledWith('pln1', expect.any(Array), plan.end, 'checkout'))
+    await waitFor(() =>
+      expect(client.changePlan).toHaveBeenLastCalledWith({ planId: 'pln1', steps: expect.any(Array), end: plan.end, worksIn: 'checkout' }),
+    )
     expect(await screen.findByText('Waits for Dark mode for Settings.')).toBeTruthy()
   })
 
@@ -574,7 +576,7 @@ describe('a task’s card in the Talk room', () => {
     expect(await screen.findByRole('button', { name: 'Add back: Review' })).toBeTruthy()
     // Its copy shows once it is read again: the review kept, by Claude Code.
     act(() => emit(changed('thread_item', 'c0', 'thc')))
-    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith('thc', 'c0'))
+    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'c0' }))
     expect(await screen.findByRole('button', { name: /^Review: Claude Code/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Add back: Review' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Review: gpt-5\.2-codex/ })).toBeNull()
@@ -609,7 +611,7 @@ describe('the Talk room’s composer when Althar doesn’t take what was said', 
       getCoordinator: vi.fn(async () =>
         coordinatorSnapshot({ session: { ...session, turnRunning: true }, items: [spoken, taken, items.tool({ status: 'in_progress' })] }),
       ),
-      takeBack: vi.fn(async (itemId: string) => {
+      takeBack: vi.fn(async ({ itemId }: { itemId: string }) => {
         if (itemId === taken.id) throw new ApiError({ reason: 'AlreadyDelivered', message: 'The agent already has that message.' })
       }),
     })
@@ -637,7 +639,7 @@ describe('the Talk room’s composer when Althar doesn’t take what was said', 
     })
     withServices(<Project />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Send now' }))
-    expect(client.takeBack).toHaveBeenCalledWith(spoken.id)
+    expect(client.takeBack).toHaveBeenCalledWith({ itemId: spoken.id })
     await waitFor(() =>
       expect(client.send).toHaveBeenCalledWith({
         threadId: 'thc',
@@ -791,11 +793,11 @@ describe('the conversation beside the board', () => {
     }
     const { client } = fakeClient({
       getCoordinator: vi.fn(async () => coordinatorSnapshot({ items: [items.says('The retry is in `src/retry.ts:2`.')] })),
-      findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<unknown>) => ({
+      findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
         place: { kind: 'default' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'main' }] },
         messages: messages.map(() => ({ found: [retry] })),
       })),
-      readCode: vi.fn(async (_threadId: string, path: string) => ({
+      readCode: vi.fn(async ({ path }: { path: string }) => ({
         path,
         text: 'export function retry() {\n  return 3\n}\n',
         from: 1,

@@ -459,6 +459,18 @@ describe('this repository', () => {
     expect(guard(['README.md'])).toBeUndefined()
   })
 
+  it('runs none of the runtime’s tests for a change it doesn’t reach, though a script reads from the root', () => {
+    const runtime = (changed: ReadonlyArray<string>) =>
+      plan(changed, repo, 'harness')
+        .jobs.flatMap((job) => job.parts)
+        .filter((part) => part.dir === 'packages/runtime')
+        .flatMap((part) => part.tests)
+    // provider-adapters' pin script reads bun.lock from the root by a path built as it runs, which names nothing: taken
+    // as reading every file, it brought every test of the runtime, which builds on provider-adapters, to any change.
+    expect(runtime(['apps/site/src/content/facts.ts'])).toEqual([])
+    expect(runtime(['apps/desktop/src/renderer/features/phones/usePairing.ts']).length).toBeLessThan(10)
+  })
+
   it('runs that guard in the merge queue when both an entry and what landed beneath it reach a spec', () => {
     const guard = (changes: ReadonlyArray<string>, since: ReadonlyArray<string>) =>
       queuePlan([{ pr: 1, changes, since }], repo, 'desktop')
@@ -473,10 +485,10 @@ describe('this repository', () => {
   /**
    * Illustrative code isn't part of the import graph: samples a story shows, a file a spec
    * writes into a test repository, prototypes, the small repositories of this file and the stress plan's, and the
-   * modules the runtime's structure test gives its lint rules to read.
+   * modules the runtime's structure test and the lint rules' cases give those rules to read.
    */
   const sample = (one: string) =>
-    /^(?:packages\/ui\/src\/fixtures\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|packages\/testing\/tests\/(?:select|stress)\.test\.ts:|packages\/runtime\/tests\/structure\.test\.ts:)/.test(
+    /^(?:packages\/ui\/src\/fixtures\/|packages\/ui\/prototypes\/|apps\/desktop\/e2e\/outputs\.spec\.ts:|packages\/testing\/tests\/(?:select|stress|lintRules)\.test\.ts:|packages\/runtime\/tests\/structure\.test\.ts:)/.test(
       one,
     )
 

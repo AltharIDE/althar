@@ -266,7 +266,7 @@ lasted of it).
 - **Helpers** ([tasks § Helpers](../decisions/tasks.md#helpers)) get their lead's MCP servers and skills.
 
 **As built.** One tool set: each tool is defined once and served to both
-roles (`ToolServer.serve(POOL, …)`); the coordinator has every tool but a
+roles (`defineTool` with `roles: POOL`); the coordinator has every tool but a
 lead's own task's (`finish_step`, its pull request's push and checks,
 `record_setup`, `draft_review`, `make_it_a_change`), and a task's reviewer
 reads the project's tasks only. `runtime/src/windowActions.ts` lists every

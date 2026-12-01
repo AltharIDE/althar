@@ -1,3 +1,5 @@
+import { join } from 'node:path'
+
 import { RuleTester } from 'vite-plus/lint/plugins-dev'
 import { describe, expect, it } from 'vite-plus/test'
 
@@ -25,7 +27,11 @@ const specTime = await rule('budget.js', 'specTime')
 const systemKeys = await rule('keys.js', 'systemKeys')
 const noFutureDates = await rule('dates.js', 'noFutureDates')
 const callsInAreas = await rule('areas.js', 'callsInAreas')
+const callRules = await rule('areas.js', 'callRules')
 const statusWords = await rule('words.js', 'statusWords')
+const noHostNames = await rule('hosts.js', 'noHostNames')
+const noAgentIds = await rule('agents.js', 'noAgentIds')
+const layers = await rule('layers.js', 'layers')
 
 const tsx = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'tsx' } } })
 const ts = new RuleTester({ languageOptions: { sourceType: 'module', parserOptions: { lang: 'ts' } } })
@@ -33,8 +39,12 @@ const ts = new RuleTester({ languageOptions: { sourceType: 'module', parserOptio
 type Cases = Parameters<RuleTester['run']>[2]
 type Case = Cases['valid'][number] | Cases['invalid'][number]
 
-/** A case's code, as its test is named. */
-const codeOf = (test: Case) => (typeof test === 'string' ? test : test.code)
+/** A file a case names, from the repository's root. */
+const fromRoot = (filename: string) => filename.replaceAll('\\', '/').replace(/^.*?\/(?=packages\/)/, '')
+
+/** A case's code, and the file it is in where it names one, as its test is named. */
+const codeOf = (test: Case) =>
+  typeof test === 'string' ? test : test.filename === undefined ? test.code : `${fromRoot(test.filename)}: ${test.code}`
 
 /**
  * Each case a test of its own, read by a run of RuleTester's own: within a run it refuses a case it has read, so a test
@@ -73,6 +83,18 @@ check(tsx, 'press-at-once', pressAtOnce, {
     component(`<Button onClick={(id) => void go(id)} />`, `  function go(id) { model.hide(id); void model.save(id) }`),
     // One passed down, from another file, is review's to read.
     component(`<Button onClick={onSave} />`),
+    // A wait on a press of the file's own, seen to change what shows first, comes after that change.
+    component(`<Button onClick={async () => { await go(); close() }} />`, `  const go = () => { setHidden(true); return model.save() }`),
+    component(
+      `<Button onClick={() => void go().then(close)} />`,
+      `  const go = useCallback(() => { cache.setQueryData(key, null); return model.save() }, [model])`,
+    ),
+    component(
+      `<Button onClick={async () => { await go(); close() }} />`,
+      `  const go = () => { setError(null); show(); return model.save() }\n  const show = () => setHidden(true)`,
+    ),
+    // A `.then` that only gives the answer back as a value leaves it, as `() => undefined` does.
+    component(`<Button onClick={() => { setBusy(true); void model.save().then(() => null, (failure) => setError(failure)) }} />`),
   ],
   invalid: [
     { code: component(`<Button onClick={() => void model.markDone().then(close)} />`), errors: [{ messageId: 'waits' }] },
@@ -114,6 +136,210 @@ check(tsx, 'press-at-once', pressAtOnce, {
         `  const make = () => void model.make().then(open)\n  const go = () => { setBusy(true); make() }`,
       ),
       errors: [{ messageId: 'named', data: { name: 'onClick', handler: 'go', how: '.then' } }],
+    },
+    // Kept across renders, it is read all the same.
+    {
+      code: component(`<Button onClick={save} />`, `  const save = useCallback(async () => { await model.save(); close() }, [model])`),
+      errors: [{ messageId: 'named', data: { name: 'onClick', handler: 'save', how: 'await' } }],
+    },
+    // A wait on one passed down isn't on a press of the file's own: what it shows is nothing the file can see.
+    {
+      code: component(`<Button onClick={async () => { await close(); model.hide() }} />`),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // Nor on one of the file's own that waits first itself.
+    {
+      code: component(
+        `<Button onClick={async () => { await go(); close() }} />`,
+        `  const go = async () => { await model.save(); model.hide() }`,
+      ),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // One that changes first, given what a call answers, changes only once that answer is in.
+    {
+      code: component(
+        `<Button onClick={async () => { await go(await model.pick()) }} />`,
+        `  const go = (picked) => { setHidden(picked); return model.save(picked) }`,
+      ),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // A helper of the file's own that only calls on changes nothing the rule can see: awaiting or chaining it waits.
+    {
+      code: component(`<Button onClick={async () => { await load(); close() }} />`, `  const load = () => model.save()`),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    {
+      code: component(`<Button onClick={() => void load().then(close)} />`, `  const load = () => model.save()`),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: '.then' } }],
+    },
+    {
+      code: component(
+        `<Button onClick={async () => { await load(); close() }} />`,
+        `  const load = useCallback(() => model.save(), [model])`,
+      ),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+    // Nor does one whose first doing is a call it can't see into.
+    {
+      code: component(
+        `<Button onClick={async () => { await go(); close() }} />`,
+        `  const go = () => { model.hide(); return model.save() }`,
+      ),
+      errors: [{ messageId: 'waits', data: { name: 'onClick', how: 'await' } }],
+    },
+  ],
+})
+
+/** A task's presses' one helper, as useTask has it: busy by its key, and what it is given to show, if anything. */
+const ACT = `  const mark = useCallback((which, by) => setUnder((now) => new Map([...now, [which, by]])), [])
+  const act = useCallback(async (action, which = 'act', shows) => {
+    const showing = typeof shows === 'function' ? { show: shows } : shows
+    let at = 0
+    const kept = await press({ show: (made) => { setError(null); mark(which, 1); at = made; if (showing !== undefined) setShows((now) => [...now, [made, showing]]) }, send: action, back: fail })
+    mark(which, -1)
+  }, [press])`
+
+/** The board's one helper, as useWorkActions has it: its card busy by a setter it is given, and moved where it is told. */
+const BUSY = `  const busy = useCallback(async (mark, taskId, act, to) => {
+    const set = (on) => mark((now) => (on ? new Set([...now, taskId]) : new Set([...now].filter((one) => one !== taskId))))
+    set(true)
+    setError(null)
+    setFailed(({ [taskId]: _, ...rest }) => rest)
+    if (to !== undefined) setMoved((now) => new Map([...now, [taskId, to]]))
+    try { await act(); return true } catch (failure) { fail(failure); return false } finally { set(false) }
+  }, [])`
+
+/** A view model, which reads what it needs and returns `model`. */
+const viewModel = (model: string, before = '') =>
+  `export const useThing = (id) => {\n  const { client, cache } = useServices()\n${before}\n  return ${model}\n}`
+
+check(ts, 'press-at-once in a view model', pressAtOnce, {
+  valid: [
+    // Its intents change what shows first, then send the call.
+    viewModel(`{ set: (on) => { cache.setQueryData(key, on); void client.set(on) } }`),
+    viewModel(
+      `read === undefined ? null : { on: read.on, set }`,
+      `  const set = useCallback((on) => { setShown(on); void client.set(on).catch(() => setShown(null)) }, [client])`,
+    ),
+    // Through a press of the file's own, which shows first, awaited to say whether it went through.
+    viewModel(
+      `{ answer: async (callId) => { let through = true; await act(() => client.answer(callId).catch(() => { through = false })); return through } }`,
+      `  const act = useCallback(async (action) => { setShows((now) => [...now, action]); await action() }, [])`,
+    ),
+    viewModel(`{ set: (on) => change(on, () => client.set(on)) }`, `  const { change } = useSetting()`),
+    // The window's one way to show a press at once: its `show` runs before its call goes.
+    viewModel(
+      `{ remove: async () => { const kept = await press({ show: () => setGone((now) => [...now, id]), send: () => client.remove(id), back: () => restore(id) }); return kept } }`,
+      `  const press = usePress()`,
+    ),
+    viewModel(
+      `{ set: (on) => void press({ show, send: () => client.set(on), back: read }) }`,
+      `  const press = usePress()\n  const show = () => cache.setQueryData(key, on)`,
+    ),
+    // A function that shows only what it is given, given something to show, past marking its press under way.
+    viewModel(
+      `{ stop: () => act(() => client.stop(id), 'stop', (task) => ({ ...task, stopped: true })) }`,
+      `  const press = usePress()\n${ACT}`,
+    ),
+    // A move is a change: closing a tab goes to the next at once, and lets go of its draft once there.
+    viewModel(
+      `{ closeNew: () => { if (draft === null) return; leaving(draft.id, go(next)) } }`,
+      `  const go = (to) => navigate({ to })\n  const leaving = (id, going) => void going.finally(() => drafts.end(id))`,
+    ),
+    // A card marked busy by a setter passed in, then moved, as it is given somewhere to move to.
+    viewModel(
+      `{ markDone: useCallback(async (taskId) => track(await busy(setSettling, taskId, () => client.markDone(taskId), { to: 'settled' })), [busy]) }`,
+      BUSY,
+    ),
+    // Intents kept by useCallback where they are written, and a model kept by useMemo, read as any.
+    viewModel(`{ set: useCallback((on) => { setShown(on); void client.set(on) }, [client]) }`),
+    viewModel(`useMemo(() => ({ set: (on) => { setShown(on); void client.set(on) } }), [client])`),
+    // A form's answer given back as words, for its field: nothing waits but the form.
+    viewModel(`{ answerQuestion: (callId) => client.answerQuestion(callId).then(() => null, (failure) => messageOf(failure)) }`),
+    // What a function that isn't a hook returns is no view model's.
+    `export const actions = (client) => ({ remove: async (id) => { await client.remove(id); refresh() } })`,
+  ],
+  invalid: [
+    {
+      code: viewModel(`{ remove: async () => { await client.remove(id); cache.invalidateQueries({ queryKey: key }) } }`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'await' } }],
+    },
+    // Busy alone isn't its result.
+    {
+      code: viewModel(`{ remove }`, `  const remove = useCallback(() => { setBusy(true); client.remove(id).then(read) }, [client])`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: '.then' } }],
+    },
+    // Through one it only calls, read where it is declared.
+    {
+      code: viewModel(
+        `{ cleanUp: () => removing(() => client.cleanUp()) }`,
+        `  const removing = useCallback((run) => { setBusy(true); setError(null); run().then(read, fail) }, [])`,
+      ),
+      errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'cleanUp', handler: 'removing', how: '.then' } }],
+    },
+    // Behind null until it is read, and in a part spread in where the home allows it.
+    {
+      code: viewModel(`read === undefined ? null : { ...(allowed ? { pause: () => client.pause(id).finally(read) } : {}) }`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'pause', how: '.finally' } }],
+    },
+    {
+      code: `export function useThing(client) {\n  return { start: async () => { const made = await client.start(); open(made) } }\n}`,
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'start', how: 'await' } }],
+    },
+    // A press that only marks itself busy shows nothing: it waits for its answer, awaited or not.
+    {
+      code: viewModel(
+        `{ remove: async () => { await press({ show: () => setBusy(true), send: () => client.remove(id), back: fail }); close() } }`,
+        `  const press = usePress()`,
+      ),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
+    },
+    {
+      code: viewModel(
+        `{ remove: () => void press({ show: () => { setError(null); mark('remove', 1) }, send: () => client.remove(id), back: fail }) }`,
+        `  const press = usePress()\n  const mark = (which, by) => setUnder((now) => new Map([...now, [which, by]]))`,
+      ),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'remove', how: 'a press showing nothing' } }],
+    },
+    // A function that shows only what it is given, given nothing to show.
+    {
+      code: viewModel(`{ compact: () => act(() => client.compact(id)) }`, `  const press = usePress()\n${ACT}`),
+      errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'compact', handler: 'act', how: 'a press showing nothing' } }],
+    },
+    {
+      code: viewModel(
+        `{ resume: () => onTask((taskId) => client.resume(taskId)) }`,
+        `  const press = usePress()\n${ACT}\n  const onTask = (action, which = 'act', shows) => act(() => action(id), which, shows)`,
+      ),
+      errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'resume', handler: 'onTask', how: 'a press showing nothing' } }],
+    },
+    // Given nothing to move, the same card is only busy.
+    {
+      code: viewModel(
+        `{ push: useCallback(async (taskId) => track(await busy(setPushing, taskId, () => client.push(taskId))), [busy]) }`,
+        BUSY,
+      ),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'push', how: 'await' } }],
+    },
+    // A default of `false` takes nothing out, as one not given doesn't.
+    {
+      code: viewModel(
+        `{ showEarlier: () => rewrite((threadId) => client.showEarlier(threadId)) }`,
+        `  const rewrite = (action, clears = false) => { if (clears && read !== null) setGone(read.items); void action(id).then(readAgain) }`,
+      ),
+      errors: [{ messageId: 'intentNamed', data: { hook: 'useThing', name: 'showEarlier', handler: 'rewrite', how: '.then' } }],
+    },
+    // Kept by useCallback where it is written, and in a model kept by useMemo.
+    {
+      code: viewModel(`{ answer: useCallback((callId) => client.answer(callId).then(() => setDone(callId)), [client]) }`),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'answer', how: '.then' } }],
+    },
+    {
+      code: viewModel(
+        `model`,
+        `  const model = useMemo(() => { const read = cache.get(key); return { start: async () => { await client.start(read); open() } } }, [cache])`,
+      ),
+      errors: [{ messageId: 'intent', data: { hook: 'useThing', name: 'start', how: 'await' } }],
     },
   ],
 })
@@ -268,6 +494,46 @@ check(ts, 'calls-in-areas', callsInAreas, {
   ],
 })
 
+check(ts, 'call-rules', callRules, {
+  valid: [
+    // A call says its rules as it is made, and says none where a socket may not make it.
+    `export const ThingsApi = RpcGroup.make(call('GetThing', {}, Thing, { socket: true }), command('SetThing', { on: Schema.Boolean }, Thing))`,
+    `const streamed = stream('WatchThings', {}, Thing, { socket: true })`,
+    // What call, command and stream can't make is given to ruled as it is made.
+    `const listed = ruled(Rpc.make('ListThings', { success: Things, error: ApiError }), { socket: true, lane: 'background' })`,
+    // An annotation that is no rule is the RPC's own.
+    `const traced = call('GetThing', {}, Thing).annotate(Traced, true)`,
+  ],
+  invalid: [
+    { code: `const bare = Rpc.make('ListThings', { success: Things, error: ApiError })`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const late = ruled(Schema.Void, Rpc.make('ListThings', { success: Things, error: ApiError }))`,
+      errors: [{ messageId: 'unruled' }, { messageId: 'unruled' }],
+    },
+    { code: `const opened = call('GetThing', {}, Thing).annotate(SocketAllowed, true)`, errors: [{ messageId: 'annotated' }] },
+    // Nor merged on, nor on every call of a group at once.
+    {
+      code: `const merged = call('GetThing', {}, Thing).annotateMerge(Context.make(Open, true))`,
+      errors: [{ messageId: 'annotated' }],
+    },
+    { code: `const all = RpcGroup.make(call('GetThing', {}, Thing)).annotateRpcs(Traced, true)`, errors: [{ messageId: 'annotated' }] },
+    // A rule's annotation by another name, or read from where it is kept.
+    { code: `import { SocketAllowed as Open } from './rpc'`, errors: [{ messageId: 'annotated' }] },
+    { code: `const opened = call('GetThing', {}, Thing).annotate(rpc.SocketAllowed, true)`, errors: [{ messageId: 'annotated' }] },
+    // Effect's RPC by another name, an RPC made another way, and one already ruled given to ruled again.
+    { code: `import { Rpc as R } from 'effect/rpc'`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const custom = ruled(Rpc.custom('GetThing'), { socket: true })`,
+      errors: [{ messageId: 'unruled' }, { messageId: 'unruled' }],
+    },
+    { code: `const again = ruled(call('GetThing', {}, Thing, { admin: true }), { socket: true })`, errors: [{ messageId: 'unruled' }] },
+    {
+      code: `const both = Rpc.make('WatchThings', { success: Thing, error: ApiError, stream: true }).annotate(Lane, 'background')`,
+      errors: [{ messageId: 'annotated' }, { messageId: 'unruled' }],
+    },
+  ],
+})
+
 check(ts, 'status-words', statusWords, {
   valid: [
     // The kit's words, and a word one place says differently, by its name.
@@ -297,5 +563,291 @@ check(ts, 'status-words', statusWords, {
     { code: `const status = { ...taskStatusText, [TaskStatus.Done]: 'Ready' }`, errors: [{ messageId: 'word' }] },
     { code: `const status = { [TaskStatus.Stopped]: \`Stopped by you\` }`, errors: [{ messageId: 'word' }] },
     { code: `const status = { [TaskStatus.Queued]: 'Waiting' as const }`, errors: [{ messageId: 'word' }] },
+  ],
+})
+
+check(ts, 'no-host-names', noHostNames, {
+  valid: [
+    // What differs is the adapter's to say.
+    `const ref = host.hosting.changeRef(pull.number) ?? \`refs/heads/\${pull.source}\``,
+    `if (!host.hosting.teams && teams.length > 0) refuse()`,
+    `const listed = trackerCapabilities(product)?.repositories === true`,
+    // A host named where nothing is decided by it: a value it is given, a default, a list of every product.
+    `fail(new NotConnected({ product: known?.product ?? 'github', what }))`,
+    `const copilot = { product: 'github', webUrl }`,
+    `const PRODUCTS = ['github', 'gitlab', 'bitbucket_cloud', 'linear'] as const`,
+    `const ids = [['github', given('ALTHAR_GITHUB_CLIENT_ID')], ['gitlab', given('ALTHAR_GITLAB_CLIENT_ID')]]`,
+    // Another name, and a host's name read off a value rather than compared.
+    `if (product === 'linear') read()`,
+    `const { github } = baked`,
+    `const url = \`https://github.com/\${path}\``,
+    `if (url.includes('github.com')) link()`,
+    // A start of no host's name alone, a regex naming none, a list nothing looks in, and lookups that name no host.
+    `if (program.startsWith('git-credential')) refuse()`,
+    `const ssh = remote.startsWith('git@')`,
+    `const yaml = /\\.ya?ml$/.test(file)`,
+    `const LISTED = ['.github/', 'docs/']\nconst listed = LISTED.includes(path)`,
+    `const known = Object.keys(table).includes(key)`,
+    // A host in a regex as an address, a scheme, what a server wrote or a token's start: where, not which host decides.
+    `const credit = /Opened by \\[Althar\\]\\(https:\\/\\/github\\.com\\/AltharIDE\\/althar\\)/`,
+    `const git = /^(git\\+|github:|gitlab:|bitbucket:)/`,
+    `const said = line.replace(/^(GitLab:|error:)\\s*/i, '')`,
+    `const secret = /\\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}/g`,
+  ],
+  invalid: [
+    { code: `if (host.product === 'github') teams()`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const words = 'gitlab' !== product ? a : b`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    {
+      code: `const two = product === 'github' || product === 'gitlab'`,
+      errors: [
+        { messageId: 'named', data: { name: 'github' } },
+        { messageId: 'named', data: { name: 'gitlab' } },
+      ],
+    },
+    { code: `if (link.product == 'bitbucket_cloud') refuse()`, errors: [{ messageId: 'named', data: { name: 'bitbucket_cloud' } }] },
+    { code: `const scm = product === \`bitbucket_dc\``, errors: [{ messageId: 'named', data: { name: 'bitbucket_dc' } }] },
+    // The service's name, and its name as the person reads it.
+    { code: `const tool = service === 'bitbucket' ? null : 'gh'`, errors: [{ messageId: 'named', data: { name: 'bitbucket' } }] },
+    { code: `if (name === 'GitHub') seal()`, errors: [{ messageId: 'named', data: { name: 'GitHub' } }] },
+    {
+      code: `const tool = (product) => {\n  switch (product) {\n    case 'github':\n      return 'gh'\n    default:\n      return null\n  }\n}`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    { code: `const bitbucket = product.startsWith('bitbucket')`, errors: [{ messageId: 'named', data: { name: 'bitbucket' } }] },
+    { code: `const host = ['github', 'gitlab'].includes(product)`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const host = new Set(['gitlab']).has(product)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    { code: `const host = HOSTED.has('github')`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    // Under a cast, through Object.is, by a start of its name, in a regex.
+    { code: `if (product === ('github' as Product)) teams()`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const lab = product === ('gitlab' satisfies Product)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    { code: `const hub = Object.is(product, 'github')`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    { code: `const cloud = product.startsWith('bitbucket_')`, errors: [{ messageId: 'named', data: { name: 'bitbucket_' } }] },
+    { code: `const bitbucket = /^bitbucket/.test(product)`, errors: [{ messageId: 'named', data: { name: 'bitbucket' } }] },
+    { code: `const lab = product.match(/gitlab/)`, errors: [{ messageId: 'named', data: { name: 'gitlab' } }] },
+    // A list under a cast, or held in a constant and looked in; a set or a map made of names.
+    {
+      code: `const host = (['github', 'gitlab'] as const).includes(product)`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    {
+      code: `const HOSTS = ['github', 'gitlab']\nconst host = HOSTS.includes(product)`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    {
+      code: `const host = (product) => HOSTS.includes(product)\nconst HOSTS = ['gitlab'] as const`,
+      errors: [{ messageId: 'named', data: { name: 'gitlab' } }],
+    },
+    {
+      code: `const HOSTS = new Set(['github'])\nconst host = HOSTS.has(product)`,
+      errors: [{ messageId: 'named', data: { name: 'github' } }],
+    },
+    { code: `const ALLOWED = new Map([['github', 5_000]])`, errors: [{ messageId: 'named', data: { name: 'github' } }] },
+    // A table by host decides by its name as a comparison does, however its key is written.
+    {
+      code: `const ALLOWED = { github: 5_000, 'gitlab': 3_600 }`,
+      errors: [
+        { messageId: 'keyed', data: { name: 'github' } },
+        { messageId: 'keyed', data: { name: 'gitlab' } },
+      ],
+    },
+    { code: `const ALLOWED = { ['github']: 5_000 }`, errors: [{ messageId: 'keyed', data: { name: 'github' } }] },
+    { code: `const ALLOWED = { GitHub: 5_000 }`, errors: [{ messageId: 'keyed', data: { name: 'GitHub' } }] },
+    // A key that only happens to be one is named otherwise.
+    { code: `const said = { github }`, errors: [{ messageId: 'keyed', data: { name: 'github' } }] },
+  ],
+})
+
+check(ts, 'no-agent-ids', noAgentIds, {
+  valid: [
+    // What differs is the agent's strategy, or the person's agent's keeper, to say.
+    `if (definition.strategy.compacts) compact()`,
+    `const lists = definition.strategy.usage === 'listing'`,
+    `const { program, keeps } = keeperOf(agent)`,
+    `if (definition.native !== undefined) return copilot.status(account.id)`,
+    // An agent named where nothing is decided by it: a value it is given, a default lead, a list of every agent.
+    `const wanted = agentId ?? implement?.agentId ?? 'claude-code'`,
+    `noteServerStatus(io, 'claude', server.name, status)`,
+    `const BROUGHT = [{ tool: 'codex', agentId: 'codex', programs: ['codex'] }]`,
+    `export const SYNCED_AGENTS = ['claude', 'codex', 'opencode'] as const`,
+    // Another id, a provider's, and an agent's id read off a value rather than compared.
+    `if (provider === 'openai') week()`,
+    `if (credential.provider === 'opencode-go') go()`,
+    `const { codex } = places`,
+    `const home = places.claude`,
+    // A model's name, a program's path and a call's name: a start, a regex, another case.
+    `if (model.startsWith('claude-')) anthropic()`,
+    `const openAi = /\\b(gpt[- ]|codex\\b|o[1-9]\\b)/.test(name)`,
+    `if (path.endsWith('/codex')) found()`,
+    `const handlers = { OpenCode: open, OpenInEditor: open }`,
+    `if (name === 'Codex') say()`,
+    // A list nothing looks in, an id held and given as a value, and lookups that name no agent.
+    `const LISTED = ['claude', 'codex']\nconst all = [...LISTED, 'aider']`,
+    `const LEAD = 'claude-code'\nconst lead = { agentId: LEAD, model: null }`,
+    `const lead = 'claude-code'\nconst same = agentId === other`,
+    // Rows found by a field, each naming its agent among its facts, as the registry's entries are found by their id.
+    `const TOOLS = [{ tool: 'codex', name: 'Codex' }]\nconst tool = TOOLS.find((one) => one.tool === given)`,
+    // A table made for every agent, a set of other names, and a key from a constant that holds no agent's id.
+    `const none = Object.fromEntries(SYNCED_AGENTS.map((agent) => [agent, []]))`,
+    `const HOSTS = ['github']\nconst hosted = new Set(HOSTS)`,
+    `const KEY = 'tool'\nconst row = { [KEY]: 1 }`,
+    `const known = Object.keys(table).includes(key)`,
+  ],
+  invalid: [
+    { code: `if (account.agentId === 'copilot') host()`, errors: [{ messageId: 'named', data: { name: 'copilot' } }] },
+    { code: `const words = 'codex' !== agentId ? a : b`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    {
+      code: `const compacts = id === 'claude-code' || id === 'codex' || id === 'opencode'`,
+      errors: [
+        { messageId: 'named', data: { name: 'claude-code' } },
+        { messageId: 'named', data: { name: 'codex' } },
+        { messageId: 'named', data: { name: 'opencode' } },
+      ],
+    },
+    { code: `if (agent == 'claude') run()`, errors: [{ messageId: 'named', data: { name: 'claude' } }] },
+    { code: `const native = definition.native === \`copilot\``, errors: [{ messageId: 'named', data: { name: 'copilot' } }] },
+    { code: `const shared = 'codex' in week`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    {
+      code: `const switchers = (agentId) => {\n  switch (agentId) {\n    case 'codex':\n      return codexProfiles\n    default:\n      return []\n  }\n}`,
+      errors: [{ messageId: 'named', data: { name: 'codex' } }],
+    },
+    // Under a cast, through Object.is, matched, in a list written there or held, in a set or a map.
+    { code: `if (agentId === ('codex' as AgentId)) app()`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    { code: `const kimi = Object.is(agentId, 'kimi')`, errors: [{ messageId: 'named', data: { name: 'kimi' } }] },
+    { code: `const listed = ids.includes('opencode')`, errors: [{ messageId: 'named', data: { name: 'opencode' } }] },
+    { code: `const any = HOMES.has('grok')`, errors: [{ messageId: 'named', data: { name: 'grok' } }] },
+    { code: `const two = ['codex', 'opencode'].includes(agentId)`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    {
+      code: `const WEEK = ['codex', 'opencode'] as const\nconst draws = WEEK.includes(agentId)`,
+      errors: [{ messageId: 'named', data: { name: 'codex' } }],
+    },
+    { code: `const ONE = new Set(['mistral-vibe'])`, errors: [{ messageId: 'named', data: { name: 'mistral-vibe' } }] },
+    { code: `const MAKERS = new Map([['codex', 'OpenAI']])`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    // A table by agent decides by its id as a comparison does, however its key is written.
+    {
+      code: `const AGENT_MAKERS = { 'claude-code': 'Anthropic', codex: 'OpenAI' }`,
+      errors: [
+        { messageId: 'keyed', data: { name: 'claude-code' } },
+        { messageId: 'keyed', data: { name: 'codex' } },
+      ],
+    },
+    { code: `const plans = { ['opencode']: 'OpenCode' }`, errors: [{ messageId: 'keyed', data: { name: 'opencode' } }] },
+    {
+      code: `const none = { claude: [], codex: [], opencode: [] }`,
+      errors: [
+        { messageId: 'keyed', data: { name: 'claude' } },
+        { messageId: 'keyed', data: { name: 'codex' } },
+        { messageId: 'keyed', data: { name: 'opencode' } },
+      ],
+    },
+    // A key that only happens to be one is named otherwise.
+    { code: `const week = { codex: onPlan[0], openCode }`, errors: [{ messageId: 'keyed', data: { name: 'codex' } }] },
+    // A set made of a list held in a constant, an object made of pairs, and a key computed from a constant holding one.
+    {
+      code: `const LISTING = ['opencode']\nconst lists = new Set(LISTING).has(agentId)`,
+      errors: [{ messageId: 'named', data: { name: 'opencode' } }],
+    },
+    { code: `const MAKERS = Object.fromEntries([['codex', 'OpenAI']])`, errors: [{ messageId: 'named', data: { name: 'codex' } }] },
+    {
+      code: `const CODEX = 'codex'\nconst makers = { [CODEX]: 'OpenAI' }`,
+      errors: [{ messageId: 'keyed', data: { name: 'codex' } }],
+    },
+    // An id held in a constant, then compared or switched on.
+    { code: `const LEAD = 'claude-code'\nconst leads = agentId === LEAD`, errors: [{ messageId: 'named', data: { name: 'claude-code' } }] },
+    {
+      code: `const shares = (agentId) => {\n  switch (agentId) {\n    case CODEX:\n      return true\n  }\n}\nconst CODEX = 'codex' as const`,
+      errors: [{ messageId: 'named', data: { name: 'codex' } }],
+    },
+  ],
+})
+
+/** A module of the kit, by its path under src/: the file itself, so the rule finds a part's `.tsx` and its styles. */
+const kit = (path: string) => join(import.meta.dirname, '../../ui/src', path)
+
+/** What the rule says of an import across the kit's parts. */
+const beside = (path: string, target: string) => ({
+  messageId: 'beside',
+  data: { path, from: path.split('/')[0], target, to: target.split('/')[0], layer: 'parts' },
+})
+
+check(tsx, 'layers, in the kit', layers, {
+  valid: [
+    // Down the layers: a part takes primitives, a primitive foundations, foundations the helpers.
+    { filename: kit('thread/Step/Step.tsx'), code: `import { Button } from '../../primitives/Button/Button'` },
+    { filename: kit('foundations/Icon/Icon.tsx'), code: `import { cx } from '../../lib/cx'` },
+    { filename: kit('seal/seal.ts'), code: `import { LOGO_BORE } from '../foundations/Logo/Logo.paths'` },
+    // Within an area, and its own styles.
+    { filename: kit('thread/Review/Review.tsx'), code: `import { Step } from '../Step/Step'\nimport s from './Review.module.css'` },
+    // A screen is made of any area's parts; the opening takes the launch's timeline.
+    {
+      filename: kit('screens/Home/Home.tsx'),
+      code: `import { ProjectList } from '../../home/ProjectList/ProjectList'\nimport { Composer } from '../../composer/Composer/Composer'`,
+    },
+    { filename: kit('opening.ts'), code: `export * from './screens/Launch/timeline'` },
+    // A story shows any part, with the demo world.
+    {
+      filename: kit('thread/Turn/Turn.stories.tsx'),
+      code: `import { Composer } from '../../composer/Composer/Composer'\nimport { STAGES } from '../../fixtures/coordinator'\nimport { States } from '../../storybook/States'`,
+    },
+    // A type loads nothing.
+    { filename: kit('outputs/LineComments/LineComments.tsx'), code: `import type { DiffLine } from '../../thread/Diff/Diff'` },
+    // An import the table lists, with why.
+    { filename: kit('thread/CheckoutAsk/CheckoutAsk.tsx'), code: `import { FileChips } from '../../board/BoardCard/Chips'` },
+  ],
+  invalid: [
+    // Across the parts' areas, which take a slot instead.
+    {
+      filename: kit('setup/ProjectNotes/ProjectNotes.tsx'),
+      code: `import { Diff } from '../../thread/Diff/Diff'`,
+      errors: [beside('setup/ProjectNotes/ProjectNotes.tsx', 'thread/Diff/Diff.tsx')],
+    },
+    {
+      filename: kit('outputs/LineComments/LineComments.tsx'),
+      code: `import { type DiffLine } from '../../thread/Diff/Diff'`,
+      errors: [beside('outputs/LineComments/LineComments.tsx', 'thread/Diff/Diff.tsx')],
+    },
+    {
+      filename: kit('setup/Accounts/Accounts.tsx'),
+      code: `import peek from '../../chrome/LoadMeter/LoadPeek.module.css'`,
+      errors: [beside('setup/Accounts/Accounts.tsx', 'chrome/LoadMeter/LoadPeek.module.css')],
+    },
+    // Up: a primitive takes a part, a part a screen or the demo world, the helpers a foundation.
+    {
+      filename: kit('primitives/Button/Button.tsx'),
+      code: `import { Thread } from '../../thread/Thread/Thread'`,
+      errors: [
+        {
+          messageId: 'upward',
+          data: { path: 'primitives/Button/Button.tsx', from: 'primitives', target: 'thread/Thread/Thread.tsx', to: 'parts' },
+        },
+      ],
+    },
+    {
+      filename: kit('home/ProjectList/ProjectList.tsx'),
+      code: `import { Home } from '../../screens/Home/Home'`,
+      errors: [
+        {
+          messageId: 'upward',
+          data: { path: 'home/ProjectList/ProjectList.tsx', from: 'parts', target: 'screens/Home/Home.tsx', to: 'screens' },
+        },
+      ],
+    },
+    {
+      filename: kit('thread/Turn/Turn.tsx'),
+      code: `import { STAGES } from '../../fixtures/coordinator'`,
+      errors: [
+        { messageId: 'upward', data: { path: 'thread/Turn/Turn.tsx', from: 'parts', target: 'fixtures/coordinator.ts', to: 'stories' } },
+      ],
+    },
+    {
+      filename: kit('lib/cx.ts'),
+      code: `export { Icon } from '../foundations/Icon/Icon'`,
+      errors: [{ messageId: 'upward', data: { path: 'lib/cx.ts', from: 'lib', target: 'foundations/Icon/Icon.tsx', to: 'foundations' } }],
+    },
+    // A module the table doesn't place: a new area picks its layer.
+    {
+      filename: kit('widgets/Gadget/Gadget.tsx'),
+      code: `export const n = 1`,
+      errors: [{ messageId: 'unplaced', data: { path: 'widgets/Gadget/Gadget.tsx', table: 'packages/ui/layers.js' } }],
+    },
   ],
 })

@@ -2,18 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useCallback, useEffect, useState } from 'react'
 
 import { MOST_AT_ONCE } from '@althar/contracts'
-import {
-  AddWorkerByHandDialog,
-  AddWorkerDialog,
-  AgentsAtOnce,
-  Button,
-  Computers,
-  fewerOf,
-  PhoneList,
-  Problem,
-  SettingGroup,
-  SettingList,
-} from '@althar/ui'
+import { fewerOf } from '@althar/ui/chrome'
+import { Button, Problem } from '@althar/ui/primitives'
+import { AddWorkerByHandDialog, AddWorkerDialog, AgentsAtOnce, Computers, PhoneList, SettingGroup, SettingList } from '@althar/ui/setup'
 
 import { reads } from '../../data/reads'
 import { useServices } from '../../data/services'
@@ -62,8 +53,9 @@ import { device } from '../../shared/device'
  * set up at. A home that takes workers only by its operator's certificates
  * gets the commands that add one by hand.
  * Under them, the phones paired with the home, each with Remove, and Pair a
- * phone…, the Computers menu's own dialog. Add a worker…, from that menu,
- * opens its dialog here.
+ * phone…, the Computers menu's own dialog; in a window that may not pair one,
+ * where that's done instead. Add a worker…, from that menu, opens its dialog
+ * here.
  */
 
 export function ComputersSection({
@@ -115,9 +107,9 @@ export function ComputersSection({
     setAdding(true)
   }, [addWorker])
   const [pairing, setPairing] = useState(false)
-  const phones = usePairedPhones()
-  const now = useNow(false)
   const here = useWindowHome()
+  const phones = usePairedPhones(here.canPair)
+  const now = useNow(false)
   const projects = useQuery({ ...reads(client).projects(), enabled: here.canManageWorkers })
   const allProjects = (projects.data?.projects ?? []).map((project) => ({ id: project.id, name: project.name }))
   const added = useCallback(
@@ -266,13 +258,19 @@ export function ComputersSection({
       <SettingGroup
         title="Phones"
         headingLevel={2}
-        action={
-          <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
-            Pair a phone…
-          </Button>
-        }
+        {...(here.canPair
+          ? {
+              action: (
+                <Button size="small" variant="quiet" onClick={() => setPairing(true)}>
+                  Pair a phone…
+                </Button>
+              ),
+            }
+          : {})}
       >
-        {phones.devices === null ? null : phones.devices.length === 0 ? (
+        {!here.canPair ? (
+          <p className={s.quiet}>{text.phonesElsewhere}</p>
+        ) : phones.devices === null ? null : phones.devices.length === 0 ? (
           <p className={s.quiet}>No phones paired with {here.name} yet.</p>
         ) : (
           <PhoneList

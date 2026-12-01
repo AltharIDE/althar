@@ -27,7 +27,7 @@ export function FilePicture({
   const { client } = useServices()
   const read = useQuery({
     queryKey: codeKeys.image(threadId, path),
-    queryFn: () => client.readCode(threadId, path, { image: true }),
+    queryFn: () => client.readCode({ threadId, path, image: true }),
     staleTime: CODE_FRESH,
     gcTime: 5 * 60_000,
     retry: false,

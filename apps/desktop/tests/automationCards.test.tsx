@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ApiError, type CoordinatorSnapshot } from '@althar/contracts'
-import { Room } from '@althar/ui'
+import { Room } from '@althar/ui/foundations'
 
 import { useBoard } from '../src/renderer/features/board/useBoard'
 import { useConnections } from '../src/renderer/features/connections/useConnections'
@@ -71,14 +71,14 @@ describe('an automation’s card in the coordinator’s thread', () => {
     expect(screen.getByText('Run once when it’s back, if it’s not too late')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: /Every weekday at 9:00/ }))
     await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Every day at 9:00' }))
-    expect(client.changeAutomation).toHaveBeenCalledWith(
-      'auto1',
-      definition({ schedule: { every: 'week', days: [1, 2, 3, 4, 5, 6, 7], at: '09:00' } }),
-    )
+    expect(client.changeAutomation).toHaveBeenCalledWith({
+      automationId: 'auto1',
+      definition: definition({ schedule: { every: 'week', days: [1, 2, 3, 4, 5, 6, 7], at: '09:00' } }),
+    })
     // Shown at once.
     expect(await screen.findByRole('button', { name: /Every day at 9:00/ })).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Try it once now' }))
-    expect(client.runAutomationNow).toHaveBeenCalledWith('auto1', 'ia1')
+    expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1' })
   })
 
   it('turns a proposed one on by its item, on from the press, through the card read again before the answer', async () => {
@@ -90,12 +90,12 @@ describe('an automation’s card in the coordinator’s thread', () => {
     })
     withServices(<Project />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
-    expect(client.turnOnAutomation).toHaveBeenCalledWith('auto1', 'ia1')
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1' })
     // Folded to its line at once, as it will be once on.
     expect(screen.getByText(/^is on\./)).toBeTruthy()
     // Its card read again before the runtime answers, still proposed: it stays on.
     act(() => emit(changed('thread_item', 'ia1', 'thc')))
-    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith('thc', 'ia1'))
+    await waitFor(() => expect(client.getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'ia1' }))
     await act(async () => {})
     expect(screen.getByText(/^is on\./)).toBeTruthy()
     // Answered, the card as read after says where it stands.
@@ -111,7 +111,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     const { client } = fakeClient({ getCoordinator: talking(items.automation({}, 'ia1')) })
     withServices(<Project />, client)
     await userEvent.click(await screen.findByRole('button', { name: 'Try it once now' }))
-    expect(client.runAutomationNow).toHaveBeenCalledWith('auto1', 'ia1')
+    expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1' })
     // What a run comes to can't be shown before it: the card waits, its Turn on busy.
     expect(screen.getByRole('button', { name: 'Turn on' }).getAttribute('aria-busy')).toBe('true')
     expect(screen.getByRole('button', { name: 'Try it once now' }).hasAttribute('disabled')).toBe(true)
@@ -129,7 +129,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     expect(await screen.findByText('is on. It runs next tomorrow at 9:00.')).toBeTruthy()
     expect(screen.queryByText('Off', { exact: true })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Turn off' }))
-    expect(client.pauseAutomation).toHaveBeenCalledWith('auto1')
+    expect(client.pauseAutomation).toHaveBeenCalledWith({ automationId: 'auto1' })
     await userEvent.click(screen.getByRole('button', { name: 'Open in Automations' }))
     await waitFor(() => expect(onRoomChange).toHaveBeenLastCalledWith(Room.Automations))
     expect(onAutomationChange).toHaveBeenLastCalledWith('auto1', Room.Automations)
@@ -142,7 +142,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     withServices(<Project />, client)
     expect(await screen.findByText('is paused.')).toBeTruthy()
     await userEvent.click(screen.getByRole('button', { name: 'Turn on' }))
-    expect(client.turnOnAutomation).toHaveBeenCalledWith('auto1', 'ia1')
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia1' })
   })
 
   it('changed by the coordinator while on: what it was, struck through, holding from its next run, undone by its item', async () => {
@@ -165,7 +165,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     // Nothing on it changes but by Undo.
     expect(screen.queryByRole('button', { name: /Every weekday at 9:00/ })).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
-    expect(client.undoAutomationChange).toHaveBeenCalledWith('ia2')
+    expect(client.undoAutomationChange).toHaveBeenCalledWith({ itemId: 'ia2' })
     await userEvent.click(screen.getByRole('button', { name: 'Open in Automations' }))
     expect(await screen.findByRole('heading', { name: 'Morning review' })).toBeTruthy()
   })
@@ -193,7 +193,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     expect(await screen.findByText('Off until you update it')).toBeTruthy()
     expect(screen.getByText('Nothing leaves this Mac').closest('s')).not.toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Update' }))
-    expect(client.turnOnAutomation).toHaveBeenCalledWith('auto1', 'ia3')
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia3' })
   })
 
   it('asks to resume it or run it now: one button, by its item, and once done a line', async () => {
@@ -209,11 +209,11 @@ describe('an automation’s card in the coordinator’s thread', () => {
     const resume = await screen.findByRole('button', { name: 'Resume' })
     expect(screen.getAllByText('Morning review · Every weekday at 9:00')).toHaveLength(2)
     await userEvent.click(resume)
-    expect(client.turnOnAutomation).toHaveBeenCalledWith('auto1', 'ia4')
+    expect(client.turnOnAutomation).toHaveBeenCalledWith({ automationId: 'auto1', itemId: 'ia4' })
     // Done from the press, its line said at once.
     expect(screen.getAllByText('Resumed.')).toHaveLength(2)
     await userEvent.click(screen.getByRole('button', { name: 'Run now' }))
-    expect(client.runAutomationNow).toHaveBeenCalledWith('auto2', 'ia5')
+    expect(client.runAutomationNow).toHaveBeenCalledWith({ automationId: 'auto2', itemId: 'ia5' })
     expect(screen.getAllByText('Started a run.')).toHaveLength(2)
     expect(screen.getAllByText('Morning review · Every weekday at 9:00')).toHaveLength(4)
   })
@@ -245,7 +245,7 @@ describe('an automation’s card in the coordinator’s thread', () => {
     withServices(<Project />, client)
     await screen.findByText('Off', { exact: true })
     act(() => emit(changed('automation', 'auto1', null)))
-    await waitFor(() => expect(getThreadItem).toHaveBeenCalledWith('thc', 'ia1'))
+    await waitFor(() => expect(getThreadItem).toHaveBeenCalledWith({ threadId: 'thc', itemId: 'ia1' }))
     expect(await screen.findByText(/^is on\./)).toBeTruthy()
     getThreadItem.mockClear()
     // Another project's automation moves nothing here.

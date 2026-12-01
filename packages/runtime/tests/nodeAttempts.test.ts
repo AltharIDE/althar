@@ -1,0 +1,101 @@
+import type { ProjectId } from '@althar/domain'
+import { Database, RowNotFound } from '@althar/persistence-sqlite'
+import { assert, describe, it } from '@effect/vitest'
+import { Effect, Layer, Logger, References } from 'effect'
+import { SqlClient } from 'effect/sql'
+
+import { admitAttempt, moveAttempt } from '../src/nodeAttempts'
+
+/*
+ * A node attempt's state is written by nodeAttempts.ts alone: from wherever
+ * the attempt stands, checked against its lifecycle, an edge the lifecycle
+ * forbids said in the log and taken all the same, as every writer took it
+ * before (docs/plans/refactor.md, 2.3).
+ */
+
+const hex = (n: number) => n.toString(16).padStart(32, '0')
+
+const logged = () => {
+  const lines: Array<Readonly<Record<string, unknown>>> = []
+  const logger = Logger.make((options) => lines.push({ ...options.fiber.getRef(References.CurrentLogAnnotations) }))
+  return { lines, layer: Logger.layer([logger]) }
+}
+
+/** A store of its own for each test, with what it logs kept; an attempt stands in it alone, without its node, run or project. */
+const store = (logs: Layer.Layer<never>) => Layer.merge(Database.layer({ filename: ':memory:' }), logs)
+
+const admitted = (n: number) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`PRAGMA foreign_keys = OFF`
+    const id = `natt_${hex(n)}`
+    yield* admitAttempt({
+      id,
+      projectId: `proj_${hex(1)}` as ProjectId,
+      nodeId: `node_${hex(n)}`,
+      attemptNumber: 1,
+      runAttemptId: `ratt_${hex(1)}`,
+      input: '{"start":"now"}',
+      admittedAt: '2026-11-30T09:00:00.000Z',
+    })
+    return id
+  })
+
+const row = (id: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const [found] = yield* sql<{ state: string; holdReason: string | null; revision: number }>`
+      SELECT state, hold_reason, revision FROM node_attempts WHERE id = ${id}`
+    return found
+  })
+
+describe('a node attempt’s state', () => {
+  it.effect('starts admitted, at its first revision, under the first controller', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const id = yield* admitted(1)
+      const [found] = yield* sql<{ state: string; controllerGeneration: number; input: string; revision: number }>`
+        SELECT state, controller_generation, input, revision FROM node_attempts WHERE id = ${id}`
+      assert.deepStrictEqual(found, { state: 'admitted', controllerGeneration: 1, input: '{"start":"now"}', revision: 1 })
+    }).pipe(Effect.provide(store(Layer.empty))),
+  )
+
+  it.effect('moves along its lifecycle with what else changes, and returns its new revision', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      const id = yield* admitted(1)
+      assert.strictEqual(yield* moveAttempt(id, { to: 'running', by: 'Runs.started' }), 2)
+      assert.strictEqual(yield* moveAttempt(id, { to: 'held', set: { holdReason: 'usage_limit' }, by: 'runCapacity.holdForLimit' }), 3)
+      assert.deepStrictEqual(yield* row(id), { state: 'held', holdReason: 'usage_limit', revision: 3 })
+      assert.lengthOf(lines, 0)
+    }).pipe(Effect.provide(store(layer)))
+  })
+
+  it.effect('takes an edge its lifecycle forbids as it always did, and says so with whose move it was', () => {
+    const { lines, layer } = logged()
+    return Effect.gen(function* () {
+      const id = yield* admitted(1)
+      yield* moveAttempt(id, { to: 'held', set: { holdReason: 'machine_busy' }, by: 'Runs.waitForPlace' })
+      yield* moveAttempt(id, { to: 'admitted', set: { holdReason: null }, by: 'Runs.startPlaced' })
+      assert.deepStrictEqual(yield* row(id), { state: 'admitted', holdReason: null, revision: 3 })
+      assert.deepStrictEqual(lines, [
+        { id, from: 'admitted', to: 'held', by: 'Runs.waitForPlace' },
+        { id, from: 'held', to: 'admitted', by: 'Runs.startPlaced' },
+      ])
+    }).pipe(Effect.provide(store(layer)))
+  })
+
+  it.effect('fails as a change did: for an attempt that isn’t there, and where the store refuses what it would be', () =>
+    Effect.gen(function* () {
+      const missing = yield* Effect.flip(moveAttempt(`natt_${hex(9)}`, { to: 'running', by: 'Runs.started' }))
+      assert.instanceOf(missing, RowNotFound)
+      // Held, an attempt says why; along an edge or off one, the store's check refuses it and nothing changes.
+      const id = yield* admitted(1)
+      const refused = yield* Effect.flip(moveAttempt(id, { to: 'held', by: 'runCheckouts.holdForCheckout' }))
+      assert.strictEqual(refused._tag, 'SqlError')
+      yield* moveAttempt(id, { to: 'running', by: 'Runs.started' })
+      assert.strictEqual((yield* Effect.flip(moveAttempt(id, { to: 'held', by: 'runTools.waitForExternal' })))._tag, 'SqlError')
+      assert.deepStrictEqual(yield* row(id), { state: 'running', holdReason: null, revision: 2 })
+    }).pipe(Effect.provide(store(Layer.empty))),
+  )
+})

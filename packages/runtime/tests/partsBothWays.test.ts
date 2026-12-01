@@ -19,6 +19,7 @@ import { PlanParameters } from '../src/planParameters'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
 import type { ToolAccess } from '../src/ToolServer'
+import { commandId, refusal, served, socketClient as socket } from './socket'
 import { callTool, fakeConnectors, HOST, hosted, items, notices, runtime, until } from './support'
 import { identify } from '@althar/testing'
 
@@ -29,10 +30,11 @@ import { identify } from '@althar/testing'
  * staying open as it is, nothing more going to it until it is a change again; the ending, the reviewer and the lead change on the lead's own task, with nothing refused.
  */
 
+const bareWith = (github: FakeService, fake: Parameters<typeof runtime>[1] = {}) =>
+  runtime(':memory:', fake, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })
+
 const runtimeWith = (github: FakeService, fake: Parameters<typeof runtime>[1] = {}) =>
-  Queries.layer.pipe(
-    Layer.provideMerge(runtime(':memory:', fake, { connectors: fakeConnectors({ github }), listenEvery: Duration.hours(1) })),
-  )
+  Queries.layer.pipe(Layer.provideMerge(bareWith(github, fake)))
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd }).toString().trim()
 
@@ -448,5 +450,123 @@ describe('a task’s parts, both ways, on its lead’s word', () => {
       )
       assert.isTrue((yield* planOf(card?.taskId ?? '')).steps.some((step) => step.key === 'review' && !step.skipped))
     }).pipe(Effect.provide(runtimeWith(github)))
+  })
+})
+
+describe('a task’s shape from a socket, which gives none of the person’s word', () => {
+  it.live('is refused where it would mark an open draft pull request ready, and nothing of it changes', () => {
+    const { working, github } = onGitHub()
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const task = yield* finished(working, false)
+        yield* until(cards(task.projectId), (all) => all[0]?.change?.state === 'open')
+        // A preset that ends ready, as a socket may save one.
+        yield* savePreset({
+          name: 'Straight to review',
+          parts: { workspace: 'worktree', checked: 'before', end: 'ready', shelf: 'scratch', lead: null, reviewer: null, brief: '' },
+          projectId: null,
+          fromTaskId: null,
+          actorId: (yield* Instance).personId,
+        })
+        const client = yield* socket
+        assert.strictEqual(
+          yield* refusal(client.ShapeTask({ commandId: commandId(), taskId: task.taskId, preset: 'Straight to review' })),
+          'PersonRequired',
+        )
+        assert.isTrue(github.changes[0]?.draft)
+        assert.strictEqual((yield* planOf(task.taskId)).end, 'draft')
+      }),
+    ).pipe(Effect.provide(served(bareWith(github))))
+  })
+
+  it.live('is refused where it would stop the review under way', () => {
+    const { working, github } = onGitHub()
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const task = yield* finished(working, false, true)
+        const client = yield* socket
+        assert.strictEqual(
+          yield* refusal(client.ShapeTask({ commandId: commandId(), taskId: task.taskId, preset: 'Chat' })),
+          'PersonRequired',
+        )
+        assert.strictEqual(yield* reviewOf(task.taskId), 'running')
+        assert.isTrue((yield* planOf(task.taskId)).steps.some((step) => step.key === 'review' && !step.skipped))
+      }),
+    ).pipe(Effect.provide(served(bareWith(github))))
+  })
+
+  it.live('is refused where it would drop the review after the merge, and goes where it takes no word of theirs', () => {
+    const { working, github } = onGitHub()
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const task = yield* finished(working, true)
+        const client = yield* socket
+        // A prototype becomes a chat from a socket: no pull request marked ready, no review stopped or dropped.
+        assert.isUndefined(yield* refusal(client.ShapeTask({ commandId: commandId(), taskId: task.taskId, preset: 'Chat' })))
+        assert.isTrue((yield* planOf(task.taskId)).here)
+        yield* (yield* Runs).reshape({
+          taskId: task.taskId,
+          afterMerge: { key: 'review', agentId: 'codex', model: null, skipped: true },
+          actorId: (yield* Instance).personId,
+        })
+        assert.strictEqual(
+          yield* refusal(client.ShapeTask({ commandId: commandId(), taskId: task.taskId, preset: 'Prototype' })),
+          'PersonRequired',
+        )
+        assert.isTrue((yield* planOf(task.taskId)).reviewAfterMerge)
+      }),
+    ).pipe(Effect.provide(served(bareWith(github))))
+  })
+
+  it.live('is a team changed, but never a review under way taken off, nor one skipped', () => {
+    const { working, github } = onGitHub()
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const task = yield* finished(working, false, true)
+        const client = yield* socket
+        const review = (yield* planOf(task.taskId)).steps.find((step) => step.key === 'review') ?? assert.fail('no review')
+        // Its review taken off in the team dialog, or skipped: each stops the review under way, so each is the person's.
+        assert.strictEqual(
+          yield* refusal(client.ChangeTeam({ commandId: commandId(), taskId: task.taskId, steps: [{ ...review, skipped: true }] })),
+          'PersonRequired',
+        )
+        assert.strictEqual(yield* refusal(client.SkipReview({ commandId: commandId(), taskId: task.taskId })), 'PersonRequired')
+        assert.strictEqual(yield* reviewOf(task.taskId), 'running')
+        assert.isTrue((yield* planOf(task.taskId)).steps.some((step) => step.key === 'review' && !step.skipped))
+        // Another reviewer for it is no review taken off: a socket may.
+        assert.isUndefined(
+          yield* refusal(
+            client.ChangeTeam({
+              commandId: commandId(),
+              taskId: task.taskId,
+              steps: [{ ...review, agentId: review.agentId === 'codex' ? 'claude-code' : 'codex', model: null }],
+            }),
+          ),
+        )
+      }),
+    ).pipe(Effect.provide(served(bareWith(github))))
+  })
+
+  it.live('is a team changed, but never the review after the merge dropped', () => {
+    const { working, github } = onGitHub()
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const task = yield* finished(working, true)
+        const step = { key: 'review' as const, agentId: 'codex', model: null, skipped: true }
+        yield* (yield* Runs).reshape({ taskId: task.taskId, afterMerge: step, actorId: (yield* Instance).personId })
+        const client = yield* socket
+        // Its review taken off in the team dialog: nothing reads it after the merge either, so it is the person's.
+        assert.strictEqual(
+          yield* refusal(client.ChangeTeam({ commandId: commandId(), taskId: task.taskId, steps: [{ ...step, agentId: 'claude-code' }] })),
+          'PersonRequired',
+        )
+        assert.isTrue((yield* planOf(task.taskId)).reviewAfterMerge)
+        // Its review read before it ships instead is more review, not less: a socket may.
+        assert.isUndefined(
+          yield* refusal(client.ChangeTeam({ commandId: commandId(), taskId: task.taskId, steps: [{ ...step, skipped: false }] })),
+        )
+        assert.isTrue((yield* planOf(task.taskId)).steps.some((one) => one.key === 'review' && !one.skipped))
+      }),
+    ).pipe(Effect.provide(served(bareWith(github))))
   })
 })

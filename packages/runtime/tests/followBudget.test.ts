@@ -1,3 +1,4 @@
+import type { Product } from '@althar/connectors'
 import { assert, describe, it } from '@effect/vitest'
 
 import { allowedAnHour, capOf, easing, HOUR, LIST_EVERY, listEvery, makeSpending } from '../src/followBudget'
@@ -16,6 +17,13 @@ describe('what following may ask of a host', () => {
     assert.strictEqual(capOf('github', { counted: 0, limit: 15_000, remaining: 15_000 }), 3_000)
     // GitLab counts by the minute.
     assert.strictEqual(allowedAnHour('gitlab', { counted: 0, limit: 2_000 }), 120_000)
+  })
+
+  it('takes a host this build doesn’t know at a thousand an hour, and its headers as they say, as a newer Althar’s store can name', () => {
+    const forge = 'gitea' as Product
+    assert.strictEqual(allowedAnHour(forge, undefined), 1_000)
+    assert.strictEqual(allowedAnHour(forge, { counted: 0, limit: 2_000 }), 2_000)
+    assert.strictEqual(capOf(forge, undefined), 200)
   })
 
   it('stops asking at the cap in any hour, and again as the hour passes', () => {

@@ -10,13 +10,14 @@ export const layers = {
   file: 'packages/runtime/layers.js',
   layers: [
     {
-      /* What clients call: the API's handlers, command receipts, who is calling, the sockets and pages they come in by, the workers' side of the home, and the composition root. */
+      /* What clients call: the API's handlers, command receipts, who is calling, the sockets and pages they come in by, the workers' side of the home, the composition root, and the Host port hosts start it by. */
       name: 'api',
       modules: [
         'Api.ts',
         'api/**',
         'index.ts',
         'Runtime.ts',
+        'Host.ts',
         'ApiCommands.ts',
         'ClientIdentities.ts',
         'DevicePairings.ts',
@@ -35,10 +36,11 @@ export const layers = {
       ],
     },
     {
-      /* What screens show, read from the store and never written there: Queries (to be split by screen), the home's and the board's cards, the finder, the meter, what usage data says. */
+      /* What screens show, read from the store: Queries, each screen's reads a module of queries/, with the one watcher that writes the board's cards there as they change (queries/cardWatcher.ts); the home's and the board's cards, the finder, the meter, what usage data says, and what a host reads for itself. */
       name: 'read',
       modules: [
         'Queries.ts',
+        'queries/**',
         'boardProjections.ts',
         'readHomeCards.ts',
         'graph.ts',
@@ -51,6 +53,7 @@ export const layers = {
         'Spending.ts',
         'StorageSizes.ts',
         'MachineLoad.ts',
+        'hostReads.ts',
       ],
     },
     {
@@ -256,6 +259,7 @@ export const layers = {
           'changeSnapshot.ts',
           'readChecks.ts',
           'checkLogs.ts',
+          'queueTests.ts',
           'lineComments.ts',
           'reviewerBots.ts',
           'reviewing.ts',
@@ -319,10 +323,14 @@ export const layers = {
       },
     },
     {
-      /* What every part writes and is told: records and their revisions, this launch and reconciling the last, the runtime's config, what is live, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, and failures. */
+      /* What every part writes and is told: records and their revisions, a state's moves along its lifecycle, a node attempt's, a task's, a run's and an attention request's state, this launch and reconciling the last, the runtime's config, what is live and what follows from a change, thread items and cards, the search rows, artifacts, what an agent hands back, a plan's parameters, failures, and what a tool is and how a failed one is worded. */
       name: 'store',
       modules: [
         'records.ts',
+        'nodeAttempts.ts',
+        'taskStates.ts',
+        'runStates.ts',
+        'attentionRequests.ts',
         'outward.ts',
         'Instance.ts',
         'reconcile.ts',
@@ -330,8 +338,11 @@ export const layers = {
         'ClientContext.ts',
         'Config.ts',
         'Live.ts',
+        'FollowUps.ts',
         'drafts.ts',
+        'itemContent.ts',
         'threads.ts',
+        'broughtTools.ts',
         'toolCalls.ts',
         'toolMoves.ts',
         'mcpActs.ts',
@@ -360,14 +371,16 @@ export const layers = {
         'words.ts',
         'pushFailure.ts',
         'toolRefusal.ts',
+        'toolDefinition.ts',
         'device.ts',
       ],
     },
     {
-      /* Tools that know nothing of Althar's records, and the errors every layer fails with: git, processes and the machine, pictures, files and where things are kept on disk, time, the bridges to the app's main process. */
+      /* Tools that know nothing of Althar's records, and the errors every layer fails with and their codes: git, processes and the machine, pictures, files and where things are kept on disk, time, background work by name, the bridges to the app's main process. */
       name: 'kit',
       modules: [
         'errors.ts',
+        'errorCodes.ts',
         'toolErrors.ts',
         'git.ts',
         'gitSaid.ts',
@@ -388,6 +401,7 @@ export const layers = {
         'stopping.ts',
         'ports.ts',
         'startup.ts',
+        'Background.ts',
         'lag.ts',
         'keyedLock.ts',
         'localTime.ts',
@@ -398,6 +412,7 @@ export const layers = {
         'attachments.ts',
         'privateFiles.ts',
         'locations.ts',
+        'logFile.ts',
         'DiskUsage.ts',
         'findingPaths.ts',
         'computerBridge.ts',

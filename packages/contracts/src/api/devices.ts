@@ -9,15 +9,15 @@ import { call, ClientAuthority, command } from './rpc'
  * Includes the connection info a client reads about itself.
  */
 export const DevicesApi = RpcGroup.make(
-  call('GetConnectionInfo', {}, ConnectionInfo),
-  command('IssueDevicePairing', { tokenHash: PairingTokenHash }, PairingInvitation),
+  call('GetConnectionInfo', {}, ConnectionInfo, { socket: true }),
+  command('IssueDevicePairing', { tokenHash: PairingTokenHash }, PairingInvitation, { socket: true, admin: true }),
   // A call, not a command: a command's receipt would keep the code, a bearer, in the profile's database.
-  call('CreatePairingCode', {}, PairingCodeMade),
-  call('GetPairingStatus', { tokenHash: PairingTokenHash }, PairingStatus),
-  call('GetPhoneAccess', {}, PhoneAccess),
-  command('SetPhoneAccess', { on: Schema.Boolean }, PhoneAccess),
-  command('RevokeConnectionDevice', { deviceId: ClientDeviceId }, Schema.Void),
-  call('ListClientDevices', ClientListOptions.fields, ClientPage),
+  call('CreatePairingCode', {}, PairingCodeMade, { socket: true, admin: true }),
+  call('GetPairingStatus', { tokenHash: PairingTokenHash }, PairingStatus, { socket: true, admin: true }),
+  call('GetPhoneAccess', {}, PhoneAccess, { socket: true, admin: true }),
+  command('SetPhoneAccess', { on: Schema.Boolean }, PhoneAccess, { socket: true, admin: true }),
+  command('RevokeConnectionDevice', { deviceId: ClientDeviceId }, Schema.Void, { socket: true, admin: true }),
+  call('ListClientDevices', ClientListOptions.fields, ClientPage, { socket: true, admin: true }),
   command(
     'RegisterClientDevice',
     { name: ClientName, publicKey: ClientPublicKey, role: Schema.Literals(['paired_device', 'socket']) },

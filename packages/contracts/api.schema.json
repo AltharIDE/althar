@@ -1678,6 +1678,16 @@
             }
           ]
         },
+        "code": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ErrorCode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "detail": {
           "anyOf": [
             {
@@ -6785,6 +6795,19 @@
             }
           ]
         },
+        "has": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "hostDeviceId": {
           "$ref": "#/$defs/ClientDeviceId"
         },
@@ -7958,6 +7981,582 @@
       ],
       "type": "object"
     },
+    "ErrorCode": {
+      "anyOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ApiVersionMismatch"],
+              "type": "string"
+            },
+            "clientVersion": {
+              "anyOf": [
+                {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "runtimeVersion": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          "required": ["_tag", "runtimeVersion"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["HomeLacks"],
+              "type": "string"
+            },
+            "call": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "call"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["HomeKeeps"],
+              "type": "string"
+            },
+            "call": {
+              "type": "string"
+            }
+          },
+          "required": ["_tag", "call"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["PersonRequired"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["socket", "trackers"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["socket", "trackers"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["Forbidden"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["admin", "goals"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["admin", "goals"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NotFound"],
+              "type": "string"
+            },
+            "what": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "project",
+                    "task",
+                    "worktree",
+                    "message",
+                    "plan",
+                    "automation",
+                    "call",
+                    "agent",
+                    "folder",
+                    "account",
+                    "repository",
+                    "output",
+                    "document",
+                    "file",
+                    "note",
+                    "preset",
+                    "helper",
+                    "change",
+                    "remote",
+                    "offered_model"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "project",
+                          "task",
+                          "worktree",
+                          "message",
+                          "plan",
+                          "automation",
+                          "call",
+                          "agent",
+                          "folder",
+                          "account",
+                          "repository",
+                          "output",
+                          "document",
+                          "file",
+                          "note",
+                          "preset",
+                          "helper",
+                          "change",
+                          "remote",
+                          "offered_model"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["TaskRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "merged",
+                    "branch_gone",
+                    "abandoned",
+                    "no_title",
+                    "title_too_long",
+                    "folder_in_use",
+                    "folder_in_way",
+                    "no_lead",
+                    "pull_open"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "merged",
+                          "branch_gone",
+                          "abandoned",
+                          "no_title",
+                          "title_too_long",
+                          "folder_in_use",
+                          "folder_in_way",
+                          "no_lead",
+                          "pull_open"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ShipRefused"],
+              "type": "string"
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["held", "working", "nothing", "not_shipping", "merging"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["held", "working", "nothing", "not_shipping", "merging"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["CantMerge"],
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "into": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pull_request",
+                    "settled",
+                    "changed",
+                    "conflicts",
+                    "resolving",
+                    "busy",
+                    "submodule",
+                    "unreadable",
+                    "untracked",
+                    "moved",
+                    "missing",
+                    "nothing"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": [
+                          "pull_request",
+                          "settled",
+                          "changed",
+                          "conflicts",
+                          "resolving",
+                          "busy",
+                          "submodule",
+                          "unreadable",
+                          "untracked",
+                          "moved",
+                          "missing",
+                          "nothing"
+                        ]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why", "files", "detail"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NoChangeToOpen"],
+              "type": "string"
+            },
+            "files": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "why": {
+              "anyOf": [
+                {
+                  "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["working", "settled", "opened", "nothing", "uncommitted", "conflicts"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "why"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["ChangedSinceSeen"],
+              "type": "string"
+            },
+            "what": {
+              "anyOf": [
+                {
+                  "enum": ["branch", "folder"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["branch", "folder"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["SessionRunning"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NoSession"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RetryRefused"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NothingToClear"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AlreadyDelivered"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AttentionClosed"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["QuestionUnanswered"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["AlwaysNotOffered"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NothingToWaitFor"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["NotHeld"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "enum": ["RulesChanged"],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
+              "allOf": [
+                {
+                  "not": {
+                    "enum": [
+                      "ApiVersionMismatch",
+                      "HomeLacks",
+                      "HomeKeeps",
+                      "PersonRequired",
+                      "Forbidden",
+                      "NotFound",
+                      "TaskRefused",
+                      "ShipRefused",
+                      "CantMerge",
+                      "NoChangeToOpen",
+                      "ChangedSinceSeen",
+                      "SessionRunning",
+                      "NoSession",
+                      "RetryRefused",
+                      "NothingToClear",
+                      "AlreadyDelivered",
+                      "AttentionClosed",
+                      "QuestionUnanswered",
+                      "AlwaysNotOffered",
+                      "NothingToWaitFor",
+                      "NotHeld",
+                      "RulesChanged"
+                    ]
+                  }
+                }
+              ],
+              "type": "string"
+            }
+          },
+          "required": ["_tag"],
+          "type": "object"
+        }
+      ]
+    },
     "Evidence": {
       "additionalProperties": true,
       "properties": {
@@ -9114,7 +9713,22 @@
               "type": "string"
             },
             "kind": {
-              "$ref": "#/$defs/NudgeKind"
+              "anyOf": [
+                {
+                  "enum": ["call", "stopped", "ready"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["call", "stopped", "ready"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
             },
             "threadId": {
               "type": "string"
@@ -14350,8 +14964,22 @@
                       ]
                     },
                     "kind": {
-                      "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
-                      "type": "string"
+                      "anyOf": [
+                        {
+                          "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"],
+                          "type": "string"
+                        },
+                        {
+                          "allOf": [
+                            {
+                              "not": {
+                                "enum": ["new_change", "shipped", "merged", "joined", "dropped", "helper"]
+                              }
+                            }
+                          ],
+                          "type": "string"
+                        }
+                      ]
                     },
                     "name": {
                       "type": "string"
@@ -14475,10 +15103,6 @@
       },
       "required": ["id", "sequence", "agentId", "createdAt", "kind", "content"],
       "type": "object"
-    },
-    "NudgeKind": {
-      "enum": ["call", "stopped", "ready"],
-      "type": "string"
     },
     "OfferedPullRequest": {
       "additionalProperties": true,
@@ -25324,6 +25948,7 @@
   "apiVersion": 1,
   "rpcs": {
     "AbandonTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25342,12 +25967,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "AddAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25385,6 +26011,7 @@
       }
     },
     "AddParentRemote": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25412,6 +26039,7 @@
       }
     },
     "AddRepositories": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25439,6 +26067,7 @@
       }
     },
     "AddServer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25469,6 +26098,7 @@
       }
     },
     "AddWorker": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25509,6 +26139,7 @@
       }
     },
     "Answer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25557,6 +26188,7 @@
       }
     },
     "AnswerCheckout": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25584,6 +26216,7 @@
       }
     },
     "AnswerQuestion": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25614,6 +26247,7 @@
       }
     },
     "AnswerSettingChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25641,6 +26275,7 @@
       }
     },
     "AnswerStuck": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25749,6 +26384,7 @@
       }
     },
     "AnswerTaskAsk": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25776,6 +26412,7 @@
       }
     },
     "ApplyIssueChanges": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25800,6 +26437,7 @@
       }
     },
     "ApplyPreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25821,12 +26459,13 @@
         "required": ["commandId", "planId", "preset"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "string"
       }
     },
     "ApproveSkill": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25876,6 +26515,7 @@
       }
     },
     "AttachPullRequest": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25913,6 +26553,7 @@
       }
     },
     "AttachTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25934,6 +26575,7 @@
       }
     },
     "BringIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -25982,6 +26624,7 @@
       }
     },
     "CancelAccountSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26006,6 +26649,7 @@
       }
     },
     "CancelSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26030,6 +26674,7 @@
       }
     },
     "CancelWorkerUpdate": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26055,6 +26700,7 @@
       }
     },
     "ChangeAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26082,6 +26728,7 @@
       }
     },
     "ChangeIssueDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26125,12 +26772,13 @@
         "required": ["commandId", "draftId", "title", "body", "labels"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ChangePlan": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26191,12 +26839,13 @@
         "required": ["commandId", "planId", "steps"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ChangeReviewDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26275,12 +26924,13 @@
         "required": ["commandId", "draftId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ChangeTeam": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26305,12 +26955,13 @@
         "required": ["commandId", "taskId", "steps"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "CheckAcpConnection": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26343,6 +26994,7 @@
       }
     },
     "CheckConnection": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26374,6 +27026,7 @@
       }
     },
     "CheckServers": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26395,6 +27048,7 @@
       }
     },
     "CheckSkillUpdates": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26414,6 +27068,7 @@
       }
     },
     "CleanUpFolders": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26435,6 +27090,7 @@
       }
     },
     "ClearBackground": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26456,12 +27112,13 @@
         "required": ["commandId", "threadId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ClearLaunch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26486,6 +27143,7 @@
       }
     },
     "ClearView": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26504,12 +27162,13 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "CloneRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26574,6 +27233,7 @@
       }
     },
     "CloseLaunchPreviewSocket": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26595,6 +27255,7 @@
       }
     },
     "ClosePullRequest": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26639,6 +27300,7 @@
       }
     },
     "CloseTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26663,6 +27325,7 @@
       }
     },
     "CompactContext": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26681,12 +27344,13 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ConnectCli": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26724,6 +27388,7 @@
       }
     },
     "ConnectToken": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26791,6 +27456,7 @@
       }
     },
     "CreateBranch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26821,6 +27487,7 @@
       }
     },
     "CreatePairingCode": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26837,6 +27504,7 @@
       }
     },
     "CreateTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26910,6 +27578,7 @@
       }
     },
     "CreateWorkerCode": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26953,6 +27622,7 @@
       }
     },
     "DeclinePresetOffer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26971,12 +27641,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "DeclineReview": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -26995,12 +27666,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "DeleteAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27025,6 +27697,7 @@
       }
     },
     "DeleteCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27049,6 +27722,7 @@
       }
     },
     "DiscardIssueChanges": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27073,6 +27747,7 @@
       }
     },
     "DiscardIssueDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27097,6 +27772,7 @@
       }
     },
     "DiscardReviewDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27115,12 +27791,13 @@
         "required": ["commandId", "draftId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "Disconnect": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27145,6 +27822,7 @@
       }
     },
     "DismissSignInEnding": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27170,12 +27848,13 @@
         "required": ["commandId", "accountId", "endsAt", "stage"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "DropChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27203,6 +27882,7 @@
       }
     },
     "DropMove": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27227,6 +27907,7 @@
       }
     },
     "DropProjectNote": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27248,12 +27929,13 @@
         "required": ["commandId", "projectId", "noteId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "DropRunnable": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27275,12 +27957,13 @@
         "required": ["commandId", "projectId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "EditPreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27321,6 +28004,7 @@
       }
     },
     "EditProjectNote": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27345,12 +28029,13 @@
         "required": ["commandId", "projectId", "noteId", "body"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "FileIssueDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27375,6 +28060,7 @@
       }
     },
     "FindAccounts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27406,6 +28092,7 @@
       }
     },
     "FindCode": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27479,6 +28166,7 @@
       }
     },
     "FindHomeFolders": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27495,6 +28183,7 @@
       }
     },
     "FindServer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27519,6 +28208,7 @@
       }
     },
     "FindSkills": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27550,6 +28240,7 @@
       }
     },
     "FixAfterMerge": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27584,6 +28275,7 @@
       }
     },
     "FixWithCoordinator": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27608,6 +28300,7 @@
       }
     },
     "ForgetConversation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27632,6 +28325,7 @@
       }
     },
     "GetAccountSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27653,6 +28347,7 @@
       }
     },
     "GetAgentCatalog": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27680,6 +28375,7 @@
       }
     },
     "GetAgentTools": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27708,6 +28404,7 @@
       }
     },
     "GetArtifactsPlace": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27723,12 +28420,13 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/ArtifactsPlace"
       }
     },
     "GetAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27744,12 +28442,13 @@
         "required": ["automationId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/AutomationSnapshot"
       }
     },
     "GetAutomations": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27765,12 +28464,13 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/AutomationsSnapshot"
       }
     },
     "GetBoard": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27802,6 +28502,7 @@
       }
     },
     "GetCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27823,6 +28524,7 @@
       }
     },
     "GetConnectGuide": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27844,6 +28546,7 @@
       }
     },
     "GetConnectionInfo": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27860,6 +28563,7 @@
       }
     },
     "GetCoordinator": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27905,6 +28609,7 @@
       }
     },
     "GetFileDiff": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27939,6 +28644,7 @@
       }
     },
     "GetHome": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27976,6 +28682,7 @@
       }
     },
     "GetLineComments": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -27997,6 +28704,7 @@
       }
     },
     "GetLoad": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28013,6 +28721,7 @@
       }
     },
     "GetMachine": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28029,6 +28738,7 @@
       }
     },
     "GetMissedReports": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28039,7 +28749,7 @@
           "type": "null"
         }
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/MissedReports"
@@ -28048,6 +28758,7 @@
       }
     },
     "GetModelRooms": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28069,7 +28780,7 @@
         },
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/ModelRoom"
@@ -28078,6 +28789,7 @@
       }
     },
     "GetModels": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28097,6 +28809,7 @@
       }
     },
     "GetOlderSettled": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28134,6 +28847,7 @@
       }
     },
     "GetPairingStatus": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28155,6 +28869,7 @@
       }
     },
     "GetPhoneAccess": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28171,6 +28886,7 @@
       }
     },
     "GetPlaces": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28187,6 +28903,7 @@
       }
     },
     "GetPlanUsage": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28214,6 +28931,7 @@
       }
     },
     "GetProjectNotes": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28229,7 +28947,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/ProjectNote"
@@ -28238,6 +28956,7 @@
       }
     },
     "GetProjectRules": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28253,12 +28972,13 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/ProjectRulesView"
       }
     },
     "GetProjectTracker": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28274,7 +28994,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "anyOf": [
           {
@@ -28287,6 +29007,7 @@
       }
     },
     "GetRepositories": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28311,6 +29032,7 @@
       }
     },
     "GetRepositoryScripts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28335,6 +29057,7 @@
       }
     },
     "GetRunnableRefs": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28360,7 +29083,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/OfferedRefs"
@@ -28369,6 +29092,7 @@
       }
     },
     "GetSearchDocuments": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28406,6 +29130,7 @@
       }
     },
     "GetSearchFiles": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28437,6 +29162,7 @@
       }
     },
     "GetServerDetail": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28468,6 +29194,7 @@
       }
     },
     "GetSettingChanges": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28490,7 +29217,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "$ref": "#/$defs/SettingChanged"
@@ -28499,6 +29226,7 @@
       }
     },
     "GetSettings": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28515,6 +29243,7 @@
       }
     },
     "GetSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28536,6 +29265,7 @@
       }
     },
     "GetStorageSize": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28560,6 +29290,7 @@
       }
     },
     "GetTaskFindings": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28591,6 +29322,7 @@
       }
     },
     "GetTaskFolders": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28607,6 +29339,7 @@
       }
     },
     "GetThread": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28662,6 +29395,7 @@
       }
     },
     "GetThreadItem": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28805,6 +29539,7 @@
       }
     },
     "GetThreadItems": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28952,6 +29687,7 @@
       }
     },
     "GetVocabulary": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28967,7 +29703,7 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "items": {
           "type": "string"
@@ -28976,6 +29712,7 @@
       }
     },
     "GetWorkers": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -28992,6 +29729,7 @@
       }
     },
     "HandOverHeld": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29039,6 +29777,7 @@
       }
     },
     "HoldDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29060,12 +29799,13 @@
         "required": ["commandId", "threadId", "key"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "HoldPlan": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29090,6 +29830,7 @@
       }
     },
     "InstallAgent": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29108,12 +29849,13 @@
         "required": ["commandId", "agentId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "Interrupt": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29138,6 +29880,7 @@
       }
     },
     "IssueDevicePairing": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29162,6 +29905,7 @@
       }
     },
     "JoinChanges": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29199,6 +29943,7 @@
       }
     },
     "KeepRunnable": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29257,7 +30002,7 @@
         "required": ["commandId", "projectId", "name", "command"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "additionalProperties": true,
         "properties": {
@@ -29270,6 +30015,7 @@
       }
     },
     "KeepTaskForLater": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29288,12 +30034,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "KeepTheModel": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29312,12 +30059,13 @@
         "required": ["commandId", "itemId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "LeaveAfterMerge": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29352,6 +30100,7 @@
       }
     },
     "LeaveMergeLine": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29382,6 +30131,7 @@
       }
     },
     "LeaveOutCommits": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29406,6 +30156,7 @@
       }
     },
     "LeaveOutRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29433,6 +30184,7 @@
       }
     },
     "LeftHome": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29448,12 +30200,13 @@
         "required": ["commandId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "LineOldestFirst": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29472,12 +30225,13 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ListArtifactsDrawing": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29502,6 +30256,7 @@
       }
     },
     "ListCanvases": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29536,6 +30291,7 @@
       }
     },
     "ListClientDevices": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29575,6 +30331,7 @@
       }
     },
     "ListConnections": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29589,6 +30346,7 @@
       }
     },
     "ListContainers": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29613,6 +30371,7 @@
       }
     },
     "ListEditors": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29642,6 +30401,7 @@
       }
     },
     "ListHostRepositories": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29666,6 +30426,7 @@
       }
     },
     "ListIssues": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29687,6 +30448,7 @@
       }
     },
     "ListLaunches": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29711,6 +30473,7 @@
       }
     },
     "ListPresets": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29741,6 +30504,7 @@
       }
     },
     "ListProjectWorkers": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29765,6 +30529,7 @@
       }
     },
     "ListProjects": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29779,6 +30544,7 @@
       }
     },
     "ListRepositoryFolders": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29797,12 +30563,13 @@
         "required": ["projectId", "repositoryId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/RepositoryFolders"
       }
     },
     "ListRepositoryOwners": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29827,6 +30594,7 @@
       }
     },
     "ListSkills": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29843,6 +30611,7 @@
       }
     },
     "ListTasks": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29858,12 +30627,13 @@
         "required": ["projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/TaskList"
       }
     },
     "ListTerminals": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29888,6 +30658,7 @@
       }
     },
     "LookElsewhere": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29925,6 +30696,7 @@
       }
     },
     "LookForConflicts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29943,12 +30715,13 @@
         "required": ["commandId", "projectId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "MakeAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -29993,6 +30766,7 @@
       }
     },
     "MakeItAFullTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30011,12 +30785,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "MakeRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30041,6 +30816,7 @@
       }
     },
     "MarkReady": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30075,6 +30851,7 @@
       }
     },
     "MarkTaskDone": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30093,12 +30870,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "Merge": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30157,6 +30935,7 @@
       }
     },
     "MergeHere": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30197,6 +30976,7 @@
       }
     },
     "MergeNote": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30238,6 +31018,7 @@
       }
     },
     "MergeWhenGreen": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30271,6 +31052,7 @@
       }
     },
     "MoveInLine": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30294,12 +31076,13 @@
         "required": ["commandId", "taskId", "to"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "MoveTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30367,6 +31150,7 @@
       }
     },
     "MoveTaskTo": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30431,12 +31215,13 @@
         "required": ["commandId", "taskId", "to"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/PlaceOutcome"
       }
     },
     "OpenChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30461,6 +31246,7 @@
       }
     },
     "OpenCode": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30503,6 +31289,7 @@
       }
     },
     "OpenInEditor": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30554,6 +31341,7 @@
       }
     },
     "OpenLaunchPreviewSocket": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30578,6 +31366,7 @@
       }
     },
     "OpenProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30655,6 +31444,7 @@
       }
     },
     "OpenTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30712,6 +31502,7 @@
       }
     },
     "OrderAccounts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30742,6 +31533,7 @@
       }
     },
     "OrderRunnables": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30766,12 +31558,13 @@
         "required": ["commandId", "projectId", "ids"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "PasteAccountSignInCode": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30799,6 +31592,7 @@
       }
     },
     "PauseAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30817,12 +31611,13 @@
         "required": ["commandId", "automationId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "PickToolWay": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30855,6 +31650,7 @@
       }
     },
     "PlacePlan": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30903,6 +31699,7 @@
       }
     },
     "PlaceRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30927,6 +31724,7 @@
       }
     },
     "PostReviewDraft": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30951,6 +31749,7 @@
       }
     },
     "PostScreenshots": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -30984,6 +31783,7 @@
       }
     },
     "PreferIssueCards": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31011,6 +31811,7 @@
       }
     },
     "PrepareFolder": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31045,6 +31846,7 @@
       }
     },
     "PrepareWorkerSnapshot": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31075,6 +31877,7 @@
       }
     },
     "PublishRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31145,6 +31948,7 @@
       }
     },
     "Push": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31182,6 +31986,7 @@
       }
     },
     "PushBranch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31222,6 +32027,7 @@
       }
     },
     "PushHere": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31246,6 +32052,7 @@
       }
     },
     "ReadBackgroundOutput": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31264,12 +32071,13 @@
         "required": ["threadId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "$ref": "#/$defs/OutputText"
       }
     },
     "ReadCanvasText": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31302,6 +32110,7 @@
       }
     },
     "ReadCode": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31358,6 +32167,7 @@
       }
     },
     "ReadDocument": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31382,6 +32192,7 @@
       }
     },
     "ReadFolder": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31403,6 +32214,7 @@
       }
     },
     "ReadHostReach": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31424,6 +32236,7 @@
       }
     },
     "ReadLaunchOutput": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31445,6 +32258,7 @@
       }
     },
     "ReadLaunchPreview": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31477,6 +32291,7 @@
       }
     },
     "ReadLaunchPreviewSocket": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31498,6 +32313,7 @@
       }
     },
     "ReadOutput": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31522,6 +32338,7 @@
       }
     },
     "ReadPicture": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31543,6 +32360,7 @@
       }
     },
     "ReadWorkerFile": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31584,6 +32402,7 @@
       }
     },
     "ReadWorkerSnapshotChunk": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31613,6 +32432,7 @@
       }
     },
     "RefreshTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31631,12 +32451,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "RegisterClientDevice": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31668,6 +32489,7 @@
       }
     },
     "ReleaseWorkerSnapshot": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31689,6 +32511,7 @@
       }
     },
     "RemoveAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31723,6 +32546,7 @@
       }
     },
     "RemoveAcpConnection": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31755,6 +32579,7 @@
       }
     },
     "RemovePreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31779,6 +32604,7 @@
       }
     },
     "RemoveProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31803,6 +32629,7 @@
       }
     },
     "RemoveServer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31827,6 +32654,7 @@
       }
     },
     "RemoveTaskFolder": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31861,6 +32689,7 @@
       }
     },
     "RemoveWorker": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31886,6 +32715,7 @@
       }
     },
     "RenameAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31913,6 +32743,7 @@
       }
     },
     "RenameProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31934,12 +32765,13 @@
         "required": ["commandId", "projectId", "name"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "RenameTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31961,12 +32793,13 @@
         "required": ["commandId", "taskId", "title"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ReopenTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -31985,12 +32818,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ReplacePullRequest": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32031,6 +32865,7 @@
       }
     },
     "ResetPreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32055,6 +32890,7 @@
       }
     },
     "ResizeTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32086,6 +32922,7 @@
       }
     },
     "ResolveConflictsNow": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32110,6 +32947,7 @@
       }
     },
     "ResumeTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32170,6 +33008,7 @@
       }
     },
     "RevokeClientDevice": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32194,6 +33033,7 @@
       }
     },
     "RevokeConnectionDevice": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32218,6 +33058,7 @@
       }
     },
     "RollBackSkill": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32242,6 +33083,7 @@
       }
     },
     "RouteShip": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32269,6 +33111,7 @@
       }
     },
     "RunAutomationNow": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32303,6 +33146,7 @@
       }
     },
     "RunIt": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32368,6 +33212,7 @@
       }
     },
     "RunProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32452,6 +33297,7 @@
       }
     },
     "SaveAcpConnection": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32484,6 +33330,7 @@
       }
     },
     "SaveCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32530,6 +33377,7 @@
       }
     },
     "SavePreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32588,7 +33436,7 @@
         "required": ["commandId", "name"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "additionalProperties": true,
         "properties": {
@@ -32601,6 +33449,7 @@
       }
     },
     "SearchTasks": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32645,6 +33494,7 @@
       }
     },
     "SeeCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32674,12 +33524,13 @@
         "required": ["commandId", "canvasId", "version"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "SeeTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32698,12 +33549,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "Send": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32788,6 +33640,7 @@
       }
     },
     "SetAgent": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32815,6 +33668,7 @@
       }
     },
     "SetAgentsAtOnce": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32846,6 +33700,7 @@
       }
     },
     "SetArtifactsHome": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32896,6 +33751,7 @@
       }
     },
     "SetAutomationPostsReviews": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32923,6 +33779,7 @@
       }
     },
     "SetAutomationsPaused": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32947,6 +33804,7 @@
       }
     },
     "SetCoAuthor": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32971,6 +33829,7 @@
       }
     },
     "SetDefaultEffort": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -32995,12 +33854,13 @@
         "required": ["commandId", "agentId", "model", "effort"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "SetEffort": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33038,6 +33898,7 @@
       }
     },
     "SetFolderWait": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33062,6 +33923,7 @@
       }
     },
     "SetModel": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33099,6 +33961,7 @@
       }
     },
     "SetModelBlocked": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33123,12 +33986,13 @@
         "required": ["commandId", "agentId", "model", "blocked"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "SetNewProjectDefaults": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33242,6 +34106,7 @@
       }
     },
     "SetPhoneAccess": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33266,6 +34131,7 @@
       }
     },
     "SetPlansAndReviews": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33320,6 +34186,7 @@
       }
     },
     "SetPostTeamReviews": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33344,6 +34211,7 @@
       }
     },
     "SetProjectAccounts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33381,12 +34249,13 @@
         "required": ["commandId", "projectId", "rotate", "only"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "SetProjectInk": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33408,12 +34277,13 @@
         "required": ["commandId", "projectId", "ink"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "SetProjectRules": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33750,6 +34620,7 @@
       }
     },
     "SetProjectTracker": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33784,6 +34655,7 @@
       }
     },
     "SetRepository": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33867,6 +34739,7 @@
       }
     },
     "SetReviewAfterMerge": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33902,6 +34775,7 @@
       }
     },
     "SetReviewSeal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33926,6 +34800,7 @@
       }
     },
     "SetReviewSealStyle": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33950,6 +34825,7 @@
       }
     },
     "SetRunOutside": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -33975,6 +34851,7 @@
       }
     },
     "SetSendMidTurn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34000,6 +34877,7 @@
       }
     },
     "SetShipRoute": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34031,6 +34909,7 @@
       }
     },
     "SetTaskAllowEverything": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34058,6 +34937,7 @@
       }
     },
     "SetTaskIssuePart": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34095,6 +34975,7 @@
       }
     },
     "SetTaskResolveConflicts": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34129,6 +35010,7 @@
       }
     },
     "SetThreadGoal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34187,7 +35069,7 @@
         "required": ["commandId", "threadId", "control"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "anyOf": [
           {
@@ -34200,6 +35082,7 @@
       }
     },
     "SetToolInProject": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34234,6 +35117,7 @@
       }
     },
     "SetToolKeptOut": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34268,6 +35152,7 @@
       }
     },
     "SetToolRoles": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34325,6 +35210,7 @@
       }
     },
     "SetToolSync": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34356,6 +35242,7 @@
       }
     },
     "SetUsageLimit": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34377,12 +35264,13 @@
         "required": ["commandId", "projectId", "policy"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "SetWorkerAgentsAtOnce": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34418,6 +35306,7 @@
       }
     },
     "SetWorkerProjects": {
+      "admin": true,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34450,6 +35339,7 @@
       }
     },
     "SettledWithOnePress": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34488,12 +35378,13 @@
         "required": ["commandId", "action"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ShapeTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34515,12 +35406,13 @@
         "required": ["commandId", "taskId", "preset"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "ShelveTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34550,12 +35442,13 @@
         "required": ["commandId", "taskId", "shelf"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "Ship": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34600,6 +35493,7 @@
       }
     },
     "ShowEarlier": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34621,12 +35515,13 @@
         "required": ["commandId", "threadId", "open"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "SignInAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34671,6 +35566,7 @@
       }
     },
     "SignInToolServer": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34698,6 +35594,7 @@
       }
     },
     "SignOutAccount": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34722,6 +35619,7 @@
       }
     },
     "SkipReview": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34746,6 +35644,7 @@
       }
     },
     "StageSkill": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34773,6 +35672,7 @@
       }
     },
     "StartAccountSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34821,6 +35721,7 @@
       }
     },
     "StartAnyway": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34839,12 +35740,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "boolean"
       }
     },
     "StartPlan": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34882,6 +35784,7 @@
       }
     },
     "StartSession": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34929,6 +35832,7 @@
       }
     },
     "StartSignIn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -34973,6 +35877,7 @@
       }
     },
     "StartTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35119,6 +36024,7 @@
       }
     },
     "Status": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35146,6 +36052,7 @@
       }
     },
     "StopBackground": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35167,12 +36074,13 @@
         "required": ["commandId", "threadId", "id"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "StopHelper": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35194,12 +36102,13 @@
         "required": ["commandId", "taskId", "helper"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "StopLaunch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35224,6 +36133,7 @@
       }
     },
     "StopListening": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35245,12 +36155,13 @@
         "required": ["commandId", "taskId", "url"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "StopRunning": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35269,12 +36180,13 @@
         "required": ["commandId", "taskId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "string"
       }
     },
     "StopSavingCanvas": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35299,6 +36211,7 @@
       }
     },
     "StopSession": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35323,6 +36236,7 @@
       }
     },
     "StopTask": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35347,6 +36261,7 @@
       }
     },
     "StopWaiting": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35368,12 +36283,13 @@
         "required": ["commandId", "taskId", "on"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "SwitchAgent": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35471,6 +36387,7 @@
       }
     },
     "TakeBack": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35495,6 +36412,7 @@
       }
     },
     "TrustBot": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35522,6 +36440,7 @@
       }
     },
     "TryAgain": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35540,12 +36459,13 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "TunePreset": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35573,6 +36493,7 @@
       }
     },
     "TurnOnAutomation": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35607,6 +36528,7 @@
       }
     },
     "UndoAutomationChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35631,6 +36553,7 @@
       }
     },
     "UndoClearView": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35649,12 +36572,13 @@
         "required": ["commandId", "threadId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "UndoSettingChange": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35679,6 +36603,7 @@
       }
     },
     "UndoTheModelMove": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35697,12 +36622,13 @@
         "required": ["commandId", "itemId"],
         "type": "object"
       },
-      "socket": false,
+      "socket": true,
       "success": {
         "type": "null"
       }
     },
     "UndoToolSync": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35727,6 +36653,7 @@
       }
     },
     "UndoTurn": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35751,6 +36678,7 @@
       }
     },
     "UninstallSkill": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35775,6 +36703,7 @@
       }
     },
     "UpdateWorker": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35800,6 +36729,7 @@
       }
     },
     "Watch": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35837,6 +36767,7 @@
       }
     },
     "WatchAttention": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35853,6 +36784,7 @@
       }
     },
     "WatchFrom": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35874,6 +36806,7 @@
       }
     },
     "WorkToward": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35911,6 +36844,7 @@
       }
     },
     "WriteLaunchPreviewSocket": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },
@@ -35935,6 +36869,7 @@
       }
     },
     "WriteTerminal": {
+      "admin": false,
       "error": {
         "$ref": "#/$defs/ApiErrorEncoded"
       },

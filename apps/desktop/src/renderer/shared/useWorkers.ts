@@ -2,7 +2,9 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { type HomeWorker, type HomeWorkers, type WorkerCapacity, workerName } from '@althar/contracts'
-import type { BoardRunsOn, ComputerWorker, LoadWorker, WorkerSignInView, WorkerState } from '@althar/ui'
+import type { BoardRunsOn } from '@althar/ui/board'
+import type { LoadWorker, WorkerState } from '@althar/ui/chrome'
+import type { ComputerWorker, WorkerSignInView } from '@althar/ui/setup'
 
 import type { WorkerReachFound, WorkerSignInEvent } from '../../workers'
 
@@ -75,7 +77,7 @@ export const useRemoveWorker = (): RemoveWorkerModel => {
       cache.setQueryData<HomeWorkers>(keys.workers, (was) =>
         was === undefined ? was : { ...was, workers: was.workers.filter((one) => one.workerId !== workerId) },
       )
-      client.removeWorker(workerId).then(
+      client.removeWorker({ workerId }).then(
         () => undefined,
         (error: unknown) => {
           void cache.refetchQueries({ queryKey: keys.workers })
@@ -228,15 +230,10 @@ export const useWorkerProjects = (): WorkerProjectsModel => {
           ? was
           : { ...was, workers: was.workers.map((one) => (one.workerId === workerId ? { ...one, projects: [...projects] } : one)) },
       )
-      client
-        .setWorkerProjects(
-          workerId,
-          projects.map(({ id }) => id),
-        )
-        .catch((error: unknown) => {
-          void cache.refetchQueries({ queryKey: keys.workers })
-          setFailed(error instanceof Error ? error.message : 'Couldn’t change its projects.')
-        })
+      client.setWorkerProjects({ workerId, projectIds: projects.map(({ id }) => id) }).catch((error: unknown) => {
+        void cache.refetchQueries({ queryKey: keys.workers })
+        setFailed(error instanceof Error ? error.message : 'Couldn’t change its projects.')
+      })
     },
     [cache, client],
   )
@@ -299,7 +296,7 @@ export const useWorkerAtOnce = (workers: HomeWorkers | null): WorkerAtOnceModel 
         next.delete(workerId)
         return next
       })
-      client.setWorkerAgentsAtOnce(workerId, count).then(
+      client.setWorkerAgentsAtOnce({ workerId, count }).then(
         // Kept: read afresh. Reads on their way are called off as it starts, so any that lands from now on was made after
         // it was kept, and settles it.
         () => {

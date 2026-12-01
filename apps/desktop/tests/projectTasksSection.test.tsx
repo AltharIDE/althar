@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ProjectRepository, ProjectRulesView } from '@althar/contracts'
-import { TaskEnd } from '@althar/ui'
+import { TaskEnd } from '@althar/ui/foundations'
 
 import { branchesOf, finishOf } from '../src/renderer/features/projectSettings/TasksSection'
 import { projectRules, repositories } from './fixtures'

@@ -1,4 +1,6 @@
-import { Button, Icon, Problem, TitleBar } from '@althar/ui'
+import { TitleBar } from '@althar/ui/chrome'
+import { Icon } from '@althar/ui/foundations'
+import { Button, Problem } from '@althar/ui/primitives'
 
 import type { HomesHost, RemoteHome } from '../../../homes'
 import type { Host } from '../../data/services'

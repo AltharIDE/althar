@@ -1,4 +1,5 @@
-import { Allowed, AllowedBy } from '@althar/ui'
+import { AllowedBy } from '@althar/ui/foundations'
+import { Allowed } from '@althar/ui/thread'
 
 import { ruleWordsOf } from './permissions'
 import type { Part } from './thread'

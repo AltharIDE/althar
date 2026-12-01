@@ -13,6 +13,7 @@ import { coordinatorFolder } from './coordinatorFolder'
 import { coordinatorNews, modelNamer } from './coordinatorNews'
 import type { GitFailed, NoSession, NotFound, TaskRefused } from './errors'
 import { contained } from './Failures'
+import type { FollowUps, TurnEnd } from './FollowUps'
 import { git } from './git'
 import type { makeInputBatches } from './inputBatches'
 import type { Instance, InstanceInfo } from './Instance'
@@ -63,6 +64,8 @@ export interface SessionTurnsDependencies {
     threadId: string,
   ) => Effect.Effect<{ head: string; name: string; own: string | null; path: string }[] | undefined, never, SqlClient.SqlClient>
   readonly afterCompaction: (thread: ThreadContext) => Effect.Effect<string | null, SqlError.SqlError, Store>
+  /** What follows from a turn's end, owed as it ends and given as Live says so. */
+  readonly followUps: FollowUps['Service']
   readonly gate: (
     _agent: {
       readonly taskId: string
@@ -159,6 +162,7 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
     betweenAgents,
     compactionIdle,
     changeHeads,
+    followUps,
     heardBackground,
     heardPlan,
     imagesFor,
@@ -869,6 +873,19 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             : 'completed'
       running.deliveryHeld = held ? errorClass : null
       running.heldTurn = held ? turnId : undefined
+      // What the agent said went wrong, for what carries the work on to say.
+      const said = Option.isSome(failure) && 'message' in failure.value ? failure.value.message : ended?.failure?.message
+      // The turn's end, as Live says it and what follows from it is given it.
+      const turnEnd: TurnEnd = {
+        _tag: 'TurnEnded',
+        threadId: thread.threadId,
+        turnId,
+        state,
+        ...(compacting ? { compacting: true } : {}),
+        ...(errorClass === undefined ? {} : { errorClass }),
+        ...(errorClass === undefined || typeof said !== 'string' || said === '' ? {} : { failure: said }),
+        ...(ended === undefined ? {} : { stopReason: ended.stopReason }),
+      }
       yield* sql.withTransaction(
         Effect.gen(function* () {
           const revision = yield* change('turn_deliveries', turnId, {
@@ -889,6 +906,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
             payload: { stopReason: ended?.stopReason, errorClass },
             actorId: instance.systemId,
           })
+          // What follows from the turn's end is owed with it: a launch that stops before it is done leaves it to the next.
+          running.owed = yield* followUps.owe(thread.projectId, turnEnd)
           if (activeGoal !== null && !prevented) {
             const endedEarly =
               state === 'interrupted' && !running.stopping && running.handover === 'none' && !(yield* inputWaiting(thread.threadId))
@@ -936,8 +955,6 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         // Tried again shortly, rather than straight away.
         yield* Effect.forkIn(Effect.delay(Queue.offer(running.wake, undefined), Duration.seconds(1)), running.scope)
       }
-      // What the agent said went wrong, for what carries the work on to say.
-      const said = Option.isSome(failure) && 'message' in failure.value ? failure.value.message : ended?.failure?.message
       // A prompt the agent failed ends its turn with the agent's error, or the person waits on an answer that isn't coming:
       // thrown, or on the prompt's response, as Claude Code and Codex end a turn on a lost connection (ADR-060).
       // A usage limit is said by what carries the work on, as a step's lost connection is; a refused prompt is tried again.
@@ -1023,16 +1040,11 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
           ...(Option.isSome(failure) ? { failure: failure.value._tag } : {}),
         }),
       )
-      yield* live.publish({
-        _tag: 'TurnEnded',
-        threadId: thread.threadId,
-        turnId,
-        state,
-        ...(compacting ? { compacting: true } : {}),
-        ...(errorClass === undefined ? {} : { errorClass }),
-        ...(errorClass === undefined || typeof said !== 'string' || said === '' ? {} : { failure: said }),
-        ...(ended === undefined ? {} : { stopReason: ended.stopReason }),
-      })
+      // What follows from the turn's end is given as Live says it ended, in one step nothing interrupts: a reaction that keeps
+      // its place among what its module hears there waits for Live to say it. Another turn's end may come between the two.
+      const owed = running.owed
+      running.owed = undefined
+      yield* Effect.uninterruptible(Effect.andThen(owed === undefined ? Effect.void : followUps.release(owed), live.publish(turnEnd)))
       // Lost, it takes no more turns: a fresh session takes what waits.
       if (lost) {
         running.handover = 'under_way'
@@ -1044,10 +1056,17 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
       Effect.ensuring(
         Effect.suspend(() => {
           running.leadHeld = false
+          // A turn that failed after its end was owed, before it was said: what follows from it is the next launch's.
+          const owed = running.owed
+          running.owed = undefined
+          const dropped = owed === undefined ? Effect.void : followUps.drop(owed)
           // Nothing began, and a pick came meanwhile: it is set now, as no turn will end to do it.
-          return !running.turnRunning && running.nextLead?.agentId === running.entry.definition.id
-            ? Effect.forkIn(run(applyLead(running)), sessionsScope).pipe(Effect.asVoid)
-            : Effect.void
+          return Effect.andThen(
+            dropped,
+            !running.turnRunning && running.nextLead?.agentId === running.entry.definition.id
+              ? Effect.forkIn(run(applyLead(running)), sessionsScope).pipe(Effect.asVoid)
+              : Effect.void,
+          )
         }),
       ),
     )

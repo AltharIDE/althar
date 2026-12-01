@@ -44,7 +44,7 @@ import type {
   ConnectionInfo,
   HomeFolders,
 } from '@althar/contracts'
-import { Api, SOCKET_CALLS } from '@althar/contracts'
+import { Api, homeLacks, SOCKET_CALLS, socketCanCall } from '@althar/contracts'
 import { vi } from 'vitest'
 
 import { type AppPreferences, DEFAULT_PREFERENCES } from '../src/main/appPreferences'
@@ -1146,15 +1146,15 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       git: '2.43.0',
     })),
     bringIn: vi.fn(async () => ({ tasks: [], asides: [], setups: 0, histories: 0, failed: [] })),
-    placeRepository: vi.fn(async (_grant: string, name: string) => ({
+    placeRepository: vi.fn(async ({ name }: { name: string }) => ({
       name: name.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
       path: `/Users/ada/code/${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     })),
-    makeRepository: vi.fn(async (_grant: string, name: string) => ({
+    makeRepository: vi.fn(async ({ name }: { name: string }) => ({
       grant: 'grant_made',
       path: `/Users/ada/code/${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
     })),
-    prepareFolder: vi.fn(async (grant: string, path?: string) => ({
+    prepareFolder: vi.fn(async ({ grant, path }: { grant: string; path?: string }) => ({
       did: 'started' as const,
       path: path ?? `/Users/ada/code/${grant.replace(/^grant_/, '')}`,
       branch: 'main',
@@ -1164,7 +1164,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     readHostReach: vi.fn(async (): Promise<HostReach> => ({ limited: null })),
     listRepositoryOwners: vi.fn(async (): Promise<ReadonlyArray<RepositoryOwner>> => [{ id: 'ada', name: 'ada', kind: 'user' as const }]),
     cloneRepository: vi.fn(
-      async (_grant: string, from: { readonly path: ReadonlyArray<string> } | { readonly url: string }, folder?: string) => {
+      async ({ from, folder }: { from: { readonly path: ReadonlyArray<string> } | { readonly url: string }; folder?: string }) => {
         const name = folder ?? ('url' in from ? (from.url.split('/').at(-1) ?? 'repo') : (from.path.at(-1) ?? 'repo')).replace(/\.git$/, '')
         return { grant: `grant_${name}`, path: `/Users/ada/code/${name}` }
       },
@@ -1180,18 +1180,18 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     searchTasks: vi.fn(async () => ({ tasks: [] })),
     createTask: vi.fn(async () => task),
     getThread: vi.fn(async () => snapshot()),
-    getThreadItem: vi.fn(async (_threadId: string, itemId: string) => ({ ...items.says('Read again'), id: itemId })),
+    getThreadItem: vi.fn(async ({ itemId }: { itemId: string }) => ({ ...items.says('Read again'), id: itemId })),
     // Each as `getThreadItem` reads it, whatever a test makes that do.
     getThreadItems: vi.fn(async (threadId: string, itemIds: Iterable<string>) => {
       const ids = [...itemIds]
-      const read = await Promise.all(ids.map((id) => client.getThreadItem(threadId, id)))
+      const read = await Promise.all(ids.map((id) => client.getThreadItem({ threadId, itemId: id })))
       return new Map(ids.map((id, at) => [id, read[at] ?? null]))
     }),
     behind: (start) => start(),
     readOutput: vi.fn(async () => ({ text: ' ✓ charges/limit (14)\n ✓ refunds/router (38)\n', dropped: 0 })),
     readBackgroundOutput: vi.fn(async () => ({ text: 'VITE ready in 312 ms\n\n  ➜  Local:   http://localhost:5173/\n', dropped: 0 })),
     readLaunchOutput: vi.fn(async () => ({ text: 'VITE ready in 312 ms\n\n  ➜  Local:   http://localhost:5173/\n', dropped: 0 })),
-    readDocument: vi.fn(async (_threadId: string, path: string) => ({
+    readDocument: vi.fn(async ({ path }: { path: string }) => ({
       path,
       body: '# Notes\n\nRefunds share the partner budget.\n',
       bytes: 42,
@@ -1228,16 +1228,16 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     openInEditor: vi.fn(async () => true),
     openCode: vi.fn(async () => true),
     // Names no code, unless a test says what they name.
-    findCode: vi.fn(async (_threadId: string, messages: ReadonlyArray<unknown>) => ({
+    findCode: vi.fn(async ({ messages }: { messages: ReadonlyArray<unknown> }) => ({
       place: { kind: 'task' as const, repositories: [{ slug: 'meridian', name: 'meridian', branch: 'althar/retry-the-checkout' }] },
       messages: messages.map(() => ({ found: [] })),
     })),
-    readCode: vi.fn(async (_threadId: string, path: string) => ({ path, text: 'const tries = 5\n', from: 1, total: 1, cut: false })),
+    readCode: vi.fn(async ({ path }: { path: string }) => ({ path, text: 'const tries = 5\n', from: 1, total: 1, cut: false })),
     getAgentCatalog: vi.fn(async () => ({ revision: 0, items: [], connections: [], problem: null, refreshing: false })),
     saveAcpConnection: vi.fn(async () => 1),
-    startAcpCheck: vi.fn(async () => 1),
+    checkAcpConnection: vi.fn(async () => 1),
     removeAcpConnection: vi.fn(async () => 1),
-    getFileDiff: vi.fn(async (_taskId: string, path: string) => ({
+    getFileDiff: vi.fn(async ({ path }: { path: string }) => ({
       file: { path, from: null, status: 'modified' as const, add: 1, del: 1, binary: false, uncommitted: false },
       lines: [
         { kind: 'hunk' as const, text: '@@ -1 +1 @@' },
@@ -1246,13 +1246,13 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       ],
       truncated: false,
     })),
-    getTaskFindings: vi.fn(async (_taskId: string, _review?: string): Promise<TaskFindings> => ({ findings: [], review: null })),
-    getLineComments: vi.fn(async (_taskId: string): Promise<TaskLineComments> => ({ comments: [] })),
+    getTaskFindings: vi.fn(async (): Promise<TaskFindings> => ({ findings: [], review: null })),
+    getLineComments: vi.fn(async (): Promise<TaskLineComments> => ({ comments: [] })),
     startSession: vi.fn(async () => 's1'),
     switchAgent: vi.fn(async () => 's2'),
     getModels: vi.fn(async () => models),
     getAgentTools: vi.fn(async () => agentTools),
-    getServerDetail: vi.fn(async (name: string) => ({ name, runs: '', files: [], tools: null, toolsWhy: null })),
+    getServerDetail: vi.fn(async ({ name }: { name: string }) => ({ name, runs: '', files: [], tools: null, toolsWhy: null })),
     getSettings: vi.fn(async () => ({
       coAuthor: { on: true, line: 'Co-authored-by: Althar <337922799+AltharAi@users.noreply.github.com>' },
       reviewSeal: { on: true, style: 'ring' as const },
@@ -1288,8 +1288,12 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     approveSkill: vi.fn(async () => ({ ...installedSkill, id: skillCard.id, source: 'github' as const, repo: skillCard.source.repo })),
     checkSkillUpdates: vi.fn(async () => []),
     rollBackSkill: vi.fn(async () => installedSkill),
-    phoneAccess: vi.fn(async () => ({ origin: null, switchable: true, on: false })),
-    setPhoneAccess: vi.fn(async (on: boolean) => ({ origin: on ? 'https://studio-mac.local:6769' : null, switchable: true, on })),
+    getPhoneAccess: vi.fn(async () => ({ origin: null, switchable: true, on: false })),
+    setPhoneAccess: vi.fn(async ({ on }: { on: boolean }) => ({
+      origin: on ? 'https://studio-mac.local:6769' : null,
+      switchable: true,
+      on,
+    })),
     createPairingCode: vi.fn(async () => ({
       code: 'althar-pairing1.e30',
       link: 'https://althar.ai/pair#1.e30',
@@ -1297,8 +1301,8 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       expiresAt: Date.now() + 5 * 60_000,
       left: 5 * 60_000,
     })),
-    pairingStatus: vi.fn(async () => ({ state: 'waiting' as const, expiresAt: Date.now() + 5 * 60_000 })),
-    pairedDevices: vi.fn(async () => ({ clients: [], next: null })),
+    getPairingStatus: vi.fn(async () => ({ state: 'waiting' as const, expiresAt: Date.now() + 5 * 60_000 })),
+    listClientDevices: vi.fn(async () => ({ clients: [], next: null })),
     getStorageSize: vi.fn(async () => ({ state: 'done' as const, bytes: 3 * 1024 ** 3, approximate: false, unreadable: 0 })),
     getTaskFolders: vi.fn(async () => ({ disk: null, folders: [], measuring: false })),
     cleanUpFolders: vi.fn(async () => ({ freed: 0, failed: 0 })),
@@ -1323,14 +1327,19 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
     getSignIn: vi.fn(async () => ({ state: 'waiting' as const })),
     connectToken: vi.fn(async () => connectionList.connections[0] ?? githubConnection),
     getConnectGuide: vi.fn(async () => githubGuide),
-    findServer: vi.fn(async (_service, webUrl: string) => ({ product: null, webUrl, reason: 'unreachable' as const, tokenPage: null })),
+    findServer: vi.fn(async ({ webUrl }: { webUrl: string }) => ({
+      product: null,
+      webUrl,
+      reason: 'unreachable' as const,
+      tokenPage: null,
+    })),
     connectCli: vi.fn(async () => githubConnection),
     checkConnection: vi.fn(async () => githubCheck),
     getProjectTracker: vi.fn(async (): Promise<ProjectTracker | null> => null),
     listContainers: vi.fn(async (): Promise<ReadonlyArray<TrackerContainer>> => []),
     getRepositories: vi.fn(async () => repositories),
     createBranch: vi.fn(async ({ branch }: { readonly branch: string }) => branch.trim()),
-    getProjectRules: vi.fn(async (projectId: string) => ({ ...projectRules, projectId })),
+    getProjectRules: vi.fn(async ({ projectId }: { projectId: string }) => ({ ...projectRules, projectId })),
     getProjectNotes: vi.fn(async (): Promise<ReadonlyArray<ProjectNote>> => []),
     getVocabulary: vi.fn(async () => ['RefundLedger', 'useEffect']),
     setProjectRules: vi.fn(async ({ projectId, ...change }: ProjectRulesChange) => ({
@@ -1356,7 +1365,7 @@ export const fakeClient = (overrides: Partial<Client> = {}) => {
       own: 0,
     })),
     closePullRequest: vi.fn(async () => ({ branch: null })),
-    runProject: vi.fn(async (_projectId: string, taskId: string | null, _threadId: string | null, runnableId?: string) => ({
+    runProject: vi.fn(async ({ taskId, runnableId }: { taskId: string | null; runnableId?: string }) => ({
       id: 'proc_run',
       taskId,
       runnableId: runnableId ?? 'rnbl_dev',
@@ -1598,9 +1607,10 @@ export const onLinuxHome = (name = 'studio') => {
 /**
  * A window's connection to a home on another computer, with the calls the
  * home says it may make: today's, by default; none said, as a home from
- * before it said, where `calls` is null.
+ * before it said, where `calls` is null. `has` is every call the home has,
+ * where it says: fewer than the window knows, for a home of an older release.
  */
-export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CALLS): ConnectionInfo => {
+export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CALLS, has?: ReadonlyArray<string>): ConnectionInfo => {
   const homeId = `home_${'1'.repeat(32)}`
   return {
     identity: { homeId, actorId: `act_${'2'.repeat(32)}`, deviceId: `dev_${'3'.repeat(32)}`, role: 'socket' },
@@ -1609,6 +1619,7 @@ export const remoteConnection = (calls: ReadonlyArray<string> | null = SOCKET_CA
     appVersion: 'fixture',
     position: { homeId, cursor: 0, checkpoint: null },
     ...(calls === null ? {} : { calls }),
+    ...(has === undefined ? {} : { has }),
   }
 }
 
@@ -1617,15 +1628,16 @@ const API_TAGS: ReadonlySet<string> = new Set(Api.requests.keys())
 
 /**
  * A fake client as a window on another computer's home has it: each call the home doesn't list for this connection is
- * refused, as the real client refuses it (`refusedHere`), so a screen meets what that window meets. Every call the API
- * has, as the fake makes a call only when it is first read.
+ * refused, as the real client refuses it (`refusedHere`, or `homeLacks` for one a home of an older release doesn't have),
+ * so a screen meets what that window meets. Every call the API has, as the fake makes a call only when it is first read.
  */
-export const onHomeWindow = (overrides: Partial<Client> = {}, calls: ReadonlyArray<string> = SOCKET_CALLS) => {
-  const fake = fakeClient({ ...overrides, connection: remoteConnection(calls) })
+export const onHomeWindow = (overrides: Partial<Client> = {}, calls: ReadonlyArray<string> = SOCKET_CALLS, has?: ReadonlyArray<string>) => {
+  const fake = fakeClient({ ...overrides, connection: remoteConnection(calls, has) })
   const client = fake.client as unknown as Record<string, unknown>
   for (const tag of API_TAGS) {
-    if (calls.includes(tag)) continue
-    client[`${tag.slice(0, 1).toLowerCase()}${tag.slice(1)}`] = vi.fn(async () => Promise.reject(refusedHere(tag)))
+    const lacks = has !== undefined && !has.includes(tag) && socketCanCall(tag)
+    if (calls.includes(tag) && !lacks) continue
+    client[`${tag.slice(0, 1).toLowerCase()}${tag.slice(1)}`] = vi.fn(async () => Promise.reject(lacks ? homeLacks(tag) : refusedHere(tag)))
   }
   return fake
 }
