@@ -430,11 +430,12 @@ export class UsageData extends Context.Service<
             Math.max(0, ...rows.map((row) => row.sequence)),
           )
           let cursor = yield* latest
+          // Gathered for a moment, so a burst is read once: from the change that woke it, its round.
           const round = Effect.gen(function* () {
             yield* grown
-            yield* Effect.sleep(GATHER)
             yield* loop.round(
               Effect.gen(function* () {
+                yield* loop.sleep(GATHER)
                 const to = yield* latest
                 const heard = yield* sql<Heard>`
                   SELECT sequence, type, aggregate_id, actor_id, payload, occurred_at FROM record_events

@@ -138,11 +138,15 @@ export const watchCards = (
           ),
         )
         yield* Deferred.succeed(primed, undefined)
-        // Changes are gathered for a moment, so a burst works each card out once.
+        // Changes are gathered for a moment, so a burst works each card out once: from the change that woke it, its round.
         const round = Effect.gen(function* () {
           yield* projections.wait(grown)
-          yield* loop.sleep(CARDS_GATHER)
-          at = yield* loop.round(run(cardsMoved(ledger, at)))
+          at = yield* loop.round(
+            Effect.andThen(
+              loop.sleep(CARDS_GATHER),
+              Effect.suspend(() => run(cardsMoved(ledger, at))),
+            ),
+          )
         })
         yield* Effect.forever(
           round.pipe(
