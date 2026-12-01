@@ -7,10 +7,11 @@ import { Database, Ledger } from '@althar/persistence-sqlite'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer, Logger, Queue, Stream } from 'effect'
 import { SqlClient } from 'effect/sql'
+import { TestClock } from 'effect/testing'
 
 import { Background, backgroundLayer } from '../src/Background'
 import { RuntimeConfig, WebCrypto } from '../src/Config'
-import { FollowUps, type TurnEnd } from '../src/FollowUps'
+import { FollowUps, SLOW_AGAIN, type TurnEnd } from '../src/FollowUps'
 import { Instance } from '../src/Instance'
 import type { LiveEvent } from '../src/Live'
 import { timestamp } from '../src/records'
@@ -378,6 +379,41 @@ describe('what follows a turn’s end', () => {
       }).pipe(Effect.scoped, Effect.provide(launch(file)))
     }),
   )
+
+  it.effect('says once in the log that what an earlier launch owed is taking long, while its module waits for it', () => {
+    const warned: Array<string> = []
+    const logger = Logger.make(({ logLevel, message }) => {
+      if (logLevel === 'Warn') warned.push(String(Array.isArray(message) ? message[0] : message))
+    })
+    return Effect.gen(function* () {
+      const file = profile()
+      yield* Effect.gen(function* () {
+        yield* owe(yield* project, ended('old'))
+      }).pipe(Effect.scoped, Effect.provide(launch(file)))
+      yield* Effect.gen(function* () {
+        const projectId = yield* project
+        const followUps = yield* FollowUps
+        const gate = yield* Deferred.make<void>()
+        const runs = running()
+        yield* followUps.afterTurn('Test.slow', (turn, { afterRestart }) =>
+          runs.run(`${turn.turnId}${afterRestart ? ' again' : ''}`, afterRestart ? Deferred.await(gate) : Effect.void),
+        )
+        yield* followUps.resume
+        yield* end(projectId, ended('live'))
+        yield* turns
+        yield* TestClock.adjust(SLOW_AGAIN)
+        yield* turns
+        assert.deepStrictEqual(runs.seen.order, ['+old again'])
+        assert.deepStrictEqual(
+          warned.filter((line) => line.includes('taking long')),
+          ['What an earlier launch owed Test.slow is taking long: it hears nothing until it is over'],
+        )
+        yield* Deferred.succeed(gate, undefined)
+        yield* settle()
+        assert.deepStrictEqual(runs.seen.order, ['+old again', '-old again', '+live', '-live'])
+      }).pipe(Effect.scoped, Effect.provide(Layer.merge(launch(file), Logger.layer([logger]))))
+    })
+  })
 
   it.effect('lets go what waited for its place as its module’s loop dies, before what comes after, and warns', () => {
     const warned: Array<string> = []

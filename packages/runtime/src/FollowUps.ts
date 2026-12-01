@@ -1,5 +1,5 @@
 import { Ids, newId, type ProjectId } from '@althar/domain'
-import { Cause, Context, type Crypto, Deferred, Effect, Exit, type Fiber, Layer, Option, Schema, Scope, Stream } from 'effect'
+import { Cause, Context, type Crypto, Deferred, Duration, Effect, Exit, type Fiber, Layer, Option, Schema, Scope, Stream } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { Background } from './Background'
@@ -99,6 +99,9 @@ const nothing = (): Deferred.Deferred<void> => {
   return over
 }
 
+/** How long what an earlier launch owed a reaction may take before it is said in the log to be taking long. */
+export const SLOW_AGAIN = Duration.minutes(1)
+
 interface Reaction {
   readonly name: string
   readonly react: (turn: TurnEnd, given: Given) => Effect.Effect<void>
@@ -143,7 +146,8 @@ export class FollowUps extends Context.Service<
      * name, and a turn's end of this launch runs as the loop hears it, the loop waiting for it before what it hears next:
      * the two keep the order things happened in. Should the loop end, what waits for its place goes on in the order it was
      * given, and so does all given after. Without `among`, in the order given. What an earlier launch owed, given again at
-     * `resume`, goes before all of this launch's, in the order it was owed, and the loop hears nothing until it is over.
+     * `resume`, goes before all of this launch's, in the order it was owed, and the loop hears nothing until it is over: so
+     * a reaction given again never waits on its own module's loop, nor on what this launch gives it, which would wait on it.
      */
     readonly afterTurn: (
       name: string,
@@ -172,11 +176,26 @@ export class FollowUps extends Context.Service<
       const reactions = new Set<Reaction>()
       /** Done once `resume` has given again what an earlier launch owed. */
       const resumed = Deferred.makeUnsafe<void>()
-      /** Once what was given again is over for a reaction, and not before: what this launch gives it waits for that. */
+      /**
+       * Once what was given again is over for a reaction, and not before: what this launch gives it waits for that. A wait
+       * past `SLOW_AGAIN` is said once, by the reaction's name: what an earlier launch owed is taking long, and the module
+       * hears nothing meanwhile.
+       */
       const ready = (reaction: Reaction) =>
         Effect.andThen(
           Deferred.await(resumed),
-          Effect.suspend(() => Deferred.await(reaction.lastAgain)),
+          Effect.suspend(() =>
+            Deferred.await(reaction.lastAgain).pipe(
+              Effect.timeoutOrElse({
+                duration: SLOW_AGAIN,
+                orElse: () =>
+                  Effect.andThen(
+                    Effect.logWarning(`What an earlier launch owed ${reaction.name} is taking long: it hears nothing until it is over`),
+                    Deferred.await(reaction.lastAgain),
+                  ),
+              }),
+            ),
+          ),
         )
 
       const held = (at: string) => ({
