@@ -96,8 +96,6 @@ export class ToolServer extends Context.Service<
      * task and folder).
      */
     serve<T extends Tool<unknown>>(tools: ReadonlyArray<T>): Effect.Effect<void, never, ToolNeeds<T>>
-    /** Adds tools to a role, or to several, as `serve` does: for tools not defined with `defineTool` yet. */
-    serve(role: ToolRole | ReadonlyArray<ToolRole>, tools: ReadonlyArray<Tool>): Effect.Effect<void>
     /** Adds a guard to a role's tools: a tool it refuses isn't listed to that session, and is refused if called. */
     guard(role: ToolRole | ReadonlyArray<ToolRole>, check: ToolGuard): Effect.Effect<void>
     /** Hears of every call a session makes, as it ends: failed or not. A hook that fails is ignored; it never changes the call. */
@@ -232,24 +230,18 @@ export class ToolServer extends Context.Service<
       const port = (http.address() as AddressInfo).port
       const url = `http://127.0.0.1:${port}/mcp`
 
-      function serve<T extends Tool<unknown>>(tools: ReadonlyArray<T>): Effect.Effect<void, never, ToolNeeds<T>>
-      function serve(to: ToolRole | ReadonlyArray<ToolRole>, tools: ReadonlyArray<Tool>): Effect.Effect<void>
-      function serve<R>(
-        ...args: readonly [ReadonlyArray<Tool<R>>] | readonly [ToolRole | ReadonlyArray<ToolRole>, ReadonlyArray<Tool>]
-      ): Effect.Effect<void, never, R> {
-        return Effect.contextWith((context: Context.Context<R>) =>
+      const serve = <T extends Tool<unknown>>(tools: ReadonlyArray<T>): Effect.Effect<void, never, ToolNeeds<T>> =>
+        Effect.contextWith((context: Context.Context<ToolNeeds<T>>) =>
           Effect.sync(() => {
-            // Each tool to the roles it is defined for, its calls given what the serving module has; or, not defined yet, to those named.
-            const [to, tools] = args.length === 1 ? [null, args[0].map((tool) => given(tool, context))] : args
-            const offered = to === null ? new Set(tools.flatMap((tool) => tool.roles ?? [])) : typeof to === 'string' ? [to] : to
-            for (const role of offered) {
-              const added = to === null ? tools.filter((tool) => tool.roles?.includes(role) === true) : tools
+            // Each tool to the roles it is defined for, its calls given what the serving module has.
+            const served = tools.map((tool) => given(tool as Tool<ToolNeeds<T>>, context))
+            for (const role of new Set(served.flatMap((tool) => tool.roles))) {
+              const added = served.filter((tool) => tool.roles.includes(role))
               const kept = (roles.get(role) ?? []).filter((tool) => !added.some((one) => one.name === tool.name))
               roles.set(role, [...kept, ...added])
             }
           }),
         )
-      }
 
       // The errands' own tools come first, as the server holds them.
       yield* serve(errandTools(errands))

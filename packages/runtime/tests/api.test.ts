@@ -32,6 +32,7 @@ import { RpcClient } from 'effect/rpc'
 import { SqlClient } from 'effect/sql'
 
 import { fakeGitHub, install } from '../../skills/tests/support'
+import { defineTool } from '../src/toolDefinition'
 import { ToolServer } from '../src/ToolServer'
 import { thisDevice } from '../src/device'
 import { connection, services } from '../src/Api'
@@ -4308,10 +4309,10 @@ describe('connection authority', () => {
           const first = rows[0]!
           const answer = yield* Effect.provideContext(
             Effect.gen(function* () {
-              yield* (yield* ToolServer).serve('lead', [
-                {
+              yield* (yield* ToolServer).serve([
+                defineTool({
                   name: 'test_connection_asked',
-                  kind: 'asked-for',
+                  roles: 'lead',
                   description: 'Test only.',
                   input: { type: 'object' },
                   action: () =>
@@ -4326,7 +4327,7 @@ describe('connection authority', () => {
                           return 'Acted on the live word.'
                         }),
                     }),
-                },
+                }),
               ])
               return yield* callTool(
                 {

@@ -16,14 +16,18 @@ import type { ToolAccess, ToolPicture, ToolRole } from './ToolServer'
 /** Leads and the coordinator: one pool of tools (ADR-097). */
 export const POOL: ReadonlyArray<ToolRole> = ['coordinator', 'lead']
 
+/** Only defineTool makes a tool: one written out any other way isn't one. A type alone; nothing of it is there at run time. */
+declare const defined: unique symbol
+
 /** What a tool says of itself, and who is offered it: what the server lists and guards it by. */
 interface ToolBase {
+  readonly [defined]: true
   readonly name: string
   readonly description: string
   /** The input, as JSON Schema: what the agent reads of it. */
   readonly input: Readonly<Record<string, unknown>>
   /** Who is offered it. Leads and the coordinator share one pool of tools (ADR-097, `POOL`): it reads `access.role` where the two differ. */
-  readonly roles?: ReadonlyArray<ToolRole>
+  readonly roles: ReadonlyArray<ToolRole>
   /**
    * Given to the lead of a review of someone else's pull request too: it only
    * reads, or drafts that review. A review's lead is refused every other tool
@@ -61,7 +65,7 @@ export type Tool<R = never> = ToolBase &
 export type ToolNeeds<T> = T extends Tool<infer R> ? R : never
 
 /** One of Althar's tools, as its area says it: everything about it in one place. */
-type ToolDefinition<A, R> = Omit<ToolBase, 'roles'> & {
+type ToolDefinition<A, R> = Omit<ToolBase, typeof defined | 'roles'> & {
   /** Who is offered it: a role, or several (`POOL`, the coordinator and leads). */
   readonly roles: ToolRole | ReadonlyArray<ToolRole>
   /**
@@ -114,13 +118,14 @@ export const defineTool = <A = void, R = never>(definition: ToolDefinition<A, R>
       ...base,
       roles: offered,
       kind: 'asked-for',
-      action: (input, access) => Effect.flatMap(read(input), (value) => action(value, access)).pipe(Effect.catch(refused)),
-    }
+      action: (input: unknown, access: ToolAccess) =>
+        Effect.flatMap(read(input), (value) => action(value, access)).pipe(Effect.catch(refused)),
+    } as Tool<R>
   }
   const { call, ...base } = said
   return {
     ...base,
     roles: offered,
-    call: (input, access) => Effect.flatMap(read(input), (value) => call(value, access)).pipe(Effect.catch(refused)),
-  }
+    call: (input: unknown, access: ToolAccess) => Effect.flatMap(read(input), (value) => call(value, access)).pipe(Effect.catch(refused)),
+  } as Tool<R>
 }
