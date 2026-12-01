@@ -129,7 +129,14 @@ Guard the wire and remove the busywork that made every later step expensive.
   stays for the half-dozen calls that combine others; one feature at a time.
 - **1.7 Config by area, and a Host port (M).** The desktop's runtime host gets a
   small facade instead of reading internal services, and the CLI moves onto the
-  API.
+  API. Landed: `@althar/runtime/host` (`startHost` and its `Host`) is how the
+  desktop's utility process, the Linux home and the CLI start the runtime and
+  reach it, with the reads a host makes for itself in the runtime
+  (`hostReads.ts`); the main entry keeps what a host gives it, and no service.
+  The CLI's own task is a client of the API over a port with the window's role,
+  and its printer reads what the API sends. `RuntimeOptions` is the sum of one
+  interface per area of the layer table, each with the options its modules
+  read; modules still read it whole.
 - **1.8 One conversation model in the window (M).** The task, the coordinator
   and the artifact room share one view model, so a fix lands once.
 - **1.9 One way to show a press at once (S).** `useTask.act` as one primitive;
@@ -242,5 +249,9 @@ work in flight follows, rather than a refactor under it.
   - Windows' smoke test doesn't skip a lapsed quarantine.
   - `shared.ts` in the contract is 2,721 lines: what two or more areas use,
     which 2.4 should thin.
-- **Next:** the rest of 1.6, one feature at a time; 1.9; and 2.1's thin
-  registry beside them.
+- **1.7** has landed (above). Left from it: a module still reads the whole of
+  `RuntimeConfig`, not its area's part; and the CLI's printer says less than
+  the agent's own events said (a turn's end without how it ended, a session's
+  end without its state), which the API doesn't carry (apps/cli/ARCHITECTURE.md).
+- **Next:** the rest of 1.6, one feature at a time; 2.3, node attempts first;
+  then 1.5, 1.8, 2.2 and 2.4.
