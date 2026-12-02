@@ -144,7 +144,7 @@ import { Foot } from '../foot/Foot'
 import { pages } from '../browser/pages'
 import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
-import { composerComment, drop, isDiffDraft, takeComments, toLineComment, useComments } from '../../shared/comments'
+import { composerComment, isDiffDraft, takeComments, takeOff, toLineComment, useComments } from '../../shared/comments'
 import { useComposer } from '../../shared/conversation/useComposer'
 import { useLead } from '../../shared/conversation/useLead'
 import { REQUEST, taskGraphOf } from './graph'
@@ -1595,7 +1595,7 @@ export function TaskView({
             pages.reopen(taskId, id)
           }
         }}
-        onRemoveComment={(id) => drop(kept, id)}
+        onRemoveComment={(id) => takeOff(kept, id)}
         {...(busy ? { onStopAgent: () => void model.interrupt() } : {})}
         busy={busy}
         queued={queued}

@@ -61,7 +61,7 @@ import { useDraftCanvasVersions } from '../canvases/draftVersions'
 import { useCanvasArrivals } from '../canvases/arrivals'
 import { ArtifactsView } from '../canvases/ArtifactsView'
 import { isNew } from '../canvases/seen'
-import { composerComment, drop, useComments } from '../../shared/comments'
+import { composerComment, takeOff, useComments } from '../../shared/comments'
 import { useComposer } from '../../shared/conversation/useComposer'
 import { useLead } from '../../shared/conversation/useLead'
 import { AutomationInThread } from '../automations/AutomationInThread'
@@ -862,7 +862,7 @@ export function ProjectView({
             pages.reopen(about, id)
           }
         }}
-        onRemoveComment={(id) => drop(draftOf, id)}
+        onRemoveComment={(id) => takeOff(draftOf, id)}
         {...(busy && talkingTo.kind !== 'new' ? { onStopAgent: () => void model.interrupt() } : {})}
         busy={busy && talkingTo.kind !== 'new'}
         queued={queued}
