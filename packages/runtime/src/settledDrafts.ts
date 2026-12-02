@@ -29,7 +29,7 @@ export const settledDrafts = (projectId: string) =>
       FROM issue_drafts d
       JOIN threads t ON t.id = d.thread_id AND t.kind = 'task'
       JOIN tasks k ON k.id = t.task_id
-      JOIN thread_items i ON i.thread_id = d.thread_id AND i.kind = 'issue_draft' AND json_extract(i.content, '$.draftId') = d.id
+      JOIN thread_items i ON i.thread_id = d.thread_id AND i.kind = 'issue_draft' AND i.subject_id = d.id
       WHERE k.project_id = ${projectId} AND k.state IN ('done', 'abandoned') AND d.state IN ${sql.in(DRAFT_LEFT)}
       ORDER BY k.settled_at DESC, k.id, d.created_at, d.rowid
       LIMIT ${SHOWN}`

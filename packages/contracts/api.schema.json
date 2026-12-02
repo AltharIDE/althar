@@ -3560,6 +3560,19 @@
         "cursor": {
           "$ref": "#/$defs/Cursor"
         },
+        "drafts": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/DraftLeft"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "position": {
           "anyOf": [
             {
@@ -3811,6 +3824,32 @@
             {
               "enum": [true],
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "draftsLeft": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "draftId": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": ["draftId", "title", "state"],
+                "type": "object"
+              },
+              "type": "array"
             },
             {
               "type": "null"
@@ -7682,6 +7721,28 @@
       "required": ["key", "title", "brief", "taskId", "slug", "planning", "lead", "review", "noReview", "preset", "planned", "held"],
       "type": "object"
     },
+    "DraftLeft": {
+      "additionalProperties": true,
+      "properties": {
+        "draft": {
+          "$ref": "#/$defs/IssueDraftCard"
+        },
+        "itemId": {
+          "type": "string"
+        },
+        "taskId": {
+          "type": "string"
+        },
+        "taskTitle": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "required": ["taskId", "taskTitle", "threadId", "itemId", "draft"],
+      "type": "object"
+    },
     "DraftStep": {
       "additionalProperties": true,
       "properties": {
@@ -11310,6 +11371,32 @@
             {
               "enum": [true],
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "draftsLeft": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "draftId": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": ["draftId", "title", "state"],
+                "type": "object"
+              },
+              "type": "array"
             },
             {
               "type": "null"
@@ -21301,6 +21388,32 @@
             {
               "enum": [true],
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "draftsLeft": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "properties": {
+                  "draftId": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": ["draftId", "title", "state"],
+                "type": "object"
+              },
+              "type": "array"
             },
             {
               "type": "null"
