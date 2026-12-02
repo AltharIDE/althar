@@ -14,7 +14,8 @@ import plan from './pictures/plan.webp'
 import projectHome from './pictures/project-home.webp'
 import review from './pictures/review.webp'
 import s from './Blocks.module.css'
-import { HowItFits, Setups, Trip } from './Drawing'
+import { HowItFits } from './Drawing'
+import { Setups, Trip } from './Scenes'
 
 /*
  * A docs page's blocks, and its running text: what's on screen in bold, a

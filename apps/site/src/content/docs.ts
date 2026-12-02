@@ -882,8 +882,7 @@ export const WORKERS: DocPage = {
       blocks: [
         {
           drawing: 'trip',
-          caption:
-            'A task on a worker: its code goes out from the home, its work comes back as it goes, and it is reviewed and published from the home.',
+          caption: 'A task on a worker, in four steps: everything but the lead’s own work stays on the home.',
         },
         {
           note: 'A worker never speaks for you. It runs what its home sends, for the projects picked for it, and hands back changes for the home to review and publish.',
