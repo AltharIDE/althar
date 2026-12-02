@@ -5,7 +5,7 @@ import type { CheckedHome, HomeProject, HomeSetup, HomesOverview, HomeState, Hom
 import type { HostReleaseNews, OwnSkill, RemoteHome, ServerHere, SetupAction, SshHomeTarget } from '../homes/homes'
 import type { AppPreferences, PreferenceKey, TaskFolders, TaskFoldersRefusal } from '../main/preferences/appPreferences'
 import type { Rect, Viewport } from '../main/browser/devices'
-import type { PageKey, PageMove, PagePin, PageState, Pointed } from '../main/browser/page'
+import type { PageKey, PageMove, PagePin, PageRun, PageState, Pointed } from '../main/browser/page'
 import type { CanvasGroundNews, CanvasPointed } from '../main/canvases/boards'
 import type { CanvasTarget } from '../main/canvases/views'
 import type { DesktopChrome } from '../main/windows/desktop'
@@ -152,7 +152,7 @@ export interface Asks {
   'althar:computer-control': (task: string, action: 'pause' | 'resume' | 'stop') => boolean
 
   // The pages beside the conversations, each by its owner (browser/ipc.ts).
-  'althar:page-open': (owner: string, address: string) => PageState | null
+  'althar:page-open': (owner: string, address: string, run?: Omit<PageRun, 'projectId'>) => PageState | null
   'althar:pages-states': () => ReadonlyArray<PageState>
   'althar:page-move': (owner: string, move: PageMove) => void
   'althar:page-viewport': (owner: string, viewport: Viewport) => void

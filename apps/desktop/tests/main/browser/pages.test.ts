@@ -231,30 +231,41 @@ describe('a run on a worker', () => {
   const RUN = `proc_${'c'.repeat(32)}`
   const ADDRESS = `althar-preview://${RUN}.proj_${'b'.repeat(32)}/settings`
   const TUNNEL = 'http://127.0.0.1:52011'
-  const tunnels = (reach: (address: string) => Promise<string>) => ({
+  const RUN_KEPT = { id: RUN, projectId: `proj_${'b'.repeat(32)}`, shown: 'hermes-box:5173', taskId: null, runnableId: null }
+  const tunnels = (reach: () => Promise<string>) => ({
     is: (address: string) => address.startsWith('althar-preview:'),
     reach: vi.fn(reach),
-    secretFor: vi.fn((request: { url: string }) => (request.url.startsWith(TUNNEL) ? 'secret' : null)),
-    runOf: (address: string) => (address.startsWith(TUNNEL) ? RUN : null),
+    heading: vi.fn(),
+    secretFor: vi.fn((request: { url: string; owner: string | null }) =>
+      request.url.startsWith(TUNNEL) ? `secret:${request.owner}` : null,
+    ),
+    runOf: (address: string) => (address.startsWith(TUNNEL) ? RUN_KEPT : null),
+    release: vi.fn(),
   })
 
   it('opens beside, at its tunnel’s address, says which run it shows, and adds the tunnel’s secret only to what goes there', async () => {
     const through = tunnels(async () => `${TUNNEL}/settings`)
     const { pages } = started({ tunnels: through })
     const id = owner(900)
-    pages.open(id, ADDRESS)
-    expect(through.reach).toHaveBeenCalledWith(ADDRESS)
+    const known = { id: RUN, shown: 'hermes-box:5173', taskId: null, runnableId: null }
+    pages.open(id, ADDRESS, known)
+    expect(through.reach).toHaveBeenCalledWith(id, ADDRESS, known)
     await vi.waitFor(() => expect(viewAt(`${TUNNEL}/settings`)).toBeDefined())
-    expect(pages.states().find((state) => state.owner === id)).toMatchObject({ address: `${TUNNEL}/settings`, run: RUN })
+    expect(pages.states().find((state) => state.owner === id)).toMatchObject({ address: `${TUNNEL}/settings`, run: RUN_KEPT })
     // The page's session adds the secret to a request for the tunnel, and to nothing else.
     const session = [...electron.sessions.values()].find((one) => one.headers.length > 0)
     const answers: Array<unknown> = []
     for (const url of [`${TUNNEL}/app.js`, 'https://example.com/'])
       session?.headers[0]?.({ url, resourceType: 'script', referrer: '', requestHeaders: { accept: '*/*' } }, (said) => answers.push(said))
     expect(answers).toEqual([
-      { requestHeaders: { accept: '*/*', 'x-althar-preview-session': 'secret' } },
+      { requestHeaders: { accept: '*/*', 'x-althar-preview-session': `secret:${id}` } },
       { requestHeaders: { accept: '*/*' } },
     ])
+    // Reloaded, it is sent there again; closed for good, its tunnels may close.
+    pages.move(id, 'reload')
+    expect(through.heading).toHaveBeenLastCalledWith(id, `${TUNNEL}/settings`)
+    await pages.close(id)
+    expect(through.release).toHaveBeenCalledWith(id)
   })
 
   it('says it didn’t answer where its tunnel can’t be made', async () => {

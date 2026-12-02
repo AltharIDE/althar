@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useRef } from 'react'
+import { createContext, useContext, useMemo } from 'react'
 import { isLocalAddress, type Launch, THREAD_LINK_FEATURE } from '@althar/contracts'
 
 import { useServices } from '../../data/Services'
 import { usePreferences } from '../../shared/window/usePreferences'
+import type { PageRun } from '../../../main/browser/page'
 import { pages } from './pages'
 
 /*
@@ -14,27 +15,27 @@ import { pages } from './pages'
  * browser. What isn't in a conversation opens in the person's browser.
  */
 
+/** What the window knows of a run as it opens it: main keeps it beside the page, which says where it answers and runs it again. */
+export type RunOpened = Omit<PageRun, 'projectId'>
+
 export interface PageOpener {
-  /** A run's address: beside the conversation, whatever the person keeps for links. */
-  readonly run: (address: string) => void
+  /** A run's address: beside the conversation, whatever the person keeps for links; with what is known of it, where it is. */
+  readonly run: (address: string, known?: RunOpened) => void
   /** A link from the thread: beside the conversation or in the person's browser, by its address and as they keep links. */
   readonly link: (address: string) => void
   /** Where a link from the thread opens. */
   readonly links: 'local' | 'beside' | 'outside'
-  /**
-   * A run on a worker the page beside shows, by its id, as the conversation knows it: where it answers there, and
-   * whether it has stopped, which a run gone from the list has too. Null for one it never knew.
-   */
-  readonly runOf?: (launchId: string) => { readonly shown: string | null; readonly stopped: boolean } | null
-  /** Runs one again where it ran, by its id. */
-  readonly again?: (launchId: string) => void
+  /** Runs one the page beside showed again, its card in the conversation; false where it isn't this conversation's to run. */
+  readonly again?: (run: PageRun) => boolean
 }
 
-/** The runs of the conversation, for the page beside it: what it lists, and how one runs again. */
-export interface OpenerRuns {
-  readonly launches: ReadonlyArray<Launch>
-  readonly again: (launch: Launch) => void
-}
+/** What a run says of itself, for the page that opens it. */
+export const runOpenedOf = (launch: Pick<Launch, 'id' | 'shown' | 'taskId' | 'runnableId'>): RunOpened => ({
+  id: launch.id,
+  shown: launch.shown ?? null,
+  taskId: launch.taskId,
+  runnableId: launch.runnableId,
+})
 
 /* The person's browser, through the main process, which opens only web pages there. */
 const outside = (address: string) => void window.open(address, '_blank')
@@ -60,65 +61,33 @@ export const usePageOpener = (): PageOpener => useContext(Opener)
  * `onShow` puts the conversation on screen, as a task's other faces or a
  * project's board step aside for it.
  */
-export const useOpener = (owner: string | null, onShow?: () => void, runs?: OpenerRuns): PageOpener => {
+export const useOpener = (
+  owner: string | null,
+  onShow?: () => void,
+  runs?: { readonly launches: ReadonlyArray<Launch>; readonly again: (run: PageRun) => boolean },
+): PageOpener => {
   const browser = useServices().host.pages
   const links = usePreferences().preferences.browserLinks
-  // Each run the conversation listed, kept once it goes from the list as it is stopped: the page still says what it was of.
-  const seen = useRef(new Map<string, Launch>())
   const launches = runs?.launches
   const again = runs?.again
-  useEffect(() => {
-    for (const launch of launches ?? []) seen.current.set(launch.id, launch)
-  }, [launches])
-  // A run its page ran again: the page goes on to the new one once it says where it answers.
-  const following = useRef<Launch | null>(null)
-  useEffect(() => {
-    const was = following.current
-    if (was === null || owner === null || browser === undefined) return
-    const next = launches?.find(
-      (launch) =>
-        launch.id !== was.id &&
-        launch.ended === null &&
-        launch.url !== null &&
-        launch.taskId === was.taskId &&
-        launch.runnableId === was.runnableId,
-    )
-    if (next?.url == null) return
-    following.current = null
-    void browser.open(owner, next.url).then((opened) => {
-      if (opened !== null) pages.known(opened)
-    })
-  }, [launches, owner, browser])
   return useMemo(() => {
     if (owner === null || browser === undefined) return OUTSIDE
-    const listed = new Map((launches ?? []).map((launch) => [launch.id, launch]))
-    const beside = (address: string) => {
+    const beside = (address: string, known?: RunOpened) => {
       pages.place(owner, 'beside')
       onShow?.()
-      void browser.open(owner, address).then((opened) => {
+      void (known === undefined ? browser.open(owner, address) : browser.open(owner, address, known)).then((opened) => {
         if (opened !== null) pages.known(opened)
       })
     }
     return {
-      // A run on a worker too: its preview opens beside, through Althar's tunnel to it (main's pages).
-      run: beside,
+      // A run on a worker too: its preview opens beside, through Althar's tunnel to it (main's pages), with what is known of it.
+      run: (address, known) => {
+        const launch = known === undefined ? launches?.find((one) => one.url === address) : undefined
+        beside(address, known ?? (launch === undefined ? undefined : runOpenedOf(launch)))
+      },
       link: (address) => (linkOpensBeside(links, address) ? beside(address) : outsideThread(address)),
       links,
-      ...(launches === undefined || again === undefined
-        ? {}
-        : {
-            runOf: (launchId: string) => {
-              const launch = listed.get(launchId) ?? seen.current.get(launchId)
-              if (launch === undefined) return null
-              return { shown: launch.shown ?? null, stopped: !listed.has(launchId) || launch.ended !== null }
-            },
-            again: (launchId: string) => {
-              const launch = listed.get(launchId) ?? seen.current.get(launchId)
-              if (launch === undefined) return
-              following.current = launch
-              again(launch)
-            },
-          }),
+      ...(again === undefined ? {} : { again }),
     }
   }, [owner, browser, links, onShow, launches, again])
 }

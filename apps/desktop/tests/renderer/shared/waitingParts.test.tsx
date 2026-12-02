@@ -136,6 +136,13 @@ describe('what runs, and what waits', () => {
     expect(card).toEqual({ where: 'main', command: 'bun test' })
   })
 
+  it('draws a run on a worker’s card at where it answers there, its port by the worker’s name', () => {
+    const url = workerPreviewAddress('proj_' + 'a'.repeat(32), 'proc_' + 'b'.repeat(32))
+    const run = { launchId: 'proc_1', taskId: 't1', where: 'main', command: 'bun dev', url, startedAt: NOW, ended: null }
+    expect(runCardOf({ ...run, shown: 'hermes-box:5173' })).toMatchObject({ url: 'hermes-box:5173' })
+    expect(runCardOf(run)).toMatchObject({ url: 'preview' })
+  })
+
   it('leaves out where a run runs in its own task’s thread, whose header says it', () => {
     const run = {
       launchId: 'proc_1',

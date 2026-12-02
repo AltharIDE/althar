@@ -271,35 +271,78 @@ describe('the line under the bar', () => {
 })
 
 describe('a run on a worker the page shows', () => {
+  const PROJECT_ID = `proj_${'b2'.repeat(16)}`
   const RUN = `proc_${'c3'.repeat(16)}`
-  /** The page beside a task's conversation, whose opener knows its runs. */
-  const besideRuns = (pagesHost: PagesHost, opener: Partial<PageOpener>) =>
+  const kept = { id: RUN, projectId: PROJECT_ID, shown: 'hermes-box:5173', taskId: OWNER, runnableId: 'run_1' }
+  const launchOf = (id: string, over: Partial<Launch> = {}): Launch => ({
+    id,
+    taskId: OWNER,
+    runnableId: 'run_1',
+    where: 'This task',
+    command: 'bun dev',
+    url: workerPreviewAddress(PROJECT_ID, id),
+    shown: 'hermes-box:5173',
+    workerId: `wrk_${'3'.repeat(32)}`,
+    startedAt: '2026-12-02T21:00:00Z',
+    ended: null,
+    ...over,
+  })
+  /** The page beside a task's conversation, or in a tab with no conversation's opener, on a project whose runs the test says. */
+  const besideRuns = (pagesHost: PagesHost, launches: ReadonlyArray<Launch>, opener?: Partial<PageOpener>) => {
+    const fake = fakeClient({ listLaunches: vi.fn(async () => launches) })
+    const view = <PageView owner={OWNER} kind="task" draft={DRAFT} where={opener === undefined ? 'tab' : 'beside'} onDock={vi.fn()} />
     render(
-      <ServicesProvider value={servicesFor(fakeClient().client, fakeHost({ pages: pagesHost }))}>
-        <PageOpenerProvider value={{ run: vi.fn(), link: vi.fn(), links: 'local', ...opener }}>
-          <PageView owner={OWNER} kind="task" draft={DRAFT} where="beside" onDock={vi.fn()} />
-        </PageOpenerProvider>
+      <ServicesProvider value={servicesFor(fake.client, fakeHost({ pages: pagesHost }))}>
+        {opener === undefined ? (
+          view
+        ) : (
+          <PageOpenerProvider value={{ run: vi.fn(), link: vi.fn(), links: 'local', ...opener }}>{view}</PageOpenerProvider>
+        )}
       </ServicesProvider>,
     )
+    return fake
+  }
 
   it('says where the run answers on its worker in the bar, not the tunnel’s own address', async () => {
     const fake = fakePages()
-    besideRuns(fake.host, { runOf: () => ({ shown: 'hermes-box:5173', stopped: false }), again: vi.fn() })
-    fake.say(stateOf({ address: 'http://127.0.0.1:52011/refunds?open=1', run: RUN }))
+    besideRuns(fake.host, [launchOf(RUN)], {})
+    fake.say(stateOf({ address: 'http://127.0.0.1:52011/refunds?open=1', run: kept }))
     expect(await screen.findByDisplayValue('hermes-box:5173/refunds?open=1')).toBeTruthy()
+    await act(async () => {})
     expect(screen.queryByRole('status')).toBeNull()
   })
 
-  it('says the run stopped once it has, and runs it again at the person’s press', async () => {
+  it('says the run stopped once it is gone from the project’s runs, and runs it again with its card in the conversation', async () => {
     const fake = fakePages()
-    const again = vi.fn()
-    besideRuns(fake.host, { runOf: () => ({ shown: 'hermes-box:5173', stopped: true }), again })
-    // What the tunnel answered, that the run isn't running, is said as its stop rather than the page failing.
-    fake.say(stateOf({ address: 'http://127.0.0.1:52011/', run: RUN, line: { kind: 'failed', host: '127.0.0.1:52011' } }))
-    const status = await screen.findByRole('status')
-    expect(status.textContent).toContain('This run has stopped, so hermes-box:5173 doesn’t answer.')
+    const again = vi.fn(() => true)
+    besideRuns(fake.host, [], { again })
+    fake.say(stateOf({ address: 'http://127.0.0.1:52011/', run: kept, line: { kind: 'failed', host: '127.0.0.1:52011' } }))
+    // Once the project's runs are read, it says the run stopped rather than that the page didn't answer.
+    await screen.findByText('This run has stopped, so hermes-box:5173 doesn’t answer.')
+    const status = screen.getByRole('status')
     await userEvent.click(within(status).getByRole('button', { name: 'Run again' }))
-    expect(again).toHaveBeenCalledWith(RUN)
+    expect(again).toHaveBeenCalledWith(kept)
+  })
+
+  it('in a tab of its own, with no conversation, runs it again itself, and goes on to the new run once it answers', async () => {
+    const fake = fakePages()
+    const client = besideRuns(fake.host, [launchOf(RUN, { ended: { at: '2026-12-02T21:05:00Z', code: 0 } })])
+    fake.say(stateOf({ address: 'http://127.0.0.1:52011/', run: kept }))
+    const status = await screen.findByRole('status')
+    await userEvent.click(within(status).getByRole('button', { name: 'Run again' }))
+    expect(client.client.runProject).toHaveBeenCalledWith({ projectId: PROJECT_ID, taskId: OWNER, threadId: null, runnableId: 'run_1' })
+    const next = `proc_${'e5'.repeat(16)}`
+    act(() => client.emit({ _tag: 'Launches', projectId: PROJECT_ID, launches: [launchOf(next, { url: null })] }))
+    expect(fake.host.open).not.toHaveBeenCalled()
+    act(() => client.emit({ _tag: 'Launches', projectId: PROJECT_ID, launches: [launchOf(next)] }))
+    await waitFor(() =>
+      expect(fake.host.open).toHaveBeenCalledWith(OWNER, workerPreviewAddress(PROJECT_ID, next), {
+        id: next,
+        shown: 'hermes-box:5173',
+        taskId: OWNER,
+        runnableId: 'run_1',
+      }),
+    )
   })
 })
 
@@ -555,44 +598,37 @@ describe('where an address from a conversation opens', () => {
     expect(fake.host.open).toHaveBeenCalledWith(OWNER, 'http://localhost:5173/')
   })
 
-  it('a run’s on a worker, beside the conversation too; once stopped, run again, the page goes on to the new run', async () => {
+  it('a run’s on a worker, beside the conversation too, with what the conversation knows of it', async () => {
     const fake = fakePages()
     const project = `proj_${'b2'.repeat(16)}`
-    const first = `proc_${'d4'.repeat(16)}`
-    const runOf = (id: string, over: Partial<Launch> = {}): Launch => ({
+    const id = `proc_${'d4'.repeat(16)}`
+    const address = workerPreviewAddress(project, id)
+    const launch: Launch = {
       id,
       taskId: OWNER,
       runnableId: 'run_1',
       where: 'This task',
       command: 'bun dev',
-      url: workerPreviewAddress(project, id),
+      url: address,
       shown: 'hermes-box:5173',
       workerId: `wrk_${'3'.repeat(32)}`,
       startedAt: '2026-12-02T21:00:00Z',
       ended: null,
-      ...over,
-    })
-    const again = vi.fn()
-    const { result, rerender } = renderHook(({ launches }) => useOpener(OWNER, undefined, { launches, again }), {
+    }
+    const again = vi.fn(() => true)
+    const { result } = renderHook(() => useOpener(OWNER, undefined, { launches: [launch], again }), {
       wrapper: wrapper(fakeHost({ pages: fake.host })),
-      initialProps: { launches: [runOf(first)] },
     })
-    const address = workerPreviewAddress(project, first)
     act(() => result.current.run(address))
-    expect(fake.host.open).toHaveBeenCalledWith(OWNER, address)
-    expect(result.current.runOf?.(first)).toEqual({ shown: 'hermes-box:5173', stopped: false })
-    // Stopped, it goes from the list; the page still knows what it was of.
-    rerender({ launches: [] })
-    expect(result.current.runOf?.(first)).toEqual({ shown: 'hermes-box:5173', stopped: true })
-    expect(result.current.runOf?.('proc_unknown')).toBeNull()
-    act(() => result.current.again?.(first))
-    expect(again).toHaveBeenCalledWith(expect.objectContaining({ id: first, runnableId: 'run_1' }))
-    // The new run says where it answers: the page goes there.
-    const second = `proc_${'e5'.repeat(16)}`
-    rerender({ launches: [runOf(second, { url: null })] })
-    expect(fake.host.open).toHaveBeenCalledTimes(1)
-    rerender({ launches: [runOf(second)] })
-    expect(fake.host.open).toHaveBeenLastCalledWith(OWNER, workerPreviewAddress(project, second))
+    const known = { id, shown: 'hermes-box:5173', taskId: OWNER, runnableId: 'run_1' }
+    expect(fake.host.open).toHaveBeenCalledWith(OWNER, address, known)
+    // Another's, from what its caller knows of it.
+    act(() => result.current.run(workerPreviewAddress(project, `proc_${'f6'.repeat(16)}`), { ...known, id: 'other' }))
+    expect(fake.host.open).toHaveBeenLastCalledWith(OWNER, workerPreviewAddress(project, `proc_${'f6'.repeat(16)}`), {
+      ...known,
+      id: 'other',
+    })
+    expect(result.current.again).toBe(again)
   })
 
   it('in the person’s browser where there is no conversation to be beside', () => {

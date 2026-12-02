@@ -65,7 +65,7 @@ export const runCardOf = (
   ...(run.taskId !== null && run.taskId === threadTask ? { ownThread: true } : {}),
   ...(run.name == null || run.name === run.command ? {} : { name: run.name }),
   command: run.command,
-  ...(run.url === null ? {} : { url: addressOf(run.url) }),
+  ...(run.url === null ? {} : { url: addressOf(run.url, run.shown) }),
   ...(run.ended === null
     ? {}
     : { ended: { code: run.ended.code, stopped: run.ended.stopped, ...(run.ended.last === null ? {} : { last: run.ended.last }) } }),

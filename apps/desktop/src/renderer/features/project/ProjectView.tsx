@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
-import type { BoardTask, Launch, ThreadItem } from '@althar/contracts'
+import type { BoardTask, ThreadItem } from '@althar/contracts'
 
 import { ProjectHeader, type Pane } from '@althar/ui/chrome'
 import { Behind, DictationTray } from '@althar/ui/composer'
@@ -53,6 +53,7 @@ import { MINUTE, SECOND } from '../../shared/words/time'
 import { UnsentBringIn } from '../elsewhere/UnsentBringIn'
 import { BoardWorkbench, ConversationFace, useThreadHost } from '../../shared/thread/ThreadHost'
 import { takesImages, useAttachments } from '../../shared/composer/useAttachments'
+import type { PageRun } from '../../../main/browser/page'
 import { PageOpenerProvider, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { useFootShown } from '../foot/shown'
@@ -455,7 +456,7 @@ export function ProjectView({
   })
   // A run's page beside the coordinator's conversation says whether its run stopped, and runs it again where it ran.
   const runProject = model.runProject
-  const runAgain = useCallback((launch: Launch) => void runProject(launch.taskId, launch.runnableId ?? null), [runProject])
+  const runAgain = useCallback((run: PageRun) => void runProject(run.taskId, run.runnableId) === undefined, [runProject])
   const pageRuns = useMemo(
     () => (model.coordinator?.launches === undefined ? undefined : { launches: model.coordinator.launches, again: runAgain }),
     [model.coordinator?.launches, runAgain],

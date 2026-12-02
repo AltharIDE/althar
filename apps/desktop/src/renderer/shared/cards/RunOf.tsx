@@ -56,7 +56,12 @@ export function RunOf({
   return (
     <RunCard
       {...runCardOf(run, threadTask)}
-      {...(url === null ? {} : { onOpen: () => opener.run(url) })}
+      {...(url === null
+        ? {}
+        : {
+            onOpen: () =>
+              opener.run(url, { id: run.launchId, shown: run.shown ?? null, taskId: run.taskId, runnableId: run.runnableId ?? null }),
+          })}
       {...(run.ended === null
         ? { onStop: () => onStop(run.launchId) }
         : { onRunAgain: () => onRunAgain(run.taskId, run.runnableId ?? null, ...(run.ref == null ? [] : [refOf(run.ref)])) })}

@@ -22,7 +22,6 @@ import {
   GOAL_LENGTH,
   goalCommand,
   type AttentionRequest,
-  type Launch,
   type ProjectWorker,
   type Service,
   type TaskAction,
@@ -140,6 +139,7 @@ import { useLineComments } from './outputs/useLineComments'
 import { canHold, ChangeTeam, useTeamed } from '../team/Team'
 import { presses, type TaskModel } from './useTask'
 import { chooseFace, chosenFaces } from './chosenFaces'
+import type { PageRun } from '../../../main/browser/page'
 import { PageOpenerProvider, useOpener } from '../browser/opener'
 import { Foot } from '../foot/Foot'
 import { pages } from '../browser/pages'
@@ -692,7 +692,11 @@ export function TaskView({
   const showTalk = useCallback(() => setFace('talk'), [setFace])
   // A run's page beside it says whether its run stopped, and runs it again where it ran.
   const runProject = model.runProject
-  const runAgain = useCallback((launch: Launch) => void runProject(launch.runnableId ?? null), [runProject])
+  // Its own run again, its card in this thread; another task's runs from the page itself.
+  const runAgain = useCallback(
+    (run: PageRun) => run.taskId === taskId && void runProject(run.runnableId) === undefined,
+    [runProject, taskId],
+  )
   const taskLaunches = model.snapshot?.task.launches
   const pageRuns = useMemo(
     () => (taskLaunches === undefined ? undefined : { launches: taskLaunches, again: runAgain }),

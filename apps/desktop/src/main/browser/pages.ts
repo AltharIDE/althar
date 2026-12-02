@@ -66,7 +66,7 @@ import {
   WORLD_EVAL,
 } from './drive'
 import type { Found } from './driving'
-import type { WorkerTunnels } from './workerTunnels'
+import type { RunKnown, WorkerTunnels } from './workerTunnels'
 import { allowed, askedOf, blockedFile, downloadOffered, navigation, popUp, type Verdict } from './guards'
 import type { PageKey, PageLine, PageMove, PagePin, PageState, Pointed } from './page'
 import { cropOf, type Picked, pickedOf, scaled } from './picked'
@@ -134,7 +134,7 @@ export interface PagesOptions {
   /** How long things take for an agent driving a page: a test sets its own. */
   readonly pace?: Pace
   /** The tunnels to runs on workers a page opens through (workerTunnels.ts); without them, a run on a worker doesn't open here. */
-  readonly tunnels?: Pick<WorkerTunnels, 'is' | 'reach' | 'secretFor' | 'runOf'>
+  readonly tunnels?: Pick<WorkerTunnels, 'is' | 'reach' | 'heading' | 'secretFor' | 'runOf' | 'release'>
 }
 
 interface Page {
@@ -221,6 +221,7 @@ const sessionFor = (
     made.webRequest.onBeforeSendHeaders((details, answer) => {
       const secret = tunnels.secretFor({
         url: details.url,
+        owner: owner.id,
         resourceType: details.resourceType,
         frameUrl: details.frame?.url ?? null,
         referrer: details.referrer,
@@ -722,7 +723,10 @@ export const startPages = (options: PagesOptions) => {
       // The refs the agent holds are of the page as it was before it slept.
       made.refsDocument = -1
       made.viewport = woke.viewport
-      if (woke.address !== '') void made.contents.loadURL(woke.address).catch(() => undefined)
+      if (woke.address !== '') {
+        options.tunnels?.heading(owner.id, woke.address)
+        void made.contents.loadURL(woke.address).catch(() => undefined)
+      }
     }
     return made
   }
@@ -1151,7 +1155,7 @@ export const startPages = (options: PagesOptions) => {
     const held = present === null ? null : heldUp(present, call)
     if (held !== null) return { error: held }
     // A run on a worker opens through its tunnel, at the tunnel's own address.
-    const url = options.tunnels?.is(call.url) === true ? await options.tunnels.reach(call.url).catch(() => null) : call.url
+    const url = options.tunnels?.is(call.url) === true ? await options.tunnels.reach(owner.id, call.url).catch(() => null) : call.url
     if (url === null) return { error: words.noTunnel }
     const typed = typedAddress(url)
     if (typed === null) return { error: words.notAnAddress }
@@ -1171,6 +1175,7 @@ export const startPages = (options: PagesOptions) => {
         page.leftUnsaved = false
         const mark = page.logs.mark()
         page.line = null
+        options.tunnels?.heading(owner.id, typed)
         await within(
           page.contents.loadURL(typed).catch(() => undefined),
           pace.load,
@@ -1207,6 +1212,17 @@ export const startPages = (options: PagesOptions) => {
   /** Back, forward, again or stop, as the bar does it. */
   const going = (page: Page, goTo: PageMove) => {
     const history = page.contents.navigationHistory
+    // A move of the bar's sends the page where it goes: to a tunnel it opened, too.
+    const at = history.getActiveIndex?.() ?? -1
+    const to =
+      goTo === 'reload'
+        ? page.contents.getURL()
+        : goTo === 'back'
+          ? history.getEntryAtIndex?.(at - 1)?.url
+          : goTo === 'forward'
+            ? history.getEntryAtIndex?.(at + 1)?.url
+            : undefined
+    if (to !== undefined) options.tunnels?.heading(page.owner.id, to)
     if (goTo === 'back' && history.canGoBack()) history.goBack()
     if (goTo === 'forward' && history.canGoForward()) history.goForward()
     if (goTo === 'reload') page.contents.reload()
@@ -1728,7 +1744,7 @@ export const startPages = (options: PagesOptions) => {
 
   return {
     /** Opens an address beside an owner's conversation: typed, a link, or a run's. Says why not where it isn't a web page. */
-    open: (ownerId: string, address: string): PageState | null => {
+    open: (ownerId: string, address: string, run?: RunKnown): PageState | null => {
       const owner = ownerOf(ownerId)
       if (owner === null) return null
       const page = pageOf(owner)
@@ -1736,7 +1752,7 @@ export const startPages = (options: PagesOptions) => {
       const tunnels = options.tunnels
       if (tunnels?.is(address) === true) {
         page.line = null
-        void tunnels.reach(address).then(
+        void tunnels.reach(owner.id, address, run).then(
           (reached) => void page.contents.loadURL(reached).catch(() => undefined),
           () => said(page, { kind: 'failed', host: '' }),
         )
@@ -1752,6 +1768,8 @@ export const startPages = (options: PagesOptions) => {
       else if (verdict.kind === 'sign-in') goOutside(page, verdict, typed)
       else {
         page.line = null
+        // Typed, a tunnel's own address goes there as Althar sent it.
+        options.tunnels?.heading(owner.id, typed)
         void page.contents.loadURL(typed).catch(() => undefined)
       }
       return stateOf(page)
@@ -1849,6 +1867,7 @@ export const startPages = (options: PagesOptions) => {
       if (page === null || page.panel === null) return null
       if (page.contents.getURL() !== address) {
         if (navigation(address).kind !== 'go') return null
+        options.tunnels?.heading(ownerId, address)
         const loaded = await page.contents.loadURL(address).then(
           () => true,
           () => false,
@@ -1901,6 +1920,7 @@ export const startPages = (options: PagesOptions) => {
       asleep.delete(ownerId)
       const page = live(ownerId)
       if (page !== null) close(page)
+      options.tunnels?.release(ownerId)
       if (clearsAt(options.keep(), 'closed')) await clearSession(owner)
     },
     /** One owner's cookies and storage, at the person's word. */
@@ -1931,6 +1951,7 @@ export const startPages = (options: PagesOptions) => {
           const page = pages.get(owner.id)
           const slept = asleep.delete(owner.id)
           if (page === undefined && !slept) continue
+          options.tunnels?.release(owner.id)
           try {
             if (page !== undefined) close(page)
           } catch {

@@ -10,7 +10,7 @@ import { useServices } from '../../data/Services'
 import { useRunOutput } from '../../shared/cards/RunOf'
 import { addressOf } from '../../shared/tasks/running'
 import type { RunContent } from '../../shared/thread/thread'
-import { usePageOpener } from '../browser/opener'
+import { runOpenedOf, usePageOpener } from '../browser/opener'
 import { footShown, useFootShown } from './shown'
 import { type FootStore, type FootTerminal, footStoreOf } from './store'
 import s from './Foot.module.css'
@@ -165,7 +165,7 @@ export function Foot({ projectId, taskId, where, onHelp, onRunAgain }: FootProps
                   launch={run}
                   phase={phaseOf(run, now)}
                   store={store}
-                  onOpen={(url) => opener.run(url)}
+                  onOpen={(url) => opener.run(url, runOpenedOf(run))}
                   onHelp={() => {
                     // The drawer covers the composer: down first, then the prompt there.
                     store.lower()
