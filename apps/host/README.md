@@ -476,7 +476,7 @@ From `apps/host`:
 
 ```sh
 bun run check
-bun run test tests/vault.test.ts tests/home.test.ts --maxWorkers=1
+bun run test tests/service/vault.test.ts tests/home/home.test.ts --maxWorkers=1
 bun run test tests/process.test.ts --maxWorkers=1
 ```
 

@@ -5,8 +5,8 @@ import { join } from 'node:path'
 
 import { c } from 'tar'
 
-import type { HostOptions } from '../options'
-import { privateDirectory, writePrivate } from '../privateFiles'
+import type { HostOptions } from '../config/options'
+import { privateDirectory, writePrivate } from '../config/privateFiles'
 import { assembleBundle, assembleWorkerBundle, type BundleSource, type WorkerPart } from './bundle'
 import { releaseInfo } from './info'
 import { httpsURL, releaseIdentity, verifyRelease, type ReleaseManifest } from './release'

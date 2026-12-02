@@ -21,7 +21,7 @@ export interface WorkerAgent {
 }
 
 /**
- * The worker's check of itself, as its setup ends and after each sign-in (apps/host/src/workerCheck.ts): whether its
+ * The worker's check of itself, as its setup ends and after each sign-in (apps/host/src/worker/workerCheck.ts): whether its
  * agents' sandbox starts, and where not why with the command an administrator runs to let it; each signed-in agent
  * started once, or why it couldn't. `allowed`: what came of allowing the sandbox with sudo, where it was tried.
  */
@@ -38,7 +38,7 @@ export interface WorkerCheck {
 export type WorkerReachResult = 'answered' | 'no-answer' | 'refused' | 'no-route' | 'no-name' | 'not-home' | 'rejected' | 'failed'
 
 /**
- * Whether a worker reaches its home, as the worker found it (apps/host/src/workerReach.ts): a worker calls its home, on
+ * Whether a worker reaches its home, as the worker found it (apps/host/src/worker/workerReach.ts): a worker calls its home, on
  * the addresses the home gave it, so only it can say. Each address with what came back, and its own network.
  */
 export interface WorkerReach {

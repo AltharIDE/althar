@@ -1,11 +1,11 @@
 import { defineConfig, loadEnv } from 'vite-plus'
 import { testing } from '@althar/testing/vitest'
-import { releaseLicenses } from './scripts/release-licenses'
+import { releaseLicenses } from './scripts/releaseLicenses'
 
 /*
  * The public ids of Althar's own apps on code hosts, for a home's sign-in by a code the person types in any browser, from
  * the environment or apps/host/.env; the release workflow gives the repository variables of the same names. None is a
- * secret. A home leaves out Linear's and Trello's, whose browser comes back to the computer it runs on (src/home.ts).
+ * secret. A home leaves out Linear's and Trello's, whose browser comes back to the computer it runs on (src/home/home.ts).
  */
 const env = loadEnv('production', import.meta.dirname, 'ALTHAR_')
 const signIn = {

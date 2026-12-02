@@ -18,7 +18,7 @@ import { Instance } from './Instance'
 
 export type Need = Omit<ToolNeed, 'installs'>
 
-/** The tools a worker installs itself (apps/host/src/workerTools.ts). */
+/** The tools a worker installs itself (apps/host/src/worker/workerTools.ts). */
 export const INSTALLED_BY_WORKER: ReadonlySet<string> = new Set(['bun', 'node', 'pnpm', 'uv'])
 
 type Read = (path: string) => Promise<string | undefined>
