@@ -77,7 +77,12 @@ const heard = (refused: ForbiddenMove) => {
   const listening = (globalThis as { [HEARD]?: Array<string> })[HEARD]
   listening?.push(refused.message)
   const file = process.env.ALTHAR_REFUSED_MOVES
-  if (file !== undefined && file !== '') appendFileSync(file, `${refused.message.replaceAll('\n', ' ')}\n`)
+  if (file === undefined || file === '') return
+  try {
+    appendFileSync(file, `${refused.message.replaceAll('\n', ' ')}\n`)
+  } catch {
+    // A home already taken away as its app closes: the refusal still dies where the move was made, which fails the spec.
+  }
 }
 
 /** Dies again with a move refused under the tests the cause holds, so a catch lets it through; else nothing. */

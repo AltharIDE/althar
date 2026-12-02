@@ -134,16 +134,16 @@ const refusedIn = (file: string): ReadonlyArray<string> => {
 /**
  * Fails the spec that made a move its lifecycle doesn't draw, as the unit tests' setup does: once the app has closed,
  * however it closed, softly, so what else failed is said too. Outside a spec, as Playwright closes an app it left
- * open, there is none to fail.
+ * open, there is none to fail, and the file is left as it is.
  */
 const failRefused = (file: string) => {
-  const refused = refusedIn(file)
-  if (refused.length === 0) return
   try {
     test.info()
   } catch {
     return
   }
+  const refused = refusedIn(file)
+  if (refused.length === 0) return
   expect.soft(refused, 'Moves the app’s runtime refused, which their lifecycles don’t draw').toEqual([])
 }
 
