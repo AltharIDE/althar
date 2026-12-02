@@ -314,16 +314,20 @@ Its first slices start beside Phase 1.
   Its third slice: what only Runs still took from Live. The person's words
   are owed in the transaction that accepts them (`Sessions.send`), by their
   input, and the start of a turn that carries them in the one that records
-  its prompt sent (`sessionTurns.ts`), by its turn, only while the turn
-  still runs; one over or stopped by then is done with nothing given
-  (`forgo`). Each is an end of its own kind, given to Runs with turns' and
+  its prompt sent (`sessionTurns.ts`), by its turn, in one step with what
+  it gives that nothing interrupts, only while the turn still runs; one
+  over or stopped by then is done with nothing given (`forgo`). Their word
+  is only what they sent from a window or a paired device (`personsWord`):
+  a socket's message, shown in the thread, answers nothing, as it did
+  before. Each is an end of its own kind, given to Runs with turns' and
   sessions' ends, one at a time in the order they came: the words close a
   waiting lead's card, answering the calls open as they were sent, and
   release its wait on something outside; the turn carries its step on.
   After a restart the words do the same, which is safe twice, and a turn
   they started that Althar's stop cut short before its step went on has
   that step carried on as a restart carries on one at work, once it has a
-  place. The connection, a fresh reading of an account's plan and an agent
+  place: only where its session ended as the runtime closed, or was found
+  live after a crash, never where the person stopped it. The connection, a fresh reading of an account's plan and an agent
   trying its service again mid-turn are what happens now: none is in the
   record, and what waits for them is looked at again as Althar starts, so
   nothing is owed; Runs hears them in its stall watch's loop, its one on
@@ -335,16 +339,17 @@ Its first slices start beside Phase 1.
   stopped, `restored` reading the wait left on its thread as one Althar's
   stop cut short. Now, given again, it lets that wait go where no session
   came on the thread since; `restored` leaves a thread whose session's end
-  is still owed; and an end as the runtime closes owes nothing, as a
-  restart carries it on itself. The coordinator's card for a draft whose
+  is still owed, read once a look through the index of what is claimed;
+  and an end as the runtime closes owes nothing, as a restart carries it
+  on itself. The coordinator's card for a draft whose
   plan never came was posted with the draft already, outside its
   transaction: it is posted in the transaction that makes the draft now
   (`card`), once however often its command is given, so a restart has it
   whatever became of its turn's end, which only reads it again. And a `run`
   loop takes from its queue through the registry (`loop.take`), which marks
   what it took in the step that takes it: `settle` never finds a loop idle
-  with work waiting in its queue, or taken and not yet in its round. The six
-  loops that took from a queue do; FollowUps still forks each end by name,
+  with work waiting in its queue, or taken and not yet in its round. The
+  seven loops that took from a queue do; FollowUps still forks each end by name,
   as its order, not to avoid the gap. Left: a call closed other than one
   set aside and answered, which owes nothing; a turn a stop cut short,
   which owes nothing, so Changes' hold and push at launch
