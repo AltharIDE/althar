@@ -224,10 +224,9 @@ export const PlanUsage = Schema.Struct({ accounts: Schema.Array(AccountUsage), e
 export type PlanUsage = typeof PlanUsage.Type
 
 /**
- * When finished tasks' folders go (ADR-056): by how each task ended
- * (`smart`: a review's at once, a merged change's after 3 days, a done
- * task's after a week, an abandoned one's after 2 weeks, sooner when space
- * runs low), one wait for all, or only when the person cleans up.
+ * When finished tasks' folders go (ADR-056): as each task finishes
+ * (`smart`, unless something still needs its folder), one wait for all, or
+ * only when the person cleans up.
  */
 export const FolderWait = Schema.Literals(['smart', 'day', 'week', 'month', 'never'])
 export type FolderWait = typeof FolderWait.Type

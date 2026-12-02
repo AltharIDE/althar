@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { rmdir, stat, statfs } from 'node:fs/promises'
+import { rmdir, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import type { FolderHeld, FolderKind, FolderWait, FoldersFreed, TaskFolders } from '@althar/contracts'
@@ -20,47 +20,54 @@ import { ChangedSinceSeen, FolderStayed, TaskRefused } from '../../kit/errors/er
 import { contained } from '../../store/instance/failures'
 import { KEPT, taskThreadOf, withFolder } from '../../workspace/worktrees/bringBack'
 import { git, uncommittedFiles } from '../../kit/git/git'
+import { evidencePaths } from '../../store/artifacts/evidence'
 import { Instance } from '../../store/instance/instance'
 import { quickIn } from '../../workspace/tasks/kinds'
 import { Launches } from '../../workspace/launches/launches'
 import { Terminals } from '../../workspace/launches/terminals'
 import { change, fact, timestamp } from '../../store/records/records'
 import { reviewCopyOf } from '../../workspace/worktrees/reviewCopy'
+import { diskOf } from '../../workspace/worktrees/room'
 import { Sessions } from '../../sessions/sessions'
 import { addItem } from '../../store/threads/threads'
 
 /*
  * Finished tasks' folders, removed to free the disk (ADR-056). A task is
- * finished once it is in Settled: done or abandoned, and not a merged one
- * with commits after its pull request. Its folders go after a wait that
- * suits how it ended, as the person chose: Smart to start, a review's at
- * once, a merged change's after 3 days, a done task's after a week, an
- * abandoned one's after 2 weeks, and any of them sooner when the disk runs
- * low; or one wait for all; or only when the person cleans up. The wait
- * runs from the latest of when it settled, when its screen was opened and
- * when its folder was opened from Althar.
+ * finished once it is in Settled: merged, done or abandoned, and not a
+ * merged one with commits after its pull request. Its folders go as it
+ * finishes, Smart, unless the person chose to keep them a while (a day, a
+ * week, a month) or until they clean up. The wait runs from the latest of
+ * when it settled, when its screen was opened and when its folder was
+ * opened from Althar. A folder that is gone already, as one removed by hand,
+ * is marked so the same way.
  *
- * Nothing that exists only in a folder goes by itself: a folder with
- * changes not committed, an abandoned change's commits pushed nowhere,
- * something running from it, or opened in an editor within the day, or one
- * git can't read, is held back, and the person can still remove it by hand,
- * but while something runs from it. What holds a folder is asked again just
- * before it goes, while nothing can start on its thread, bring it back, open
- * it or start running from it (`withFolder`); by hand, it stays where more
- * would be lost with it than the person was told. A folder goes only once
- * its last commit is kept under `refs/althar/kept/<workspace>`, so its
- * changes still read and it comes back from there (`workspace/worktrees/bringBack.ts`), and
- * counts as gone only once nothing of it is left; its branch stays. An idle
- * lead still held on it stops first. Its thread says it went, as a line.
+ * Only what may still be needed keeps a folder: something running from it
+ * or coming back into it, files not committed that never left it (a picture
+ * handed as evidence did: Althar keeps its own copy), git not being able to
+ * read it, or its being opened in an editor within the day. Its commits never
+ * keep it: they stay on its branch, and its last one under
+ * `refs/althar/kept/<workspace>`. An artifact's own chat keeps its folder
+ * while the artifact is there: its canvas's files are drawn there. The person
+ * can still remove a held folder by hand, but while something runs from it.
+ * What holds a folder is asked again just before it goes, while nothing can
+ * start on its thread, bring it back, open it or start running from it
+ * (`withFolder`); by hand, it stays where more would be lost with it than the
+ * person was told. A folder goes only once its last commit is kept, so its
+ * changes still read and it comes back from there
+ * (`workspace/worktrees/bringBack.ts`), and counts as gone only once nothing
+ * of it is left; its branch stays. An idle lead still held on it stops first.
+ * Its thread says it went, as a line. The task's own folder, around its
+ * repositories' worktrees, goes once nothing is left in it but what agents'
+ * tools keep there (`LEFT_BY_TOOLS`), as do those left so from before.
  *
  * What each folder takes on the disk, and what holds it, is measured in
  * the background as Settings asks, and kept a while. A sweep runs a while
- * after Althar starts, every hour after, and at once when the person
+ * after Althar starts, every few minutes after, and at once when the person
  * chooses another wait.
  */
 
-/** Smart's waits, in days, by how a task ended. */
-const SMART: Readonly<Record<FolderKind, number>> = { review: 0, merged: 3, done: 7, abandoned: 14 }
+/** Smart's waits, in days, by how a task ended: each goes as it finishes, since it comes back by itself when it is needed. */
+const SMART: Readonly<Record<FolderKind, number>> = { review: 0, merged: 0, done: 0, abandoned: 0 }
 
 /** The other choices' waits, in days, whatever the task. */
 const WAITS: Readonly<Record<Exclude<FolderWait, 'smart'>, number>> = { day: 1, week: 7, month: 30, never: Infinity }
@@ -68,7 +75,7 @@ const WAITS: Readonly<Record<Exclude<FolderWait, 'smart'>, number>> = { day: 1, 
 /** How long a folder waits, in days, for a task that ended so. */
 export const waitDays = (wait: FolderWait, kind: FolderKind) => (wait === 'smart' ? SMART[kind] : WAITS[wait])
 
-/** Below this share of the disk free, Smart removes finished tasks' folders whatever their wait, the oldest first, until there is this much. */
+/** Below this share of the disk free, finished tasks' folders go whatever their wait, the oldest first, until there is this much. */
 export const LOW = 0.1
 export const ROOMY = 0.15
 
@@ -78,9 +85,25 @@ const OPENED = Duration.toMillis(Duration.days(1))
 /** How long what a folder takes and what holds it are kept before Settings measures them again. */
 const KEPT_FOR = Duration.toMillis(Duration.minutes(10))
 
-/** When the first sweep runs after Althar starts, and how often after. */
+/** When the first sweep runs after Althar starts, and how often after: a task's folder goes within minutes of its agents stopping. */
 export const FIRST_SWEEP = Duration.minutes(2)
-export const EVERY_SWEEP = Duration.hours(1)
+export const EVERY_SWEEP = Duration.minutes(5)
+
+/**
+ * What agents' tools keep in a task's own folder, around its repositories' worktrees, as they start there: their state,
+ * never anyone's work. A task's folder holding nothing else goes once its worktrees have. Althar's own (`.althar`) holds
+ * the files the person sent its lead, which are copies.
+ */
+const LEFT_BY_TOOLS: ReadonlySet<string> = new Set([
+  '.althar',
+  '.claude',
+  '.codex',
+  '.cursor',
+  '.gemini',
+  '.opencode',
+  '.playwright-mcp',
+  '.DS_Store',
+])
 
 const KEY = 'folder_wait'
 
@@ -97,8 +120,6 @@ interface Workspace {
   readonly projectId: ProjectId
   readonly path: string
   readonly access: string
-  readonly branched: number
-  readonly baseCommit: string | null
   readonly repository: string
   /** Put back from removal, and not set up again yet. */
   readonly comingBack: number
@@ -111,7 +132,6 @@ interface Candidate {
   readonly title: string
   readonly project: string
   readonly kind: FolderKind
-  readonly quick: boolean
   readonly settledAt: string
   /** When its wait runs from, in milliseconds. */
   readonly clock: number
@@ -137,8 +157,11 @@ interface Facts {
   readonly at: number
 }
 
-/** What would be lost with a folder, the gravest first: files not committed, then what git can't read, then commits pushed nowhere. */
-const GRAVITY: ReadonlyArray<FolderHeld['why']> = ['uncommitted', 'unreadable', 'unpushed']
+/**
+ * What would be lost with a folder, the gravest first: files not committed, then what git can't read. Commits pushed
+ * nowhere aren't: they stay on its branch, and its last one is kept, so an older client's `unpushed` is never said.
+ */
+const GRAVITY: ReadonlyArray<FolderHeld['why']> = ['uncommitted', 'unreadable']
 
 /** What holds a folder, the gravest where several do: something running from it, then what would be lost with it, then its being opened lately. */
 const holdOf = (running: boolean, lost: FolderHeld | null, opened: boolean): FolderHeld | null =>
@@ -217,19 +240,6 @@ const sizeOf = (paths: ReadonlyArray<string>) =>
         })
       })
 
-/** The disk a folder is on, in bytes: its size and what is free; null where it can't be read. */
-export const diskOf = (path: string) =>
-  Effect.promise(() =>
-    statfs(path).then(
-      (stats) => ({
-        total: stats.blocks * stats.bsize,
-        free: stats.bavail * stats.bsize,
-        used: (stats.blocks - stats.bfree) * stats.bsize,
-      }),
-      () => null,
-    ),
-  )
-
 /** The device a path is on, which tells two disks apart where one is mounted inside the other; null where it can't be read. */
 export const deviceOf = (path: string) =>
   Effect.promise(() =>
@@ -294,16 +304,18 @@ const keep = (checkout: string, ref: string) =>
   })
 
 /**
- * Removes a folder once nothing is left in it: the task's own, beside its
- * repositories' worktrees. What Althar keeps there of its own, the files the
- * person sent its lead (`.althar/attachments`, ADR-064), goes with it.
+ * Removes a folder once nothing is left in it but what agents' tools keep
+ * there (`LEFT_BY_TOOLS`): the task's own, beside its repositories'
+ * worktrees. What Althar keeps there of its own, the files the person sent
+ * its lead (`.althar/attachments`, ADR-064), goes with it, as does what an
+ * agent's tool kept there as it started in it (`.claude`, `.playwright-mcp`).
  */
 const eraseEmpty = (path: string) =>
   Effect.gen(function* () {
-    const own = join(path, '.althar')
-    const alone = yield* Effect.try(() => existsSync(own) && readdirSync(path).length === 1).pipe(Effect.orElseSucceed(() => false))
-    if (alone) yield* cleanUp(own, "what Althar kept in a finished task's folder")
-    // Only an empty folder goes: one something else is in, or that went already, stays as it is, by design and unlogged.
+    const left = yield* Effect.try(() => readdirSync(path)).pipe(Effect.orElseSucceed(() => null))
+    // One something else is in, or that went already, stays as it is, by design and unlogged.
+    if (left === null || left.some((name) => !LEFT_BY_TOOLS.has(name))) return
+    for (const name of left) yield* cleanUp(join(path, name), "what agents' tools kept in a finished task's folder")
     // oxlint-disable-next-line althar/one-removal
     yield* Effect.ignore(Effect.tryPromise(() => rmdir(path)))
   })
@@ -377,11 +389,13 @@ export class FolderCleanup extends Context.Service<
             (SELECT t.id FROM threads t WHERE t.task_id = k.id AND t.kind = 'task' ORDER BY t.created_at, t.rowid LIMIT 1) AS thread_id
           FROM tasks k JOIN projects p ON p.id = k.project_id
           WHERE k.state IN ('done', 'abandoned') AND k.settled_at IS NOT NULL AND p.archived_at IS NULL
+            -- An artifact's own chat keeps its folder while the artifact is there: its canvas's files are drawn there.
+            AND NOT (k.artifact_chat = 1 AND EXISTS (SELECT 1 FROM canvases c WHERE c.id = k.artifact_canvas_id AND c.archived_at IS NULL))
             AND EXISTS (SELECT 1 FROM workspaces w WHERE w.task_id = k.id AND w.device_id = ${instance.deviceId} AND w.state = 'ready' AND w.kind IS NULL
               AND w.made_by IS NULL)
           ORDER BY k.settled_at DESC, k.id`
         const workspaces = yield* sql<Workspace>`
-          SELECT w.id, w.task_id, w.project_id, w.path, w.access, w.branched_at IS NOT NULL AS branched, w.base_commit, l.path AS repository,
+          SELECT w.id, w.task_id, w.project_id, w.path, w.access, l.path AS repository,
             (w.access = 'write' AND w.cleaned_at IS NOT NULL AND w.setup IS NULL) AS coming_back
           FROM workspaces w
           JOIN tasks k ON k.id = w.task_id
@@ -402,7 +416,6 @@ export class FolderCleanup extends Context.Service<
             title: task.title,
             project: task.project,
             kind,
-            quick: task.quick === 1,
             settledAt: task.settledAt,
             clock: Math.max(Date.parse(task.settledAt), task.seenAt === null ? 0 : Date.parse(task.seenAt), opened ?? 0),
             opened,
@@ -431,33 +444,23 @@ export class FolderCleanup extends Context.Service<
 
       /**
        * What of what is in a task's folders would be lost with them, the
-       * gravest where several repositories differ: changes not committed,
-       * what git can't read, or an abandoned change's commits pushed nowhere.
+       * gravest where several repositories differ: changes not committed, or
+       * what git can't read. A picture its lead handed as evidence, or showed
+       * in its thread, isn't lost: Althar keeps its own copy.
        */
       const lostWith = (candidate: Candidate) =>
         Effect.gen(function* () {
           const found: Array<FolderHeld> = []
+          const handed = yield* evidencePaths(candidate.taskId).pipe(Effect.orElseSucceed(() => () => false))
           for (const workspace of candidate.workspaces) {
             if (workspace.access !== 'write' || !existsSync(workspace.path)) continue
             const changed = yield* uncommittedFiles(workspace.path).pipe(Effect.option)
-            if (changed._tag === 'None') found.push({ why: 'unreadable', count: null })
-            else if (changed.value.length > 0) found.push({ why: 'uncommitted', count: changed.value.length })
-            else if (candidate.kind === 'abandoned' && !candidate.quick && workspace.branched === 1) {
-              const ahead = yield* git(
-                workspace.path,
-                'rev-list',
-                '--count',
-                'HEAD',
-                '--not',
-                ...(workspace.baseCommit === null ? [] : [workspace.baseCommit]),
-                '--remotes',
-                '--glob=refs/althar/pushed/*',
-              ).pipe(
-                Effect.map(Number),
-                Effect.orElseSucceed(() => 0),
-              )
-              if (ahead > 0) found.push({ why: 'unpushed', count: ahead })
+            if (changed._tag === 'None') {
+              found.push({ why: 'unreadable', count: null })
+              continue
             }
+            const kept = changed.value.filter((file) => !handed(workspace.path, file))
+            if (kept.length > 0) found.push({ why: 'uncommitted', count: kept.length })
           }
           const gravest = GRAVITY.find((why) => found.some((one) => one.why === why))
           if (gravest === undefined) return null
@@ -636,6 +639,8 @@ export class FolderCleanup extends Context.Service<
               yield* terminals.closeAll(now.projectId, now.taskId)
               // Measured again, as it is now: what it holds may have changed since it was listed.
               const bytes = yield* sizeOfAll(now)
+              // Gone already, as one deleted by hand: only marked so, with nothing said of Althar removing it.
+              const there = now.workspaces.some((workspace) => existsSync(workspace.path))
               yield* removeFolders(now, why === 'hand' && lost?.why === 'unreadable', why, bytes, actorId)
               facts.delete(now.taskId)
               // What its lead kept to run goes with its worktree: it ran what was on its branch.
@@ -643,7 +648,7 @@ export class FolderCleanup extends Context.Service<
                 .dropCleanedUp(now.taskId)
                 .pipe(Effect.catchCause((cause) => Effect.logWarning('Could not drop what a finished task kept to run', cause)))
               const thread = yield* taskThreadOf(now.taskId)
-              if (thread !== null)
+              if (thread !== null && (there || why === 'hand'))
                 yield* addItem({ projectId: thread.projectId, threadId: thread.id }, 'notice', {
                   source: 'runtime',
                   severity: 'info',
@@ -692,16 +697,42 @@ export class FolderCleanup extends Context.Service<
           return { freed: Math.max(measured, onDisk), failed } satisfies FoldersFreed
         })
 
+      /** Task folders found gone or kept: asked once each while Althar runs. */
+      const lookedAt = new Set<string>()
+
+      /**
+       * The folders of finished tasks whose worktrees all went, left with nothing in them but what agents' tools kept there,
+       * as those before folders' own went with them: removed as the last worktree's would be. One with anything else in it
+       * stays, as does one another tool made.
+       */
+      const leftovers = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const rows = yield* sql<{ path: string }>`
+          SELECT DISTINCT w.path FROM workspaces w JOIN tasks k ON k.id = w.task_id
+          WHERE w.device_id = ${instance.deviceId} AND w.state = 'cleaned' AND w.kind IS NULL AND w.made_by IS NULL
+            AND k.state IN ('done', 'abandoned')
+            AND NOT EXISTS (SELECT 1 FROM workspaces o WHERE o.task_id = w.task_id AND o.device_id = w.device_id AND o.state != 'cleaned')`
+        for (const row of rows) {
+          const folder = dirname(row.path)
+          if (lookedAt.has(folder)) continue
+          lookedAt.add(folder)
+          if (existsSync(folder)) yield* eraseEmpty(folder)
+        }
+      })
+
       const sweep = one.withPermits(1)(
         Effect.gen(function* () {
+          yield* leftovers.pipe(
+            Effect.catchCause((cause) => Effect.logWarning('Could not look at finished tasks’ folders left behind', cause)),
+          )
           const chosen = yield* wait
           if (chosen === 'never') return
           const now = yield* Clock.currentTimeMillis
           const oldest = (yield* candidates).toSorted((a, b) => a.clock - b.clock)
           const up = oldest.filter((candidate) => candidate.clock + waitDays(chosen, candidate.kind) * DAY <= now)
           yield* removeAll(yield* free(up, 'wait', chosen), instance.systemId)
-          if (chosen !== 'smart') return
-          // Smart makes room when the disk runs low: the oldest finished folders first, whatever their wait, until there is enough.
+          // A wait the person chose gives way when the disk runs low: the oldest finished folders first, whatever their wait, until
+          // there is enough. Smart's folders went as their tasks finished, but those something held.
           // One disk for the whole pass, where new tasks' folders go as it begins, measured and stopped on that disk alone, whatever
           // the person chooses meanwhile; and only folders on that disk, by its device, since removing one elsewhere frees nothing
           // here, as one made before the person chose another place, or on a disk mounted inside this one.

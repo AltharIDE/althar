@@ -20,7 +20,7 @@ const crossed = (code: SentCode) => Schema.decodeUnknownSync(ErrorCode)(Schema.e
 describe('every code', () => {
   it('has its sentences pinned: each why, each fact left out, and each shape of its facts', () => {
     const listed = listedCodes()
-    assert.lengthOf(listed, 23)
+    assert.lengthOf(listed, 24)
     for (const { tag, facts } of listed) {
       const pinned = PINNED_SENTENCES.filter(({ code }) => code._tag === tag).map(({ code }) => code as Readonly<Record<string, unknown>>)
       assert.isNotEmpty(pinned, `${tag} has no pinned sentence`)

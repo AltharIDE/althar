@@ -20,6 +20,7 @@ import {
   AlreadyDelivered,
   EffortUnchanged,
   type GitFailed,
+  type NoRoom,
   ModelUnchanged,
   NoSession,
   NotFound,
@@ -156,7 +157,7 @@ export class Sessions extends Context.Service<
        * worker in the background, the thread saying for whom, and this answers at once, with no session id yet.
        */
       readonly waitsAside?: boolean
-    }): Effect.Effect<string, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
+    }): Effect.Effect<string, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | NoRoom | TaskRefused | Failure>
     /**
      * Starts the agent last on the thread again, on the model and effort it
      * had, for what waits in its queue: false, and nothing started, where no
@@ -164,7 +165,7 @@ export class Sessions extends Context.Service<
      */
     startLast(
       threadId: string,
-    ): Effect.Effect<boolean, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
+    ): Effect.Effect<boolean, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | NoRoom | TaskRefused | Failure>
     /**
      * Tries the thread's last turn again, as the person asked, where it
      * failed (ADR-060): what they said in it goes again, with what waits
@@ -176,7 +177,7 @@ export class Sessions extends Context.Service<
     tryAgain(
       threadId: string,
       byPerson?: boolean,
-    ): Effect.Effect<boolean, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
+    ): Effect.Effect<boolean, SessionRunning | NotFound | UnknownAgent | SessionFailed | GitFailed | NoRoom | TaskRefused | Failure>
     /** Whether Try again can act now: the same rule the window uses for its error's action. */
     retryable(threadId: string): Effect.Effect<boolean, SqlError.SqlError>
     /**
@@ -317,7 +318,7 @@ export class Sessions extends Context.Service<
       readonly accountId?: string
       /** The person switched, not Althar: the new agent's first turn is theirs, and goes on at once (ADR-037). */
       readonly byPerson?: boolean
-    }): Effect.Effect<string, NotFound | UnknownAgent | SessionFailed | GitFailed | TaskRefused | Failure>
+    }): Effect.Effect<string, NotFound | UnknownAgent | SessionFailed | GitFailed | NoRoom | TaskRefused | Failure>
     /** Stops the turn running, if there is one; the session waits for what comes next. */
     interrupt(threadId: string, by?: 'person', background?: boolean): Effect.Effect<void, NoSession>
     /** Stops the thread's session, after ending its turn. */

@@ -16,13 +16,15 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
 import { Deferred, Effect, Fiber, Layer } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { attachmentsIn } from '../../../src/kit/files/attachments'
 import { bringBack, folderOf, KEPT } from '../../../src/workspace/worktrees/bringBack'
-import { deviceOf, diskOf, FolderCleanup, goneWords, ownedBytes, sizeWords, waitDays } from '../../../src/workflow/tasks/folderCleanup'
+import { deviceOf, FolderCleanup, goneWords, ownedBytes, sizeWords, waitDays } from '../../../src/workflow/tasks/folderCleanup'
+import { diskOf } from '../../../src/workspace/worktrees/room'
 import { RuntimeConfig } from '../../../src/store/instance/config'
 import { Instance } from '../../../src/store/instance/instance'
 import { Launches } from '../../../src/workspace/launches/launches'
@@ -32,16 +34,18 @@ import { reviewCopyOf } from '../../../src/workspace/worktrees/reviewCopy'
 import { Sessions } from '../../../src/sessions/sessions'
 import * as Runtime from '../../../src/runtime'
 import { Setups } from '../../../src/workspace/launches/setups'
+import { addItem } from '../../../src/store/threads/threads'
 import { Tasks } from '../../../src/workflow/tasks/tasks'
 import type { ToolAccess } from '../../../src/agents/tools/toolServer'
 import { callTool, repository, ROOMY_DISK, runtime, until } from '../../support/support'
 
 /*
- * Finished tasks' folders (ADR-056): one goes once its wait is up, keeping
- * its branch and the commit it was at, and its task still reads what it
- * changed; one with work only in it is held back, and goes by hand; Clean
- * up takes what nothing holds, whatever its wait; the person's choice of
- * wait is kept; and a folder that went comes back as its task reopens.
+ * Finished tasks' folders (ADR-056): one goes as its task finishes, or once
+ * the wait the person chose is up, keeping its branch and the commit it was
+ * at, and its task still reads what it changed; one with work only in it is
+ * held back, and goes by hand; Clean up takes what nothing holds, whatever
+ * its wait; the person's choice of wait is kept; and a folder that went
+ * comes back as its task reopens.
  */
 
 const withCleanup = () => Queries.layer.pipe(Layer.provideMerge(runtime()))
@@ -66,6 +70,13 @@ const windows = process.platform === 'win32'
 const LONG = `node -e "setTimeout(() => {}, 60000)"`
 
 const person = Effect.map(Instance, (instance) => instance.personId)
+
+/** The person's choice of wait, kept as Settings keeps it, without the sweep a change of it starts. */
+const keepFor = (wait: 'day' | 'week' | 'month') =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    yield* sql`INSERT INTO settings (key, value, updated_at) VALUES ('folder_wait', ${wait}, ${new Date().toISOString()})`
+  })
 
 /** A task in a new repository, with a file committed on its branch, settled `days` ago as `state`; `before` changes the repository first. */
 const finished = (state: 'done' | 'abandoned', days: number, title = 'Add a retry', before?: (root: string) => void) =>
@@ -126,7 +137,7 @@ const measured = Effect.gen(function* () {
 })
 
 describe('finished tasks’ folders', () => {
-  it.live('removes a merged task’s folder once its wait is up, keeping its branch and its last commit, and says so', () =>
+  it.live('removes a merged task’s folder as it finishes, keeping its branch and its last commit, and says so', () =>
     Effect.gen(function* () {
       const task = yield* finished('done', 4)
       // Files the person sent its lead go with it: in its worktree, and in the folder that holds a task's several.
@@ -139,7 +150,7 @@ describe('finished tasks’ folders', () => {
       assert.strictEqual(git(task.root, 'rev-parse', `refs/heads/${task.branch}`), task.head)
       assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.workspaceId}`), task.head)
       const [line] = yield* folderLines(task.threadId)
-      assert.match(line?.title ?? '', /^Folder removed 3 days after the task finished/)
+      assert.match(line?.title ?? '', /^Folder removed as the task finished/)
       // What it changed still reads, from its repository.
       const queries = yield* Queries
       const snapshot = yield* queries.thread(task.threadId, {})
@@ -157,9 +168,10 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
-  it.live('leaves a folder whose wait isn’t up, and Clean up takes it', () =>
+  it.live('leaves a folder whose wait the person chose isn’t up, and Clean up takes it', () =>
     Effect.gen(function* () {
       const task = yield* finished('done', 1)
+      yield* keepFor('week')
       const cleanup = yield* FolderCleanup
       yield* cleanup.sweep
       assert.isTrue(existsSync(task.worktree))
@@ -259,16 +271,46 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
-  it.live('holds back an abandoned change whose commits were pushed nowhere', () =>
+  it.live('removes an abandoned change’s folder though its commits were pushed nowhere: they stay on its branch', () =>
     Effect.gen(function* () {
-      const task = yield* finished('abandoned', 20)
-      yield* (yield* FolderCleanup).sweep
-      assert.isTrue(existsSync(task.worktree))
-      const listed = yield* measured
+      const task = yield* finished('abandoned', 0)
       assert.deepStrictEqual(
-        listed.folders.map((folder) => [folder.kind, folder.held]),
-        [['abandoned', { why: 'unpushed', count: 1 }]],
+        (yield* measured).folders.map((folder) => [folder.kind, folder.held]),
+        [['abandoned', null]],
       )
+      yield* (yield* FolderCleanup).sweep
+      assert.isFalse(existsSync(task.worktree))
+      assert.strictEqual(git(task.root, 'rev-parse', `refs/heads/${task.branch}`), task.head)
+      assert.strictEqual(git(task.root, 'rev-parse', `${KEPT}${task.workspaceId}`), task.head)
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('removes a folder whose only files not committed are pictures its lead handed as evidence', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 0)
+      mkdirSync(join(task.worktree, '.althar', 'evidence'), { recursive: true })
+      writeFileSync(join(task.worktree, '.althar', 'evidence', 'after.png'), 'png')
+      writeFileSync(join(task.worktree, 'before.png'), 'png')
+      // Handed with its step's result, and shown in the thread: Althar keeps its own copies of both.
+      const thread = { projectId: task.projectId as ProjectId, threadId: task.threadId }
+      yield* addItem(thread, 'step_result', {
+        step: 'implement',
+        summary: 'Built it.',
+        evidence: [{ kind: 'screenshot', caption: 'After', path: '.althar/evidence/after.png', worktree: task.worktree }],
+      })
+      yield* addItem(thread, 'pictures', {
+        pictures: [{ caption: 'Before', path: 'before.png', worktree: task.worktree }],
+      })
+      // A file of its own it never handed still holds it.
+      writeFileSync(join(task.worktree, 'notes.md'), 'mine\n')
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(task.worktree))
+      assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'uncommitted', count: 1 })
+      rmSync(join(task.worktree, 'notes.md'))
+      yield* cleanup.sweep
+      assert.isFalse(existsSync(task.worktree))
+      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
     }).pipe(Effect.provide(withCleanup())),
   )
 
@@ -284,6 +326,62 @@ describe('finished tasks’ folders', () => {
     }).pipe(Effect.provide(withCleanup())),
   )
 
+  it.live('keeps the folder of an artifact’s own chat while the artifact is there, and lets it go once it is archived', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 0)
+      const sql = yield* SqlClient.SqlClient
+      const canvasId = `cnv_${'a'.repeat(32)}`
+      yield* sql`INSERT INTO canvases (id, project_id, name, title, kind, created_by_actor_id, created_at)
+        VALUES (${canvasId}, ${task.projectId}, 'login-flow', 'Login flow', 'html', ${yield* person}, ${new Date().toISOString()})`
+      yield* sql`UPDATE tasks SET artifact_chat = 1, artifact_canvas_id = ${canvasId} WHERE id = ${task.taskId}`
+      const cleanup = yield* FolderCleanup
+      yield* cleanup.sweep
+      assert.isTrue(existsSync(task.worktree))
+      assert.deepStrictEqual((yield* cleanup.list).folders, [])
+      yield* sql`UPDATE canvases SET archived_at = ${new Date().toISOString()} WHERE id = ${canvasId}`
+      yield* cleanup.sweep
+      assert.isFalse(existsSync(task.worktree))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('marks a folder deleted by hand gone, saying nothing of Althar removing it', () =>
+    Effect.gen(function* () {
+      const task = yield* finished('done', 0)
+      git(task.root, 'worktree', 'remove', '--force', task.worktree)
+      yield* (yield* FolderCleanup).sweep
+      assert.strictEqual((yield* stateOf(task.workspaceId))?.state, 'cleaned')
+      assert.deepStrictEqual(yield* folderLines(task.threadId), [])
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
+  it.live('removes a finished task’s own folder left with only what agents’ tools keep there, as one from before', () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient
+      const shell = yield* finished('done', 0, 'Left a shell')
+      const kept = yield* finished('done', 0, 'Left a note')
+      // One an Althar from before left: its worktree went, marked so, and its folder stayed with its tools' state in it.
+      const old = yield* finished('done', 0, 'Gone long since')
+      git(old.root, 'worktree', 'remove', '--force', old.worktree)
+      yield* sql`UPDATE workspaces SET state = 'cleaned', cleaned_at = ${new Date().toISOString()} WHERE id = ${old.workspaceId}`
+      // Agents started in the task's folder, around its worktree: their tools left their state there.
+      const tools = (folder: string) => {
+        mkdirSync(join(folder, '.claude'), { recursive: true })
+        writeFileSync(join(folder, '.claude', 'settings.local.json'), '{}')
+        mkdirSync(join(folder, '.playwright-mcp'), { recursive: true })
+        writeFileSync(join(folder, '.playwright-mcp', 'console.log'), 'log')
+      }
+      for (const task of [shell, kept, old]) tools(dirname(task.worktree))
+      writeFileSync(join(dirname(kept.worktree), 'notes.md'), 'mine\n')
+      yield* (yield* FolderCleanup).sweep
+      assert.isFalse(existsSync(dirname(shell.worktree)))
+      assert.isFalse(existsSync(dirname(old.worktree)))
+      // Something else in it is someone's: the folder stays, with all in it, though its worktree went.
+      assert.isFalse(existsSync(kept.worktree))
+      assert.isTrue(existsSync(join(dirname(kept.worktree), 'notes.md')))
+      assert.isTrue(existsSync(join(dirname(kept.worktree), '.claude', 'settings.local.json')))
+    }).pipe(Effect.provide(withCleanup())),
+  )
+
   it.live('makes room when the disk runs low, the oldest finished folder first, whatever its wait, until there is enough', () => {
     // 5% free until the older folder goes, then half.
     let watched: string | null = null
@@ -295,6 +393,7 @@ describe('finished tasks’ folders', () => {
     return Effect.gen(function* () {
       const older = yield* finished('done', 2, 'Older')
       const newer = yield* finished('done', 1, 'Newer')
+      yield* keepFor('week')
       watched = older.worktree
       yield* (yield* FolderCleanup).sweep
       assert.isFalse(existsSync(older.worktree))
@@ -314,6 +413,7 @@ describe('finished tasks’ folders', () => {
         Effect.succeed(path.startsWith(other) ? { total: 1000, free: 50, used: 950 } : { total: 1000, free: 900, used: 100 })
       return Effect.gen(function* () {
         const before = yield* finished('done', 2, 'Made before the move')
+        yield* keepFor('week')
         const config = (yield* RuntimeConfig) as { worktreeRoot: string }
         config.worktreeRoot = other
         yield* (yield* FolderCleanup).sweep
@@ -340,6 +440,7 @@ describe('finished tasks’ folders', () => {
       return Effect.gen(function* () {
         const older = yield* finished('done', 2, 'Older')
         const newer = yield* finished('done', 1, 'Newer')
+        yield* keepFor('week')
         watched = older.worktree
         config = (yield* RuntimeConfig) as { worktreeRoot: string }
         yield* (yield* FolderCleanup).sweep
@@ -355,6 +456,7 @@ describe('finished tasks’ folders', () => {
     Effect.gen(function* () {
       const older = yield* finished('done', 60, 'Old enough to remove')
       const newer = yield* finished('done', 1, 'Still recent')
+      yield* keepFor('week')
       const cleanup = yield* FolderCleanup
       yield* cleanup.sweep
       assert.isFalse(existsSync(older.worktree))
@@ -462,8 +564,7 @@ describe('finished tasks’ folders', () => {
       const task = yield* finished('abandoned', 3)
       const cleanup = yield* FolderCleanup
       const person = yield* Effect.map(Instance, (instance) => instance.personId)
-      // Its commit pushed nowhere holds it back; by hand it goes.
-      yield* cleanup.remove(task.taskId, { why: 'unpushed', count: 1 }, person)
+      yield* cleanup.remove(task.taskId, null, person)
       assert.isFalse(existsSync(task.worktree))
       yield* (yield* Tasks).reopen({ envelope: yield* Runtime.envelope('task.reopen', {}), taskId: task.taskId })
       assert.isTrue(existsSync(join(task.worktree, 'retry.ts')))
@@ -808,7 +909,7 @@ describe('a removed folder coming back', () => {
       assert.strictEqual(git(task.worktree, 'rev-parse', 'HEAD'), task.head)
       assert.deepStrictEqual(
         (yield* folderLines(task.threadId)).map((line) => line.title.split(' · ')[0]),
-        ['Folder removed 3 days after the task finished', 'Folder back from its branch'],
+        ['Folder removed as the task finished', 'Folder back from its branch'],
       )
       yield* sessions.stop(task.threadId)
     }).pipe(Effect.provide(withCleanup())),
@@ -887,12 +988,13 @@ describe('a removed folder set up again', () => {
     Effect.gen(function* () {
       const task = yield* finished('abandoned', 3)
       const cleanup = yield* FolderCleanup
-      yield* cleanup.remove(task.taskId, { why: 'unpushed', count: 1 }, yield* person)
+      yield* cleanup.remove(task.taskId, null, yield* person)
       assert.isTrue(yield* bringBack(task.taskId, yield* person))
       assert.strictEqual(yield* folderOf(task.taskId), 'returning')
+      assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'running', count: null })
       yield* (yield* Setups).ready(task.taskId)
       assert.isUndefined(yield* folderOf(task.taskId))
-      assert.deepStrictEqual((yield* measured).folders[0]?.held, { why: 'unpushed', count: 1 })
+      assert.deepStrictEqual((yield* measured).folders[0]?.held, null)
     }).pipe(Effect.provide(withCleanup())),
   )
 })
@@ -901,7 +1003,7 @@ describe('the words for a folder going', () => {
   it('says how long it waited, by how the task ended and the choice', () => {
     assert.deepStrictEqual(
       (['review', 'merged', 'done', 'abandoned'] as const).map((kind) => waitDays('smart', kind)),
-      [0, 3, 7, 14],
+      [0, 0, 0, 0],
     )
     assert.strictEqual(waitDays('month', 'review'), 30)
     assert.strictEqual(waitDays('never', 'merged'), Infinity)

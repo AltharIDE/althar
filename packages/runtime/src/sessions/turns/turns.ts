@@ -12,7 +12,7 @@ import { COMPACT, contextFull } from '../briefs/compact'
 import { Agents, type RuntimeConfig } from '../../store/instance/config'
 import { coordinatorFolder } from '../../workspace/worktrees/coordinatorFolder'
 import { coordinatorNews, modelNamer } from '../briefs/coordinatorNews'
-import type { GitFailed, NoSession, NotFound, TaskRefused } from '../../kit/errors/errors'
+import type { GitFailed, NoRoom, NoSession, NotFound, TaskRefused } from '../../kit/errors/errors'
 import { contained } from '../../store/instance/failures'
 import type { FollowUps, Owed, TurnEnd, TurnStart } from '../../store/records/followUps'
 import { git } from '../../kit/git/git'
@@ -130,7 +130,7 @@ export interface SessionTurnsDependencies {
     options?: { restoreFolders?: boolean },
   ) => Effect.Effect<
     ThreadContext,
-    SqlError.SqlError | GitFailed | NotFound | Schema.SchemaError | RowNotFound | RevisionConflict | TaskRefused,
+    SqlError.SqlError | GitFailed | NoRoom | NotFound | Schema.SchemaError | RowNotFound | RevisionConflict | TaskRefused,
     SqlClient.SqlClient | RuntimeConfig | Ledger | SecureRandom.SecureRandom | Instance
   >
   readonly notingListening: (running: Running) => Effect.Effect<void>

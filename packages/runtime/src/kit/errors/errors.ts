@@ -453,6 +453,16 @@ export class FolderStayed extends Schema.TaggedError<FolderStayed>()('FolderStay
   path: Schema.String,
 }) {}
 
+/**
+ * A task's folder that wasn't made, as the disk it goes on hasn't the room for it: what is free there and about what it
+ * needs, in bytes (workspace/worktrees/room.ts). Said before git starts, so it never fails halfway with git's own words.
+ */
+export class NoRoom extends Schema.TaggedError<NoRoom>()('NoRoom', {
+  path: Schema.String,
+  free: Schema.Number,
+  needed: Schema.Number,
+}) {}
+
 /** gh or glab didn't get to say whether it is signed in: it timed out, or couldn't be started. */
 export class CliUnanswered extends Schema.TaggedError<CliUnanswered>()('CliUnanswered', {
   tool: Schema.String,
