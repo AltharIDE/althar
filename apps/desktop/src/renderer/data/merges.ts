@@ -5,7 +5,7 @@ import { type BoardTask, type ChangeSummary, queuedToMerge } from '@althar/contr
 import type { MergeStanding } from '@althar/ui/primitives'
 
 import { messageOf } from './client'
-import { useServices } from './services'
+import { useServices } from './Services'
 
 // Whether a task is in its merge queue is the one rule every place, the runtime's count too, reads it by.
 export { queuedToMerge, shownChangeOf, shownQueued } from '@althar/contracts'

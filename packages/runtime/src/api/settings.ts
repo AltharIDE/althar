@@ -4,17 +4,17 @@ import { Effect } from 'effect'
 import type { SecureRandom } from 'effect/crypto'
 import { SqlClient } from 'effect/sql'
 
-import { Automations } from '../Automations'
-import { Changes } from '../Changes'
-import { coAuthorLine, coAuthorOn, setCoAuthor } from '../credit'
-import { plansAndReviewsOf, newProjectDefaultsOf, setPlansAndReviews, setNewProjectDefaults } from '../plansAndReviews'
-import { reviewSeal, setReviewSeal, setReviewSealStyle } from '../pullRequestReview'
-import { FolderCleanup } from '../FolderCleanup'
-import type { Instance } from '../Instance'
-import { Busy } from '../Busy'
-import { SettingsTools } from '../SettingsTools'
-import { postTeamReviews, runOutside, sendMidTurn, setPostTeamReviews, setRunOutside, setSendMidTurn } from '../Reviews'
-import { setShipRoute, shipRouteSetting } from '../shipRoute'
+import { Automations } from '../workflow/tasks/automations'
+import { Changes } from '../workflow/changes/changes'
+import { coAuthorLine, coAuthorOn, setCoAuthor } from '../connections/codeHosts/credit'
+import { plansAndReviewsOf, newProjectDefaultsOf, setPlansAndReviews, setNewProjectDefaults } from '../policy/plansAndReviews'
+import { reviewSeal, setReviewSeal, setReviewSealStyle } from '../workflow/changes/pullRequestReview'
+import { FolderCleanup } from '../workflow/tasks/folderCleanup'
+import type { Instance } from '../store/instance/instance'
+import { Busy } from '../workflow/busy/busy'
+import { SettingsTools } from '../coordinator/tools/settingsTools'
+import { postTeamReviews, runOutside, sendMidTurn, setPostTeamReviews, setRunOutside, setSendMidTurn } from '../workflow/reviews/reviews'
+import { setShipRoute, shipRouteSetting } from '../workflow/runs/shipRoute'
 import {
   declinePresetOffer,
   BUILT_IN,
@@ -26,10 +26,10 @@ import {
   resetPreset,
   savePreset,
   tunePreset,
-} from '../presets'
-import { Plans } from '../Plans'
-import { presetModels } from '../presetModels'
-import { usableModels } from '../usableModels'
+} from '../agents/models/presets'
+import { Plans } from '../workflow/plans/plans'
+import { presetModels } from '../agents/models/presetModels'
+import { usableModels } from '../agents/models/usableModels'
 import type { ApiKit } from './kit'
 
 /**

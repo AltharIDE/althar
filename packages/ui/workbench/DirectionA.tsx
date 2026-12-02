@@ -5,9 +5,9 @@ import { WindowButtons } from '../src/chrome/WindowButtons/WindowButtons'
 import { Button } from '../src/primitives/Button/Button'
 import { IconButton } from '../src/primitives/IconButton/IconButton'
 import { Menu } from '../src/primitives/Menu/Menu'
-import { cx } from '../src/lib/cx'
+import { cx } from '../src/lib/dom/cx'
 import type { Computer, ComputerId } from './data'
-import { type Answers, ComputerChip, ComputerHome, ComputerItems, type Link, nameOf, ProjectScreen, waitingOf } from './parts'
+import { type Answers, ComputerChip, ComputerHome, ComputerItems, type Link, nameOf, ProjectScreen, waitingOf } from './Parts'
 import s from './workbench.module.css'
 
 /*

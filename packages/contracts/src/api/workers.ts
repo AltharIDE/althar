@@ -6,7 +6,7 @@ import {
   WorkerPreviewRun,
   WorkerPreviewSocketData,
   WorkerPreviewSocketId,
-} from '../workerPreview'
+} from '../workers/workerPreview'
 import {
   WorkerFile,
   WorkerFileRequest,
@@ -15,7 +15,7 @@ import {
   WorkerSnapshotChunkRequest,
   WorkerSnapshotId,
   WorkerSnapshotRequest,
-} from '../workerSnapshot'
+} from '../workers/workerSnapshot'
 import { call, ClientAuthority, command, stream } from './rpc'
 import { AgentsAtOnce, AtOnceCount } from './settings'
 

@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { PR_416, GITHUB } from '../../fixtures/outputs'
-import { OPUS } from '../../fixtures/models'
+import { PR_416, GITHUB } from '../../fixtures/work/outputs'
+import { OPUS } from '../../fixtures/world/models'
 import { ChangeState, CheckState } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'
 import { MergeButton } from '../../primitives/MergeButton/MergeButton'

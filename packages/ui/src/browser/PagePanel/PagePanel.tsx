@@ -2,7 +2,7 @@ import { type ReactNode, type Ref, useState } from 'react'
 import { flushSync } from 'react-dom'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { IconButton } from '../../primitives/IconButton/IconButton'

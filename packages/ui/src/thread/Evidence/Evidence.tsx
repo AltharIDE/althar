@@ -1,6 +1,6 @@
 import { EvidenceKind } from '../../foundations/vocabulary'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Caret, Disclosure, DisclosureTrigger, Fold } from '../../primitives/Fold/Fold'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Markdown } from '../Markdown/Markdown'

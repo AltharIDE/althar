@@ -3,7 +3,7 @@ import type { DeviceKey } from '@althar/transport-node'
 import { HttpsHomeTarget } from '@althar/contracts'
 import { Effect, Option } from 'effect'
 
-import type { RemoteHome, SshHomeTarget } from '../../homes'
+import type { RemoteHome, SshHomeTarget } from '../../homes/homes'
 import type { HostStatus } from './controller'
 
 export interface HomeProcess {

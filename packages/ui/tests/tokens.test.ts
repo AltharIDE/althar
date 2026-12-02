@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { EASE_OUT, MOTION, SCALE } from '../src/lib/motion'
+import { EASE_OUT, MOTION, SCALE } from '../src/lib/motion/motion'
 
 /*
  * The colour tokens, light and dark, as files: dark is a full second set

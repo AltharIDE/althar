@@ -4,9 +4,9 @@ import { pathToFileURL } from 'node:url'
 import { chromium } from '@playwright/test'
 import sharp from 'sharp'
 
-import { BANNERS } from '../src/banners'
-import { write } from '../src/files'
-import { BORE, SECTION } from '../src/geometry'
+import { BANNERS } from '../src/pages/banners'
+import { write } from '../src/pack/files'
+import { BORE, SECTION } from '../src/drawing/geometry'
 
 const page = resolve(import.meta.dirname, '../banners/printed.html')
 

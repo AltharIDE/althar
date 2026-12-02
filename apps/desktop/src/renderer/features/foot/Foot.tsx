@@ -6,10 +6,10 @@ import { RunConsole } from '@althar/ui/thread'
 import { TerminalView } from '@althar/ui/terminal'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import { useServices } from '../../data/services'
-import { useRunOutput } from '../../shared/RunOf'
-import { addressOf } from '../../shared/running'
-import type { RunContent } from '../../shared/thread'
+import { useServices } from '../../data/Services'
+import { useRunOutput } from '../../shared/cards/RunOf'
+import { addressOf } from '../../shared/tasks/running'
+import type { RunContent } from '../../shared/thread/thread'
 import { usePageOpener } from '../browser/opener'
 import { footShown, useFootShown } from './shown'
 import { type FootStore, type FootTerminal, footStoreOf } from './store'
@@ -17,9 +17,8 @@ import s from './Foot.module.css'
 
 /*
  * The project's status line along the foot of its screen and its tasks'
- * (decisions: workspaces-and-runs, Terminals): there once the project runs
- * something or a terminal is open, so a screen where nothing runs is as it
- * was. A press raises the drawer on a run's output, with its ways (open,
+ * (decisions: workspaces-and-runs, Terminals): there while it is shown, with
+ * a way to start a terminal where nothing runs yet. A press raises the drawer on a run's output, with its ways (open,
  * stop, run again, help me fix it, a terminal where it ran), or on a
  * terminal. Ctrl+` opens a terminal, in the task's worktree on a task's
  * screen, else the project's repository, or raises the last one, or lowers
@@ -139,7 +138,7 @@ export function Foot({ projectId, taskId, where, onHelp, onRunAgain }: FootProps
       ...(one.exited === null ? {} : { code: one.exited.code }),
     })),
   ]
-  if (!shown || items.length === 0) return null
+  if (!shown) return null
   const chosenId = state.raised ? state.chosen?.id : undefined
   const run = state.chosen?.kind === 'run' ? state.launches.find((one) => one.id === state.chosen?.id) : undefined
   const terminal = state.chosen?.kind === 'terminal' ? state.terminals.find((one) => one.id === state.chosen?.id) : undefined

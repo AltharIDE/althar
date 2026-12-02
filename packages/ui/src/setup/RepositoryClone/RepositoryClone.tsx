@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-import type { RootProps } from '../../lib/props'
-import { cx } from '../../lib/cx'
+import type { RootProps } from '../../lib/dom/props'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../../primitives/Button/Button'
 import { Heading, type HeadingLevel } from '../../primitives/Heading/Heading'
 import { Menu, MenuItem, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../primitives/Menu/Menu'

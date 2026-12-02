@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-import { MERIDIAN, PROJECTS } from '../fixtures/chrome'
-import { OPUS } from '../fixtures/models'
+import { MERIDIAN, PROJECTS } from '../fixtures/home/chrome'
+import { OPUS } from '../fixtures/world/models'
 import { ProjectSwitcher } from '../chrome/ProjectSwitcher/ProjectSwitcher'
 import { RoomSwitch } from '../chrome/RoomSwitch/RoomSwitch'
 import { TitleBar } from '../chrome/TitleBar/TitleBar'

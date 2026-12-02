@@ -1,11 +1,11 @@
-// Run by tests/gitIsolation.test.ts, with its working folder and temporary folder inside a task's worktree: what a
+// Run by tests/setup/gitIsolation.test.ts, with its working folder and temporary folder inside a task's worktree: what a
 // test of Althar's does when the repository it made for itself isn't one (its `git init` failed).
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { identify, isolateGit, setConfig } from '../../src/git.ts'
+import { identify, isolateGit, setConfig } from '../../src/setup/git.ts'
 
 isolateGit()
 

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Button } from '../Button/Button'
 import { Field, FieldError } from '../Field/Field'
 import s from './NoteForm.module.css'

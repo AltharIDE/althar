@@ -8,8 +8,8 @@
    SITE_URL serves the site from another origin (a staging domain); by
    default it is SITE, althar.ai. */
 
-import { readFile, rm, writeFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { SITE } from '../src/content/facts'
@@ -23,7 +23,7 @@ const origin = (process.env.SITE_URL || SITE).replace(/\/+$/, '')
 if (!/^https?:\/\/[^/]+$/.test(origin))
   throw new Error(`SITE_URL must be an origin like https://example.com, got "${process.env.SITE_URL}"`)
 
-const entry = (await import(pathToFileURL(resolve(ssr, 'entry-server.js')).href)) as typeof import('../src/entry-server')
+const entry = (await import(pathToFileURL(resolve(ssr, 'entryServer.js')).href)) as typeof import('../src/entryServer')
 
 /*
  * A lazy page's chunk and its stylesheets aren't in the shell: without them
@@ -76,7 +76,7 @@ const lazyHead = (module: string | undefined): string => {
 const fill = (html: string, body: string, head: string) =>
   html.replace('<div id="app"></div>', `<div id="app">${body}</div>`).replace('</head>', `${head}</head>`)
 
-/** / is index.html, and /shifts is shifts.html: Cloudflare serves each at its path, with no trailing slash. */
+/** / is index.html, /shifts is shifts.html and /docs/agents docs/agents.html: Cloudflare serves each at its path, with no trailing slash. */
 const fileOf = (path: string) => resolve(dist, path === '/' ? 'index.html' : `.${path}.html`)
 
 const written: string[] = []
@@ -85,6 +85,7 @@ for (const page of Object.values(entry.PAGE_META)) {
   // The enterprise page is a 3D scene drawn on a canvas, kept out of search: it opens in the browser, as before.
   const body = path === '/enterprise' ? '' : await entry.render(path)
   const html = entry.withMeta(shell, page, origin, entry.structuredData(path, origin))
+  await mkdir(dirname(fileOf(path)), { recursive: true })
   await writeFile(fileOf(path), fill(html, body, lazyHead(LAZY[path])))
   written.push(path)
 }

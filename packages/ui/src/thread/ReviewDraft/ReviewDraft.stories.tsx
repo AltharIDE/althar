@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { POSTED_REVIEW, REVIEW_DRAFT } from '../../fixtures/reviews'
+import { POSTED_REVIEW, REVIEW_DRAFT } from '../../fixtures/thread/reviews'
 import { Outside, ReviewDraftState, ReviewVerdict } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'

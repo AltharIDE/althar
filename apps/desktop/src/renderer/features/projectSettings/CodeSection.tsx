@@ -3,7 +3,7 @@ import { BrandMark } from '@althar/ui/foundations'
 import { Button, LinkButton } from '@althar/ui/primitives'
 import { ControlLine, EmptyState, SettingGroup, SettingList, SettingRow, TrackerBinding } from '@althar/ui/setup'
 
-import { productBrand, productName } from '../../shared/products'
+import { productBrand, productName } from '../../shared/words/products'
 import { type Opening, openingFor } from '../connections/ConnectDialog'
 import { serviceOfProduct } from '../connections/ways'
 import { text as frontText, trackerIdOf, type Tracker } from '../project/front'

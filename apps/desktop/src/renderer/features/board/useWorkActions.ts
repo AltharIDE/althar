@@ -4,10 +4,10 @@ import { ApiError, type AlwaysScope, type BoardTask } from '@althar/contracts'
 
 import { messageOf, type OnePress, type StuckAnswer } from '../../data/client'
 import { useMerge, useMerging } from '../../data/merges'
-import { useServices } from '../../data/services'
-import { unmovedWhy } from '../../shared/calls'
-import { headsOf } from '../../shared/mergeHere'
-import { planIt } from '../../shared/planIt'
+import { useServices } from '../../data/Services'
+import { unmovedWhy } from '../../shared/calls/calls'
+import { headsOf } from '../../shared/merges/mergeHere'
+import { planIt } from '../../shared/composer/planIt'
 
 /*
  * What the person does from a dock, on the board or the home: answer a call,

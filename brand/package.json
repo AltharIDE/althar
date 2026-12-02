@@ -16,7 +16,7 @@
     "verify": "bun run check && bun run test",
     "export:reels": "bun scripts/reels.ts",
     "export:drawings": "bun scripts/drawings.ts",
-    "seal-glyphs": "bun scripts/seal-glyphs.ts"
+    "seal-glyphs": "bun scripts/sealGlyphs.ts"
   },
   "devDependencies": {
     "@althar/testing": "workspace:*",

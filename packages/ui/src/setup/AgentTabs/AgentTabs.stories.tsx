@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { ACCOUNTS, AGENT_TABS, CODEX_MODELS } from '../../fixtures/setup'
+import { ACCOUNTS, AGENT_TABS, CODEX_MODELS } from '../../fixtures/setup/setup'
 import { Brand } from '../../foundations/brands/brands'
 import { States, statesOn } from '../../storybook/States'
 import { Accounts } from '../Accounts/Accounts'

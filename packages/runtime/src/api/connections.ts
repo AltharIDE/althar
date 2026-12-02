@@ -2,8 +2,8 @@ import { SOCKET_CODE_HOSTS, SOCKET_CODE_SERVICES, type ApiHandlers, codedError }
 import { Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
-import { type ConnectionInfo, Connections } from '../Connections'
-import { Queries } from '../Queries'
+import { type ConnectionInfo, Connections } from '../connections/connections'
+import { Queries } from '../read/queries/queries'
 import type { ApiKit } from './kit'
 
 /**

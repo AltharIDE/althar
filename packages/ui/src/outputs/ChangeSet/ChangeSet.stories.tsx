@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CODEX, GEMINI_PRO, OPUS } from '../../fixtures/models'
+import { CODEX, GEMINI_PRO, OPUS } from '../../fixtures/world/models'
 import {
   CHANGE_BRANCH,
   CHANGE_DRAFT,
@@ -14,7 +14,7 @@ import {
   CHANGE_READY,
   CHANGE_REDIRECTS,
   PR_416,
-} from '../../fixtures/outputs'
+} from '../../fixtures/work/outputs'
 import { States, statesParameters } from '../../storybook/States'
 import { ChangeState, CheckState, ShipFar } from '../../foundations/vocabulary'
 import { Button } from '../../primitives/Button/Button'

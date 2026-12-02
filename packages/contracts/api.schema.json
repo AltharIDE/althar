@@ -2642,6 +2642,18 @@
             }
           ]
         },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "$ref": "#/$defs/AutomationState"
         },
@@ -2981,6 +2993,18 @@
             }
           ]
         },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "schedule": {
           "$ref": "#/$defs/Schedule"
         },
@@ -3061,6 +3085,18 @@
             {
               "enum": [true],
               "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
             },
             {
               "type": "null"
@@ -6816,6 +6852,16 @@
         },
         "position": {
           "$ref": "#/$defs/FeedPosition"
+        },
+        "relays": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RelayNames"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": ["identity", "hostDeviceId", "apiVersion", "appVersion", "position"],
@@ -8398,6 +8444,35 @@
           "additionalProperties": true,
           "properties": {
             "_tag": {
+              "enum": ["DraftChanged"],
+              "type": "string"
+            },
+            "what": {
+              "anyOf": [
+                {
+                  "enum": ["review", "issue", "automation"],
+                  "type": "string"
+                },
+                {
+                  "allOf": [
+                    {
+                      "not": {
+                        "enum": ["review", "issue", "automation"]
+                      }
+                    }
+                  ],
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "required": ["_tag", "what"],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "_tag": {
               "enum": ["SessionRunning"],
               "type": "string"
             }
@@ -8534,6 +8609,7 @@
                       "CantMerge",
                       "NoChangeToOpen",
                       "ChangedSinceSeen",
+                      "DraftChanged",
                       "SessionRunning",
                       "NoSession",
                       "RetryRefused",
@@ -13000,6 +13076,18 @@
         "product": {
           "$ref": "#/$defs/Product"
         },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "$ref": "#/$defs/IssueDraftState"
         },
@@ -17332,6 +17420,18 @@
       "required": ["deviceId", "name", "publicKey", "role", "revision", "createdAt", "revokedAt"],
       "type": "object"
     },
+    "RelayHomeName": {
+      "maxLength": 253,
+      "type": "string"
+    },
+    "RelayNames": {
+      "items": {
+        "$ref": "#/$defs/RelayHomeName"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array"
+    },
     "RepositoryConventions": {
       "additionalProperties": true,
       "properties": {
@@ -17798,6 +17898,18 @@
               },
               "required": ["url", "at"],
               "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
             },
             {
               "type": "null"
@@ -25440,6 +25552,16 @@
                     }
                   ]
                 },
+                "held": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "interrupting": {
                   "type": "boolean"
                 },
@@ -28049,6 +28171,18 @@
           },
           "draftId": {
             "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "draftId"],
@@ -31738,6 +31872,18 @@
           },
           "draftId": {
             "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "draftId"],
@@ -33135,6 +33281,18 @@
                 "type": "null"
               }
             ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": ["commandId", "automationId"],
@@ -34205,7 +34363,7 @@
         "required": ["commandId", "on"],
         "type": "object"
       },
-      "socket": true,
+      "socket": false,
       "success": {
         "type": "null"
       }
@@ -36512,6 +36670,18 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": -9007199254740991,
+                "type": "integer"
               },
               {
                 "type": "null"

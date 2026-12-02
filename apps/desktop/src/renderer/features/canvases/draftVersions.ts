@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo } from 'react'
 import { ApiError, type CanvasDetail } from '@althar/contracts'
 
 import { reads } from '../../data/reads'
-import { useServices } from '../../data/services'
-import { type CanvasSpot, type GatheredComment, markEarlier } from '../../shared/comments'
+import { useServices } from '../../data/Services'
+import { type CanvasSpot, type GatheredComment, markEarlier } from '../../shared/composer/comments'
 
 /** Check versions without holding up the draft's first render. */
 export const useDraftCanvasVersions = (key: string, comments: ReadonlyArray<GatheredComment>) => {

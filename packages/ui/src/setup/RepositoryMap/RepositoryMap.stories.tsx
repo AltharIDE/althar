@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { MAP_HALYARD, MAP_HOSTS, MAP_MERIDIAN } from '../../fixtures/setup'
+import { MAP_HALYARD, MAP_HOSTS, MAP_MERIDIAN } from '../../fixtures/setup/setup'
 import { device } from '../../foundations/device'
 import { Brand } from '../../foundations/brands/brands'
 import { ChangeTarget, HostReach, RepositoryRole } from '../../foundations/vocabulary'

@@ -64,6 +64,9 @@ RUNTIME = {
         "yield* sql`UPDATE runs SET parameters = json_set(parameters, '$.ships.at', ${stop}) WHERE id = ${id}`",
         "yield* sql`UPDATE attention_requests SET state = 'withdrawn' WHERE task_id = ${id}`",
         "yield* sql`UPDATE tasks SET seen_at = ${at} WHERE id = ${id} AND state = 'open'`",
+        "yield* change('external_links', id, { ...set, snapshot: JSON.stringify(seen) })",
+        "yield* change('external_links', id, { listening: 0, updatedAt: at })",
+        "yield* sql`UPDATE external_links SET snapshot = json_set(snapshot, '$.title', ${title}) WHERE id = ${id}`",
     ]),
     'packages/runtime/src/store.test.ts': "import { task } from './Tasks'\nimport { query } from './Queries'",
     # Two forks of their own, one passed to pipe; the registry's own, and a loop started through it, don't count.
@@ -72,16 +75,16 @@ RUNTIME = {
         "yield* look.pipe(Effect.repeat(Schedule.spaced('1 second')), Effect.forkScoped)",
         "yield* background.every('Sweep', every, sweep)",
     ]),
-    'packages/runtime/src/Background.ts': "return Effect.forkIn(work(loop), scope)",
+    'packages/runtime/src/kit/background/background.ts': "return Effect.forkIn(work(loop), scope)",
     # Two listen on Live, one through the service itself; Live's own file, and a module that only says, don't count.
     'packages/runtime/src/heard.ts': "\n".join([
         "const events = yield* live.subscribe",
         "yield* Stream.runForEach((yield* Live).events, heard)",
         "yield* live.publish({ _tag: 'Connection', online })",
     ]),
-    'packages/runtime/src/Live.ts': "subscribe: Effect.map(PubSub.subscribe(pubsub), Stream.fromSubscription),\nevents: live.events",
+    'packages/runtime/src/store/instance/live.ts': "subscribe: Effect.map(PubSub.subscribe(pubsub), Stream.fromSubscription),\nevents: live.events",
     # Two reads on the writer; one given to the readers, a loop started by name, and a read outside the queries don't count.
-    'packages/runtime/src/queries/feed.ts': "\n".join([
+    'packages/runtime/src/read/queries/feed.ts': "\n".join([
         "changesSince: (after, limit) => run(changesSince(after, limit)),",
         "cursor: run(cursor),",
         "thread: (threadId) =>\n  run(\n    onReaders(thread(threadId)),\n  ),",
@@ -141,7 +144,7 @@ FAKE = {
     'packages/runtime/src/briefs.ts': "const settling = `The review found:\\n\\n${found}\\n\\nSettle each: fix what holds.`",
     'packages/provider-adapters/src/refusals.ts': "// What the person declined, said back.\nconst said = `The person declined ${title}. Carry on without it.`",
     # Three reads of those words, by a regex and two searches; a marker, the test's own words and a string it says don't count.
-    'packages/provider-adapters/src/testing/FakeAgent.ts': "\n".join([
+    'packages/provider-adapters/src/testing/fakeAgent.ts': "\n".join([
         "if (text.includes('Settle each') || text.includes('[lead:finish]')) settle()",
         "const resumed = /The person declined|not allowed/.test(text)",
         "if (text.startsWith(\"Carry on without it\") && /\\bpush pls\\b/i.test(text)) push()",
@@ -164,6 +167,7 @@ class Counts(unittest.TestCase):
             'runtime-attention-writers': 1,
             'runtime-task-writers': 1,
             'runtime-run-writers': 1,
+            'runtime-link-snapshot-writers': 2,
             'desktop-client-methods': 0,
             'desktop-cross-feature-imports': 4,
             'desktop-presses-that-wait': 0,
@@ -172,6 +176,7 @@ class Counts(unittest.TestCase):
             'runtime-writer-reads': 2,
             'runtime-uncoded-errors': 0,
             'fake-agent-reads': 0,
+            'structure-exempt-packages': 0,
         })
 
     def test_counts_an_import_of_another_feature_that_goes_out_of_the_features_and_back(self):
@@ -193,8 +198,8 @@ class Counts(unittest.TestCase):
     def test_counts_the_errors_the_runtime_sends_with_no_code(self):
         tree = {
             # Of three reasons the person can put right, two have codes.
-            'packages/runtime/src/words.ts': "export const expected = new Set([\n  'NotFound',\n  'TaskRefused',\n  'NotARepository',\n])",
-            'packages/runtime/src/errorCodes.ts': "switch (tag) { case 'NotFound': return {} }\nconst BARE = ['TaskRefused'] as const",
+            'packages/runtime/src/store/words/words.ts': "export const expected = new Set([\n  'NotFound',\n  'TaskRefused',\n  'NotARepository',\n])",
+            'packages/runtime/src/kit/errors/errorCodes.ts': "switch (tag) { case 'NotFound': return {} }\nconst BARE = ['TaskRefused'] as const",
             # Two made with none, a code only in words among them; one given its code, one made of one, and a comment's, don't count.
             'packages/runtime/src/api/home.ts': "\n".join([
                 "return yield* new ApiError({ reason: 'Invalid', message: 'Say which (one).' })",
@@ -206,6 +211,23 @@ class Counts(unittest.TestCase):
         }
         found = measures.count(measures.Tree(Tree(tree).root))
         self.assertEqual(found['runtime-uncoded-errors'], (3, {'made': 2, 'worded': 1}))
+
+    def test_counts_the_packages_not_moved_into_folders(self):
+        tree = {
+            # Exempt, by its structure table or its layers table; or with no table at all.
+            'packages/domain/package.json': '{}', 'packages/domain/src/index.ts': '',
+            'packages/domain/structure.js': "export const structure = {\n  root: 'packages/domain/src',\n  exempt: true,\n}",
+            'packages/runtime/package.json': '{}', 'packages/runtime/src/index.ts': '',
+            'packages/runtime/layers.js': "export const layers = {\n  root: 'packages/runtime/src',\n  exempt: true,\n  layers: [],\n}",
+            'apps/cli/package.json': '{}', 'apps/cli/src/main.ts': '',
+            # Moved; a comment that says how a table is exempted; no package; no src/.
+            'brand/package.json': '{}', 'brand/src/index.ts': '',
+            'brand/structure.js': "/* Exempt with `exempt: true` until moved. */\nexport const structure = { root: 'brand/src', entries: [] }",
+            'apps/worker/src/main.rs': '',
+            'packages/notes/package.json': '{}',
+        }
+        found = measures.count(measures.Tree(Tree(tree).root))
+        self.assertEqual(found['structure-exempt-packages'], (3, {'packages': ['packages/domain', 'packages/runtime', 'apps/cli']}))
 
     def test_counts_the_methods_the_desktop_client_writes_by_hand(self):
         self.assertEqual(Tree({**RUNTIME, **CLIENT}).count()['desktop-client-methods'], 4)

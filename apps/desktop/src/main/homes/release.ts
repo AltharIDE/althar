@@ -37,7 +37,7 @@ export interface HostRelease {
   readonly unpackedBytes: number
   /**
    * A worker's release without its agents' own programs: its base, which the machine downloads, each program then
-   * coming with its agent's sign-in (apps/host/src/workerAgents.ts). The whole archive above is what goes where the
+   * coming with its agent's sign-in (apps/host/src/worker/workerAgents.ts). The whole archive above is what goes where the
    * machine can't download.
    */
   readonly base?: {

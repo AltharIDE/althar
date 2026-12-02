@@ -9,9 +9,9 @@ import { assert, describe, it } from '@effect/vitest'
 import { Effect, Fiber, Layer, Option, Stream } from 'effect'
 import { RpcClient } from 'effect/rpc'
 
-import { startHost } from '../src/Host'
-import { Secrets } from '../src/Secrets'
-import { fakeAgents, repository, ROOMY } from './support'
+import { startHost } from '../src/host'
+import { Secrets } from '../src/connections/secrets'
+import { fakeAgents, repository, ROOMY } from './support/support'
 
 const commandId = () => `cmd_${randomBytes(16).toString('hex')}`
 

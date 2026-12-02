@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CALLS, QUESTION_CALL, STUCK_CALL } from '../../fixtures/board'
-import { QUESTION_LONG } from '../../fixtures/home'
+import { CALLS, QUESTION_CALL, STUCK_CALL } from '../../fixtures/work/board'
+import { QUESTION_LONG } from '../../fixtures/home/home'
 import { NextStep } from '../../primitives/NextStep/NextStep'
 import { States, statesOn } from '../../storybook/States'
 import { cardStates, laneDecorator } from '../../storybook/lane'

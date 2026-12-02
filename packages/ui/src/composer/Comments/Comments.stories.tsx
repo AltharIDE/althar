@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { COMMENTS } from '../../fixtures/pages'
+import { COMMENTS } from '../../fixtures/thread/pages'
 import { States, statesParameters } from '../../storybook/States'
 import { Composer } from '../Composer/Composer'
 import { CommentCard, CommentChip } from './Comments'

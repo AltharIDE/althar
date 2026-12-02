@@ -1,8 +1,10 @@
 import { Icon } from '@althar/ui/foundations'
-import { useEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 
-import { DOC_GROUPS, groupOf, INSTALLING, type DocPage } from '../content/docs'
+import { DOC_GROUPS, DOC_PAGES, docPage, groupOf, type DocPage } from '../content/docs'
+import { pathOf } from '../content/pages'
 import { cx } from '../lib/cx'
+import { Pathname } from '../lib/pathname'
 import { Bar } from '../shared/Bar'
 import { Footer } from '../shared/footer/Footer'
 import { Nav, NavSpace } from '../shared/Nav'
@@ -18,12 +20,13 @@ import s from './Docs.module.css'
  * site's own nav. The site has no side columns elsewhere (DESIGN.md): the
  * docs are the exception, since they can't be found round without one.
  *
- * One page so far, Installing Althar, at /docs; the contents also hold the
- * repository's own docs, under Building Althar.
+ * Each page is at its own address, prerendered (/docs, /docs/agents), and
+ * this is every one of them, showing the page its address names; the
+ * contents also hold the repository's own docs, under Building Althar.
  */
 
 export function Docs() {
-  const page = INSTALLING
+  const page = docPage(pathOf(useContext(Pathname)))
   const [contents, setContents] = useState(false)
   return (
     <div className={s.page}>
@@ -42,10 +45,13 @@ export function Docs() {
 
       <div className={s.layout}>
         <aside className={s.side}>
-          <Contents here={page} />
+          <div className={s.sideInner}>
+            <Contents here={page} />
+          </div>
         </aside>
         <main id="main" tabIndex={-1} className={s.main}>
           <Article page={page} />
+          <Turn page={page} />
         </main>
         <OnThisPage page={page} />
       </div>
@@ -153,6 +159,32 @@ function Article({ page }: { page: DocPage }) {
         </section>
       ))}
     </article>
+  )
+}
+
+/** The page before and the page after, in the contents' order. */
+function Turn({ page }: { page: DocPage }) {
+  const at = DOC_PAGES.indexOf(page)
+  const before = DOC_PAGES[at - 1]
+  const after = DOC_PAGES[at + 1]
+  if (!before && !after) return null
+  return (
+    <nav className={s.turn} aria-label="Previous and next pages">
+      {before ? (
+        <a href={before.path}>
+          <span>Previous</span>
+          <b>{before.title}</b>
+        </a>
+      ) : (
+        <span />
+      )}
+      {after && (
+        <a href={after.path} className={s.next}>
+          <span>Next</span>
+          <b>{after.title}</b>
+        </a>
+      )}
+    </nav>
   )
 }
 

@@ -37,6 +37,8 @@ export type Act =
     }
   /** Writes a line in this file of its folder and commits it, as a lead commits as it goes. */
   | { readonly commit: string; readonly message?: string }
+  /** Merges this ref into its branch, keeping both sides of each conflict, and commits the merge, as a lead brings it up to date. */
+  | { readonly merge: string }
   /** Ends the turn so; a turn with no end ends as done. */
   | { readonly end: 'cancelled' | 'refusal' | 'max_tokens' }
   /**

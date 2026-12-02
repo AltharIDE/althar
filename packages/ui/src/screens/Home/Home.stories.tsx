@@ -18,8 +18,8 @@ import {
   SINCE_QUIET,
   STUCK,
   TESSERA,
-} from '../../fixtures/home'
-import { MARKED, SEEDS } from '../../fixtures/marks'
+} from '../../fixtures/home/home'
+import { MARKED, SEEDS } from '../../fixtures/world/marks'
 import { ProjectInk } from '../../foundations/ProjectMark/drawing'
 import { TaskStatus } from '../../foundations/vocabulary'
 import { NeedLine, type NeedLineProps } from '../../home/NeedLine/NeedLine'

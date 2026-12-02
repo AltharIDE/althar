@@ -6,8 +6,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { claudeProgram, codexProgram } from '@althar/provider-adapters'
 import { Schema } from 'effect'
 
-import { HostError } from '../errors'
-import { privateDirectory, writePrivate } from '../privateFiles'
+import { HostError } from '../config/errors'
+import { privateDirectory, writePrivate } from '../config/privateFiles'
 
 const Package = Schema.Struct({
   name: Schema.String,

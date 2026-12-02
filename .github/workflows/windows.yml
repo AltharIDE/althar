@@ -54,7 +54,7 @@ jobs:
             echo '*' > "$RUNNER_TEMP/changed"
           fi
       - id: plan
-        run: bun packages/testing/src/select.ts plan windows "$RUNNER_TEMP/changed"
+        run: bun packages/testing/src/ci/select.ts plan windows "$RUNNER_TEMP/changed"
       - id: durations
         if: steps.plan.outputs.any == 'true'
         uses: ./.github/actions/durations
@@ -93,7 +93,7 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: ./.github/actions/electron
-      # A part of the runtime takes its share by the durations every part reads (packages/testing/src/sequencer.ts).
+      # A part of the runtime takes its share by the durations every part reads (packages/testing/src/shards/sequencer.ts).
       - if: contains(toJSON(matrix), '"shard"')
         uses: ./.github/actions/durations
         with:
@@ -101,6 +101,6 @@ jobs:
       - uses: ./.github/actions/flaky/quarantine
       - env:
           PLAN: ${{ toJSON(matrix) }}
-        run: bun packages/testing/src/select.ts run
+        run: bun packages/testing/src/ci/select.ts run
       - if: always()
         uses: ./.github/actions/flaky

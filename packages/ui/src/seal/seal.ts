@@ -1,4 +1,4 @@
-import { LOGO_BORE, LOGO_SECTION } from '../foundations/Logo/Logo.paths'
+import { LOGO_BORE, LOGO_SECTION } from '../foundations/Logo/logoPaths'
 import { type Glyphs, MONO, SANS } from './glyphs'
 
 /*

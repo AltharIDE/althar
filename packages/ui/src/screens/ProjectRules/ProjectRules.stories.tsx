@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { MERIDIAN_COMMANDS, MERIDIAN_KINDS } from '../../fixtures/rules'
+import { MERIDIAN_COMMANDS, MERIDIAN_KINDS } from '../../fixtures/setup/rules'
 import { CommandMatch, PermissionPolicy, RuleKind, RulePlace } from '../../foundations/vocabulary'
 import {
   type AskKind,

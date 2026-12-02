@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { NextStep, NextSteps } from '../../primitives/NextStep/NextStep'
 import { Problem } from '../../primitives/Problem/Problem'
 import b from '../Board/Board.module.css'

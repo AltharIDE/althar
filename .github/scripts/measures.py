@@ -3,10 +3,11 @@
 Each counted measure in .github/measures.json is something a refactor brings down and nothing should bring back up:
 the runtime's import cycles, its json_extract calls, its comparisons of a code host's or an agent's name, its tests
 that sleep on the real clock, the places that write a node attempt's, an attention request's, a task's or a run's
-state, its forks that don't start by name through its registry of background work, its listeners on Live, the
+state or what an external link last saw, its forks that don't start by name through its registry of background work, its listeners on Live, the
 reads in its queries that run on the store's writer, the errors it sends with no code, the places the fake agent reads
 Althar's own words to know what to do, the desktop client's methods written by hand, the window's features' imports of
-each other, and the window's presses that still wait on an answer (docs/decisions/foundations.md, "What CI gates").
+each other, the window's presses that still wait on an answer, and the packages not yet moved into folders, whose
+structure tables are exempt (docs/decisions/foundations.md, "What CI gates" and "How the code is laid out").
 Run on a pull request as merged with main, and on a merge-queue group as it will land, this refuses a count above
 main's baseline, and a baseline the file raises: a pull request may lower a baseline, never raise it. A count below its
 baseline is a warning, which `--update` settles. It reads only the tree and, for the baselines, main's file.
@@ -39,7 +40,7 @@ VALUE_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^'"]*?fr
 ANY_IMPORT = re.compile(r"""(?:^|\n)\s*(?:import|export)\s[^'"]*?from\s*['"](\.[^'"]+)['"]|(?:^|\n)\s*import\s*['"](\.[^'"]+)['"]|\bimport\(\s*['"](\.[^'"]+)['"]\s*\)""")
 JSON_EXTRACT = re.compile(r'\bjson_extract\b', re.I)
 CODE_HOSTS = ('github', 'gitlab', 'bitbucket')
-# The agent registry's ids (packages/provider-adapters/src/registry.ts), and `claude`, the runtime's name for Claude Code.
+# The agent registry's ids (packages/provider-adapters/src/registry/registry.ts), and `claude`, the runtime's name for Claude Code.
 AGENTS = ('claude-code', 'claude', 'codex', 'opencode', 'copilot', 'copilot-direct', 'junie', 'grok', 'kimi', 'mistral-vibe', 'qwen-code',
           'antigravity')
 TEST = re.compile(r'\bit\.(live|effect)(?:\.\w+(?:\([^)]*\))?)?\(')
@@ -49,7 +50,11 @@ STATES = {
     'attention_requests': 'runtime-attention-writers',
     'tasks': 'runtime-task-writers',
     'runs': 'runtime-run-writers',
+    'external_links': 'runtime-link-snapshot-writers',
 }
+# What a write sets that is the table's state: an external link's is what it last saw, its snapshot and the state kept
+# beside it (linkSnapshots.ts).
+STATE_KEYS = {'external_links': 'state|snapshot'}
 CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
 # A move of a row's state along its lifecycle (records.ts), which always writes it.
@@ -65,20 +70,25 @@ PROPERTY = re.compile(r'^\s*[A-Za-z_$][\w$]*\s*:', re.M)
 # An error the runtime makes for a client itself; and where it says the errors the person can put right, and their codes.
 API_ERROR = re.compile(r'\bnew\s+ApiError\(')
 EXPECTED = re.compile(r'\bexport\s+const\s+expected\s*=\s*new\s+Set\(\[(.*?)\]\)', re.S)
-WORDS_FILE = 'words.ts'
-CODES_FILE = 'errorCodes.ts'
+# Each file and folder counted by name is named from the root, so the reorganization's mover rewrites it as it moves
+# (scripts/structure/move.ts).
+WORDS_FILE = 'packages/runtime/src/store/words/words.ts'
+CODES_FILE = 'packages/runtime/src/kit/errors/errorCodes.ts'
 # A fork of the runtime's own, called or passed to pipe; those in the registry that starts background work by name don't count.
 FORK = re.compile(r'\bEffect\.(?:fork(?:Scoped|In|Child|Detach)|runFork(?:With)?)\b')
-REGISTRY = 'Background.ts'
+REGISTRY = 'packages/runtime/src/kit/background/background.ts'
 # A listener on what happens now, in the runtime: Live's own file apart, which makes it.
 LISTENS = re.compile(r'\b[lL]ive\)?\.(?:subscribe|events)\b')
-LIVE = 'Live.ts'
+LIVE = 'packages/runtime/src/store/instance/live.ts'
 # A read of the queries' that runs on the store's writer: `run(…)`, not given `onReaders(…)` at once (queries/kit.ts).
 WRITER_READ = re.compile(r'(?<![\w.$])run\((?!\s*onReaders\()')
-QUERIES = 'queries/'
+QUERIES = 'packages/runtime/src/read/queries/'
 # The fake agent, in the adapters' package: Althar's words an agent reads are the runtime's and the adapters' but for it.
 ADAPTERS = 'packages/provider-adapters/src'
-FAKE = f'{ADAPTERS}/testing'
+FAKE = 'packages/provider-adapters/src/testing'
+# A package's structure table: structure.js at its root, or the layers.js that says it (lint/tables.js), and its switch.
+TABLES = ('structure.js', 'layers.js')
+EXEMPT = re.compile(r'^\s*exempt:\s*true\b', re.M)
 # A regex literal, after what can't end a value (so not a division), or a string a text is searched for.
 REGEX = re.compile(r"""(?:^|[=(,:?!&|{}\[;]|\breturn)\s*/(?![/*])((?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+)/[dgimsuy]*""", re.M)
 SEARCHED = re.compile(r"""\.(?:includes|startsWith|endsWith|indexOf|lastIndexOf)\(\s*(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)")""")
@@ -236,10 +246,30 @@ def uncoded(sources):
         # Strings and comments apart: `code` in words isn't a code given.
         bare = LITERALS.sub(lambda literal: "''" if literal.group(0)[0] in '\'"`' else '', source)
         made += sum(not re.search(r'\bcode\b', arguments(bare, match.end() - 1)) for match in API_ERROR.finditer(bare))
-    expected = EXPECTED.search(sources.get(WORDS_FILE, ''))
+    expected = EXPECTED.search(sources.get(within(WORDS_FILE), ''))
     reasons = set(re.findall(r"'(\w+)'", expected.group(1))) if expected else set()
-    coded = set(re.findall(r"'([A-Z]\w*)'", sources.get(CODES_FILE, '')))
+    coded = set(re.findall(r"'([A-Z]\w*)'", sources.get(within(CODES_FILE), '')))
     return made, len(reasons - coded)
+
+
+def within(path, folder=RUNTIME):
+    """A path from the root as a path from `folder`, as Tree.sources names the files it reads."""
+    return path[len(folder) + 1:] if path.startswith(f'{folder}/') else path
+
+
+def exempt(tree):
+    """The packages with src/ whose structure table is missing or exempt: those not moved into folders yet."""
+    found = []
+    for parent in ('packages', 'apps', None):
+        names = ['brand'] if parent is None else sorted(os.listdir(os.path.join(tree.root, parent))) if os.path.isdir(os.path.join(tree.root, parent)) else []
+        for name in names:
+            folder = name if parent is None else f'{parent}/{name}'
+            if not os.path.isfile(os.path.join(tree.root, folder, 'package.json')) or not os.path.isdir(os.path.join(tree.root, folder, 'src')):
+                continue
+            table = next((text for text in (tree.read(f'{folder}/{file}') for file in TABLES) if text != ''), '')
+            if table == '' or EXEMPT.search(table):
+                found.append(folder)
+    return found
 
 
 def state_writers(sources):
@@ -249,10 +279,10 @@ def state_writers(sources):
         for match in MOVE.finditer(source):
             counts[STATES[match.group(1)]] += 1
         for match in CHANGE.finditer(source):
-            if re.search(r'(?<![\w.])state\s*[:,}]', keys(source, match.end())):
+            if re.search(r'(?<![\w.])(?:%s)\s*[:,}]' % STATE_KEYS.get(match.group(1), 'state'), keys(source, match.end())):
                 counts[STATES[match.group(1)]] += 1
         for match in UPDATE.finditer(source):
-            if re.search(r'\b(?:state|status)\s*=', match.group(2)):
+            if re.search(r'\b(?:%s)\s*=' % STATE_KEYS.get(match.group(1), 'state|status'), match.group(2)):
                 counts[STATES[match.group(1)]] += 1
     return counts
 
@@ -290,9 +320,10 @@ def count(tree):
         'runtime-code-host-names': (sum(len(hosts.findall(source)) for source in runtime.values()), {}),
         'runtime-agent-ids': (sum(len(agents.findall(source)) for source in runtime.values()), {}),
         'runtime-live-sleeps': (sleeping, {'it.live': live, 'it.effect': effect}),
-        'runtime-unnamed-forks': (sum(len(FORK.findall(source)) for path, source in runtime.items() if path != REGISTRY), {}),
-        'runtime-live-listeners': (sum(len(LISTENS.findall(source)) for path, source in runtime.items() if path != LIVE), {}),
-        'runtime-writer-reads': (sum(len(WRITER_READ.findall(source)) for path, source in runtime.items() if path.startswith(QUERIES)), {}),
+        'runtime-unnamed-forks': (sum(len(FORK.findall(source)) for path, source in runtime.items() if path != within(REGISTRY)), {}),
+        'runtime-live-listeners': (sum(len(LISTENS.findall(source)) for path, source in runtime.items() if path != within(LIVE)), {}),
+        'runtime-writer-reads': (sum(len(WRITER_READ.findall(source)) for path, source in runtime.items()
+                                     if path.startswith(within(QUERIES))), {}),
         'runtime-uncoded-errors': (made + worded, {'made': made, 'worded': worded}),
         'fake-agent-reads': (reads(tree.sources(FAKE), [*runtime.values(), *(source for path, source in tree.sources(ADAPTERS).items()
                                                                               if not path.startswith('testing/'))]), {}),
@@ -301,6 +332,8 @@ def count(tree):
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
     found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
     found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})
+    unmoved = exempt(tree)
+    found['structure-exempt-packages'] = (len(unmoved), {'packages': unmoved} if unmoved else {})
     return found
 
 

@@ -1,11 +1,11 @@
 import { Icon, type IconName } from '@althar/ui/foundations'
 import { ControlGrid, type ControlPlace, ControlToggle } from '@althar/ui/setup'
 
-import { SYSTEM_SOUND } from '../../../main/notify'
-import { platform } from '../../shared/device'
-import type { PreferencesModel } from '../../shared/usePreferences'
-import type { Section } from './sections'
-import { text } from './text'
+import { SYSTEM_SOUND } from '../../../main/attention/notify'
+import { platform } from '../../shared/words/device'
+import type { PreferencesModel } from '../../shared/window/usePreferences'
+import type { Section } from './setting/sections'
+import { text } from './setting/text'
 
 /*
  * What is changed most often, one press each, as round switches: keeping

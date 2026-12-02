@@ -1,7 +1,7 @@
 import { Schema } from 'effect'
 import { RpcGroup } from 'effect/rpc'
-import { AcpCatalog, AcpConnection } from '../agentCatalog'
-import { LineComments } from '../lineComments'
+import { AcpCatalog, AcpConnection } from '../agents/agentCatalog'
+import { LineComments } from '../messages/lineComments'
 import { call, ClientAuthority, command } from './rpc'
 import { SentFiles, SentImages, UsageWindowKind } from './shared'
 

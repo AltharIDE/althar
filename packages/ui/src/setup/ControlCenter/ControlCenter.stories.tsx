@@ -16,7 +16,7 @@ import {
   CONNECTED,
   MARK_GLANCES,
   SERVICES,
-} from '../../fixtures/setup'
+} from '../../fixtures/setup/setup'
 import { Choices, type ChoiceOption } from '../../primitives/Choices/Choices'
 import { Button } from '../../primitives/Button/Button'
 import { IconButton } from '../../primitives/IconButton/IconButton'

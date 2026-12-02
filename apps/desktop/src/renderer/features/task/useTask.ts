@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { doing, type Doing } from './actions'
+import { doing, type Doing } from './outputs/actions'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -35,17 +35,17 @@ import {
 } from '../../data/merges'
 import { usePress } from '../../data/press'
 import { keys, reads } from '../../data/reads'
-import { canPick } from '../../shared/agents'
+import { canPick } from '../../shared/models/agents'
 import { type Showing as ShowingOver, useConversation } from '../../shared/conversation/useConversation'
-import { unmovedWhy } from '../../shared/calls'
-import { headsOf } from '../../shared/mergeHere'
-import { commitsToShip } from '../../shared/shipping'
-import { type Choice, startOf } from '../../shared/models'
-import type { OutputSoFar } from '../../shared/handed'
-import type { Heard } from '../../shared/heard'
-import { type Outgoing, sentWith } from '../../shared/useAttachments'
-import type { Streamed } from '../../shared/thread'
-import { useServices } from '../../data/services'
+import { unmovedWhy } from '../../shared/calls/calls'
+import { headsOf } from '../../shared/merges/mergeHere'
+import { commitsToShip } from '../../shared/tasks/shipping'
+import { type Choice, startOf } from '../../shared/models/models'
+import type { OutputSoFar } from '../../shared/items/handed'
+import type { Heard } from '../../shared/items/heard'
+import { type Outgoing, sentWith } from '../../shared/composer/useAttachments'
+import type { Streamed } from '../../shared/thread/thread'
+import { useServices } from '../../data/Services'
 
 /*
  * A task's view model: its conversation, as every thread with a composer
@@ -94,6 +94,19 @@ const overTask = ({ setting, show }: Showing): ShowingOver<ThreadSnapshot> => ({
   ...(setting === undefined ? {} : { setting }),
   show: (snapshot) => ({ ...snapshot, task: show(snapshot.task) }),
 })
+
+/** A draft's revision, as its card showed it, where it showed one: a card written before it was said sends none. */
+const seenAt = (revision: number | undefined) => (revision === undefined ? {} : { revision })
+
+/** What File all says of the drafts it left as they changed since the person looked, by their titles, and whether others were filed. */
+export const changedWords = (titles: ReadonlyArray<string>, others: boolean) => {
+  const named = titles.map((title) => `“${title}”`)
+  const listed = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`
+  const rest = others ? '; the rest were' : ''
+  return named.length === 1
+    ? `${listed} changed since you looked, so it wasn’t filed${rest}. Look at it again, then file it.`
+    : `${listed} changed since you looked, so they weren’t filed${rest}. Look at them again, then file them.`
+}
 
 /** The presses that are the task's own, not its outputs'. */
 const OWN: ReadonlySet<string> = new Set(Object.values(presses))
@@ -340,15 +353,20 @@ export interface TaskModel {
       readonly comments?: ReadonlyArray<{ readonly id: string; readonly kept?: boolean; readonly body?: string }>
     },
   ) => Promise<void>
-  /** Posts that review, as it stands; or again, after it wasn't posted. */
-  readonly postReview: (draftId: string) => Promise<void>
-  /** An automation's review: lets its next reviews post themselves, then posts this one. */
-  readonly postReviewsFromNow: (draftId: string, automationId: string) => Promise<void>
+  /** Posts that review, as its card showed it (`revision`); or again, after it wasn't posted. */
+  readonly postReview: (draftId: string, revision?: number) => Promise<void>
+  /** An automation's review: lets its next reviews post themselves, then posts this one, as its card showed it. */
+  readonly postReviewsFromNow: (draftId: string, automationId: string, revision?: number) => Promise<void>
   readonly discardReview: (draftId: string) => Promise<void>
-  /** Files an issue the lead drafted, as the person says; changes it before; or throws it away. */
-  readonly fileIssueDraft: (draftId: string) => Promise<void>
-  /** Files each of these drafts in turn, as one press: File all. */
-  readonly fileIssueDrafts: (draftIds: ReadonlyArray<string>) => Promise<void>
+  /**
+   * Files an issue the lead drafted, as the person says, as its card showed it (`revision`), and, `atOnce`, the rest at once
+   * from now on once it went; changes it before; or throws it away.
+   */
+  readonly fileIssueDraft: (draftId: string, revision?: number, atOnce?: boolean) => Promise<void>
+  /** Files each of these drafts in turn, as one press, each as its card showed it: File all. Those changed since are left, and said. */
+  readonly fileIssueDrafts: (
+    drafts: ReadonlyArray<{ readonly draftId: string; readonly revision?: number | undefined; readonly title: string }>,
+  ) => Promise<void>
   readonly changeIssueDraft: (
     draftId: string,
     edit: { readonly title: string; readonly body: string; readonly labels: ReadonlyArray<string> },
@@ -446,7 +464,7 @@ export const useTask = (threadId: string): TaskModel => {
     },
   })
   const { snapshot, error } = conversation
-  const { setSnapshot, newest, mark, setError, fail, order, setShows, confirm, shown } = conversation.tools
+  const { setSnapshot, newest, mark, setError, fail, order, setShows, confirm, shown, asSeen } = conversation.tools
   const status = useQuery(read.status()).data
   // Its merges as the window keeps them: pressed and not answered, or answered and not yet read back merged, wherever pressed.
   const shownChange = snapshot === null ? null : shownChangeOf(snapshot.task.changes)
@@ -1055,20 +1073,29 @@ export const useTask = (threadId: string): TaskModel => {
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     changeReview: (draftId, edit) => act(() => client.changeReviewDraft({ draftId, ...edit })),
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    postReview: (draftId) => act(() => client.postReviewDraft({ draftId })),
+    postReview: (draftId, revision) => act(() => asSeen(draftId, () => client.postReviewDraft({ draftId, ...seenAt(revision) }))),
+    // Its next reviews post themselves only once this one went, as the person saw it: one refused turns nothing on.
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    postReviewsFromNow: (draftId, automationId) =>
+    postReviewsFromNow: (draftId, automationId, revision) =>
       act(async () => {
+        await asSeen(draftId, () => client.postReviewDraft({ draftId, ...seenAt(revision) }))
         await client.setAutomationPostsReviews({ automationId, on: true })
-        await client.postReviewDraft({ draftId })
       }),
     // oxlint-disable-next-line althar/press-at-once -- Not instant yet: under way by its key from the press, it shows once the runtime has it and the thread is read again.
     discardReview: (draftId) => act(() => client.discardReviewDraft({ draftId })),
     fileIssueDraft: conversation.fileIssueDraft,
+    // Each as its card showed it: one changed since is left, its card read again, and the rest are filed; then it says which.
     // oxlint-disable-next-line althar/press-at-once -- Long work at the code host, the tracker or git, under way by its key from the press: what it did is theirs to say.
-    fileIssueDrafts: (draftIds) =>
+    fileIssueDrafts: (drafts) =>
       act(async () => {
-        for (const draftId of draftIds) await client.fileIssueDraft({ draftId })
+        const changed: Array<string> = []
+        for (const { draftId, revision, title } of drafts)
+          await asSeen(draftId, () => client.fileIssueDraft({ draftId, ...seenAt(revision) })).catch((failure: unknown) => {
+            if (!(failure instanceof ApiError && failure.reason === 'DraftChanged')) throw failure
+            changed.push(title)
+          })
+        if (changed.length > 0)
+          throw new ApiError({ reason: 'DraftChanged', message: changedWords(changed, changed.length < drafts.length) })
       }, presses.fileIssues),
     changeIssueDraft: conversation.changeIssueDraft,
     discardIssueDraft: conversation.discardIssueDraft,

@@ -1,5 +1,5 @@
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import type { CommandDetail, CommandOption, CommandState, ComposerCommand } from './commands'
 import s from './CommandPanel.module.css'
 

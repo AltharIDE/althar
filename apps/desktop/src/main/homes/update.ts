@@ -1,7 +1,7 @@
 import { API_VERSION } from '@althar/contracts'
 import { sshReleaseInfoArguments, sshUpdateArguments } from '@althar/transport-node'
 
-import type { HomeUpdateCheck, HomeUpdated, SshRemoteHome } from '../../homes'
+import type { HomeUpdateCheck, HomeUpdated, SshRemoteHome } from '../../homes/homes'
 import type { HostRelease } from './release'
 import type { Ran, RunOptions } from './setup'
 
