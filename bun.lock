@@ -184,9 +184,6 @@
     "packages/access": {
       "name": "@althar/access",
       "version": "0.0.0",
-      "dependencies": {
-        "effect": "4.1.7",
-      },
       "devDependencies": {
         "@althar/testing": "workspace:*",
         "@effect/vitest": "4.1.7",

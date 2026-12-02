@@ -22,6 +22,10 @@ export const structure = {
     },
     { path: 'setup', purpose: 'Which presets, skills and MCP servers reach one person on one project' },
     {
+      path: 'rules',
+      purpose: 'The rules themselves: the WebAssembly built from core/ (Rust), the one call into it, and the lists it holds indexed',
+    },
+    {
       path: 'teamwork',
       purpose: "What crosses between people's work: tasks that run into each other, and agents messaging and waking teammates' agents",
     },
