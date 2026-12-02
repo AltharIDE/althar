@@ -34,7 +34,7 @@ export type Block =
   | { agents: true }
 
 /** The brand pack's screens the docs show (brand/src/pages/screenshots.ts). */
-export type Drawing = 'how-it-fits' | 'homes' | 'workers'
+export type Drawing = 'how-it-fits' | 'setups' | 'trip'
 
 export type Shot = 'first-run' | 'project-home' | 'plan' | 'graph' | 'review'
 
@@ -748,11 +748,20 @@ export const HOMES: DocPage = {
         {
           p: 'Everything a project is lives on its home: its conversation and tasks, their history, the coordinator, the tasks’ folders and the agents working in them. A window is where you look at a home, not where its work is.',
         },
-        {
-          drawing: 'homes',
-          caption: 'This computer is your first home. A server’s home opens in a window of its own beside it, with its own projects.',
-        },
         { note: 'Nothing syncs between homes. A project lives on the home it was made on, and its code stays there.' },
+      ],
+    },
+    {
+      id: 'setups',
+      title: 'Four ways to set it up',
+      blocks: [
+        {
+          p: 'Where you look, where the home is, and where its agents work can be one computer or several. Start with the first; each of the others adds a machine for a reason.',
+        },
+        {
+          drawing: 'setups',
+          caption: 'Four setups, from one computer to a server home with workers, and which keep working while your computer sleeps.',
+        },
       ],
     },
     {
@@ -872,9 +881,9 @@ export const WORKERS: DocPage = {
       title: 'What runs where',
       blocks: [
         {
-          drawing: 'workers',
+          drawing: 'trip',
           caption:
-            'The home keeps the conversation and sends each task to a worker. Its work comes back as it goes, and goes out to your code host from the home.',
+            'A task on a worker: its code goes out from the home, its work comes back as it goes, and it is reviewed and published from the home.',
         },
         {
           note: 'A worker never speaks for you. It runs what its home sends, for the projects picked for it, and hands back changes for the home to review and publish.',

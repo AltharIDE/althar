@@ -14,7 +14,7 @@ import plan from './pictures/plan.webp'
 import projectHome from './pictures/project-home.webp'
 import review from './pictures/review.webp'
 import s from './Blocks.module.css'
-import { HowItFits, Machines } from './Drawing'
+import { HowItFits, Setups, Trip } from './Drawing'
 
 /*
  * A docs page's blocks, and its running text: what's on screen in bold, a
@@ -182,7 +182,7 @@ export function Blocks({ blocks }: { blocks: readonly Block[] }) {
         if ('drawing' in block)
           return (
             <figure key={i} className={s.figure}>
-              {block.drawing === 'how-it-fits' ? <HowItFits /> : <Machines pair={block.drawing} />}
+              {block.drawing === 'how-it-fits' ? <HowItFits /> : block.drawing === 'setups' ? <Setups /> : <Trip />}
               <figcaption>{block.caption}</figcaption>
             </figure>
           )
