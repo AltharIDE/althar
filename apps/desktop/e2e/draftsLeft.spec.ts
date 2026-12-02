@@ -54,7 +54,8 @@ test('a merged task with unfiled issue drafts settles, and its drafts wait in th
     )
     await page.getByRole('button', { name: 'Start now' }).click()
     await expect(page.getByText('PR #1')).toBeVisible()
-    await page.getByRole('button', { name: /Open task/ }).click()
+    // Open, its drafts are a decision it waits on: the coordinator's card asks the person in.
+    await page.getByRole('button', { name: /^Answer/ }).click()
     await toConversation(page)
     await expect(page.getByRole('heading', { name: 'Browser end-to-end tests' })).toBeVisible()
 
