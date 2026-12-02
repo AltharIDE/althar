@@ -1,8 +1,8 @@
 diff --git a/dist/index.js b/dist/index.js
-index 79a2df2a1fab0ce6ba5eee9f158542a0ea2341f7..5cbd4de0dc3bb123c175d3c00d897849aaaec1e6 100755
+index bb4c464..545eeb9 100755
 --- a/dist/index.js
 +++ b/dist/index.js
-@@ -45568,12 +45568,18 @@ var CodexAcpClient = class _CodexAcpClient {
+@@ -46119,12 +46119,18 @@ var CodexAcpClient = class _CodexAcpClient {
      return await this.runPromptTurn({
        threadId: request.sessionId,
        input: input2,
