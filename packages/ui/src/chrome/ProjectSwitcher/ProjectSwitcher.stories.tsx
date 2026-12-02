@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { MERIDIAN, PROJECTS } from '../../fixtures/chrome'
+import { MERIDIAN, PROJECTS } from '../../fixtures/home/chrome'
 import { States, statesParameters } from '../../storybook/States'
 import { ProjectSwitcher } from './ProjectSwitcher'
 

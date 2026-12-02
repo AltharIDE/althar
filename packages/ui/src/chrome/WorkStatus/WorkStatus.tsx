@@ -1,7 +1,7 @@
 import { Popover as P } from 'radix-ui'
 import { type ComponentPropsWithRef, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { LiveDot } from '../../primitives/LiveDot/LiveDot'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import s from './WorkStatus.module.css'

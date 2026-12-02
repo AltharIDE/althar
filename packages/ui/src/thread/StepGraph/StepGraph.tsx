@@ -13,9 +13,9 @@ import {
 
 import { Logo } from '../../foundations/Logo/Logo'
 import { GraphNodeState } from '../../foundations/vocabulary'
-import { cssVars } from '../../lib/cssVars'
-import { cx } from '../../lib/cx'
-import type { RootProps } from '../../lib/props'
+import { cssVars } from '../../lib/dom/cssVars'
+import { cx } from '../../lib/dom/cx'
+import type { RootProps } from '../../lib/dom/props'
 import { Button } from '../../primitives/Button/Button'
 import { HoverCard, Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { Model, type ModelInfo } from '../../primitives/Model/Model'

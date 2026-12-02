@@ -1,7 +1,7 @@
 import { type ComponentProps, useId } from 'react'
 
 import { Icon, type IconName } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { Tooltip } from '../../primitives/HoverCard/HoverCard'
 import { VisuallyHidden } from '../../primitives/VisuallyHidden/VisuallyHidden'
 import s from './ChromeButton.module.css'

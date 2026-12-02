@@ -4,7 +4,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { device } from '../../foundations/device'
 import { SignInWay } from '../../foundations/vocabulary'
-import { ACCOUNTS, FOUND } from '../../fixtures/setup'
+import { ACCOUNTS, FOUND } from '../../fixtures/setup/setup'
 import { States } from '../../storybook/States'
 import { AgentTabList, AgentTabPanel, AgentTabs } from '../AgentTabs/AgentTabs'
 import { ModelSwitches } from '../ModelSwitches/ModelSwitches'

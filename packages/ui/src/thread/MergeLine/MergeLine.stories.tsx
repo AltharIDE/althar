@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, within } from 'storybook/test'
 
-import { OPUS } from '../../fixtures/models'
+import { OPUS } from '../../fixtures/world/models'
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'
 import { Markdown } from '../Markdown/Markdown'

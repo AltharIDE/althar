@@ -1,6 +1,6 @@
 import type { CodeHost } from '../../foundations/codeHost'
 import { Icon } from '../../foundations/Icon/Icon'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { NextStep, NextSteps } from '../../primitives/NextStep/NextStep'
 import b from '../Board/Board.module.css'
 import { CardTitle } from '../Board/CardTitle'

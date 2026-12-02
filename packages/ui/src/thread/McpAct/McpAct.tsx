@@ -3,8 +3,8 @@ import type { ReactNode } from 'react'
 import type { Brand } from '../../foundations/brands/brands'
 import { Icon } from '../../foundations/Icon/Icon'
 import { BrandMark } from '../../foundations/Marks/Marks'
-import { cx } from '../../lib/cx'
-import { Rhythm } from '../../lib/rhythm'
+import { cx } from '../../lib/dom/cx'
+import { Rhythm } from '../../lib/dom/rhythm'
 import s from './McpAct.module.css'
 
 /*

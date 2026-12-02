@@ -197,7 +197,7 @@ thinking spilling into the thread. Codex's app was the reference.
 
 Streamed text is shown on the screen's frames at the pace it has been
 arriving, a whole word at a time, and catches up when it falls behind
-(`packages/ui/src/lib/pace.ts`). Each new stretch comes in dim and brightens
+(`packages/ui/src/lib/motion/pace.ts`). Each new stretch comes in dim and brightens
 over 700 ms, so text flows rather than pops (`Markdown/fresh.tsx`).
 Half-written Markdown is held back where it would change its mind, and only
 the block being written is read again (`Markdown/streaming.ts`,
@@ -718,7 +718,7 @@ way of what is done often. The tokens and their values are in
 - **What arrives or goes** uses `--enter` and `--exit` (exits quicker);
   **what moves** uses `--move`, a spring; a selection moving between choices
   uses `--slide`. The springs are sampled as CSS `linear()` curves
-  (`lib/spring.ts`), with the same values in `lib/motion.ts` for script.
+  (`lib/motion/spring.ts`), with the same values in `lib/motion/motion.ts` for script.
 - **Overlays grow from what opened them,** and dialogs from their middle. The
   search palette, opened by key many times a day, is there at once, and so
   is each list a key brings. Only what keeps its identity across a step

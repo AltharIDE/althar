@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { expect, fireEvent, fn, userEvent, within } from 'storybook/test'
 
 import { device } from '../../foundations/device'
-import { CLONE_HOSTS, CLONE_REPOSITORIES, MAP_HALYARD, MAP_HOSTS, MAP_MERIDIAN } from '../../fixtures/setup'
+import { CLONE_HOSTS, CLONE_REPOSITORIES, MAP_HALYARD, MAP_HOSTS, MAP_MERIDIAN } from '../../fixtures/setup/setup'
 import { RepositoryClone } from '../../setup/RepositoryClone/RepositoryClone'
 import type { MapRepository, ReadingFolder } from '../../setup/RepositoryMap/RepositoryMap'
 import { States } from '../../storybook/States'

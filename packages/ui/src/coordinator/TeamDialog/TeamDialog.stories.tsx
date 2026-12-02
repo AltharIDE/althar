@@ -4,7 +4,7 @@ import { expect, fn, userEvent, within } from 'storybook/test'
 
 import { ModelPick } from '../../composer/ModelPick/ModelPick'
 import { TaskEnd } from '../../foundations/vocabulary'
-import { CODEX, effortFor, model, OPUS, useModelPrefs } from '../../fixtures/models'
+import { CODEX, effortFor, model, OPUS, useModelPrefs } from '../../fixtures/world/models'
 import type { ModelInfo } from '../../primitives/Model/Model'
 import { TeamDialog } from './TeamDialog'
 

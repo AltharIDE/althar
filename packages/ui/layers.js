@@ -8,8 +8,8 @@
  * down. Type imports may point anywhere: they load nothing.
  *
  * It is the kit's structure table too (lint/tables.js, lint/structure.js): a file it names at the root is an entry,
- * and a folder it names is where code may live. `exempt` keeps lint/structure.js and lint/names.js off the kit until
- * its folders are named in camelCase.
+ * and a folder it names is where code may live. A folder named after the component it holds keeps that name, in
+ * PascalCase (lint/names.js).
  */
 
 /* Why the imports across the parts' areas that are still there are there, and where what they take belongs. */
@@ -21,10 +21,9 @@ const LOAD =
 export const layers = {
   root: 'packages/ui/src',
   file: 'packages/ui/layers.js',
-  exempt: true,
   layers: [
     {
-      /* What shows the kit, and the demo world it shows it in. */
+      /* What shows the kit, Storybook's own pages among it, and the demo world it shows it in. */
       name: 'stories',
       modules: ['**/*.stories.tsx', 'fixtures/**', 'storybook/**'],
     },
@@ -61,7 +60,7 @@ export const layers = {
       modules: ['foundations/**', 'seal/**'],
     },
     {
-      /* Helpers that know nothing of Althar: hooks, motion, overlays, the thread's virtual list. */
+      /* Helpers that know nothing of Althar: motion, code and commands as text, and a component's plumbing. */
       name: 'lib',
       modules: ['lib/**'],
     },

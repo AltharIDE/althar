@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { GITHUB } from '../../fixtures/outputs'
+import { GITHUB } from '../../fixtures/work/outputs'
 import { ChangeState, CheckState } from '../../foundations/vocabulary'
 import { ChangeSet } from '../../outputs/ChangeSet/ChangeSet'
 import { States } from '../../storybook/States'

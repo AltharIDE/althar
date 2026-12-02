@@ -53,7 +53,7 @@ test('shows what the task built and what the lead showed of it: atop its outputs
     await expect(dialog).toHaveCount(0)
 
     // The app's own CSP and image protocol permit decoding a GIF poster, while serving its original animation unchanged.
-    const gif = readFileSync(new URL('../../../packages/ui/src/fixtures/recording.gif', import.meta.url))
+    const gif = readFileSync(new URL('../../../packages/ui/src/fixtures/thread/recording.gif', import.meta.url))
     const digest = createHash('sha256').update(gif).digest('hex')
     const keptGif = artifactPath(join(home, 'profile', 'artifacts'), digest)
     mkdirSync(join(keptGif, '..'), { recursive: true })

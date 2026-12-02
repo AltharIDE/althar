@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { REVIEW_SEAL_SAMPLE } from '../../fixtures/setup'
+import { REVIEW_SEAL_SAMPLE } from '../../fixtures/setup/setup'
 import { Switch } from '../../primitives/Switch/Switch'
 import type { SealStyle } from '../../seal/seal'
 import { ReviewSeal, type ReviewSealProps } from './ReviewSeal'

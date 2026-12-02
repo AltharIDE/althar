@@ -901,9 +901,9 @@ const FILES: Record<string, number> = {
   '/work/packages/runtime/src/workflow/runs': 20,
 }
 const structure = structureRule({ root: '/work', tables: TABLES, count: (folder: string) => FILES[folder] ?? 0 })
-/** The components whose folders are named after them, as the disk holds them. */
-const COMPONENTS = new Set(['/work/packages/kit/src/parts/TaskCard/TaskCard.tsx'])
-const fileNames = namesRule({ root: '/work', tables: TABLES, isFile: (path: string) => COMPONENTS.has(path) })
+/** The folders that hold a component's file, named after one or a family, as the disk holds them. */
+const COMPONENTS = new Set(['/work/packages/kit/src/parts/TaskCard', '/work/packages/kit/src/parts/ClearChat'])
+const fileNames = namesRule({ root: '/work', tables: TABLES, holdsComponent: (folder: string) => COMPONENTS.has(folder) })
 
 /** A file of the repository at /work, by its path from the root. */
 const at = (path: string) => `/work/${path}`
@@ -1042,6 +1042,10 @@ check(tsx, 'file-names', fileNames, {
     // A folder named after the component it holds keeps its name, for that file and the rest.
     { filename: at('packages/kit/src/parts/TaskCard/TaskCard.tsx'), code: 'export function TaskCard() { return <div /> }' },
     { filename: at('packages/kit/src/parts/TaskCard/cardWords.ts'), code: 'export const words = 1' },
+    // One named after the family of components it holds, and a test's folder that mirrors either.
+    { filename: at('packages/kit/src/parts/ClearChat/clearing.ts'), code: 'export const clearing = 1' },
+    { filename: at('packages/kit/tests/parts/TaskCard/TaskCard.test.tsx'), code: 'export {}' },
+    { filename: at('packages/kit/tests/parts/ClearChat/clearing.test.ts'), code: 'export {}' },
     // An exempt package, and a file of no package.
     { filename: at('packages/old/src/Bad-Name/Sessions.ts'), code: 'export {}' },
     { filename: at('scripts/structure/move.ts'), code: 'export {}' },
@@ -1093,6 +1097,14 @@ check(tsx, 'file-names', fileNames, {
       filename: at('packages/kit/src/parts/Chips/chipWords.ts'),
       code: 'export const words = 1',
       errors: [{ messageId: 'folder', data: { folder: 'Chips', path: 'packages/kit/src/parts/Chips/chipWords.ts', suggested: 'chips' } }],
+    },
+    // A test's folder in PascalCase that mirrors no component's folder.
+    {
+      filename: at('packages/kit/tests/parts/Chips/chips.test.ts'),
+      code: 'export {}',
+      errors: [
+        { messageId: 'folder', data: { folder: 'Chips', path: 'packages/kit/tests/parts/Chips/chips.test.ts', suggested: 'chips' } },
+      ],
     },
     // A migration's folder's name, but not in a migrations folder.
     {

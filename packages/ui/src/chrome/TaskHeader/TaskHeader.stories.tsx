@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { type CSSProperties, useState } from 'react'
 import { expect, fn, userEvent, waitFor, within } from 'storybook/test'
 
-import { CODEX, OPUS } from '../../fixtures/models'
+import { CODEX, OPUS } from '../../fixtures/world/models'
 import { TaskStatus, unreachable } from '../../foundations/vocabulary'
 import { trackOf } from '../../primitives/StepTrack/StepTrack'
 import { States } from '../../storybook/States'

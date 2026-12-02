@@ -2,12 +2,12 @@ import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState } from 'react'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { MER_231 } from '../../fixtures/coordinator'
+import { MER_231 } from '../../fixtures/work/coordinator'
 import { Brand } from '../../foundations/brands/brands'
 import { IssuePriority, IssueStatus } from '../../foundations/vocabulary'
 import { States, statesOn } from '../../storybook/States'
 import { IssuePart, IssueRef, Issue, IssueUnread } from './Issue'
-import { PriorityGlyph, StatusGlyph } from './glyphs'
+import { PriorityGlyph, StatusGlyph } from './Glyphs'
 
 const meta = {
   title: 'Coordinator/Issue',

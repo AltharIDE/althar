@@ -1,8 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, fn, userEvent, within } from 'storybook/test'
 
-import { CODEX } from '../../fixtures/models'
-import { REVIEW_FINDINGS } from '../../fixtures/reviewFindings'
+import { CODEX } from '../../fixtures/world/models'
+import { REVIEW_FINDINGS } from '../../fixtures/thread/reviewFindings'
 import { Verdict } from '../../foundations/vocabulary'
 import { States } from '../../storybook/States'
 import { threadDecorator } from '../../storybook/ThreadFrame'

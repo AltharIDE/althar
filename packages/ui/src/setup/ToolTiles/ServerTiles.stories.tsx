@@ -12,7 +12,7 @@ import {
   TOOL_AGENTS,
   TOOL_COUNTS,
   TOOL_PROJECTS,
-} from '../../fixtures/tools'
+} from '../../fixtures/setup/tools'
 import { AddServerDialog } from './AddServerDialog'
 import { ServerSheet } from './ServerSheet'
 import { ServerTiles, type ServerTilesProps } from './ServerTiles'

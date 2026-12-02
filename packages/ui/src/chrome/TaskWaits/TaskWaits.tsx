@@ -1,7 +1,7 @@
 import { Icon } from '../../foundations/Icon/Icon'
 import { BlockerStands, TaskStatus } from '../../foundations/vocabulary'
 import { blockerStandsText } from '../../foundations/vocabularyText'
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import { ActionButton } from '../../primitives/ActionButton/ActionButton'
 import { LinkButton } from '../../primitives/LinkButton/LinkButton'
 import { Popover } from '../../primitives/Popover/Popover'

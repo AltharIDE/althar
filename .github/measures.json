@@ -94,9 +94,9 @@
     },
     "structure-exempt-packages": {
       "what": "Packages with src/ whose structure table (structure.js at the package's root, or the layers.js that says it: lint/tables.js) is missing or marked `exempt: true`, so neither althar/structure nor althar/file-names reads them: the packages not yet moved into folders by the reorganization (docs/decisions/foundations.md, \"How the code is laid out\"). Each package's pull request takes its `exempt` away. detail.packages names them.",
-      "baseline": 3,
+      "baseline": 2,
       "detail": {
-        "packages": ["packages/ui", "apps/desktop", "brand"]
+        "packages": ["apps/desktop", "brand"]
       }
     }
   },

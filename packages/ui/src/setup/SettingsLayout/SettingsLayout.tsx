@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 
-import { cx } from '../../lib/cx'
+import { cx } from '../../lib/dom/cx'
 import type { HeadingLevel } from '../../primitives/Heading/Heading'
 import { Panel } from '../../primitives/Panel/Panel'
 import s from './SettingsLayout.module.css'
