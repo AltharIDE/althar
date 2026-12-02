@@ -3060,25 +3060,31 @@ export class Runs extends Context.Service<
       )
       freshen = (threadId) => stalls.fresh(threadId)
 
+      /** The home's worker a run's parameters place it on, or none where it runs here. */
+      const runsOnOf = (parameters: string) => (JSON.parse(parameters) as { workerId?: string }).workerId
+
       /**
        * Starts a step that waited for a place, now it has one, as it would
        * have started: a plan's first on its lead; one a restart stopped as
        * after a restart; one the person resumed on the lead they gave, or its
        * reviewer; one back from a usage limit on the agent it was held for.
        */
-      const startPlaced = (row: Placed, waited: Waiting) =>
+      const startPlaced = (row: Placed, waited: Waiting, listedOn: string | undefined) =>
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient
-          const current = yield* currentRun(row.taskId)
-          if (current === undefined) return
           // Its place taken in the store, read where it is written: stopped since it was listed, it is the person's to resume.
           // Admitted from here on, a restart carries it on as any step a restart stopped, and needs the person where it
-          // stopped Althar again soon after.
-          const taken = yield* sql.withTransaction(
+          // stopped Althar again soon after. Its run is read with its admission, so it starts as its run says now; moved to
+          // another place since it was listed (Plans.place), the place it was let into isn't its own: it waits again, for
+          // the one it goes to, which the move woke the line for. A review always runs here.
+          const current = yield* sql.withTransaction(
             Effect.gen(function* () {
               const [still] = yield* sql<{ state: string; holdReason: string | null }>`
                 SELECT state, hold_reason FROM node_attempts WHERE id = ${row.attemptId}`
-              if (still?.state !== 'held' || still.holdReason !== 'machine_busy') return false
+              if (still?.state !== 'held' || still.holdReason !== 'machine_busy') return undefined
+              const current = yield* currentRun(row.taskId)
+              if (current === undefined) return undefined
+              if (row.nodeKey !== 'review' && runsOnOf(current.parameters) !== listedOn) return undefined
               const revision = yield* moveAttempt(row.attemptId, {
                 to: 'admitted',
                 set: { holdReason: null, output: null },
@@ -3095,10 +3101,10 @@ export class Runs extends Context.Service<
                 payload: { node: row.nodeKey, iteration: row.iteration, placed: waited.place.how, waited: placedAfter },
                 actorId: instance.systemId,
               })
-              return true
+              return current
             }),
           )
-          if (!taken) return
+          if (current === undefined) return
           yield* Effect.ignore(touchCard(current.taskId))
           const { place } = waited
           switch (place.how) {
@@ -3189,8 +3195,8 @@ export class Runs extends Context.Service<
       const placed = Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient
         const at = yield* timestamp
-        const rows = yield* sql<Placed & { output: string | null }>`
-          SELECT r.task_id, n.node_key, n.id AS node_id, n.config, a.id AS attempt_id, n.iteration, a.output,
+        const rows = yield* sql<Placed & { output: string | null; runParameters: string }>`
+          SELECT r.task_id, r.parameters AS run_parameters, n.node_key, n.id AS node_id, n.config, a.id AS attempt_id, n.iteration, a.output,
             coalesce(s.agent_id, json_extract(n.config, '$.agentId')) AS ran_on,
             CASE WHEN s.id IS NULL THEN json_extract(n.config, '$.model') ELSE s.model END AS ran_model
           FROM runs r JOIN workflow_executions e ON e.run_id = r.id JOIN nodes n ON n.execution_id = e.id
@@ -3205,7 +3211,7 @@ export class Runs extends Context.Service<
             review: row.nodeKey === 'review',
             order: orderOf(waited.place),
             since: waited.since,
-            start: provide(startPlaced(row, waited)),
+            start: provide(startPlaced(row, waited, runsOnOf(row.runParameters))),
           }
         })
       })

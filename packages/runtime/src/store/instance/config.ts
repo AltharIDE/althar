@@ -421,6 +421,11 @@ export interface BusyOptions {
    * else asks for the same room meanwhile must wait for it.
    */
   readonly letIn?: (taskId: string) => Effect.Effect<void>
+  /**
+   * Holds the start of a step that waited, after the queue chose its room and outside its lock, before the step takes it,
+   * in a race test: what changes where it runs meanwhile decides whether it does.
+   */
+  readonly starting?: (taskId: string) => Effect.Effect<void>
 }
 
 export interface SetupOptions {
