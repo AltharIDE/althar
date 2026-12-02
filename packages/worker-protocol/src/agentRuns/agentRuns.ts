@@ -57,7 +57,7 @@ import {
 import { makePreviewTunnels } from './agentPreviews.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { deferred, type Deferred } from './deferred.ts'
-import { AWAY, keptProcessOf, makeKeptRun, settleKeptRun, type KeptRun } from './agentKept.ts'
+import { AWAY, HELPER_GONE, KEPT_RUN_GONE, keptProcessOf, makeKeptRun, settleKeptRun, type KeptRun } from './agentKept.ts'
 import { framesInOrder, LEDGER_BUSY, recordWhenFree } from './ledgerFrames.ts'
 
 export {
@@ -72,6 +72,7 @@ export {
   type WorkerRefsBundle,
 } from './agentFiles.ts'
 export { readBytes, sizeOfBytes, type ReceivedFile, type WorkerBytes } from './agentReceived.ts'
+export { HELPER_GONE, KEPT_RUN_GONE } from './agentKept.ts'
 export {
   OLDER_WORKER_COMMANDS,
   type WorkerManagedCommand,
@@ -83,10 +84,6 @@ export { MAX_WORKER_SKILL_BYTES, MAX_WORKER_SKILL_FILES, type WorkerSkillFile } 
 
 export const MAX_AGENT_CHUNK = 2_048
 export const AGENT_WORKER_LEASE_MS = 8_000
-/** Why a run kept through a dropped connection ended: its worker came back without it, as after it restarted. */
-export const KEPT_RUN_GONE = 'The worker came back without the task’s folder it kept, as after it restarted: what ran there stopped.'
-/** Why a helper of a kept run ended as the run was taken up again: its worker no longer had it, or not what it said since. */
-export const HELPER_GONE = 'The worker came back without this agent, or without what it said while it was away.'
 /**
  * How a worker's update is timed on its home: how long one told to update has to come back on its new release before it
  * counts as failed; how long one that ended stays said (done or nothing newer for a short while, failed longer); and how

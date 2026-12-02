@@ -19,7 +19,7 @@ import { deferred, type Deferred } from './deferred.ts'
 import { MAX_WORKER_BUNDLE_BYTES, sourceOf, transferMsOf, validCheckout, type WorkerCheckout } from './agentCheckout.ts'
 import { workerSkillBundle, type WorkerSkillFile } from './agentSkillFiles.ts'
 import { askedWhenFree } from './ledgerFrames.ts'
-import { makeKeptHelper, type KeptHelper } from './agentKept.ts'
+import { HELPER_GONE, makeKeptHelper, type KeptHelper } from './agentKept.ts'
 
 /** The most commands, helpers and terminals at once in a folder on a worker of an older release; a newer one runs as many as it has room for. */
 export const OLDER_WORKER_COMMANDS = 8
@@ -459,7 +459,7 @@ export const makeManagedCommands = (
       void record.exit.promise.catch(() => undefined)
       active.set(kept.id, record)
       if (kept.bind(streamOf(kept.id, record), inputReceived)) return true
-      kept.lose(new Error('The home lost what it sent the helper while its worker was away.'))
+      kept.lose(new Error(HELPER_GONE))
       keep?.delete(kept.id)
       streamOf(kept.id, record).stop()
       return false

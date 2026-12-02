@@ -140,6 +140,11 @@ export const makeKeptHelper = (id: string, checkout: boolean, output: (bytes: Ui
   }
 }
 
+/** Why a run kept through a dropped connection ended: its worker came back without it, as after it restarted. */
+export const KEPT_RUN_GONE = 'The worker came back without the task’s folder it kept, as after it restarted: what ran there stopped.'
+/** Why a helper of a kept run ended as the run was taken up again: its worker no longer had it, or not what it said since. */
+export const HELPER_GONE = 'The worker came back without this agent, or without what it said while it was away.'
+
 /** What a kept run's process says while no stream has it. */
 export const AWAY = 'The worker isn’t connected now. The task carries on there, and the home takes it up again once it’s back.'
 
