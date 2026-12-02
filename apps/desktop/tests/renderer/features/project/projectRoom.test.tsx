@@ -393,12 +393,13 @@ describe('a task’s card in the Talk room', () => {
     const theCard = async () => within(await screen.findByRole('article', { name: 'Add a retry' }))
     expect((await theCard()).getByText('Needs you')).toBeTruthy()
     // The same pull request, as each look at it says it stands now.
-    const moved = async (checks: ReturnType<typeof change>['checks'], gone: string) => {
+    const moved = async (
+      checks: ReturnType<typeof change>['checks'],
+      gone: string,
+      at: { readonly phase: 'ready' | 'running'; readonly step: string } = { phase: 'ready', step: 'review' },
+    ) => {
       vi.mocked(client.getThreadItem).mockImplementation(async ({ itemId: id }) =>
-        items.card(
-          card({ phase: 'ready', step: 'review', plan: null, summary: 'Fixed the evals.', change: change({ draft: false, checks }) }),
-          id,
-        ),
+        items.card(card({ ...at, plan: null, summary: 'Fixed the evals.', change: change({ draft: false, checks }) }), id),
       )
       act(() => emit(changed('task', 't1', 'th1', 'p1')))
       await waitFor(async () => expect((await theCard()).queryByText(gone)).toBeNull())
@@ -408,8 +409,11 @@ describe('a task’s card in the Talk room', () => {
       { name: 'test', state: 'running' as const, summary: null },
       { name: 'lint', state: 'passed' as const, summary: null },
     ]
-    // Answered, its checks run: under way, not the person's, and not ready either.
-    const running = await moved({ outcome: 'running', passed: 1, failed: 0, running: 1, total: 2, failing: [], list }, 'Needs you')
+    // Answered, its checks run: under way, as the runtime says it, not the person's, and not ready either.
+    const running = await moved({ outcome: 'running', passed: 1, failed: 0, running: 1, total: 2, failing: [], list }, 'Needs you', {
+      phase: 'running',
+      step: 'checks_running',
+    })
     expect(running.getByText('Checks running')).toBeTruthy()
     expect(running.queryByText('Ready')).toBeNull()
     expect(running.queryByRole('button', { name: /Answer/ })).toBeNull()

@@ -194,6 +194,27 @@ const mergeLine = (errand: ErrandRecord, change: CardChange | undefined, named: 
   return `Merges${of} once checks pass`
 }
 
+/** Where the merge line stands on a merge it carries on its own: waiting on checks, the queue, its turn, or merging. */
+const CARRIED = new Set(['queued', 'checks', 'automerge', 'merging', 'merge', 'auto', 'enqueue', 'update', 'behind', 'ahead', 'wait'])
+
+/**
+ * Whether Althar carries a merge the person asked for of the card's own open pull request, with nothing in it theirs: not
+ * on hold, and its line waiting on checks, the queue or its turn, or merging. Not where it is red, in conflict, stuck or
+ * empty; and before the line has read it, only with no conflict and no failed check on the pull request as the card shows
+ * it. Such a task is under way, never in Needs you: nothing there asks the person anything.
+ */
+export const carriesMerge = (errands: ReadonlyArray<ErrandRecord>, change: CardChange | null): boolean =>
+  change !== null &&
+  change.state === 'open' &&
+  errands.some(
+    (errand) =>
+      errand.tool === MERGE_TOOL &&
+      !errand.paused &&
+      // Its own pull request, by its address, or the task's, which is the card's (`task:<slug>`).
+      (sameUrl(errand.target, change.url) || errand.target.startsWith('task:')) &&
+      (errand.stands == null ? change.conflicts !== true && change.checks?.outcome !== 'failed' : CARRIED.has(errand.stands)),
+  )
+
 /**
  * The card's line for each errand, from its records and the pull request the
  * card shows: nothing where it would only say what the chip and its checks

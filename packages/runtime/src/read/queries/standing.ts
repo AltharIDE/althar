@@ -15,7 +15,7 @@ import { Deferred, Duration, Effect, Option, Schema } from 'effect'
 import { SqlClient, type SqlError } from 'effect/sql'
 
 import { errandRecords } from '../../connections/errands/errands'
-import { errandCardLines } from '../../connections/errands/errandWords'
+import { carriesMerge, errandCardLines } from '../../connections/errands/errandWords'
 import { externalWaitOf } from '../../workflow/runs/externalWaits'
 import { homeOnlyOf, workerRequirementFields } from '../../agents/installs/workerRequirements'
 import { noteUnsure, nowFor } from '../../kit/git/standsOn'
@@ -57,6 +57,13 @@ import { placeOf, type PlacesRead, ReadAt, SHOWN_BRANCH, type QueriesKit, type S
  */
 
 /** A card's offer of a preset, as its content takes it: none where there is none. */
+/**
+ * The step a task shows while Althar carries the merge the person asked for (`carriesMerge`): in its merge queue, its checks
+ * running, else merging, as the window's own merging task says it (data/merges).
+ */
+const carriedStep = (shown: { readonly queued?: boolean | undefined; readonly checks: { readonly outcome: string } | null } | null) =>
+  shown?.queued === true ? 'merge_queue' : shown?.checks?.outcome === 'running' ? 'checks_running' : 'merging'
+
 const offering = <A>(presetOffer: A | undefined) => (presetOffer === undefined ? {} : { presetOffer })
 
 /**
@@ -681,6 +688,10 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
       // Not checks that ran too long, that Althar gave up on as so, or that it can't read (ADR-041): those are the person's. Commits made outside
       // a turn, which nothing pushes, aren't going up (`Changes.pushing`): those are the person's too.
       const goes = going === 'checks_running' && (yield* ranTooLong(taskId, shown?.head ?? null)) ? null : going
+      // Its open errands, and whether one is a merge the person asked for that Althar carries on its own: waiting on checks,
+      // however long they run, the queue or its turn. Nothing of it is the person's then, so it is under way, not ready.
+      const errands = yield* errandRecords(task.projectId, { taskId })
+      const carried = carriesMerge(errands, shown)
       // Its last agent gone a moment ago, no turn of its cut short and nothing that says why: the next is on its way, as a step
       // is started again or the call that says why comes, not stopped. Sessions reads its card again once the moment is over.
       const between =
@@ -731,7 +742,8 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         // Failing checks its lead is told or at are its lead's, not the person's, while they are (ADR-070, DEV-173): not once a
         // conflict round whose merge they fail on handed them back, its lead not told again.
         const withLead = fixing?.withLead === true && round?.state !== 'handed_back'
-        if (task.runState === 'succeeded') return checksRun || withLead || roundChecks || due || goes !== null ? 'running' : 'ready'
+        if (task.runState === 'succeeded')
+          return checksRun || withLead || roundChecks || due || goes !== null || carried ? 'running' : 'ready'
         if (task.runState !== null && task.runState !== 'running') return 'stopped'
         // Held for a reset, it carries on on its own: under way, not stopped.
         return (working && !cutShort) || task.held !== null || settingUp || unstarted || between ? 'running' : 'stopped'
@@ -826,7 +838,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
         taskId,
         // In plain words from what Althar knows, and nothing the card's word, chip or checks say already: a ready task's queued
         // pull request is "In the merge queue" by its word.
-        errands: errandCardLines(yield* errandRecords(task.projectId, { taskId }), shown, { queueShown: phase === 'ready' }),
+        errands: errandCardLines(errands, shown, { queueShown: phase === 'ready' }),
         threadId: task.threadId,
         title: task.title,
         slug: task.slug,
@@ -978,7 +990,7 @@ export const standingReads = ({ instance, config, linksOf, gitOf }: QueriesKit) 
                       : 'checks_running'
                     : asked
                       ? 'implement'
-                      : goes),
+                      : (goes ?? (carried ? carriedStep(shown) : null))),
         ...(task.step === 'publish' && (task.shipAt === 'ready' || task.shipAt === 'merge') ? { shipAt: task.shipAt } : {}),
         followUp: (task.runState === 'running' && task.runPlan === null) || asked,
         summary: report?.summary || null,

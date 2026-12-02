@@ -2,6 +2,7 @@ import { assert, describe, it } from '@effect/vitest'
 
 import {
   type CardChange,
+  carriesMerge,
   type ErrandRecord,
   errandCardLines,
   LINE_MOST,
@@ -111,6 +112,30 @@ describe('the card says an errand from what Althar knows', () => {
     const waiting = { ...release, waits: [{ kind: 'release_approval', target: 'https://github.com/o/r/actions/runs/1' }] }
     assert.deepStrictEqual(errandCardLines([waiting], null), ['Publish release waits for release approval'])
     assert.deepStrictEqual(errandCardLines([{ ...release, paused: true }], null), ['Publish release on hold'])
+  })
+})
+
+describe('a merge Althar carries asks nothing of the person', () => {
+  // #1381 sat in Needs you as "Checks running · Merges once checks pass": nothing there was the person's.
+  it('waiting on checks, however long they run, the queue or its turn, by the pull request or by its task', () => {
+    assert.isTrue(carriesMerge([merge()], change()))
+    assert.isTrue(carriesMerge([merge({ stands: 'checks' })], change()))
+    assert.isTrue(carriesMerge([merge({ target: 'task:a-worker-run-s-preview' })], change()))
+    for (const stands of ['queued', 'automerge', 'merging', 'enqueue', 'update', 'behind', 'ahead', 'wait'])
+      assert.isTrue(carriesMerge([merge({ stands })], change()), stands)
+  })
+
+  it('not on hold, red, in conflict, stuck or empty, nor for another pull request, nor one merged', () => {
+    assert.isFalse(carriesMerge([merge({ paused: true })], change()))
+    for (const stands of ['red', 'conflict', 'stuck', 'empty', 'settle'])
+      assert.isFalse(carriesMerge([merge({ stands })], change()), stands)
+    assert.isFalse(carriesMerge([merge()], change({ conflicts: true })))
+    assert.isFalse(carriesMerge([merge()], change({ checks: { outcome: 'failed' } })))
+    assert.isFalse(carriesMerge([merge({ target: 'https://github.com/AltharIDE/althar/pull/774' })], change()))
+    assert.isFalse(carriesMerge([merge({ tool: 'push_tag' })], change()))
+    assert.isFalse(carriesMerge([merge()], change({ state: 'merged' })))
+    assert.isFalse(carriesMerge([merge()], null))
+    assert.isFalse(carriesMerge([], change()))
   })
 })
 
