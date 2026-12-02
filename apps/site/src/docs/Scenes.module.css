@@ -80,25 +80,6 @@
 .n { font: 600 max(9px, 1.9cqw) var(--mono); color: var(--cobalt); }
 .homeRole::before { content: ''; width: 0.9em; height: 0.9em; margin-right: 0.15em; border-radius: 0.2em; background: var(--cobalt); box-shadow: 0 0 0 0.2em rgba(43, 59, 255, 0.12), 0 0 0.6em rgba(43, 59, 255, 0.35); transform: scale(0.7); }
 
-/* A step's number, where it happens: a small lit plate. */
-.mark {
-  position: absolute; z-index: 3;
-  left: calc(var(--x) * 1cqw); top: calc(var(--y) * 1cqw); transform: translate(-50%, -50%);
-  display: grid; place-items: center; width: 5.4cqw; height: 5.4cqw; border-radius: 50%;
-  background: #ffffff; box-shadow: 0 0 0 1px rgba(43, 59, 255, 0.22), 0 0 0 0.6cqw rgba(43, 59, 255, 0.07), 0 0.6cqw 1.4cqw -0.5cqw rgba(64, 44, 20, 0.25);
-  font: 600 max(8.5px, 2cqw) var(--mono); color: var(--cobalt);
-}
-
-/* The round trip's steps, in words, under it: two to a row, one on a phone. */
-.tripWrap { display: grid; gap: 16px; }
-.steps { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; margin: 0; padding: 0; list-style: none; }
-.steps li { display: flex; gap: 10px; font-size: 14px; line-height: 1.5; color: var(--t-2); }
-.steps b { flex: none; padding-top: 2px; font: 600 11.5px var(--mono); color: var(--live); }
-
-@media (max-width: 640px) {
-  .steps { grid-template-columns: minmax(0, 1fr); }
-}
-
 /* ---- The four setups: two to a row, each its scene and then its words ---- */
 
 .setups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 20px; }
@@ -115,4 +96,68 @@
 
 @media (max-width: 640px) {
   .setups { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- A task's round trip, as a sequence: the steps in words, then the lanes ---- */
+
+.sequence { display: grid; gap: 18px; }
+.seqSteps { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.seqSteps li { display: flex; gap: 12px; font-size: 14.5px; line-height: 1.55; color: var(--t-1); }
+.seqSteps span { display: grid; flex: none; place-items: center; width: 21px; height: 21px; margin-top: 1px; border-radius: 50%; background: var(--n-4); font: 600 11px var(--mono); color: var(--t-2); }
+
+.diagram {
+  --worker: #2e8c46; --home: var(--live); --host: var(--t-1);
+  --x: calc((var(--k) * 2 + 1) / 6 * 100%);
+  padding: 22px 0 18px; border-radius: 10px;
+  background-color: var(--n-1);
+  background-image: radial-gradient(circle, rgba(20, 20, 28, 0.12) 0.7px, transparent 1.2px);
+  background-size: 14px 14px;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.worker { --tone: var(--worker); }
+.home { --tone: var(--home); }
+.host { --tone: var(--host); }
+
+/* The parties: a short bar in each one's colour, then its name. */
+.parties { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 0 0 6px; list-style: none; }
+.parties li { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 13px; font-weight: 560; color: var(--t-1); }
+.parties li::before { content: ''; width: 3px; height: 14px; border-radius: 2px; background: var(--tone); }
+
+/* The steps, across a line down from each party. */
+.beats { position: relative; margin: 0; padding: 8px 0 6px; list-style: none;
+  background:
+    linear-gradient(var(--line-3), var(--line-3)) calc(100% / 6) 0 / 1px 100% no-repeat,
+    linear-gradient(var(--line-3), var(--line-3)) 50% 0 / 1px 100% no-repeat,
+    linear-gradient(var(--line-3), var(--line-3)) calc(500% / 6) 0 / 1px 100% no-repeat; }
+.beats li { position: relative; height: 54px; }
+
+/* Where a party is at work in a step: a bar on its line, in its colour. */
+.active { position: absolute; top: 11px; bottom: 11px; left: calc((var(--k) * 2 + 1) / 6 * 100% - 1.5px); width: 3px; border-radius: 2px; background: var(--tone); }
+
+/* A card: what passes, or what a party does. */
+.card {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  display: flex; align-items: baseline; justify-content: center; gap: 7px;
+  padding: 7px 10px; border-radius: 7px; background: var(--paper);
+  box-shadow: 0 0 0 1px var(--line-2), 0 1px 2px rgba(20, 20, 28, 0.06);
+  font: 500 12.5px/1.3 var(--mono); letter-spacing: -0.01em; color: var(--t-1); white-space: nowrap;
+}
+.beatN { flex: none; font: 600 10.5px var(--mono); color: var(--t-3); }
+
+/* What passes: the card between the two lines, an arrow from the one acting to it and on to the other. */
+.message .card { left: calc((var(--a) + var(--b) + 1) / 6 * 100%); transform: translate(-50%, -50%); }
+.message::before { content: ''; position: absolute; top: 50%; height: 1px;
+  left: calc((var(--a) * 2 + 1) / 6 * 100% + 6px); right: calc(100% - (var(--b) * 2 + 1) / 6 * 100% + 6px); background: var(--t-4); }
+.often::before { background: repeating-linear-gradient(90deg, var(--t-4) 0 4px, transparent 4px 7px); }
+.message::after { content: ''; position: absolute; top: calc(50% - 4px); border: 4px solid transparent;
+  left: calc((var(--b) * 2 + 1) / 6 * 100% - 12px); border-left: 6px solid var(--t-3); border-right: 0; }
+.back::after { left: calc((var(--a) * 2 + 1) / 6 * 100% + 6px); border-left: 0; border-right: 6px solid var(--t-3); }
+
+/* What a party does by itself: a card on its own line. */
+.self .card { left: calc((var(--k) * 2 + 1) / 6 * 100%); transform: translate(-50%, -50%); }
+
+@media (max-width: 640px) {
+  .beats li { height: 50px; }
+  .card { padding: 5px 6px; font-size: 10.5px; gap: 4px; }
+  .parties li { font-size: 12px; }
 }

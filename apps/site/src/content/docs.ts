@@ -1030,7 +1030,7 @@ export const WORKERS: DocPage = {
       id: 'what-runs-where',
       title: 'What runs where',
       blocks: [
-        { drawing: 'trip', caption: 'A task on a worker, in four steps: everything but the lead’s own work stays on the home.' },
+        { drawing: 'trip', caption: 'A task on a worker. Everything but the lead’s own work stays on the home.' },
         {
           note: 'A worker never speaks for you. It runs what its home sends, for the projects picked for it, and hands back changes for the home to review and publish.',
         },

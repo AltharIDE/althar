@@ -47,12 +47,6 @@ interface Wire {
   bend?: number
 }
 
-/** A step's number, set where it happens, for a legend under the scene to say. */
-interface Mark {
-  n: string
-  at: Point
-}
-
 const LEADS = [Agent.Claude, Agent.Codex] as const
 
 function Node({ place }: { place: Place }) {
@@ -84,17 +78,7 @@ function Node({ place }: { place: Place }) {
 }
 
 /** A scene: its ground, its lines under its computers, and its labels over them. */
-function Scene({
-  height,
-  places,
-  wires,
-  marks = [],
-}: {
-  height: number
-  places: readonly Place[]
-  wires: readonly Wire[]
-  marks?: readonly Mark[]
-}) {
+function Scene({ height, places, wires }: { height: number; places: readonly Place[]; wires: readonly Wire[] }) {
   const id = useId().replace(/:/g, '')
   return (
     <div className={s.scene} style={{ '--h': height } as CSSProperties}>
@@ -124,11 +108,6 @@ function Scene({
       </svg>
       {places.map((place) => (
         <Node key={place.name} place={place} />
-      ))}
-      {marks.map((mark) => (
-        <b key={mark.n} className={s.mark} style={{ '--x': mark.at.x, '--y': mark.at.y } as CSSProperties}>
-          {mark.n}
-        </b>
       ))}
       <div className={s.vig} />
     </div>
@@ -244,49 +223,97 @@ export function Setups() {
   )
 }
 
-/* ---- A task's round trip ---- */
+/*
+ * ---- A task's round trip, as a sequence ----
+ *
+ * As Stripe's docs draw a flow: the steps in words first, then a lane for each
+ * party, its colour on a short bar by its name and a line down from it, and
+ * the steps across them in order, each a small card, an arrow into it from
+ * the party that acts and out of it to the one that receives, a bar on each
+ * line where that party is at work. What a party does by itself sits on its
+ * own line.
+ */
 
-const T = 26
+type Tone = 'worker' | 'home' | 'host'
 
-const TRIP: { places: readonly Place[]; wires: readonly Wire[]; marks: readonly Mark[] } = {
-  places: [
-    { x: 16, y: T, name: 'A worker', icon: 'worker', roles: [{ says: 'The lead', agents: [Agent.Claude] }] },
-    { x: 50, y: T, name: 'The home', icon: 'home', home: true, roles: [{ says: 'The review', home: true, agents: [Agent.Codex] }] },
-    { x: 84, y: T, name: 'Your code host', icon: 'host', roles: [{ says: 'The pull request' }] },
-  ],
-  wires: [
-    { from: { x: 45.6, y: T - 2.2 }, to: { x: 21.4, y: T - 2.2 }, bend: -3 },
-    { from: { x: 21.4, y: T + 2.2 }, to: { x: 43.9, y: T + 2.2 }, bend: 3 },
-    { from: { x: 55.6, y: T }, to: { x: 77.9, y: T } },
-  ],
-  marks: [
-    { n: '01', at: { x: 33.5, y: T - 7 } },
-    { n: '02', at: { x: 33.5, y: T + 7 } },
-    { n: '03', at: { x: 50, y: T - 10.5 } },
-    { n: '04', at: { x: 66.8, y: T - 5 } },
-  ],
-}
+const LANES: readonly { name: string; tone: Tone }[] = [
+  { name: 'A worker', tone: 'worker' },
+  { name: 'The home', tone: 'home' },
+  { name: 'Your code host', tone: 'host' },
+]
+
+type Beat = { from: number; to: number; says: string; often?: true } | { at: number; does: string }
+
+const BEATS: readonly Beat[] = [
+  { from: 1, to: 0, says: 'Send the code' },
+  { at: 0, does: 'Lead works' },
+  { from: 0, to: 1, says: 'Checkpoint', often: true },
+  { at: 1, does: 'Review' },
+  { from: 1, to: 2, says: 'Open the PR' },
+]
 
 const STEPS = [
   'The home sends the task’s code to a worker, as a git bundle.',
-  'The lead works there, and its work comes back every 15 seconds and before each turn ends.',
+  'The lead works there: its setup, runs, tests and dev servers.',
+  'Its work comes back as checkpoints, every 15 seconds and before each turn ends.',
   'Another maker’s model reviews it, on the home.',
-  'The home pushes it and opens the pull request.',
+  'The home pushes it and opens the pull request, with its own git sign-in.',
 ] as const
 
-/** One task on a worker: its code out from the home, its work back, reviewed there, and published from there; then the steps, in words. */
+const at = (lane: number) => ({ '--k': lane }) as CSSProperties
+
+/** One task on a worker: the steps in words, then drawn across the worker, the home and your code host. */
 export function Trip() {
   return (
-    <div className={s.tripWrap}>
-      <Scene height={44} places={TRIP.places} wires={TRIP.wires} marks={TRIP.marks} />
-      <ol className={s.steps}>
+    <div className={s.sequence}>
+      <ol className={s.seqSteps}>
         {STEPS.map((step, i) => (
           <li key={step}>
-            <b>{String(i + 1).padStart(2, '0')}</b>
+            <span>{i + 1}</span>
             {step}
           </li>
         ))}
       </ol>
+      <div className={s.diagram}>
+        <ol className={s.parties}>
+          {LANES.map((lane) => (
+            <li key={lane.name} className={s[lane.tone]}>
+              {lane.name}
+            </li>
+          ))}
+        </ol>
+        <ol className={s.beats}>
+          {BEATS.map((beat, i) => {
+            const n = <b className={s.beatN}>{i + 1}</b>
+            if ('at' in beat)
+              return (
+                <li key={i} className={s.self}>
+                  <i className={cx(s.active, s[LANES[beat.at]!.tone])} style={at(beat.at)} />
+                  <span className={s.card} style={at(beat.at)}>
+                    {n}
+                    {beat.does}
+                  </span>
+                </li>
+              )
+            const a = Math.min(beat.from, beat.to)
+            const b = Math.max(beat.from, beat.to)
+            return (
+              <li
+                key={i}
+                className={cx(s.message, beat.to < beat.from && s.back, beat.often && s.often)}
+                style={{ '--a': a, '--b': b } as CSSProperties}
+              >
+                <i className={cx(s.active, s[LANES[beat.from]!.tone])} style={at(beat.from)} />
+                <i className={cx(s.active, s[LANES[beat.to]!.tone])} style={at(beat.to)} />
+                <span className={s.card}>
+                  {n}
+                  {beat.says}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+      </div>
     </div>
   )
 }
