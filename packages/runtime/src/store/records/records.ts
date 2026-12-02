@@ -89,9 +89,9 @@ export const refusedOr = <A, E, R>(cause: Cause.Cause<unknown>, otherwise: Effec
  * Moves a row's state from where `from` says to `to`, with what else `set`
  * changes and its next revision, in one statement: nothing comes between
  * where it stood and its move, so of two moves from one state only one is
- * made, as Plans', Reviews' and IssueDrafts' guarded changes and the worker
- * ledger's fenced compare-and-set each do their own way, and IssueChanges'
- * through this.
+ * made: every state with a lifecycle in the store moves through this, each
+ * by its own module; the worker ledger's move their own way, in statements
+ * it prepares (api/workerHome/ledgerStates.ts).
  * Each edge is checked against the row's lifecycle, from `@althar/domain`;
  * staying where it stands is none. One the lifecycle forbids fails as a
  * defect under the tests, and nothing moves (`RefuseForbidden`); in a
@@ -131,22 +131,59 @@ export const move = <S extends string>(
         const revision = yield* write([row.state])
         // Said once it is made: a move the store refuses (a check, say) fails as it did, and says nothing of an edge.
         if (drawn(row.state)) return revision
-        const a = /^[aeiou]/.test(lifecycle.name) ? 'An' : 'A'
         // Refused, the transaction takes the move back.
-        if (yield* RefuseForbidden) {
-          const refused = new ForbiddenMove(
-            `${a} ${lifecycle.name} may not move from ${row.state} to ${edge.to}, which its lifecycle doesn't draw: by ${edge.by} (${id})`,
-          )
-          yield* Effect.sync(() => heard(refused))
-          return yield* Effect.die(refused)
-        }
-        yield* Effect.logError(`${a} ${lifecycle.name} moved along an edge its lifecycle forbids`).pipe(
-          Effect.annotateLogs({ id, from: row.state, to: edge.to, by: edge.by }),
+        yield* forbidden(
+          `${an(lifecycle)} may not move from ${row.state} to ${edge.to}, which its lifecycle doesn't draw: by ${edge.by} (${id})`,
+          `${an(lifecycle)} moved along an edge its lifecycle forbids`,
+          { id, from: row.state, to: edge.to, by: edge.by },
         )
         return revision
       }),
     )
   }).pipe(Effect.withSpan('move'))
+
+/** A lifecycle's name, with its article, to begin a sentence. */
+const an = (lifecycle: Lifecycle<string>) => `${/^[aeiou]/.test(lifecycle.name) ? 'An' : 'A'} ${lifecycle.name}`
+
+/**
+ * What its lifecycle forbids, under the tests a defect that names it and dies, told to their setup however it is then
+ * caught; in a release, said in the log as an error, with `said`, for its caller to make all the same.
+ */
+const forbidden = (refusal: string, logged: string, said: Readonly<Record<string, unknown>>) =>
+  Effect.gen(function* () {
+    if (yield* RefuseForbidden) {
+      const refused = new ForbiddenMove(refusal)
+      yield* Effect.sync(() => heard(refused))
+      return yield* Effect.die(refused)
+    }
+    yield* Effect.logError(logged).pipe(Effect.annotateLogs(said))
+  })
+
+/**
+ * Makes a row in `state`, one its lifecycle says its rows start in, with what else `columns` holds, at its first
+ * revision. One made in a state it doesn't start in fails under the tests, as a move its lifecycle forbids does, and
+ * nothing is made (`RefuseForbidden`); in a release it is said in the log as an error, with whose it was, and made all
+ * the same. `by` names it for the log: the module and function that make it.
+ */
+export const make = <S extends string>(
+  lifecycle: Lifecycle<S>,
+  table: RevisionedTable,
+  row: {
+    readonly state: S
+    readonly columns: Readonly<Record<string, unknown>> & { readonly state?: never }
+    readonly by: string
+  },
+): Effect.Effect<void, SqlError.SqlError, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    if (!lifecycle.starts.includes(row.state))
+      yield* forbidden(
+        `${an(lifecycle)} may not be made ${row.state}, where its lifecycle doesn't start: by ${row.by}`,
+        `${an(lifecycle)} was made where its lifecycle doesn't start`,
+        { table, state: row.state, by: row.by },
+      )
+    yield* sql`INSERT INTO ${sql(table)} ${sql.insert({ ...row.columns, state: row.state })}`
+  }).pipe(Effect.withSpan('make'))
 
 export interface Fact {
   readonly projectId?: ProjectId | null

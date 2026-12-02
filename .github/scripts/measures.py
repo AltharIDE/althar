@@ -51,6 +51,9 @@ STATES = {
     'tasks': 'runtime-task-writers',
     'runs': 'runtime-run-writers',
     'external_links': 'runtime-link-snapshot-writers',
+    'task_plans': 'runtime-plan-writers',
+    'review_drafts': 'runtime-review-draft-writers',
+    'issue_drafts': 'runtime-issue-draft-writers',
 }
 # What a write sets that is the table's state: an external link's is what it last saw, its snapshot and the state kept
 # beside it (linkSnapshots.ts).
@@ -59,6 +62,10 @@ CHANGE = re.compile(r"\bchange\(\s*'(%s)'\s*," % '|'.join(STATES))
 UPDATE = re.compile(r'\bUPDATE\s+(%s)\s+SET\b(.*?)(?:\bWHERE\b|`)' % '|'.join(STATES), re.S)
 # A move of a row's state along its lifecycle (records.ts), which always writes it.
 MOVE = re.compile(r"\bmove\(\s*[\w.]+\s*,\s*'(%s)'\s*," % '|'.join(STATES))
+# The home's worker ledger, its own SQLite file (api/workerHome/store.ts), and an UPDATE of one of its tables with a
+# state, its attempts' and agent runs', by name or by a table given it as it is written (`${table}`).
+LEDGER = 'packages/runtime/src/api/workerHome/'
+LEDGER_UPDATE = re.compile(r'\bUPDATE\s+(?:diagnostic|project_attempt|agent_worker_run|\$\{\w+\})\s+SET\b(.*?)(?:\bWHERE\b|`)', re.S)
 # A comment, or a string's words, which can hold a bracket or a colon that isn't code.
 LITERALS = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`""", re.S)
 # A press `althar/press-at-once` lets wait on its answer, as the line before it says why.
@@ -287,6 +294,12 @@ def state_writers(sources):
     return counts
 
 
+def ledger_writers(sources):
+    """The places in the worker ledger that write a row's state: an UPDATE of its attempts or runs that sets it."""
+    return sum(1 for path, source in sources.items() if path.startswith(within(LEDGER))
+               for match in LEDGER_UPDATE.finditer(source) if re.search(r'\bstate\s*=', match.group(1)))
+
+
 def written(source):
     """The desktop client's methods written by hand: the properties of its object `written`, one a line."""
     code = LITERALS.sub(lambda literal: "''" if literal.group(0)[0] in '\'"`' else '', source)
@@ -329,6 +342,7 @@ def count(tree):
                                                                               if not path.startswith('testing/'))]), {}),
     }
     found.update({name: (value, {}) for name, value in state_writers(runtime).items()})
+    found['runtime-worker-ledger-writers'] = (ledger_writers(runtime), {})
     found['desktop-client-methods'] = (written(tree.read(CLIENT)), {})
     found['desktop-cross-feature-imports'] = (across_features(tree.sources(FEATURES)), {})
     found['desktop-presses-that-wait'] = (sum(len(WAITS.findall(source)) for source in tree.sources(WINDOW).values()), {})

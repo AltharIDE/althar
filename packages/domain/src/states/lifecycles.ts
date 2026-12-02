@@ -1,12 +1,12 @@
 import { Effect, Schema } from 'effect'
 
-import type { AttentionState, IssueChangeState, RunState, TaskState } from './vocabulary'
+import type { AttentionState, IssueChangeState, IssueDraftState, PlanState, ReviewDraftState, RunState, TaskState } from './vocabulary'
 
 /*
  * The lifecycles drawn in docs/architecture/03 (provider session) and 05 (node
- * attempt, run, task and attention request), and the issue changes of 06, as
- * data. A row is made in one of the states it starts in, and moves only along
- * an edge listed here; a state with no edges is terminal.
+ * attempt, plan, run, task and attention request), and the issue drafts,
+ * issue changes and review drafts of 06, as data. A row is made in one of the states it starts in, and moves
+ * only along an edge listed here; a state with no edges is terminal.
  */
 
 export const NodeAttemptState = Schema.Literals([
@@ -184,6 +184,70 @@ export const issueChangeLifecycle: Lifecycle<IssueChangeState> = {
     applying: ['applied', 'failed'],
     failed: ['applying', 'discarded'],
     applied: [],
+    discarded: [],
+  },
+}
+
+/**
+ * A plan is proposed, and waits on the person, counting down or held, as
+ * their changes keep it: a new proposal for its task replaces it, a start
+ * accepts it, and its task let go or its project removed declines it. An
+ * acceptance that made no run, as Althar stopped between them, or one held
+ * while its first step waited for a place, is proposed again, held. A plan
+ * declined stays so: a task reopened before its plan started proposes it
+ * anew.
+ */
+export const planLifecycle: Lifecycle<PlanState> = {
+  name: 'plan',
+  starts: ['proposed'],
+  edges: {
+    proposed: ['accepted', 'replaced', 'declined'],
+    accepted: ['proposed', 'declined'],
+    replaced: [],
+    declined: [],
+  },
+}
+
+/**
+ * An issue the coordinator or a lead drafted waits on the person
+ * (docs/architecture/06, "Drafting issues"). Filed, it waits its turn on its
+ * tracker's account, is being filed as the tracker is asked, and waits again
+ * where the tracker asks it to; it ends filed, failed where the tracker
+ * refused it or it was never sent, or uncertain where its answer was lost.
+ * Failed or uncertain, the person files it again or discards it; one being
+ * filed can't be discarded, and one waiting can, which sends nothing.
+ */
+export const issueDraftLifecycle: Lifecycle<IssueDraftState> = {
+  name: 'issue draft',
+  starts: ['pending'],
+  edges: {
+    pending: ['waiting', 'discarded'],
+    waiting: ['filing', 'failed', 'discarded'],
+    filing: ['waiting', 'filed', 'failed', 'uncertain'],
+    failed: ['waiting', 'discarded'],
+    uncertain: ['waiting', 'discarded'],
+    filed: [],
+    discarded: [],
+  },
+}
+
+/**
+ * A review a lead drafted of someone else's pull request waits on the
+ * person (docs/architecture/06, "Reviewing someone else's pull request"),
+ * who posts it or discards it. Posting ends posted, failed where the host
+ * refused it, or uncertain where its answer was lost; failed or uncertain,
+ * it is posted again or discarded, and a failed one the lead drafts again
+ * waits on the person again.
+ */
+export const reviewDraftLifecycle: Lifecycle<ReviewDraftState> = {
+  name: 'review draft',
+  starts: ['pending'],
+  edges: {
+    pending: ['posting', 'discarded'],
+    posting: ['posted', 'failed', 'uncertain'],
+    failed: ['pending', 'posting', 'discarded'],
+    uncertain: ['posting', 'discarded'],
+    posted: [],
     discarded: [],
   },
 }
