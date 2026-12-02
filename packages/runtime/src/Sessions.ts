@@ -1,6 +1,6 @@
 import { type GoalLead, endGoalRound, goalLaunchChoice, pauseGoal, runnableGoal } from './threadGoals'
 import { type MessageSender, type SentCanvasComment, type UndoTurnResult, workerName, workerNameOf } from '@althar/contracts'
-import { type ActorId, type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
+import { type CommandEnvelope, Ids, type ProjectId, newId } from '@althar/domain'
 import { Commands, bumpRevision } from '@althar/persistence-sqlite'
 import type { AgentExited, AgentRequestFailed, PermissionDecision, PermissionRequest, SessionEvent } from '@althar/provider-adapters'
 import { Cause, Clock, Context, Deferred, Duration, Effect, Fiber, Layer, Option, Queue, Schema, Scope } from 'effect'
@@ -94,7 +94,7 @@ import {
   settleEffort,
   startIn,
 } from './sessionState'
-import { type SessionTurnsDependencies, makeSessionTurns } from './sessionTurns'
+import { type SessionTurnsDependencies, makeSessionTurns, releaseHeld } from './sessionTurns'
 import { Setups } from './Setups'
 import { localZone } from './slots'
 import { type StandIn, isBack, standInOf } from './standIn'
@@ -1671,28 +1671,6 @@ export class Sessions extends Context.Service<
             SELECT id FROM user_inputs WHERE thread_id = ${threadId} AND state = 'queued' AND held_for_person = 1`,
           (rows) => rows.map((one) => one.id),
         )
-
-      /**
-       * What was held for the person, let go by their own word: their message, their Try again or their switch. It goes next,
-       * as theirs; each says so, so every window reads it as on its way again.
-       */
-      const releaseHeld = (threadId: string, actorId: ActorId) =>
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient
-          const held = yield* sql<{ id: string; projectId: ProjectId }>`
-            SELECT id, project_id FROM user_inputs WHERE thread_id = ${threadId} AND held_for_person = 1`
-          for (const one of held) {
-            const revision = yield* change('user_inputs', one.id, { heldForPerson: 0 })
-            yield* fact({
-              projectId: one.projectId,
-              aggregateType: 'user_input',
-              aggregateId: one.id,
-              revision,
-              type: 'user_input.released',
-              actorId,
-            })
-          }
-        })
 
       const startLocked = (
         input: {

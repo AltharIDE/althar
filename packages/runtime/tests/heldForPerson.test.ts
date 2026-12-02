@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import type { ProjectId } from '@althar/domain'
 import { assert, describe, it } from '@effect/vitest'
-import { Effect } from 'effect'
+import { Deferred, Effect } from 'effect'
 import { SqlClient } from 'effect/sql'
 
 import { Coordinator } from '../src/Coordinator'
@@ -13,7 +13,7 @@ import { Plans } from '../src/Plans'
 import { Sessions } from '../src/Sessions'
 import * as Runtime from '../src/Runtime'
 import { commandId, privateSocketClient, served } from './socket'
-import { callTool, runtime, task, turns, until } from './support'
+import { callTool, runtime, task, turns, turnsFor, until } from './support'
 
 /*
  * What the person said, held for them as its turn failed with its agent's service out of reach, kept on the input
@@ -170,5 +170,85 @@ describe('What the person said, held for them, against what a socket does next',
         }),
       ).pipe(Effect.provide(served(runtime(database, { connection: () => service.down }))))
     })
+  })
+})
+
+describe('The coordinator trying a lead’s turn again', () => {
+  it.live('sends none of what the person said there on a socket’s message, and does on theirs', () => {
+    const service: { down: 'offline' | undefined } = { down: undefined }
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const sessions = yield* Sessions
+        yield* privateSocketClient
+        const held = yield* heldOn(service)
+        const coordinatorThread = yield* (yield* Coordinator).thread(held.projectId)
+        const { access, turn } = yield* turnsFor({
+          role: 'coordinator',
+          projectId: held.projectId,
+          threadId: coordinatorThread,
+          sessionId: 'coordinator-session',
+          taskId: null,
+        })
+        // The coordinator's turn on a socket's message: its try_again would send the person's words as theirs, and is refused.
+        const socket = yield* sessions.send({
+          envelope: yield* Runtime.envelope('thread.send', {}),
+          threadId: coordinatorThread,
+          body: 'Try the task again.',
+          sender: { kind: 'socket' },
+        })
+        const turnId = `turn_${'5'.repeat(32)}`
+        const at = new Date().toISOString()
+        yield* sql`INSERT INTO turn_deliveries ${sql.insert({ id: turnId, projectId: held.projectId, threadId: coordinatorThread, providerSessionId: access.sessionId, controllerGeneration: 1, state: 'delivered', origin: 'system', requestedAt: at, deliveredAt: at })}`
+        yield* sql`INSERT INTO turn_delivery_inputs ${sql.insert({ projectId: held.projectId, deliveryId: turnId, userInputId: socket.inputId, position: 1 })}`
+        assert.match(yield* callTool(access, 'try_again', { task: held.taskId }), /would send what the person said there as their word/)
+        assert.deepStrictEqual(
+          (yield* tookIt(held.inputId)).map((one) => one.state),
+          ['failed'],
+        )
+        // On the person's own message to it, it goes, as theirs.
+        yield* turn('Try the task again, please.')
+        assert.match(yield* callTool(access, 'try_again', { task: held.taskId }), /last turn goes again/)
+        const taken = yield* until(tookIt(held.inputId), (rows) => rows.length === 2 && rows.every(over))
+        assert.strictEqual(taken[1]?.origin, 'person')
+      }),
+    ).pipe(Effect.provide(served(runtime(':memory:', { connection: () => service.down }))))
+  })
+})
+
+describe('What the person said, held as their own next word was on its way', () => {
+  it.live('goes with that word, no longer held', () => {
+    const service: { down: 'offline' | undefined } = { down: undefined }
+    return Effect.gen(function* () {
+      const sessions = yield* Sessions
+      const sql = yield* SqlClient.SqlClient
+      const { task: created } = yield* task()
+      const { threadId } = created
+      yield* sessions.start({ threadId, agentId: 'codex' })
+      yield* until(turns(threadId), (rows) => rows.length === 1 && rows.every(over))
+      // Its turn taken, then held at its start: the person's next word comes in while it runs, before it fails.
+      const prepared = yield* Deferred.make<void>()
+      const go = yield* Deferred.make<void>()
+      let first = true
+      yield* sessions.gateTurns((_lead, work) => {
+        const begun = first ? Effect.andThen(Deferred.succeed(prepared, undefined), Deferred.await(go)) : Effect.void
+        first = false
+        return Effect.as(work(begun), true)
+      })
+      service.down = 'offline'
+      const asked = yield* say(threadId, SAID)
+      yield* Deferred.await(prepared)
+      yield* say(threadId, 'Keep it small.')
+      yield* Deferred.succeed(go, undefined)
+      yield* until(turns(threadId), (rows) => rows.length === 2 && rows.every(over))
+      service.down = undefined
+      yield* sessions.wake(threadId)
+      const taken = yield* until(tookIt(asked.inputId), (rows) => rows.length === 2 && rows.every(over))
+      assert.strictEqual(taken[1]?.origin, 'person')
+      assert.include(taken[1]?.prompt ?? '', 'Keep it small.')
+      // Sent as theirs, it is held no more: a usage limit putting it back would leave it to its reset, not to them.
+      const [after] = yield* sql<{ heldForPerson: number }>`SELECT held_for_person FROM user_inputs WHERE id = ${asked.inputId}`
+      assert.strictEqual(after?.heldForPerson, 0)
+    }).pipe(Effect.provide(runtime(':memory:', { connection: () => service.down })))
   })
 })

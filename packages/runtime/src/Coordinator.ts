@@ -2384,8 +2384,18 @@ export class Coordinator extends Context.Service<
       const tryAgain = (access: ToolAccess, asked: typeof OnTask.Type) =>
         Effect.gen(function* () {
           const task = yield* taskOf(access, asked.task)
+          // What goes again counts as the person's word: on theirs, in this turn, it goes as their Try again would; asked
+          // otherwise, as by a socket's message or news, only a failed turn with none of theirs in it or waiting, as a
+          // socket's own Try again.
+          const theirs = access.role !== 'reviewer' && access.byPerson === true && access.turnId != null
+          const retryable = yield* sessions.retryable(task.threadId).pipe(Effect.orElseSucceed(() => false))
+          if (!retryable) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
+          if (!theirs && !(yield* sessions.retriesNothingOfTheirs(task.threadId).pipe(Effect.orElseSucceed(() => false))))
+            return yield* new ToolRefused({
+              message: `Trying ${task.slug}'s lead's last turn again would send what the person said there as their word: only their own message, or their Try again, sends it. Tell them it waits for them.`,
+            })
           const again = yield* sessions
-            .tryAgain(task.threadId)
+            .tryAgain(task.threadId, theirs)
             .pipe(Effect.mapError((error) => new ToolRefused({ message: `Althar couldn't try ${task.slug} again: ${error._tag}.` })))
           if (!again) return `Nothing changed: ${task.slug}'s lead's last turn didn't fail.`
           yield* saidOn(access, asked, task, `Tried “${task.title}” again`, 'tried its lead’s last turn again')
@@ -3738,7 +3748,7 @@ export class Coordinator extends Context.Service<
           name: 'try_again',
           roles: POOL,
           description:
-            "Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went, but for what the person said, which waits for their own Try again or message. Nothing where its last turn didn't fail.",
+            "Tries a task lead's last turn again where it failed, as the task's Try again does: what was said in it goes again, to the agent on the task, started again where it went. What the person said in it, or waiting, goes only on their own message in this turn; otherwise it is refused, and waits for them. Nothing where its last turn didn't fail.",
           input: {
             type: 'object',
             properties: {

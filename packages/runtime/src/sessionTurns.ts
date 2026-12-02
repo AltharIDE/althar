@@ -1,5 +1,5 @@
 import type { PromptFile } from '@althar/provider-adapters'
-import { Ids, newId } from '@althar/domain'
+import { type ActorId, Ids, newId, type ProjectId } from '@althar/domain'
 import { type Ledger, type RevisionConflict, type RowNotFound, bumpRevision } from '@althar/persistence-sqlite'
 import type { SessionEvent } from '@althar/provider-adapters'
 import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, type Schema, type Scope, Stream } from 'effect'
@@ -57,6 +57,28 @@ import { checkpointAfterTurn, checkpointBeforeTurn } from './turnUndo'
  */
 const personsWord = (input: { readonly author: string; readonly senderKind: string }) =>
   input.author === 'person' && (input.senderKind === 'window' || input.senderKind === 'paired_device')
+
+/**
+ * What was held for the person (`held_for_person`), let go by their own word: their message, their Try again or their
+ * switch. It goes next, as theirs; each says so, so every window reads it as on its way again.
+ */
+export const releaseHeld = (threadId: string, actorId: ActorId) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient
+    const held = yield* sql<{ id: string; projectId: ProjectId }>`
+      SELECT id, project_id FROM user_inputs WHERE thread_id = ${threadId} AND held_for_person = 1`
+    for (const one of held) {
+      const revision = yield* change('user_inputs', one.id, { heldForPerson: 0 })
+      yield* fact({
+        projectId: one.projectId,
+        aggregateType: 'user_input',
+        aggregateId: one.id,
+        revision,
+        type: 'user_input.released',
+        actorId,
+      })
+    }
+  })
 
 export interface SessionTurnsDependencies {
   readonly accountLimited: (
@@ -358,6 +380,8 @@ export const makeSessionTurns = (dependencies: SessionTurnsDependencies) => {
         running.blockedInputs !== undefined &&
         waiting.some((input) => personsWord(input) && input.given === 0 && !running.blockedInputs?.has(input.id))
       ) {
+        // What was held for them goes with their word, as theirs: no longer held, as a usage limit putting it back would keep it.
+        yield* releaseHeld(thread.threadId, instance.personId)
         running.blockedInputs = undefined
         if (running.deliveryHeld === 'transient' || running.deliveryHeld === 'recovery') running.deliveryHeld = null
       }
