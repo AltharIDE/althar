@@ -179,6 +179,18 @@ describe('the status line and drawer', () => {
   })
 })
 
+describe('the bar with nothing running', () => {
+  afterEach(() => act(() => setFootShown(true)))
+
+  it('shows a way to start a terminal, and starts one at once', async () => {
+    const { client } = renderFoot({})
+    await waitFor(() => expect(client.listTerminals).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: /New terminal/ }))
+    expect(await screen.findByRole('region', { name: 'Runs and terminals drawer' })).toBeTruthy()
+    await waitFor(() => expect(client.openTerminal).toHaveBeenCalled())
+  })
+})
+
 describe('the status line’s store', () => {
   it('shows a terminal at once, raised, and sends what is typed to its shell in order once it has started', async () => {
     let started: (shown: ShownTerminal) => void = () => {}

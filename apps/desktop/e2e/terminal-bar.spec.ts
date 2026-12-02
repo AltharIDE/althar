@@ -4,8 +4,6 @@ import { join } from 'node:path'
 
 import { expect, type Page, test } from '@playwright/test'
 
-import { budget } from '@althar/testing/budget'
-
 import { repository } from '../tests/repository'
 import { launch, openFirstProject, sizeWindow, still } from './support'
 
@@ -28,10 +26,12 @@ test('the Layout menu hides the terminal bar completely and brings it back', asy
   try {
     await sizeWindow(electronApp, page, 1280, 820)
     await openFirstProject(electronApp, page, repo)
-    await expect(async () => {
-      if ((await line(page).count()) === 0) await page.keyboard.press('Control+Backquote')
-      await expect(line(page)).toBeVisible({ timeout: budget.small })
-    }).toPass()
+    // With nothing running the bar is there, with a way to start a terminal: it opens one, raised.
+    await expect(line(page)).toBeVisible()
+    await line(page)
+      .getByRole('button', { name: /New terminal/ })
+      .click()
+    await expect(page.getByRole('region', { name: 'Runs and terminals drawer' })).toBeVisible()
 
     let item = await entry(page)
     await expect(item).toHaveAttribute('aria-checked', 'true')
